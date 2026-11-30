@@ -861,7 +861,9 @@ Write it as one `.html` file in the worktree (for example under `.claude/`) that
 inline `<style>` and `<script>`, images and fonts as `data:` URLs, and inline SVG for charts. Start it
 with `<!doctype html>`, with nothing before it (not even a comment), so it is drawn in standards mode.
 Anything loaded from elsewhere is blocked and simply does not appear. The board shows it in a
-sandbox: its scripts run with no network and no access to the board.
+sandbox: its scripts run with no network and no access to the board. Do not fix the page's width (no
+fixed `width` or `max-width` on the body or the main column): the board widens the report along with
+the dialog, and a fixed width leaves the text wrapping narrow.
 
 ```json
 { "kind": "result", "title": "...", "focus": "...", "sections": [ ... ], "report": ".claude/report.html" }

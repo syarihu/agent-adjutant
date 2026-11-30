@@ -190,11 +190,8 @@
 .qc-report-err { margin: 0; padding: 12px; color: var(--md-sys-color-error); }
 
 /* The dialog widened to the window by the button in each layer's head. The layers that set a width of their own (the report here, the
-   task detail in task-detail.css) do it with a `:has` that is more specific than `.qd-wide`, so each is named again here. Prose keeps
-   the line length of the normal dialog (880px less its padding) while tables, code and diffs use the room. The button is hidden when
-   the window is too narrow for widening to change anything. */
+   task detail in task-detail.css) do it with a `:has` that is more specific than `.qd-wide`, so each is named again here. Text,
+   tables, code and diffs all use the room. The button is hidden when the window is too narrow for widening to change anything. */
 #question-dialog.qd-wide, #question-dialog.qd-wide:has(> .qd-layers > .qd-layer:is(.qd-report, .td-layer):not([hidden])) { width: calc(100vw - 32px); }
-#question-dialog.qd-wide .body > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6),
-#question-dialog.qd-wide :is(.qc-goal, .qc-quote, .qc-ask, .qc-steps, .qc-findings, .qc-manual, .qc-unsure, .qc-concl, .qc-kv) { max-width: 832px; }
 @media (max-width: 912px) { .qd-wide-btn { display: none; } }
 @media (max-width: 1032px) { #question-dialog:has(> .qd-layers > .qd-layer:is(.qd-report, .td-layer):not([hidden])) .qd-wide-btn { display: none; } }
