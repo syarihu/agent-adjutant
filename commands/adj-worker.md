@@ -555,7 +555,7 @@ fix, so there is no diff to review and no PR to open.
       the report in `sections`, each under a heading: for a problem, 結論 · 原因 · 対応策; for an
       analysis, 結論 · 内訳 · 根拠. What you are not sure of goes in `unsure`, not in a section
       (do not write a section headed 懸念点, 迷っていること or 分からなかったこと). `body` is only for
-      attaching a long report as it is. `focus` is the question the person answers, for example
+      attaching a long report as it is. Write them as in "Writing for the card" (§gate). `focus` is the question the person answers, for example
       "Does this answer what you wanted to know?".
       **Run this before writing the report in the tab.** Write it first and it feels finished the
       moment it is written, and you move on to §done without opening the gate.
@@ -735,6 +735,19 @@ card (in the TODO, and over the terminal in 「いまの仕事」) shows it as t
 - `result` has `sections`. Its default headings are 結論 · 原因 · 対応策 for a problem and
   結論 · 内訳 · 根拠 for an analysis.
 - **Do not skimp on `title` and `focus`.** On the board they are all that gets read.
+
+### Writing for the card
+
+The board draws each section's heading as a heading and its body as markdown, so write for a person
+who reads down the card:
+
+- One topic per section, with a heading that names it. Lead with the point, then the reasons.
+- Short paragraphs or a list, not one long paragraph. A long body gets `##` sub-headings, or is split
+  into more sections.
+- `steps[].text` is one line; the rest goes in `detail`.
+- Do not pack "label: long explanation" into list items. Make the label a `##` sub-heading and put
+  short bullets under it. (The board does set a short `label: text` item apart, but a long one is
+  still a wall of text.)
 - Write `title`, `focus`, `decided`, `unsure`, `problem`, `goal`, `steps[].text`, `steps[].detail`,
   `sections[].heading`, `sections[].body`, `facts`, the choices' `label`,
   `why` and `points` (not `id`, which you branch on), `body`, `findings[].text`,
@@ -855,7 +868,8 @@ JSON
 
 Use `report` when the detail reads badly as markdown: tables, charts, a long analysis. The gate's
 `sections` still carry the conclusion, because that is what is read first; the report is the detail
-behind 「レポートを開く」.
+behind 「レポートを開く」. The report leads with the conclusion and is built from headings and short
+sections, so it can be read from the top without scrolling for the point.
 
 Write it as one `.html` file in the worktree (for example under `.claude/`) that is self-contained:
 inline `<style>` and `<script>`, images and fonts as `data:` URLs, and inline SVG for charts. Start it
