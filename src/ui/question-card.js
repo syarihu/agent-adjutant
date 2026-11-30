@@ -46,7 +46,8 @@ function questionAskHtml(g, ctx = {}) {
 
 /* 「前に決まっていること」: only on a diff or verify card, and only when the plan it carries out was answered with a choice or a comment. */
 function questionEarlierHtml(g, ctx = {}) {
-  const plan = planOfTask(ctx.task);
+  // A card looked back at (`ctx.historical`) leaves out what the task's plan says now: it may be a later plan than the one the gate carried out.
+  const plan = ctx.historical ? null : planOfTask(ctx.task);
   if (!['diff', 'verify'].includes(g.kind) || !plan) return '';
   const comment = String(plan.comment ?? '').trim();
   const choice = plan.choice ? (plan.choices || []).find(c => c.id === plan.choice) : null;
@@ -158,7 +159,7 @@ function qcVerifyHtml(g, ctx) {
   if ((g.manual || []).length) {
     const ticked = ctx.ticked ? ctx.ticked(gateRef(g)) : new Set();
     h += qcSub('visibility', '人が見る確認項目') + `<ul class="qc-manual">${g.manual.map((m, i) =>
-      `<li><label><input type="checkbox" data-manual-gate="${esc(gateRef(g))}" data-manual-index="${i}"${ticked.has(i) ? ' checked' : ''}><span>${esc(m)}</span></label></li>`).join('')}</ul>`;
+      `<li><label><input type="checkbox" data-manual-gate="${esc(gateRef(g))}" data-manual-index="${i}"${ticked.has(i) ? ' checked' : ''}${ctx.readOnly ? ' disabled' : ''}><span>${esc(m)}</span></label></li>`).join('')}</ul>`;
   }
   if (g.run) h += qcSub('play_arrow', '動かし方') + `<div class="diff">${renderDiff(g.run)}</div>`;
   return h;

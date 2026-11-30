@@ -1191,6 +1191,46 @@ fn a_session_route_names_a_session_id_and_an_action() {
 }
 
 #[test]
+fn the_answered_gates_route_reads_a_number_of_days() {
+    let days = |query: &[(&str, &str)]| {
+        let mut req = request("GET", "/api/gates/answered", &[]);
+        req.query = query
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Route::parse(&req)
+    };
+    assert_eq!(days(&[]), Ok(Some(Route::AnsweredGates { days: 7 })));
+    assert_eq!(
+        days(&[("days", "3")]),
+        Ok(Some(Route::AnsweredGates { days: 3 }))
+    );
+    // Held to what the board reads, not refused.
+    assert_eq!(
+        days(&[("days", "0")]),
+        Ok(Some(Route::AnsweredGates { days: 1 }))
+    );
+    assert_eq!(
+        days(&[("days", "9999")]),
+        Ok(Some(Route::AnsweredGates { days: 30 }))
+    );
+    // A word is a mistake to say, not the default.
+    for bad in ["x", "", "-1", "1.5"] {
+        assert!(days(&[("days", bad)]).is_err(), "{bad}");
+    }
+    // A gate id is still a gate id: only `report` follows it, and only GET reads this.
+    assert_eq!(
+        parsed("POST", "/api/gates/answered"),
+        Ok(Some(Route::AnswerGate("answered".into())))
+    );
+    assert_eq!(
+        parsed("GET", "/api/gates/g1/report"),
+        Ok(Some(Route::GateReport("g1".into())))
+    );
+    assert_eq!(parsed("GET", "/api/gates/answered/x"), Ok(None));
+}
+
+#[test]
 fn a_task_route_names_a_task_id() {
     assert_eq!(
         parsed("GET", "/api/tasks/t1/history"),
@@ -1310,6 +1350,7 @@ fn only_the_resident_serves_what_reaches_outside_the_repository() {
         ("GET", "/"),
         ("GET", "/api/state"),
         ("GET", "/api/tasks/t1/history"),
+        ("GET", "/api/gates/answered"),
         ("POST", "/api/tasks"),
         ("POST", "/api/sessions"),
         ("POST", "/api/sessions/x/link"),

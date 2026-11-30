@@ -113,6 +113,12 @@ body.single-board #side-list { display: none; }
   margin-left: auto;
 }
 .rail-badge.zero { display: none; }
+/* Everything it counts has been seen: the same size, grey with a border, so that red means something new (the TODO's badge). */
+.rail-badge.quiet {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-outline-variant);
+}
 .rail-count {
   margin-left: auto;
   font-size: 11px;

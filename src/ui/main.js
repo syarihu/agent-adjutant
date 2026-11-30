@@ -54,6 +54,8 @@ function setView(v) {
   // Opening 「いまの仕事」 with nothing selected brings back the selection last made (workRestoreSelection).
   if (prev !== 'work' && v === 'work') work.restore = !nav.task;
   // The middle terminal is not kept behind another view, and the row that was open is left.
+  // What the TODO view marked during this visit stops being drawn unseen the moment it is left.
+  if (prev === 'todo' && v !== 'todo') todoLeave();
   if (prev === 'work' && v !== 'work') { workLeave(); disposeTermSlot(workTerm); }
 
   markRail();

@@ -29,8 +29,8 @@ run('const workMerged = r => (r.task ? r.task.prState === "merged" : r.s?.branch
 run(read('my-work-clean.js'), 'my-work-clean.js');
 run(read('my-work-prompt.js'), 'my-work-prompt.js');
 run(read('todo.js'), 'todo.js');
-const { todoItems, todoSelectable, todoPickSelection, todoListHtml, todoQuickRowHtml, todoReadRowHtml, todoNotes, todoSlugsToRead, todoIsGone, quickRowHtml, TODO_READ_ORDER, todoCleanRowHtml, todoPromptRowHtml } = vm.runInContext(
-  '({ todoCleanRowHtml, todoPromptRowHtml, todoItems, todoSelectable, todoPickSelection, todoListHtml, todoQuickRowHtml, todoReadRowHtml, todoNotes, todoSlugsToRead, todoIsGone, quickRowHtml, TODO_READ_ORDER })', ctx);
+const { todoItems, todoSelectable, todoPickSelection, todoListHtml, todoQuickRowHtml, todoReadRowHtml, todoNotes, todoSlugsToRead, todoIsGone, quickRowHtml, TODO_READ_ORDER, todoCleanRowHtml, todoPromptRowHtml, todoParseOpened, todoOpenedMerge, todoOpenedPrune, todoIsUnseen, todoMarkEntries, todoMarkKey, todoBadgeOf, todoAnsweredKey, todoIsAnsweredKey, todoAnswerText, todoAnsweredLine, todoAnsweredRowHtml, todoAnsweredFootHtml, todoAnsweredCommentHtml, todoAnsweredDiffHtml, todoAnsweredSectionHtml, TODO_OPENED_KEPT_MS } = vm.runInContext(
+  '({ todoParseOpened, todoOpenedMerge, todoOpenedPrune, todoIsUnseen, todoMarkEntries, todoMarkKey, todoBadgeOf, todoAnsweredKey, todoIsAnsweredKey, todoAnswerText, todoAnsweredLine, todoAnsweredRowHtml, todoAnsweredFootHtml, todoAnsweredCommentHtml, todoAnsweredDiffHtml, todoAnsweredSectionHtml, TODO_OPENED_KEPT_MS, todoCleanRowHtml, todoPromptRowHtml, todoItems, todoSelectable, todoPickSelection, todoListHtml, todoQuickRowHtml, todoReadRowHtml, todoNotes, todoSlugsToRead, todoIsGone, quickRowHtml, TODO_READ_ORDER })', ctx);
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 const T0 = Date.UTC(2026, 9, 1) / 1000;
@@ -294,4 +294,203 @@ test('a clean row has the question, the two buttons carrying the board and the s
   assert.equal(todoListHtml(it, { busyOf: key => key === 'clean:b1/s<1' }).split(' disabled').length, 3);
   const evil = todoItems({ doc: withRows([mergedRow('t1', 's1', {}, mergedTask('t1', { title: '<img onerror=x>' }))]) });
   assert.ok(!todoCleanRowHtml(evil.clean[0]).includes('<img') && todoCleanRowHtml(evil.clean[0]).includes('&lt;img'));
+});
+
+/* ── what was seen ── */
+
+const plain = x => JSON.parse(JSON.stringify(x));
+
+test('damaged marks are dropped and the rest kept', () => {
+  assert.deepEqual(plain(todoParseOpened('')), {});
+  assert.deepEqual(plain(todoParseOpened('not json')), {});
+  assert.deepEqual(plain(todoParseOpened('[1,2]')), {});
+  assert.deepEqual(plain(todoParseOpened('null')), {});
+  const text = JSON.stringify({ a: { since: 5, at: 9 }, n: { since: null, at: 9 }, noAt: { since: 5 }, str: { since: '5', at: 9 }, arr: [], num: 3, nan: { since: 1, at: 'x' } });
+  assert.deepEqual(plain(todoParseOpened(text)), { a: { since: 5, at: 9 }, n: { since: null, at: 9 } });
+  // A key that would set the prototype is not a mark, and sets nothing.
+  const proto = todoParseOpened('{"__proto__":{"since":1,"at":1},"k":{"since":1,"at":1}}');
+  assert.deepEqual(Object.keys(proto), ['k']);
+  assert.equal(Object.hasOwn(proto, 'since'), false);
+  assert.equal('since' in proto, false);
+  assert.equal({}.since, undefined);
+});
+
+test('an item is unseen with no mark, or when it is later than the mark; one with no time is unseen until marked once', () => {
+  const marks = { 'b1/g1': { since: 100, at: 1 }, 'b1/g2': { since: null, at: 1 } };
+  assert.equal(todoIsUnseen(marks, 'b1/none', 100), true);
+  assert.equal(todoIsUnseen(marks, 'b1/g1', 100), false);
+  assert.equal(todoIsUnseen(marks, 'b1/g1', 90), false);
+  assert.equal(todoIsUnseen(marks, 'b1/g1', 101), true);
+  assert.equal(todoIsUnseen(marks, 'b1/g2', null), false);
+  assert.equal(todoIsUnseen(marks, 'b1/g2', 50), true);
+  assert.equal(todoIsUnseen(marks, 'b1/none', null), true);
+  // A name of Object.prototype is not a mark.
+  assert.equal(todoIsUnseen({}, 'constructor', 1), true);
+  assert.equal(todoIsUnseen({}, 'toString', null), true);
+});
+
+test('marking merges by change only: a time moves later, and a pass that changes nothing says so', () => {
+  const first = todoOpenedMerge({}, [{ key: 'b1/g1', since: 100 }, { key: 'b1/g2', since: null }], 1000);
+  assert.equal(first.changed, true);
+  assert.deepEqual(plain(first.marks), { 'b1/g1': { since: 100, at: 1000 }, 'b1/g2': { since: null, at: 1000 } });
+  const again = todoOpenedMerge(first.marks, [{ key: 'b1/g1', since: 100 }, { key: 'b1/g1', since: 50 }, { key: 'b1/g2', since: null }], 2000);
+  assert.equal(again.changed, false);
+  assert.equal(again.marks, first.marks);
+  const later = todoOpenedMerge(first.marks, [{ key: 'b1/g1', since: 150 }, { key: 'b1/g2', since: 7 }], 3000);
+  assert.equal(later.changed, true);
+  assert.deepEqual(plain(later.marks), { 'b1/g1': { since: 150, at: 3000 }, 'b1/g2': { since: 7, at: 3000 } });
+  // The first object is not changed.
+  assert.deepEqual(plain(first.marks['b1/g1']), { since: 100, at: 1000 });
+  assert.equal(todoOpenedMerge({}, [{ key: '__proto__', since: 1 }], 1).changed, false);
+});
+
+test('marks of what is no longer listed go after seven days; a listed one is kept and its age renewed, so one that drops out later gets seven days from then', () => {
+  const now = 10 * TODO_OPENED_KEPT_MS;
+  const marks = { listed: { since: 1, at: 0 }, old: { since: 1, at: now - TODO_OPENED_KEPT_MS - 1 }, young: { since: 1, at: now - TODO_OPENED_KEPT_MS + 1 } };
+  const r = todoOpenedPrune(marks, new Set(['listed']), now);
+  assert.equal(r.changed, true);
+  assert.deepEqual(Object.keys(r.marks).sort(), ['listed', 'young']);
+  assert.deepEqual(plain(r.marks.listed), { since: 1, at: now });
+  // Dropped from the list a week after it was last listed, not after it was first seen.
+  assert.ok('listed' in todoOpenedPrune(r.marks, new Set(), now + TODO_OPENED_KEPT_MS - 1).marks);
+  assert.ok(!('listed' in todoOpenedPrune(r.marks, new Set(), now + TODO_OPENED_KEPT_MS + 1).marks));
+  // Within a day of its renewal nothing is written.
+  const near = todoOpenedPrune({ k: { since: 1, at: now - 1000 } }, new Set(['k']), now);
+  assert.equal(near.changed, false);
+  const none = todoOpenedPrune(r.marks, new Set(['listed']), now);
+  assert.equal(none.changed, false);
+  assert.equal(none.marks, r.marks);
+});
+
+const unseenDoc = () => withRows([mergedRow('t9', 's9')], [turn('t1', [gate('g1', 'plan', 1), gate('g2', 'question', 2, { quick: true })])]);
+
+test('every item of the list has a mark key; a terminal question is keyed with its prompt, so a new one in the same session is unseen again', () => {
+  const session = { id: 's5', kind: 'worker', worktree: '/w/s5', present: true, phaseAt: T0, updatedAt: T0 + 60 };
+  const withPrompt = id => withRows([{ board: 'b1', task: { id: 't5', title: 'T5' }, session: { ...session, prompt: { id, kind: 'choice', question: 'Which?', options: [{ key: '1', label: 'A' }] } } }]);
+  const a = todoItems({ doc: withPrompt('p1') });
+  const b = todoItems({ doc: withPrompt('p2') });
+  const [ka] = todoMarkEntries(a);
+  const [kb] = todoMarkEntries(b);
+  assert.equal(ka.kind, 'prompt');
+  assert.notEqual(ka.key, kb.key);
+  assert.equal(ka.key, todoMarkKey('prompt', a.prompts[0]));
+  // The same prompt later, with the same time: seen. Marked once for p1, p2 is another.
+  const marks = todoOpenedMerge({}, [ka], 1).marks;
+  assert.equal(todoIsUnseen(marks, ka.key, ka.since), false);
+  assert.equal(todoIsUnseen(marks, kb.key, kb.since), true);
+  const it = todoItems({ doc: unseenDoc() });
+  assert.deepEqual(todoMarkEntries(it).map(e => [e.kind, e.key]), [['clean', 'clean:b1/s9'], ['quick', 'b1/g2'], ['read', 'b1/g1']]);
+});
+
+test('the badge keeps the waiting count, and goes quiet only when something waits and all of it was seen', () => {
+  const it = todoItems({ doc: unseenDoc() });
+  const all = todoMarkEntries(it);
+  const red = todoBadgeOf(it, {});
+  assert.deepEqual(plain(red), { count: 3, unseen: 3, quiet: false, title: '未読 3 件 / 待ち 3 件' });
+  const part = todoBadgeOf(it, todoOpenedMerge({}, all.slice(0, 2), 1).marks);
+  assert.equal(part.unseen, 1);
+  assert.equal(part.quiet, false);
+  const quiet = todoBadgeOf(it, todoOpenedMerge({}, all, 1).marks);
+  assert.deepEqual(plain(quiet), { count: 3, unseen: 0, quiet: true, title: '3 件（すべて見た）' });
+  // Nothing waiting is not quiet: the badge is hidden then.
+  assert.equal(todoBadgeOf(todoItems({ doc: withRows([]) }), {}).quiet, false);
+});
+
+test('an unseen row has the dot and the class, a seen one the class only, and the selected one keeps aria-current', () => {
+  const item = { key: 'b1/g<1', kind: 'plan', title: 'T', nwo: 'acme/widget', since: T0 };
+  const un = todoReadRowHtml(item, null, 'b1/g<1', T0 + 60, false, true);
+  assert.ok(un.includes('class="todo-row is-unseen"') && un.includes('<span class="todo-unseen" role="img" aria-label="未読"></span>') && un.includes('aria-current="true"'));
+  const seen = todoReadRowHtml(item, null, null, T0 + 60, false, false);
+  assert.ok(seen.includes('class="todo-row is-seen"') && !seen.includes('todo-unseen'));
+  // Nothing is unseen unless it is said.
+  assert.ok(!todoReadRowHtml(item, null, null, T0 + 60).includes('todo-unseen'));
+});
+
+test('the list asks unseenOf for each item by its mark key and time, and marks every kind of row', () => {
+  const it = todoItems({ doc: unseenDoc() });
+  const asked = [];
+  const html1 = todoListHtml(it, { unseenOf: (key, since) => { asked.push([key, since]); return key === 'b1/g1' || key === 'b1/g2'; }, gateOf: key => (key === 'b1/g2' ? gate('g2', 'question', 2, { quick: true, focus: 'Q?', options: ['answer'] }) : null) });
+  assert.deepEqual(asked.map(a => a[0]).sort(), ['b1/g1', 'b1/g2', 'clean:b1/s9']);
+  assert.equal(html1.split('class="todo-unseen"').length - 1, 2);
+  assert.ok(/class="todo-quick todo-clean is-seen"/.test(html1) && /class="todo-quick is-unseen"/.test(html1) && /class="todo-row is-unseen"/.test(html1));
+  // The default draws nothing unseen.
+  assert.ok(!todoListHtml(it).includes('todo-unseen'));
+  const prompt = todoItems({ doc: withRows([{ board: 'b1', task: { id: 't5', title: 'T5' }, session: { id: 's5', kind: 'worker', worktree: '/w/s5', present: true, phaseAt: T0, prompt: { id: 'p1', kind: 'choice', question: 'Which?', options: [{ key: '1', label: 'A' }] } } }]) });
+  assert.ok(todoPromptRowHtml(prompt.prompts[0], false, true).includes('todo-prompt is-unseen') && todoPromptRowHtml(prompt.prompts[0], false, true).includes('todo-unseen'));
+  assert.ok(todoPromptRowHtml(prompt.prompts[0]).includes('todo-prompt is-seen'));
+});
+
+/* ── 回答済み ── */
+
+const answeredGate = (id, extra = {}) => ({ id, _slug: 'b1', kind: 'plan', title: `Plan ${id}`, focus: 'Go ahead?', decision: 'approve', answeredAt: stamp(T0), ...extra });
+
+test('an answered gate has a key of its own that never meets a waiting gate\'s', () => {
+  assert.equal(todoAnsweredKey('b1', 'g1'), 'answered:b1/g1');
+  assert.equal(todoIsAnsweredKey('answered:b1/g1'), true);
+  assert.equal(todoIsAnsweredKey('b1/g1'), false);
+  assert.equal(todoIsAnsweredKey(null), false);
+});
+
+test('how it was answered: the points sent, the choice picked, else the decision in the history\'s words', () => {
+  assert.equal(todoAnswerText(answeredGate('g1')), '承認した');
+  assert.equal(todoAnswerText(answeredGate('g1', { decision: 'changes' })), '差し戻した');
+  assert.equal(todoAnswerText(answeredGate('g1', { decision: 'choice', choice: 'b', choices: [{ id: 'a', label: 'A' }, { id: 'b', label: 'Bの案' }] })), 'Bの案');
+  assert.equal(todoAnswerText(answeredGate('g1', { decision: 'choice', choice: 'z', choices: [] })), 'z');
+  assert.equal(todoAnswerText(answeredGate('g1', { decision: undefined })), '回答済み');
+  assert.ok(todoAnswerText(answeredGate('g1', { handoff: { count: 2 } })).includes('2 件'));
+  assert.equal(todoAnsweredLine(answeredGate('g1'), T0 + 3 * 3600), '承認した · 3時間前に回答');
+  assert.equal(todoAnsweredLine(answeredGate('g1', { answeredAt: 'x' }), T0), '承認した');
+});
+
+test('an answered row is in the seen look with the answer under it, selects by its own key, and has no dot', () => {
+  const row = todoAnsweredRowHtml(answeredGate('g1'), 'answered:b1/g1', T0 + 120);
+  assert.ok(row.includes('class="todo-row is-seen todo-answered"') && row.includes('data-todo-sel="answered:b1/g1"') && row.includes('aria-current="true"'));
+  assert.ok(row.includes('Plan g1') && row.includes('Go ahead?') && row.includes('承認した · 2分前に回答') && !row.includes('todo-unseen'));
+  assert.ok(!todoAnsweredRowHtml(answeredGate('g1'), null, T0).includes('aria-current'));
+  const evil = todoAnsweredRowHtml(answeredGate('g<1', { _slug: 'b"1', title: '<img onerror=x>', focus: '<b>' }), null, T0);
+  assert.ok(!evil.includes('<img') && !evil.includes('<b>') && evil.includes('&lt;img') && evil.includes('answered:b&quot;1/g&lt;1'));
+});
+
+test('the read-only foot is one short line of the answer and when; the comment is its own escaped block for the end of the body', () => {
+  const g = answeredGate('g1', { comment: '<script>x</script>\nline 2' });
+  const foot = todoAnsweredFootHtml(g, T0 + 60);
+  assert.ok(foot.includes('<b>承認した</b>') && foot.includes('1分前に回答') && !foot.includes('コメント') && !foot.includes('<script>') && !foot.includes('<button'));
+  const block = todoAnsweredCommentHtml(g);
+  assert.ok(block.includes('<h4>コメント</h4>') && block.includes('&lt;script&gt;x&lt;/script&gt;\nline 2') && !block.includes('<script>'));
+  assert.equal(todoAnsweredCommentHtml(answeredGate('g1')), '');
+});
+
+test('an answered diff gate has the control that opens the whole diff, and no other gate does', () => {
+  const html1 = todoAnsweredDiffHtml(answeredGate('g1', { kind: 'diff', diff: 'diff --git a b' }));
+  assert.ok(html1.includes('data-qc-open="diff"') && html1.includes('差分を全部見る'));
+  assert.equal(todoAnsweredDiffHtml(answeredGate('g1', { kind: 'diff' })), '');
+  assert.equal(todoAnsweredDiffHtml(answeredGate('g1', { diff: 'x' })), '');
+});
+
+test('the section is a closed header until opened; open it lists the rows, and says loading, none, or what could not be read', () => {
+  const closed = todoAnsweredSectionHtml({ open: false });
+  assert.ok(closed.includes('aria-expanded="false"') && closed.includes('data-todo-ans-toggle') && closed.includes('回答済み<') && !closed.includes('todo-row') && !closed.includes('aria-controls'));
+  // The number is of what was read.
+  assert.ok(todoAnsweredSectionHtml({ open: false, rows: [answeredGate('g1')] }).includes('回答済み (1)'));
+  const open = todoAnsweredSectionHtml({ open: true, rows: [answeredGate('g1'), answeredGate('g2')], sel: 'answered:b1/g2', now: T0 });
+  assert.ok(open.includes('aria-expanded="true"') && open.includes('aria-controls="todo-ans-body"') && open.includes('回答済み (2)') && open.includes('id="todo-ans-body"'));
+  assert.equal(open.split('todo-answered"').length - 1, 2);
+  assert.equal(open.split('aria-current').length - 1, 1);
+  assert.ok(todoAnsweredSectionHtml({ open: true, rows: null, loading: true }).includes('読み込み中'));
+  // While a board has not answered: the rows so far, the loading line, and neither the number nor the "none" line.
+  const some = todoAnsweredSectionHtml({ open: true, rows: [answeredGate('g1')], loading: true, now: T0 });
+  assert.ok(some.includes('todo-answered') && some.includes('読み込み中') && !some.includes('(1)') && !some.includes('回答したものはありません'));
+  assert.ok(!todoAnsweredSectionHtml({ open: true, rows: [], loading: true }).includes('回答したものはありません'));
+  assert.ok(todoAnsweredSectionHtml({ open: true, rows: [] }).includes('回答したものはありません'));
+  // A board that failed is said, and is not "none", nor a number.
+  const failed = todoAnsweredSectionHtml({ open: true, rows: [], notes: ['acme/<w> の回答済みを読めませんでした: HTTP 500'] });
+  assert.ok(failed.includes('HTTP 500') && failed.includes('acme/&lt;w&gt;') && !failed.includes('回答したものはありません') && !failed.includes('(0)'));
+  assert.ok(!todoAnsweredSectionHtml({ open: true, rows: [answeredGate('g1')], notes: ['x'] }).includes('(1)'));
+});
+
+test('answered gates are not selectable and are in no count', () => {
+  const it = todoItems({ doc: unseenDoc() });
+  assert.ok(todoSelectable(it).every(k => !todoIsAnsweredKey(k)));
+  assert.equal(it.count, 3);
+  assert.ok(todoMarkEntries(it).every(e => !todoIsAnsweredKey(e.key)));
 });

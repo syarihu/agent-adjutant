@@ -117,6 +117,33 @@ pub(super) fn list_modified_since(dir: &Path, since: SystemTime) -> Vec<Gate> {
     gates
 }
 
+/// The gates of `shelf` for a caller that must not take "could not list" for "none": a shelf
+/// that was never created is empty, but a directory that exists and cannot be read is an error.
+/// A single file that cannot be read or parsed is skipped, as `list` skips it.
+pub(super) fn list_checked(dir: &Path) -> Result<Vec<Gate>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot list {}: {e}", dir.display())),
+    };
+    let mut gates: Vec<Gate> = Vec::new();
+    for entry in entries {
+        // An error part way through the listing is an error too, not a shorter list.
+        let entry = entry.map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
+        if entry.path().extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        if let Some(gate) = std::fs::read_to_string(entry.path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Gate>(&text).ok())
+        {
+            gates.push(gate);
+        }
+    }
+    gates.sort_by(|a, b| a.opened_at.cmp(&b.opened_at));
+    Ok(gates)
+}
+
 pub(super) fn list_where(dir: &Path, wanted: impl Fn(&str) -> bool) -> Vec<Gate> {
     let mut gates: Vec<Gate> = match std::fs::read_dir(dir) {
         Ok(entries) => entries

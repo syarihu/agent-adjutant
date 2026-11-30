@@ -2,13 +2,19 @@
 
 use std::path::Path;
 
-use super::store::{dir, list_where};
+use super::store::{dir, list_checked, list_where};
 use super::*;
 
 /// Every gate on `shelf`, oldest first — which for the open shelf is the order they should
 /// be worked through.
 pub fn list(root: &Path, slug: &str, shelf: Shelf) -> Vec<Gate> {
     list_where(&dir(root, slug, shelf), |_| true)
+}
+
+/// `list`, but a shelf directory that exists and cannot be listed is an error rather than an empty
+/// answer (a shelf never created is empty). A file in it that cannot be parsed is still skipped.
+pub fn list_checked_shelf(root: &Path, slug: &str, shelf: Shelf) -> Result<Vec<Gate>, String> {
+    list_checked(&dir(root, slug, shelf))
 }
 
 /// The gates of one kind on `shelf`, told apart by their file names before any is read. For
