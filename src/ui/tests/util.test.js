@@ -87,7 +87,7 @@ test('md with labelItems splits a `label: text` item and leaves other items alon
     assert.ok(!md(src, on).includes('qc-li-label'), src);
   }
   // A `*` in a plain label is emphasis that is not closed in it; an underscore in an identifier is not.
-  for (const src of ['- **Risk: data loss**', '- *Risk*: data loss', '- ~~Risk: data loss~~']) assert.ok(!md(src, on).includes('qc-li-label'), src);
+  for (const src of ['- **Risk: data loss**', '- *Risk*: data loss', '- ~~Risk: data loss~~', '- **src/x.js:64** the parser', '- **Risk: data loss** occurs on retry']) assert.ok(!md(src, on).includes('qc-li-label'), src);
   assert.strictEqual(md('- snake_case: x', on), `<ul>${item('snake_case', 'x')}</li></ul>`);
   // The closing `**` must be followed by a colon or a space, and something must follow: `**API**s` is a bold word, `**Cache**:` is bold text.
   for (const src of ['- **API**s remain compatible', '- **Cache**:', '- **Cache**: : x', '- Done. Next: go', '- Done! Next: go']) {

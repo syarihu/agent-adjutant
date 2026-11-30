@@ -98,9 +98,10 @@ function md(src, opts = {}) {
     const unesc = l => l.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
     const plain = l => l.length > 0 && [...unesc(l)].length <= 40 && !/[。！？`\[\]]|[.!?](\s|$)|:\/\//.test(l);
     // The closing `**` has to be followed by a colon or a space, so `**API**s` is a bold word, not a label; the text after it must not
-    // be empty or start with a colon.
+    // be empty or start with a colon. A colon inside the bold text (`**src/x.js:64**`, `**Risk: data loss** occurs`) means the bold is
+    // not a label, so the item is left whole.
     let m = /^\*\*([^*]+?)[:：]?\*\*(?:\s*[:：]\s*|\s+)(?![:：])(\S.*)$/.exec(text);
-    if (m && plain(m[1].trim())) return [m[1].trim(), m[2]];
+    if (m && !/[:：]/.test(m[1]) && plain(m[1].trim())) return [m[1].trim(), m[2]];
     m = /^([^:：]+?)(?::\s+|：\s*)(?![:：])(\S.*)$/.exec(text);
     // A `*` or `~` in the plain label is emphasis or strikethrough opened and not closed there (`**Risk: data loss**`, `~~Risk: x~~`), so
     // it is not a label; `_` is left alone, as it is in identifiers.
