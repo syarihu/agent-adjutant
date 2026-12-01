@@ -190,6 +190,10 @@ function onWorkTermHeadClick(e) {
     const task = isTaskRef(nav.task) ? taskById(nav.task) : null;
     return task ? openTaskDetail(task, b) : undefined;
   }
+  if (act === 'qa') {
+    const task = isTaskRef(nav.task) ? taskById(nav.task) : null;
+    return task ? qaSideToggle(task) : undefined;
+  }
   if (act === 'parent') {
     const p = workSelectedParent(workSelected());
     return p ? openWorkParentDetail(p, b) : undefined;

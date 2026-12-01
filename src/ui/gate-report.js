@@ -19,25 +19,19 @@ function reportDocument(html) {
   return html.slice(0, at) + meta + html.slice(at);
 }
 
-/* Show the report of gate `g` in a layer of its own. The layer opens at once and the report is read after: it goes to the frame as a
-   blob rather than as `srcdoc`, for the address of a `srcdoc` frame is the page's, token included. It is fetched with the token in a
-   header, which is the only way the server hands it out. */
-function openGateReport(g, opener, title) {
-  const key = `html-report:${gateRef(g)}`;
+/* The body of a report's layer: the frame the report is shown in, a note that it is sandboxed, and the place for an error. Shared by every
+   layer that shows a report (the dialog's, and the sidebar's in qa-side-view.js). */
+const GATE_REPORT_BODY = '<div class="qc-report"><div class="qc-report-h"><span class="material-symbols-outlined" aria-hidden="true">lock</span>worker が書いた HTML（自己完結 · sandbox で表示）</div>'
+  + '<iframe class="qc-report-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="レポート"></iframe><p class="qc-report-err" hidden></p></div>';
+
+/* Reads the report of gate `g` into the layer `elOf()` gives (null when there is none any more), whichever stack that layer belongs to. It
+   goes to the frame as a blob rather than as `srcdoc`, for the address of a `srcdoc` frame is the page's, token included. It is fetched
+   with the token in a header, which is the only way the server hands it out. Returns the function that ends it: it revokes the blob's
+   address, and a report still on its way is dropped. Call it when the layer goes. */
+function loadGateReport(g, elOf) {
   let url = null;
   let closed = false;
-  const release = () => {
-    closed = true;
-    if (url) URL.revokeObjectURL(url);
-    url = null;
-  };
-  const pushed = dialogStack.push({
-    key, opener, title: `レポート — ${title}`, sub: esc(g.report || ''), cls: 'qd-report', onClose: release,
-    body: '<div class="qc-report"><div class="qc-report-h"><span class="material-symbols-outlined" aria-hidden="true">lock</span>worker が書いた HTML（自己完結 · sandbox で表示）</div>'
-      + '<iframe class="qc-report-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="レポート"></iframe><p class="qc-report-err" hidden></p></div>',
-  });
-  if (!pushed) return false;
-  const layer = () => (closed ? null : dialogStack.layerEl(key));
+  const layer = () => (closed ? null : elOf());
   const fail = why => {
     const el = layer();
     if (!el?.isConnected) return;
@@ -64,5 +58,22 @@ function openGateReport(g, opener, title) {
       fail(e?.message || String(e));
     }
   })();
+  return () => {
+    closed = true;
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+  };
+}
+
+/* Show the report of gate `g` in a layer of the dialog's stack. The layer opens at once and the report is read after. */
+function openGateReport(g, opener, title) {
+  const key = `html-report:${gateRef(g)}`;
+  let stop = null;
+  const pushed = dialogStack.push({
+    key, opener, title: `レポート — ${title}`, sub: esc(g.report || ''), cls: 'qd-report', onClose: () => stop?.(),
+    body: GATE_REPORT_BODY,
+  });
+  if (!pushed) return false;
+  stop = loadGateReport(g, () => dialogStack.layerEl(key));
   return true;
 }

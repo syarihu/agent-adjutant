@@ -30,9 +30,10 @@
   /* A dialog opening (D1): `display` turns from none, so the keyframes run on open. The backdrop and the blur behind are not animated,
      and closing is instant; focus lands as the dialog opens, the animation does not wait for it. */
   dialog[open] { animation: mo-pop-in 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
-  /* The layer that becomes the top of the dialog stack (D2): from the right going on, from the left coming back. */
-  .qd-layer.mo-from-right { animation: mo-from-right 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
-  .qd-layer.mo-from-left { animation: mo-from-left 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
+  /* The layer that becomes the top of the dialog stack (D2), or of the sidebar of answered questions (qa-side-view.js): from the right going
+     on, from the left coming back. */
+  .qd-layer.mo-from-right, .wk-qa-layer.mo-from-right { animation: mo-from-right 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
+  .qd-layer.mo-from-left, .wk-qa-layer.mo-from-left { animation: mo-from-left 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
   /* The menus and popovers that open on hover or a press: the organisation switch, the repository filter, the TODO's and a stack's
      popover. Each turns from display: none, so this runs on every open; refilling one while open does not replay it. A soft,
      decelerating drop out of a slight blur (M3's emphasized-decelerate curve); closing stays instant. */

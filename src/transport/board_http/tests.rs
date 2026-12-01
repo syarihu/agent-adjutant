@@ -145,6 +145,32 @@ fn the_page_has_one_question_dialog_with_the_card_and_the_stack() {
 }
 
 #[test]
+fn the_page_has_one_sidebar_of_answered_questions_beside_the_middle_terminal() {
+    // One sidebar, one handle and one holder for the layers, inside the work view and after the terminal's section.
+    for id in [
+        "id=\"wk-qa\"",
+        "id=\"wk-qa-resize\"",
+        "class=\"wk-qa-layers\"",
+    ] {
+        assert_eq!(UI_HTML.matches(id).count(), 1, "{id}");
+    }
+    let at = |piece: &str| UI_HTML.find(piece).unwrap();
+    assert!(at("id=\"wk-term\"") < at("id=\"wk-qa\""));
+    assert!(at("id=\"wk-qa\"") < at("id=\"todo-view\""));
+    // The list is the task detail's own rows, so the pure half comes after them; the page's half after the task detail's, whose card it
+    // builds, and after the report's loader; and the stylesheet before motion.css, which plays the layers' entrances.
+    assert!(at("function tdAnsweredOf") < at("const qaAnsweredOf"));
+    assert!(at("function dialogStackCore") < at("const QA_SIDE"));
+    assert!(at("function taskDetailCardParts") < at("const qaSide = "));
+    assert!(at("function loadGateReport") < at("const qaSide = "));
+    assert!(at("function bindWidthHandle") < at("const qaSide = "));
+    assert!(at(".wk-qa {") < at("@keyframes mo-from-right"));
+    // The heading's button is the last of its buttons and is toggled from the heading's own click handler.
+    assert!(UI_HTML.contains("qaSideButtonOf(task)"));
+    assert!(UI_HTML.contains("if (act === 'qa')"));
+}
+
+#[test]
 fn the_page_shows_a_tasks_read_through_in_the_middle() {
     // The tabs and the read-through are one each: a second copy would be a second place to type into.
     for id in [

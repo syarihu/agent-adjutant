@@ -62,18 +62,18 @@
 .td-layer .td-row h5 { margin: 6px 0 2px; font-size: 13px; }
 .td-layer .td-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 
-/* A question that was answered. */
-.td-layer .td-qa { align-self: stretch; border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container-low); }
-.td-layer .td-qa-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 2px; font-size: 12.5px; }
-.td-layer .td-qa-at { flex: none; min-width: 70px; white-space: nowrap; font-family: var(--font-mono); font-size: 11px; color: var(--md-sys-color-on-surface-variant); }
-.td-layer .td-qa-head .qc-kind { flex: none; font-size: 12px; }
-.td-layer .td-qa-q { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.td-layer .td-qa-body { padding: 2px 12px 10px 90px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.td-layer .td-qa-pick { display: flex; align-items: center; gap: 4px; font-weight: 700; color: var(--md-sys-color-primary); }
-.td-layer .td-qa-pick .material-symbols-outlined { font-size: 16px; }
-.td-layer .td-qa-others { font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
-.td-layer .td-qa-comment { white-space: pre-wrap; font-size: 12.5px; }
-.td-layer .td-qa-card { padding: 2px 8px; font-size: 12px; }
+/* A question that was answered; also in the sidebar of 「いまの仕事」 (qa-side.css). */
+:is(.td-layer, .wk-qa) .td-qa { align-self: stretch; border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container-low); }
+:is(.td-layer, .wk-qa) .td-qa-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 2px; font-size: 12.5px; }
+:is(.td-layer, .wk-qa) .td-qa-at { flex: none; min-width: 70px; white-space: nowrap; font-family: var(--font-mono); font-size: 11px; color: var(--md-sys-color-on-surface-variant); }
+:is(.td-layer, .wk-qa) .td-qa-head .qc-kind { flex: none; font-size: 12px; }
+:is(.td-layer, .wk-qa) .td-qa-q { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(.td-layer, .wk-qa) .td-qa-body { padding: 2px 12px 10px 90px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+:is(.td-layer, .wk-qa) .td-qa-pick { display: flex; align-items: center; gap: 4px; font-weight: 700; color: var(--md-sys-color-primary); }
+:is(.td-layer, .wk-qa) .td-qa-pick .material-symbols-outlined { font-size: 16px; }
+:is(.td-layer, .wk-qa) .td-qa-others { font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
+:is(.td-layer, .wk-qa) .td-qa-comment { white-space: pre-wrap; font-size: 12.5px; }
+:is(.td-layer, .wk-qa) .td-qa-card { padding: 2px 8px; font-size: 12px; }
 
 /* 詳細 */
 .td-layer .td-kv { margin: 0; display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 12.5px; }
@@ -88,5 +88,5 @@
   .td-layer .td-split { grid-template-columns: 1fr; }
   .td-layer .td-toc { position: static; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
   .td-layer .td-row { grid-template-columns: 1fr; gap: 6px; }
-  .td-layer .td-qa-body { padding-left: 12px; }
+  :is(.td-layer, .wk-qa) .td-qa-body { padding-left: 12px; }
 }

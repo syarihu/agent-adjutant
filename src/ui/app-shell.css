@@ -134,3 +134,6 @@
 @media (max-width: 720px) {
   [data-shell="app"] body:not(.panel-pop) #task-panel { top: var(--app-titlebar, 0px); }
 }
+
+/* The answered questions beside the terminal (qa-side.css): a column like the docked panel, so it takes the same veil. */
+[data-shell="app"] .wk-qa { background: var(--app-veil); }

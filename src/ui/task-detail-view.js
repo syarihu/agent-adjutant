@@ -221,17 +221,36 @@ function drawTaskDetailFollow() {
 
 /* ── the table of contents and the layers over the detail ── */
 
+/* The card of a question as it was asked, read only: { head, body } for a layer, built the same way wherever it is shown (over the detail
+   here, in the sidebar of qa-side-view.js). The panel's renderers are cleaned of what answers, as the detail's own are. */
+function taskDetailCardParts(g) {
+  const c = questionCardHtml(g, { ...questionCtxOf(g), key: gateKey(g), readOnly: true });
+  const how = `<p class="tp-muted td-was">${esc(`${when(g.answeredAt)} に ${taskDetailPickText(g)}`)}</p>`;
+  return { head: c.head, body: taskDetailClean(c.body + how, new Map(), false) };
+}
+
+/* What a `data-qc-open` button of such a card opens, besides the HTML report (gate-report.js has its own way in): `{ layer }` with the
+   title and the body, or `{ why }` when it cannot be shown, or null for a kind this does not open. `g` is the gate the card was drawn
+   from and `task` its task. */
+function taskDetailLayerOf(what, g, task) {
+  if (what === 'issue') {
+    const issue = issueLayerOf(task, task?.issueUrl ? issueNumberOf(task.issueUrl) : '');
+    return issue ? { layer: issue } : { why: 'Issue の本文は保存されていません' };
+  }
+  if (what === 'report') return { layer: { title: `レポート — ${task?.title || g.title || ''}`, body: `<div class="body">${md(g.body)}</div>` } };
+  return null;
+}
+
 /* The card of a question as it was asked, read only, over the detail. */
 function openTaskDetailCard(info, ref, opener) {
   const g = gatesOf(info.task).find(x => gateRef(x) === ref);
   if (!g) return note('開く', true, 'この質問の記録は読めません');
   const key = `was:${ref}`;
   if (dialogStack.has(key)) return;
-  const c = questionCardHtml(g, { ...questionCtxOf(g), key: gateKey(g), readOnly: true });
-  const how = `<p class="tp-muted td-was">${esc(`${when(g.answeredAt)} に ${taskDetailPickText(g)}`)}</p>`;
+  const { head, body } = taskDetailCardParts(g);
   taskDetailCards.set(key, { g, task: info.task });
   dialogStack.push({
-    key, head: c.head, body: taskDetailClean(c.body + how, new Map(), false), opener,
+    key, head, body, opener,
     // The detail under it was not drawn while it was covered: it is, once it is on top again.
     onClose: layer => { taskDetailCards.delete(layer.key); setTimeout(taskDetailFollow); },
   });
@@ -275,16 +294,12 @@ function onTaskDetailCardLayerClick(e) {
   if (!was) return;
   e.stopPropagation();
   const { g, task } = was;
-  const title = task?.title || g.title || '';
-  if (open.dataset.qcOpen === 'issue') {
-    const issue = issueLayerOf(task, task?.issueUrl ? issueNumberOf(task.issueUrl) : '');
-    if (!issue) return note('開く', true, 'Issue の本文は保存されていません');
-    return void dialogStack.push({ key: `issue:${layer.dataset.qdKey}`, opener: open, ...issue });
-  }
-  if (open.dataset.qcOpen === 'html-report') return void openGateReport(g, open, title);
-  if (open.dataset.qcOpen === 'report') {
-    return void dialogStack.push({ key: `report:${layer.dataset.qdKey}`, opener: open, title: `レポート — ${title}`, body: `<div class="body">${md(g.body)}</div>` });
-  }
+  const what = open.dataset.qcOpen;
+  if (what === 'html-report') return void openGateReport(g, open, task?.title || g.title || '');
+  const made = taskDetailLayerOf(what, g, task);
+  if (!made) return;
+  if (made.why) return note('開く', true, made.why);
+  dialogStack.push({ key: `${what}:${layer.dataset.qdKey}`, opener: open, ...made.layer });
 }
 questionDialogEl().addEventListener('click', e => withPanelState(() => onTaskDetailCardLayerClick(e)), true);
 

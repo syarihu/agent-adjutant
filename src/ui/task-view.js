@@ -23,13 +23,15 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
   // After a failure the entry waits out `retryAt`: every poll redraws, and each would ask again.
   if (entry && entry.key !== key && entry.retryAt > Date.now() && entry.failedKey === key) return entry;
   if (!entry || entry.key !== key) {
-    entry = histories[hk] = { key, answered: entry?.answered || [], records: entry?.records || [], loaded: !!entry?.loaded };
+    // `okKey` is the key the last successful read was for, kept across keys: `loaded` is true from the first read on, and says nothing about the current key.
+    entry = histories[hk] = { key, answered: entry?.answered || [], records: entry?.records || [], loaded: !!entry?.loaded, okKey: entry?.okKey ?? null };
     const mine = entry;
     boardApi(base, `/api/tasks/${encodeURIComponent(task.id)}/history`).then(data => {
       if (histories[hk] !== mine) return;
       mine.answered = data.answered || [];
       mine.records = data.records || [];
       mine.loaded = true;
+      mine.okKey = key;
       historyFailed.delete(hk);
       redrawHistoryOf(task.id);
     }).catch(e => {
@@ -43,6 +45,8 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
       // done off the footer.
       if (!historyFailed.has(hk)) note(`経過を取得できませんでした: ${e.message}`, true);
       historyFailed.add(hk);
+      // The sidebar of answered questions says the read failed now, not when the retry below flips it back to waiting.
+      if (typeof qaSideFollow === 'function') qaSideFollow();
       // Nothing else redraws a quiet board, so the view asks again itself — while no comment
       // is being typed, since a redraw would cut an IME composition short.
       setTimeout(() => redrawHistoryOf(task.id), 30000);
@@ -56,6 +60,8 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
 function redrawHistoryOf(id) {
   if ((view === 'board' || view === 'work') && selectedTaskId === id) renderTaskPanel();
   if (typeof taskDetailFollow === 'function') taskDetailFollow();
+  // The heading's 「質問と回答」 and the sidebar of answered questions count what the history holds.
+  if (typeof renderWorkTerm === 'function') renderWorkTerm();
 }
 
 /* A record from /api/state has no diff, only `diffSize`; the diff is the history's copy of the
