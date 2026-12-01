@@ -39,7 +39,7 @@ run([
 run(read('question-card.js'), 'question-card.js');
 run(read('task-detail.js'), 'task-detail.js');
 const T = vm.runInContext(`({ tocDialogHtml, tocActiveKey, taskDetailSub, taskDetailNowText, taskOverviewHtml, taskChangesHtml, taskHistoryHtml,
-  taskDetailKvHtml, taskDetailGroups, taskDetailPickText })`, ctx);
+  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf })`, ctx);
 
 const count = (h, needle) => h.split(needle).length - 1;
 const task = {
@@ -241,4 +241,14 @@ test('what comes from a task or a gate is escaped', () => {
     + T.tocDialogHtml({ title: evil, sub: [evil], now: evil, groups: [{ key: evil, icon: 'info', label: evil, html: '' }] }).body;
   assert.ok(!h.includes('<img'));
   assert.ok(h.includes('&lt;img'));
+});
+
+test('tdAnsweredOf keeps the gates that asked a person and were answered, oldest answer first', () => {
+  const a = { id: 'a', kind: 'question', wait: true, decision: 'choice', answeredAt: '20260922T070000Z' };
+  const b = { id: 'b', kind: 'verify', wait: true, decision: 'approve', answeredAt: '20260922T060000Z' };
+  const record = { id: 'r', kind: 'diff', wait: false, decision: 'approve', answeredAt: '20260922T050000Z' };
+  const undecided = { id: 'u', kind: 'plan', wait: true };
+  const waiting = { id: 'w', kind: 'plan', wait: true, decision: 'approve', answeredAt: '20260922T080000Z' };
+  const got = T.tdAnsweredOf([a, record, undecided, waiting, b], g => g.id === 'w');
+  assert.deepEqual(got.map(g => g.id), ['b', 'a']);
 });

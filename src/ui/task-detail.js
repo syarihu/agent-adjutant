@@ -124,6 +124,13 @@ function tdFoundHtml(result) {
   return result.body ? `<div class="body">${md(result.body)}</div>` : '';
 }
 
+/* The questions of a task that were asked and answered, oldest answer first: the gates that did ask a person (`wait` is not false), are
+   not waiting now and carry a decision. The 質問と回答 row and the sidebar of 「いまの仕事」 (qa-side.js) both list these. */
+function tdAnsweredOf(all, isWaiting) {
+  return all.filter(g => g.wait !== false && !isWaiting(g) && g.decision)
+    .sort((a, b) => (a.answeredAt || '').localeCompare(b.answeredAt || ''));
+}
+
 /* The 概要 group. `all` is every gate of the task, oldest first. `ctx`: isWaiting(g), plan (the plan gate shown, or null), issueNumber,
    nowText, waiting (the gates asking a person now, oldest first). A row with nothing to say is left out, except 依頼, 質問と回答 and いま. */
 function taskOverviewHtml(task, all, ctx = {}) {
@@ -148,8 +155,7 @@ function taskOverviewHtml(task, all, ctx = {}) {
     if (found) rows.push(tdRow('search', '調べたこと', found));
   }
   // 質問と回答
-  const asked = all.filter(g => g.wait !== false && !isWaiting(g) && g.decision)
-    .sort((a, b) => (a.answeredAt || '').localeCompare(b.answeredAt || ''));
+  const asked = tdAnsweredOf(all, isWaiting);
   rows.push(tdRow('forum', '質問と回答', asked.length ? asked.map(tdAnswerHtml).join('') : '<span class="tp-muted">まだありません</span>'));
   // いま
   let now = ctx.nowText ? `<div>${esc(ctx.nowText)}</div>` : '';

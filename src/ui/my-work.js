@@ -1462,6 +1462,8 @@ let boardSideShown = false;
    places the address's selection is read. */
 function syncBoardSide() {
   const on = boardSideOn();
+  // The sidebar of answered questions belongs to 「いまの仕事」: it is shut, not animated, when the view is left or the board's own sidebar comes.
+  if ((view !== 'work' || on) && typeof qaSideShut === 'function') qaSideShut();
   const workView = wk('work-view');
   if (workView) workView.style.display = view === 'work' || on ? 'grid' : 'none';
   document.body.classList.toggle('board-side', on);
@@ -1544,7 +1546,7 @@ function workTermMoreItems(s) {
 
 /* The heading over the terminal. It is pinned: nothing in it depends on the questions, so its height never moves the terminal.
    A hub's has its status in one line; the buttons are at the right end (a task's Issue and PR, then `workTermHeadActsHtml`, and a
-   worker's ⋯ menu, clicked in work-term-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
+   worker's ⋯ menu, clicked in work-term-view.js, and for a task with answered questions 「質問と回答」, which opens the sidebar of qa-side-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
 function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null) {
   const agent = own ? [own.agent, own.agentSession?.model].filter(Boolean).join(' · ') : '';
   const stateWord = own && own.kind !== 'hub' ? STATE_LABEL[sessionState(own)] || '' : '';
@@ -1562,7 +1564,9 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
     task: !!task, ownRead: taskRead.headMode, parent: !!workSelectedParent(sel), hub: !!hub, ide: linked,
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
-  }) + workTermMoreHtml(workTermMoreItems(own));
+  }) + workTermMoreHtml(workTermMoreItems(own))
+    // The sidebar of answered questions: the last button, after the ⋯ menu. Its `aria-expanded` is set on the button (qaSyncButton), not here.
+    + (task ? (({ count, keep }) => qaButtonHtml(count, false, { keep }))(qaSideButtonOf(task)) : '');
   return acts ? `<div class="wk-head-main">${main}</div><span class="wk-head-acts">${acts}</span>` : main;
 }
 
@@ -1587,7 +1591,7 @@ function renderWorkTerm() {
 }
 
 function drawWorkTerm() {
-  if (!workTermOn()) return;
+  if (!workTermOn()) return void qaSideShut();
   const review = nav.list === 'review';
   // Review requests turned off in the display settings: the review list's middle says so, whatever PR the address names.
   const hiddenReview = review && !prefs.useReviews;
@@ -1598,13 +1602,14 @@ function drawWorkTerm() {
   wk('wk-mid-empty').hidden = !empty;
   // No session's terminal stays in the middle under the review list.
   if (empty && review) { disposeTermSlot(workTerm); workTerm.board = null; }
-  if (hiddenReview) return;
+  if (hiddenReview) { qaSideRender(null); return; }
   // From the address, not `selectedTaskId`, which lags while the PR's record is still on its way (pr-panel.js).
   // A review request's middle is its read-through, with tabs of its own (pr-panel.js).
   if (isPrRef(nav.task)) {
     setWorkTermPart('ask', wk('wk-term-ask'), '');
     setWorkTermPart('fabs', wk('wk-term-fabs'), '');
     setWorkTermPart('askStatus', wk('wk-term-ask-status'), '');
+    qaSideRender(null);
     return renderPrRead(othersById(prIdOfRef(nav.task)));
   }
   const sel = workSelected();
@@ -1624,7 +1629,14 @@ function drawWorkTerm() {
   const moreOpen = !!moreMenu && !moreMenu.hidden && workHeadFor === headFor;
   workHeadFor = headFor;
   const moreFocus = moreOpen ? document.activeElement?.closest?.('#wk-term-head [data-wk-more-act]')?.dataset.wkMoreAct : null;
+  // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button) is put back on the
+  // same button of the new heading, if it has one. (A choice in the ⋯ menu is put back below.)
+  const held = document.activeElement?.closest?.('#wk-term-head button');
+  const heldAt = !held ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
+    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : null;
   setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
+  if (heldAt && !held.isConnected) wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
+  qaSideRender(task);
   if (moreOpen && typeof openWorkMore === 'function' && wk('wk-term-head').querySelector('.wk-more-menu')?.hidden) {
     openWorkMore({ focus: false });
     if (moreFocus) wk('wk-term-head').querySelector(`[data-wk-more-act="${CSS.escape(moreFocus)}"]:not(:disabled)`)?.focus();

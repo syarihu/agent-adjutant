@@ -52,7 +52,7 @@ const PREF_KEY = 'adj-board-split';
 // dialog instead, and panelWidth is how wide the docked panel is; all three are remembered per browser;
 // reviewNext is whether answering a gate in 「いまの仕事」 opens the next new row;
 // listWidth is how wide the list column is; railHidden is whether it is hidden in 「いまの仕事」 (the toggle at the head of the middle);
-// boardSideWidth is how wide the terminal beside the board is; questionWide is whether the question dialog is widened to the window;
+// boardSideWidth is how wide the terminal beside the board is; qaSideWidth how wide the sidebar of answered questions is; questionWide is whether the question dialog is widened to the window;
 // boardView is 'list' or 'cols' and boardGroup whether the list groups セルフレビュー by parent Issue; boardColWidth is the least width of a column in the columns view, boardListCols the widths (px, by id) of the list's columns that were set.
 const prefs = Object.assign({ boardsFolded:[], panelDock:'right', panelDialog:false, panelWidth:520, reviewNext:true,
   workFolded:[], othersRepo:'', railHidden:false, questionWide:false },
@@ -82,6 +82,8 @@ prefs.listWidth = Math.min(560, Math.max(240, Number(prefs.listWidth) || 330));
 delete prefs.railWidth;
 // The terminal beside the board: its width is clamped when read, and to the window when it is applied (applyLayout).
 prefs.boardSideWidth = Math.min(1400, Math.max(360, Number(prefs.boardSideWidth) || 640));
+// The sidebar of answered questions in 「いまの仕事」 (qa-side-view.js): clamped when read, and to the window when it is applied.
+prefs.qaSideWidth = Math.min(900, Math.max(320, Number(prefs.qaSideWidth) || 420));
 delete prefs.workListWidth;
 delete prefs.workGroup;
 // The repository the 「レビュー」 list is narrowed to (lower case; '' is すべて).
