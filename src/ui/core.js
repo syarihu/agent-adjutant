@@ -823,8 +823,10 @@ async function refresh(force = false) {
   if (view === 'work') {
     // The popover over the list follows the work document too.
     refreshOthers(force);
+    // The rail's TODO badge follows the work document here too: red is the news that something arrived, and this view is where
+    // the page usually is.
     if (todo.popOpen) refreshWork(force).then(todoPoll);
-    else refreshWork(force);
+    else refreshWork(force).then(() => todoFollow());
     // A task's PR has a read-through of its own, whose state the heading's button says (task-read-view.js).
     taskReadRefresh(force);
     if (nav.board === 'all' || !nav.board) return;

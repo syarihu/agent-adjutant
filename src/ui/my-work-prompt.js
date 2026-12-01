@@ -82,8 +82,9 @@ function workPromptHtml(p, opts = {}) {
   return `<div class="qc-quick wk-prompt" data-wk-prompt-box="${esc(key)}">${qcIcon(icon)}<b class="qc-quick-text">${esc(text)}</b>${factHtml}<span class="qc-spacer"></span><span class="qc-quick-btns">${buttons}</span></div>`;
 }
 
-/* A prompt waiting on a session as its own TODO row: question, buttons, and repository origin. */
-function todoPromptRowHtml(item, busy = false) {
+/* A prompt waiting on a session as its own TODO row: question, buttons, and repository origin. `unseen` is whether the person has not
+   seen it yet (todo.js: the dot and the look). */
+function todoPromptRowHtml(item, busy = false, unseen = false) {
   const promptHtml = workPromptHtml(item.prompt, {
     sessionId: item.sessionId,
     boardSlug: item.board,
@@ -91,7 +92,7 @@ function todoPromptRowHtml(item, busy = false) {
     titled: true,
     busy,
   });
-  return `<div class="todo-quick todo-prompt" data-todo-key="${esc(item.key)}">${promptHtml}<div class="todo-from">${esc(item.nwo)}</div></div>`;
+  return `<div class="todo-quick todo-prompt${todoUnseenClass(unseen)}" data-todo-key="${esc(item.key)}">${todoUnseenDot(unseen)}${promptHtml}<div class="todo-from">${esc(item.nwo)}</div></div>`;
 }
 
 /* Sends the selected option key to the session pane via POST /api/sessions/<id>/prompt.

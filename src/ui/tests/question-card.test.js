@@ -140,6 +140,8 @@ test('steps are marked done only where the worker says so once one does; 前に�
   assert.equal(count(c.body, '<span class="qc-chip ok">済</span>'), 1);
   assert.equal(questionEarlierHtml(g, { task: { approvedPlan: { decision: 'approve' } } }), '');
   assert.ok(questionEarlierHtml(g, { task: { approvedPlan: { comment: 'fine' } } }).includes('計画を承認した — fine'));
+  // A card looked back at does not say what the task's plan says now.
+  assert.equal(questionEarlierHtml(g, { historical: true, task: { approvedPlan: { comment: 'fine' } } }), '');
   assert.equal(questionEarlierHtml({ ...g, kind: 'result' }, { task: { approvedPlan: { comment: 'fine' } } }), '');
 });
 
@@ -153,6 +155,10 @@ test('a verify card shows the commands, the failed output, the manual checks and
   assert.ok(c.body.includes('2回目で通過'));
   assert.ok(c.body.includes('<details open') && c.body.includes('boom'));
   assert.ok(c.body.includes('data-manual-gate="v1"') && c.body.includes('data-manual-index="0"'));
+  assert.ok(!/<input type="checkbox"[^>]* disabled/.test(c.body));
+  // Read only (an answered gate looked back at): the checks are shown and cannot be ticked.
+  const ro = questionCardHtml(g, { readOnly: true });
+  assert.ok(/<input type="checkbox"[^>]* disabled/.test(ro.body) && ro.body.includes('open the page'));
   assert.ok(c.body.includes('動かし方') && c.body.includes('adj serve'));
   assert.ok(c.foot.includes('data-qc-ide'));
   assert.ok(c.body.includes('計画とやったこと'));

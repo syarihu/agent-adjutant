@@ -287,6 +287,29 @@ fn ids_claimed_in_the_same_second_do_not_collide() {
 }
 
 #[test]
+fn a_checked_listing_says_empty_for_a_shelf_never_made_and_an_error_for_one_that_cannot_be_read() {
+    let (_sandbox, ctx) = hub();
+    let slug = &ctx.repo.slug;
+    // Never created: nothing was answered.
+    assert_eq!(
+        list_checked_shelf(&ctx.state, slug, Shelf::Answered).map(|g| g.len()),
+        Ok(0)
+    );
+    let mut answered = gate(Kind::Plan);
+    answered.id = "a".to_string();
+    save(&ctx, Shelf::Answered, &answered).unwrap();
+    assert_eq!(
+        ids(list_checked_shelf(&ctx.state, slug, Shelf::Answered).unwrap()),
+        ["a"]
+    );
+    // The place of the shelf is a file: it exists and cannot be listed.
+    let dir = ctx.state.join("gates").join(slug).join("answered");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "x").unwrap();
+    assert!(list_checked_shelf(&ctx.state, slug, Shelf::Answered).is_err());
+}
+
+#[test]
 fn listing_is_oldest_first_so_the_queue_is_worked_in_order() {
     let (_sandbox, ctx) = hub();
     for (id, at) in [

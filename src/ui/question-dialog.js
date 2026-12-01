@@ -163,10 +163,33 @@ function questionCtxOf(g) {
   };
 }
 
-/* `questionCtxOf`, read from the board's own state when the gate is one a source holds and the page's state does not. */
-function questionCtxFor(g) {
-  const key = gateKey(g);
+/* The context of a card for a gate answered some time ago (the TODO's 回答済み), as it was and not as the task is now: the task is the one the
+   gate names on its own board (never found by worktree, which may be a later task's), and what comes from the task's latest approved plan, the
+   AI 下読み of its current PR and the earlier-plan note are left out. With no state of the board read, or no such task, it is the gate alone. */
+function questionCtxHistorical(g, data) {
+  const task = (data && withViewState(data, () => (g.task ? taskOfGate(g) : null))) || null;
+  const board = g._slug ? boards.find(b => b.slug === g._slug) : null;
+  const snap = task?.issueSnapshot;
+  const url = task?.issueUrl || snap?.url || '';
+  return {
+    task,
+    plan: g.kind === 'plan' ? g : null,
+    planIsRecord: false,
+    historical: true,
+    read: null,
+    nwo: board?.nwo || '',
+    key: gateKey(g),
+    issue: { number: url ? issueNumberOf(url) : '', url, hasBody: !!snap?.body },
+    now: Date.now() / 1000,
+    ticked: manualChecked,
+  };
+}
+
+/* `questionCtxOf`, read from the board's own state when the gate is one a source holds and the page's state does not. `key` is what the
+   card carries when that is not the gate's own key (an answered gate's card in the TODO), so a layer opened from it is built from the same data. */
+function questionCtxFor(g, key = gateKey(g)) {
   const found = questionSourceOf(key);
+  if (found?.historical) return questionCtxHistorical(g, found.data);
   const src = view === 'todo' ? found : (state.gates || []).some(x => gateKey(x) === key) ? null : questionSourceFresh(found);
   return src?.data ? withViewState(src.data, () => questionCtxOf(g)) : questionCtxOf(g);
 }
@@ -224,7 +247,7 @@ function questionOpenLayer(what, root) {
   const key = root.closest('[data-qc-gate]')?.dataset.qcGate;
   const g = key && (questionBase?.key === key ? questionBase.g : questionLive(key));
   if (!g) return note('開く', true, 'この質問は、いま読めません');
-  const ctx = questionBase?.key === key ? questionBase.ctx : questionCtxFor(g);
+  const ctx = questionBase?.key === key ? questionBase.ctx : questionCtxFor(g, key);
   const title = ctx.task?.title || g.title || '';
   const layer = { key: `${what}:${key}`, opener: root };
   if (what === 'diff') {

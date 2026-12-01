@@ -40,6 +40,38 @@ body.view-todo #wk-rate { display: none; }
 .todo-title { font-size: 13px; font-weight: 800; line-height: 1.35; overflow-wrap: anywhere; }
 .todo-ask { font-size: 12.5px; color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
 
+/* Seen or not (todo.js, 「What was seen」): an unseen row keeps the weight and a dot at its corner; a seen one is quieter. The selected row keeps its own colours. */
+.todo-row, .todo-quick { position: relative; }
+.todo-row { padding-right: 22px; }
+.todo-unseen {
+  position: absolute; top: 8px; right: 10px; width: 6px; height: 6px; border-radius: var(--md-shape-corner-full);
+  background: var(--md-sys-color-error); pointer-events: none;
+}
+.todo-row.is-seen .todo-title, .todo-quick.is-seen .qc-quick-text { font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
+.todo-row.is-seen .todo-kind, .todo-row.is-seen .todo-from { color: var(--md-sys-color-on-surface-variant); }
+.todo-row.is-seen .todo-kind i { opacity: .55; }
+.todo-row[aria-current="true"] .todo-title, .todo-row[aria-current="true"] .todo-kind { color: inherit; }
+
+/* 回答済み: the gates answered lately, at the bottom of the list, closed until opened. */
+.todo-ans-sec { margin-top: 14px; border-top: 1px solid var(--md-sys-color-outline-variant); padding-top: 6px; }
+.todo-ans-head {
+  display: flex; align-items: center; gap: 4px; width: 100%; padding: 6px 4px; border: 0; border-radius: var(--md-shape-corner-sm); background: transparent;
+  color: var(--md-sys-color-on-surface-variant); font: inherit; font-size: 12px; font-weight: 800; text-align: left; cursor: pointer;
+}
+.todo-ans-head:hover { background: var(--md-sys-color-surface-container-high); }
+.todo-ans-head:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.todo-ans-head .material-symbols-outlined { font-size: 18px; transition: transform .2s; transform: rotate(-90deg); }
+.todo-ans-head[aria-expanded="true"] .material-symbols-outlined { transform: none; }
+.todo-ans { display: block; font-size: 11.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
+.todo-ans-diff { margin: 12px 0 0; }
+.todo-ans-foot { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 8px; padding: 14px 16px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+.todo-ans-foot .material-symbols-outlined { color: var(--md-sys-color-primary); }
+.todo-ans-foot b { color: var(--md-sys-color-on-surface); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.todo-ans-comment-block { margin: 16px 0 8px; padding-top: 10px; border-top: 1px solid var(--md-sys-color-outline-variant); }
+.todo-ans-comment-block h4 { margin: 0 0 4px; font-size: 12px; font-weight: 800; color: var(--md-sys-color-on-surface-variant); }
+.todo-ans-comment { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.todo-ans-foot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* The popover: beside the rail's entry; placed by todo-view.js. */
 .todo-pop {
   position: fixed; z-index: 40; display: flex; flex-direction: column; max-height: 320px; overflow: hidden;

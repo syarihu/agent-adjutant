@@ -23,7 +23,9 @@ use super::sessions::{
     start_session,
 };
 use crate::board::Server;
-use crate::board::view::{Lines, state, task_history, task_read};
+use crate::board::view::{
+    ANSWERED_DAYS_DEFAULT, ANSWERED_DAYS_MAX, Lines, answered_gates, state, task_history, task_read,
+};
 
 // ── routing ──────────────────────────────────────────────────────────
 
@@ -84,6 +86,10 @@ pub(super) enum Route<Id = String> {
     AnswerGate(String),
     /// `GET <id>/report`: the HTML report a gate carries.
     GateReport(String),
+    /// `GET /api/gates/answered?days=N`: the gates answered in the last N days, newest first.
+    AnsweredGates {
+        days: u32,
+    },
     Terminal(Id),
 }
 
@@ -158,6 +164,9 @@ impl<'a> Route<&'a str> {
             && let Some(rest) = path.strip_prefix("/api/gates/")
         {
             return Ok(match rest.split('/').collect::<Vec<_>>()[..] {
+                ["answered"] => Some(Route::AnsweredGates {
+                    days: answered_days(req.param("days"))?,
+                }),
                 [id, "report"] if !id.is_empty() => Some(Route::GateReport(id.to_string())),
                 _ => None,
             });
@@ -290,6 +299,7 @@ impl<'a> Route<&'a str> {
             Route::Worktree(action) => Route::Worktree(action),
             Route::AnswerGate(id) => Route::AnswerGate(id),
             Route::GateReport(id) => Route::GateReport(id),
+            Route::AnsweredGates { days } => Route::AnsweredGates { days },
         })
     }
 }
@@ -343,6 +353,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         }
         Route::Asset(kind, body) => http::respond(out, 200, kind, body.as_bytes()),
         Route::TaskHistory(id) => reply(out, Ok::<_, String>(task_history(server, &id))),
+        Route::AnsweredGates { days } => reply(out, answered_gates(server, days)),
         Route::TaskFindings(id) => reply(out, review_findings(server, &id)),
         Route::RelayFindings(id) => reply(out, relay_findings(server, &id, &req.body)),
         Route::FetchIssue(id) => reply(out, fetch_issue(server, &id)),
@@ -388,6 +399,18 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
 
 pub(super) fn no_such_route(out: &mut impl Write) -> std::io::Result<()> {
     http::json(out, 404, &json!({ "error": "no such route" }).to_string())
+}
+
+/// `days` of `/api/gates/answered`: 7 when absent, a whole number otherwise (not a word, which is
+/// refused rather than read as the default), held to 1 through the most the board reads.
+fn answered_days(raw: Option<&str>) -> Result<u32, String> {
+    let Some(raw) = raw else {
+        return Ok(ANSWERED_DAYS_DEFAULT);
+    };
+    let days: u32 = raw
+        .parse()
+        .map_err(|_| "days must be a whole number".to_string())?;
+    Ok(days.clamp(1, ANSWERED_DAYS_MAX))
 }
 
 /// A command's answer, as the page sees it. An error is a 400 with the message in it rather
