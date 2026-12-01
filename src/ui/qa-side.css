@@ -2,15 +2,16 @@
    A sidebar in #work-view's second column: the terminal keeps the first and gives way as the sidebar grows. Its layers are the dialog's
    (`.qd-layer`, `.qd-head`, `.qd-body`), made to fit a narrow column. Loaded before motion.css, which plays the layers' entrances. */
 
-#work-view { grid-template-columns: minmax(0, 1fr) auto; }
+/* The work area is the container the sidebar measures itself against: in this view the task panel can take a column on the right, so the
+   window's width less the rail and the list is not the room there is (qa-side-view.js measures the same element). */
+#work-view { grid-template-columns: minmax(0, 1fr) auto; container-type: inline-size; }
 #work-view > .wk-term { grid-column: 1; }
 
-/* The width the person set (--wk-qa-w, on the body), within the room the window leaves: the terminal always keeps 240px beside the rail and
-   the list (qa-side.js says "no room" for a work area under 560px and the sidebar is not offered there). The widened state is the wider of that and all of
+/* The width the person set (--wk-qa-w, on the body), within the work area: the terminal always keeps 240px of it (qa-side.js says "no room" for a work area under 560px and the sidebar is not offered there). The widened state is the wider of that and all of
    the room but 360px, so widening never makes it narrower. The content is as wide as the sidebar will be and is clipped on the left while the width is on its way (it is animated
    from script), so the text does not reflow as it comes. */
 .wk-qa {
-  --wk-qa-norm: min(var(--wk-qa-w, 420px), calc(100vw - var(--rail-w, 0px) - var(--list-w, 0px) - 240px));
+  --wk-qa-norm: min(var(--wk-qa-w, 420px), calc(100cqw - 240px));
   --wk-qa-eff: var(--wk-qa-norm);
   grid-column: 2; grid-row: 1;
   position: relative; min-width: 0; min-height: 0; overflow: hidden; width: var(--wk-qa-eff);
@@ -19,7 +20,7 @@
 }
 /* `display` is not set above, but a sidebar that is shown is a column of its own. */
 .wk-qa[hidden] { display: none; }
-.wk-qa.is-wide { --wk-qa-eff: max(var(--wk-qa-norm), calc(100vw - var(--rail-w, 0px) - var(--list-w, 0px) - 360px)); }
+.wk-qa.is-wide { --wk-qa-eff: max(var(--wk-qa-norm), calc(100cqw - 360px)); }
 .wk-qa .qa-wide-btn[hidden] { display: none; }
 .wk-qa-inner { position: absolute; top: 0; bottom: 0; right: 0; width: calc(var(--wk-qa-eff) - 1px); display: flex; flex-direction: column; min-height: 0; }
 .wk-qa-layers { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
