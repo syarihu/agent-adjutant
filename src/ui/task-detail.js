@@ -95,7 +95,8 @@ function tdKindChip(kind) {
 function tdAnswerHtml(g) {
   const others = taskDetailOthers(g);
   return '<div class="td-qa">'
-    + `<div class="td-qa-head"><span class="td-qa-at" title="${esc(ago(g.answeredAt))}">${esc(when(g.answeredAt))}</span>${tdKindChip(g.kind)}<span class="td-qa-q">${esc(tdQuestionOf(g))}</span></div>`
+    + `<div class="td-qa-head"><span class="td-qa-at" title="${esc(ago(g.answeredAt))}">${esc(when(g.answeredAt))}</span>${tdKindChip(g.kind)}</div>`
+    + `<div class="td-qa-q">${esc(tdQuestionOf(g))}</div>`
     + '<div class="td-qa-body">'
     + `<div class="td-qa-pick">${TD_ICON('check')}<span>${esc(taskDetailPickText(g))}</span></div>`
     + (others.length ? `<div class="td-qa-others">ほかの選択肢: ${esc(others.join(' / '))}</div>` : '')
