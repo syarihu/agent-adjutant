@@ -181,6 +181,7 @@ test('the questions answered are listed oldest first with the pick, the others, 
   assert.ok(h.includes('data-td-card="q1"') && h.includes('data-td-card="q0"'));
   assert.ok(!h.includes('data-td-card="rc"') && !h.includes('data-td-card="op"'));
   assert.ok(h.includes('qc-kind'));
+  assert.match(h, /<div class="td-qa-head"><span class="td-qa-at"[^>]*>[^<]*<\/span><span class="qc-kind">(?:(?!<\/div>)[^])*<\/div><div class="td-qa-q">Pick one<\/div><div class="td-qa-body">/);
   // The waiting one is in いま, with the hint and no way to answer.
   assert.ok(h.includes('「設計レビュー」 Open') && h.includes('答えるのは、ターミナルの上の質問か TODO からです'));
   assert.equal(count(h, '答えるのは'), 1);

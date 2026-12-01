@@ -41,9 +41,8 @@
 .wk-qa .tp-lastmsg > .body { overflow: auto; max-height: 20em; overflow-wrap: anywhere; }
 .wk-qa .diff { overflow-x: auto; }
 
-/* The list: a question each, drawn as the task detail draws it, with its text starting nearer the edge than in the dialog's wider rows. */
+/* The list: a question each, drawn as the task detail draws it. */
 .wk-qa-list { display: flex; flex-direction: column; gap: 10px; }
-.wk-qa .wk-qa-list .td-qa-body { padding-left: 12px; }
 .wk-qa .td-was { margin: 12px 0 0; }
 
 /* The report fills the layer: the frame takes the height that is left rather than the dialog's 70vh. */
