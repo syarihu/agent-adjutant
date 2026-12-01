@@ -401,3 +401,64 @@ test('a plan kept as a record (Stop at none) is not called approved; an approved
   const shown = card(g, { task: { ...task, approvedPlan: approved }, plan: approved });
   assert.ok(shown.body.includes('計画は承認済み') && !shown.body.includes('承認なしで記録'));
 });
+
+/* The tone of a part and of a sub-heading: the CSS reads it from the class (question-card.css). */
+const section = (h, title) => {
+  const m = new RegExp(`<section class="qc-stage ([^"]*)">(?:(?!</section>)[\\s\\S])*?<span>${title}</span>`).exec(h);
+  assert.ok(m, title);
+  return m[1];
+};
+
+test('every part of the card carries a tone', () => {
+  const plan = card(planGate).body;
+  assert.ok(section(plan, 'あなたの依頼').includes('qc-tone-primary'));
+  assert.ok(section(plan, '調べたこと').includes('qc-tone-tertiary'));
+  assert.ok(section(plan, '計画').includes('qc-tone-success'));
+  const result = card({ id: 'r2', kind: 'result', title: 'R', wait: true, options: ['ack'], focus: 'ok?', sections: [{ heading: '結論', body: 'x' }] }).body;
+  assert.ok(section(result, '調査結果').includes('qc-tone-tertiary'));
+  const diff = card({ id: 'd1', kind: 'diff', title: 'D', wait: true, options: ['approve'], diff: DIFF, focus: 'ok?' }, { task: { ...task, approvedPlan: { ...planGate, wait: false, decision: 'approve', comment: 'go' } }, plan: { ...planGate, wait: false, decision: 'approve', comment: 'go' } }).body;
+  assert.ok(section(diff, '計画とやったこと').includes('qc-tone-success'));
+  assert.ok(section(diff, '前に決まっていること').includes('qc-tone-neutral'));
+  const dispatch = card({ id: 'x1', kind: 'dispatch', title: 'X', wait: true, options: ['approve'], focus: 'ok?', facts: ['Base: main'] }).body;
+  assert.ok(section(dispatch, 'hub の読み取り').includes('qc-tone-neutral'));
+});
+
+test('sub-headings take the tone of what they say, else the part\'s', () => {
+  const body = card({ ...planGate, kind: 'plan', body: 'a report' }).body;
+  const tone = title => new RegExp(`<h4 class="qc-sub( qc-tone-\\w+)?"><span[^>]*>[^<]*</span><span>${title}`).exec(body)?.[1]?.trim();
+  assert.equal(tone('問題'), 'qc-tone-error');
+  assert.equal(tone('懸念点'), 'qc-tone-warning');
+  assert.equal(tone('決めたこと'), 'qc-tone-success');
+  const g = { id: 'd2', kind: 'diff', title: 'D', wait: true, options: ['approve'], diff: DIFF, focus: 'ok?', findings: [
+    { severity: 'must', text: 'a', outcome: 'open' }, { severity: 'want', text: 'b', outcome: 'declined', reason: 'no' }] };
+  const d = card(g).body;
+  assert.ok(/qc-sub qc-tone-warning"><span[^>]*>rule<\/span><span>残っている指摘/.test(d));
+  assert.ok(/qc-sub qc-tone-neutral"><span[^>]*>block<\/span><span>見送った指摘/.test(d));
+  // 見てほしいところ names no tone: it inherits the part's.
+  assert.ok(d.includes('見てほしいところ'));
+  assert.ok(/<h4 class="qc-sub"><span[^>]*>visibility<\/span><span>見てほしいところ/.test(d));
+});
+
+test('a worker section is a heading of its own, escaped, with its body under it', () => {
+  const g = { ...planGate, sections: [{ heading: 'Why <x> loops', body: 'a <b>b</b>', stage: 'found' }, { heading: 'Plan <y>', body: 'z', stage: 'plan' }] };
+  const c = card(g).body;
+  assert.ok(c.includes('<h4 class="qc-sec-h">Why &lt;x&gt; loops</h4><div class="body">'));
+  assert.ok(c.includes('<h4 class="qc-sec-h">Plan &lt;y&gt;</h4>'));
+  assert.ok(!c.includes('<x>') && !c.includes('<y>') && !c.includes('<b>b</b>'));
+  const dispatch = card({ id: 'x2', kind: 'dispatch', title: 'X', wait: true, options: ['approve'], focus: 'ok?', sections: [{ heading: 'Read <q>', body: 'x' }] }).body;
+  assert.ok(dispatch.includes('<h4 class="qc-sec-h">Read &lt;q&gt;</h4>'));
+});
+
+test('the worker\'s lists split `label: text` items; the person\'s own request does not', () => {
+  const g = { ...planGate, sections: [{ heading: 'H', body: '- Cache: keeps the last 64 results\n- plain item', stage: 'found' }], unsure: '- Rounding: not sure' };
+  const c = card(g).body;
+  assert.ok(c.includes('<li class="qc-li-label-item"><span class="qc-li-label">Cache</span><span class="qc-li-desc">keeps the last 64 results</span>'));
+  assert.ok(c.includes('<li>plain item</li>'));
+  assert.ok(c.includes('<span class="qc-li-label">Rounding</span>'));
+  assert.ok(!card(g, { task: { ...task, body: '- Ask: this' } }).body.includes('qc-li-label">Ask'));
+});
+
+test('the question band splits `label: text` items of what the worker asked', () => {
+  const h = questionAskHtml({ focus: '- Cache: how long to keep it?\n- Size: 64 entries' }, {});
+  assert.ok(h.includes('<span class="qc-li-label">Cache</span><span class="qc-li-desc">how long to keep it?</span>'), h);
+});

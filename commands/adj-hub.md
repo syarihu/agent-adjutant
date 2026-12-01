@@ -2721,7 +2721,9 @@ with no open point skips the gate: "When `autopilot` is on").
    the `facts` and `decided` lines of the form `<label>: <value>` as the two-column table 「hub の読み取り」
    on the start check, so keep one item per line as `- Label: value` (labels in the person's language:
    e.g. やること, 完了条件, 止める所, Issue); its buttons are 着手する / 直す / やめる (approve / changes /
-   reject), or one per choice with 直す and やめる after them; 直す is sent only with a comment.
+   reject), or one per choice with 直す and やめる after them; 直す is sent only with a comment. Write
+   the `sections` and `body` of this gate as the "Writing for the card" rule in the gate
+   section of `adj skill adj-worker` says: one topic per section, the point first, short bullets.
 
    ```bash
    adj gate open --file '{main}/.claude/gate-{task_id}.json' --json && rm '{main}/.claude/gate-{task_id}.json'

@@ -29,9 +29,16 @@ const qcReportButton = g => (g.report && !g.quick
   ? `<button type="button" class="qc-link qc-report-open" data-qc-open="html-report">${qcIcon('description')}<span>レポートを開く</span></button>` : '');
 const qcChips = facts => (facts || []).length ? `<div class="qc-chips">${facts.map(f => `<span class="qc-chip">${esc(f)}</span>`).join('')}</div>` : '';
 
-/* A part of the card: drawn only when it has something in it. */
-const qcStage = (icon, title, inner, cls = '') => (inner ? `<section class="qc-stage${cls ? ` ${cls}` : ''}"><h3>${qcIcon(icon)}<span>${esc(title)}</span></h3>${inner}</section>` : '');
-const qcSub = (icon, title) => `<h4 class="qc-sub">${qcIcon(icon)}<span>${esc(title)}</span></h4>`;
+/* The worker's text, drawn as markdown with `label: text` list items split into a label and a description (see `md`). */
+const qcMd = src => md(src, { labelItems: true });
+
+/* A part of the card: drawn only when it has something in it. Every part has a tone (primary, tertiary, success or neutral), which the
+   CSS turns into the colour of its icon chip, its section headings and its labels. The sub-headings inside inherit it unless they name
+   a tone of their own (error, warning, success, primary, neutral). */
+const qcStage = (icon, title, inner, tone, cls = '') => (inner ? `<section class="qc-stage qc-tone-${tone}${cls ? ` ${cls}` : ''}"><h3>${qcIcon(icon)}<span>${esc(title)}</span></h3>${inner}</section>` : '');
+const qcSub = (icon, title, tone = '') => `<h4 class="qc-sub${tone ? ` qc-tone-${tone}` : ''}">${qcIcon(icon)}<span>${esc(title)}</span></h4>`;
+/* A section the worker wrote: its heading as a heading of its own (a short rule in the part's tone under it), then the body. */
+const qcSectionHtml = s => `<h4 class="qc-sec-h">${esc(s.heading)}</h4><div class="body">${qcMd(s.body)}</div>`;
 
 /* The files a unified diff touches, with the lines each gained and lost. `prParseDiff` reads the paths Git quotes, too. */
 const qcDiffFiles = diff => prParseDiff(diff).map(f => ({ path: f.path, add: f.add, del: f.del }));
@@ -39,7 +46,7 @@ const qcDiffFiles = diff => prParseDiff(diff).map(f => ({ path: f.path, add: f.a
 /* What the question says as its heading: what the worker asked, else the gate's title when a task gives the card its own title (or the
    title would be written twice), else a fixed question for the kind. HTML. */
 function questionAskHtml(g, ctx = {}) {
-  if (String(g.focus ?? '').trim()) return md(g.focus);
+  if (String(g.focus ?? '').trim()) return qcMd(g.focus);
   if (ctx.task?.title && String(g.title ?? '').trim()) return esc(g.title);
   return esc(QUESTION_ASK_OF_KIND[g.kind] || QUESTION_ASK_OF_KIND.question);
 }
@@ -52,7 +59,7 @@ function questionEarlierHtml(g, ctx = {}) {
   const choice = plan.choice ? (plan.choices || []).find(c => c.id === plan.choice) : null;
   if (!choice && !comment) return '';
   const line = choice ? `計画で『${choice.label}』を選んだ` : '計画を承認した';
-  return qcStage('history', '前に決まっていること', `<p class="qc-earlier">${esc(line)}${comment ? ` — ${esc(comment)}` : ''}</p>`);
+  return qcStage('history', '前に決まっていること', `<p class="qc-earlier">${esc(line)}${comment ? ` — ${esc(comment)}` : ''}</p>`, 'neutral');
 }
 
 /* The request in the person's own words, and the goal. */
@@ -62,7 +69,7 @@ function qcRequestHtml(g, ctx) {
   let h = '';
   if (task?.body) h += `<div class="qc-quote">${md(task.body)}</div>`;
   else if (task?.issueSnapshot?.title) h += `<div class="qc-quote"><b>${esc(task.issueSnapshot.title)}</b></div>`;
-  if (goal) h += `<div class="qc-goal">${qcIcon('flag')}<div>${md(goal)}</div></div>`;
+  if (goal) h += `<div class="qc-goal">${qcIcon('flag')}<div>${qcMd(goal)}</div></div>`;
   if (task) {
     const url = httpUrl(task.issueUrl || ctx.issue?.url);
     const num = ctx.issue?.number;
@@ -70,7 +77,7 @@ function qcRequestHtml(g, ctx) {
     if (ctx.issue?.hasBody ?? !!task.issueSnapshot?.body) h += `<button type="button" class="qc-link" data-qc-open="issue">${qcIcon('article')}<span>${esc(label)}</span></button>`;
     else if (url) h += `<a class="qc-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${qcIcon('open_in_new')}<span>${esc(`Issue${num ? ` #${num}` : ''} を GitHub で開く`)}</span></a>`;
   }
-  return h ? qcStage('person', 'あなたの依頼', h) : '';
+  return h ? qcStage('person', 'あなたの依頼', h, 'primary') : '';
 }
 
 /* Where a gate's `body` is read: in 調べたこと when the gate has no sections of its own (`found`), behind a link when it has and the kind is a
@@ -99,15 +106,15 @@ function qcFoundHtml(g, ctx, body) {
   const problem = g.kind === 'plan' ? g.problem : g.problem || ctx.plan?.problem;
   const found = qcSections(g, ctx).filter(s => s.stage !== 'plan');
   const rest = research ? found.slice(1) : found;
-  if (research && found.length) h += `<div class="qc-concl">${md(found[0].body)}</div>`;
-  if (problem) h += `${qcSub('error', '問題')}<div class="body">${md(problem)}</div>`;
-  for (const s of rest) h += `<h4>${esc(s.heading)}</h4><div class="body">${md(s.body)}</div>`;
+  if (research && found.length) h += `<div class="qc-concl">${qcMd(found[0].body)}</div>`;
+  if (problem) h += `${qcSub('error', '問題', 'error')}<div class="body">${qcMd(problem)}</div>`;
+  for (const s of rest) h += qcSectionHtml(s);
   if (!['diff', 'verify'].includes(g.kind)) h += qcChips(g.facts);
   const place = qcBodyPlace(g);
-  if (body && place === 'found') h += `<div class="body">${md(body)}</div>`;
+  if (body && place === 'found') h += `<div class="body">${qcMd(body)}</div>`;
   if (body && place === 'link') h += `<button type="button" class="qc-link" data-qc-open="report">${qcIcon('description')}<span>${g.report ? '本文を開く' : 'レポートを開く'}</span></button>`;
   h += qcReportButton(g);
-  return research ? qcStage('lightbulb', '調査結果', h) : qcStage('manage_search', '調べたこと', h);
+  return research ? qcStage('lightbulb', '調査結果', h, 'tertiary') : qcStage('manage_search', '調べたこと', h, 'tertiary');
 }
 
 /* The steps, in the worker's order, with 済 on those done. */
@@ -120,8 +127,8 @@ function qcFindingsHtml(g) {
   const row = f => `<li><span class="m3-pill ${f.severity === 'must' ? 'pill-warn' : 'pill-blue'} qc-sev">${esc(f.severity)}</span>${f.location ? `<code>${esc(f.location)}</code> ` : ''}${esc(f.text)}${f.reason ? `<div class="qc-step-detail">${esc(f.reason)}</div>` : ''}</li>`;
   const open = findings.filter(f => f.outcome === 'open');
   const declined = findings.filter(f => f.outcome === 'declined');
-  return (open.length ? qcSub('rule', `残っている指摘 ${open.length}件`) + `<ul class="qc-findings">${open.map(row).join('')}</ul>` : '')
-    + (declined.length ? qcSub('block', `見送った指摘 ${declined.length}件`) + `<ul class="qc-findings">${declined.map(row).join('')}</ul>` : '');
+  return (open.length ? qcSub('rule', `残っている指摘 ${open.length}件`, 'warning') + `<ul class="qc-findings">${open.map(row).join('')}</ul>` : '')
+    + (declined.length ? qcSub('block', `見送った指摘 ${declined.length}件`, 'neutral') + `<ul class="qc-findings">${declined.map(row).join('')}</ul>` : '');
 }
 
 function qcDiffHtml(g, ctx) {
@@ -180,16 +187,16 @@ function qcPlanHtml(g, ctx, body) {
   let h = '';
   if (approved) h += `<div class="qc-note">${ctx.planIsRecord ? '計画は承認なしで記録' : '計画は承認済み'}</div>`;
   if (steps.length) h += qcStepsHtml(steps, allDone);
-  if (decidedIsPlan) h += `<div class="body">${md(g.decided)}</div>`;
-  if (planDecided) h += `<div class="body">${md(planDecided)}</div>`;
-  for (const s of qcSections(g, ctx).filter(x => x.stage === 'plan')) h += `<h4>${esc(s.heading)}</h4><div class="body">${md(s.body)}</div>`;
+  if (decidedIsPlan) h += `<div class="body">${qcMd(g.decided)}</div>`;
+  if (planDecided) h += `<div class="body">${qcMd(planDecided)}</div>`;
+  for (const s of qcSections(g, ctx).filter(x => x.stage === 'plan')) h += qcSectionHtml(s);
   if (g.kind === 'diff') h += qcDiffHtml(g, ctx);
   if (g.kind === 'verify') h += qcVerifyHtml(g, ctx);
   // What the gate says that no part above took: `body` when 調べたこと did not use it, and what was decided.
-  if (body && qcBodyPlace(g) === 'report') h += qcSub('report', '報告') + `<div class="body">${md(body)}</div>`;
-  if (g.decided && !decidedIsPlan) h += qcSub('task_alt', '決めたこと') + `<div class="body">${md(g.decided)}</div>`;
-  if (g.unsure) h += qcSub('warning', '懸念点') + `<div class="qc-unsure">${md(g.unsure)}</div>`;
-  return qcStage('format_list_numbered', after ? '計画とやったこと' : '計画', h);
+  if (body && qcBodyPlace(g) === 'report') h += qcSub('report', '報告', 'primary') + `<div class="body">${qcMd(body)}</div>`;
+  if (g.decided && !decidedIsPlan) h += qcSub('task_alt', '決めたこと', 'success') + `<div class="body">${qcMd(g.decided)}</div>`;
+  if (g.unsure) h += qcSub('warning', '懸念点', 'warning') + `<div class="qc-unsure">${qcMd(g.unsure)}</div>`;
+  return qcStage('format_list_numbered', after ? '計画とやったこと' : '計画', h, 'success');
 }
 
 /* A line of a start check that reads `label: value`, as [label, value], else null. The label is at most 20 characters; a `://` after the
@@ -211,12 +218,12 @@ function qcDispatchReadHtml(g, body) {
   }
   let h = '';
   if (rows.length) h += `<dl class="qc-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${httpUrl(v) && !/\s/.test(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a>` : esc(v)}</dd>`).join('')}</dl>`;
-  if (other.length) h += `<div class="body">${md(other.join('\n'))}</div>`;
-  if (body) h += `<div class="body">${md(body)}</div>`;
-  if (g.unsure) h += qcSub('warning', '懸念点') + `<div class="qc-unsure">${md(g.unsure)}</div>`;
-  for (const s of g.sections || []) h += `<h4>${esc(s.heading)}</h4><div class="body">${md(s.body)}</div>`;
+  if (other.length) h += `<div class="body">${qcMd(other.join('\n'))}</div>`;
+  if (body) h += `<div class="body">${qcMd(body)}</div>`;
+  if (g.unsure) h += qcSub('warning', '懸念点', 'warning') + `<div class="qc-unsure">${qcMd(g.unsure)}</div>`;
+  for (const s of g.sections || []) h += qcSectionHtml(s);
   h += qcReportButton(g);
-  return qcStage('fact_check', 'hub の読み取り', h);
+  return qcStage('fact_check', 'hub の読み取り', h, 'neutral');
 }
 
 /* The head of the card: what kind of question, where it comes from, how long it has waited, and whose task it is. */

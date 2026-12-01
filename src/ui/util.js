@@ -58,8 +58,10 @@ const parkText = p => `${parkLabel(p)}${p?.text ? `（${p.text}）` : ''}`;
 
 /* Render markdown into safe HTML: headings (H1-H5), code blocks, tables, lists, blockquotes,
    horizontal rules, links, and inline decorations (bold, italic, strikethrough, inline code).
-   Escaping happens before parsing so untrusted HTML is never executed. */
-function md(src) {
+   Escaping happens before parsing so untrusted HTML is never executed.
+   `opts.labelItems` (off by default, so every other caller draws what it always did) splits a list item that reads `label: text` or
+   `**label** text` into a label and a description on its own line, so a list of long explanations does not read as one wall of text. */
+function md(src, opts = {}) {
   if (!src) return '';
   const lines = esc(src).split('\n');
   let html = '';
@@ -89,6 +91,23 @@ function md(src) {
     while (listStack.length) closeList();
   }
 
+  // `text` is already escaped. The label is short and plain: one with a sentence end, a code span, a link or a URL in it is a sentence
+  // that happens to hold a colon, and `http://...` is a URL, not the label "http". A `.` inside a word (`Node.js`) is not a sentence end.
+  // A colon in ASCII needs a space after it. The length is counted on the text as written, not as escaped (`&` is one character).
+  function splitLabel(text) {
+    const unesc = l => l.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
+    const plain = l => l.length > 0 && [...unesc(l)].length <= 40 && !/[。！？`\[\]]|[.!?](\s|$)|:\/\//.test(l);
+    // The closing `**` has to be followed by a colon or a space, so `**API**s` is a bold word, not a label; the text after it must not
+    // be empty or start with a colon. A colon inside the bold text (`**src/x.js:64**`, `**Risk: data loss** occurs`) means the bold is
+    // not a label, so the item is left whole.
+    let m = /^\*\*([^*]+?)[:：]?\*\*(?:\s*[:：]\s*|\s+)(?![:：])(\S.*)$/.exec(text);
+    if (m && !/[:：]/.test(m[1]) && plain(m[1].trim())) return [m[1].trim(), m[2]];
+    m = /^([^:：]+?)(?::\s+|：\s*)(?![:：])(\S.*)$/.exec(text);
+    // A `*` or `~` in the plain label is emphasis or strikethrough opened and not closed there (`**Risk: data loss**`, `~~Risk: x~~`), so
+    // it is not a label; `_` is left alone, as it is in identifiers.
+    return m && !/[*~]/.test(m[1]) && plain(m[1].trim()) ? [m[1].trim(), m[2]] : null;
+  }
+
   // An item `indent` columns in: an item two or more columns deeper than the open one starts a list inside it, a shallower one closes
   // the lists it is not nested in, and one at the open list's depth is its sibling (a list of the other kind there takes its place).
   function listItem(indent, tag, text) {
@@ -106,7 +125,10 @@ function md(src) {
       listStack.push({ tag, indent });
       html += `<${tag}>`;
     }
-    html += `<li>${inlineMd(text)}`;
+    const parts = opts.labelItems ? splitLabel(text) : null;
+    html += parts
+      ? `<li class="qc-li-label-item"><span class="qc-li-label">${inlineMd(parts[0])}</span><span class="qc-li-desc">${inlineMd(parts[1])}</span>`
+      : `<li>${inlineMd(text)}`;
   }
 
   // The columns a line is indented by, a tab counting as four.

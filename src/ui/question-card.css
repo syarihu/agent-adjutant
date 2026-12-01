@@ -53,9 +53,24 @@
 .qc-kind i { width: 8px; height: 8px; border-radius: var(--md-shape-corner-full); display: inline-block; }
 .qc-stage { padding: 16px 0; }
 .qc-stage + .qc-stage { border-top: 1px solid var(--md-sys-color-outline-variant); }
-.qc-stage h3 { margin: 0 0 10px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; color: var(--md-sys-color-on-surface); }
-.qc-stage h3 .material-symbols-outlined, .qc-sub .material-symbols-outlined { font-size: 18px; color: var(--md-sys-color-on-surface-variant); }
-.qc-stage h4 { margin: 12px 0 4px; font-size: 13px; font-weight: 700; }
+/* Each part has a tone, and what carries it (the title's icon chip, a section heading's rule, a list label) reads `--qc-tone`; a
+   sub-heading that names a tone of its own takes that one instead. Neutral is surface-container-high rather than secondary, which sits
+   too close to primary in the light theme. */
+.qc-tone-primary { --qc-tone: var(--md-sys-color-primary); --qc-tone-container: var(--md-sys-color-primary-container); }
+.qc-tone-tertiary { --qc-tone: var(--md-sys-color-tertiary); --qc-tone-container: var(--md-sys-color-tertiary-container); }
+.qc-tone-success { --qc-tone: var(--md-sys-color-success); --qc-tone-container: var(--md-sys-color-success-container); }
+.qc-tone-warning { --qc-tone: var(--md-sys-color-warning); --qc-tone-container: var(--md-sys-color-warning-container); }
+.qc-tone-error { --qc-tone: var(--md-sys-color-error); --qc-tone-container: var(--md-sys-color-error-container); }
+.qc-tone-neutral { --qc-tone: var(--md-sys-color-on-surface-variant); --qc-tone-container: var(--md-sys-color-surface-container-high); }
+/* A part's own heading only: `.qc-stage h3` would also match the markdown headings md() draws inside it. */
+.qc-stage > h3 { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 800; color: var(--md-sys-color-on-surface); }
+.qc-stage > h3 .material-symbols-outlined { flex: none; box-sizing: content-box; width: 20px; height: 20px; padding: 4px; border-radius: var(--md-shape-corner-full); display: inline-flex; align-items: center; justify-content: center; font-size: 18px; background: var(--qc-tone-container); color: var(--qc-tone); }
+.qc-sub .material-symbols-outlined { font-size: 18px; color: var(--qc-tone, var(--md-sys-color-on-surface-variant)); }
+/* A section the worker wrote: the heading stands out from the body text, and the short rule in the part's tone starts the block. It is
+   not a left bar, which .qc-quote and .qc-goal already use. */
+.qc-sec-h { margin: 22px 0 8px; padding-bottom: 5px; position: relative; font-size: 15px; font-weight: 800; color: var(--md-sys-color-on-surface); }
+.qc-sec-h::after { content: ""; position: absolute; left: 0; bottom: 0; width: 28px; height: 3px; border-radius: var(--md-shape-corner-full); background: var(--qc-tone); }
+.qc-stage > h3 + .qc-sec-h, .qc-stage > .qc-sec-h:first-of-type { margin-top: 4px; }
 .qc-sub { margin: 14px 0 6px; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
 .qc-quote { border-left: 3px solid var(--md-sys-color-outline-variant); padding: 2px 0 2px 14px; color: var(--md-sys-color-on-surface-variant); }
 .qc-quote > :first-child { margin-top: 0; }
@@ -86,7 +101,7 @@
 .qc-manual input { margin-top: 3px; }
 .qc-output { margin: 8px 0; padding: 8px 12px; border-radius: var(--md-shape-corner-sm); background: var(--md-sys-color-surface-container-low); }
 .qc-output summary { cursor: pointer; }
-.qc-unsure { padding: 10px 14px; border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
+.qc-unsure { --qc-tone: var(--md-sys-color-on-warning-container); padding: 10px 14px; border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
 .qc-unsure > :first-child { margin-top: 0; }
 .qc-unsure > :last-child { margin-bottom: 0; }
 /* The markdown the boxes above draw (md(), util.js) has no `.body` around it, and the page's reset takes the indent off its lists: their
@@ -95,6 +110,23 @@
 :is(.qc-unsure, .qc-ask, .qc-quote, .qc-goal, .qc-concl) :is(ul, ol) { margin: 4px 0; padding-left: 20px; }
 :is(.qc-unsure, .qc-ask, .qc-quote, .qc-goal, .qc-concl) :is(p, li), :is(#question-dialog, .wk-ask-scroll) .body :is(p, li) { overflow-wrap: anywhere; }
 :is(.qc-unsure, .qc-ask, .qc-quote, .qc-goal, .qc-concl, .body) li > :is(ul, ol) { margin: 2px 0 0; }
+/* Markdown inside a card's body: headings the worker writes in it come below a section heading (.qc-sec-h) in prominence. The order is section heading, `#` (h3), `##` (h4), then `###` and `####` (h5): the first
+   two bold in the part's tone, the last in the text colour, each a step smaller. The selectors are more specific
+   than review.css's `.body h3`. .qc-quote and .qc-ask keep their own colours. */
+.qc-stage :is(.body, .qc-concl, .qc-unsure) h3 { margin: 16px 0 4px; font-size: 14px; font-weight: 800; color: var(--qc-tone); }
+.qc-stage :is(.body, .qc-concl, .qc-unsure) h4 { margin: 14px 0 4px; font-size: 13.5px; font-weight: 700; color: var(--qc-tone); }
+.qc-stage :is(.body, .qc-concl, .qc-unsure) h5 { margin: 12px 0 4px; font-size: 13px; font-weight: 700; color: var(--md-sys-color-on-surface); }
+.qc-stage :is(.body, .qc-concl, .qc-unsure) :is(h3, h4, h5):first-child { margin-top: 0; }
+/* A little more air between the paragraphs and lists of a body than the page's own rules give. */
+.qc-stage .body :is(p, ul, ol) { margin: 8px 0; }
+.qc-stage .body li + li { margin-top: 4px; }
+.qc-stage .body li > :is(ul, ol) { margin: 4px 0 0; }
+.qc-stage .body > :first-child { margin-top: 0; }
+.qc-stage .body > :last-child { margin-bottom: 0; }
+/* A `label: explanation` item (md's `labelItems`): the label, then the explanation on a line of its own. */
+.qc-li-label { display: block; font-weight: 700; color: var(--qc-tone); }
+.qc-li-desc { display: block; }
+.qc-unsure .qc-li-label, .qc-ask .qc-li-label { color: inherit; }
 .qc-file { margin: 14px 0 4px; font-size: 12.5px; font-weight: 700; }
 .qc-file code { font: 12px var(--font-mono); }
 

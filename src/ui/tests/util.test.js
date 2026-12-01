@@ -70,3 +70,40 @@ test('mdPlain leaves what md does not read', () => {
   assert.strictEqual(mdPlain('`**kept**`'), '**kept**');
   assert.strictEqual(mdPlain('a \u00000\u0000 b \u00009\u0000 `x`'), 'a 0 b 9 x');
 });
+
+test('md with labelItems splits a `label: text` item and leaves other items alone', () => {
+  const on = { labelItems: true };
+  const item = (label, desc) => `<li class="qc-li-label-item"><span class="qc-li-label">${label}</span><span class="qc-li-desc">${desc}</span>`;
+  assert.strictEqual(md('- Cache: keeps results', on), `<ul>${item('Cache', 'keeps results')}</li></ul>`);
+  // Off by default: the same source is a plain item.
+  assert.strictEqual(md('- Cache: keeps results'), '<ul><li>Cache: keeps results</li></ul>');
+  assert.strictEqual(md('1. 原因：キャッシュが無い', on), `<ol>${item('原因', 'キャッシュが無い')}</li></ol>`);
+  // The bold markers only mark the label, which is drawn bold anyway.
+  assert.strictEqual(md('- **Cache**: keeps results', on), `<ul>${item('Cache', 'keeps results')}</li></ul>`);
+  assert.strictEqual(md('- **Cache:** keeps results', on), `<ul>${item('Cache', 'keeps results')}</li></ul>`);
+  assert.strictEqual(md('- **Cache** keeps results', on), `<ul>${item('Cache', 'keeps results')}</li></ul>`);
+  // Not a label: a URL, a code span, a sentence, a label too long, a colon with nothing after it, a bold item with nothing after it.
+  for (const src of ['- http://example.com/a', '- `a`: b', '- It was slow. Then: it broke', `- ${'x'.repeat(41)}: y`, '- Cache:', '- **Cache**', '- see [a](https://x.y): z']) {
+    assert.ok(!md(src, on).includes('qc-li-label'), src);
+  }
+  // A `*` in a plain label is emphasis that is not closed in it; an underscore in an identifier is not.
+  for (const src of ['- **Risk: data loss**', '- *Risk*: data loss', '- ~~Risk: data loss~~', '- **src/x.js:64** the parser', '- **Risk: data loss** occurs on retry']) assert.ok(!md(src, on).includes('qc-li-label'), src);
+  assert.strictEqual(md('- snake_case: x', on), `<ul>${item('snake_case', 'x')}</li></ul>`);
+  // The closing `**` must be followed by a colon or a space, and something must follow: `**API**s` is a bold word, `**Cache**:` is bold text.
+  for (const src of ['- **API**s remain compatible', '- **Cache**:', '- **Cache**: : x', '- Done. Next: go', '- Done! Next: go']) {
+    assert.ok(!md(src, on).includes('qc-li-label'), src);
+  }
+  // A `.` inside a word is not a sentence end, and the length is counted on the text as written.
+  assert.strictEqual(md('- Node.js: serves the board', on), `<ul>${item('Node.js', 'serves the board')}</li></ul>`);
+  const amp = 'A&B '.repeat(9).trim();
+  assert.ok(amp.length <= 40 && amp.length + 4 * 8 > 40);
+  assert.ok(md(`- ${amp}: x`, on).includes('qc-li-label-item'));
+  // A nested list stays inside the item that has a label.
+  assert.strictEqual(md('- A: b\n  - c: d\n- e', on), `<ul>${item('A', 'b')}<ul>${item('c', 'd')}</li></ul></li><li>e</li></ul>`);
+});
+
+test('md with labelItems escapes the label and the description', () => {
+  const html = md('- <img src=x onerror=1>: <script>x</script>', { labelItems: true });
+  assert.ok(html.includes('qc-li-label') && html.includes('&lt;img') && html.includes('&lt;script&gt;'), html);
+  assert.ok(!/<img|<script/.test(html), html);
+});
