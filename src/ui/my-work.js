@@ -61,8 +61,10 @@ const work = {
    board that was selected, since `state` is that board's. */
 const workTerm = { host: () => wk('wk-term-host'), redraw: () => renderWorkTerm(), base: () => BASE,
   taskId: null, sessionId: null, term: null, ended: null, reconnect: false, board: null,
-  // Selecting a row must not take the keyboard from the list: `focusWorkTerm` is the one way in.
-  focus: false };
+  // Selecting a row must not take the keyboard from the list: `focusWorkTerm` is the one way in, and the one exception is
+  // `focusFor`: a move by the keyboard (shortcuts.js) that came from this terminal names the session (`board/session id`, as
+  // syncTermSlot's subject) whose terminal takes the keyboard when it is mounted, once.
+  focus: false, focusFor: null };
 
 /* ── what the document says ── */
 
@@ -1146,9 +1148,10 @@ function workRestoreSelection() {
 }
 
 /* Another organisation was chosen: its first session with a task is selected, or nothing, which shows the empty middle. */
-function workSelectFirst() {
+function workSelectFirst({ focusTerm = false } = {}) {
   if (work.firstTask) {
     work.autoSel = `${work.firstTask.board}/${work.firstTask.ref}`;
+    if (focusTerm && work.firstTask.s?.id) workTerm.focusFor = `${work.firstTask.board}/${work.firstTask.s.id}`;
     selectWorkRow(work.firstTask);
   } else go({ board: 'all', view: 'work', task: null, pane: 'detail' });
 }
@@ -1367,6 +1370,8 @@ wk('wk-repo-btn').addEventListener('focus', () => {
 });
 wk('wk-repo-btn').addEventListener('blur', () => { workRepoDismissed = false; });
 wk('wk-repo-btn').addEventListener('keydown', e => {
+  // Option+↑/↓ are the board's shortcuts (shortcuts.js), not the menu's.
+  if (e.altKey) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openWorkRepoMenu({ focus: true }); }
   else if (e.key === 'Escape' && !wk('wk-repo-menu').hidden) { e.preventDefault(); e.stopPropagation(); closeWorkRepoMenu(true); }
 });
@@ -1381,6 +1386,7 @@ wk('wk-repo-menu').addEventListener('click', e => {
   if (b) chooseWorkRepo(b.dataset.wkRepo);
 });
 wk('wk-repo-menu').addEventListener('keydown', e => {
+  if (e.altKey) return;
   const items = workRepoItems();
   const at = items.indexOf(document.activeElement);
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeWorkRepoMenu(true); }

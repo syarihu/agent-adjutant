@@ -134,6 +134,8 @@ worker が PR を出したら、読むだけの別の worker が先に読んで�
 
 ![⌘K でセッションを探す](docs/images/board-search-palette.ja.gif)
 
+キーボードでは、Option+↑/↓ で「いまの仕事」の前後のセッション、Option+Shift+↑/↓ で前後の未読へ移れます。macOS のアプリでは ⌘1〜⌘9 で組織を切り替えられます。詳しくは[キーボードショートカット](docs/board.ja.md#キーボードショートカット)を参照してください。
+
 画面ごとの説明は [Web ボードと常駐サーバー](docs/board.ja.md) にあります。
 
 macOS では、ネイティブ通知や Dock バッジの付いた専用ウィンドウでボードを開くこともできます。[ネイティブアプリ（macOS）](docs/board.ja.md#ネイティブアプリmacos)を参照してください。

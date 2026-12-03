@@ -51,20 +51,24 @@ function renderOrgSwitch() {
   const others = [...counts].filter(([login]) => login !== now.login).reduce((n, [, v]) => n + v, 0);
   orgEl('org-fallback').hidden = true;
   btn.hidden = false;
-  const sig = JSON.stringify([now.login, others, orgs.map(o => [o.login, o.name, orgIcon(o.login), counts.get(o.login) || 0]), [...orgBadAvatars]]);
+  const app = isAppShell();
+  const sig = JSON.stringify([app, now.login, others, orgs.map(o => [o.login, o.name, orgIcon(o.login), counts.get(o.login) || 0]), [...orgBadAvatars]]);
   if (btn.dataset.sig === sig) return;
   btn.dataset.sig = sig;
-  const label = `組織: ${now.name}（ほかの組織で待っているもの ${others} 件）`;
+  const label = `組織: ${now.name}（ほかの組織で待っているもの ${others} 件）${app ? '。⌘1〜⌘9 で切り替え' : ''}`;
   btn.setAttribute('aria-label', label);
   btn.title = label;
   btn.innerHTML = `<span class="org-ava-wrap">${orgAvatarHtml(now)}<span class="rail-badge org-badge${others ? '' : ' zero'}">${others}</span></span>`
     + `<span class="org-n"><span class="org-short">${esc(now.name)}</span><span class="material-symbols-outlined" aria-hidden="true">unfold_more</span></span>`;
   // The menu keeps the keyboard focus through a redraw while it is open.
   const held = menu.contains(document.activeElement) ? document.activeElement.dataset.org : null;
-  menu.innerHTML = orgs.map(o => {
+  menu.innerHTML = orgs.map((o, i) => {
     const n = counts.get(o.login) || 0;
+    // The shortcut of the first nine (shortcuts.js), only where it exists: the macOS app.
+    const key = app && i < 9 ? `<span class="org-key" aria-hidden="true">${orgShortcutText(i + 1)}</span>` : '';
+    const keyAttr = app && i < 9 ? ` aria-keyshortcuts="${orgShortcutAria(i + 1)}"` : '';
     const kind = orgIcon(o.login)?.kind === 'user' ? '<span class="org-tag">個人</span>' : '';
-    return `<button type="button" class="org-item" role="menuitemradio" aria-checked="${o.login === now.login}" data-org="${esc(o.login)}" tabindex="-1">${orgAvatarHtml(o)}<span class="org-item-name">${esc(o.name)}${kind}</span><span class="org-item-count${n ? '' : ' zero'}" title="${esc(`待っているもの ${n} 件`)}">${n}</span><span class="material-symbols-outlined org-check" aria-hidden="true">check</span></button>`;
+    return `<button type="button" class="org-item" role="menuitemradio" aria-checked="${o.login === now.login}" data-org="${esc(o.login)}"${keyAttr} tabindex="-1">${orgAvatarHtml(o)}<span class="org-item-name">${esc(o.name)}${kind}</span><span class="org-item-count${n ? '' : ' zero'}" title="${esc(`待っているもの ${n} 件`)}">${n}</span>${key}<span class="material-symbols-outlined org-check" aria-hidden="true">check</span></button>`;
   }).join('');
   orgWatchAvatars(btn);
   orgWatchAvatars(menu);
@@ -97,6 +101,12 @@ function closeOrgMenu(refocus = false) {
 /* Choose an organisation. In 「いまの仕事」 its first session with a task is selected. Elsewhere a selection in another one is cleared, as nothing of it is in the list any more; so is a PR of 「レビュー」 of another listed organisation. */
 function chooseOrg(login) {
   closeOrgMenu(true);
+  switchOrg(login);
+}
+
+/* The choice itself, for the menu and for Cmd+1…9 (shortcuts.js). `focusTerm` is that the keyboard was in a session terminal: the terminal of the
+   session selected in the new organisation takes it. */
+function switchOrg(login, { focusTerm = false } = {}) {
   if (login === currentOrg()) return;
   setCurrentOrg(login);
   if (view === 'work' && nav.list === 'review' && isPrRef(nav.task)) {
@@ -106,7 +116,7 @@ function chooseOrg(login) {
     // An organisation the page does not list stays in every list, so its PR is not cleared.
     if (rec && !todoInScope()(rec.repo)) return go({ board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' });
   }
-  if (view === 'work' && nav.list !== 'review') return workSelectFirst();
+  if (view === 'work' && nav.list !== 'review') return workSelectFirst({ focusTerm });
   // The board in the address is of another organisation: its row is not in the list any more, so leave it for 「すべて」 of this one.
   const open = view === 'board' && nav.board && nav.board !== 'all' ? boards.find(b => b.slug === nav.board) : null;
   if (open && orgOf(open.nwo) !== currentOrg()) return go({ board: 'all', task: null });
@@ -121,6 +131,8 @@ orgEl('org-btn').addEventListener('focus', () => {
 });
 orgEl('org-btn').addEventListener('blur', () => { orgDismissed = false; });
 orgEl('org-btn').addEventListener('keydown', e => {
+  // Option+↑/↓ are the board's shortcuts (shortcuts.js) where they move between sessions, not the menu's; elsewhere they still open it.
+  if (e.altKey && boardMoveKeysOn()) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openOrgMenu({ focus: true }); }
   else if (e.key === 'Escape' && !orgEl('org-menu').hidden) { e.preventDefault(); e.stopPropagation(); closeOrgMenu(true); }
 });
@@ -135,6 +147,7 @@ orgEl('org-menu').addEventListener('click', e => {
   if (b) chooseOrg(b.dataset.org);
 });
 orgEl('org-menu').addEventListener('keydown', e => {
+  if (e.altKey && boardMoveKeysOn()) return;
   const items = orgMenuItems();
   const at = items.indexOf(document.activeElement);
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeOrgMenu(true); }

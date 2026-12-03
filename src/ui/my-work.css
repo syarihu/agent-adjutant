@@ -143,6 +143,7 @@ body.board-side .wk-term-head { padding-right: 44px; }
 .org-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .org-tag { margin-left: 6px; font-size: 10.5px; color: var(--md-sys-color-on-surface-variant); }
 .org-item-count { flex: none; min-width: 18px; text-align: center; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 9999px; color: var(--md-sys-color-warning); background: color-mix(in srgb, var(--md-sys-color-warning) 16%, transparent); }
+.org-key { flex: none; font-size: 11px; color: var(--md-sys-color-on-surface-variant); }
 .org-check { flex: none; font-size: 18px; }
 .org-item[aria-checked="false"] .org-check { visibility: hidden; }
 .org-item-count.zero { visibility: hidden; }

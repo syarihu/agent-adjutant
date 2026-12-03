@@ -261,7 +261,8 @@ function onWorkTermHeadMoreClick(e) {
 wk('wk-term-head').addEventListener('click', e => withPanelState(() => onWorkTermHeadMoreClick(e)));
 wk('wk-term-head').addEventListener('keydown', e => {
   const box = e.target.closest?.('.wk-more');
-  if (!box) return;
+  // Option+↑/↓ are the board's shortcuts (shortcuts.js) where they move between sessions, not the menu's; beside the board they still open it.
+  if (!box || (e.altKey && boardMoveKeysOn())) return;
   const items = workMoreItems();
   const shut = box.querySelector('.wk-more-menu').hidden;
   if (e.target.matches('[data-wk-more]')) {

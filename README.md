@@ -134,6 +134,8 @@ Pull requests waiting on your review are read the same way. The comments you cho
 
 ![Finding a session with ⌘K](docs/images/board-search-palette.gif)
 
+Keyboard shortcuts: Option+↑/↓ move between the sessions of the work list, Option+Shift+↑/↓ between the unread ones, and ⌘1 to ⌘9 switch organisations in the macOS app. See [Keyboard Shortcuts](docs/board.md#keyboard-shortcuts).
+
 See [Web Board & Resident Server](docs/board.md) for every view.
 
 On macOS the board can also run in its own window, with native notifications and a Dock badge: see [Native app (macOS)](docs/board.md#native-app-macos).
