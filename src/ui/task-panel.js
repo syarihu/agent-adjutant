@@ -904,8 +904,13 @@ function syncTermSlot(slot, subject, s, pane) {
   if (pane !== 'term' || slot.term || !boardTerminalReady(s)) return;
   slot.sessionId = s.id;
   slot.ended = null;
-  const focus = slot.focus !== false || slot.focusFor === subject;
-  slot.focusFor = null;
+  // The keyboard move's focus is asked for when xterm is ready, not now: loading it takes a moment, and a focus the person put
+  // elsewhere meanwhile (which clears `focusFor`, shortcuts.js) must not be taken back.
+  const focus = slot.focus !== false ? true : slot.focusFor === subject ? () => {
+    const still = slot.focusFor === subject;
+    slot.focusFor = null;
+    return still;
+  } : false;
   const handle = mountSessionTerminal(slot.host(), {
     sessionId: s.id,
     base: slot.base(),

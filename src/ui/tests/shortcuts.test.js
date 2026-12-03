@@ -191,3 +191,34 @@ test('the arrow handlers of the menus leave Option+arrow to the shortcuts, and o
 test('the one-shot terminal focus expires when the keyboard goes outside a terminal', () => {
   assert.match(source, /addEventListener\('focusin'[\s\S]*?closest\?\.\('\.adj-terminal'\)\) workTerm\.focusFor = null/);
 });
+
+test('the keyboard move asks for the terminal focus when xterm is ready, and a focus moved elsewhere meanwhile cancels it', () => {
+  const fn = read('task-panel.js').match(/^function syncTermSlot[\s\S]*?^}/m)[0];
+  const mounts = [];
+  const c = vm.createContext({
+    boardTerminalReady: () => true,
+    mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
+    disposeTermSlot: () => {},
+  });
+  vm.runInContext(fn, c);
+  const slot = () => ({ host: () => ({}), base: () => '', redraw: () => {}, taskId: null, term: null, focus: false, focusFor: 'b/s1' });
+  // Still wanted when xterm is ready: focused, once.
+  const a = slot();
+  c.syncTermSlot(a, 'b/s1', { id: 's1' }, 'term');
+  assert.strictEqual(typeof mounts[0].focus, 'function');
+  assert.strictEqual(mounts[0].focus(), true);
+  assert.strictEqual(a.focusFor, null);
+  // The person put the keyboard elsewhere while it loaded (the focusin listener cleared it): not taken back.
+  const b = slot();
+  c.syncTermSlot(b, 'b/s1', { id: 's1' }, 'term');
+  b.focusFor = null;
+  assert.strictEqual(mounts[1].focus(), false);
+  // Another session's mount does not get it.
+  const d = slot();
+  c.syncTermSlot(d, 'b/s2', { id: 's2' }, 'term');
+  assert.strictEqual(mounts[2].focus, false);
+});
+
+test('a terminal mounted with a focus function asks it just before focusing', () => {
+  assert.match(read('terminal.js'), /if \(typeof focus === 'function' \? focus\(\) : focus\) term\.focus\(\);/);
+});

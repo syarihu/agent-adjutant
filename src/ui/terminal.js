@@ -204,7 +204,8 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
     });
     observer = new ResizeObserver(scheduleFit);
     observer.observe(container);
-    if (focus) term.focus();
+    // A function is a focus that can be taken back while xterm loads (task-panel.js, syncTermSlot): asked now.
+    if (typeof focus === 'function' ? focus() : focus) term.focus();
   })();
 
   return {
