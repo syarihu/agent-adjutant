@@ -899,13 +899,17 @@ function syncTermSlot(slot, subject, s, pane) {
   if ((slot.taskId !== subject && !sameSession) || (slot.term && s && s.id !== slot.sessionId)
       || (slot.reconnect && boardTerminalReady(s))) disposeTermSlot(slot);
   slot.taskId = subject;
+  // The one-shot focus of a move by the keyboard is for that session's mount only: another selection drops it.
+  if (slot.focusFor && slot.focusFor !== subject) slot.focusFor = null;
   if (pane !== 'term' || slot.term || !boardTerminalReady(s)) return;
   slot.sessionId = s.id;
   slot.ended = null;
+  const focus = slot.focus !== false || slot.focusFor === subject;
+  slot.focusFor = null;
   const handle = mountSessionTerminal(slot.host(), {
     sessionId: s.id,
     base: slot.base(),
-    focus: slot.focus !== false,
+    focus,
     onEnd: code => {
       if (slot.term !== handle) return;
       slot.ended = code;

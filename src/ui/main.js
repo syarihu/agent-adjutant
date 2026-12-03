@@ -2,7 +2,11 @@
 const inSessionTerminal = el => !!el?.closest?.('.adj-terminal');
 
 document.addEventListener('keydown', e => {
+  // Taken already (a terminal's handler runs before this one and has done what the key asked).
+  if (e.defaultPrevented) return;
   if (inSessionTerminal(e.target) || inSessionTerminal(document.activeElement)) return;
+  // The board's own shortcuts (shortcuts.js). A focused session terminal takes them through its own handler (terminal.js), which is why this one returns above for it.
+  if (runBoardShortcut(e)) return;
   // The session search (isPaletteShortcut). A focused session terminal takes this key through its own handler (terminal.js), which is why this one returns above for it.
   if (isPaletteShortcut(e)) {
     openPaletteFromKey(e);

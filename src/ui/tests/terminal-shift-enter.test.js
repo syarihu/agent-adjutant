@@ -72,6 +72,7 @@ const setup = ({ mac = false, palette = false } = {}) => {
     IS_MAC: mac,
     isPaletteShortcut: e => e.metaKey && e.key === 'k',
     openPaletteFromKey: () => { palettes.push(1); return palette; },
+    runBoardShortcut: () => false,
     FitAddon: { FitAddon: class { fit() {} } },
     Unicode11Addon: { Unicode11Addon: class {} },
     WebLinksAddon: { WebLinksAddon: class {} },

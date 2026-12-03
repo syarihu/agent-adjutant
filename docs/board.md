@@ -276,7 +276,16 @@ Press **Cmd+K** (macOS) or **Ctrl+K** (elsewhere), or click 検索 in the left r
 - `↑` / `↓` move the highlight, `Enter` or a click opens the session as clicking its row does, and `Esc` closes the palette and returns focus to where it was. An `Enter` that confirms an IME conversion does nothing.
 - A session that is not running is only selected; its panel offers 再開, and nothing is resumed or opened from the palette.
 - While the work document is loading or failed to load, or a repository in the selected organisation could not be read, the palette says so instead of showing "no results".
-- On macOS Cmd+K also works while a session terminal has the keyboard; Ctrl+K there (and every other key) goes to the terminal, where it is readline's kill-line. Elsewhere the shortcut does nothing inside a terminal. It does nothing while another dialog is open.
+- On macOS Cmd+K also works while a session terminal has the keyboard; Ctrl+K there goes to the terminal, where it is readline's kill-line; the other board shortcuts that also work in a terminal on macOS are listed under Keyboard Shortcuts, and every remaining key goes to the terminal. Elsewhere the shortcut does nothing inside a terminal. It does nothing while another dialog is open.
+
+### Keyboard Shortcuts
+Modelled on Slack, these keys move around the board without the pointer. `Option` is `Alt` outside macOS.
+- `Cmd+1` … `Cmd+9`: switch to the 1st … 9th organisation, in the order of the organisation menu. They exist only in the macOS app. In a browser tab `Cmd+1` … `Cmd+9` stay the browser's own tab switch and the page does not take them. Nothing happens for a number beyond the organisations listed, or for the organisation already selected.
+- `Option+↑` / `Option+↓`: select the previous / next session of 「いまの仕事」. The rows are the ones the list draws, top to bottom, so a folded group or a row hidden by the repository filter is skipped. The move stops at the first and last row. With nothing selected, `↓` selects the first row and `↑` the last. The session opens as a click on its row does, so it is one step in the browser's history.
+- `Option+Shift+↑` / `Option+Shift+↓`: select the previous / next unread session. Unread is what the 新着 badge counts. The move wraps round the list and skips the selected row. When no other unread row is shown, a message says so; the badge can still count rows that are folded or filtered out.
+- The session keys work only in 「いまの仕事」, not in 「レビュー」 or on the board. `Option+↑` / `Option+↓` no longer scroll the page there.
+- None of them works while a dialog is open or in a text field, where `Option+↑` / `Option+↓` move the caret.
+- On macOS they also work while a session terminal has the keyboard, and the terminal of the session you move to takes the keyboard. They are not sent to the terminal; neither Claude Code nor a default zsh or bash binds them. Off macOS the terminal keeps every key.
 
 ### Session Lifecycle Actions
 From the terminal action bar or API:
