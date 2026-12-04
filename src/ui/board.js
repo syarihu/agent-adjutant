@@ -202,12 +202,24 @@ function chipsOf(task) {
   const chips = [];
   for (const r of Object.values(latest)) {
     const [text, tone] = recordSummary(r);
-    chips.push({ id: r.id, text: text + ((r.answers || []).length ? ' ↩' : ''), tone, unread: isUnread(task._slug && !r._slug ? { ...r, _slug: task._slug } : r) });
+    // `ref` is what the unread mark was read by, so a press can take the mark off the chip without drawing the board again.
+    const own = task._slug && !r._slug ? { ...r, _slug: task._slug } : r;
+    chips.push({ id: r.id, ref: gateRef(own), text: text + ((r.answers || []).length ? ' ↩' : ''), tone, unread: isUnread(own) });
     if (r.kind === 'verify' && (r.manual || []).length) {
-      chips.push({ id: r.id, text: `手で見る ${r.manual.length}件`, tone: '', unread: false });
+      chips.push({ id: r.id, ref: gateRef(own), text: `手で見る ${r.manual.length}件`, tone: '', unread: false });
     }
   }
   return chips;
+}
+
+/* The chips on the page for the record `ref` stop looking unread: the dot and the 「未読 — 」 of the title go, and the button stays, as it
+   is what a dialog opened from it returns focus to (a draw of the board would replace it). */
+function showRecordRead(ref) {
+  for (const b of document.querySelectorAll('[data-record][data-ref]')) {
+    if (b.dataset.ref !== ref) continue;
+    b.querySelector('[data-unread-dot]')?.remove();
+    b.title = b.title.replace(/^未読 — /, '');
+  }
 }
 
 /* The detail dialog of a task, opened at the group its record of `kind` is in (plan in 概要, diff and check in 変更, the rest in 経過):
@@ -220,8 +232,7 @@ function markChipSeen(task, rec) {
   const r = task._slug && !rec._slug ? { ...rec, _slug: task._slug } : rec;
   if (!isUnread(r)) return;
   markSeen(gateRef(r));
-  // The chip drops its 未読 at the next draw, not at the next poll that changes something; after this press, which may be in a render.
-  if (typeof render === 'function') setTimeout(() => render());
+  showRecordRead(gateRef(r));
 }
 
 /* The task a chip is on, from its card or row. */

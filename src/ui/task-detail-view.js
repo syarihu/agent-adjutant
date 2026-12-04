@@ -45,9 +45,10 @@ function taskDetailClean(html, byId, frame = true) {
 
 /* The plan the 概要 shows: the task's own plan when it has one, and then nothing of a gate: its content, and where it stands
    (`approval`, from `planApprovalOf` like the panel's, never from whichever gate happens to be shown), so it cannot contradict
-   the overview. Else the plan gate shown, as before. */
-function detailPlanOf(task, gate, all) {
-  if (!task.plan) return gate;
+   the overview. Else the plan gate shown, as before. A plan record that was picked (`picked`: from a chip or a link) is shown as it
+   is, as the panel shows the gate picked, unless it is the one that wrote the task's plan. */
+function detailPlanOf(task, gate, all, picked = false) {
+  if (!task.plan || (picked && gate && task.plan.gate !== gate.id)) return gate;
   const { problem, goal, steps, decided, unsure } = task.plan;
   return { id: '', kind: 'plan', title: '計画', problem, goal, steps, decided, unsure, approval: planApprovalOf(task, all) };
 }
@@ -66,7 +67,7 @@ function taskDetailParts(task, pick = {}) {
   });
   const ctx = {
     isWaiting: isWait,
-    plan: detailPlanOf(task, gateShownIn(task, 'overview', all, pick), all),
+    plan: detailPlanOf(task, gateShownIn(task, 'overview', all, pick), all, !!pick.overview && all.some(g => g.id === pick.overview)),
     issueNumber: task.issueUrl ? issueNumberOf(task.issueUrl) : '',
     nowText,
     waiting,
@@ -193,14 +194,12 @@ function tocGoTo(layer, key, smooth = true) {
 /* The records judged in `section` of `task` are read once the dialog shows them, as the panel marks the ones of the tab it opens
    (task-panel.js), so their chips on the card stop saying 未読. */
 function taskDetailSeen(task, section) {
-  let marked = false;
   for (const g of gatesOf(task)) {
     if (g.wait !== false || detailSectionOfPane(paneOfGate(g)) !== section) continue;
     const r = liveRecordOf(task, g);
-    if (r && isUnread(r)) { markSeen(gateRef(r)); marked = true; }
+    // Their chips are changed where they are, not drawn again: the one pressed is what this dialog gives focus back to.
+    if (r && isUnread(r)) { markSeen(gateRef(r)); showRecordRead(gateRef(r)); }
   }
-  // Drawn after this call: the dialog can be opened from inside a render, which must not start another.
-  if (marked && typeof render === 'function') setTimeout(() => render());
 }
 
 /* `section` ('over', 'change', 'log' or 'info') is the group the dialog opens at, also when it is open already; none reads 概要, as the

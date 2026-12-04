@@ -75,17 +75,20 @@ function recordContext(extra = {}) {
     goToGate: id => ctx.calls.push(['goToGate', id]),
     isUnread: r => !ctx.seen.has(r._slug ? `${r._slug}/${r.id}` : r.id),
     markSeen: ref => ctx.seen.add(ref),
+    document: { querySelectorAll: () => ctx.chips, body: {}, activeElement: null },
     gateRef: g => g._slug ? `${g._slug}/${g.id}` : g.id,
     seen: new Set(),
+    chips: [],
     ...extra,
   });
   ctx.state.tasks = [{ id: 't1' }];
   vm.runInContext([
     cut(board, /^const openTaskDetailAt = [^\n]*;/m),
+    cut(board, /^function showRecordRead\(ref\) \{[\s\S]*?\n\}/m),
     cut(board, /^function markChipSeen\(task, rec\) \{[\s\S]*?\n\}/m),
     cut(board, /^function openHubRecord\(card, slug, recordId, el\) \{[\s\S]*?\n\}/m),
     cut(board, /^function openRecord\(id, el\) \{[\s\S]*?\n\}/m),
-    'Object.assign(globalThis, { openRecord, openHubRecord, markChipSeen });',
+    'Object.assign(globalThis, { openRecord, openHubRecord, markChipSeen, showRecordRead });',
   ].join('\n'), ctx);
   return ctx;
 }
@@ -277,7 +280,9 @@ function dialogContext(extra = {}) {
     markSeen: ref => ctx.marked.push(ref),
     gateRef: g => g.id,
     marked: [],
-    render: () => {},
+    showRecordRead: ref => ctx.shown.push(ref),
+    shown: [],
+    render: () => ctx.calls.push(['render']),
     setTimeout: fn => fn(),
     ...extra,
   });
@@ -369,4 +374,57 @@ test('a dialog opened with no group reads 概要', () => {
   ctx.openTaskDetail({ id: 't1', gates: [{ id: 'a', kind: 'plan', wait: false }, { id: 'b', kind: 'diff', wait: false }] }, null);
   assert.deepStrictEqual(plain(ctx.marked), ['a']);
   assert.strictEqual(ctx.scrolled.length, 0);
+});
+
+test('a pressed chip loses its unread look in place and the board is not drawn again', () => {
+  const chip = (ref, unread) => {
+    const dot = { removed: false, remove() { this.removed = true; } };
+    return { dataset: { ref }, title: unread ? '未読 — クリックして記録を開く' : 'クリックして記録を開く', dot, querySelector: () => dot };
+  };
+  const a = chip('repo/r9', true), b = chip('repo/other', true);
+  const ctx = recordContext({ chips: [a, b], render: () => ctx.calls.push(['render']) });
+  ctx.markChipSeen({ id: 'c1', _slug: 'repo' }, { id: 'r9', kind: 'diff' });
+  assert.ok(a.dot.removed);
+  assert.strictEqual(a.title, 'クリックして記録を開く');
+  assert.ok(!b.dot.removed);
+  assert.strictEqual(b.title, '未読 — クリックして記録を開く');
+  assert.ok(!ctx.calls.some(c => c[0] === 'render'));
+});
+
+test('the records of a group read by the dialog drop their chips\' unread look, without a draw', () => {
+  const ctx = dialogContext();
+  ctx.openTaskDetail({ id: 't1', gates: [{ id: 'a', kind: 'plan', wait: false }, { id: 'b', kind: 'diff', wait: false }] }, null, 'change');
+  assert.deepStrictEqual(plain(ctx.shown), ['b']);
+  assert.ok(!ctx.calls.some(c => c[0] === 'render'));
+});
+
+test('a plan record that was picked is shown as it is; the task\'s own plan is the default', () => {
+  const ctx = vm.createContext({ planApprovalOf: () => ['approved', '承認済み', 'good'] });
+  vm.runInContext(cut(detail, /^function detailPlanOf\(task, gate, all, picked = false\) \{[\s\S]*?\n\}/m) + '\nglobalThis.detailPlanOf = detailPlanOf;', ctx);
+  const task = { plan: { gate: 'g1', problem: 'P', goal: 'G', steps: [] } };
+  const other = { id: 'g0', kind: 'plan', title: 'old' };
+  assert.strictEqual(ctx.detailPlanOf(task, other, [], true), other);
+  assert.strictEqual(ctx.detailPlanOf(task, other, [], false).problem, 'P');
+  // The gate that wrote the task's plan says the same thing: drawn once, from the plan.
+  assert.strictEqual(ctx.detailPlanOf(task, { id: 'g1', kind: 'plan' }, [], true).problem, 'P');
+  assert.strictEqual(ctx.detailPlanOf({}, other, [], false), other);
+});
+
+test('landing a gate keeps what it asked for, for the draw that comes after the address was rewritten', () => {
+  const g = { id: 'g1', task: 't1', wait: true };
+  const ctx = context({
+    gateOfPanelRef: () => g, taskOfGate: () => ({ id: 't1' }), isWaiting: () => true,
+    panelPickOf: () => ({}), panelScrolledFor: 'x',
+  });
+  vm.runInContext([
+    'var panelLanded = null;',
+    cut(panel, /^function landGateRef\(ref\) \{[\s\S]*?\n\}/m),
+    'Object.assign(globalThis, { landGateRef });',
+  ].join('\n'), ctx);
+  const landed = ctx.landGateRef('gate:g1');
+  assert.strictEqual(landed.id, 't1');
+  assert.deepStrictEqual(plain(vm.runInContext('panelLanded', ctx)), { id: 't1', gate: 'g1', keep: true });
+  g.wait = false;
+  ctx.landGateRef('gate:g1');
+  assert.strictEqual(vm.runInContext('panelLanded.keep', ctx), false);
 });
