@@ -1,5 +1,5 @@
 /* ── The answered questions beside the terminal: the page's half (the markup is qa-side.js, the stack of layers is dialog-stack.js's core) ──
-   Opened from 「質問と回答」 at the right end of the heading over the middle terminal in 「いまの仕事」. A sidebar (#wk-qa) to the right
+   Opened from 「質問と回答」 in the button row of the heading over the middle terminal in 「いまの仕事」. A sidebar (#wk-qa) to the right
    of the terminal, which it pushes aside by growing in width, so the terminal stays in view while the questions are read. It holds a few
    layers on one `dialogStackCore`: the list of the answered questions; over it the card of one as it was asked (read only, the same
    one the task detail shows); and over that the Issue, the report in markdown or the HTML report of the gate. Nothing in it answers a

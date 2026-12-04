@@ -523,11 +523,11 @@ button.wk-head-main:hover { background: var(--wk-hover); }
   .wk-fab > span:not(.material-symbols-outlined) { display: none; }
   .wk-term-fabs { right: 12px; }
 }
-/* The heading: a hub's status in one line, and the buttons at its right end wrapping when the middle is narrow. */
+/* The heading: a hub's status in one line, and the buttons on a row under the title, at its right end, wrapping when the middle is narrow. */
 .wk-hub-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
 .wk-head-acts .btn-m3-text { padding: 4px 8px; font-size: 12px; }
 .wk-head-acts .btn-m3-text .material-symbols-outlined { font-size: 16px; }
-/* A worker's ⋯ menu at the heading's right end: opens under the button, over the terminal. */
+/* A worker's ⋯ menu at the right end of the heading's button row: opens under the button, over the terminal. */
 .wk-more { position: relative; display: inline-flex; }
 .wk-more-menu {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; min-width: 200px; display: flex; flex-direction: column; gap: 2px; padding: 4px;

@@ -1,7 +1,7 @@
 /* ── Over the middle terminal in 「いまの仕事」: the pure half (work-term-view.js draws and wires it) ─────────────────────────────
    What is laid over the selected session's terminal, and what the heading says, as functions of what they are given: which gates
    slide down over the top of the terminal, how they read (a line each, a quick row, and for a hub's start check a form that folds
-   to one line), the buttons at the heading's right end, the two floating buttons, the block over a stopped hub, and the box that
+   to one line), the buttons in a row under the title, the two floating buttons, the block over a stopped hub, and the box that
    sends text into the terminal. They touch neither the page nor the network, so `src/ui/tests/work-term.test.js` runs them under
    `node --test`. Loaded after question-card.js (`questionStripHtml`, `questionCardArticleHtml`, `qcIcon`), my-work-clean.js (`workMergedAskHtml`), decide.js (`kindOf`) and session-actions.js (`actionButtonHtml`), and before my-work.js. Everything that is drawn over the terminal is
    markup of its own, never a child of the terminal's host: the host's size is the terminal's, and a question coming or going must
@@ -75,7 +75,7 @@ function workTermAskHtml(gates, { ctxOf, keyOf, hub = false, folded = new Set(),
    is (`a` is `workMergedAsk`'s answer, in my-work-clean.js). The terminal names the session already, so the question does not. */
 const workTermMergedHtml = (a, { board, sid, busy = false } = {}) => workMergedAskHtml(a, { board, sid, busy });
 
-/* The buttons at the heading's right end. 「下読みを見る」 / 「下読みする」 (`ownRead` 'see' / 'ask', task-read.js `taskReadHeadMode`) opens a task's
+/* The buttons in the heading's row under the title. 「下読みを見る」 / 「下読みする」 (`ownRead` 'see' / 'ask', task-read.js `taskReadHeadMode`) opens a task's
    AI 下読み and comes before 「タスク詳細」, which is for a task's row; 「親タスクの詳細」 for a parent's hub (the selection is a
    parent, or a hub that runs one); 「IDE」 and 「セッションを閉じる」 for a worker with a linked worktree (`closeWhy` is why the close is
    not possible just now, or ''); 「hub の詳細」 for a hub. */
@@ -89,7 +89,7 @@ function workTermHeadActsHtml({ task = false, ownRead = '', parent = false, ide 
     + (close ? btn('close', 'tab_close', 'セッションを閉じる', closeWhy ? ` disabled title="${esc(closeWhy)}"` : ' title="worker のタブを閉じます（worktree は残ります）"') : '');
 }
 
-/* The ⋯ button at the heading's right end and the small menu under it, for a worker's less common operations. `items` are
+/* The ⋯ button at the right end of the heading's button row and the small menu under it, for a worker's less common operations. `items` are
    { act, icon, label, title, disabled, attrs }: a click on one is heard by work-term-view.js through `data-wk-more-act` (`attrs` is
    extra attributes, already escaped). No items, no button. The menu starts shut; work-term-view.js opens and closes it. */
 function workTermMoreHtml(items = []) {
