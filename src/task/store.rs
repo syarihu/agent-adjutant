@@ -14,6 +14,13 @@ pub(super) fn path_of(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.json"))
 }
 
+/// Where the issue a picked-up task was frozen from is kept: a subdirectory of the task
+/// directory, so `list` (which reads the `.json` files directly in it) never sees these, and
+/// the board and `adj task show` never serialize them with the record.
+pub(super) fn picked_up_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("picked-up").join(format!("{id}.json"))
+}
+
 /// The directory of the hub `ctx` is for.
 pub(super) fn dir_of(ctx: &Context) -> PathBuf {
     dir(&ctx.state, &ctx.repo.slug)
@@ -66,6 +73,39 @@ pub fn save(ctx: &Context, task: &Task) -> Result<PathBuf, String> {
     let path = path_of(&dir_of(ctx), &task.id);
     crate::infra::fs::write_json(&path, task)?;
     Ok(path)
+}
+
+/// Write the issue a picked-up task is to be briefed from, staged and renamed like a record.
+pub(super) fn save_picked_up(ctx: &Context, id: &str, issue: &PickedUpIssue) -> Result<(), String> {
+    if !is_plain_id(id) {
+        return Err(format!("no such task: {id}"));
+    }
+    crate::infra::fs::write_json(&picked_up_path(&dir_of(ctx), id), issue)
+}
+
+/// Read what `save_picked_up` wrote. An error when it is missing or unreadable: the caller
+/// must not go on without the issue it is to freeze into the worktree.
+pub(super) fn load_picked_up(root: &Path, slug: &str, id: &str) -> Result<PickedUpIssue, String> {
+    if !is_plain_id(id) {
+        return Err(format!("no such task: {id}"));
+    }
+    let path = picked_up_path(&dir(root, slug), id);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// Delete what `save_picked_up` wrote; a file that is not there is fine. Whether there was one.
+pub(super) fn remove_picked_up(ctx: &Context, id: &str) -> Result<bool, String> {
+    if !is_plain_id(id) {
+        return Err(format!("no such task: {id}"));
+    }
+    let path = picked_up_path(&dir_of(ctx), id);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("cannot remove {}: {e}", path.display())),
+    }
 }
 
 pub(super) fn load(root: &Path, slug: &str, id: &str) -> Result<Task, String> {

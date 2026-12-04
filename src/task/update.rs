@@ -56,7 +56,25 @@ pub fn update_checked(
     if let Some(auto_start) = patch.auto_start {
         task.auto_start = auto_start;
     }
+    // The brief's key and URL name the issue its `task-issue.md` was frozen from.
+    // Naming the same issue again is no change: the hub's start step passes the URL, and its
+    // reply writes it into `issue`, which a picked-up task was created without.
+    let changes = |value: &Option<Option<String>>, now: &Option<String>| {
+        value.as_ref().is_some_and(|v| v != now)
+    };
+    let same_issue = task.issue.clone().or_else(|| task.issue_url.clone());
+    if task.picked_up.is_some()
+        && (changes(&patch.issue_url, &task.issue_url) || changes(&patch.issue, &same_issue))
+    {
+        return Err(
+            "the issue of a task the watch picked up cannot be changed: its text was frozen from it"
+                .to_string(),
+        );
+    }
     if let Some(executor) = patch.executor {
+        if executor == Executor::Jules && task.picked_up.is_some() {
+            return Err(create::PICKED_UP_JULES.to_string());
+        }
         task.executor = executor;
     }
     if let Some(kind) = patch.kind {

@@ -53,6 +53,19 @@ pub enum Done {
 /// the worker's process writes its own record (its phase) while it runs, and putting back the
 /// record from before could drop a phase it wrote meanwhile.
 pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Linked, String> {
+    // A link writes no brief and no `.claude/task-issue.md`, so the worker would treat a task
+    // the watch picked up as an ordinary one. Refused first, before anything is read or written.
+    let picked_up = match &request.to {
+        LinkTo::New(new) => new.picked_up.is_some(),
+        LinkTo::Existing(id) => task::get(&ctx.state, &ctx.repo.slug, id)
+            .is_ok_and(|existing| existing.picked_up.is_some()),
+    };
+    if picked_up {
+        return Err(
+            "a task the watch picked up is started with its brief, not linked to a running session"
+                .to_string(),
+        );
+    }
     if !matches!(
         registry::read_worker_record(worktree),
         registry::Recorded::Found(_)
@@ -194,6 +207,12 @@ fn take(
         |existing| {
             if matches!(existing.status, Status::Done | Status::Cancelled) {
                 return Err(format!("{id} is finished"));
+            }
+            // The one that counts: the early check in `link` read the record before this lock.
+            if existing.picked_up.is_some() {
+                return Err(format!(
+                    "{id} was picked up by the watch: it is started with its brief, not linked to a running session"
+                ));
             }
             if existing.executor == Executor::Jules {
                 return Err(format!("{id} is for Jules; a session cannot take it"));

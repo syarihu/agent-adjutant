@@ -665,7 +665,7 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     })
 }
 
-/// Move `.claude/adjutant-*` and `.claude/task-brief.md` out of `worktree` unless git tracks
+/// Move `.claude/adjutant-*`, `.claude/task-brief.md` and `.claude/task-issue.md` out of `worktree` unless git tracks
 /// them, into a directory of the state directory made when the first one is moved.
 fn set_aside_own_files(root: &Path, worktree: &str) -> Result<Aside, String> {
     let listed =
@@ -694,7 +694,8 @@ fn set_aside_own_files(root: &Path, worktree: &str) -> Result<Aside, String> {
     let mut made = false;
     for entry in entries {
         let file = entry.file_name().to_string_lossy().to_string();
-        let ours = file.starts_with("adjutant-") || file == "task-brief.md";
+        let ours =
+            file.starts_with("adjutant-") || file == "task-brief.md" || file == "task-issue.md";
         if !ours || tracked.contains(&format!(".claude/{file}").as_str()) {
             continue;
         }

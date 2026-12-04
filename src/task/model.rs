@@ -222,6 +222,68 @@ pub struct IssueSnapshot {
     pub fetched_at: String,
 }
 
+/// The marker of a task the watch picked up from GitHub on its own rather than a person
+/// handing it over. A picked-up task ends in a draft PR that a person decides on; see
+/// `kernel::brief` for what the worker is told.
+///
+/// Only the marker is on the record. The record is what the board, `adj task show` and
+/// `adj task list --json` serialize whole, and the issue's text is written by others, so it
+/// lives in its own file (`store::picked_up_path`) that only `write_brief` reads.
+///
+/// Set only when the task is created, by code (`NewTask::picked_up`): no command line, no
+/// request body and no update can write or clear it, so the worker's rules for text written
+/// by strangers cannot be switched off by editing the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedUp {
+    /// The issue's `updatedAt` when it was read: what a later look compares against to tell
+    /// that the issue changed after the worker started.
+    #[serde(default)]
+    pub issue_updated_at: String,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What `create` takes for a picked-up task: the marker's fields, and the issue to freeze into
+/// the file the worker reads. Split in two by `create`; the issue never reaches the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedUpNew {
+    pub issue_updated_at: String,
+    pub issue: PickedUpIssue,
+}
+
+/// The issue as it was when it was picked up: its title and body and the comments on it. The
+/// content of `tasks/<slug>/picked-up/<id>.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedUpIssue {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<PickedUpComment>,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One comment on a picked-up issue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedUpComment {
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub created_at: String,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
 /// How much of an issue is kept. The record is rewritten whole on every change and the board
 /// sends every record on each poll, so an issue with a pasted log must not ride along in full.
 pub const ISSUE_TITLE_CAP: usize = 256;
@@ -260,9 +322,11 @@ pub fn issue_to_fetch(task: &Task) -> Option<&str> {
 }
 
 /// The issue to read now, if there is one and it has not been read yet: the task is started
-/// and has no snapshot of that URL. A snapshot of another URL is as good as none.
+/// and has no snapshot of that URL. A snapshot of another URL is as good as none. Never one
+/// for a picked-up task.
 pub fn needs_snapshot(task: &Task) -> Option<&str> {
-    if !matches!(task.status, Status::Dispatched | Status::Pr) {
+    // A picked-up task's issue was frozen when it was picked up and is never read again.
+    if task.picked_up.is_some() || !matches!(task.status, Status::Dispatched | Status::Pr) {
         return None;
     }
     let url = issue_to_fetch(task)?;
@@ -500,6 +564,11 @@ pub struct Task {
     /// only by a fetch, never taken from a caller's JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_snapshot: Option<IssueSnapshot>,
+    /// Present when the watch picked the task up on its own; see `PickedUp`. Absent in every
+    /// record written before there was one, and left out when absent so those read back
+    /// unchanged. Written only by `create`, from `NewTask::picked_up`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_up: Option<PickedUp>,
     /// The title was made from the issue URL (`owner/repo#N`) because the issue could not be
     /// read when the task was created. The first successful read replaces it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -765,6 +834,10 @@ pub struct NewTask {
     /// The body is all the person said; see `Task::needs_reading`. `create` forces
     /// `autoStart` off and does not read the issue for it: the hub reads the request.
     pub needs_reading: bool,
+    /// Set by code that picks an issue up on its own, never read from a request's JSON or a
+    /// flag; see `PickedUp`.
+    /// Boxed: the issue's text would make every `NewTask` as big as the longest issue's holder.
+    pub picked_up: Option<Box<PickedUpNew>>,
 }
 
 impl Default for NewTask {
@@ -786,6 +859,7 @@ impl Default for NewTask {
             auto_start: true,
             status: Status::Backlog,
             needs_reading: false,
+            picked_up: None,
         }
     }
 }
@@ -847,6 +921,9 @@ impl NewTask {
             auto_start: read(fields, "autoStart")?.unwrap_or(defaults.auto_start),
             status: read(fields, "status")?.unwrap_or(defaults.status),
             needs_reading: read(fields, "needsReading")?.unwrap_or(defaults.needs_reading),
+            // Not a caller's to say: a request that sends `pickedUp` is ignored like any other
+            // key this does not name.
+            picked_up: None,
         })
     }
 }
@@ -1168,6 +1245,11 @@ pub fn render_request(task: &Task) -> String {
             "ask before starting"
         }
     ));
+    // Said in words the hub can act on: it must not read the issue, whose text is the
+    // watch's to freeze, nor hand the task to Jules.
+    if task.picked_up.is_some() {
+        out.push_str("## Picked up     yes (the watch picked this issue up on its own: do not read the issue, do not hand it to Jules; the person merges the PR)\n");
+    }
     if task.title_pending {
         out.push_str("## Title         not read yet (the issue could not be read; the title is its reference)\n");
     }

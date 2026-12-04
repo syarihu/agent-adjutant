@@ -328,6 +328,7 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         plan: None,
         gate_answered_at: None,
         issue_snapshot: None,
+        picked_up: None,
         title_pending: false,
         needs_reading: false,
         pr_status: None,

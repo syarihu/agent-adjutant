@@ -98,6 +98,13 @@ function stopAtPillHtml(task) {
   return `<span class="m3-pill pill-neutral" title="計画・差分・動作確認は記録として残るだけで、承認は待たない"><span class="material-symbols-outlined" style="font-size:12px;">fast_forward</span>承認なし</span>`;
 }
 
+/* A task the watch took up on its own, not one a person handed over: its PR stays a draft and the
+   person merges it. Only the presence of the record's `pickedUp` is read. */
+function pickedUpPillHtml(task) {
+  if (!task.pickedUp) return '';
+  return `<span class="m3-pill pill-neutral" title="見張りが自分で拾ったタスク。PR はドラフトのままで、マージは人が決める"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">radar</span>拾った</span>`;
+}
+
 function agentCard(task) {
   const el = document.createElement('div');
   // A card of a parent-task hub on the repository's board: read from that hub's records, so
@@ -194,6 +201,7 @@ function agentCard(task) {
     metaBadges.push(`<span class="m3-pill pill-purple" title="計画の承認後に Jules へ渡す"><span class="material-symbols-outlined" style="font-size:12px;">smart_toy</span>Jules</span>`);
   }
   if (stopAtPillHtml(task)) metaBadges.push(stopAtPillHtml(task));
+  if (pickedUpPillHtml(task)) metaBadges.push(pickedUpPillHtml(task));
   if (!task.autoStart && task.status !== 'done') {
     metaBadges.push(`<span class="m3-pill pill-warn" title="着手前に確認が必要"><span class="material-symbols-outlined" style="font-size:12px;">lock</span>要着手確認</span>`);
   }

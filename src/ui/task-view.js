@@ -533,7 +533,7 @@ function detailsKvHtml(task, opts = {}) {
   const link = u => httpUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${esc(u)}</a>` : esc(u);
   const issueRef = task.issueUrl || task.issue;
   if (issueRef) {
-    const fetchButton = !task.issueSnapshot && isGithubIssue(issueRef)
+    const fetchButton = !task.issueSnapshot && !task.pickedUp && isGithubIssue(issueRef)
       ? ` <button type="button" class="iconbtn" data-fetch-issue="${esc(task.id)}">本文を取得</button>` : '';
     // The panel's top has the link; the button to read the body stays.
     if (refRows) rows.push(['Issue', link(issueRef) + fetchButton]);

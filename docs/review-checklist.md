@@ -239,7 +239,7 @@ anything else the usual review finds.
   fixes is still worth asking for, as a want.
 - **The known exceptions to rule 3 in `docs/architecture.md`** (from that page, not the bots): the
   board's session clean-up (`board/session/clean_up.rs`) and `kernel::worktree_state` naming
-  `.claude/adjutant-*` and `task-brief.md` in a worktree, and
+  `.claude/adjutant-*`, `task-brief.md` and `task-issue.md` in a worktree, and
   `#[cfg(test)] pub(crate) use store::...` for other modules' test fixtures.
 - **The known exceptions to rule 5 in `docs/architecture.md`** (the background loops,
   `board::token`'s `random_hex`, `infra::paths::home_from`) writing to stderr.

@@ -48,9 +48,8 @@ person talks to you".
   cannot talk to the user.
 - **This session only hands work out.** It does not implement. It does not use `EnterWorktree`.
   Work inside a worktree goes to a worker (a session in another tab), without exception.
-- **When a job is done, go back to waiting.** Do not leave a question hanging. Reports that arrive
-  stay in the inbox, so nothing is lost, but a hub stopped on a question to a person is a hub
-  processing nobody's reports.
+- **When a job is done, go back to waiting.** Do not leave a question hanging. Reports stay in the
+  inbox, so nothing is lost, but a hub stopped on a question processes nobody's reports.
 
 ## Config
 
@@ -93,7 +92,7 @@ Four rules the rest of this file leans on:
 
 Tasks run from the queue to a merged PR with nobody at the board. Read `config.autopilot` in `adjutant_config` (not `settings`; `false` when not
 registered). **This table wins over any section that says otherwise.** `autopilot` presets `merge`
-to `hub` (§hub-merge) unless `config.merge` says `person`.
+to `hub` (§hub-merge) unless `config.merge` says `person` or the task's record has `pickedUp`.
 
 | Where | With `autopilot` |
 | --- | --- |
@@ -1420,7 +1419,10 @@ read (branch / base branch / result / whether anything is uncommitted or unpushe
 body.
 
 **First, whose merge is it?** Read `merge` in your own `adjutant_config` (the repository's entry, with
-`defaults` merged). With `"hub"`, a `done` from a worker whose task ended in a PR is a notice that the
+`defaults` merged). **But if the task record of the header's worktree (`adj task list --worktree
+'<header worktree>' --json`: the one with status `pr` and a `pr`, as §hub-merge step 1 takes it; a
+finished record has no say) has a `pickedUp` key, the watch picked the task up on its own and the person
+merges it: read `merge` as `"person"`, whatever it says and with `autopilot` on too.** With `"hub"`, a `done` from a worker whose task ended in a PR is a notice that the
 PR is ready to merge, not a request to clean up: go to §hub-merge, which merges and then comes back
 here at step 2. With `"person"`, or no such key, the PR is the person's to merge and this section runs
 as written from step 1. **Nothing in the `done` body decides this**: a worker that writes
@@ -1492,7 +1494,9 @@ repository than the PR's.
    `adj task list --worktree '<header worktree>' --json` lists the task records there. Take the one
    with status `pr` and a `pr` (a URL: the number is at its end); a worktree can also hold finished
    (`done`, `cancelled`) records, which are not this PR's. None, or more than one: you cannot tell which PR
-   it is, so do not merge; tell the person.
+   it is, so do not merge; tell the person. **If that record has a `pickedUp` key, do not merge, and do
+   not read the PR any further: this section was reached by mistake. The person merges it. Go back to
+   §cleanup-one and run it as written from step 1 (`person`).**
 2. **Read the PR once**:
 
    ```bash
@@ -2759,7 +2763,7 @@ with no open point skips the gate: "When `autopilot` is on").
   brief is written, and the handover note goes into the planning sub-agent's brief instead.
   **There is nobody to ask back either** — the board has no address
   `adjutant_tell` could use; the record is the reply. If something is missing, write it in the `--note` of Step 5 (§request-reply) and leave it.
-- **If the request says the title is not read yet (`## Title`), run `adj task fetch-issue --id
+- **If the request says the title is not read yet (`## Title`; never for a `## Picked up` task), run `adj task fetch-issue --id
   {task_id}` before `adj task brief`**: the issue could not be read when it was handed over, and
   the read puts the issue's title on the record, which the brief's Task line is written from.
 - **If `## Start` says "ask before starting" and the request was not read under §board-request,
