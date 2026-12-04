@@ -79,8 +79,13 @@ function openCardTask(task, el) {
     refreshPanelOther(true);
     return;
   }
-  // A board served alone has no terminal beside it: its card opens the task panel.
-  if (!multiBoard) return onBoard(slug, () => openTaskPanel(task.id));
+  // A board served alone has no terminal beside it, and its detail dialog answers nothing: a card with a worker, or with a question
+  // waiting, opens the task panel, the one place there to answer it or watch the worker; the others open their detail. The panel opens
+  // on its first tab, not the terminal: the question to answer is there.
+  if (!multiBoard) {
+    if (live || hcol) return onBoard(slug, () => openTaskPanel(task.id));
+    return onBoard(slug, () => openTaskDetail((state.tasks || []).find(t => t.id === task.id) || task, el));
+  }
   // A card with a worker, or with a question waiting, opens its terminal beside the board; the others have none, so their detail opens.
   if (live || hcol) return onBoard(slug, () => openTaskPanel(task.id, 'term'));
   onBoard(slug, () => openTaskDetail((state.tasks || []).find(t => t.id === task.id) || task, el));
@@ -211,8 +216,8 @@ function agentCard(task) {
       const isBad = c.tone === 'bad';
       const pillClass = isGood ? 'pill-good' : isBad ? 'pill-err' : 'pill-warn';
       const icon = isGood ? 'check_circle' : isBad ? 'cancel' : 'info';
-      return `<button type="button" class="m3-pill ${pillClass}" style="border:0;cursor:pointer;" data-record="${esc(c.id)}" title="${c.unread ? '未読 — ' : ''}クリックして記録を開く">
-        ${c.unread ? '<span style="width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block;margin-right:2px;"></span>' : ''}
+      return `<button type="button" class="m3-pill ${pillClass}" style="border:0;cursor:pointer;" data-record="${esc(c.id)}" data-ref="${esc(c.ref)}" title="${c.unread ? '未読 — ' : ''}クリックして記録を開く">
+        ${c.unread ? '<span data-unread-dot style="width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block;margin-right:2px;"></span>' : ''}
         <span class="material-symbols-outlined" style="font-size:13px;margin-right:2px;">${icon}</span>
         <span>${esc(c.text)}</span>
       </button>`;

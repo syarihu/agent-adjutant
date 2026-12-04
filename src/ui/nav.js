@@ -335,7 +335,8 @@ function applyNav(boardChanged, panelOnly = false) {
     if (!nav.task) { if (selectedTaskId || boardSideShown) hideTaskPanelState(); }
     else if (selectedTaskId === nav.task) renderTaskPanel();
   }
-  pendingTask = wantTask;
+  // A draw above that read the address and cleared it (the task opened as the detail dialog) leaves nothing pending.
+  pendingTask = nav.task ? wantTask : null;
   if (boardChanged) render();
   if (boardChanged) refresh(true);
   else applyPendingTask();

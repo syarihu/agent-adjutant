@@ -45,15 +45,17 @@ function taskDetailClean(html, byId, frame = true) {
 
 /* The plan the 概要 shows: the task's own plan when it has one, and then nothing of a gate: its content, and where it stands
    (`approval`, from `planApprovalOf` like the panel's, never from whichever gate happens to be shown), so it cannot contradict
-   the overview. Else the plan gate shown, as before. */
-function detailPlanOf(task, gate, all) {
-  if (!task.plan) return gate;
+   the overview. Else the plan gate shown, as before. A plan record that was picked (`picked`: from a chip or a link) is shown as it
+   is, as the panel shows the gate picked, unless it is the one that wrote the task's plan. */
+function detailPlanOf(task, gate, all, picked = false) {
+  if (!task.plan || (picked && gate && task.plan.gate !== gate.id)) return gate;
   const { problem, goal, steps, decided, unsure } = task.plan;
   return { id: '', kind: 'plan', title: '計画', problem, goal, steps, decided, unsure, approval: planApprovalOf(task, all) };
 }
 
-/* The head and the body of the detail of `task`, as the page has it now. */
-function taskDetailParts(task) {
+/* The head and the body of the detail of `task`, as the page has it now. `pick` is the record shown in a group instead of the one it
+   would choose ({ overview | review | check: gate id }), as the panel's tabs keep a pick. */
+function taskDetailParts(task, pick = {}) {
   const all = gatesOf(task);
   const isWait = g => isWaiting(g);
   const waiting = all.filter(g => g.wait !== false && isWait(g));
@@ -65,12 +67,12 @@ function taskDetailParts(task) {
   });
   const ctx = {
     isWaiting: isWait,
-    plan: detailPlanOf(task, gateShownIn(task, 'overview', all, {}), all),
+    plan: detailPlanOf(task, gateShownIn(task, 'overview', all, pick), all, !!pick.overview && all.some(g => g.id === pick.overview)),
     issueNumber: task.issueUrl ? issueNumberOf(task.issueUrl) : '',
     nowText,
     waiting,
-    review: gateForTab(task, 'review', all, {}),
-    check: gateForTab(task, 'check', all, {}),
+    review: gateForTab(task, 'review', all, pick),
+    check: gateForTab(task, 'check', all, pick),
     agent: own ? [own.agent, own.agentSession?.model].filter(Boolean).join(' · ') : '',
   };
   const frame = tocDialogHtml({
@@ -171,17 +173,62 @@ function tocRedraw(layer, info, parts) {
   info.body = parts.body;
 }
 
-function openTaskDetail(task, opener) {
+/* The group of the dialog a tab of the old panel (or the address's `pane`) belongs to: the plan is in 概要, the diff and the check in
+   変更, anything else (the history, a record of another kind) in 経過. */
+const detailSectionOfPane = pane => pane === 'review' || pane === 'check' ? 'change' : pane === 'history' ? 'log' : 'over';
+
+/* Brings the group `key` of `layer` to the top of the body and makes it the entry that is current, as pressing it in the table of
+   contents does: it stays so until the person scrolls by hand. `smooth` false jumps, for a dialog that has only just opened. */
+function tocGoTo(layer, key, smooth = true) {
+  const body = layer.querySelector('.qd-body');
+  const group = [...body.querySelectorAll('[data-td-group]')].find(x => x.dataset.tdGroup === key);
+  if (!group) return false;
+  const calm = !smooth || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  tocPinned.set(layer.dataset.qdKey, key);
+  tocMark(layer, key);
+  group.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+  group.focus({ preventScroll: true });
+  return true;
+}
+
+/* The records judged in `section` of `task` are read once the dialog shows them, as the panel marks the ones of the tab it opens
+   (task-panel.js), so their chips on the card stop saying 未読. */
+function taskDetailSeen(task, section) {
+  for (const g of gatesOf(task)) {
+    if (g.wait !== false || detailSectionOfPane(paneOfGate(g)) !== section) continue;
+    const r = liveRecordOf(task, g);
+    // Their chips are changed where they are, not drawn again: the one pressed is what this dialog gives focus back to.
+    if (r && isUnread(r)) { markSeen(gateRef(r)); showRecordRead(gateRef(r)); }
+  }
+}
+
+/* `section` ('over', 'change', 'log' or 'info') is the group the dialog opens at, also when it is open already; none reads 概要, as the
+   panel's first tab did. `recordId` is the record to show in its group (the one a chip was pressed for), kept across redraws; a later
+   open of the same dialog with another one shows that one. */
+function openTaskDetail(task, opener, section = null, recordId = null) {
   const key = `detail:${nav.board}/${task.id}`;
-  if (dialogStack.has(key)) return;
-  if (dialogStack.isOpen()) dialogStack.closeAll();
-  const { head, body } = taskDetailParts(task);
-  taskDetail = { key, board: nav.board, slug: task._slug || '', id: task.id, task, head, body, gone: false };
-  dialogStack.push({
-    key, cls: 'td-layer', head, body, opener,
-    onClose: layer => { tocPinned.delete(layer.key); if (taskDetail?.key === layer.key) taskDetail = null; },
-  });
-  tocWire(dialogStack.layerEl(key));
+  const fresh = !dialogStack.has(key);
+  const picked = recordId ? gatesOf(task).find(g => g.id === recordId) : null;
+  const tab = picked ? tabOfPane(paneOfGate(picked)) : null;
+  if (fresh) {
+    if (dialogStack.isOpen()) dialogStack.closeAll();
+    const pick = tab ? { [tab]: recordId } : {};
+    const { head, body } = taskDetailParts(task, pick);
+    taskDetail = { key, board: nav.board, slug: task._slug || '', id: task.id, task, head, body, pick, gone: false };
+    dialogStack.push({
+      key, cls: 'td-layer', head, body, opener,
+      onClose: layer => { tocPinned.delete(layer.key); if (taskDetail?.key === layer.key) taskDetail = null; },
+    });
+    tocWire(dialogStack.layerEl(key));
+  }
+  const layer = dialogStack.layerEl(key);
+  if (!fresh && tab && taskDetail?.key === key && taskDetail.pick[tab] !== recordId) {
+    taskDetail.pick = { ...taskDetail.pick, [tab]: recordId };
+    taskDetail.task = task;
+    if (layer && !layer.hidden) tocRedraw(layer, taskDetail, taskDetailParts(task, taskDetail.pick));
+  }
+  if (section && layer && !layer.hidden) tocGoTo(layer, section, !fresh);
+  taskDetailSeen(task, section || 'over');
 }
 
 /* The slug whose state the open task detail dialog needs, when not the page's own board. */
@@ -216,7 +263,7 @@ function drawTaskDetailFollow() {
   // Under another layer (a card, the Issue) the detail has no box: a redraw there would lose where it was scrolled to and mark the
   // wrong entry. It is drawn when it is on top again, at the next render.
   if (layer.hidden) return;
-  tocRedraw(layer, info, taskDetailParts(task));
+  tocRedraw(layer, info, taskDetailParts(task, info.pick));
 }
 
 /* ── the table of contents and the layers over the detail ── */
@@ -261,14 +308,9 @@ function onTaskDetailQuestionClick(e) {
   const info = taskDetail;
   if (go && go.closest('.td-layer')) {
     const layer = go.closest('.td-layer');
-    const body = layer.querySelector('.qd-body');
-    const group = [...body.querySelectorAll('[data-td-group]')].find(x => x.dataset.tdGroup === go.dataset.tdGo);
-    if (!group) return;
-    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    tocPinned.set(layer.dataset.qdKey, go.dataset.tdGo);
-    tocMark(layer, go.dataset.tdGo);
-    group.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
-    group.focus({ preventScroll: true });
+    tocGoTo(layer, go.dataset.tdGo);
+    // Reading a group reads its records; the layer of a parent's detail has none.
+    if (info && layer.dataset.qdKey === info.key) taskDetailSeen(info.task, go.dataset.tdGo);
     return;
   }
   const issue = e.target.closest?.('[data-td-issue]');

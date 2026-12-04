@@ -156,7 +156,8 @@ function markSeen(id) {
   const seen = seenRecords();
   if (seen.has(id)) return;
   seen.add(id);
-  const live = new Set(allRecords().map(gateRef));
+  // A hub's card lists its records in the page's hubTasks, which the chips on it are read from (chipsOf).
+  const live = new Set([...allRecords(), ...(state.hubTasks || []).flatMap(t => (t.records || []).map(r => t._slug && !r._slug ? { ...r, _slug: t._slug } : r))].map(gateRef));
   try { localStorage.setItem(SEEN_KEY(), JSON.stringify([...seen].filter(x => live.has(x)))); }
   catch {}
 }
@@ -201,17 +202,62 @@ function chipsOf(task) {
   const chips = [];
   for (const r of Object.values(latest)) {
     const [text, tone] = recordSummary(r);
-    chips.push({ id: r.id, text: text + ((r.answers || []).length ? ' ↩' : ''), tone, unread: isUnread(task._slug && !r._slug ? { ...r, _slug: task._slug } : r) });
+    // `ref` is what the unread mark was read by, so a press can take the mark off the chip without drawing the board again.
+    const own = task._slug && !r._slug ? { ...r, _slug: task._slug } : r;
+    chips.push({ id: r.id, ref: gateRef(own), text: text + ((r.answers || []).length ? ' ↩' : ''), tone, unread: isUnread(own) });
     if (r.kind === 'verify' && (r.manual || []).length) {
-      chips.push({ id: r.id, text: `手で見る ${r.manual.length}件`, tone: '', unread: false });
+      chips.push({ id: r.id, ref: gateRef(own), text: `手で見る ${r.manual.length}件`, tone: '', unread: false });
     }
   }
   return chips;
 }
 
-function openRecord(id) {
+/* The chips on the page for the record `ref` stop looking unread: the dot and the 「未読 — 」 of the title go, and the button stays, as it
+   is what a dialog opened from it returns focus to (a draw of the board would replace it). */
+function showRecordRead(ref) {
+  for (const b of document.querySelectorAll('[data-record][data-ref]')) {
+    if (b.dataset.ref !== ref) continue;
+    b.querySelector('[data-unread-dot]')?.remove();
+    b.title = b.title.replace(/^未読 — /, '');
+  }
+}
+
+/* The detail dialog of a task, opened at the group its record of `kind` is in (plan in 概要, diff and check in 変更, the rest in 経過):
+   a record is read there, with nothing to answer. */
+const openTaskDetailAt = (task, rec, el) => openTaskDetail(task, el, detailSectionOfPane(paneOfGate({ kind: rec?.kind })), rec?.id || null);
+
+/* The record of a chip is read once it is pressed, by the ref the chip's own unread mark was read by (chipsOf), before a move to
+   another board changes which one that is. */
+function markChipSeen(task, rec) {
+  const r = task._slug && !rec._slug ? { ...rec, _slug: task._slug } : rec;
+  if (!isUnread(r)) return;
+  markSeen(gateRef(r));
+  showRecordRead(gateRef(r));
+}
+
+/* The task a chip is on, from its card or row. */
+function chipTaskOf(chip) {
+  const id = chip.closest('[data-id]')?.dataset.id;
+  const slug = slugOf(chip);
+  return (state.tasks || []).find(t => t.id === id && (!slug || !t._slug || t._slug === slug)) || null;
+}
+
+/* A chip on the card of a parent-task hub's task (`card`, from the page's hubTasks): the card is tagged with the hub that owns it, as
+   openCardTask tags it, since the dialog reads that hub's state. A record the card no longer lists (a poll came between) opens at 経過. */
+function openHubRecord(card, slug, recordId, el) {
+  if (!card) return;
+  const rec = (card.records || []).find(r => r.id === recordId);
+  const owner = card.ownerHub?.slug || slug;
+  if (rec) markChipSeen(card, rec);
+  openTaskDetailAt({ ...card, _slug: owner, _base: `/b/${owner}` }, rec, el);
+  refreshPanelOther(true);
+}
+
+/* `el` is the chip pressed, which the dialog returns focus to. A record with no task card on the board is read as its gate. */
+function openRecord(id, el) {
   const r = recordById(id);
-  if (r && r.task) return openTask(r.task, TAB_OF_KIND[r.kind] || 'history', id);
+  const task = r && r.task ? (stateNow().tasks || []).find(t => t.id === r.task) : null;
+  if (task) return openTaskDetailAt(task, r, el);
   goToGate(id);
 }
 
@@ -561,7 +607,9 @@ function drawBoard() {
 function goToGate(gateId, slug = null) {
   const on = slug || (multiBoard && nav.board && nav.board !== 'all' ? nav.board : null);
   const ref = WORK_GATE_REF + (on ? `${on}/${gateId}` : gateId);
-  if (view === 'work') return go({ board: on || nav.board, view: 'work', task: ref, pane: 'detail' }, { replace: nav.task === ref });
+  // On a resident server a gate is answered in 「いまの仕事」, not in a panel over the board (which has no such panel any more); a board
+  // served alone has only the panel.
+  if (view === 'work' || (multiBoard && on)) return go({ board: on || nav.board, view: 'work', task: ref, pane: 'detail' }, { replace: nav.task === ref });
   onBoard(on, () => openTaskPanel(ref));
 }
 
@@ -694,18 +742,15 @@ document.addEventListener('click', e => {
   if (dr) {
     e.stopPropagation();
     const ownerCard = dr.closest('[data-owner]');
-    // A chip on a card of this board drops the hub picked by an earlier press.
-    if (!ownerCard) panelOwnerPick = null;
+    // The dialog gets its board from the task it is given, so a chip leaves the hub picked for the sidebar as it is.
     if (ownerCard && !scopeAll()) {
-      const cardId = ownerCard.dataset.id;
-      const slug = ownerCard.dataset.slug || null;
-      if (slug) panelOwnerPick = { id: cardId, slug };
-      const card = hubTaskOf(cardId, slug);
-      const rec = (card?.records || []).find(r => r.id === dr.dataset.record);
-      // A record the card no longer lists (a poll came between) opens the task's 経過 in place rather than moving the board.
-      return rec ? openTask(cardId, TAB_OF_KIND[rec.kind] || 'history', rec.id) : openTask(cardId, 'history');
+      const card = hubTaskOf(ownerCard.dataset.id, ownerCard.dataset.slug || null);
+      return openHubRecord(card, ownerCard.dataset.slug || null, dr.dataset.record, dr);
     }
-    return onBoard(slugOf(dr), () => openRecord(dr.dataset.record));
+    const on = chipTaskOf(dr);
+    const rec = on && (on.records || []).find(r => r.id === dr.dataset.record);
+    if (rec) markChipSeen(on, rec);
+    return onBoard(slugOf(dr), () => openRecord(dr.dataset.record, dr));
   }
 });
 

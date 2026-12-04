@@ -111,13 +111,15 @@ test('the away summary knows the same ledger statuses as the page', () => {
 
 // openSessionRef reads the page's globals when called; set the ones the scripts above do not define, then put them back.
 const openWith = (over, ref = 'w1') => {
-  const keys = ['multiBoard', 'view', 'nav', 'go', 'openTaskPanel', 'taskOfSession', 'hasSession', 'HUB_REF', 'SESS_REF', 'state'];
+  const keys = ['multiBoard', 'view', 'nav', 'go', 'openTaskPanel', 'openTaskDetail', 'onBoard', 'taskOfSession', 'hasSession', 'HUB_REF', 'SESS_REF', 'state'];
   const saved = Object.fromEntries(keys.map(k => [k, ctx[k]]));
-  const calls = { go: [], panel: [] };
+  const calls = { go: [], panel: [], detail: [] };
   Object.assign(ctx, {
     multiBoard: true, view: 'board', nav: { board: 'a', task: null }, HUB_REF: 'hub:', SESS_REF: 'session:',
     go: (patch, opts) => calls.go.push([patch, opts]),
     openTaskPanel: (id, pane) => calls.panel.push([id, pane]),
+    openTaskDetail: t => calls.detail.push(t.id),
+    onBoard: (slug, fn) => fn(),
     taskOfSession: () => null, hasSession: () => true,
     state: { hubs: [{ id: 'hub', slug: 'a' }, { id: 'other', slug: 'b' }], sessions: [session()] },
   }, over);
@@ -241,4 +243,22 @@ test('a task is not past its gates where the session row keeps its gate first', 
   ctx.state = { gates: [{ task: 't1', openedAt: stampAt(G) }, { task: 't1', openedAt: stampAt(G + 5) }], sessions: [worker], now: NOW };
   ctx.sessionOfTask = t => ctx.state.sessions.find(x => x.task === t.id);
   assert.strictEqual(table('taskPassedGate')({ id: 't1' }, ctx.state), false);
+});
+
+test('a session whose task has no terminal opens that task\'s detail dialog, not the panel', () => {
+  const c = openWith({ taskOfSession: () => ({ id: 't1' }), hasSession: () => false, state: { hubs: [{ id: 'hub', slug: 'a' }], sessions: [session()], tasks: [{ id: 't1', title: 'T' }] } });
+  assert.deepStrictEqual(c.panel, []);
+  assert.deepStrictEqual(c.detail, ['t1']);
+});
+
+test('a session whose task has a terminal still opens the panel on it', () => {
+  const c = openWith({ taskOfSession: () => ({ id: 't1' }) });
+  assert.deepStrictEqual(c.panel, [['t1', 'term']]);
+  assert.deepStrictEqual(c.detail, []);
+});
+
+test('a session with no task and no terminal keeps the panel', () => {
+  const c = openWith({ hasSession: () => false });
+  assert.deepStrictEqual(c.panel, [['session:w1', 'detail']]);
+  assert.deepStrictEqual(c.detail, []);
 });
