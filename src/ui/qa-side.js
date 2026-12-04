@@ -1,6 +1,6 @@
 /* ── The answered questions of a task, in a sidebar to the right of the middle terminal: the pure half (qa-side-view.js draws and wires it) ──
    The task detail dialog lists a task's answered questions, but it covers the terminal. This is the same list beside it: a button at the
-   heading's right end (「質問と回答」, with how many) opens a sidebar of layers, the list first and, over it, the card of a question as it
+   heading's button row (「質問と回答」, with how many) opens a sidebar of layers, the list first and, over it, the card of a question as it
    was asked, the Issue, the report. These functions take what the page read and return markup or numbers, touching neither the page,
    `state`, `nav` nor the network, so `src/ui/tests/qa-side.test.js` runs them under `node --test`. Loaded after dialog-stack.js and
    task-detail.js (`tdAnsweredOf`, `tdAnswerHtml`), and after question-card.js (`qcIcon`) and util.js (`esc`); they are called, not read,
@@ -25,7 +25,7 @@ const qaSideMax = area => Math.min(QA_SIDE.max, Math.max(QA_SIDE.min, Math.floor
 /* The task's answered questions, newest first: the sidebar reads from the latest, where the task detail reads from the first. */
 const qaAnsweredOf = (all, isWaiting) => tdAnsweredOf(all, isWaiting).reverse();
 
-/* The button at the heading's right end. `count` is how many questions were answered; with none there is no button, unless `keep` (the
+/* The button in the heading's button row. `count` is how many questions were answered; with none there is no button, unless `keep` (the
    sidebar is open and waiting for the answers: the button must stay to close it, and it has no number then). `open` is whether the
    sidebar is open (the page keeps it up to date on the button itself, so a heading drawn again does not move the keyboard). */
 function qaButtonHtml(count, open = false, { keep = false } = {}) {

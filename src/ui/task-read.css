@@ -14,11 +14,11 @@ body:not(.rail-hidden) #rail-toggle .rail-badge { display: none; }
 .wk-mid-tabs[hidden] { display: none; }
 .wk-mid-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 
-/* A review request's head over the middle has 「GitHub で開く」, 「読み直す」, 「レビューを送る」 and 「拡大」 at its right end (a task's has none). */
-/* In a narrow middle the buttons wrap under the title, which keeps a readable width of its own, so the heading's height stays a few lines. */
+/* A heading with buttons (a task's or hub's in 「いまの仕事」, and a review request's with 「GitHub で開く」, 「読み直す」, 「レビューを送る」 and 「拡大」) has the title
+   and the meta line over the full width, and the buttons on a row of their own under them, at its right end, wrapping when the middle is narrow. */
 .wk-term-head:has(.wk-head-acts) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; }
-.wk-term-head .wk-head-main { min-width: min(100%, 14em); flex: 1 1 14em; }
-.wk-term-head .wk-head-acts { margin-left: auto; flex: 0 1 auto; max-width: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px; }
+.wk-term-head .wk-head-main { min-width: 0; flex: 1 1 100%; }
+.wk-term-head .wk-head-acts { flex: 1 1 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px; }
 
 /* The read-through: the index on the left (the 「拡大」's own look, `.cd-index`), one scroll on the right. The middle is what the layout
    asks (below), since its width depends on the sidebar and the panel and not on the window. */

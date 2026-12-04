@@ -1551,8 +1551,8 @@ function workTermMoreItems(s) {
 }
 
 /* The heading over the terminal. It is pinned: nothing in it depends on the questions, so its height never moves the terminal.
-   A hub's has its status in one line; the buttons are at the right end (a task's Issue and PR, then `workTermHeadActsHtml`, and a
-   worker's ⋯ menu, clicked in work-term-view.js, and for a task with answered questions 「質問と回答」, which opens the sidebar of qa-side-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
+   A hub's has its status in one line; the buttons are on a row under the title, at its right end (a task's Issue and PR, then `workTermHeadActsHtml`, for a task with answered
+   questions 「質問と回答」, which opens the sidebar of qa-side-view.js, and last a worker's ⋯ menu, clicked in work-term-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
 function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null) {
   const agent = own ? [own.agent, own.agentSession?.model].filter(Boolean).join(' · ') : '';
   const stateWord = own && own.kind !== 'hub' ? STATE_LABEL[sessionState(own)] || '' : '';
@@ -1570,9 +1570,11 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
     task: !!task, ownRead: taskRead.headMode, parent: !!workSelectedParent(sel), hub: !!hub, ide: linked,
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
-  }) + workTermMoreHtml(workTermMoreItems(own))
-    // The sidebar of answered questions: the last button, after the ⋯ menu. Its `aria-expanded` is set on the button (qaSyncButton), not here.
-    + (task ? (({ count, keep }) => qaButtonHtml(count, false, { keep }))(qaSideButtonOf(task)) : '');
+  })
+    // The sidebar of answered questions, before the ⋯ menu. Its `aria-expanded` is set on the button (qaSyncButton), not here.
+    + (task ? (({ count, keep }) => qaButtonHtml(count, false, { keep }))(qaSideButtonOf(task)) : '')
+    // The ⋯ menu is the last item of the row.
+    + workTermMoreHtml(workTermMoreItems(own));
   return acts ? `<div class="wk-head-main">${main}</div><span class="wk-head-acts">${acts}</span>` : main;
 }
 
