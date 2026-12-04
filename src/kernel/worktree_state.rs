@@ -77,7 +77,8 @@ const UNPUSHED_LISTED: usize = 20;
 const NO_FSMONITOR: &[&str] = &["-c", "core.fsmonitor=false"];
 
 /// Pathspecs that leave out what adjutant itself writes into a worktree: the worker's record,
-/// outbox, saved session and starting marker, and the brief. They are bookkeeping, not work,
+/// outbox, saved session and starting marker, the brief, and the issue a picked-up task was
+/// frozen from. They are bookkeeping, not work,
 /// and in a repository that does not ignore `.claude/` they would make every worker's
 /// worktree look dirty.
 const WORKTREE_ONLY: &[&str] = &[
@@ -85,6 +86,7 @@ const WORKTREE_ONLY: &[&str] = &[
     ".",
     ":(exclude).claude/adjutant-*",
     ":(exclude).claude/task-brief.md",
+    ":(exclude).claude/task-issue.md",
 ];
 
 /// What `worktree` holds that no remote has, for a person deciding whether it can go.

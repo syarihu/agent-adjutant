@@ -83,6 +83,7 @@ fn uncommitted_work_is_counted_by_file_line_and_untracked() {
         "adjutant-worker.json",
         "adjutant-outbox.md",
         "task-brief.md",
+        "task-issue.md",
     ] {
         std::fs::write(dir.join(".claude").join(name), "x\n").unwrap();
     }

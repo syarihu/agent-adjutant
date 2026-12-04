@@ -14,12 +14,25 @@ use crate::registry::Context;
 /// own: the hub asks for it when the person only gave the issue in words.
 pub fn fetch_issue(ctx: &Context, id: &str, take_title: bool) -> Result<Task, String> {
     let before = get(&ctx.state, &ctx.repo.slug, id)?;
+    // Its issue was frozen when the watch picked it up: a fresh read would put text the watch
+    // never checked in front of the hub and the board.
+    if before.picked_up.is_some() {
+        return Err(
+            "this task was picked up by the watch: its issue is not read again".to_string(),
+        );
+    }
     let url = issue_to_fetch(&before)
         .ok_or("no GitHub issue to read")?
         .to_string();
     let snapshot = read_issue(&ctx.repo.main, &url)?;
     let _lock = store::lock(ctx, id)?;
     let mut now = get(&ctx.state, &ctx.repo.slug, id)?;
+    // The marker cannot be set after creation, but what is checked is what is stored now.
+    if now.picked_up.is_some() {
+        return Err(
+            "this task was picked up by the watch: its issue is not read again".to_string(),
+        );
+    }
     if issue_to_fetch(&now) != Some(url.as_str()) {
         return Err("the task's issue changed while it was being read".to_string());
     }

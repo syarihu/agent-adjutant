@@ -334,6 +334,46 @@ fn a_link_to_a_session_that_has_not_started_writes_no_task() {
 
 /// A hub's context whose main checkout is a real directory in the sandbox, so that what a
 /// dispatch writes under it (the slot lock) can be looked for.
+/// A task the watch picked up has to be briefed from its issue file; a link writes none, so it
+/// is refused before the session is even looked at.
+#[test]
+fn a_picked_up_task_is_not_linked_to_a_session() {
+    let (sandbox, ctx) = hub();
+    let worktree = sandbox.state().join("session");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let picked = || task::PickedUpNew {
+        issue_updated_at: String::new(),
+        issue: task::PickedUpIssue {
+            title: "Crash".to_string(),
+            ..Default::default()
+        },
+    };
+    let marked = task::create(
+        &ctx,
+        NewTask {
+            picked_up: Some(Box::new(picked())),
+            ..NewTask::default()
+        },
+        false,
+    )
+    .unwrap()
+    .task;
+    let new = NewTask {
+        title: Some("t".to_string()),
+        picked_up: Some(Box::new(picked())),
+        ..NewTask::default()
+    };
+    for to in [LinkTo::Existing(marked.id.clone()), LinkTo::New(new)] {
+        let err = link(&ctx, &worktree, LinkRequest { to, phase: None })
+            .err()
+            .unwrap();
+        assert!(err.contains("picked up"), "{err}");
+    }
+    let tasks = task::list(&ctx.state, &ctx.repo.slug);
+    assert_eq!(tasks.len(), 1, "{tasks:?}");
+    assert_eq!(tasks[0].worktree, None);
+}
+
 fn hub_with_checkout() -> (crate::testing::Sandbox, crate::registry::Context) {
     let sandbox = crate::testing::Sandbox::empty();
     let main = sandbox.state().join("checkout");

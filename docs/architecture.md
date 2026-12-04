@@ -98,6 +98,16 @@ fixtures.
   failure comes back as a warning and the gate stands), and `adj task update --plan` writes or clears it.
   Only the latest is kept, with a `revision`; the gate keeps its own copy, what the person was shown and
   answered. `task::check_plan_steps` is the one check of its steps, shared with the gate's content check.
+  A record's `pickedUp` (optional; just `issueUpdatedAt`) marks a task the watch took up on its own.
+  Only `create` writes it, from `NewTask::picked_up`: there is no flag, no request key and no
+  `TaskPatch` field for it, so an update cannot set or clear it. The issue's text (title, body,
+  comments), written by others, is not on the record, which the board, `adj task show` and
+  `adj task list --json` serialize whole: `create` writes it to `tasks/<slug>/picked-up/<id>.json`
+  first and gives the id back if that fails, `remove` deletes it, and `write_brief` freezes it into
+  `.claude/task-issue.md` (and refuses to write a brief without it). The brief gets a `Picked up` line
+  (its `Task` line has no title), `Merge by: person` and `Draft PR: yes` whatever the config says.
+  Nothing reads the issue again: `fetch_issue` refuses and `needs_snapshot` is none. The hub never
+  merges such a task or hands it to Jules, and the board marks its card.
   A record's `after` lists the sibling tasks (same parent) it comes after without being stacked on
   them; the parents view in `board::view` resolves each entry against that parent's children and
   drops the ones that name nothing there or would close a loop. The same view takes a child's base
@@ -161,7 +171,7 @@ fixtures.
    `#[cfg(test)] pub(crate) use store::...` for fixtures in other modules' tests. Checked by the
    compiler; no script checks that a module keeps it private, and that no other module builds the
    paths is by review ([review-checklist.md](review-checklist.md)). One known exception: the board's
-   session clean-up (`board/session/clean_up.rs`) moves `.claude/adjutant-*` and `task-brief.md`
+   session clean-up (`board/session/clean_up.rs`) moves `.claude/adjutant-*`, `task-brief.md` and `task-issue.md`
    out of a worktree by name when git will not remove it, and `kernel::worktree_state` leaves the
    same names out of a worktree's git state; these names are fixed (rule 10).
 4. Reads as operations. Reads take a state root and a hub slug so the board can read every hub:
@@ -381,6 +391,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `agent-hooks/claude-<digest>.json` | the hook settings passed with `--settings`, one per `adj` binary | lifecycle (`write_agent_hooks.rs`) |
 | `inbox/<slug>/`, `inbox/<slug>/read/` | messages to the hub, read ones archived | mail (`store.rs`) |
 | `tasks/<slug>/<id>.json` (+ `<id>.lock`) | task records | task (`store.rs`) |
+| `tasks/<slug>/picked-up/<id>.json` | the issue a picked-up task was frozen from (title, body, comments); in a subdirectory so the listing of records never reads it | task (`store.rs`) |
 | `others/<owner>~<repo>~<number>.json` (+ `.lock`), `others/sync.json`, `others/sync.lock` | PRs that asked for your review (and PRs of your tasks that a read-through was asked for), and how the last sync went | others (`store.rs`) |
 | `others/diffs/<owner>~<repo>~<number>.json` | the diff the stored read-through was made from, kept at hand-in | others (`store.rs`) |
 | `others/drafts/<owner>~<repo>~<number>.json` | the person's draft review comments of a PR, saved whole by the page | others (`store.rs`) |
@@ -401,6 +412,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `<worktree>/.claude/adjutant-worker.json`, `adjutant-worker-starting.json`, `adjutant-session.json` | worker record, starting marker, saved worker session | registry (`store.rs`) |
 | `<worktree>/.claude/adjutant-outbox.md` | messages to the worker | mail (`store.rs`) |
 | `<worktree>/.claude/task-brief.md` | the worker's brief | task (`write_brief.rs`) |
+| `<worktree>/.claude/task-issue.md` | the issue a picked-up task (record key `pickedUp`) was frozen from, quoted as data; written only for such a task, and never pasted into the brief | task (`write_brief.rs`) |
 | `<main>/.claude/adjutant-dispatch.lock`, `<main>/.claude/adjutant-removing/` | dispatch lock, removal markers | registry (`dispatch_lock.rs`, `store.rs`) |
 | the temp dir: `adjutant-wake-locks/<key>.lock`, and staged `adjutant-spawn-*.sh` scripts | wake locks, tab launch scripts | infra (`terminal/verbs.rs`) |
 

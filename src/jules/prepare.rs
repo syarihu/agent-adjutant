@@ -383,6 +383,9 @@ fn prepare_one(
     let (mut task, created) = match target {
         PrepareTarget::Task(id) => {
             let t = task::get(&ctx.state, &ctx.repo.slug, id)?;
+            if t.picked_up.is_some() {
+                return Err(task::PICKED_UP_JULES.to_string());
+            }
             if t.executor != task::Executor::Jules {
                 return Err(format!(
                     "{} is to be implemented by its worker; `adj task update --id {} --executor jules` first",
@@ -435,6 +438,9 @@ fn prepare_one(
                 });
 
             if let Some(t) = existing {
+                if t.picked_up.is_some() {
+                    return Err(task::PICKED_UP_JULES.to_string());
+                }
                 if t.executor != task::Executor::Jules {
                     return Err(format!(
                         "{} is to be implemented by its worker; `adj task update --id {} --executor jules` first",
@@ -854,5 +860,48 @@ mod tests {
 
         let s4 = find_matching_source(array, "jira", None).unwrap();
         assert_eq!(s4["worktreeName"], "jira-{issue}");
+    }
+
+    #[test]
+    fn a_task_the_watch_picked_up_is_not_prepared_for_jules() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        };
+        let mut ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+        ctx.settings.issue_keys = serde_json::json!({"acme/widget": "WID"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let url = "https://github.com/acme/widget/issues/12";
+        let created = task::create(
+            &ctx,
+            task::NewTask {
+                issue_url: Some(url.to_string()),
+                picked_up: Some(Box::new(task::PickedUpNew {
+                    issue_updated_at: String::new(),
+                    issue: task::PickedUpIssue {
+                        title: "Crash".to_string(),
+                        ..Default::default()
+                    },
+                })),
+                ..task::NewTask::default()
+            },
+            false,
+        )
+        .unwrap();
+        for target in [
+            PrepareTarget::Task(created.task.id.clone()),
+            PrepareTarget::Issue(url.to_string()),
+        ] {
+            let err = prepare_one(&ctx, &target, None, Ok("auto"), None).unwrap_err();
+            assert!(err.contains("not to Jules"), "{err}");
+        }
     }
 }

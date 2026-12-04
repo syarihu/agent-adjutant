@@ -40,6 +40,13 @@ pub struct Brief {
     pub branch: String,
 }
 
+/// What `write_brief` does with `.claude/task-issue.md`.
+enum IssueFile {
+    Write(String),
+    Clear,
+    Keep,
+}
+
 /// The Done when the brief says. The worker branches on three phrases only, and a task that
 /// goes as far as handling review has opened its PR, so `Review` is written as the PR.
 pub(super) fn brief_done_when(done_when: DoneWhen) -> &'static str {
@@ -91,6 +98,10 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
         .unwrap_or("-")
         .to_string();
 
+    // What `.claude/task-issue.md` is to become: the frozen issue of a picked-up task, written
+    // beside the brief and never into it; for any other task the file is cleared, so one left by
+    // an earlier start of this worktree is not read for this one. A session brief leaves it.
+    let mut issue_file = IssueFile::Keep;
     let rendered = match &request.of {
         BriefOf::Task {
             id,
@@ -158,6 +169,27 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                 }
                 check_url(&parent, "a task")?;
             }
+            issue_file = if record.picked_up.is_some() {
+                // Read before anything is written: a task that says it was picked up is never
+                // briefed without the issue its brief points at.
+                let snapshot = store::load_picked_up(&ctx.state, &ctx.repo.slug, id)?;
+                let comments: Vec<text::IssueComment> = snapshot
+                    .comments
+                    .iter()
+                    .map(|comment| text::IssueComment {
+                        author: &comment.author,
+                        created_at: &comment.created_at,
+                        body: &comment.body,
+                    })
+                    .collect();
+                IssueFile::Write(text::render_issue(
+                    &snapshot.title,
+                    &snapshot.body,
+                    &comments,
+                ))
+            } else {
+                IssueFile::Clear
+            };
             text::render_task(&text::TaskBrief {
                 key,
                 title: record.title.clone(),
@@ -179,6 +211,7 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                 merge: ctx.settings.merge.as_str().to_string(),
                 language,
                 verify: ctx.settings.verify.clone(),
+                picked_up: record.picked_up.is_some(),
             })
         }
         BriefOf::Session { instruction } => {
@@ -199,9 +232,38 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
         Some(out) => crate::infra::paths::expand_home(out),
         None => worktree.join(".claude").join("task-brief.md"),
     };
+    // The issue file is the brief's neighbour, never its destination: `--out` there would have
+    // one overwrite the other.
+    let issue_path = worktree.join(text::ISSUE_FILE);
+    if resolved_worktree(&path.to_string_lossy())
+        == resolved_worktree(&issue_path.to_string_lossy())
+    {
+        return Err(format!(
+            "--out cannot be {}: that is where the issue of a picked-up task is written",
+            text::ISSUE_FILE
+        ));
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    // Where the brief says it is, whatever `--out` was: the worker reads it from the worktree.
+    // First, so a brief that points at it is never written without it.
+    match issue_file {
+        IssueFile::Write(issue) => {
+            if let Some(parent) = issue_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+            std::fs::write(&issue_path, issue)
+                .map_err(|e| format!("cannot write {}: {e}", issue_path.display()))?;
+        }
+        IssueFile::Clear => match std::fs::remove_file(&issue_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot remove {}: {e}", issue_path.display())),
+        },
+        IssueFile::Keep => {}
     }
     // Always written over: the brief is derived, and one left from an earlier start is the
     // stale answer this exists to replace.

@@ -97,6 +97,10 @@ pub(super) fn check_stop_at_executor(stop_at: StopAt, executor: Executor) -> Res
     Ok(())
 }
 
+/// Why a picked-up task is not handed to Jules: Jules reads the issue itself, and what it reads
+/// is not what the watch froze.
+pub(crate) const PICKED_UP_JULES: &str = "a task the watch picked up goes to its worker, not to Jules: Jules would read the issue itself";
+
 /// Refuse a URL that is not safe to put in quotes on a command line: not an http(s) address
 /// with a plausible host, or holding a character the shell would read.
 pub fn check_url(url: &str, what: &str) -> Result<(), String> {
@@ -183,12 +187,23 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
     // Before anything reaches `gh` or the id is claimed: claiming writes a reservation, and a
     // refusal after it would leave that behind.
     check_typed(&new)?;
+    if new.picked_up.is_some() {
+        // The issue's text goes in its own file. In the body it would be on the record the board
+        // serves, and in the request the hub reads, where it is taken for the person's words.
+        if !new.body.trim().is_empty() {
+            return Err("a picked-up task has no body: its issue is kept in its own file".into());
+        }
+        if new.executor == Executor::Jules {
+            return Err(PICKED_UP_JULES.to_string());
+        }
+    }
     // A request that names an issue and says nothing else is a request to hand that issue
     // over: read it now so the card has its title from the start. What the person typed wins.
     // Only for a task that starts an issue: any other kind with no content has nothing to go on.
     // Not for a request the hub has yet to read: it reads the issue itself, and the title of
     // such a card is the person's first line until it does.
-    let starts = new.kind == Kind::Start && !new.needs_reading;
+    // Nor a picked-up one: its issue was read once, by the watch, and is not read again.
+    let starts = new.kind == Kind::Start && !new.needs_reading && new.picked_up.is_none();
     let url = new
         .issue_url
         .as_deref()
@@ -209,6 +224,9 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
     let mut pending = false;
     let title = if let Some(title) = derive_title(new.title.as_deref(), &new.body) {
         title
+    } else if let Some(picked) = &new.picked_up {
+        // The card's title, on one line like any other; the brief does not use it.
+        one_line_title(&picked.issue.title).ok_or("a picked-up task needs the issue's title")?
     } else if let Some(snapshot) = &snapshot {
         snapshot.title.clone()
     } else if let Some(name) = url.filter(|_| reads).and_then(issue_ref) {
@@ -220,6 +238,31 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
         return Err("a task needs content or a title".to_string());
     };
     let id = store::claim_id(ctx, &stamp, &title)?;
+    // Split here: the record keeps the marker, and the issue goes to its own file.
+    let (marker, issue) = match new.picked_up {
+        Some(picked) => {
+            let PickedUpNew {
+                issue_updated_at,
+                issue,
+            } = *picked;
+            (
+                Some(PickedUp {
+                    issue_updated_at,
+                    extra: Default::default(),
+                }),
+                Some(issue),
+            )
+        }
+        None => (None, None),
+    };
+    // Before the record, so a task that says it was picked up never exists without the issue
+    // the worker is to read. A failure gives the claimed id back.
+    if let Some(issue) = &issue
+        && let Err(e) = store::save_picked_up(ctx, &id, issue)
+    {
+        let _ = std::fs::remove_file(store::path_of(&store::dir_of(ctx), &id));
+        return Err(e);
+    }
     let task = Task {
         id,
         kind: new.kind,
@@ -253,6 +296,8 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
         // Only a fetch writes the snapshot, and only `create` knows the title came from the
         // issue URL because the issue could not be read.
         issue_snapshot: snapshot,
+        // Only code that picks an issue up on its own sets it; see `PickedUp`.
+        picked_up: marker,
         title_pending: pending,
         needs_reading: new.needs_reading,
         pr_status: None,
@@ -266,7 +311,12 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
     // Written before the message is sent, and never the other way round: the record is what
     // the hub checks when it is about to act, so a message that arrived first would name a
     // task nothing can look up.
-    store::save(ctx, &task)?;
+    if let Err(e) = store::save(ctx, &task) {
+        if task.picked_up.is_some() {
+            let _ = store::remove_picked_up(ctx, &task.id);
+        }
+        return Err(e);
+    }
     let handed = match task.status {
         Status::Queued if hand => Some(hand_over(ctx, &task)?),
         _ => None,
