@@ -2130,9 +2130,9 @@ function bindWidthHandle(handle, { read, apply: set, min, max, reset, at, dir = 
 }
 
 bindWidthHandle(wk('list-resize'), {
-  read: () => prefs.listWidth, min: 240, max: () => 560, reset: 330,
+  read: () => prefs.listWidths[listWidthKey(view)], min: LIST_W.min, max: () => LIST_W.max, reset: LIST_W.def,
   at: x => x - wk('nav-rail').offsetWidth,
-  apply: w => { prefs.listWidth = w; document.body.style.setProperty('--list-w-set', `${w}px`); },
+  apply: w => { prefs.listWidths[listWidthKey(view)] = w; document.body.style.setProperty('--list-w-set', `${w}px`); },
 });
 
 /* The sidebar beside the board: as wide as the person made it, within what the window leaves the board (320px and the columns before it). */

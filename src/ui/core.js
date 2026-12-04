@@ -51,7 +51,7 @@ const PREF_KEY = 'adj-board-split';
 // panelDock is the side the task panel sits on (left or right), panelDialog is whether panels open as a
 // dialog instead, and panelWidth is how wide the docked panel is; all three are remembered per browser;
 // reviewNext is whether answering a gate in 「いまの仕事」 opens the next new row;
-// listWidth is how wide the list column is; railHidden is whether it is hidden in 「いまの仕事」 (the toggle at the head of the middle);
+// listWidths is how wide the list column is, kept per view (work, todo, board); railHidden is whether it is hidden in 「いまの仕事」 (the toggle at the head of the middle);
 // boardSideWidth is how wide the terminal beside the board is; qaSideWidth how wide the sidebar of answered questions is; questionWide is whether the question dialog is widened to the window;
 // boardView is 'list' or 'cols' and boardGroup whether the list groups セルフレビュー by parent Issue; boardColWidth is the least width of a column in the columns view, boardListCols the widths (px, by id) of the list's columns that were set.
 const prefs = Object.assign({ boardsFolded:[], panelDock:'right', panelDialog:false, panelWidth:520, reviewNext:true,
@@ -75,10 +75,21 @@ prefs.useReviews = prefs.useReviews !== false;
 if (!(prefs.panelWidth >= 320)) prefs.panelWidth = 520;
 // What is in the browser's storage is not trusted: a width outside its range is the default, a fold
 // list is a list of strings.
-// The list column's width. The sidebar's was `railWidth` (300 by default): it is carried over only when it was set on purpose.
-// It is clamped, not reset, when the range moved.
+// The list column's width, kept per view so that widening it in one place does not widen the others.
+// Before this there was one `listWidth` (and before that the sidebar's `railWidth`, 300 by default): it is carried over only
+// when it was set on purpose, and it seeds every view once. A width is clamped, not reset, when the range moved.
+const LIST_W = { min: 240, max: 560, def: 330 };
+const clampListWidth = v => Math.min(LIST_W.max, Math.max(LIST_W.min, Math.round(Number(v)) || LIST_W.def));
+// 「いまの仕事」 and 「レビュー」 are both the 'work' view and share one width; anything but work and todo is the board's.
+const listWidthKey = v => (v === 'work' || v === 'todo') ? v : 'board';
+function cleanListWidths(raw, legacy) {
+  const saved = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const width = key => Number.isFinite(saved[key]) ? clampListWidth(saved[key]) : clampListWidth(legacy);
+  return { work: width('work'), todo: width('todo'), board: width('board') };
+}
 if (prefs.listWidth === undefined && Number(prefs.railWidth) !== 300) prefs.listWidth = prefs.railWidth;
-prefs.listWidth = Math.min(560, Math.max(240, Number(prefs.listWidth) || 330));
+prefs.listWidths = cleanListWidths(prefs.listWidths, prefs.listWidth);
+delete prefs.listWidth;
 delete prefs.railWidth;
 // The terminal beside the board: its width is clamped when read, and to the window when it is applied (applyLayout).
 prefs.boardSideWidth = Math.min(1400, Math.max(360, Number(prefs.boardSideWidth) || 640));
@@ -158,8 +169,11 @@ function markRail() {
 function applyLayout() {
   const boards = document.getElementById('boards');
   if (!boards) return;
-  // The width of the list column; the panel's own is set by renderTaskPanel.
-  document.body.style.setProperty('--list-w-set', `${prefs.listWidth}px`);
+  // The width of the list column of the view shown; the panel's own is set by renderTaskPanel.
+  const listW = prefs.listWidths[listWidthKey(view)];
+  document.body.style.setProperty('--list-w-set', `${listW}px`);
+  // The handle is shared by the views, so it says the width of the one shown, not the last one dragged.
+  document.getElementById('list-resize')?.setAttribute('aria-valuenow', String(listW));
   // The class only takes effect in 「いまの仕事」, whose middle has the toggle (my-work.css).
   document.body.classList.toggle('rail-hidden', prefs.railHidden);
   renderRailToggle();
