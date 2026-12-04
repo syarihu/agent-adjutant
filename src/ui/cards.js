@@ -79,8 +79,13 @@ function openCardTask(task, el) {
     refreshPanelOther(true);
     return;
   }
-  // A board served alone has no terminal beside it: its card opens the task panel.
-  if (!multiBoard) return onBoard(slug, () => openTaskPanel(task.id));
+  // A board served alone has no terminal beside it, and its detail dialog answers nothing: a card with a worker, or with a question
+  // waiting, opens the task panel, the one place there to answer it or watch the worker; the others open their detail. The panel opens
+  // on its first tab, not the terminal: the question to answer is there.
+  if (!multiBoard) {
+    if (live || hcol) return onBoard(slug, () => openTaskPanel(task.id));
+    return onBoard(slug, () => openTaskDetail((state.tasks || []).find(t => t.id === task.id) || task, el));
+  }
   // A card with a worker, or with a question waiting, opens its terminal beside the board; the others have none, so their detail opens.
   if (live || hcol) return onBoard(slug, () => openTaskPanel(task.id, 'term'));
   onBoard(slug, () => openTaskDetail((state.tasks || []).find(t => t.id === task.id) || task, el));

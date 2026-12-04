@@ -119,6 +119,35 @@ let dialogFor = null;
 let dialogReturn = null;
 const panelPop = () => view !== 'work' && (prefs.panelDialog || (dialogFor !== null && dialogFor === selectedTaskId));
 
+/* The task the panel was last drawn open for: a panel that is open stays, whichever of its tabs the address moves to. */
+let taskPanelOpenFor = null;
+
+/* Whether the task's panel gives way to the task detail dialog, which is where a task is read now. The panel is drawn only where there
+   is nothing else to answer a question or show the worker in: a board served alone, for a task with a worker or a question waiting,
+   for its terminal, for a gate asked for that waits (`keep`), and for a panel that is open already. */
+function panelYieldsToDetail(task, keep) {
+  // A selection the address does not name is one it is leaving (the work view's, on the way to the board): not opened as a dialog.
+  if (nav.task !== selectedTaskId) return false;
+  if (multiBoard) return true;
+  return !(keep || nav.pane === 'term' || taskPanelOpenFor === selectedTaskId || ['dispatched', 'pr'].includes(task.status) || humanColOf(task));
+}
+
+/* The detail dialog at the group of the tab the address names, in the place of the panel: the address is cleared (without a history
+   entry, so back does not return to it and a redraw does not open it again) and the selection with it. `gateId` is the gate a link to
+   it asked for, shown in its group. */
+function openDetailInPlaceOfPanel(task, gateId = null) {
+  const ownerSlug = panelOwnerSlug(selectedTaskId);
+  const tagged = ownerSlug && !task._slug ? { ...task, _slug: ownerSlug, _base: `/b/${ownerSlug}` } : task;
+  const at = document.activeElement;
+  openTaskDetail(tagged, at && at !== document.body ? at : null, detailSectionOfPane(nav.pane), gateId);
+  if (nav.task) setNav({ task: null, pane: 'detail' });
+  // Focus is in the dialog now: nothing is to be given back to a card.
+  dialogFor = dialogReturn = null;
+  hideTaskPanelState();
+  // The dialog is of the owner's board, whose state it reads, as openCardTask's.
+  if (tagged._slug) refreshPanelOther(true);
+}
+
 /* The panel's state, without the address: for a move the address already made. */
 function hideTaskPanelState() {
   const card = selectedTaskId;
@@ -227,10 +256,16 @@ function drawTaskPanelNow() {
       markSelectedCards();
     }
   }
+  // A gate that waits is answered in the panel of a board served alone, as it is where that is done there.
+  let keepPanel = false;
+  let landedGate = null;
   if (isGateRef(selectedTaskId)) {
     const from = selectedTaskId;
+    const asked = gateOfPanelRef(from);
+    keepPanel = !!asked && asked.wait !== false && isWaiting(asked);
     const landed = landGateRef(from);
     if (landed) {
+      landedGate = asked?.id || null;
       if (nav.task === from) setNav({ task: landed.id, pane: landed.pane });
       markSelectedCards();
     }
@@ -263,6 +298,8 @@ function drawTaskPanelNow() {
     if (view !== 'work') return dismissTaskPanel();
     return renderPrPanel();
   } else if (typeof prLeft === 'function') prLeft();
+  // The board's task is read in the detail dialog, not in this panel (panelYieldsToDetail says where the panel stays).
+  if (view === 'board' && task && panelYieldsToDetail(task, keepPanel)) return openDetailInPlaceOfPanel(task, landedGate);
   // A card the board no longer lists, a hub that left its list, or a session that is gone takes
   // the panel with it. In the work view there is no panel for it: the middle says so, for the row was opened from a
   // list that may know more than the board it is on.
@@ -280,6 +317,7 @@ function drawTaskPanelNow() {
   const cls = document.body.classList;
   panel.hidden = !shown;
   tp('tp-scrim').hidden = !(shown && panelPop());
+  taskPanelOpenFor = shown ? selectedTaskId : null;
   cls.toggle('panel-open', shown);
   // The work view keeps the panel in its right column, whichever side it is docked on elsewhere.
   cls.toggle('panel-right', prefs.panelDock === 'right' || view === 'work');

@@ -256,7 +256,11 @@ function openSessionRef(ref) {
   const subject = s.kind === 'hub' ? HUB_REF + s.id : owned ? owned.id : SESS_REF + s.id;
   if (multiBoard && view === 'work')
     return go({ board: s._slug || boardOfSession(s).slug || nav.board, view: 'work', task: subject, pane: 'detail' }, { replace: subject === nav.task });
-  openTaskPanel(subject, hasSession(s) ? 'term' : 'detail');
+  if (hasSession(s)) return openTaskPanel(subject, 'term');
+  // With no terminal to open, a task is read in its detail dialog; the hub or the session with no task keeps the panel.
+  // In 「すべて」 that is the board its card is on, whose state the dialog reads.
+  if (s.kind !== 'hub' && owned) return onBoard(owned._slug, () => openTaskDetail((state.tasks || []).find(t => t.id === owned.id) || owned));
+  openTaskPanel(subject, 'detail');
 }
 
 /* A worker's task title when the server did not give one. The task of another board is not in
