@@ -2,7 +2,7 @@
    Draws what slides down over the terminal's top (the questions of what is selected), the two floating buttons, and the block over a
    stopped hub; wires the heading's buttons and its ⋯ menu; and opens the dialogs behind them: 「最後のメッセージ」, 「書いて送る」,
    a hub's detail and a parent's detail. All of it is laid over the terminal and none of it takes room from it, so a question coming or going never resizes the
-   terminal. Drawing never moves the focus: only a click does. Loaded after my-work.js, whose `renderWorkTerm` calls it. */
+   terminal. Drawing never moves the focus: only a click does (a row chosen in the list hands it to the terminal, workChooseRow). Loaded after my-work.js, whose `renderWorkTerm` calls it. */
 
 /* The start check folded to its one line, by `gateKey`; kept while the page is. A form starts open. */
 const workAskFolded = new Set();

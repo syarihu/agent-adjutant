@@ -209,7 +209,12 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
   })();
 
   return {
-    focus() { term?.focus(); },
+    // Whether there was a terminal to focus: false while xterm is still loading (the mount's own `focus` covers that time).
+    focus() {
+      if (!term) return false;
+      term.focus();
+      return true;
+    },
     // Keys typed for the person, with no Enter: they finish the sentence. False when the socket is not open.
     type(text) {
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
