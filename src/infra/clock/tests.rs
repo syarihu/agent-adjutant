@@ -56,3 +56,22 @@ fn a_time_in_another_shape_is_not_a_stamp() {
         assert_eq!(stamp_from_iso(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn an_iso_time_becomes_epoch_seconds_and_back() {
+    assert_eq!(epoch_from_iso("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(epoch_from_iso("2024-02-29T12:00:00Z"), Some(1_709_208_000));
+    assert_eq!(
+        epoch_from_iso("2000-02-29T00:00:00.250Z"),
+        Some(951_782_400)
+    );
+    for at in [0, 951_782_400, 1_709_208_000, 1_767_225_600, 1_800_000_000] {
+        assert_eq!(epoch_from_iso(&utc_iso(at)), Some(at));
+    }
+    assert_eq!(epoch_from_iso("2026-12-06T20:26:03+09:00"), None);
+    assert_eq!(epoch_from_iso("2026-13-06T20:26:03Z"), None);
+    assert_eq!(epoch_from_iso("2026-02-29T00:00:00Z"), None);
+    assert_eq!(epoch_from_iso("2026-04-31T00:00:00Z"), None);
+    assert_eq!(epoch_from_iso("2026-01-01T00:00:60Z"), None);
+    assert_eq!(epoch_from_iso(""), None);
+}

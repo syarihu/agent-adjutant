@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::kernel::config::ReviewEngine;
-use crate::registry::{AgentSession, RateWindow};
+use crate::registry::{AgentSession, RateLimits, RateWindow};
 
 /// The 5-hour window trips at or above this.
 const FIVE_HOUR_LIMIT: f64 = 50.0;
@@ -123,18 +123,34 @@ pub fn read_cache(path: &Path) -> Usage {
 }
 
 /// The figures of the Claude row under `config_dir` with the newest `lastEventAt` that has at
-/// least one window with a `usedPercent`, however old it is.
+/// least one window with a `usedPercent`, however old it is (`newest_limits` for `claude`).
+pub fn newest_usage(rows: &[AgentSession], config_dir: &Path) -> Option<LedgerUsage> {
+    let (row, at, limits) = newest_limits(rows, "claude", config_dir)?;
+    Some(LedgerUsage {
+        session_id: row.session_id.clone(),
+        last_event_at: at,
+        five_hour: limits.five_hour.clone(),
+        seven_day: limits.seven_day.clone(),
+    })
+}
+
+/// The row of `agent` under `config_dir` with the newest `lastEventAt` that has at least one
+/// window with a `usedPercent`, however old it is, with that time and its windows.
 ///
 /// `lastEventAt` also moves for hooks, so it is when the session was last seen alive, not when
 /// the figures were drawn; the figures may be older than the age says. The row is picked by
 /// `lastEventAt` here, whatever order `rows` come in; of equal times the first wins.
-pub fn newest_usage(rows: &[AgentSession], config_dir: &Path) -> Option<LedgerUsage> {
-    let mut best: Option<(&AgentSession, i64)> = None;
+pub fn newest_limits<'a>(
+    rows: &'a [AgentSession],
+    agent: &str,
+    config_dir: &Path,
+) -> Option<(&'a AgentSession, i64, &'a RateLimits)> {
+    let mut best: Option<(&AgentSession, i64, &RateLimits)> = None;
     for row in rows {
         let Some(at) = row.last_event_at else {
             continue;
         };
-        if row.agent.as_deref() != Some("claude")
+        if row.agent.as_deref() != Some(agent)
             || row.config_dir.as_deref().map(Path::new) != Some(config_dir)
         {
             continue;
@@ -142,21 +158,19 @@ pub fn newest_usage(rows: &[AgentSession], config_dir: &Path) -> Option<LedgerUs
         let Some(limits) = &row.rate_limits else {
             continue;
         };
-        let has_figure = [&limits.five_hour, &limits.seven_day]
-            .into_iter()
-            .any(|w| w.as_ref().is_some_and(|w| w.used_percent.is_some()));
-        if has_figure && best.is_none_or(|(_, newest)| at > newest) {
-            best = Some((row, at));
+        let has_figure = [
+            &limits.five_hour,
+            &limits.seven_day,
+            &limits.third_party_five_hour,
+            &limits.third_party_seven_day,
+        ]
+        .into_iter()
+        .any(|w| w.as_ref().is_some_and(|w| w.used_percent.is_some()));
+        if has_figure && best.is_none_or(|(_, newest, _)| at > newest) {
+            best = Some((row, at, limits));
         }
     }
-    let (row, at) = best?;
-    let limits = row.rate_limits.as_ref()?;
-    Some(LedgerUsage {
-        session_id: row.session_id.clone(),
-        last_event_at: at,
-        five_hour: limits.five_hour.clone(),
-        seven_day: limits.seven_day.clone(),
-    })
+    best
 }
 
 /// `newest_usage`, if its row is no older than the cache may be.

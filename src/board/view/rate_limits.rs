@@ -4,8 +4,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::registry::AgentSession;
-use crate::task::{LedgerUsage, newest_usage};
+use crate::registry::{AgentSession, RateWindow};
+use crate::task::newest_limits;
 
 /// The rate limit windows of the accounts the ledger has a figure for. Every poll carries it,
 /// with no `accounts` when no session has said one, and `error` when the ledger could not be
@@ -21,11 +21,17 @@ pub struct RateLimitsState {
 /// One account — an agent and the config directory it runs under — as its newest session with a
 /// figure last drew it. `lastEventAt` is when that session was last heard from, which is not
 /// when the figures were drawn, so the page judges how old they may be.
+///
+/// Antigravity keeps one pair of windows for Gemini models and another for third-party models,
+/// so an `agy` account makes one entry per `pool` (`gemini` / `thirdParty`); a Claude account
+/// has no `pool`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountRateLimits {
     pub agent: String,
     pub config_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
     pub session_id: String,
     pub last_event_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,15 +50,28 @@ pub struct RateLimitWindow {
     pub resets_at: Option<i64>,
 }
 
-fn window(w: &crate::registry::RateWindow) -> RateLimitWindow {
+fn window(w: &RateWindow) -> RateLimitWindow {
     RateLimitWindow {
         used_percent: w.used_percent,
         resets_at: w.resets_at,
     }
 }
 
-/// The accounts of `rows`, by config directory, each from the row `newest_usage` picks for it,
-/// ordered by directory. Only Claude draws these figures today, so no other agent has an entry.
+/// The agents whose status line draws rate limit windows.
+const AGENTS: [&str; 2] = ["claude", "agy"];
+
+/// Whether a pair of windows says anything: some share used, or a reset coming. An Antigravity
+/// pool nobody has drawn from since its reset reads 0% with no reset time on every draw, and
+/// a row for it would only crowd out the pool in use.
+fn drawn_from(windows: [&Option<RateWindow>; 2]) -> bool {
+    windows.into_iter().flatten().any(|w| {
+        w.used_percent.is_some_and(|used| used > 0.0) || w.resets_at.is_some_and(|at| at > 0)
+    })
+}
+
+/// The accounts of `rows`, by config directory, each from the row `newest_limits` picks for it,
+/// ordered by agent (Claude first), then by directory, then Gemini before third-party models.
+/// `codex` draws no figures, so it has no entry.
 pub fn rate_limits_of(rows: Result<Vec<AgentSession>, String>) -> RateLimitsState {
     let rows = match rows {
         Ok(rows) => rows,
@@ -63,37 +82,56 @@ pub fn rate_limits_of(rows: Result<Vec<AgentSession>, String>) -> RateLimitsStat
             };
         }
     };
-    let mut dirs: Vec<&str> = Vec::new();
-    for row in &rows {
-        let Some(dir) = row.config_dir.as_deref() else {
-            continue;
-        };
-        if row.agent.as_deref() == Some("claude")
-            && !dirs.iter().any(|seen| Path::new(dir) == Path::new(seen))
-        {
-            dirs.push(dir);
+    let mut accounts = Vec::new();
+    for agent in AGENTS {
+        let mut dirs: Vec<&str> = Vec::new();
+        for row in &rows {
+            let Some(dir) = row.config_dir.as_deref() else {
+                continue;
+            };
+            if row.agent.as_deref() == Some(agent)
+                && !dirs.iter().any(|seen| Path::new(dir) == Path::new(seen))
+            {
+                dirs.push(dir);
+            }
+        }
+        dirs.sort_unstable();
+        for dir in dirs {
+            let Some((row, last_event_at, limits)) = newest_limits(&rows, agent, Path::new(dir))
+            else {
+                continue;
+            };
+            let account =
+                |pool: Option<&str>, five: &Option<RateWindow>, seven: &Option<RateWindow>| {
+                    AccountRateLimits {
+                        agent: agent.to_string(),
+                        config_dir: dir.to_string(),
+                        pool: pool.map(str::to_string),
+                        session_id: row.session_id.clone(),
+                        last_event_at,
+                        five_hour: five.as_ref().map(window),
+                        seven_day: seven.as_ref().map(window),
+                    }
+                };
+            if agent == "claude" {
+                accounts.push(account(None, &limits.five_hour, &limits.seven_day));
+                continue;
+            }
+            let pools = [
+                ("gemini", &limits.five_hour, &limits.seven_day),
+                (
+                    "thirdParty",
+                    &limits.third_party_five_hour,
+                    &limits.third_party_seven_day,
+                ),
+            ];
+            for (pool, five, seven) in pools {
+                if drawn_from([five, seven]) {
+                    accounts.push(account(Some(pool), five, seven));
+                }
+            }
         }
     }
-    dirs.sort_unstable();
-    let accounts = dirs
-        .into_iter()
-        .filter_map(|dir| {
-            let LedgerUsage {
-                session_id,
-                last_event_at,
-                five_hour,
-                seven_day,
-            } = newest_usage(&rows, Path::new(dir))?;
-            Some(AccountRateLimits {
-                agent: "claude".to_string(),
-                config_dir: dir.to_string(),
-                session_id,
-                last_event_at,
-                five_hour: five_hour.as_ref().map(window),
-                seven_day: seven_day.as_ref().map(window),
-            })
-        })
-        .collect();
     RateLimitsState {
         accounts,
         error: None,
@@ -103,7 +141,7 @@ pub fn rate_limits_of(rows: Result<Vec<AgentSession>, String>) -> RateLimitsStat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{RateLimits, RateWindow};
+    use crate::registry::RateLimits;
 
     fn row(
         id: &str,
@@ -182,6 +220,94 @@ mod tests {
     #[test]
     fn a_row_of_another_agent_is_not_an_account() {
         let state = rate_limits_of(Ok(vec![row("x", "codex", "/cfg/a", 100, Some(5.0))]));
+        assert!(state.accounts.is_empty());
+    }
+
+    fn agy_row(id: &str, dir: &str, at: i64, limits: RateLimits) -> AgentSession {
+        AgentSession {
+            rate_limits: Some(limits),
+            ..row(id, "agy", dir, at, None)
+        }
+    }
+
+    fn used(percent: f64, resets_at: Option<i64>) -> Option<RateWindow> {
+        Some(RateWindow {
+            used_percent: Some(percent),
+            resets_at,
+            ..RateWindow::default()
+        })
+    }
+
+    #[test]
+    fn an_agy_account_makes_one_entry_per_pool_it_has_drawn_from_after_claude() {
+        let state = rate_limits_of(Ok(vec![
+            agy_row(
+                "g",
+                "/home/.gemini/config",
+                100,
+                RateLimits {
+                    five_hour: used(66.0, Some(900)),
+                    seven_day: used(41.0, Some(9_000)),
+                    third_party_five_hour: used(12.0, Some(800)),
+                    third_party_seven_day: used(0.0, None),
+                    ..RateLimits::default()
+                },
+            ),
+            row("c", "claude", "/cfg/z", 100, Some(3.0)),
+        ]));
+        let entries: Vec<(&str, Option<&str>)> = state
+            .accounts
+            .iter()
+            .map(|a| (a.agent.as_str(), a.pool.as_deref()))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("claude", None),
+                ("agy", Some("gemini")),
+                ("agy", Some("thirdParty"))
+            ]
+        );
+        let third = &state.accounts[2];
+        assert_eq!(third.session_id, "g");
+        assert_eq!(
+            third.five_hour,
+            Some(RateLimitWindow {
+                used_percent: Some(12.0),
+                resets_at: Some(800)
+            })
+        );
+        assert_eq!(
+            third.seven_day,
+            Some(RateLimitWindow {
+                used_percent: Some(0.0),
+                resets_at: None
+            })
+        );
+        let json = serde_json::to_value(&state.accounts[1]).unwrap();
+        assert_eq!(json["pool"], "gemini");
+        assert!(
+            serde_json::to_value(&state.accounts[0])
+                .unwrap()
+                .get("pool")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_agy_pool_nobody_has_drawn_from_since_its_reset_has_no_entry() {
+        let state = rate_limits_of(Ok(vec![agy_row(
+            "g",
+            "/home/.gemini/config",
+            100,
+            RateLimits {
+                five_hour: used(0.0, None),
+                seven_day: used(0.0, None),
+                third_party_five_hour: used(0.0, None),
+                third_party_seven_day: used(0.0, None),
+                ..RateLimits::default()
+            },
+        )]));
         assert!(state.accounts.is_empty());
     }
 }

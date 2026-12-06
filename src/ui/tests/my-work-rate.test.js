@@ -19,6 +19,7 @@ vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
 vm.runInContext([
   cut(/^const workPercent = [^\n]*;/m),
   cut(/^function workRateResetAt[\s\S]*?^}/m),
+  cut(/^const RATE_POOLS = [^\n]*;/m),
   cut(/^function workRateHtml[\s\S]*?^}/m),
 ].join('\n'), ctx, { filename: 'my-work.js' });
 const { workRateHtml } = ctx;
@@ -135,4 +136,21 @@ test('multiple accounts include the config directory basename and errors render 
   assert.ok(html.includes('<b>claude · .claude-work</b>'), html);
   assert.ok(html.includes('<b>claude · .claude-oss</b>'), html);
   assert.ok(html.includes('<div class="wk-rate-err">レート制限を読めません: boom &lt;script&gt;</div>'), html);
+});
+
+test('agy pools are lines of their own after Claude, and an account directory is named only when its agent has more than one', () => {
+  const now = localSecs(2026, 12, 7, 2, 0);
+  const win = used => ({ usedPercent: used, resetsAt: localSecs(2026, 12, 7, 4, 0) });
+  const names = accounts => [...workRateHtml({ accounts }, now).matchAll(/<b>([^<]*)<\/b>/g)].map(m => m[1]);
+  const claude = { agent: 'claude', configDir: '/home/u/.claude', lastEventAt: now, fiveHour: win(10) };
+  const gemini = { agent: 'agy', configDir: '/home/u/.gemini/config', pool: 'gemini', lastEventAt: now, fiveHour: win(92) };
+  const third = { ...gemini, pool: 'thirdParty', fiveHour: win(12) };
+
+  assert.deepStrictEqual(names([claude, gemini, third]), ['claude', 'agy · Gemini', 'agy · 他社モデル']);
+  assert.deepStrictEqual(
+    names([claude, { ...claude, configDir: '/home/u/.claude-work' }, gemini]),
+    ['claude · .claude', 'claude · .claude-work', 'agy · Gemini'],
+  );
+  // A pool this page does not know is shown by its key.
+  assert.deepStrictEqual(names([{ ...gemini, pool: 'other' }]), ['agy · other']);
 });
