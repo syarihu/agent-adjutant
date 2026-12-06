@@ -100,6 +100,7 @@ vm.runInContext([
   cut(/^const workMergedEnd = [^\n]*;/m),
   cut(/^function workTurnRowHtml[\s\S]*?^}/m),
   cut(/^function workRowHtml[\s\S]*?^}/m),
+  cut(/^function workTermTitleHtml[\s\S]*?^}/m),
   cut(/^function workItemHtml[\s\S]*?^}/m),
   cut(/^function workRefocus[\s\S]*?^}/m),
   cut(/^function workHubWakeButtonHtml[\s\S]*?^}/m),
@@ -629,6 +630,13 @@ test('a session row shows agent / model from ledger or fallback, keeps one-line 
   assert.match(css, /\.wk-who\s*\{[^}]*max-width:\s*100%/);
   assert.match(css, /\.wk-who-text\s*\{[^}]*white-space:\s*nowrap/);
   assert.match(css, /\.wk-who-text\s*\{[^}]*text-overflow:\s*ellipsis/);
+
+  // Terminal heading carries the raw model id in a title tooltip when shortened, escaped.
+  const sel = { repo: { nwo: 'acme/w', hubs: [] }, row: { session: { branch: 'feat/x' }, task: { id: 't1', title: 'T' } } };
+  const head = run('workTermTitleHtml(sel, null, "claude / Sonnet 4.5", "作業中", "claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)")', { sel });
+  assert.ok(head.includes('<span title="claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)">claude / Sonnet 4.5</span>'), head);
+  const headPlain = run('workTermTitleHtml(sel, null, "codex / gpt-5-codex", "作業中", "codex / gpt-5-codex")', { sel });
+  assert.ok(!headPlain.includes('<span title='), headPlain);
 });
 
 test('a row whose worker went on past its gate keeps the gate line, marked, and is not in the waiting state', () => {

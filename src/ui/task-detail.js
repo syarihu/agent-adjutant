@@ -190,7 +190,7 @@ const taskHistoryHtml = (task, all) => timelineHtml(task, all);
 
 /* ── 詳細 ── */
 
-function taskDetailKvHtml(task, { agent = '' } = {}) {
+function taskDetailKvHtml(task, { agent = '', agentTip = '' } = {}) {
   const mono = v => `<span class="mono2">${esc(v)}</span>`;
   const rows = [];
   if (task.worktree) rows.push(['worktree', mono(task.worktree)]);
@@ -198,7 +198,7 @@ function taskDetailKvHtml(task, { agent = '' } = {}) {
   rows.push(['完了条件', esc(DONE_WHEN[task.doneWhen] || task.doneWhen || '—')]);
   rows.push(['止める所', esc(STOP_AT[task.stopAt || 'plan'] || task.stopAt || '—')]);
   if (task.instruction) rows.push(['申し送り', `<span class="td-pre">${esc(task.instruction)}</span>`]);
-  if (agent) rows.push(['エージェント', esc(agent)]);
+  if (agent) rows.push(['エージェント', agentTip && agentTip !== agent ? `<span title="${esc(agentTip)}">${esc(agent)}</span>` : esc(agent)]);
   rows.push(['タスクID', mono(task.id)]);
   rows.push(['作成', esc(`${when(task.createdAt)}（${ago(task.createdAt)}）`)]);
   return `<dl class="td-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
@@ -212,6 +212,6 @@ function taskDetailGroups(task, all, ctx = {}) {
     { key: 'over', icon: 'description', label: '概要', html: taskOverviewHtml(task, all, ctx) },
     { key: 'change', icon: 'difference', label: '変更（差分・動作確認）', html: taskChangesHtml(task, all, ctx) },
     { key: 'log', icon: 'timeline', label: '経過', html: taskHistoryHtml(task, all) },
-    { key: 'info', icon: 'info', label: '詳細', html: taskDetailKvHtml(task, { agent: ctx.agent }) },
+    { key: 'info', icon: 'info', label: '詳細', html: taskDetailKvHtml(task, { agent: ctx.agent, agentTip: ctx.agentTip }) },
   ];
 }

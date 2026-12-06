@@ -1499,10 +1499,15 @@ function setWorkTermPart(name, el, html) {
 
 /* The title and the line under it. A worker's line says its branch, agent and model, its state in one word, and the task; `agent` is
    that session as the board lists it, and `stateWord` its state ('' for none, and for a hub, whose status line says it). */
-function workTermTitleHtml(sel, free = null, agent = '', stateWord = '') {
+function workTermTitleHtml(sel, free = null, agent = '', stateWord = '', agentTip = '') {
+  const agentHtml = agent
+    ? (agentTip && agentTip !== agent ? `<span title="${esc(agentTip)}">${esc(agent)}</span>` : esc(agent))
+    : '';
+  const joinSub = parts => parts.filter(Boolean).join(' · ');
   if (!sel && free) {
     const label = sessionLabel(free);
-    return `<div class="wk-term-title">${esc(label.text)}</div><div class="wk-term-sub">${esc([free.branch, agent, stateWord, free.worktree && baseName(free.worktree)].filter(Boolean).join(' · '))}</div>`;
+    const sub = joinSub([free.branch && esc(free.branch), agentHtml, stateWord && esc(stateWord), free.worktree && esc(baseName(free.worktree))]);
+    return `<div class="wk-term-title">${esc(label.text)}</div><div class="wk-term-sub">${sub}</div>`;
   }
   if (!sel) return '';
   if (sel.parent) {
@@ -1512,8 +1517,8 @@ function workTermTitleHtml(sel, free = null, agent = '', stateWord = '') {
   const r = sel.row;
   const data = { now: work.doc?.now, repo: sel.repo.nwo, hubs: sel.repo.hubs || [], sessions: [] };
   const title = r.task?.title || (r.session ? sessionLabel(r.session, false, data).text : r.task?.id || '');
-  const sub = [r.session?.branch, agent, stateWord, r.task?.id, sel.repo.nwo].filter(Boolean).join(' · ');
-  return `<div class="wk-term-title">${esc(title)}</div><div class="wk-term-sub">${esc(sub)}</div>`;
+  const sub = joinSub([r.session?.branch && esc(r.session.branch), agentHtml, stateWord && esc(stateWord), r.task?.id && esc(r.task.id), sel.repo.nwo && esc(sel.repo.nwo)]);
+  return `<div class="wk-term-title">${esc(title)}</div><div class="wk-term-sub">${sub}</div>`;
 }
 
 /* The parent a selection is about, with its repository, or null: the parent itself (`parent:<key>`), or a hub's row when that hub is a
@@ -1555,9 +1560,11 @@ function workTermMoreItems(s) {
    A hub's has its status in one line; the buttons are on a row under the title, at its right end (a task's Issue and PR, then `workTermHeadActsHtml`, for a task with answered
    questions 「質問と回答」, which opens the sidebar of qa-side-view.js, and last a worker's ⋯ menu, clicked in work-term-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
 function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null) {
-  const agent = sessionAgentLabel(own || sel?.session || free);
+  const headSession = own || sel?.session || free;
+  const agent = sessionAgentLabel(headSession);
+  const agentTip = sessionAgentTip(headSession);
   const stateWord = own && own.kind !== 'hub' ? STATE_LABEL[sessionState(own)] || '' : '';
-  let main = workTermTitleHtml(sel, free, agent, stateWord);
+  let main = workTermTitleHtml(sel, free, agent, stateWord, agentTip);
   if (!main) return '';
   if (hub) {
     const hs = hubSessionOf(hub);

@@ -74,6 +74,7 @@ function taskDetailParts(task, pick = {}) {
     review: gateForTab(task, 'review', all, pick),
     check: gateForTab(task, 'check', all, pick),
     agent: sessionAgentLabel(own),
+    agentTip: sessionAgentTip(own),
   };
   const frame = tocDialogHtml({
     sub: taskDetailSub(task, { repo: workRepoName(board?.nwo || ''), phase: agentLabel(agentColOf(task)) }),
