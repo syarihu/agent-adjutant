@@ -25,6 +25,7 @@ use serde_json::Map;
 /// same start time means someone holds the name, whether or not they look like a hub yet.
 /// A few retries, not a thousand: each one is two calls to `ps`, and a record that keeps
 /// coming back means someone else keeps winning it.
+#[allow(clippy::too_many_arguments)]
 pub fn claim_hub(
     root: &Path,
     slug: &str,
@@ -33,8 +34,15 @@ pub fn claim_hub(
     name_in_command: bool,
     hub: Option<&str>,
     terminal: Option<&crate::infra::terminal::SessionTerminal>,
+    started_on: Option<&StartedOn>,
 ) -> Result<Claim, String> {
     let path = hub_record_path(root, slug);
+    // What the hub was started on, so the board labels it with that rather than with whatever
+    // `hubRunner` says by the time it looks.
+    let mut other = Map::new();
+    if let Some(started_on) = started_on {
+        started_on.write_into(&mut other);
+    }
     // `terminal` is where this hub runs, so that something outside its tab — the board's stop
     // button — can find its pane without guessing from the pid. Absent for a record written
     // before this, which readers fall back from.
@@ -47,7 +55,7 @@ pub fn claim_hub(
         hub: said(hub),
         name_in_command: Some(name_in_command),
         terminal: terminal.cloned(),
-        other: Map::new(),
+        other,
     }
     .to_value();
     match create_new_json(&path, &record) {

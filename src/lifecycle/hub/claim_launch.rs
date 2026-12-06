@@ -34,6 +34,7 @@ pub fn claim_launch(ctx: &Context, launch: &Launch) -> Result<Claimed, String> {
         named,
         ctx.repo.hub.as_deref(),
         Some(&terminal::own_location(&ctx.settings.terminal)),
+        Some(&launch.started_on),
     )? {
         registry::Claim::Ours => {}
         registry::Claim::Taken(status) => return Ok(Claimed::Taken(status)),
@@ -57,6 +58,7 @@ pub fn claim_launch(ctx: &Context, launch: &Launch) -> Result<Claimed, String> {
                 ctx.repo.hub.as_deref(),
                 &ctx.repo.hub_name,
                 &launch.session,
+                Some(&launch.started_on),
             )
             .map(|_| ()),
             false => registry::forget_hub_session(&ctx.state, &ctx.repo.slug),

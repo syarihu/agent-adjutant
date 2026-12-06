@@ -25,7 +25,7 @@ fn tally(outcomes: &[Result<Claim, String>]) -> (usize, usize, usize) {
 }
 
 fn claim_ours(root: &Path, slug: &str, hub_name: &str) {
-    match claim_hub(root, slug, hub_name, "/src/widget", true, None, None).unwrap() {
+    match claim_hub(root, slug, hub_name, "/src/widget", true, None, None, None).unwrap() {
         Claim::Ours => {}
         Claim::Taken(status) => panic!("expected to win the claim, but {status:?} holds it"),
     }
@@ -93,6 +93,7 @@ fn a_hub_session_outlives_the_record_that_hub_stop_clears() {
         None,
         "adjutant-acme-widget",
         "sid-1",
+        None,
     )
     .unwrap();
     unregister_hub(&root, "acme-widget").unwrap();
@@ -113,10 +114,20 @@ fn a_repositorys_resumable_hubs_are_listed_its_own_first() {
         Some("ALPHA-1"),
         "adjutant-w-alpha",
         "a",
+        None,
     )
     .unwrap();
-    save_hub_session(&root, "w", "acme/widget", None, "adjutant-w", "b").unwrap();
-    save_hub_session(&root, "other", "acme/other", None, "adjutant-other", "c").unwrap();
+    save_hub_session(&root, "w", "acme/widget", None, "adjutant-w", "b", None).unwrap();
+    save_hub_session(
+        &root,
+        "other",
+        "acme/other",
+        None,
+        "adjutant-other",
+        "c",
+        None,
+    )
+    .unwrap();
     let found = hub_sessions_for(&root, "acme/widget");
     assert_eq!(
         found
@@ -152,6 +163,7 @@ fn a_worker_session_carries_what_the_worker_was_started_with() {
         Some("WID-1"),
         "sid-w",
         None,
+        None,
     )
     .unwrap();
     // `close` clears the presence record; the session is not its to clear.
@@ -160,6 +172,7 @@ fn a_worker_session_carries_what_the_worker_was_started_with() {
         "WID-1 fix",
         Some("ALPHA-1"),
         Some("WID-1"),
+        None,
         None,
     )
     .unwrap();
@@ -182,6 +195,7 @@ fn a_resumed_worker_session_rewritten_with_a_different_model_updates_saved_model
         Some("WID-1"),
         "sid-w",
         Some("haiku"),
+        None,
     )
     .unwrap();
     let saved = worker_session(worktree).expect("the session should be found");
@@ -194,6 +208,7 @@ fn a_resumed_worker_session_rewritten_with_a_different_model_updates_saved_model
         Some("ALPHA-1"),
         Some("WID-1"),
         Some("opus"),
+        None,
     )
     .unwrap();
     let updated = worker_session(worktree).expect("the session should still be found");
@@ -294,7 +309,7 @@ fn a_blank_start_time_is_no_anchor_in_any_of_the_four_readers() {
             ),
             "{blank:?}"
         );
-        match claim_hub(&root, "acme-widget", &name, "/", true, None, None).unwrap() {
+        match claim_hub(&root, "acme-widget", &name, "/", true, None, None, None).unwrap() {
             Claim::Taken(_) => {}
             Claim::Ours => panic!("{blank:?}: a live hub's name was taken away"),
         }
@@ -350,7 +365,7 @@ fn a_worker_record_is_only_read_as_nobody_there_when_it_says_so() {
         );
     }
 
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     let Recorded::Found(worker) = read_worker(worktree) else {
         panic!("a record this process just wrote does not name it");
     };
@@ -407,7 +422,7 @@ fn a_worker_record_is_only_read_as_nobody_there_when_it_says_so() {
 fn a_record_is_only_cleared_while_it_still_names_the_worker_it_was_read_from() {
     let dir = tempfile::tempdir().unwrap();
     let worktree = dir.path();
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     let Recorded::Found(worker) = read_worker(worktree) else {
         panic!("a record this process just wrote does not name it");
     };
@@ -426,7 +441,7 @@ fn a_record_is_only_cleared_while_it_still_names_the_worker_it_was_read_from() {
     );
 
     // Its own record it may clear, and a record already gone is the outcome it wanted.
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     let Recorded::Found(worker) = read_worker(worktree) else {
         panic!("a record this process just wrote does not name it");
     };
@@ -559,9 +574,18 @@ fn relinking_keeps_the_process_fields_and_sets_task_and_hub() {
     let _sandbox = Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
     let worktree = dir.path();
-    register_worker(worktree, "try-retry", None, None, None).unwrap();
+    register_worker(worktree, "try-retry", None, None, None, None).unwrap();
     let before = read_json(&worker_record_path(worktree)).unwrap();
-    save_worker_session(worktree, "try-retry", None, None, "sid-1", Some("opus")).unwrap();
+    save_worker_session(
+        worktree,
+        "try-retry",
+        None,
+        None,
+        "sid-1",
+        Some("opus"),
+        None,
+    )
+    .unwrap();
 
     relink_worker(worktree, Some("WID-957"), "task-1", None).unwrap();
     let after = read_json(&worker_record_path(worktree)).unwrap();
@@ -631,7 +655,7 @@ fn the_hub_being_addressed_is_said_outright_inherited_or_read_from_the_worktree(
     // Written as a worker that is not this process: `register_worker` writes this one's
     // own pid, and a process that is the recorded worker follows its record over the
     // environment (`hub_id_follows_the_record_for_the_worker_it_names`).
-    register_worker(worktree, "WID-957", Some("from-record"), None, None).unwrap();
+    register_worker(worktree, "WID-957", Some("from-record"), None, None, None).unwrap();
     as_another_process(worktree);
     assert_eq!(
         hub_id(None, Some(worktree)).unwrap().as_deref(),
@@ -674,7 +698,7 @@ fn the_hub_being_addressed_is_said_outright_inherited_or_read_from_the_worktree(
     // worker` runs in a tab opened at the worktree it is about to register in, so
     // reading a record there is reading somebody else's answer, or one's own from a
     // previous life.
-    register_worker(worktree, "WID-957", Some("from-record"), None, None).unwrap();
+    register_worker(worktree, "WID-957", Some("from-record"), None, None, None).unwrap();
     as_another_process(worktree);
     assert_eq!(
         hub_id(None, Some(worktree)).unwrap().as_deref(),
@@ -689,7 +713,7 @@ fn the_hub_being_addressed_is_said_outright_inherited_or_read_from_the_worktree(
     // A worker dispatched by a repository's own hub records no identifier at all, and
     // the key is absent rather than null: a record this version writes has to read the
     // same way to every other version of this tool on the machine.
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     assert_eq!(hub_id(None, Some(worktree)).unwrap(), None);
     assert!(
         read_json(&worker_record_path(worktree))
@@ -782,7 +806,16 @@ fn only_one_of_five_launches_becomes_the_hub() {
         let handles: Vec<_> = (0..5)
             .map(|_| {
                 scope.spawn(|| {
-                    claim_hub(&root, "acme-widget", &name, "/src/widget", true, None, None)
+                    claim_hub(
+                        &root,
+                        "acme-widget",
+                        &name,
+                        "/src/widget",
+                        true,
+                        None,
+                        None,
+                        None,
+                    )
                 })
             })
             .collect();
@@ -857,6 +890,7 @@ fn a_hub_whose_name_is_not_in_its_command_line_is_still_present() {
             "/src/widget",
             true,
             None,
+            None,
             None
         ),
         Ok(Claim::Taken(_))
@@ -889,7 +923,16 @@ fn five_launches_inheriting_one_dead_record_still_leave_one_hub() {
         let handles: Vec<_> = (0..5)
             .map(|_| {
                 scope.spawn(|| {
-                    claim_hub(&root, "acme-widget", &name, "/src/widget", true, None, None)
+                    claim_hub(
+                        &root,
+                        "acme-widget",
+                        &name,
+                        "/src/widget",
+                        true,
+                        None,
+                        None,
+                        None,
+                    )
                 })
             })
             .collect();
@@ -935,7 +978,16 @@ fn a_takeover_in_progress_turns_the_next_claim_away() {
 
     let name = this_process_name();
     assert!(matches!(
-        claim_hub(&root, "acme-widget", &name, "/src/widget", true, None, None),
+        claim_hub(
+            &root,
+            "acme-widget",
+            &name,
+            "/src/widget",
+            true,
+            None,
+            None,
+            None
+        ),
         Ok(Claim::Taken(_))
     ));
 
@@ -952,7 +1004,7 @@ fn a_worker_that_is_there_holds_a_slot_and_a_dead_one_does_not() {
     let worktree = dir.path();
     assert!(!holds_worker_slot(worktree, now_secs()));
 
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     assert!(holds_worker_slot(worktree, now_secs()));
 
     // A pid that is not running. Counting it would hold the slot for good, since nothing
@@ -1008,7 +1060,7 @@ fn a_worker_still_starting_holds_a_slot_until_it_registers_or_the_grace_runs_out
     assert!(!holds_worker_slot(worktree, now - 3600));
 
     // Registering takes the marker away: from then on the record answers.
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     assert!(!starting_marker_path(worktree).exists());
     unregister_worker(worktree).unwrap();
     assert!(!holds_worker_slot(worktree, now));
@@ -1061,7 +1113,7 @@ fn a_dispatch_lock_is_released_with_its_holder_and_keeps_others_out_meanwhile() 
 fn every_phase_said_is_kept_in_order_and_carried_to_a_restarted_worker() {
     let dir = tempfile::tempdir().unwrap();
     let worktree = dir.path();
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     set_worker_phase(worktree, "plan").unwrap();
     set_worker_phase(worktree, "plan").unwrap();
     set_worker_phase(worktree, "verify").unwrap();
@@ -1073,19 +1125,19 @@ fn every_phase_said_is_kept_in_order_and_carried_to_a_restarted_worker() {
     assert_eq!(status.phases[2].1, status.phase_at.unwrap());
 
     // Restarted: the current phase is gone, the timeline is not.
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     let status = worker_status(worktree);
     assert_eq!(status.phase, None);
     assert_eq!(names(&status), ["plan", "plan", "verify"]);
 
     // The same worktree taken for another task does not inherit the first one's timeline.
-    register_worker(worktree, "WID-957", None, Some("task-2"), None).unwrap();
+    register_worker(worktree, "WID-957", None, Some("task-2"), None, None).unwrap();
     assert!(worker_status(worktree).phases.is_empty());
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     assert!(worker_status(worktree).phases.is_empty());
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     set_worker_phase(worktree, "plan").unwrap();
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     assert_eq!(names(&worker_status(worktree)), ["plan"]);
 
     // A record from before the history was kept starts it from the phase it has.
@@ -1108,7 +1160,7 @@ fn every_phase_said_is_kept_in_order_and_carried_to_a_restarted_worker() {
 fn the_phase_history_drops_its_oldest_entries_past_the_cap() {
     let dir = tempfile::tempdir().unwrap();
     let worktree = dir.path();
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     for i in 0..PHASES_KEPT + 6 {
         set_worker_phase(worktree, PHASES[i % 2]).unwrap();
     }
@@ -1124,7 +1176,7 @@ fn a_phase_is_written_into_the_workers_own_record_and_a_typo_is_refused() {
     // Nobody registered: there is no run of a worker to describe.
     assert!(set_worker_phase(worktree, "plan").is_err());
 
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     set_worker_phase(worktree, "implement").unwrap();
     let status = worker_status(worktree);
     assert_eq!(status.phase.as_deref(), Some("implement"));
@@ -1140,7 +1192,7 @@ fn a_phase_is_written_into_the_workers_own_record_and_a_typo_is_refused() {
 
     assert!(set_worker_phase(worktree, "implementing").is_err());
     // A worker started again writes its record fresh, and starts without a phase.
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     assert_eq!(worker_status(worktree).phase, None);
 }
 
@@ -1223,7 +1275,7 @@ fn a_saved_session_rewrite_keeps_unknown_keys() {
     assert!(after.get("hub").is_none());
 
     let saved = worker_session(worktree).unwrap();
-    rewrite_worker_session(worktree, &saved, "t", Some("B"), Some("task-2"), None).unwrap();
+    rewrite_worker_session(worktree, &saved, "t", Some("B"), Some("task-2"), None, None).unwrap();
     let after = read_json(&worker_session_path(worktree)).unwrap();
     assert_eq!(after["x-unknown"], json!({"a": [1]}));
     assert_eq!(after["hub"], "B");
@@ -1235,7 +1287,7 @@ fn worker_session_model_round_trips_and_is_removed_on_none_rewrite() {
     let worktree = dir.path();
 
     // Model round-trips through save -> worker_session
-    save_worker_session(worktree, "title", None, None, "sid-1", Some("opus")).unwrap();
+    save_worker_session(worktree, "title", None, None, "sid-1", Some("opus"), None).unwrap();
     let saved = worker_session(worktree).unwrap();
     assert_eq!(saved.model.as_deref(), Some("opus"));
 
@@ -1251,7 +1303,7 @@ fn worker_session_model_round_trips_and_is_removed_on_none_rewrite() {
     assert_eq!(saved.model.as_deref(), Some("opus"));
 
     // rewrite_worker_session with None removes it; unknown key survives
-    rewrite_worker_session(worktree, &saved, "title2", None, None, None).unwrap();
+    rewrite_worker_session(worktree, &saved, "title2", None, None, None, None).unwrap();
     let after = worker_session(worktree).unwrap();
     assert_eq!(after.model, None);
     assert_eq!(after.other["customKey"], json!("preserved"));
@@ -1334,7 +1386,7 @@ fn register_worker_writes_the_keys_it_always_wrote() {
     let _sandbox = Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
     let worktree = dir.path();
-    register_worker(worktree, "t", None, None, None).unwrap();
+    register_worker(worktree, "t", None, None, None, None).unwrap();
     let written = read_json(&worker_record_path(worktree)).unwrap();
     // `psStarted` is there only when `ps` could say when this process started.
     let keys: Vec<&str> = written
@@ -1361,13 +1413,13 @@ fn a_restarted_worker_carries_phases_it_cannot_read() {
     let worktree = dir.path();
     let old = json!({"pid": 1, "task": "t", "phases": [["plan", 1], {"x": 1}]});
     write_json(&worker_record_path(worktree), &old).unwrap();
-    register_worker(worktree, "w", None, Some("t"), None).unwrap();
+    register_worker(worktree, "w", None, Some("t"), None, None).unwrap();
     let after = read_json(&worker_record_path(worktree)).unwrap();
     assert_eq!(after["phases"], old["phases"]);
     assert!(after.get("phase").is_none());
 
     write_json(&worker_record_path(worktree), &old).unwrap();
-    register_worker(worktree, "w", None, Some("other"), None).unwrap();
+    register_worker(worktree, "w", None, Some("other"), None, None).unwrap();
     let after = read_json(&worker_record_path(worktree)).unwrap();
     assert!(after.get("phases").is_none());
 }
@@ -1420,7 +1472,7 @@ fn worker_hub_key_prefers_the_record_and_skips_a_blank_one() {
     let _sandbox = Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(worker_hub_key(dir.path()), None);
-    save_worker_session(dir.path(), "t", Some(" A "), None, "sid-1", None).unwrap();
+    save_worker_session(dir.path(), "t", Some(" A "), None, "sid-1", None, None).unwrap();
     assert_eq!(worker_hub_key(dir.path()).as_deref(), Some("A"));
     write_json(&worker_record_path(dir.path()), &json!({"hub": "  "})).unwrap();
     assert_eq!(worker_hub_key(dir.path()).as_deref(), Some("A"));
@@ -1439,7 +1491,7 @@ fn register_worker_records_where_the_worker_runs() {
         window: Some("@3".into()),
         pane: Some("%7".into()),
     };
-    register_worker(worktree, "WID-957", None, None, Some(&at)).unwrap();
+    register_worker(worktree, "WID-957", None, None, Some(&at), None).unwrap();
     let record = read_json(&worker_record_path(worktree)).unwrap();
     assert_eq!(
         record["terminal"],
@@ -1466,6 +1518,7 @@ fn register_worker_persists_task_id_when_provided() {
         "WID-957",
         Some("hub-1"),
         Some("task-wid-957"),
+        None,
         None,
     )
     .unwrap();
@@ -1549,6 +1602,7 @@ fn a_claimed_hub_record_carries_where_it_runs() {
         true,
         None,
         Some(&terminal),
+        None,
     )
     .unwrap()
     {
@@ -1938,7 +1992,7 @@ fn a_worker_status_and_identity_expose_where_it_was_started() {
         window: None,
         pane: Some("%7".into()),
     };
-    register_worker(worktree, "WID-957", None, None, Some(&at)).unwrap();
+    register_worker(worktree, "WID-957", None, None, Some(&at), None).unwrap();
     assert_eq!(worker_status(worktree).terminal, Some(at.clone()));
     let Recorded::Found(worker) = read_worker(worktree) else {
         panic!("a registered worker is readable");
@@ -1979,6 +2033,7 @@ fn a_hub_status_exposes_where_it_was_started() {
         true,
         None,
         Some(&terminal),
+        None,
     )
     .unwrap()
     {
@@ -2151,7 +2206,7 @@ fn an_address_that_no_longer_resolves_to_its_slug_is_not_a_context() {
 fn keeping_a_session_is_written_into_the_workers_own_record_and_lasts_until_it_is_started_again() {
     let dir = tempfile::tempdir().unwrap();
     let worktree = dir.path();
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     let Recorded::Found(before) = read_worker_record(worktree) else {
         panic!("the record should be there");
     };
@@ -2170,7 +2225,7 @@ fn keeping_a_session_is_written_into_the_workers_own_record_and_lasts_until_it_i
     assert!(worker_status(worktree).present);
 
     // A worker started again writes its record fresh, and starts without the choice.
-    register_worker(worktree, "WID-957", None, None, None).unwrap();
+    register_worker(worktree, "WID-957", None, None, None, None).unwrap();
     let Recorded::Found(again) = read_worker_record(worktree) else {
         panic!("the record should be there");
     };
@@ -2213,4 +2268,132 @@ fn keeping_a_session_with_no_record_or_an_unreadable_one_is_refused_and_writes_n
     assert!(error.contains("cannot read the worker record"), "{error}");
     assert!(!error.contains("no worker is registered"), "{error}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json }");
+}
+
+fn started_on_agy() -> StartedOn {
+    StartedOn::from_runner("agy --mode auto -i {prompt}")
+}
+
+#[test]
+fn started_on_names_the_agent_and_keeps_the_template_unrendered() {
+    let started = started_on_agy();
+    assert_eq!(started.agent, "agy");
+    assert_eq!(started.runner, "agy --mode auto -i {prompt}");
+}
+
+#[test]
+fn a_worker_record_keeps_what_it_was_started_on_across_a_phase_write() {
+    let dir = tempfile::tempdir().unwrap();
+    register_worker(
+        dir.path(),
+        "WID-1",
+        None,
+        Some("WID-1"),
+        None,
+        Some(&started_on_agy()),
+    )
+    .unwrap();
+    let Recorded::Found(record) = read_worker_record(dir.path()) else {
+        panic!("the record was just written");
+    };
+    assert_eq!(record.agent(), Some("agy"));
+    assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
+
+    set_worker_phase(dir.path(), "review").unwrap();
+    let Recorded::Found(record) = read_worker_record(dir.path()) else {
+        panic!("the record is still there");
+    };
+    assert_eq!(record.phase.as_deref(), Some("review"));
+    assert_eq!(record.agent(), Some("agy"));
+    assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
+}
+
+#[test]
+fn a_record_without_started_on_has_no_agent_or_runner() {
+    let dir = tempfile::tempdir().unwrap();
+    register_worker(dir.path(), "WID-1", None, None, None, None).unwrap();
+    let Recorded::Found(mut record) = read_worker_record(dir.path()) else {
+        panic!("the record was just written");
+    };
+    assert_eq!(record.agent(), None);
+    assert_eq!(record.runner(), None);
+    // Blank and a value of another type read as none.
+    record.other.insert("agent".to_string(), json!("  "));
+    record.other.insert("runner".to_string(), json!(7));
+    assert_eq!(record.agent(), None);
+    assert_eq!(record.runner(), None);
+}
+
+#[test]
+fn a_saved_worker_session_keeps_what_it_was_started_on_through_a_rewrite() {
+    let dir = tempfile::tempdir().unwrap();
+    save_worker_session(
+        dir.path(),
+        "WID-1",
+        None,
+        None,
+        "sid-1",
+        None,
+        Some(&started_on_agy()),
+    )
+    .unwrap();
+    let saved = worker_session(dir.path()).unwrap();
+    assert_eq!(saved.agent(), Some("agy"));
+    assert_eq!(saved.runner(), Some("agy --mode auto -i {prompt}"));
+
+    // A resume rewrites with no started-on and keeps the fresh start's.
+    rewrite_worker_session(
+        dir.path(),
+        &saved,
+        "WID-1",
+        Some("ALPHA-1"),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let saved = worker_session(dir.path()).unwrap();
+    assert_eq!(saved.hub.as_deref(), Some("ALPHA-1"));
+    assert_eq!(saved.agent(), Some("agy"));
+    assert_eq!(saved.runner(), Some("agy --mode auto -i {prompt}"));
+}
+
+#[test]
+fn a_saved_hub_session_keeps_what_it_was_started_on() {
+    let dir = tempfile::tempdir().unwrap();
+    save_hub_session(
+        dir.path(),
+        "acme-widget",
+        "acme/widget",
+        None,
+        "adjutant-acme-widget",
+        "sid-h",
+        Some(&started_on_agy()),
+    )
+    .unwrap();
+    let saved = hub_session(dir.path(), "acme-widget").unwrap();
+    assert_eq!(saved.agent(), Some("agy"));
+    assert_eq!(saved.runner(), Some("agy --mode auto -i {prompt}"));
+}
+
+#[test]
+fn a_claimed_hub_record_says_what_it_was_started_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let claim = claim_hub(
+        dir.path(),
+        "acme-widget",
+        "adjutant-acme-widget",
+        "/src/widget",
+        true,
+        None,
+        None,
+        Some(&started_on_agy()),
+    )
+    .unwrap();
+    assert!(matches!(claim, Claim::Ours));
+    let Recorded::Found(record) = read_hub_record(dir.path(), "acme-widget") else {
+        panic!("the record was just claimed");
+    };
+    assert_eq!(record.agent(), Some("agy"));
+    assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
 }

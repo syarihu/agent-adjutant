@@ -497,7 +497,7 @@ fn resuming_a_worker_forwards_model_flag_when_given() {
     let (sandbox, ctx) = hub_with_checkout();
     let wt = sandbox.state().join("worktree");
     std::fs::create_dir_all(&wt).unwrap();
-    crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None).unwrap();
+    crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None, None).unwrap();
 
     let worker::Started::Opened(performed) = worker::resume_worker(
         &ctx,
@@ -602,7 +602,7 @@ fn resuming_a_worker_with_a_model_a_runner_cannot_take_claims_no_slot() {
     ctx.settings.agent_resume_runner = Some("codex resume {sessionId} {prompt}".to_string());
     let wt = sandbox.state().join("worktree");
     std::fs::create_dir_all(&wt).unwrap();
-    crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None).unwrap();
+    crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None, None).unwrap();
 
     let err = resume_with(&ctx, &wt, Some("opus")).err().unwrap();
     assert!(err.starts_with("agentResumeRunner "), "{err}");
@@ -627,7 +627,7 @@ fn a_blank_model_is_not_forwarded_by_start_or_resume() {
     ctx.settings.agent_runner = Some("codex exec {prompt}".to_string());
     let wt = sandbox.state().join("worktree");
     std::fs::create_dir_all(&wt).unwrap();
-    crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None).unwrap();
+    crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None, None).unwrap();
 
     // A runner that cannot take a model would refuse a real one.
     let worker::Started::Opened(performed) =

@@ -17,6 +17,7 @@ pub fn register_worker(
     hub: Option<&str>,
     task: Option<&str>,
     terminal: Option<&crate::infra::terminal::SessionTerminal>,
+    started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
     // A worker started again in the same worktree for the same task keeps the timeline of the
     // run before it, though not its current phase: that belongs to the run that said it. A
@@ -32,6 +33,11 @@ pub fn register_worker(
         && let Ok(value) = serde_json::to_value(terminal)
     {
         other.insert("terminal".to_string(), value);
+    }
+    // What the worker was launched from, so a row can say which agent it runs on after the
+    // setting has changed.
+    if let Some(started_on) = started_on {
+        started_on.write_into(&mut other);
     }
     let pid = std::process::id();
     let record = WorkerRecord {

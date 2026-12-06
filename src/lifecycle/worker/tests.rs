@@ -52,7 +52,7 @@ fn an_agent_runner_without_a_session_id_records_none() {
 fn a_live_worker_turns_the_launch_away_and_gives_back_the_mark() {
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
-    registry::register_worker(dir.path(), "WID-1", None, None, None).unwrap();
+    registry::register_worker(dir.path(), "WID-1", None, None, None, None).unwrap();
     registry::mark_worker_starting(dir.path()).unwrap();
     assert!(registry::is_starting(
         dir.path(),
@@ -116,7 +116,16 @@ fn an_explicit_model_with_a_runner_that_has_no_placeholder_is_refused() {
 fn a_resumed_worker_uses_the_saved_model_when_none_is_requested() {
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
-    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("haiku")).unwrap();
+    registry::save_worker_session(
+        dir.path(),
+        "WID-1",
+        None,
+        None,
+        "sid-1",
+        Some("haiku"),
+        None,
+    )
+    .unwrap();
     let mut req = fresh(dir.path());
     req.resume = true;
     let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
@@ -135,7 +144,16 @@ fn a_resumed_worker_uses_the_saved_model_when_none_is_requested() {
 fn a_resumed_worker_with_an_explicit_model_overrides_the_saved_one() {
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
-    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("haiku")).unwrap();
+    registry::save_worker_session(
+        dir.path(),
+        "WID-1",
+        None,
+        None,
+        "sid-1",
+        Some("haiku"),
+        None,
+    )
+    .unwrap();
     let mut req = fresh(dir.path());
     req.resume = true;
     req.model = Some("opus".to_string());
@@ -172,7 +190,16 @@ fn registering_a_resume_with_an_explicit_model_rewrites_the_saved_model() {
     let dir = tempfile::tempdir().unwrap();
     // Declared after `dir` so it drops first: the process leaves the tempdir before it is removed.
     let _cwd = RestoreCwd(std::env::current_dir().unwrap());
-    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("haiku")).unwrap();
+    registry::save_worker_session(
+        dir.path(),
+        "WID-1",
+        None,
+        None,
+        "sid-1",
+        Some("haiku"),
+        None,
+    )
+    .unwrap();
     let mut req = fresh(dir.path());
     req.resume = true;
     req.model = Some("opus".to_string());
@@ -190,7 +217,16 @@ fn registering_a_resume_with_an_explicit_model_rewrites_the_saved_model() {
 fn a_blank_model_is_no_model_so_a_resume_keeps_the_saved_one() {
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
-    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("haiku")).unwrap();
+    registry::save_worker_session(
+        dir.path(),
+        "WID-1",
+        None,
+        None,
+        "sid-1",
+        Some("haiku"),
+        None,
+    )
+    .unwrap();
     for blank in ["", "  "] {
         let mut req = fresh(dir.path());
         req.resume = true;
@@ -220,7 +256,16 @@ fn a_saved_model_with_a_refused_resume_runner_keeps_model_in_launch_and_sets_not
         r#"{"repos": {}, "defaults": {"agentResumeRunner": "codex resume {sessionId} {prompt}"}}"#,
     );
     let dir = tempfile::tempdir().unwrap();
-    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("haiku")).unwrap();
+    registry::save_worker_session(
+        dir.path(),
+        "WID-1",
+        None,
+        None,
+        "sid-1",
+        Some("haiku"),
+        None,
+    )
+    .unwrap();
     let mut req = fresh(dir.path());
     req.resume = true;
     let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
@@ -239,7 +284,8 @@ fn a_saved_model_with_a_refused_resume_runner_keeps_model_in_launch_and_sets_not
 fn a_saved_invalid_model_is_not_passed_and_sets_note_while_keeping_saved_model() {
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
-    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("-x")).unwrap();
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", Some("-x"), None)
+        .unwrap();
     let mut req = fresh(dir.path());
     req.resume = true;
     let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
@@ -389,4 +435,26 @@ mod open_tab {
         );
         assert!(done.is_ok());
     }
+}
+
+/// What a worker is launched from lands in its record, as the template and the agent that
+/// template names, so the board can say which agent it runs on after the setting changes.
+#[test]
+fn registering_a_launch_records_the_agent_and_runner_it_started_on() {
+    let _sandbox = crate::testing::Sandbox::new(
+        r#"{"repos": {}, "defaults": {"agentRunner": "agy --mode auto -i {prompt}"}}"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    // Declared after `dir` so it drops first.
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    let Ok(Planned::Launch(launch)) = plan_launch(&fresh(dir.path())) else {
+        panic!("nothing is running, so this has to plan a launch");
+    };
+    assert_eq!(launch.started_on.agent, "agy");
+    register_launch(&launch).unwrap();
+    let registry::Recorded::Found(record) = registry::read_worker_record(dir.path()) else {
+        panic!("the worker was just registered");
+    };
+    assert_eq!(record.agent(), Some("agy"));
+    assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
 }

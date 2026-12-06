@@ -78,7 +78,55 @@ pub(super) fn lift<T>(
     Some(read)
 }
 
+/// What a session was started on: the agent's name and the runner template it was launched
+/// from. The template, with its `{prompt}` and other placeholders, never the rendered command.
+///
+/// Kept apart from the agent a hook reports: that one is known only while the session's ledger
+/// row is, and this is what the launcher knew when it started, so it outlives the row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedOn {
+    pub agent: String,
+    pub runner: String,
+}
+
+impl StartedOn {
+    /// What launching from `template` starts: the agent that template names, and the template.
+    pub fn from_runner(template: &str) -> StartedOn {
+        StartedOn {
+            agent: crate::kernel::runner::agent_from_runner(template),
+            runner: template.to_string(),
+        }
+    }
+
+    /// Put `agent` and `runner` into a record's unknown keys, where they round-trip without
+    /// the typed struct changing shape.
+    pub(super) fn write_into(&self, fields: &mut Map<String, Value>) {
+        fields.insert("agent".to_string(), json!(self.agent));
+        fields.insert("runner".to_string(), json!(self.runner));
+    }
+}
+
+/// A string key of `other`, trimmed; blank and a value of another type are none.
+fn other_text<'a>(other: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    other
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
 impl HubRecord {
+    /// The agent the hub was started on, as the record that was written says. Blank or a
+    /// value of another type is none, as for a record written before this was recorded.
+    pub fn agent(&self) -> Option<&str> {
+        other_text(&self.other, "agent")
+    }
+
+    /// The runner template the hub was started from.
+    pub fn runner(&self) -> Option<&str> {
+        other_text(&self.other, "runner")
+    }
+
     /// `None` only for something that is not a JSON object.
     pub(super) fn from_value(value: Value) -> Option<HubRecord> {
         let Value::Object(mut fields) = value else {
@@ -259,6 +307,17 @@ impl WorkerRecord {
         self.other
             .get("terminal")
             .and_then(|t| serde_json::from_value(t.clone()).ok())
+    }
+
+    /// The agent the worker was started on. Blank or a value of another type is none, as for
+    /// a record written before this was recorded.
+    pub fn agent(&self) -> Option<&str> {
+        other_text(&self.other, "agent")
+    }
+
+    /// The runner template the worker was started from.
+    pub fn runner(&self) -> Option<&str> {
+        other_text(&self.other, "runner")
     }
 
     /// When the process started, for telling it from whatever is handed its pid later. Blank
@@ -452,6 +511,18 @@ pub struct SavedSession {
     /// `relink_worker` and a resume under another hub leave what a newer version wrote
     /// (architecture rule 10).
     pub other: Map<String, Value>,
+}
+
+impl SavedSession {
+    /// The agent the session was started on, from the key a newer start wrote into `other`.
+    pub fn agent(&self) -> Option<&str> {
+        other_text(&self.other, "agent")
+    }
+
+    /// The runner template the session was started from.
+    pub fn runner(&self) -> Option<&str> {
+        other_text(&self.other, "runner")
+    }
 }
 
 /// Where a board for a hub is being served from.

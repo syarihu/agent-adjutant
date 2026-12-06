@@ -41,6 +41,9 @@ pub struct Launch {
     pub hooks: Hooks,
     pub model: Option<String>,
     pub model_note: Option<String>,
+    /// The agent and runner template this worker is launched from: the resume template on a
+    /// resume, the agent runner on a fresh start.
+    pub started_on: registry::StartedOn,
 }
 
 /// Start the worker agent in the tab `work` just opened.
@@ -194,6 +197,7 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
             (command, records.then_some(session))
         }
     };
+    let started_on = registry::StartedOn::from_runner(template);
     Ok(Planned::Launch(Box::new(Launch {
         ctx,
         worktree,
@@ -205,5 +209,6 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
         hooks,
         model: launch_model,
         model_note,
+        started_on,
     })))
 }

@@ -20,6 +20,7 @@ fn hub_with_a_saved_session() -> crate::registry::Context {
         ctx.repo.hub.as_deref(),
         &ctx.repo.hub_name,
         "sid-saved",
+        None,
     )
     .unwrap();
     registry::touch_hub_session(&ctx.state, &ctx.repo.slug, "sid-saved").unwrap();
@@ -180,4 +181,24 @@ fn closing_a_parent_hub_that_is_still_running_is_refused_and_leaves_its_record()
     assert!(path.exists());
     assert!(address.exists());
     drop(sandbox);
+}
+
+/// The hub's record and its saved session say what it was started on.
+#[test]
+fn claiming_a_launch_records_the_agent_and_runner_it_started_on() {
+    let _sandbox = crate::testing::Sandbox::new(
+        r#"{"repos": {}, "defaults": {"hubRunner": "claude --model opus {prompt}"}, "hubAutoResumeHours": 0}"#,
+    );
+    let ctx = hub_with_a_saved_session();
+    let Planned::Launch(launch) = plan_launch(&ctx, &plain()).unwrap() else {
+        panic!("nothing is running, so this has to plan a launch");
+    };
+    assert_eq!(launch.started_on.agent, "claude");
+    super::claim_launch(&ctx, &launch).unwrap();
+    let registry::Recorded::Found(record) = registry::read_hub_record(&ctx.state, &ctx.repo.slug)
+    else {
+        panic!("the hub was just claimed");
+    };
+    assert_eq!(record.agent(), Some("claude"));
+    assert_eq!(record.runner(), Some("claude --model opus {prompt}"));
 }

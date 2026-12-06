@@ -334,37 +334,51 @@ impl Poll<'_> {
     /// What the agent's hooks last said about a session that runs, joined by its session id and
     /// then by its process (never by where it runs). A ledger that cannot be listed is said in
     /// `error`, not taken for a session with no row.
+    ///
+    /// The second half is the agent the row names (what the session's hooks wrote), trimmed and
+    /// none when blank. It is not part of `SessionAgentState`, whose shape goes to the page.
     fn agent_session(
         &self,
         present: bool,
         identity: crate::registry::AgentIdentity,
-    ) -> Option<board::SessionAgentState> {
+    ) -> (Option<board::SessionAgentState>, Option<String>) {
         if !present {
-            return None;
+            return (None, None);
         }
         match crate::registry::agent_session_of(
             &self.server.ctx.state,
             self.listing.processes,
             &identity,
         ) {
-            Ok(Some(row)) => Some(agent_state_of(&row)),
-            Ok(None) => None,
-            Err(error) => Some(board::SessionAgentState {
-                session_id: None,
-                status: None,
-                pending: None,
-                updated_at: None,
-                last_event_at: None,
-                activity: None,
-                request: None,
-                model: None,
-                context_percent: None,
-                last_message: None,
-                last_message_at: None,
-                last_prompt_at: None,
-                subagents: Vec::new(),
-                error: Some(error),
-            }),
+            Ok(Some(row)) => {
+                let agent = row
+                    .agent
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|agent| !agent.is_empty())
+                    .map(str::to_string);
+                (Some(agent_state_of(&row)), agent)
+            }
+            Ok(None) => (None, None),
+            Err(error) => (
+                Some(board::SessionAgentState {
+                    session_id: None,
+                    status: None,
+                    pending: None,
+                    updated_at: None,
+                    last_event_at: None,
+                    activity: None,
+                    request: None,
+                    model: None,
+                    context_percent: None,
+                    last_message: None,
+                    last_message_at: None,
+                    last_prompt_at: None,
+                    subagents: Vec::new(),
+                    error: Some(error),
+                }),
+                None,
+            ),
         }
     }
 
@@ -457,6 +471,45 @@ fn resolve_session_model(
         .or_else(|| non_empty(runner))
 }
 
+/// A recorded value with surrounding space cut off; blank is none.
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+/// The agent a session runs on, from the most specific thing known: what the ledger row's hooks
+/// report, else what the session was started on (its presence record, then its saved session),
+/// else the agent the current runner setting names. Blank strings are treated as absent.
+///
+/// The setting comes last because it can change while a session runs: a session started on one
+/// agent is still on it after `agentRunner` names another.
+fn resolve_session_agent(
+    ledger: Option<&str>,
+    recorded: Option<&str>,
+    saved: Option<&str>,
+    configured: &str,
+) -> String {
+    trimmed(ledger)
+        .or_else(|| trimmed(recorded))
+        .or_else(|| trimmed(saved))
+        .unwrap_or(configured)
+        .to_string()
+}
+
+/// The model a runner template fixes, for a session with no live or saved model: the template
+/// it was started from (the presence record's, else the saved session's), and the current
+/// setting's only when nothing recorded one. A recorded template with no model flag answers
+/// none rather than the setting's, since the setting is not what that session runs on.
+fn resolve_runner_model(
+    recorded: Option<&str>,
+    saved: Option<&str>,
+    configured: Option<&str>,
+) -> Option<String> {
+    match trimmed(recorded).or_else(|| trimmed(saved)) {
+        Some(template) => runner::model_from_runner(template),
+        None => configured.map(str::to_string),
+    }
+}
+
 /// The sessions this board lists, hubs first and then the workers of `linked_paths`, as the
 /// page reads them and as a board terminal resolves an id. `worker_data` is asked for a
 /// worker's status and branch by its place in `linked_paths`.
@@ -531,19 +584,21 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
         if poll.skipped(&h.id) {
             continue;
         }
-        let recorded = match crate::registry::read_hub_record(&server.ctx.state, &h.slug) {
-            crate::registry::Recorded::Found(r) => (r.terminal, r.ps_started),
-            _ => (None, None),
+        let record = match crate::registry::read_hub_record(&server.ctx.state, &h.slug) {
+            crate::registry::Recorded::Found(r) => Some(r),
+            _ => None,
         };
-        let (recorded, ps_started) = recorded;
-        let terminal = poll.terminal(recorded.as_ref(), h.state.pid);
+        let ps_started = record.as_ref().and_then(|r| r.ps_started.clone());
+        let started_on = (
+            record.as_ref().and_then(|r| r.agent().map(str::to_string)),
+            record.as_ref().and_then(|r| r.runner().map(str::to_string)),
+        );
+        let terminal = poll.terminal(record.and_then(|r| r.terminal).as_ref(), h.state.pid);
         let (last_activity_at, attached) = poll.tmux_activity(&terminal);
-        let agent = poll.hub_agent.clone();
-        let line = poll.last_line(true, &terminal, &agent, h.state.present, last_activity_at);
         let waiting = waiting_hub(h, &poll.gates.of(&h.slug).open);
         let saved = crate::registry::hub_session(&server.ctx.state, &h.slug);
         let conversation = saved.as_ref().map(|s| s.session_id.clone());
-        let agent_session = poll.agent_session(
+        let (agent_session, ledger_agent) = poll.agent_session(
             h.state.present,
             crate::registry::AgentIdentity {
                 session_id: conversation.as_deref(),
@@ -551,10 +606,22 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
                 ps_started: ps_started.as_deref(),
             },
         );
+        let agent = resolve_session_agent(
+            ledger_agent.as_deref(),
+            started_on.0.as_deref(),
+            saved.as_ref().and_then(|s| s.agent()),
+            &poll.hub_agent,
+        );
+        let line = poll.last_line(true, &terminal, &agent, h.state.present, last_activity_at);
         let model = resolve_session_model(
             agent_session.as_ref(),
             saved.as_ref().and_then(|s| s.model.as_deref()),
-            poll.hub_model.as_deref(),
+            resolve_runner_model(
+                started_on.1.as_deref(),
+                saved.as_ref().and_then(|s| s.runner()),
+                poll.hub_model.as_deref(),
+            )
+            .as_deref(),
         );
         let prompt = poll.prompt(
             &terminal,
@@ -611,6 +678,9 @@ struct WorkerSource {
     record: Option<crate::registry::WorkerRecord>,
     conversation: Option<String>,
     model_fallback: Option<String>,
+    /// The agent and runner template the saved session was started on.
+    saved_agent: Option<String>,
+    saved_runner: Option<String>,
     title_fallback: Option<String>,
     task: Option<String>,
 }
@@ -651,6 +721,12 @@ fn worker_sessions(
                 record,
                 conversation: saved_session.as_ref().map(|s| s.session_id.clone()),
                 model_fallback: saved_session.as_ref().and_then(|s| s.model.clone()),
+                saved_agent: saved_session
+                    .as_ref()
+                    .and_then(|s| s.agent().map(str::to_string)),
+                saved_runner: saved_session
+                    .as_ref()
+                    .and_then(|s| s.runner().map(str::to_string)),
                 title_fallback: saved_session.and_then(|s| s.title),
                 task: crate::registry::worker_task(wt_path),
             },
@@ -671,6 +747,8 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         record,
         conversation,
         model_fallback,
+        saved_agent,
+        saved_runner,
         title_fallback,
         task,
     } = source;
@@ -686,7 +764,20 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         status.pid,
     );
     let (last_activity_at, attached) = poll.tmux_activity(&terminal);
-    let agent = poll.worker_agent.clone();
+    let (agent_session, ledger_agent) = poll.agent_session(
+        status.present,
+        crate::registry::AgentIdentity {
+            session_id: conversation.as_deref(),
+            pid: status.pid,
+            ps_started: record.as_ref().and_then(|r| r.ps_started.as_deref()),
+        },
+    );
+    let agent = resolve_session_agent(
+        ledger_agent.as_deref(),
+        record.as_ref().and_then(|r| r.agent()),
+        saved_agent.as_deref(),
+        &poll.worker_agent,
+    );
     let line = poll.last_line(false, &terminal, &agent, status.present, last_activity_at);
     let waiting = poll.worker_waiting(
         &parent_hub,
@@ -698,18 +789,15 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         let slug = crate::kernel::identity::slug_for(&repo.nwo, hub_key.as_deref());
         linked_task_title(&poll.gates.state_dir, &slug, id)
     });
-    let agent_session = poll.agent_session(
-        status.present,
-        crate::registry::AgentIdentity {
-            session_id: conversation.as_deref(),
-            pid: status.pid,
-            ps_started: record.as_ref().and_then(|r| r.ps_started.as_deref()),
-        },
-    );
     let model = resolve_session_model(
         agent_session.as_ref(),
         model_fallback.as_deref(),
-        poll.worker_model.as_deref(),
+        resolve_runner_model(
+            record.as_ref().and_then(|r| r.runner()),
+            saved_runner.as_deref(),
+            poll.worker_model.as_deref(),
+        )
+        .as_deref(),
     );
     // Asked for on a poll that lists the sessions, and read in the background: what the poll
     // shows is what an earlier one asked for.
@@ -794,7 +882,9 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                     task: record.task.clone(),
                     record: Some(record),
                     conversation: saved.as_ref().map(|s| s.session_id.clone()),
-                    model_fallback: saved.and_then(|s| s.model),
+                    model_fallback: saved.as_ref().and_then(|s| s.model.clone()),
+                    saved_agent: saved.as_ref().and_then(|s| s.agent().map(str::to_string)),
+                    saved_runner: saved.as_ref().and_then(|s| s.runner().map(str::to_string)),
                     // The main checkout's title is its status's alone.
                     title_fallback: None,
                 },
@@ -804,7 +894,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
             let parent_hub = parent_hub_id(repo, hubs, saved.hub.as_deref());
             let terminal = poll.terminal(None, None);
             let (last_activity_at, attached) = poll.tmux_activity(&terminal);
-            let agent = poll.worker_agent.clone();
+            let agent = resolve_session_agent(None, None, saved.agent(), &poll.worker_agent);
             // Not present, so there is no pane to read.
             let line = poll.last_line(false, &terminal, &agent, false, last_activity_at);
             let waiting = poll.worker_waiting(&parent_hub, &repo.main, None, None);
@@ -813,8 +903,11 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 let slug = crate::kernel::identity::slug_for(&repo.nwo, saved.hub.as_deref());
                 linked_task_title(&poll.gates.state_dir, &slug, id)
             });
-            let model =
-                resolve_session_model(None, saved.model.as_deref(), poll.worker_model.as_deref());
+            let model = resolve_session_model(
+                None,
+                saved.model.as_deref(),
+                resolve_runner_model(None, saved.runner(), poll.worker_model.as_deref()).as_deref(),
+            );
             Some(board::Session {
                 id: "worker-main".to_string(),
                 conversation: Some(saved.session_id.clone()),
@@ -1116,6 +1209,66 @@ mod tests {
         );
         assert_eq!(resolve_session_model(None, None, Some("  ")), None);
         assert_eq!(resolve_session_model(None, None, None), None);
+    }
+
+    #[test]
+    fn resolve_session_agent_prefers_ledger_then_recorded_then_saved_then_configured() {
+        assert_eq!(
+            resolve_session_agent(Some("agy"), Some("claude"), Some("codex"), "claude"),
+            "agy"
+        );
+        assert_eq!(
+            resolve_session_agent(None, Some("agy"), Some("codex"), "claude"),
+            "agy"
+        );
+        assert_eq!(
+            resolve_session_agent(None, None, Some("codex"), "claude"),
+            "codex"
+        );
+        assert_eq!(resolve_session_agent(None, None, None, "claude"), "claude");
+        // Blank values are skipped at every step.
+        assert_eq!(
+            resolve_session_agent(Some(" "), Some(""), Some("  agy "), "claude"),
+            "agy"
+        );
+        assert_eq!(
+            resolve_session_agent(Some(""), Some(" "), Some(""), "claude"),
+            "claude"
+        );
+    }
+
+    #[test]
+    fn resolve_runner_model_reads_the_recorded_template_before_the_setting() {
+        // The recorded runner names a model the configured one does not.
+        assert_eq!(
+            resolve_runner_model(Some("claude --model opus {prompt}"), None, None).as_deref(),
+            Some("opus")
+        );
+        assert_eq!(
+            resolve_runner_model(None, Some("claude --model sonnet {prompt}"), Some("haiku"))
+                .as_deref(),
+            Some("sonnet")
+        );
+        assert_eq!(
+            resolve_runner_model(
+                Some("claude --model opus {prompt}"),
+                Some("claude --model sonnet {prompt}"),
+                Some("haiku")
+            )
+            .as_deref(),
+            Some("opus")
+        );
+        // A recorded template with no model flag is not replaced by the setting's model.
+        assert_eq!(
+            resolve_runner_model(Some("claude {prompt}"), None, Some("haiku")),
+            None
+        );
+        // Nothing recorded: the setting, as before.
+        assert_eq!(
+            resolve_runner_model(Some("  "), None, Some("haiku")).as_deref(),
+            Some("haiku")
+        );
+        assert_eq!(resolve_runner_model(None, None, None), None);
     }
 
     #[test]

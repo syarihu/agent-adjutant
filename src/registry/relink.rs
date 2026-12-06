@@ -52,6 +52,7 @@ pub fn relink_worker(
             hub,
             Some(task),
             saved.model.as_deref(),
+            None,
         )?;
     }
     if let Err(e) = write_worker_record(worktree, &record) {
