@@ -949,13 +949,15 @@ function syncTermSlot(slot, subject, s, pane) {
   if (pane !== 'term' || slot.term || !boardTerminalReady(s)) return;
   slot.sessionId = s.id;
   slot.ended = null;
-  // The keyboard move's focus is asked for when xterm is ready, not now: loading it takes a moment, and a focus the person put
-  // elsewhere meanwhile (which clears `focusFor`, shortcuts.js) must not be taken back.
-  const focus = slot.focus !== false ? true : slot.focusFor === subject ? () => {
-    const still = slot.focusFor === subject;
-    slot.focusFor = null;
+  // The one-shot focus (a keyboard move, or a row chosen by a click) is asked for when xterm is ready, not now: loading it takes a
+  // moment, a click may ask for it after the mount (my-work.js sets it once the selection is drawn), and a focus the person put
+  // elsewhere meanwhile (which clears `focusFor`, shortcuts.js) must not be taken back. `mayFocus` is the slot's own last word: a
+  // dialog or a text field that holds the keyboard keeps it.
+  const focus = slot.focus !== false ? true : () => {
+    const still = slot.focusFor === subject && (slot.mayFocus?.() ?? true);
+    if (slot.focusFor === subject) slot.focusFor = null;
     return still;
-  } : false;
+  };
   const handle = mountSessionTerminal(slot.host(), {
     sessionId: s.id,
     base: slot.base(),

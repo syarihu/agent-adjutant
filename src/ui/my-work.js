@@ -61,10 +61,20 @@ const work = {
    board that was selected, since `state` is that board's. */
 const workTerm = { host: () => wk('wk-term-host'), redraw: () => renderWorkTerm(), base: () => BASE,
   taskId: null, sessionId: null, term: null, ended: null, reconnect: false, board: null,
-  // Selecting a row must not take the keyboard from the list: `focusWorkTerm` is the one way in, and the one exception is
-  // `focusFor`: a move by the keyboard (shortcuts.js) that came from this terminal names the session (`board/session id`, as
-  // syncTermSlot's subject) whose terminal takes the keyboard when it is mounted, once.
-  focus: false, focusFor: null };
+  // A redraw, a poll or a move with the arrow keys must not take the keyboard from the list. The exceptions go through `focusFor`, which
+  // names the session (`board/session id`, as syncTermSlot's subject) whose terminal takes the keyboard when it is ready, once: a move by
+  // the keyboard (shortcuts.js) that came from this terminal, and a row chosen with a click or Enter (workChooseRow).
+  focus: false, focusFor: null,
+  // Asked just before that focus is given: not over a dialog, nor from a text field or a menu the person moved to meanwhile.
+  mayFocus: () => workTermMayTakeFocus() };
+
+/* Whether the middle terminal may take the keyboard now: nothing holds it (the terminal that had it was disposed), or the list's row
+   that was chosen, or a terminal. A dialog open over the page, a menu or a text field (the questions' comment box) keep it. */
+function workTermMayTakeFocus(active = document.activeElement, dialogOpen = dialogStack.isOpen()) {
+  if (dialogOpen) return false;
+  return !active || active === document.body
+    || !!active.closest?.('.adj-terminal, #wk-list .wk-row[data-wk], #wk-list [data-wk-hub]');
+}
 
 /* ── what the document says ── */
 
@@ -1711,7 +1721,8 @@ function onWorkTermPaneClick(e) {
 }
 wk('wk-term-pane').addEventListener('click', e => withPanelState(() => onWorkTermPaneClick(e)));
 
-/* The one place the middle terminal is asked to take the keyboard: 「ターミナルで話す」. */
+/* 「ターミナルで話す」: the middle terminal takes the keyboard now. The other ways in go through `workTerm.focusFor` (a row chosen in the
+   list, workChooseRow; a keyboard move from the terminal, shortcuts.js; an organisation switched from the terminal, workSelectFirst). */
 function focusWorkTerm() {
   if (workTerm.term) workTerm.term.focus();
   else note('ターミナルは開いていません', true, '左の一覧から、セッションのある仕事を選んでください');
@@ -1933,14 +1944,27 @@ wk('wk-list').addEventListener('click', e => {
   }
   if ((b = e.target.closest('[data-wk-hub]'))) {
     const c = work.hubsByKey.get(b.dataset.wkHub);
-    return c && selectWorkRow(c);
+    return c && workChooseRow(c);
   }
   if ((b = e.target.closest('[data-wk-parent]'))) return selectWorkParent(b.dataset.wkParent);
   if ((b = e.target.closest('.wk-row[data-wk]'))) {
     const r = work.rowsByKey.get(b.dataset.wk);
-    return r && selectWorkRow(r);
+    return r && workChooseRow(r);
   }
 });
+
+/* A row chosen with a click, or with Enter on it (a button's Enter is a click): selected, and its terminal takes the keyboard, so the
+   person can type at once. A terminal of this session already up is focused now; one still to be mounted or loaded asks `focusFor`
+   when xterm is ready (syncTermSlot). Set after selecting, as drawing the selection may refocus the row, which clears it (shortcuts.js). */
+function workChooseRow(r) {
+  selectWorkRow(r);
+  if (!r.s?.id) return;
+  const subject = `${r.board}/${r.s.id}`;
+  workTerm.focusFor = subject;
+  if (workTerm.taskId === subject && workTerm.term && workTerm.ended == null && workTermMayTakeFocus() && workTerm.term.focus()) {
+    workTerm.focusFor = null;
+  }
+}
 
 /* Start a hub from its row, once at a time per hub; the list follows when the board answers. */
 const workStarting = new Set();
