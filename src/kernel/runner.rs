@@ -617,6 +617,88 @@ pub fn agent_from_runner(runner: &str) -> String {
     }
 }
 
+/// Slice `s` up to the first unquoted shell command boundary (`;`, `|`, `&`, or newline), so
+/// `model_from_runner` never reads flags from a subsequent command even without spaces around
+/// the operator (e.g. `claude {prompt};git commit -m done`).
+fn first_shell_command(s: &str) -> &str {
+    let mut chars = s.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\'' => {
+                for (_, q) in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                }
+            }
+            '"' => {
+                while let Some((_, q)) = chars.next() {
+                    if q == '"' {
+                        break;
+                    }
+                    if q == '\\' {
+                        chars.next();
+                    }
+                }
+            }
+            '\\' => {
+                chars.next();
+            }
+            ';' | '|' | '&' | '\n' | '\r' => return &s[..i],
+            _ => {}
+        }
+    }
+    s
+}
+
+/// Extract a static model name configured directly in a runner command template
+/// (`--model <val>`, `-m <val>`, `--model=<val>`, `-m=<val>`).
+///
+/// Skips leading `env` wrappers and variable assignments, stops at `--` or unquoted shell
+/// command separators, and ignores `{model}` placeholders or values that fail `check_model`.
+pub fn model_from_runner(runner: &str) -> Option<String> {
+    let words: Vec<String> = shell_words(first_shell_command(runner))
+        .into_iter()
+        .map(|(_, w)| w)
+        .collect();
+    // Skip leading `env` wrappers and `KEY=VAL` assignments, then skip the executable itself.
+    let mut i = 0;
+    while i < words.len() {
+        let w = &words[i];
+        if w == "env" || (!w.starts_with('-') && w.contains('=')) {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        break;
+    }
+
+    let mut found: Option<String> = None;
+    let placeholder = format!("{{{MODEL_PLACEHOLDER}}}");
+    while i < words.len() {
+        let w = &words[i];
+        if w == "--" {
+            break;
+        }
+        if w == "--model" || w == "-m" {
+            if let Some(val) = words.get(i + 1) {
+                found =
+                    (!val.contains(&placeholder) && check_model(val).is_ok()).then(|| val.clone());
+                i += 2;
+                continue;
+            }
+            found = None;
+            break;
+        }
+        if let Some(val) = w.strip_prefix("--model=").or_else(|| w.strip_prefix("-m=")) {
+            found =
+                (!val.contains(&placeholder) && check_model(val).is_ok()).then(|| val.to_string());
+        }
+        i += 1;
+    }
+    found
+}
+
 fn agent_name(token: &str) -> String {
     std::path::Path::new(token)
         .file_name()
@@ -1495,6 +1577,59 @@ mod tests {
         assert_eq!(
             worker_resume_command(None, &[], SID, "go", "/wt", "T", None, Some("opus")),
             format!("claude --model opus --resume {SID} --permission-mode auto go")
+        );
+    }
+
+    #[test]
+    fn model_from_runner_reads_static_model_flags_and_ignores_placeholders() {
+        assert_eq!(
+            model_from_runner("claude --model claude-opus-5-5 {prompt}"),
+            Some("claude-opus-5-5".to_string())
+        );
+        assert_eq!(
+            model_from_runner("codex -m gpt-5-codex {prompt}"),
+            Some("gpt-5-codex".to_string())
+        );
+        assert_eq!(
+            model_from_runner("agy --model=gemini-2.5-pro -i {prompt}"),
+            Some("gemini-2.5-pro".to_string())
+        );
+        assert_eq!(
+            model_from_runner("env FOO=1 '/usr/local/bin/my agent' -m=sonnet[1m] {prompt}"),
+            Some("sonnet[1m]".to_string())
+        );
+        // Last flag wins, and a later non-static or trailing bare flag clears an earlier static flag.
+        assert_eq!(
+            model_from_runner("claude --model sonnet --model opus {prompt}"),
+            Some("opus".to_string())
+        );
+        assert_eq!(
+            model_from_runner("claude --model sonnet --model $MODEL {prompt}"),
+            None
+        );
+        assert_eq!(model_from_runner("claude --model sonnet --model"), None);
+        // Placeholders and unrelated options like `--mode` return None.
+        assert_eq!(model_from_runner("claude --model {model} {prompt}"), None);
+        assert_eq!(model_from_runner("claude --model={model} {prompt}"), None);
+        assert_eq!(model_from_runner("agy --mode auto -i {prompt}"), None);
+        assert_eq!(model_from_runner(DEFAULT_AGENT_RUNNER), None);
+        // Stops at `--` and shell separators (spaced or unspaced).
+        assert_eq!(model_from_runner("claude {prompt} -- --model opus"), None);
+        assert_eq!(
+            model_from_runner("claude {prompt} && git commit -m done"),
+            None
+        );
+        assert_eq!(
+            model_from_runner("claude {prompt};git commit -m done"),
+            None
+        );
+        assert_eq!(
+            model_from_runner("claude --model opus;echo hi"),
+            Some("opus".to_string())
+        );
+        assert_eq!(
+            model_from_runner("claude --note 'a;b' --model opus {prompt}"),
+            Some("opus".to_string())
         );
     }
 }

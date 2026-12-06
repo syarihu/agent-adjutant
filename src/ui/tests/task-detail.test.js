@@ -215,9 +215,9 @@ test('経過 is the timeline', () => {
 });
 
 test('詳細 lists where the task lives and how it was set up, escaped, and leaves out what is empty', () => {
-  const h = T.taskDetailKvHtml({ ...task, instruction: '<i>careful</i>' }, { agent: 'claude · opus' });
+  const h = T.taskDetailKvHtml({ ...task, instruction: '<i>careful</i>' }, { agent: 'claude / Opus 5.5', agentTip: 'claude / Opus 5.5 (claude-opus-5-5)' });
   assert.ok(h.startsWith('<dl class="td-kv">'));
-  for (const m of ['/tmp/wt', 'feat/csv', '（main から）', 'PR作成まで', '計画と差分レビューを待つ', '&lt;i&gt;careful&lt;/i&gt;', 'claude · opus', 't1', '作成']) assert.ok(h.includes(m), m);
+  for (const m of ['/tmp/wt', 'feat/csv', '（main から）', 'PR作成まで', '計画と差分レビューを待つ', '&lt;i&gt;careful&lt;/i&gt;', '<span title="claude / Opus 5.5 (claude-opus-5-5)">claude / Opus 5.5</span>', 't1', '作成']) assert.ok(h.includes(m), m);
   assert.ok(h.includes('td-pre'));
   const bare = T.taskDetailKvHtml({ id: 'x' }, {});
   assert.ok(!bare.includes('worktree') && !bare.includes('ブランチ') && !bare.includes('申し送り') && !bare.includes('エージェント'));
@@ -238,7 +238,7 @@ test('what comes from a task or a gate is escaped', () => {
   const g = { id: 'q', kind: 'question', title: evil, focus: '', wait: true, decision: 'choice', choice: 'a', choices: [{ id: 'a', label: evil }, { id: 'b', label: evil + 'b' }], answeredAt: '20260922T060000Z', comment: evil };
   const p = { ...plan, title: evil, goal: undefined, steps: [{ text: evil, detail: evil }] };
   const h = T.taskOverviewHtml({ ...task, body: '', issueSnapshot: { title: evil } }, [g, p], { isWaiting: () => false, plan: p, nowText: evil, waiting: [] })
-    + T.taskDetailKvHtml({ ...task, branch: evil, worktree: evil, instruction: evil, doneWhen: evil, stopAt: evil }, { agent: evil })
+    + T.taskDetailKvHtml({ ...task, branch: evil, worktree: evil, instruction: evil, doneWhen: evil, stopAt: evil }, { agent: evil, agentTip: evil + ' (raw)' })
     + T.tocDialogHtml({ title: evil, sub: [evil], now: evil, groups: [{ key: evil, icon: 'info', label: evil, html: '' }] }).body;
   assert.ok(!h.includes('<img'));
   assert.ok(h.includes('&lt;img'));

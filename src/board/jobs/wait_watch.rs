@@ -681,6 +681,7 @@ mod tests {
             id: id.to_string(),
             kind: kind.to_string(),
             agent: "claude".to_string(),
+            model: None,
             terminal: SessionTerminal {
                 backend: "tmux".to_string(),
                 socket: None,

@@ -69,6 +69,7 @@ vm.runInContext([
   cut(/^const workParentName = [^\n]*;/m),
   cut(/^function workParentMeta[\s\S]*?^}/m),
   ...['afterTitlesOf', 'afterText'].map(n => fs.readFileSync(path.join(__dirname, '..', 'util.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
+  ...['sessionModel', 'modelDisplayName', 'sessionAgentLabel', 'sessionAgentTip'].map(n => fs.readFileSync(path.join(__dirname, '..', 'sessions.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   cut(/^function parentDetailGroups[\s\S]*?^}/m),
   cut(/^function workSelectedParent[\s\S]*?^}/m),
   cut(/^function workRequestsHtml[\s\S]*?^}/m),
@@ -99,6 +100,7 @@ vm.runInContext([
   cut(/^const workMergedEnd = [^\n]*;/m),
   cut(/^function workTurnRowHtml[\s\S]*?^}/m),
   cut(/^function workRowHtml[\s\S]*?^}/m),
+  cut(/^function workTermTitleHtml[\s\S]*?^}/m),
   cut(/^function workItemHtml[\s\S]*?^}/m),
   cut(/^function workRefocus[\s\S]*?^}/m),
   cut(/^function workHubWakeButtonHtml[\s\S]*?^}/m),
@@ -586,13 +588,55 @@ test('a hub row carries what a session row does, with the inbox counts in place 
   const html = itemHtml(hubItem({ unseen: 2, seen: 4 }, {}), 'tree');
   const rowPart = html.match(/<button type="button" class="wk-row[\s\S]*?<\/button>/)[0];
   assert.ok(rowPart.includes('data-wk="b-own/hub:own"') && rowPart.includes('<g idle hub>'));
-  assert.ok(rowPart.includes('リポジトリ hub') && rowPart.includes('claude · opus') && rowPart.includes('Context: 42%') && rowPart.includes('data-agent="claude"') && rowPart.includes('wk-line tree') && rowPart.includes('wk-line tree') && rowPart.includes('└ x'));
+  assert.ok(rowPart.includes('リポジトリ hub') && rowPart.includes('claude / Opus') && rowPart.includes('class="wk-who-text"') && rowPart.includes('title="claude / Opus (opus)"') && rowPart.includes('Context: 42%') && rowPart.includes('data-agent="claude"') && rowPart.includes('wk-line tree') && rowPart.includes('└ x'));
   assert.ok(rowPart.includes('<said>did a thing\nmore</said>'));
   assert.ok(rowPart.includes('受信箱 未確認 2') && rowPart.includes('確認済み 4'));
   assert.ok(!rowPart.includes('wk-tag'));
   assert.ok(rowPart.includes('動いていない') === false && rowPart.includes('待機中'));
   const withBranch = itemHtml(hubItem({}, { s: { present: true, branch: 'feat/x', agentSession: {} } }), 'tree');
   assert.ok(!withBranch.includes('feat/x'));
+});
+
+test('a session row shows agent / model from ledger or fallback, keeps one-line ellipsis markup, and escapes model names', () => {
+  const mk = s => itemHtml({ ...hubItem(), isHub: false, id: 'k', key: 'k', st: 'working', s }, 'tree');
+  const saved = mk({ present: true, agent: 'claude', model: 'claude-opus-5-5', agentSession: {} });
+  assert.ok(saved.includes('<span class="wk-who" title="claude / Opus 5.5 (claude-opus-5-5)">'), saved);
+  assert.ok(saved.includes('<span class="wk-who-text">claude / Opus 5.5</span>'), saved);
+
+  const live = mk({ present: true, agent: 'claude', model: 'sonnet', agentSession: { model: 'Opus 5.5' } });
+  assert.ok(live.includes('<span class="wk-who" title="claude / Opus 5.5">'), live);
+  assert.ok(live.includes('<span class="wk-who-text">claude / Opus 5.5</span>'), live);
+
+  const stopped = mk({ present: false, agent: 'agy', model: 'gemini-2.5-pro' });
+  assert.ok(stopped.includes('<span class="wk-who" title="agy / gemini-2.5-pro">'), stopped);
+  assert.ok(stopped.includes('<span class="wk-who-text">agy / gemini-2.5-pro</span>'), stopped);
+
+  const agentOnly = mk({ present: true, agent: 'codex', agentSession: {} });
+  assert.ok(agentOnly.includes('<span class="wk-who"><span class="material-symbols-outlined'), agentOnly);
+  assert.ok(agentOnly.includes('<span class="wk-who-text">codex</span>'), agentOnly);
+
+  const prevEsc = ctx.esc;
+  try {
+    ctx.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const evil = mk({ present: true, agent: 'claude', model: '"><img src=x>', agentSession: {} });
+    assert.ok(!evil.includes('<img'), evil);
+    assert.ok(evil.includes('&quot;&gt;&lt;img src=x&gt;'), evil);
+  } finally {
+    ctx.esc = prevEsc;
+  }
+  // Check the CSS keeps .wk-who bounded to one line with ellipsis truncation while .wk-agent can wrap.
+  const css = fs.readFileSync(path.join(__dirname, '..', 'my-work.css'), 'utf8');
+  assert.match(css, /\.wk-agent\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.wk-who\s*\{[^}]*max-width:\s*100%/);
+  assert.match(css, /\.wk-who-text\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.wk-who-text\s*\{[^}]*text-overflow:\s*ellipsis/);
+
+  // Terminal heading carries the raw model id in a title tooltip when shortened, escaped.
+  const sel = { repo: { nwo: 'acme/w', hubs: [] }, row: { session: { branch: 'feat/x' }, task: { id: 't1', title: 'T' } } };
+  const head = run('workTermTitleHtml(sel, null, "claude / Sonnet 4.5", "作業中", "claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)")', { sel });
+  assert.ok(head.includes('<span title="claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)">claude / Sonnet 4.5</span>'), head);
+  const headPlain = run('workTermTitleHtml(sel, null, "codex / gpt-5-codex", "作業中", "codex / gpt-5-codex")', { sel });
+  assert.ok(!headPlain.includes('<span title='), headPlain);
 });
 
 test('a row whose worker went on past its gate keeps the gate line, marked, and is not in the waiting state', () => {

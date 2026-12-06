@@ -220,7 +220,9 @@ struct Poll<'a> {
     /// with the board that owns the hub's directory.
     gates: GateCache,
     hub_agent: String,
+    hub_model: Option<String>,
     worker_agent: String,
+    worker_model: Option<String>,
     /// The panes whose last line was read this poll.
     screens: HashSet<String>,
     /// The panes whose prompt was considered this poll.
@@ -426,6 +428,25 @@ pub(crate) fn agent_state_of(row: &crate::registry::AgentSession) -> board::Sess
     }
 }
 
+/// The model a session is running on: what the live ledger row reports, else the model saved in
+/// the session's record (e.g. `.claude/adjutant-session.json`), else a static model flag in the
+/// runner template. Blank strings are treated as absent.
+fn resolve_session_model(
+    agent_session: Option<&board::SessionAgentState>,
+    saved: Option<&str>,
+    runner: Option<&str>,
+) -> Option<String> {
+    let non_empty = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+    };
+    non_empty(agent_session.and_then(|a| a.model.as_deref()))
+        .or_else(|| non_empty(saved))
+        .or_else(|| non_empty(runner))
+}
+
 /// The sessions this board lists, hubs first and then the workers of `linked_paths`, as the
 /// page reads them and as a board terminal resolves an id. `worker_data` is asked for a
 /// worker's status and branch by its place in `linked_paths`.
@@ -441,6 +462,14 @@ pub(super) fn sessions_of(
     only: Option<&str>,
     worker_data: impl FnMut(usize, &str) -> (crate::registry::WorkerStatus, Option<String>),
 ) -> Vec<board::Session> {
+    let hub_runner = settings
+        .hub_runner
+        .as_deref()
+        .unwrap_or(runner::DEFAULT_HUB_RUNNER);
+    let worker_runner = settings
+        .agent_runner
+        .as_deref()
+        .unwrap_or(runner::DEFAULT_AGENT_RUNNER);
     let mut poll = Poll {
         server,
         settings,
@@ -452,18 +481,10 @@ pub(super) fn sessions_of(
             state_dir: server.ctx.state.clone(),
             read: HashMap::new(),
         },
-        hub_agent: runner::agent_from_runner(
-            settings
-                .hub_runner
-                .as_deref()
-                .unwrap_or(runner::DEFAULT_HUB_RUNNER),
-        ),
-        worker_agent: runner::agent_from_runner(
-            settings
-                .agent_runner
-                .as_deref()
-                .unwrap_or(runner::DEFAULT_AGENT_RUNNER),
-        ),
+        hub_agent: runner::agent_from_runner(hub_runner),
+        hub_model: runner::model_from_runner(hub_runner),
+        worker_agent: runner::agent_from_runner(worker_runner),
+        worker_model: runner::model_from_runner(worker_runner),
         screens: HashSet::new(),
         prompt_screens: HashSet::new(),
         diffs: HashSet::new(),
@@ -510,8 +531,8 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
         let agent = poll.hub_agent.clone();
         let line = poll.last_line(true, &terminal, &agent, h.state.present, last_activity_at);
         let waiting = waiting_hub(h, &poll.gates.of(&h.slug).open);
-        let conversation =
-            crate::registry::hub_session(&server.ctx.state, &h.slug).map(|s| s.session_id);
+        let saved = crate::registry::hub_session(&server.ctx.state, &h.slug);
+        let conversation = saved.as_ref().map(|s| s.session_id.clone());
         let agent_session = poll.agent_session(
             h.state.present,
             crate::registry::AgentIdentity {
@@ -519,6 +540,11 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
                 pid: h.state.pid,
                 ps_started: ps_started.as_deref(),
             },
+        );
+        let model = resolve_session_model(
+            agent_session.as_ref(),
+            saved.as_ref().and_then(|s| s.model.as_deref()),
+            poll.hub_model.as_deref(),
         );
         let prompt = poll.prompt(
             &terminal,
@@ -533,6 +559,7 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             conversation,
             kind: "hub".to_string(),
             agent,
+            model,
             terminal,
             hub: None,
             key: h.key.clone(),
@@ -573,6 +600,7 @@ struct WorkerSource {
     status: crate::registry::WorkerStatus,
     record: Option<crate::registry::WorkerRecord>,
     conversation: Option<String>,
+    model_fallback: Option<String>,
     title_fallback: Option<String>,
     task: Option<String>,
 }
@@ -612,6 +640,7 @@ fn worker_sessions(
                 status,
                 record,
                 conversation: saved_session.as_ref().map(|s| s.session_id.clone()),
+                model_fallback: saved_session.as_ref().and_then(|s| s.model.clone()),
                 title_fallback: saved_session.and_then(|s| s.title),
                 task: crate::registry::worker_task(wt_path),
             },
@@ -631,6 +660,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         status,
         record,
         conversation,
+        model_fallback,
         title_fallback,
         task,
     } = source;
@@ -666,6 +696,11 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
             ps_started: record.as_ref().and_then(|r| r.ps_started.as_deref()),
         },
     );
+    let model = resolve_session_model(
+        agent_session.as_ref(),
+        model_fallback.as_deref(),
+        poll.worker_model.as_deref(),
+    );
     // Asked for on a poll that lists the sessions, and read in the background: what the poll
     // shows is what an earlier one asked for.
     if poll.listing.diffs {
@@ -691,6 +726,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         conversation,
         kind: "worker".to_string(),
         agent,
+        model,
         terminal,
         hub: Some(parent_hub),
         key: None,
@@ -747,7 +783,8 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                     // The raw task, not `worker_task`'s trimmed one.
                     task: record.task.clone(),
                     record: Some(record),
-                    conversation: saved.map(|s| s.session_id),
+                    conversation: saved.as_ref().map(|s| s.session_id.clone()),
+                    model_fallback: saved.and_then(|s| s.model),
                     // The main checkout's title is its status's alone.
                     title_fallback: None,
                 },
@@ -766,11 +803,14 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 let slug = crate::kernel::identity::slug_for(&repo.nwo, saved.hub.as_deref());
                 linked_task_title(&poll.gates.state_dir, &slug, id)
             });
+            let model =
+                resolve_session_model(None, saved.model.as_deref(), poll.worker_model.as_deref());
             Some(board::Session {
                 id: "worker-main".to_string(),
                 conversation: Some(saved.session_id.clone()),
                 kind: "worker".to_string(),
                 agent,
+                model,
                 terminal,
                 hub: Some(parent_hub),
                 key: None,
@@ -1042,5 +1082,29 @@ mod tests {
         assert_eq!(of(f64::NAN), None);
         assert_eq!(of(-5.0), Some(0));
         assert_eq!(of(180.0), Some(100));
+    }
+
+    #[test]
+    fn resolve_session_model_prefers_live_then_saved_then_runner() {
+        let live = agent_state_of(&AgentSession {
+            model: Some("Opus 5.5".to_string()),
+            ..AgentSession::default()
+        });
+        assert_eq!(
+            resolve_session_model(Some(&live), Some("sonnet"), Some("haiku")).as_deref(),
+            Some("Opus 5.5")
+        );
+        let no_model = agent_state_of(&AgentSession::default());
+        assert_eq!(
+            resolve_session_model(Some(&no_model), Some("claude-opus-5-5"), Some("haiku"))
+                .as_deref(),
+            Some("claude-opus-5-5")
+        );
+        assert_eq!(
+            resolve_session_model(None, Some("  "), Some("gpt-5-codex")).as_deref(),
+            Some("gpt-5-codex")
+        );
+        assert_eq!(resolve_session_model(None, None, Some("  ")), None);
+        assert_eq!(resolve_session_model(None, None, None), None);
     }
 }

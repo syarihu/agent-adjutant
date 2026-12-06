@@ -167,14 +167,24 @@ function restoreLastMessageScrolls(root, tops) {
    are drawn, and never a class. `opts` goes on to lastMessageHtml (`expanded`: the whole message). */
 function agentFactsHtml(s, opts = {}) {
   const a = s?.present ? s.agentSession : null;
-  if (!a) return s?.present ? sideNote(unknownWhy(s)) : '';
-  if (a.error) return `<div class="tp-muted">${esc(`エージェントの状態を読めません: ${a.error}`)}</div>`;
+  const rawModel = sessionModel(s);
+  const modelDisplay = modelDisplayName(rawModel);
+  const modelRow = rawModel
+    ? kv('モデル', modelDisplay !== rawModel
+      ? `<span title="${esc(rawModel)}">${esc(modelDisplay)}</span>`
+      : esc(modelDisplay))
+    : '';
+  if (!a) {
+    if (!s?.present) return '';
+    return (modelRow ? `<div class="tp-kvs">${modelRow}</div>` : '') + sideNote(unknownWhy(s));
+  }
+  if (a.error) return (modelRow ? `<div class="tp-kvs">${modelRow}</div>` : '') + `<div class="tp-muted">${esc(`エージェントの状態を読めません: ${a.error}`)}</div>`;
   const known = agentStateOf(s) && ledgerState(s, state);
   const mins = a.updatedAt != null && state.now != null ? minutesSince(a.updatedAt, state.now) : null;
   const doing = known === 'permission' && a.request ? monoKv('許可を求めている内容', a.request)
     : a.activity && known === 'working' ? monoKv('作業中', a.activity) : '';
   return `<div class="tp-kvs">
-    ${a.model ? kv('モデル', esc(a.model)) : ''}
+    ${modelRow}
     ${a.contextPercent != null ? kv('コンテキスト', esc(`${a.contextPercent}%`)) : ''}
     ${kv('エージェントの状態', esc(known === 'permission' ? permissionLabel(s) : known ? STATE_LABEL[known] : a.status || '—'))}
     ${mins != null ? kv('いつから', esc(agoLabel(mins))) : ''}
