@@ -216,7 +216,88 @@ test('the keyboard move asks for the terminal focus when xterm is ready, and a f
   // Another session's mount does not get it.
   const d = slot();
   c.syncTermSlot(d, 'b/s2', { id: 's2' }, 'term');
-  assert.strictEqual(mounts[2].focus, false);
+  assert.strictEqual(d.focusFor, null);
+  assert.strictEqual(mounts[2].focus(), false);
+  // Asked for after the mount (a click sets it once the selection is drawn): still given when xterm is ready, once.
+  const e = { ...slot(), focusFor: null };
+  c.syncTermSlot(e, 'b/s1', { id: 's1' }, 'term');
+  e.focusFor = 'b/s1';
+  assert.strictEqual(mounts[3].focus(), true);
+  assert.strictEqual(e.focusFor, null);
+  assert.strictEqual(mounts[3].focus(), false);
+  // The slot's own last word: a dialog or a text field holds the keyboard, so it is not taken, and the wish is spent.
+  const f = { ...slot(), mayFocus: () => false };
+  c.syncTermSlot(f, 'b/s1', { id: 's1' }, 'term');
+  assert.strictEqual(mounts[4].focus(), false);
+  assert.strictEqual(f.focusFor, null);
+  // A slot that always focuses (the task panel's) is unchanged.
+  const g = { ...slot(), focus: true, focusFor: null };
+  c.syncTermSlot(g, 'b/s1', { id: 's1' }, 'term');
+  assert.strictEqual(mounts[5].focus, true);
+});
+
+test('a terminal handle says whether it could focus, so a click on a row whose terminal is still loading leaves it to the mount', () => {
+  assert.match(read('terminal.js'), /focus\(\) \{\n\s*if \(!term\) return false;\n\s*term\.focus\(\);\n\s*return true;\n\s*\}/);
+});
+
+test('a row chosen with a click or Enter asks for its terminal focus; the arrow keys only select', () => {
+  const myWork = read('my-work.js');
+  const click = myWork.match(/^wk\('wk-list'\)\.addEventListener\('click'[\s\S]*?^\}\);/m)[0];
+  assert.match(click, /work\.hubsByKey\.get\(b\.dataset\.wkHub\);\n\s*return c && workChooseRow\(c\);/);
+  assert.match(click, /work\.rowsByKey\.get\(b\.dataset\.wk\);\n\s*return r && workChooseRow\(r\);/);
+  // The keyboard's move between rows selects without asking (shortcuts.js), unless it came from the terminal.
+  assert.doesNotMatch(source, /workChooseRow/);
+  const fn = myWork.match(/^function workChooseRow[\s\S]*?^}/m)[0];
+  const may = myWork.match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
+  const run = (workTerm, mayFocus = true) => {
+    const c = vm.createContext({ workTerm, selected: [], document: {}, dialogStack: { isOpen: () => !mayFocus } });
+    c.selectWorkRow = r => c.selected.push(r);
+    vm.runInContext(`${may}\n${fn}`, c);
+    c.workTermMayTakeFocus = () => mayFocus;
+    return c;
+  };
+  const row = { board: 'b', s: { id: 's1' } };
+  // Another session's terminal is up: the wish waits for this one's mount.
+  const t1 = { taskId: 'b/s0', term: { focus: () => true }, ended: null, focusFor: null };
+  run(t1).workChooseRow(row);
+  assert.strictEqual(t1.focusFor, 'b/s1');
+  // This session's terminal is up (the row was already selected): focused now, and the wish is spent.
+  let focused = 0;
+  const t2 = { taskId: 'b/s1', term: { focus: () => { focused++; return true; } }, ended: null, focusFor: null };
+  run(t2).workChooseRow(row);
+  assert.strictEqual(focused, 1);
+  assert.strictEqual(t2.focusFor, null);
+  // Still loading: left to the mount.
+  const t3 = { taskId: 'b/s1', term: { focus: () => false }, ended: null, focusFor: null };
+  run(t3).workChooseRow(row);
+  assert.strictEqual(t3.focusFor, 'b/s1');
+  // A dialog is open: not taken now.
+  focused = 0;
+  const t4 = { taskId: 'b/s1', term: { focus: () => { focused++; return true; } }, ended: null, focusFor: null };
+  run(t4, false).workChooseRow(row);
+  assert.strictEqual(focused, 0);
+  // A row with no session asks for nothing, and is still selected.
+  const t5 = { taskId: null, term: null, ended: null, focusFor: null };
+  const c5 = run(t5);
+  c5.workChooseRow({ board: 'b', s: null });
+  assert.strictEqual(t5.focusFor, null);
+  assert.strictEqual(c5.selected.length, 1);
+});
+
+test('the terminal takes the keyboard only from nothing, the chosen row or a terminal, and never over a dialog', () => {
+  const may = read('my-work.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
+  const body = { tag: 'body' };
+  const c = vm.createContext({ document: { body, activeElement: body }, dialogStack: { isOpen: () => false } });
+  vm.runInContext(may, c);
+  const el = hit => ({ closest: sel => (hit && sel.split(',').map(x => x.trim()).includes(hit) ? {} : null) });
+  assert.strictEqual(c.workTermMayTakeFocus(null, false), true);
+  assert.strictEqual(c.workTermMayTakeFocus(body, false), true);
+  assert.strictEqual(c.workTermMayTakeFocus(el('#wk-list .wk-row[data-wk]'), false), true);
+  assert.strictEqual(c.workTermMayTakeFocus(el('#wk-list [data-wk-hub]'), false), true);
+  assert.strictEqual(c.workTermMayTakeFocus(el('.adj-terminal'), false), true);
+  // A text field, a menu item, anything else.
+  assert.strictEqual(c.workTermMayTakeFocus(el(null), false), false);
+  assert.strictEqual(c.workTermMayTakeFocus(body, true), false);
 });
 
 test('a terminal mounted with a focus function asks it just before focusing', () => {
