@@ -455,3 +455,31 @@ fn a_refused_model_is_left_out_and_said() {
         "{message}"
     );
 }
+
+#[test]
+fn a_review_model_that_is_not_an_object_is_said_in_the_output() {
+    let config = with_review_tuning(r#""reviewEngine": "claude", "reviewModel": 5"#);
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = with_codex(tmp.path());
+
+    let out = review_engine(&fixture, tmp.path(), &path, true);
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(j["model"].is_null());
+    let refused = j["refused"].as_array().unwrap();
+    assert_eq!(refused.len(), 1);
+    assert!(
+        refused[0]
+            .as_str()
+            .unwrap()
+            .contains("reviewModel is a number"),
+        "{refused:?}"
+    );
+    assert!(
+        j["message"]
+            .as_str()
+            .unwrap()
+            .contains("reviewModel is a number")
+    );
+}

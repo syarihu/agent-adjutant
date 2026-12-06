@@ -676,8 +676,16 @@ pub fn resolve_from_value(
     let mut resolved = builtin_defaults();
     resolved.extend(defaults.clone());
     resolved.extend(entry.clone());
+    let mut tuning_notices = Vec::new();
     for key in REVIEW_TUNING_KEYS {
-        merge_review_tuning(key, &defaults, &entry, &mut resolved, &mut warnings);
+        merge_review_tuning(
+            key,
+            &defaults,
+            &entry,
+            &mut resolved,
+            &mut warnings,
+            &mut tuning_notices,
+        );
     }
     // Settles `merge` and `autopilot` together, before anything reads them, so the resolved
     // config, `Settings` and the brief's "Merge by" cannot disagree.
@@ -716,7 +724,7 @@ pub fn resolve_from_value(
     }
     resolved.insert("taskSources".to_string(), Value::Array(sources.clone()));
     settings.read_task_keys(&resolved, &sources);
-    settings.review_tunings = read_review_tunings(&resolved, &mut warnings);
+    settings.review_tunings = read_review_tunings(&resolved, tuning_notices, &mut warnings);
 
     if sources.is_empty() {
         warnings.push("no task sources: treating this repository as unregistered".to_string());

@@ -1111,7 +1111,8 @@ is — it says which window tripped and when it resets, or why the check was ski
 - `engine: "codex"` → follow **Running a codex review** below.
 - `engine: "claude"` → follow **Running a Claude review** below.
 - The command fails → tell the user what it printed, and go on with **Running a Claude review**
-  below.
+  below, with no `model` and no `reasoningEffort` (there is no answer to take them from); tell the
+  user the configured ones were not applied this round.
 
 It also answers with `model` and `reasoningEffort`: what the repository's `reviewModel` and
 `reviewReasoningEffort` set for that engine, or `null` when they set nothing. Pass them as the two
@@ -1131,8 +1132,9 @@ With a `model`, add `-m {model}`; with a `reasoningEffort`, add
 each as shown: `adj review-engine` has checked neither holds a quote, but a model name may hold
 `[` `]`, which the shell would otherwise expand. Leave out whichever is `null`.
 adjutant passes any lowercase word as a codex effort and leaves codex to accept it, so if
-`codex exec` fails on the model or the effort, run it once more without that value and tell the user
-which one codex refused.
+`codex exec` fails on the model or the effort, run it again without the value it refused, keeping
+the other, and once more without both if it then refuses the other one. Tell the user which values
+codex refused.
 `{prompt file}` is the path of a temporary file you wrote out. The prompt is long and full of
 quotes, so pass it on standard input rather than as an argument.
 **The sandbox is `read-only`.** You are asking for "report only, do not change the code", so there

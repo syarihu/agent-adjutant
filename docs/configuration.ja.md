@@ -135,7 +135,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 
 - `adj review-engine --json` は、選んだ engine に設定された `model` と `reasoningEffort` を返します(未設定なら `null`)。worker はこれをレビュアーに渡します。Claude なら `Agent` tool の `model` / `effort` パラメータ、codex なら `codex exec -m <model> -c model_reasoning_effort=<effort>` です。何も設定していない engine には何も渡さないので、これまでどおりレビュアー自身の既定で動きます。
 - engine ごとにマージします。リポジトリで `"claude"` だけ書いても、`"codex"` の値は `defaults` から引き継ぎます。リポジトリのエントリで engine に `null` を書くと、引き継いだ値を消せます。空文字は未設定と同じです。
-- モデル名に使える文字は `adj work --model` と同じです。Claude の effort は `low`、`medium`、`high`、`xhigh`、`max` のどれか(`Agent` tool が受け付ける値)で、codex の effort は英小文字の1語(`minimal`、`low`、`medium`、`high` など)なら通し、受け付けるかどうかは codex に任せます。オブジェクトでない値、`claude` / `codex` 以外の engine、これらの検査に通らない値は `warnings` に出して使いません。`adj review-engine` も `refused` と `message` の末尾で伝えます。
+- モデル名に使える文字は `adj work --model` と同じです。Claude の effort は `low`、`medium`、`high`、`xhigh`、`max` のどれか(`Agent` tool が受け付ける値)で、codex の effort は英小文字の1語(`minimal`、`low`、`medium`、`high` など)なら通し、受け付けるかどうかは codex に任せます。オブジェクトでない値、`claude` / `codex` 以外の engine、これらの検査に通らない値は `warnings` に出して使いません。`defaults` の値があればそちらが残ります。`adj review-engine` も `refused` と `message` の末尾で伝えますが、伝えるのは選んだ engine の分だけです。もう片方の engine で拒んだ値は `warnings` にだけ出ます。
 - `Agent` tool が受け付けないモデル名(受け付けるのは `sonnet`、`opus`、`haiku` などの別名)は、ここでは拒みません。一覧は tool 側が持っているためです。worker はその回だけモデルを渡さずにレビューし、そのことを人に伝えます。
 - `reviewEffort` は別の設定です。どちらの engine でもレビューのプロンプトで頼む「どこまで見るか」で、reasoning effort は変えません。
 

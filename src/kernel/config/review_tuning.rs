@@ -59,16 +59,23 @@ impl ReviewTunings {
     }
 }
 
+/// A value the merge dropped, for `read_review_tunings` to carry into `refused`: the engine
+/// it was for, or `None` when the whole key was dropped and so every engine lost it.
+pub(super) type MergeNotice = (Option<String>, String);
+
 /// Merge `key` per engine, the entry over `defaults`, and write the result into `resolved`
 /// (removing the key when no engine has a value). A `null` for an engine in the entry clears
-/// the value `defaults` gave it. A level that is not an object, and an engine name that is
-/// neither `claude` nor `codex`, are reported and ignored.
+/// the value `defaults` gave it. A level that is not an object, a value that is neither a
+/// string nor `null`, and an engine name that is neither `claude` nor `codex` are reported and
+/// ignored, leaving what the level below gave standing. All but the unknown engine name also go
+/// to `notices`, so `adj review-engine` can say why a value it was given is not passed.
 pub(super) fn merge_review_tuning(
     key: &str,
     defaults: &Map<String, Value>,
     entry: &Map<String, Value>,
     resolved: &mut Map<String, Value>,
     warnings: &mut Vec<String>,
+    notices: &mut Vec<MergeNotice>,
 ) {
     let mut merged = Map::new();
     for (place, level) in [("defaults.", defaults), ("", entry)] {
@@ -79,10 +86,12 @@ pub(super) fn merge_review_tuning(
             Value::Null => continue,
             Value::Object(map) => map,
             other => {
-                warnings.push(format!(
+                let line = format!(
                     "{place}{key} is {} but has to be an object keyed by engine (claude, codex): ignored",
                     shape_of(other)
-                ));
+                );
+                warnings.push(line.clone());
+                notices.push((None, line));
                 continue;
             }
         };
@@ -97,10 +106,21 @@ pub(super) fn merge_review_tuning(
             if value.as_str().is_some_and(|text| text.trim().is_empty()) {
                 continue;
             }
-            if value.is_null() {
-                merged.remove(engine);
-            } else {
-                merged.insert(engine.clone(), value.clone());
+            match value {
+                Value::Null => {
+                    merged.remove(engine);
+                }
+                Value::String(_) => {
+                    merged.insert(engine.clone(), value.clone());
+                }
+                other => {
+                    let line = format!(
+                        "{place}{key}.{engine} is {} but has to be a string: ignored",
+                        shape_of(other)
+                    );
+                    warnings.push(line.clone());
+                    notices.push((Some(engine.clone()), line));
+                }
             }
         }
     }
@@ -113,14 +133,29 @@ pub(super) fn merge_review_tuning(
 
 /// Read the merged `reviewModel` and `reviewReasoningEffort` out of the resolved config.
 ///
-/// A blank string is the same as absent. A value that is not a string, a model name
-/// `check_model` refuses, or an effort the engine cannot take is reported in `warnings` and
-/// kept in that engine's `refused`, so the review that would have used it says so too.
+/// A blank string is the same as absent. A model name `check_model` refuses, or an effort the
+/// engine cannot take, is reported in `warnings` and kept in that engine's `refused`, so the
+/// review that would have used it says so too. `notices` from the merge go into `refused` as
+/// they are (they are in `warnings` already).
 pub(super) fn read_review_tunings(
     resolved: &Map<String, Value>,
+    notices: Vec<MergeNotice>,
     warnings: &mut Vec<String>,
 ) -> ReviewTunings {
     let mut tunings = ReviewTunings::default();
+    for (engine, line) in notices {
+        match engine {
+            Some(engine) => {
+                if let Some(tuning) = tunings.for_engine_mut(&engine) {
+                    tuning.refused.push(line);
+                }
+            }
+            None => {
+                tunings.claude.refused.push(line.clone());
+                tunings.codex.refused.push(line);
+            }
+        }
+    }
     for key in REVIEW_TUNING_KEYS {
         let Some(map) = resolved.get(key).and_then(Value::as_object) else {
             continue;
