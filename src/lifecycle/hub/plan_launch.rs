@@ -28,6 +28,8 @@ pub struct Launch {
     pub auto: Option<AutoResume>,
     /// What came of the hook settings the runner may take; `Skipped` is for the caller to say.
     pub hooks: Hooks,
+    /// The agent and runner template this hub is launched from.
+    pub started_on: registry::StartedOn,
 }
 
 /// What a plain `adj hub` made of the session it had, for the caller to say.
@@ -158,6 +160,7 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
         records,
         auto,
         hooks,
+        started_on: registry::StartedOn::from_runner(template.unwrap_or(default)),
     }))
 }
 

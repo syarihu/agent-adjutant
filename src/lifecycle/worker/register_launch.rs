@@ -32,6 +32,7 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
         task,
         fresh_session,
         resumed,
+        started_on,
         ..
     } = launch;
     let task = task.as_deref();
@@ -47,6 +48,7 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
         ctx.repo.hub.as_deref(),
         task,
         Some(&location),
+        Some(started_on),
     )?;
     // Said and got past, as for the hub: a worker that cannot be resumed still works. And as
     // for the hub, a fresh start with nothing to record clears what an earlier worker saved.
@@ -61,6 +63,7 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
                     task,
                     id,
                     launch.model.as_deref(),
+                    Some(started_on),
                 )
                 .map(|_| ()),
                 None => registry::forget_worker_session(worktree),
@@ -83,6 +86,8 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
                     ctx.repo.hub.as_deref(),
                     task,
                     launch.model.as_deref(),
+                    // The saved session keeps the agent and runner of its fresh start.
+                    None,
                 )
             {
                 session = if hub_changed {

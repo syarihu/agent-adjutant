@@ -59,6 +59,7 @@ pub fn save_hub_session(
     hub: Option<&str>,
     hub_name: &str,
     session_id: &str,
+    started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
     let path = hub_session_path(root, slug);
     let mut record = json!({
@@ -72,6 +73,11 @@ pub fn save_hub_session(
     {
         fields.insert("hub".to_string(), json!(hub));
     }
+    if let Some(started_on) = started_on
+        && let Some(fields) = record.as_object_mut()
+    {
+        started_on.write_into(fields);
+    }
     write_json(&path, &record)?;
     Ok(path)
 }
@@ -83,8 +89,18 @@ pub fn save_worker_session(
     task: Option<&str>,
     session_id: &str,
     model: Option<&str>,
+    started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
-    write_worker_session(worktree, Map::new(), session_id, title, hub, task, model)
+    write_worker_session(
+        worktree,
+        Map::new(),
+        session_id,
+        title,
+        hub,
+        task,
+        model,
+        started_on,
+    )
 }
 
 /// Save `saved` again with a new title, hub, task and model, keeping the keys it carries that this
@@ -97,6 +113,7 @@ pub fn rewrite_worker_session(
     hub: Option<&str>,
     task: Option<&str>,
     model: Option<&str>,
+    started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
     write_worker_session(
         worktree,
@@ -106,11 +123,14 @@ pub fn rewrite_worker_session(
         hub,
         task,
         model,
+        started_on,
     )
 }
 
 /// `fields` is what a newer version wrote that this one does not read, put back under the
-/// keys written here.
+/// keys written here. `started_on` of `None` leaves the agent and runner `fields` carries, so a
+/// rewrite on resume keeps what the fresh start recorded.
+#[allow(clippy::too_many_arguments)]
 fn write_worker_session(
     worktree: &Path,
     mut fields: Map<String, Value>,
@@ -119,6 +139,7 @@ fn write_worker_session(
     hub: Option<&str>,
     task: Option<&str>,
     model: Option<&str>,
+    started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
     let path = worker_session_path(worktree);
     fields.insert("sessionId".to_string(), json!(session_id));
@@ -136,6 +157,9 @@ fn write_worker_session(
         Some(model) => fields.insert("model".to_string(), json!(model)),
         None => fields.remove("model"),
     };
+    if let Some(started_on) = started_on {
+        started_on.write_into(&mut fields);
+    }
     write_json(&path, &Value::Object(fields))?;
     Ok(path)
 }
