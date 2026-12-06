@@ -22,7 +22,7 @@ fn accepted_shape(key: &str) -> &'static [&'static str] {
     }
 }
 
-fn shape_of(value: &Value) -> &'static str {
+pub(super) fn shape_of(value: &Value) -> &'static str {
     match value {
         Value::Object(_) => "an object",
         Value::Array(_) => "an array",
@@ -406,6 +406,7 @@ fn resolve_settings(
         autopilot: false,
         verify: Vec::new(),
         review_engine: ReviewEngine::Auto,
+        review_tunings: ReviewTunings::default(),
         issue_keys: Map::new(),
         task_sources: Vec::new(),
     }
@@ -675,6 +676,9 @@ pub fn resolve_from_value(
     let mut resolved = builtin_defaults();
     resolved.extend(defaults.clone());
     resolved.extend(entry.clone());
+    for key in REVIEW_TUNING_KEYS {
+        merge_review_tuning(key, &defaults, &entry, &mut resolved, &mut warnings);
+    }
     // Settles `merge` and `autopilot` together, before anything reads them, so the resolved
     // config, `Settings` and the brief's "Merge by" cannot disagree.
     expand_autopilot(&mut resolved, &defaults, &entry, &mut warnings);
@@ -712,6 +716,7 @@ pub fn resolve_from_value(
     }
     resolved.insert("taskSources".to_string(), Value::Array(sources.clone()));
     settings.read_task_keys(&resolved, &sources);
+    settings.review_tunings = read_review_tunings(&resolved, &mut warnings);
 
     if sources.is_empty() {
         warnings.push("no task sources: treating this repository as unregistered".to_string());

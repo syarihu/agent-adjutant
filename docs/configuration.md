@@ -124,6 +124,23 @@ A config that sets only `terminal.spawn` keeps its own spawn, but focus, close a
 
 ---
 
+## Self-review Model and Reasoning Effort (`reviewModel`, `reviewReasoningEffort`)
+
+Both are set per repository (or under `defaults`), as objects keyed by review engine:
+
+```json
+"reviewModel": { "claude": "sonnet", "codex": "gpt-5" },
+"reviewReasoningEffort": { "claude": "high", "codex": "high" }
+```
+
+- `adj review-engine --json` answers with the `model` and `reasoningEffort` set for the engine it picked (`null` when nothing is set). The worker passes them to the reviewer: for Claude, as the `Agent` tool's `model` and `effort` parameters; for codex, as `codex exec -m <model> -c model_reasoning_effort=<effort>`. An engine with nothing set gets nothing passed, so the reviewer runs on its own default as before.
+- They are merged per engine: a repository that sets only `"claude"` still inherits the `"codex"` value from `defaults`. A `null` for an engine in the repository entry clears the inherited value. A blank string is the same as unset.
+- Model names take the same characters as `adj work --model`. A Claude effort is one of `low`, `medium`, `high`, `xhigh`, `max` (what the `Agent` tool takes); a codex effort is any lowercase word (such as `minimal`, `low`, `medium`, `high`), left to codex to accept. A value that is not an object, an engine other than `claude` or `codex`, and a value that fails these checks are reported in `warnings` and not used; `adj review-engine` says so in `refused` and at the end of `message`.
+- A model name the `Agent` tool does not take (it takes aliases such as `sonnet`, `opus`, `haiku`) is not refused here, because the list belongs to the tool. The worker leaves it out of that round and tells the person.
+- `reviewEffort` is separate: it is what the review prompt asks of the reviewer, on either engine, and it does not set the reasoning effort.
+
+---
+
 ## Who Merges a Worker's PR (`merge`)
 
 `merge` is set per repository (or under `defaults`):

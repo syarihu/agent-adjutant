@@ -7,6 +7,7 @@ use serde_json::json;
 use std::path::Path;
 
 use super::args::ReviewEngineArgs;
+use crate::kernel::config::ReviewTuning;
 use crate::task::{Engine, Reason, Usage, cache_path, decide, ledger_usage, read_cache};
 
 /// The one line the worker tells the user.
@@ -75,6 +76,27 @@ fn message(engine: Engine, reason: &Reason, setting: &str, cache: &Path, now: i6
     }
 }
 
+/// What the worker passes the reviewer, said after the engine line: the model and reasoning
+/// effort this repository set for that engine, and any configured value that was refused (so
+/// the reviewer runs on its own default instead, and the person is told why).
+fn tuning_note(tuning: &ReviewTuning) -> String {
+    let mut parts = Vec::new();
+    if let Some(model) = &tuning.model {
+        parts.push(format!("model {model}"));
+    }
+    if let Some(effort) = &tuning.reasoning_effort {
+        parts.push(format!("reasoning effort {effort}"));
+    }
+    let mut note = String::new();
+    if !parts.is_empty() {
+        note.push_str(&format!(" ({})", parts.join(", ")));
+    }
+    for line in &tuning.refused {
+        note.push_str(&format!("; {line}"));
+    }
+    note
+}
+
 /// `adj review-engine`.
 pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
     let ctx = crate::registry::context_without_hub(args.repo.as_deref())?;
@@ -95,7 +117,17 @@ pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
     let (engine, reason) = decide(setting, &usage, now, || {
         crate::infra::shell::on_path("codex")
     })?;
-    let text = message(engine, &reason, setting.as_str(), &cache, now);
+    let empty = ReviewTuning::default();
+    let tuning = ctx
+        .settings
+        .review_tunings
+        .for_engine(engine.as_str())
+        .unwrap_or(&empty);
+    let text = format!(
+        "{}{}",
+        message(engine, &reason, setting.as_str(), &cache, now),
+        tuning_note(tuning)
+    );
 
     if args.json {
         let (window, used_percentage, resets_at) = match &reason {
@@ -107,6 +139,9 @@ pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
 
         let out = json!({
             "engine": engine.as_str(),
+            "model": tuning.model,
+            "reasoningEffort": tuning.reasoning_effort,
+            "refused": tuning.refused,
             "setting": setting.as_str(),
             "reason": reason.code(),
             "window": window,
