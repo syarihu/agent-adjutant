@@ -98,6 +98,35 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 - **セッション ID の管理**: ランナーに `{sessionId}` を含めると、ID を `~/.local/state/adjutant/sessions/`（hub）または `.claude/adjutant-session.json`（worker）に保持し、次回以降の確実な再開に利用します。
 - **生存監視**: 稼働中の hub は1分ごとおよび終了時にハートビートファイル（`sessions/<slug>.alive`）を更新します。これにより、予期せず終了したプロセスが稼働中と誤認されるのを防ぎます。
 
+### Antigravity CLI（`agy`）で worker を動かす
+
+Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており、対応環境では v1.5.7 以降の既定モードになっています。コマンドを OS サンドボックス内で実行し、サンドボックス外のコマンドも自動で審査するため、Claude Code の `--permission-mode auto` に近い運用ができます。worker のランナーには次のように設定します。
+
+```json
+"agentRunner": "agy --mode auto -i {prompt}"
+```
+
+`agy` で worker を動かすときは、次の点に注意してください。
+
+- `--mode auto` でも MCP ツールの呼び出しには毎回確認が入ります。そのため、`~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(adjutant/*)` を入れておかないと、最初の `adjutant_*` 呼び出しで worker が止まります。worktree 内でサンドボックス外での再実行を避けるため、`command(adj)`、`command(git)`、`command(gh)` もあわせて許可しておくとスムーズです。
+
+  ```json
+  {
+    "permissions": {
+      "allow": [
+        "mcp(adjutant/*)",
+        "command(adj)",
+        "command(git)",
+        "command(gh)"
+      ]
+    }
+  }
+  ```
+
+- `--mode auto` を使うには個人アカウントと対応 OS サンドボックスが必要です。Business / Enterprise アカウントや OS サンドボックスが使えない環境では、確認を求める通常モードにフォールバックします。こうした環境で無人のまま動かしたい場合は、代替として `agy --dangerously-skip-permissions -i {prompt}` を使ってください（すべてのツール実行を無条件で承認します）。
+- `agy` は起動時の `--session-id` 指定に対応していないため、`{sessionId}` を使う `agentResumeRunner`（`adj work --resume` / `adj worker --resume`）は利用できません。
+- フック連携が入るまで（[#520](https://github.com/syarihu/agent-adjutant/issues/520)）、`agy` の worker は `adj agent-sessions` に行を持ちません。許可プロンプトで止まったときは tmux の画面読み取りを通じてボード上に表示されますが、確認待ちの通知は送られません。
+
 ---
 
 ## デスクトップ通知

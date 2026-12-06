@@ -363,7 +363,7 @@ fn client_info_initialization_defaults_agent_format() {
 fn procedure_runner_selection_distinguishes_hub_and_worker() {
     let settings = config::Settings {
         hub_runner: Some("claude -n {name} {prompt}".to_string()),
-        agent_runner: Some("agy --dangerously-skip-permissions -i {prompt}".to_string()),
+        agent_runner: Some("agy --mode auto -i {prompt}".to_string()),
         ..Default::default()
     };
 
@@ -373,11 +373,11 @@ fn procedure_runner_selection_distinguishes_hub_and_worker() {
     );
     assert_eq!(
         runner_for_procedure(&settings, "adj-worker"),
-        Some("agy --dangerously-skip-permissions -i {prompt}".to_string())
+        Some("agy --mode auto -i {prompt}".to_string())
     );
     assert_eq!(
         runner_for_procedure(&settings, "adj-report"),
-        Some("agy --dangerously-skip-permissions -i {prompt}".to_string())
+        Some("agy --mode auto -i {prompt}".to_string())
     );
 
     assert_eq!(
@@ -458,7 +458,7 @@ fn skill_and_prompt_resolve_runner_for_specified_worktree() {
     let _sandbox = crate::testing::Sandbox::new(
         r#"{
         "defaults": {
-            "agentRunner": "agy --dangerously-skip-permissions -i {prompt}"
+            "agentRunner": "agy --mode auto -i {prompt}"
         }
     }"#,
     );
@@ -515,10 +515,7 @@ fn skill_and_prompt_resolve_runner_for_specified_worktree() {
 fn cli_skill_picks_the_agent_from_the_runner_without_an_override() {
     let _lock = TEST_MUTEX.lock().unwrap();
     let _guard = ClientNameGuard;
-    for runner in [
-        "agy --dangerously-skip-permissions -i {prompt}",
-        "env FOO=1 agy -i {prompt}",
-    ] {
+    for runner in ["agy --mode auto -i {prompt}", "env FOO=1 agy -i {prompt}"] {
         let _sandbox = crate::testing::Sandbox::new(&format!(
             r#"{{ "defaults": {{ "agentRunner": "{runner}" }} }}"#
         ));

@@ -1005,10 +1005,7 @@ mod tests {
             agent_from_runner("claude --session-id {sessionId} --permission-mode auto"),
             "claude"
         );
-        assert_eq!(
-            agent_from_runner("agy --dangerously-skip-permissions -i {prompt}"),
-            "agy"
-        );
+        assert_eq!(agent_from_runner("agy --mode auto -i {prompt}"), "agy");
         assert_eq!(
             agent_from_runner("env FOO=bar BAZ=1 /opt/bin/codex exec {prompt}"),
             "codex"

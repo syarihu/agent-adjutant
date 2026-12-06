@@ -98,6 +98,35 @@ A config that sets only `terminal.spawn` keeps its own spawn, but focus, close a
 - **Session IDs**: Runners that accept `{sessionId}` persist the identifier in `~/.local/state/adjutant/sessions/` (for hubs) or `.claude/adjutant-session.json` (for workers).
 - **Liveness tracking**: Active hub sessions update a heartbeat file (`sessions/<slug>.alive`) once every minute and upon pipe termination, preventing stale sessions from being misidentified as alive.
 
+### Running Workers with Antigravity CLI (`agy`)
+
+Antigravity CLI (`agy`) supports `--mode auto` (available since v1.3.5, and the default since v1.5.7 where supported). Starting workers with it runs commands inside the OS sandbox and reviews commands outside the sandbox automatically, close to Claude Code's `--permission-mode auto`:
+
+```json
+"agentRunner": "agy --mode auto -i {prompt}"
+```
+
+Points to keep in mind when running workers on `agy`:
+
+- **Allow adjutant MCP tools and CLI commands**: Even in `--mode auto`, `agy` still asks for confirmation on MCP tool calls, so a worker stops on its first `adjutant_*` call unless it is allowed. Add `mcp(adjutant/*)` to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`. Allowing `command(adj)`, `command(git)`, and `command(gh)` there as well avoids retries outside the sandbox in a git worktree:
+
+  ```json
+  {
+    "permissions": {
+      "allow": [
+        "mcp(adjutant/*)",
+        "command(adj)",
+        "command(git)",
+        "command(gh)"
+      ]
+    }
+  }
+  ```
+
+- **Accounts and environments without `auto`**: `--mode auto` requires a personal account and a supported OS sandbox. On Business / Enterprise accounts, or where the OS sandbox is not available, `agy` falls back to asking for confirmation. In those environments, use `agy --dangerously-skip-permissions -i {prompt}` if you still want workers to run unattended (it approves every tool request without confirmation).
+- **Session resume (`{sessionId}`)**: `agy` takes no `--session-id` flag at startup, so an `agentResumeRunner` built on `{sessionId}` (`adj work --resume` / `adj worker --resume`) does not apply to it.
+- **Board visibility and notifications**: Until hook integration lands ([#520](https://github.com/syarihu/agent-adjutant/issues/520)), an `agy` worker has no row in `adj agent-sessions`. When it stops on a permission prompt in tmux, the board still shows it through the tmux screen, but it sends no wait notification.
+
 ---
 
 ## Desktop Notifications
