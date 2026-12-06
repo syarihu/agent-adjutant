@@ -1,0 +1,11 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/11223344-5566-4788-99aa-bbccddeeff00",
+  "conversationId": "11223344-5566-4788-99aa-bbccddeeff00",
+  "cwd": "/work/repo",
+  "hookEventName": "SessionStart",
+  "lastUserInput": "",
+  "modelName": "gemini-3.5-flash-lite",
+  "rootConversationId": "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/11223344-5566-4788-99aa-bbccddeeff00/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["/work/repo"]
+}

@@ -202,9 +202,6 @@ fn pick(sessions: &[Session], due: &[Key], nwo: &str, slug: &str) -> Vec<Picked>
         .collect()
 }
 
-/// What `tool_summary` (transport/cli/hook.rs) makes of an `AskUserQuestion` request.
-const QUESTION_TOOL: &str = "AskUserQuestion";
-
 /// How long a wait no session is found for is looked for again while a listing keeps failing,
 /// so a board that never opens does not have every board listed every round for good.
 const RETRY_SECS: i64 = 60;
@@ -309,9 +306,9 @@ fn list_notice(list: &mut Vec<(Key, WaitNotice)>, key: Key, notice: WaitNotice) 
 fn message(name: &str, request: Option<&str>) -> String {
     let request = request.map(str::trim).filter(|request| !request.is_empty());
     match request {
-        Some(QUESTION_TOOL) => format!("{name} is asking a question"),
-        Some(request) => match request.strip_prefix("AskUserQuestion: ") {
-            Some(question) => format!("{name} is asking: {question}"),
+        Some(request) => match crate::registry::question_request(request) {
+            Some(Some(question)) => format!("{name} is asking: {question}"),
+            Some(None) => format!("{name} is asking a question"),
             None => format!("{name} is waiting: {request}"),
         },
         None => format!("{name} is waiting for input"),
@@ -841,6 +838,14 @@ mod tests {
         );
         assert_eq!(
             message("worker-a", Some("AskUserQuestion")),
+            "worker-a is asking a question"
+        );
+        assert_eq!(
+            message("worker-a", Some("ask_question: Which fruit?")),
+            "worker-a is asking: Which fruit?"
+        );
+        assert_eq!(
+            message("worker-a", Some("ask_question")),
             "worker-a is asking a question"
         );
         assert_eq!(

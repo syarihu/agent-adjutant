@@ -59,6 +59,13 @@ pub fn ps_started(pid: u32) -> Option<String> {
     ps_field(pid, "lstart").filter(|s| !s.is_empty())
 }
 
+/// One row of the `ps -A` snapshot: its parent pid (if known) and start time.
+#[derive(Debug, Clone)]
+pub(crate) struct ProcessInfo {
+    pub(crate) ppid: Option<u32>,
+    pub(crate) started: String,
+}
+
 /// Where a check for "when did this pid start" gets its answer: one `ps` per pid, or one `ps`
 /// for the whole process table, asked the first time it is needed and kept after.
 ///
@@ -70,7 +77,7 @@ pub fn ps_started(pid: u32) -> Option<String> {
 /// silent non-zero exit as "no such process", which is how `ps -p` answers for a pid that is gone.
 pub struct ProcessTable {
     all: bool,
-    snapshot: std::cell::OnceCell<Option<HashMap<u32, String>>>,
+    snapshot: std::cell::OnceCell<Option<HashMap<u32, ProcessInfo>>>,
 }
 
 impl ProcessTable {
@@ -95,7 +102,40 @@ impl ProcessTable {
     pub(crate) fn fixed(starts: Option<HashMap<u32, String>>) -> Self {
         ProcessTable {
             all: true,
-            snapshot: std::cell::OnceCell::from(starts),
+            snapshot: std::cell::OnceCell::from(starts.map(|map| {
+                map.into_iter()
+                    .map(|(pid, started)| {
+                        (
+                            pid,
+                            ProcessInfo {
+                                ppid: None,
+                                started,
+                            },
+                        )
+                    })
+                    .collect()
+            })),
+        }
+    }
+
+    /// A table with both start times and parent pids, for tests.
+    #[cfg(test)]
+    pub(crate) fn fixed_with_parents(entries: Option<HashMap<u32, (u32, String)>>) -> Self {
+        ProcessTable {
+            all: true,
+            snapshot: std::cell::OnceCell::from(entries.map(|map| {
+                map.into_iter()
+                    .map(|(pid, (ppid, started))| {
+                        (
+                            pid,
+                            ProcessInfo {
+                                ppid: Some(ppid),
+                                started,
+                            },
+                        )
+                    })
+                    .collect()
+            })),
         }
     }
 
@@ -103,11 +143,11 @@ impl ProcessTable {
         if !self.all {
             return ps_answer(pid, "lstart");
         }
-        match self.snapshot.get_or_init(process_starts) {
+        match self.snapshot.get_or_init(process_table) {
             // `ps` could not be run: the answer the single call gives for every pid.
             None => Answer::CannotTell,
-            Some(starts) => match starts.get(&pid) {
-                Some(started) => Answer::Said(started.clone()),
+            Some(entries) => match entries.get(&pid) {
+                Some(info) => Answer::Said(info.started.clone()),
                 None => Answer::NoSuchProcess,
             },
         }
@@ -119,35 +159,67 @@ impl ProcessTable {
             _ => None,
         }
     }
+
+    pub(super) fn parent(&self, pid: u32) -> Option<u32> {
+        if !self.all {
+            return crate::infra::terminal::parent_of(pid);
+        }
+        self.snapshot
+            .get_or_init(process_table)
+            .as_ref()?
+            .get(&pid)
+            .and_then(|info| info.ppid)
+    }
 }
 
-/// Every process's start time, from one `ps`. `None` when `ps` cannot be run or fails, which
-/// the single-pid call reads as "cannot tell" as well.
-fn process_starts() -> Option<HashMap<u32, String>> {
+/// Every process's parent pid and start time, from one `ps`. `None` when `ps` cannot be run or
+/// fails, which the single-pid call reads as "cannot tell" as well.
+fn process_table() -> Option<HashMap<u32, ProcessInfo>> {
     // The C locale, for the same reason as in `ps_answer`.
     let out = Command::new("ps")
-        .args(["-A", "-o", "pid=,lstart="])
+        .args(["-A", "-o", "pid=,ppid=,lstart="])
         .env("LC_ALL", "C")
         .output()
         .ok()?;
     out.status
         .success()
-        .then(|| parse_process_starts(&String::from_utf8_lossy(&out.stdout)))
+        .then(|| parse_process_table(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// The pid and start time of each line of `ps -A -o pid=,lstart=`.
-///
-/// The start time is the rest of the line, trimmed: it holds spaces of its own. Trimmed because
-/// that is what the single-pid call's answer is, and the two are compared to the same recorded
-/// string.
-pub(super) fn parse_process_starts(output: &str) -> HashMap<u32, String> {
+/// The pid, parent pid and start time of each line of `ps -A -o pid=,ppid=,lstart=`.
+pub(super) fn parse_process_table(output: &str) -> HashMap<u32, ProcessInfo> {
     output
         .lines()
         .filter_map(|line| {
             let line = line.trim_start();
-            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-            let pid = line[..digits].parse().ok()?;
-            Some((pid, line[digits..].trim().to_string()))
+            let pid_digits = line.bytes().take_while(u8::is_ascii_digit).count();
+            if pid_digits == 0
+                || !line[pid_digits..]
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_whitespace())
+            {
+                return None;
+            }
+            let pid = line[..pid_digits].parse().ok()?;
+            let rest = line[pid_digits..].trim_start();
+            let ppid_digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if ppid_digits == 0
+                || rest[ppid_digits..]
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| !b.is_ascii_whitespace())
+            {
+                return None;
+            }
+            let ppid = rest[..ppid_digits].parse().ok()?;
+            Some((
+                pid,
+                ProcessInfo {
+                    ppid: Some(ppid),
+                    started: rest[ppid_digits..].trim().to_string(),
+                },
+            ))
         })
         .collect()
 }
@@ -618,6 +690,16 @@ mod worker_liveness_tests {
             worker_liveness_observed_with(&ProcessTable::fixed(Some(HashMap::new())), &worker(JA)),
             (Liveness::Gone, None)
         );
+    }
+
+    #[test]
+    fn process_table_parses_pid_ppid_and_start_time() {
+        let parsed = parse_process_table(
+            "  68390 67064 Sun Dec  6 21:33:42 2026\n   1     0 Thu Jan  1 00:00:00 2026\n",
+        );
+        assert_eq!(parsed[&68390].ppid, Some(67064));
+        assert_eq!(parsed[&68390].started, "Sun Dec  6 21:33:42 2026");
+        assert_eq!(parsed[&1].ppid, Some(0));
     }
 }
 

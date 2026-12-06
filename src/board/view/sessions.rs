@@ -311,14 +311,10 @@ impl Poll<'_> {
         self.prompt_screens.insert(key.clone());
         let agent =
             crate::infra::agent::Agent::parse(agent).unwrap_or(crate::infra::agent::Agent::Generic);
-        // Reading a screen runs a command per pane, so only a session that may be asking is read:
-        // one whose hooks say it waits, or an agent that reports through no hooks (agy) and so
-        // has no status to say it.
-        let should_read = match agent_session.as_ref().and_then(|a| a.status.as_deref()) {
-            Some(status) => status == "waiting",
-            None => agent == crate::infra::agent::Agent::Agy,
-        };
-        if !should_read {
+        if !should_read_prompt(
+            agent,
+            agent_session.as_ref().and_then(|a| a.status.as_deref()),
+        ) {
             return None;
         }
         self.server.prompts.look_unless_moved(
@@ -382,6 +378,20 @@ impl Poll<'_> {
         let hubs = self.hubs;
         let hub = hubs.iter().find(|h| h.id == hub_id)?;
         waiting_worker(hub, self.gates.of(&hub.slug), worktree, started, phase_at)
+    }
+}
+
+/// Whether a session's tmux pane should be read for a pending permission/question prompt.
+///
+/// Reading a screen runs a command per pane, so only a session that may be asking is read: one
+/// whose hooks say it waits, or an Antigravity (`agy`) session that is `running` or has no row
+/// (without the optional `--status-line` relay, `agy` hooks have no event for tool confirmation
+/// dialogs, so a `PreToolUse` leaves the row `running` while the dialog is up).
+fn should_read_prompt(agent: crate::infra::agent::Agent, status: Option<&str>) -> bool {
+    match status {
+        Some("waiting") => true,
+        Some("running") | None => agent == crate::infra::agent::Agent::Agy,
+        Some(_) => false,
     }
 }
 
@@ -1106,5 +1116,20 @@ mod tests {
         );
         assert_eq!(resolve_session_model(None, None, Some("  ")), None);
         assert_eq!(resolve_session_model(None, None, None), None);
+    }
+
+    #[test]
+    fn agy_reads_pane_prompts_while_running_or_without_a_row_but_not_at_rest() {
+        use crate::infra::agent::Agent;
+        assert!(should_read_prompt(Agent::Agy, Some("waiting")));
+        assert!(should_read_prompt(Agent::Agy, Some("running")));
+        assert!(should_read_prompt(Agent::Agy, None));
+        assert!(!should_read_prompt(Agent::Agy, Some("done")));
+        assert!(!should_read_prompt(Agent::Agy, Some("idle")));
+        assert!(!should_read_prompt(Agent::Agy, Some("failed")));
+
+        assert!(should_read_prompt(Agent::Claude, Some("waiting")));
+        assert!(!should_read_prompt(Agent::Claude, Some("running")));
+        assert!(!should_read_prompt(Agent::Claude, None));
     }
 }

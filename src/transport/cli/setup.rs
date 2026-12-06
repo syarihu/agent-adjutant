@@ -1,5 +1,5 @@
-//! `adj setup <agent>`: put adjutant's hooks in the user's Claude Code settings or Codex hooks
-//! file, or take them out.
+//! `adj setup <agent>`: put adjutant's hooks in the user's Claude Code settings, Codex hooks file,
+//! or Antigravity hooks file, or take them out.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use super::args::SetupArgs;
 use crate::infra::env::{CLAUDE_CONFIG_DIR_ENV, CODEX_HOME_ENV};
 use crate::infra::fs::replace_json;
-use crate::infra::paths::{claude_config_dir_from, codex_home_from, exe_path_absolute, home_dir};
+use crate::infra::paths::{
+    agy_config_dir_from, claude_config_dir_from, codex_home_from, exe_path_absolute, home_dir,
+};
 use crate::kernel::agent_hooks::{
     GlobalHookAgent, add_global_hooks, count_global_hooks, global_hook_command, remove_global_hooks,
 };
@@ -25,6 +27,7 @@ pub fn setup(args: &SetupArgs) -> Result<(), String> {
     let agent = match args.agent.as_str() {
         "claude" => GlobalHookAgent::Claude,
         "codex" => GlobalHookAgent::Codex,
+        "agy" => GlobalHookAgent::Agy,
         other => return Err(format!("unknown agent {other:?}")),
     };
     let home = home_dir();
@@ -35,6 +38,7 @@ pub fn setup(args: &SetupArgs) -> Result<(), String> {
         GlobalHookAgent::Codex => {
             codex_hooks_path(std::env::var(CODEX_HOME_ENV).ok().as_deref(), &home)
         }
+        GlobalHookAgent::Agy => agy_hooks_path(&home),
     };
     let shown = path.display();
     let name = agent.name();
@@ -58,6 +62,10 @@ pub fn setup(args: &SetupArgs) -> Result<(), String> {
             "Added adjutant's hooks to {shown}: {events} events run {exe} hook {name} --global. \
              Codex sessions started from now on report to `adj agent-sessions`.\n{CODEX_TRUST}"
         ),
+        (Outcome::Added, GlobalHookAgent::Agy) => println!(
+            "Added adjutant's hooks to {shown}: {events} events run {exe} hook {name} --global. \
+             Antigravity sessions started from now on report to `adj agent-sessions`.\n{AGY_STATUS_LINE}"
+        ),
         (Outcome::Updated, GlobalHookAgent::Codex) => {
             println!("Updated adjutant's hooks in {shown} to run {exe}.\n{CODEX_TRUST}")
         }
@@ -72,6 +80,11 @@ pub fn setup(args: &SetupArgs) -> Result<(), String> {
 const CODEX_TRUST: &str = "Codex asks you to trust each new hook the next time it starts. \
     After moving adj, run `adj setup codex` again and trust the hooks again.";
 
+/// Antigravity reports tool confirmation dialogs, model and context use through its custom status
+/// line rather than hooks; adjutant does not overwrite the user's status line script.
+const AGY_STATUS_LINE: &str = "To also report tool-confirmation prompts, model and context use, \
+    pipe stdin to `adj hook agy --status-line` from your Antigravity statusLine script.";
+
 /// `settings.json` in the Claude config directory (`infra::paths::claude_config_dir`).
 fn settings_path(config_dir: Option<&str>, home: &Path) -> PathBuf {
     claude_config_dir_from(config_dir, home).join("settings.json")
@@ -80,6 +93,11 @@ fn settings_path(config_dir: Option<&str>, home: &Path) -> PathBuf {
 /// Codex's global hooks file, `hooks.json` in `infra::paths::codex_home`.
 fn codex_hooks_path(codex_home: Option<&str>, home: &Path) -> PathBuf {
     codex_home_from(codex_home, home).join("hooks.json")
+}
+
+/// Antigravity's global hooks file, `~/.gemini/config/hooks.json`.
+fn agy_hooks_path(home: &Path) -> PathBuf {
+    agy_config_dir_from(home).join("hooks.json")
 }
 
 /// Add adjutant's hooks to the settings file at `path` (`exe` is the binary they run), or, with
@@ -191,5 +209,14 @@ mod tests {
                 Path::new("/home/a/.codex/hooks.json")
             );
         }
+    }
+
+    #[test]
+    fn agy_hooks_live_under_gemini_config() {
+        let home = Path::new("/home/a");
+        assert_eq!(
+            agy_hooks_path(home),
+            Path::new("/home/a/.gemini/config/hooks.json")
+        );
     }
 }

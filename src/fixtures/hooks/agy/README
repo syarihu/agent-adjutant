@@ -1,0 +1,21 @@
+Hook and status-line payloads Antigravity CLI (`agy`) sends to `adj hook agy`, read by
+`src/transport/cli/hook/tests.rs` and `tests/agent_sessions.rs`. One file per event:
+
+    session-start.json             SessionStart
+    pre-invocation.json            PreInvocation (invocationNum 0, turn start)
+    pre-tool-use.json              PreToolUse, read_file
+    pre-tool-use-ask-question.json PreToolUse, ask_question (question to the user)
+    post-tool-use.json             PostToolUse, run_command
+    post-tool-use-failure.json     PostToolUse with a non-empty error
+    subagent-session-start.json    SessionStart from a sub-agent (rootConversationId != conversationId)
+    subagent-post-tool-use.json    PostToolUse from a sub-agent
+    subagent-stop.json             Stop from a sub-agent
+    stop.json                      Stop (NO_TOOL_CALL)
+    stop-error.json                Stop (ERROR, non-empty error)
+    status-line.json               statusLine JSON piped to `adj hook agy --status-line`
+
+The hook fixtures match the payloads recorded from Antigravity CLI 1.5.25, with neutral
+values (`/work/repo`, fixed UUIDs). `status-line.json` follows Antigravity CLI's status line
+JSON schema (`https://antigravity.google/docs/cli/statusline`).
+
+The tests rewrite `cwd` to the fixture repository where needed; nothing else is edited.

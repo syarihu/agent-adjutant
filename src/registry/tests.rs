@@ -32,24 +32,29 @@ fn claim_ours(root: &Path, slug: &str, hub_name: &str) {
 }
 
 #[test]
-fn process_starts_keep_the_whole_start_time_and_skip_what_is_not_a_process_line() {
-    let output = "    1 Mon Sep 30 10:43:37 2026\n\
-        12345 水  9/30 10:43:37 2026\n\
+fn process_table_keeps_the_whole_start_time_and_skips_what_is_not_a_process_line() {
+    let output = "    1     0 Mon Sep 30 10:43:37 2026\n\
+        12345     1 水  9/30 10:43:37 2026\n\
          \n\
         garbage line\n\
-        777\n";
-    let starts = parse_process_starts(output);
+        123abc 1 Mon Sep 30 10:43:37 2026\n\
+        123 456abc Mon Sep 30 10:43:37 2026\n\
+        777 1\n";
+    let table = parse_process_table(output);
     assert_eq!(
-        starts.get(&1).map(String::as_str),
-        Some("Mon Sep 30 10:43:37 2026")
+        table.get(&1).map(|i| (i.ppid, i.started.as_str())),
+        Some((Some(0), "Mon Sep 30 10:43:37 2026"))
     );
     assert_eq!(
-        starts.get(&12345).map(String::as_str),
-        Some("水  9/30 10:43:37 2026")
+        table.get(&12345).map(|i| (i.ppid, i.started.as_str())),
+        Some((Some(1), "水  9/30 10:43:37 2026"))
     );
-    assert_eq!(starts.get(&777).map(String::as_str), Some(""));
-    assert_eq!(starts.len(), 3);
-    assert!(parse_process_starts("").is_empty());
+    assert_eq!(
+        table.get(&777).map(|i| (i.ppid, i.started.as_str())),
+        Some((Some(1), ""))
+    );
+    assert_eq!(table.len(), 3);
+    assert!(parse_process_table("").is_empty());
 }
 
 #[test]

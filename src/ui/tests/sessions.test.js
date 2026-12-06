@@ -54,6 +54,7 @@ test('the other statuses are the ledger\'s own', () => {
 
 test('why a state is unknown tells the three causes apart', () => {
   assert.match(unknownWhy(session()), /adjutant setup claude/);
+  assert.match(unknownWhy(session()), /adjutant setup agy/);
   assert.strictEqual(unknownWhy(session({ agentSession: { error: 'boom' } })), 'エージェントの状態を読めません');
   assert.strictEqual(unknownWhy(session({ agentSession: { status: 'brand-new' } })), 'エージェントの報告: brand-new');
   assert.strictEqual(unknownWhy(session({ agentSession: { status: 'idle' } })), '');
@@ -178,6 +179,10 @@ test('a worker went on past its gate only by a status that began after the gate 
   assert.strictEqual(past(gated({ status: 'failed', updatedAt: G + 60 })), true);
   assert.strictEqual(past(gated({ status: 'waiting', request: 'Bash: make', updatedAt: G + 60 })), true);
   assert.strictEqual(past(gated({ status: 'waiting', request: 'AskUserQuestion: どちら？', updatedAt: G + 60 })), false);
+  assert.strictEqual(past(gated({ status: 'waiting', request: 'ask_question: どちら？', updatedAt: G + 60 })), false);
+  assert.strictEqual(table('requestText')(session({ agentSession: { request: 'ask_question: どちら？' } })), '質問しています: どちら？');
+  assert.strictEqual(table('requestText')(session({ agentSession: { request: 'ask_question' } })), '質問しています');
+  assert.strictEqual(table('permissionLabel')(session({ agentSession: { request: 'ask_question: どちら？' } })), '質問への回答待ち');
   assert.strictEqual(past(gated({ status: 'running', updatedAt: G + 31 })), true);
   // A prompt typed after the gate opened counts inside the slack; one typed before it, or a worker at rest, does not.
   assert.strictEqual(past(gated({ status: 'running', updatedAt: G + 5, lastPromptAt: G + 5 })), true);

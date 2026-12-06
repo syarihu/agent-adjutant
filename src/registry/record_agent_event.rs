@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 /// transport; this is what the ledger needs from it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentEvent {
-    /// `claude` or `codex`.
+    /// `claude`, `codex` or `agy`.
     pub agent: String,
     pub session_id: String,
     pub hook: HookEvent,
@@ -23,11 +23,29 @@ pub struct AgentEvent {
     pub cwd: Option<String>,
     /// The tool in use, as `Edit: src/lib.rs`.
     pub summary: Option<String>,
-    /// The agent's process, when its hooks report one (Claude Code's `CLAUDE_PID`; Codex has none).
+    /// The agent's process, when known (Claude Code's `CLAUDE_PID`, Antigravity's ancestor `agy`
+    /// process; Codex has none).
     pub pid: Option<u32>,
     pub config_dir: Option<String>,
     /// When it was received, epoch seconds: the only clock `apply` reads.
     pub at: i64,
+}
+
+/// The session state a status line reports, when the agent's status line carries one
+/// (Antigravity's `agent_state` and `tool_confirmation_pending`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusLineState {
+    Idle,
+    Running,
+    Waiting,
+    Failed,
+}
+
+/// One running sub-agent reported by a status line (Antigravity's `subagents`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusLineSubagent {
+    pub id: String,
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,13 +76,16 @@ pub enum HookEvent {
     SubagentStart,
     SubagentStop,
     /// One draw of the status line, not a hook: the figures it showed, each absent when the draw
-    /// did not carry it. It only fills a row that exists and sets no status, though like any
-    /// event it still runs the sub-agent tidy, which can apply a held `pendingStatus`.
+    /// did not carry it. Claude Code carries only figures and never creates a row; Antigravity
+    /// also carries `status` (`agent_state` / `tool_confirmation_pending`) and `subagents`, and
+    /// may create a row on an `Idle` / `Running` / `Waiting` draw.
     StatusLine {
         model: Option<String>,
         context_percent: Option<f64>,
         five_hour: Option<RateWindow>,
         seven_day: Option<RateWindow>,
+        status: Option<StatusLineState>,
+        subagents: Option<Vec<StatusLineSubagent>>,
     },
     /// An event this version does not know. It records nothing.
     Other(String),

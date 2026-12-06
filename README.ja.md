@@ -52,14 +52,18 @@ Cargo でインストールしても tmux（3.1 以上）と `gh` は入りま�
 
 ### グローバルフックの設定
 
-adjutant が起動した Claude Code の hub や worker には起動時に自動でフックが渡されます。自分で起動した Claude Code セッションや Codex のセッションも `adjutant agent-sessions` やボードの「いまの仕事」に反映させるには、次のコマンドでフックを登録します。
+adjutant が起動した Claude Code の hub や worker には起動時に自動でフックが渡されます。自分で起動した Claude Code セッションや Codex・Antigravity（`agy`）のセッションも `adjutant agent-sessions` やボードの「いまの仕事」に反映させるには、次のコマンドでフックを登録します。
 
 ```bash
 adjutant setup claude            # ~/.claude/settings.json にフックを追加
 adjutant setup claude --remove   # 追加したフックのみを削除
 adjutant setup codex             # ~/.codex/hooks.json にフックを追加
 adjutant setup codex --remove    # 追加したフックのみを削除
+adjutant setup agy               # ~/.gemini/config/hooks.json にフックを追加
+adjutant setup agy --remove      # 追加したフックのみを削除
 ```
+
+Antigravity（`agy`）では、ツール実行の確認待ちやモデル・コンテキスト使用率はカスタムステータスラインから受け取ります。`~/.gemini/antigravity-cli/settings.json` の `statusLine` スクリプトから標準入力を `adj hook agy --status-line` へパイプしてください（標準出力には何も出しません）。
 
 > **短縮名について**: `adj` は `adjutant` のエイリアスです。どちらのバイナリを実行しても同じ動作になります。
 

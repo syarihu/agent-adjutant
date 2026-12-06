@@ -289,6 +289,8 @@ fn a_status_line_payload_is_the_figures_it_shows() {
             context_percent: Some(43.0),
             five_hour: Some(window(23.5, 1_767_225_600)),
             seven_day: Some(window(61.0, 1_767_744_000)),
+            status: None,
+            subagents: None,
         }
     );
 }
@@ -308,6 +310,8 @@ fn a_status_line_without_figures_records_nothing_and_blanks_are_absent() {
             context_percent: None,
             five_hour: None,
             seven_day: None,
+            status: None,
+            subagents: None,
         }) => model,
         other => panic!("not just a model: {other:?}"),
     };
@@ -503,5 +507,210 @@ fn a_prompt_is_typed_unless_it_is_a_wake_line_or_absent() {
                 HookEvent::UserPromptSubmit { typed: false }
             );
         }
+    }
+}
+
+fn agy_fixture(name: &str) -> Value {
+    let text = match name {
+        "session-start" => include_str!("../../../fixtures/hooks/agy/session-start.json"),
+        "pre-invocation" => include_str!("../../../fixtures/hooks/agy/pre-invocation.json"),
+        "pre-tool-use" => include_str!("../../../fixtures/hooks/agy/pre-tool-use.json"),
+        "pre-tool-use-ask-question" => {
+            include_str!("../../../fixtures/hooks/agy/pre-tool-use-ask-question.json")
+        }
+        "post-tool-use" => include_str!("../../../fixtures/hooks/agy/post-tool-use.json"),
+        "post-tool-use-failure" => {
+            include_str!("../../../fixtures/hooks/agy/post-tool-use-failure.json")
+        }
+        "subagent-session-start" => {
+            include_str!("../../../fixtures/hooks/agy/subagent-session-start.json")
+        }
+        "subagent-post-tool-use" => {
+            include_str!("../../../fixtures/hooks/agy/subagent-post-tool-use.json")
+        }
+        "subagent-stop" => include_str!("../../../fixtures/hooks/agy/subagent-stop.json"),
+        "stop" => include_str!("../../../fixtures/hooks/agy/stop.json"),
+        "stop-error" => include_str!("../../../fixtures/hooks/agy/stop-error.json"),
+        "status-line" => include_str!("../../../fixtures/hooks/agy/status-line.json"),
+        other => panic!("no agy fixture called {other}"),
+    };
+    serde_json::from_str(text).unwrap()
+}
+
+fn agy(payload: &Value) -> Result<AgentEvent, String> {
+    agy_event(payload, Some(68390), Path::new("/home/user"), 1_000)
+}
+
+#[test]
+fn each_agy_hook_maps_to_its_ledger_event_and_routes_subagents_via_root_conversation() {
+    let hook = |name: &str| agy(&agy_fixture(name)).unwrap().hook;
+    assert_eq!(hook("session-start"), HookEvent::SessionStart);
+    assert_eq!(
+        hook("pre-invocation"),
+        HookEvent::UserPromptSubmit { typed: true }
+    );
+    assert_eq!(hook("pre-tool-use"), HookEvent::PostToolUse);
+    assert_eq!(
+        hook("pre-tool-use-ask-question"),
+        HookEvent::PermissionRequest
+    );
+    assert_eq!(hook("post-tool-use"), HookEvent::PostToolUse);
+    assert_eq!(hook("post-tool-use-failure"), HookEvent::PostToolUseFailure);
+    assert_eq!(hook("subagent-session-start"), HookEvent::SubagentStart);
+    assert_eq!(hook("subagent-post-tool-use"), HookEvent::PostToolUse);
+    assert_eq!(hook("subagent-stop"), HookEvent::SubagentStop);
+    assert_eq!(hook("stop"), HookEvent::Stop { message: None });
+    assert_eq!(
+        hook("stop-error"),
+        HookEvent::StopFailure {
+            message: Some("Quota exceeded".to_string())
+        }
+    );
+
+    let sub = agy(&agy_fixture("subagent-post-tool-use")).unwrap();
+    assert_eq!(sub.agent, "agy");
+    assert_eq!(sub.session_id, "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d");
+    assert_eq!(
+        sub.agent_id.as_deref(),
+        Some("11223344-5566-4788-99aa-bbccddeeff00")
+    );
+    assert_eq!(
+        sub.summary.as_deref(),
+        Some("read_file: /work/repo/Cargo.toml")
+    );
+    assert_eq!(sub.pid, Some(68390));
+    assert_eq!(sub.config_dir.as_deref(), Some("/home/user/.gemini/config"));
+
+    let ask = agy(&agy_fixture("pre-tool-use-ask-question")).unwrap();
+    assert_eq!(ask.summary.as_deref(), Some("ask_question: Which fruit?"));
+    let cmd = agy(&agy_fixture("post-tool-use")).unwrap();
+    assert_eq!(cmd.summary.as_deref(), Some("run_command: cargo test"));
+}
+
+#[test]
+fn agy_pre_invocation_marks_typed_only_at_turn_start_and_never_for_wake_lines() {
+    use crate::infra::terminal::{HUB_WAKE_LINE, WORKER_WAKE_LINE};
+    let mut mid_turn = agy_fixture("pre-invocation");
+    mid_turn["invocationNum"] = serde_json::json!(2);
+    assert_eq!(
+        agy(&mid_turn).unwrap().hook,
+        HookEvent::UserPromptSubmit { typed: false }
+    );
+    for wake in [WORKER_WAKE_LINE, HUB_WAKE_LINE] {
+        let mut p = agy_fixture("pre-invocation");
+        p["lastUserInput"] = Value::from(wake);
+        assert_eq!(
+            agy(&p).unwrap().hook,
+            HookEvent::UserPromptSubmit { typed: false }
+        );
+    }
+}
+
+#[test]
+fn agy_stdout_reply_allows_pre_tool_use_and_prints_empty_object_for_others() {
+    assert_eq!(
+        hook_stdout_reply(HookAgent::Agy, &agy_fixture("pre-tool-use")),
+        Some(r#"{"decision":"allow"}"#)
+    );
+    for name in ["session-start", "pre-invocation", "post-tool-use", "stop"] {
+        assert_eq!(
+            hook_stdout_reply(HookAgent::Agy, &agy_fixture(name)),
+            Some("{}"),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        hook_stdout_reply(HookAgent::Codex, &codex_fixture("permission-request")),
+        None
+    );
+}
+
+#[test]
+fn agy_status_line_parses_waiting_state_subagents_model_and_context() {
+    let event = agy_status_line(
+        &agy_fixture("status-line"),
+        Some(68390),
+        Path::new("/home/user"),
+        1_000,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(event.agent, "agy");
+    assert_eq!(event.session_id, "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d");
+    assert_eq!(event.pid, Some(68390));
+    assert_eq!(event.cwd.as_deref(), Some("/work/repo"));
+    assert_eq!(
+        event.hook,
+        HookEvent::StatusLine {
+            model: Some("Gemini 4 Neon (High)".to_string()),
+            context_percent: Some(14.0),
+            five_hour: None,
+            seven_day: None,
+            status: Some(StatusLineState::Waiting),
+            subagents: Some(vec![StatusLineSubagent {
+                id: "research:Codebase Researcher".to_string(),
+                kind: Some("Codebase Researcher".to_string()),
+            }]),
+        }
+    );
+
+    // Without tool_confirmation_pending, agent_state drives status.
+    for (raw, want) in [
+        ("working", Some(StatusLineState::Running)),
+        ("tool_use", Some(StatusLineState::Running)),
+        ("reviewing", Some(StatusLineState::Running)),
+        ("idle", Some(StatusLineState::Idle)),
+        ("error", Some(StatusLineState::Failed)),
+        ("initializing", None),
+    ] {
+        let mut p = agy_fixture("status-line");
+        p.as_object_mut()
+            .unwrap()
+            .remove("tool_confirmation_pending");
+        p["agent_state"] = Value::from(raw);
+        let ev = agy_status_line(&p, None, Path::new("/home/user"), 1)
+            .unwrap()
+            .unwrap();
+        match ev.hook {
+            HookEvent::StatusLine { status, .. } => assert_eq!(status, want, "{raw}"),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    // Empty conversation_id before first turn is silently ignored; path traversal is rejected.
+    let mut empty = agy_fixture("status-line");
+    empty["conversation_id"] = Value::from("");
+    empty["session_id"] = Value::from("");
+    assert_eq!(
+        agy_status_line(&empty, None, Path::new("/home/user"), 1).unwrap(),
+        None
+    );
+    let mut bad = agy_fixture("status-line");
+    bad["conversation_id"] = Value::from("../escape");
+    assert!(agy_status_line(&bad, None, Path::new("/home/user"), 1).is_err());
+
+    // Missing or null `subagents` stays `None` (never mistaken for an empty array).
+    for value in [None, Some(Value::Null), Some(Value::from("invalid"))] {
+        let mut p = serde_json::json!({
+            "conversation_id": "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+        });
+        if let Some(v) = value {
+            p["subagents"] = v;
+        }
+        assert_eq!(
+            agy_status_line(&p, None, Path::new("/home/user"), 1).unwrap(),
+            None
+        );
+        p["agent_state"] = Value::from("working");
+        let ev = agy_status_line(&p, None, Path::new("/home/user"), 1)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            ev.hook,
+            HookEvent::StatusLine {
+                subagents: None,
+                ..
+            }
+        ));
     }
 }

@@ -43,11 +43,26 @@ pub const CODEX_EVENTS: &[(&str, Option<&str>)] = &[
     ("SubagentStop", None),
 ];
 
+/// The events that reach `adj hook agy`. Antigravity's `~/.gemini/config/hooks.json` is a map of
+/// hook names to event arrays: session/turn events (`None`) take flat handler objects, while tool
+/// events (`Some("*")`) take matcher groups.
+pub const AGY_EVENTS: &[(&str, Option<&str>)] = &[
+    ("SessionStart", None),
+    ("PreInvocation", None),
+    ("PreToolUse", Some("*")),
+    ("PostToolUse", Some("*")),
+    ("Stop", None),
+];
+
+/// The top-level hook name `adj setup agy` writes into Antigravity's `hooks.json`.
+pub const AGY_HOOK_NAME: &str = "adjutant";
+
 /// An agent whose user-level hooks file `adj setup` edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalHookAgent {
     Claude,
     Codex,
+    Agy,
 }
 
 impl GlobalHookAgent {
@@ -56,6 +71,7 @@ impl GlobalHookAgent {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Agy => "agy",
         }
     }
 
@@ -63,6 +79,7 @@ impl GlobalHookAgent {
         match self {
             Self::Claude => CLAUDE_EVENTS,
             Self::Codex => CODEX_EVENTS,
+            Self::Agy => AGY_EVENTS,
         }
     }
 
@@ -70,6 +87,7 @@ impl GlobalHookAgent {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
+            Self::Agy => "Antigravity",
         }
     }
 }
@@ -238,6 +256,9 @@ fn is_ours(handler: &Value, agent: GlobalHookAgent) -> bool {
 
 /// How many handlers in `settings` are ours.
 pub fn count_global_hooks(settings: &Value, agent: GlobalHookAgent) -> usize {
+    if agent == GlobalHookAgent::Agy {
+        return count_agy_hooks(settings);
+    }
     let Ok(Some(hooks)) = hooks_table(settings, agent) else {
         return 0;
     };
@@ -262,6 +283,9 @@ pub fn add_global_hooks(
     command: &str,
     agent: GlobalHookAgent,
 ) -> Result<Value, String> {
+    if agent == GlobalHookAgent::Agy {
+        return add_agy_hooks(settings, command);
+    }
     hooks_table(settings, agent)?;
     let mut out = settings.clone();
     let hooks = out
@@ -306,6 +330,9 @@ pub fn remove_global_hooks(
     settings: &Value,
     agent: GlobalHookAgent,
 ) -> Result<(Value, usize), String> {
+    if agent == GlobalHookAgent::Agy {
+        return remove_agy_hooks(settings);
+    }
     let Some(table) = hooks_table(settings, agent)? else {
         return Ok((settings.clone(), 0));
     };
@@ -335,6 +362,166 @@ pub fn remove_global_hooks(
     }
     for event in emptied {
         hooks.remove(&event);
+    }
+    Ok((out, removed))
+}
+
+fn agy_shape_err(detail: &str) -> String {
+    format!("its hooks table is not the shape Antigravity reads: {detail}")
+}
+
+fn validate_agy_root(settings: &Value) -> Result<&serde_json::Map<String, Value>, String> {
+    let root = settings
+        .as_object()
+        .ok_or_else(|| "the settings are not a JSON object".to_string())?;
+    for (name, entry) in root {
+        if name == "$schema" && entry.is_string() {
+            continue;
+        }
+        if !entry.is_object() {
+            return Err(agy_shape_err(&format!("{name:?} is not an object")));
+        }
+    }
+    Ok(root)
+}
+
+fn count_agy_hooks(settings: &Value) -> usize {
+    let Ok(root) = validate_agy_root(settings) else {
+        return 0;
+    };
+    let mut count = 0;
+    for entry in root.values().filter_map(Value::as_object) {
+        for (key, value) in entry {
+            if key == "enabled" {
+                continue;
+            }
+            let Some(items) = value.as_array() else {
+                continue;
+            };
+            for item in items {
+                if is_ours(item, GlobalHookAgent::Agy) {
+                    count += 1;
+                } else if let Some(handlers) = item.get("hooks").and_then(Value::as_array) {
+                    count += handlers
+                        .iter()
+                        .filter(|handler| is_ours(handler, GlobalHookAgent::Agy))
+                        .count();
+                }
+            }
+        }
+    }
+    count
+}
+
+fn add_agy_hooks(settings: &Value, command: &str) -> Result<Value, String> {
+    validate_agy_root(settings)?;
+    let mut out = settings.clone();
+    let root = out
+        .as_object_mut()
+        .ok_or_else(|| "the settings are not a JSON object".to_string())?;
+    let entry = root
+        .entry(AGY_HOOK_NAME.to_string())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| agy_shape_err(&format!("{AGY_HOOK_NAME:?} is not an object")))?;
+    for (event, matcher) in AGY_EVENTS {
+        let items = entry
+            .entry(event.to_string())
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(|| {
+                agy_shape_err(&format!("\"{AGY_HOOK_NAME}.{event}\" is not an array"))
+            })?;
+        if let Some(matcher) = matcher {
+            if let Some(handler) = ours_in(items, GlobalHookAgent::Agy).next() {
+                handler["command"] = json!(command);
+                continue;
+            }
+            items.push(json!({
+                "matcher": matcher,
+                "hooks": [{ "type": "command", "command": command }]
+            }));
+        } else {
+            if let Some(handler) = items
+                .iter_mut()
+                .find(|item| is_ours(item, GlobalHookAgent::Agy))
+            {
+                handler["command"] = json!(command);
+                continue;
+            }
+            items.push(json!({ "type": "command", "command": command }));
+        }
+    }
+    Ok(out)
+}
+
+/// Every lifecycle event key Antigravity's `hooks.json` knows. Used during `--remove` validation
+/// so malformed event entries are refused while non-event metadata keys (such as `enabled` or
+/// `description`) on user hooks are left alone.
+const AGY_ALL_EVENTS: [&str; 6] = [
+    "SessionStart",
+    "PreInvocation",
+    "PostInvocation",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+];
+
+fn remove_agy_hooks(settings: &Value) -> Result<(Value, usize), String> {
+    let root = validate_agy_root(settings)?;
+    for (name, entry) in root {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        for (key, value) in entry {
+            if AGY_ALL_EVENTS.contains(&key.as_str()) && !value.is_array() {
+                return Err(agy_shape_err(&format!("\"{name}.{key}\" is not an array")));
+            }
+        }
+    }
+    let mut out = settings.clone();
+    let mut removed = 0;
+    let mut emptied_hooks = Vec::new();
+    let root = out.as_object_mut().expect("checked above");
+    for (name, entry) in root.iter_mut() {
+        let Some(entry) = entry.as_object_mut() else {
+            continue;
+        };
+        let mut hook_removed = 0;
+        let mut emptied_events = Vec::new();
+        for (event, value) in entry.iter_mut() {
+            let Some(items) = value.as_array_mut() else {
+                continue;
+            };
+            let mut here = 0;
+            items.retain_mut(|item| {
+                if is_ours(item, GlobalHookAgent::Agy) {
+                    here += 1;
+                    return false;
+                }
+                let Some(handlers) = item.get_mut("hooks").and_then(Value::as_array_mut) else {
+                    return true;
+                };
+                let had = handlers.len();
+                handlers.retain(|handler| !is_ours(handler, GlobalHookAgent::Agy));
+                here += had - handlers.len();
+                !(handlers.is_empty() && had > 0)
+            });
+            if here > 0 && items.is_empty() {
+                emptied_events.push(event.clone());
+            }
+            hook_removed += here;
+        }
+        for event in emptied_events {
+            entry.remove(&event);
+        }
+        if hook_removed > 0 && entry.keys().all(|k| k == "enabled") {
+            emptied_hooks.push(name.clone());
+        }
+        removed += hook_removed;
+    }
+    for name in emptied_hooks {
+        root.remove(&name);
     }
     Ok((out, removed))
 }
@@ -722,6 +909,107 @@ mod tests {
         assert_eq!(
             remove_global_hooks(&added, Codex).unwrap(),
             (json!({ "hooks": {} }), CODEX_EVENTS.len())
+        );
+    }
+
+    #[test]
+    fn the_agy_table_has_five_events_and_only_tool_events_are_grouped() {
+        assert_eq!(AGY_EVENTS.len(), 5);
+        let with_matcher: Vec<_> = AGY_EVENTS
+            .iter()
+            .filter(|(_, m)| m.is_some())
+            .map(|(e, _)| *e)
+            .collect();
+        assert_eq!(with_matcher, ["PreToolUse", "PostToolUse"]);
+    }
+
+    #[test]
+    fn agy_hooks_live_under_a_named_top_level_entry_and_keep_other_hooks_intact() {
+        use GlobalHookAgent::Agy;
+        let command = global_hook_command("/bin/adj", Agy);
+        assert!(is_global_hook_command(&command, Agy));
+        assert!(!is_global_hook_command(&command, Claude));
+        assert!(!is_global_hook_command(&command, Codex));
+
+        let existing = json!({
+            "$schema": "https://example.invalid/hooks.schema.json",
+            "other-tool": {
+                "enabled": true,
+                "description": "Custom lint hook",
+                "PreInvocation": [{ "type": "command", "command": "echo hi" }],
+                "PreToolUse": [{ "matcher": "ask_question", "hooks": [{ "type": "command", "command": "echo q" }] }]
+            }
+        });
+        let added = add_global_hooks(&existing, &command, Agy).unwrap();
+        assert_eq!(added["other-tool"], existing["other-tool"]);
+        assert_eq!(added["$schema"], existing["$schema"]);
+        assert_eq!(count_global_hooks(&added, Agy), AGY_EVENTS.len());
+        // Flat events hold handler objects directly.
+        assert_eq!(
+            added[AGY_HOOK_NAME]["SessionStart"],
+            json!([{ "type": "command", "command": command }])
+        );
+        assert_eq!(
+            added[AGY_HOOK_NAME]["PreInvocation"],
+            json!([{ "type": "command", "command": command }])
+        );
+        assert_eq!(
+            added[AGY_HOOK_NAME]["Stop"],
+            json!([{ "type": "command", "command": command }])
+        );
+        // Tool events hold matcher groups.
+        assert_eq!(
+            added[AGY_HOOK_NAME]["PreToolUse"],
+            json!([{ "matcher": "*", "hooks": [{ "type": "command", "command": command }] }])
+        );
+        assert_eq!(
+            added[AGY_HOOK_NAME]["PostToolUse"],
+            json!([{ "matcher": "*", "hooks": [{ "type": "command", "command": command }] }])
+        );
+        // Idempotent on second run.
+        assert_eq!(add_global_hooks(&added, &command, Agy).unwrap(), added);
+
+        // Moved binary rewrites in place.
+        let moved = global_hook_command("/opt/new/adj", Agy);
+        let updated = add_global_hooks(&added, &moved, Agy).unwrap();
+        assert_eq!(count_global_hooks(&updated, Agy), AGY_EVENTS.len());
+        assert!(!updated.to_string().contains("/bin/adj"));
+
+        // Removal takes only ours and drops the empty top-level entry.
+        assert_eq!(
+            remove_global_hooks(&updated, Agy).unwrap(),
+            (existing, AGY_EVENTS.len())
+        );
+    }
+
+    #[test]
+    fn agy_refuses_malformed_shapes_and_leaves_user_handlers_inside_adjutant_entry() {
+        use GlobalHookAgent::Agy;
+        let command = global_hook_command("/bin/adj", Agy);
+        for bad in [
+            json!([]),
+            json!("text"),
+            json!({ "hooks": [] }),
+            json!({ "adjutant": [] }),
+            json!({ "adjutant": { "Stop": {} } }),
+        ] {
+            assert!(add_global_hooks(&bad, &command, Agy).is_err(), "{bad}");
+            assert!(remove_global_hooks(&bad, Agy).is_err(), "{bad}");
+        }
+        let err = add_global_hooks(&json!({ "hooks": [] }), &command, Agy).unwrap_err();
+        assert!(err.contains("Antigravity"), "{err}");
+
+        // A user handler sitting inside the `adjutant` hook survives removal.
+        let mut mixed = add_global_hooks(&json!({}), &command, Agy).unwrap();
+        mixed[AGY_HOOK_NAME]["Stop"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "type": "command", "command": "say done" }));
+        let (after, removed) = remove_global_hooks(&mixed, Agy).unwrap();
+        assert_eq!(removed, AGY_EVENTS.len());
+        assert_eq!(
+            after,
+            json!({ "adjutant": { "Stop": [{ "type": "command", "command": "say done" }] } })
         );
     }
 }

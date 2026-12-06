@@ -3118,9 +3118,9 @@ const PLACEHOLDER_KEYS: [&str; 7] = ["ALPHA", "BETA", "GAMMA", "WID", "ABC", "XY
 /// exceptions are named here — and an entry earns its place the same way a placeholder
 /// does, by being checked against the real config it is *not* standing in for. Adding a
 /// word here because a test went red is how the guard stops guarding.
-/// `UTF-8` is an encoding, `FNV-1a` a hash, and `KEY-123` is this file describing the
-/// shape it looks for.
-const NOT_TRACKER_KEYS: [&str; 3] = ["UTF", "FNV", "KEY"];
+/// `UTF-8` is an encoding, `FNV-1a` a hash, `KEY-123` is this file describing the
+/// shape it looks for, and `ERROR` is Antigravity's `Stop` hook `terminationReason` value.
+const NOT_TRACKER_KEYS: [&str; 4] = ["UTF", "FNV", "KEY", "ERROR"];
 
 fn is_a_key(candidate: &str) -> bool {
     !NOT_TRACKER_KEYS.contains(&candidate)

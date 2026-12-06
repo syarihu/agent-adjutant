@@ -291,7 +291,7 @@ fn a_written_command_runs_and_its_session_shows_up() {
 #[test]
 fn a_missing_or_unknown_agent_is_a_usage_error_and_creates_nothing() {
     let s = Setup::new();
-    for args in [&["setup"][..], &["setup", "agy"][..]] {
+    for args in [&["setup"][..], &["setup", "unknown"][..]] {
         let out = s.run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
@@ -386,4 +386,125 @@ fn removing_codex_hooks_from_a_file_that_also_has_claudes_leaves_claudes() {
     let out = codex_run(&s, &["setup", "codex", "--remove"]);
     assert!(out.contains(&format!("Removed {CODEX_EVENTS}")), "{out}");
     assert_eq!(codex_settings(&s), mixed);
+}
+
+/// `AGY_EVENTS.len()`; a unit test in `kernel::agent_hooks` pins it.
+const AGY_EVENTS: usize = 5;
+
+fn agy_command(exe: &str) -> String {
+    let q = quoted(exe);
+    format!("[ ! -x {q} ] || {q} hook agy --global || true")
+}
+
+fn agy_home(s: &Setup) -> PathBuf {
+    s.dir.with_file_name("agy-home")
+}
+
+fn agy_file(s: &Setup) -> PathBuf {
+    agy_home(s)
+        .join(".gemini")
+        .join("config")
+        .join("hooks.json")
+}
+
+fn agy_run(s: &Setup, args: &[&str]) -> String {
+    let mut command = s.fx.command(args);
+    command.env("HOME", agy_home(s));
+    let out = command.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+fn agy_settings(s: &Setup) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(agy_file(s)).unwrap()).unwrap()
+}
+
+#[test]
+fn agy_gets_its_named_entry_under_gemini_config_and_keeps_other_hooks() {
+    let s = Setup::new();
+    let existing = json!({
+        "other-hook": {
+            "Stop": [{ "type": "command", "command": "echo done" }]
+        }
+    });
+    std::fs::create_dir_all(agy_file(&s).parent().unwrap()).unwrap();
+    std::fs::write(agy_file(&s), existing.to_string()).unwrap();
+
+    let out = agy_run(&s, &["setup", "agy"]);
+    assert!(out.contains("Added adjutant's hooks to"), "{out}");
+    assert!(out.contains("hooks.json"), "{out}");
+    assert!(out.contains(&format!("{AGY_EVENTS} events run {BIN} hook agy --global")));
+    assert!(out.contains("--status-line"), "{out}");
+
+    let settings = agy_settings(&s);
+    let command = agy_command(BIN);
+    assert_eq!(settings["other-hook"], existing["other-hook"]);
+    assert_eq!(settings["adjutant"]["SessionStart"][0]["command"], command);
+    assert_eq!(settings["adjutant"]["PreInvocation"][0]["command"], command);
+    assert_eq!(settings["adjutant"]["PreToolUse"][0]["matcher"], "*");
+    assert_eq!(
+        settings["adjutant"]["PreToolUse"][0]["hooks"][0]["command"],
+        command
+    );
+    assert_eq!(settings["adjutant"]["PostToolUse"][0]["matcher"], "*");
+    assert_eq!(settings["adjutant"]["Stop"][0]["command"], command);
+
+    let before = std::fs::read(agy_file(&s)).unwrap();
+    let out = agy_run(&s, &["setup", "agy"]);
+    assert!(out.contains("nothing to change"), "{out}");
+    assert_eq!(std::fs::read(agy_file(&s)).unwrap(), before);
+
+    let out = agy_run(&s, &["setup", "agy", "--remove"]);
+    assert!(
+        out.contains(&format!("Removed {AGY_EVENTS} adjutant hook entries from")),
+        "{out}"
+    );
+    assert_eq!(agy_settings(&s), existing);
+
+    let out = agy_run(&s, &["setup", "agy", "--remove"]);
+    assert!(out.contains("nothing to remove"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn agy_written_command_runs_and_records_the_session() {
+    let s = Setup::new();
+    agy_run(&s, &["setup", "agy"]);
+    let command = agy_settings(&s)["adjutant"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut payload: Value =
+        serde_json::from_str(include_str!("../src/fixtures/hooks/agy/pre-tool-use.json")).unwrap();
+    payload["cwd"] = s.fx.repo.to_string_lossy().to_string().into();
+    let mut child = Command::new("sh")
+        .args(["-c", &command])
+        .hermetic()
+        .env("ADJUTANT_STATE_DIR", &s.fx.state)
+        .current_dir(&s.fx.repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "{\"decision\":\"allow\"}\n"
+    );
+    let rows = s.fx.json(&["agent-sessions", "--json"]);
+    assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(rows[0]["agent"], "agy");
+    assert_eq!(rows[0]["status"], "running");
 }

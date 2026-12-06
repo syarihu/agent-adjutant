@@ -52,14 +52,18 @@ A Cargo install does not bring tmux (3.1 or later) or `gh`. Install them yoursel
 
 ### Global Hooks Setup
 
-Claude Code hubs and workers launched by adjutant receive hooks automatically. To allow sessions you start manually, or any Codex session, to report to `adjutant agent-sessions` and the board's 「いまの仕事」, register the global hooks:
+Claude Code hubs and workers launched by adjutant receive hooks automatically. To allow sessions you start manually, or any Codex or Antigravity (`agy`) session, to report to `adjutant agent-sessions` and the board's 「いまの仕事」, register the global hooks:
 
 ```bash
 adjutant setup claude            # adds hooks to ~/.claude/settings.json
 adjutant setup claude --remove   # removes only adjutant hooks
 adjutant setup codex             # adds hooks to ~/.codex/hooks.json
 adjutant setup codex --remove    # removes only adjutant hooks
+adjutant setup agy               # adds hooks to ~/.gemini/config/hooks.json
+adjutant setup agy --remove      # removes only adjutant hooks
 ```
+
+For Antigravity (`agy`), tool-confirmation prompts, model, and context use are reported through its custom status line: pipe stdin to `adj hook agy --status-line` from your `statusLine` script in `~/.gemini/antigravity-cli/settings.json` (it prints nothing).
 
 > **Note on short name**: `adj` is a short alias for `adjutant`. Both binaries are identical.
 

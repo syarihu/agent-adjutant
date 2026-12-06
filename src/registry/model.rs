@@ -654,6 +654,9 @@ const FINISHED_KEPT_SECS: i64 = 300;
 const SUBAGENT_SILENT_SECS: i64 = 600;
 /// `lastEventAt` and a sub-agent's `lastSeenAt` move at most this often on their own.
 const HEARTBEAT_SECS: i64 = 60;
+/// Sub-agent entries sourced from a status line (which lacks conversation ids) carry this prefix
+/// so hook-tracked sub-agents supersede them without double counting.
+const STATUS_LINE_SUBAGENT_PREFIX: &str = "status-line:";
 
 /// What `apply` still has to be told, because it takes no part in running a process.
 #[derive(Debug, Default)]
@@ -755,11 +758,14 @@ pub(super) fn can_create(event: &AgentEvent) -> bool {
         HookEvent::Notification { kind, .. } => {
             matches!(notified(kind.as_deref()), Notified::Waiting)
         }
+        HookEvent::StatusLine { status, .. } => matches!(
+            status,
+            Some(StatusLineState::Idle | StatusLineState::Running | StatusLineState::Waiting)
+        ),
         HookEvent::Stop { .. }
         | HookEvent::StopFailure { .. }
         | HookEvent::SessionEnd
         | HookEvent::SubagentStop
-        | HookEvent::StatusLine { .. }
         | HookEvent::Other(_) => false,
     }
 }
@@ -881,6 +887,11 @@ fn tidy(row: &mut AgentSession, now: i64) {
 
 /// Note that sub-agent `id` is alive: add it, or move its `lastSeenAt` if it is a minute old.
 fn see_subagent(row: &mut AgentSession, id: &str, kind: Option<&str>, now: i64) {
+    // Hook-tracked sub-agents supersede status-line placeholders so one sub-agent is not counted twice.
+    if !id.starts_with(STATUS_LINE_SUBAGENT_PREFIX) {
+        row.subagents
+            .retain(|sub| !sub.id.starts_with(STATUS_LINE_SUBAGENT_PREFIX));
+    }
     match row.subagents.iter_mut().find(|sub| sub.id == id) {
         Some(sub) => {
             let seen = sub.last_seen_at.or(sub.started_at);
@@ -1038,6 +1049,72 @@ fn merge_window(stored: &mut Option<RateWindow>, drawn: Option<&RateWindow>) {
     );
 }
 
+/// The question tool names whose `request` text (`<tool>` or `<tool>: <question>`) stands for
+/// a question to the person rather than a tool permission prompt.
+const QUESTION_TOOLS: [&str; 2] = ["AskUserQuestion", "ask_question"];
+
+/// Parse a ledger `request` as a question tool request: `None` if it is a normal permission
+/// request, `Some(None)` for a bare tool name, and `Some(Some(question))` when a question text
+/// follows `<tool>: `.
+pub fn question_request(request: &str) -> Option<Option<&str>> {
+    let trimmed = request.trim();
+    let leading_trimmed = request.trim_start();
+    for tool in QUESTION_TOOLS {
+        if trimmed == tool {
+            return Some(None);
+        }
+        if let Some(rest) = leading_trimmed
+            .strip_prefix(tool)
+            .and_then(|rest| rest.strip_prefix(": "))
+        {
+            let rest = rest.trim();
+            return Some((!rest.is_empty()).then_some(rest));
+        }
+    }
+    None
+}
+
+fn sync_status_line_subagents(row: &mut AgentSession, running: &[StatusLineSubagent], now: i64) {
+    let has_hook_subagents = row
+        .subagents
+        .iter()
+        .any(|sub| !sub.id.starts_with(STATUS_LINE_SUBAGENT_PREFIX));
+    if has_hook_subagents {
+        row.subagents
+            .retain(|sub| !sub.id.starts_with(STATUS_LINE_SUBAGENT_PREFIX));
+        return;
+    }
+    let before = row.subagents.len();
+    let mut next = Vec::with_capacity(running.len());
+    for item in running {
+        let id = format!("{STATUS_LINE_SUBAGENT_PREFIX}{}", item.id);
+        if let Some(existing) = row.subagents.iter().find(|sub| sub.id == id) {
+            let mut updated = existing.clone();
+            let seen = updated.last_seen_at.or(updated.started_at);
+            if seen.is_none_or(|seen| now - seen >= HEARTBEAT_SECS) {
+                updated.last_seen_at = Some(now);
+            }
+            if updated.kind != item.kind {
+                updated.kind = item.kind.clone();
+            }
+            next.push(updated);
+        } else {
+            next.push(Subagent {
+                id,
+                kind: item.kind.clone(),
+                started_at: Some(now),
+                last_seen_at: Some(now),
+                activity: None,
+                other: Map::new(),
+            });
+        }
+    }
+    row.subagents = next;
+    if before > 0 && row.subagents.is_empty() {
+        apply_pending(row);
+    }
+}
+
 fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
     match &event.hook {
         HookEvent::SessionStart => match row.status {
@@ -1113,6 +1190,8 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
             context_percent,
             five_hour,
             seven_day,
+            status,
+            subagents,
         } => {
             if model.is_some() {
                 row.model = model.clone();
@@ -1124,6 +1203,51 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
                 let limits = row.rate_limits.get_or_insert_with(RateLimits::default);
                 merge_window(&mut limits.five_hour, five_hour.as_ref());
                 merge_window(&mut limits.seven_day, seven_day.as_ref());
+            }
+            if let Some(running) = subagents {
+                sync_status_line_subagents(row, running, now);
+            }
+            if let Some(state) = status {
+                match state {
+                    StatusLineState::Waiting => {
+                        row.pending_status = None;
+                        if row.status != Some(AgentStatus::Waiting) {
+                            set_status(row, AgentStatus::Waiting);
+                        }
+                    }
+                    StatusLineState::Running => {
+                        // Keep an in-flight question wait (`PreToolUse` on `ask_question`) until
+                        // a hook or `idle` clears it: Antigravity's status line may report
+                        // `tool_use` without `tool_confirmation_pending` while waiting on the answer.
+                        let asking = row.status == Some(AgentStatus::Waiting)
+                            && row
+                                .request
+                                .as_deref()
+                                .is_some_and(|r| question_request(r).is_some());
+                        if !asking {
+                            // Keep a held `pending_status` while already running (e.g. parent
+                            // stopped while waiting on sub-agents); hooks clear it on a new turn.
+                            if row.status != Some(AgentStatus::Running) {
+                                row.pending_status = None;
+                                set_status(row, AgentStatus::Running);
+                            }
+                        }
+                    }
+                    StatusLineState::Idle => match row.status {
+                        None | Some(AgentStatus::Waiting) => set_status(row, AgentStatus::Idle),
+                        Some(AgentStatus::Running) if row.pending_status.is_none() => {
+                            finish(row, AgentStatus::Done);
+                        }
+                        Some(
+                            AgentStatus::Running
+                            | AgentStatus::Idle
+                            | AgentStatus::Done
+                            | AgentStatus::Failed
+                            | AgentStatus::Other(_),
+                        ) => {}
+                    },
+                    StatusLineState::Failed => finish(row, AgentStatus::Failed),
+                }
             }
         }
         HookEvent::SessionEnd | HookEvent::Other(_) => {}

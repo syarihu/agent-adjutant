@@ -1,0 +1,37 @@
+{
+  "cwd": "/work/repo",
+  "session_id": "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+  "conversation_id": "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+  "model": {
+    "id": "Gemini 4 Neon (High)",
+    "display_name": "Gemini 4 Neon (High)",
+    "effort": "high"
+  },
+  "workspace": {
+    "current_dir": "/work/repo",
+    "project_dir": "/work/repo"
+  },
+  "version": "1.5.25",
+  "context_window": {
+    "total_input_tokens": 88244,
+    "total_output_tokens": 61074,
+    "context_window_size": 1048576,
+    "used_percentage": 14.24,
+    "remaining_percentage": 85.76
+  },
+  "product": "antigravity",
+  "agent_state": "tool_use",
+  "tool_confirmation_pending": true,
+  "subagents": [
+    {
+      "name": "research",
+      "role": "Codebase Researcher",
+      "status": "running"
+    },
+    {
+      "name": "research",
+      "role": "Done Helper",
+      "status": "completed"
+    }
+  ]
+}
