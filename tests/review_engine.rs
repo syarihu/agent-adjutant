@@ -380,3 +380,106 @@ fn a_stale_ledger_row_and_no_cache_skips_the_check() {
     assert_eq!(j["reason"], "cache-missing");
     assert_eq!(j["source"], "cache");
 }
+
+fn with_review_tuning(tuning: &str) -> String {
+    QUIET.replace(
+        "\"acme/widget\": {",
+        &format!("\"acme/widget\": {{\n      {tuning},"),
+    )
+}
+
+#[test]
+fn the_picked_engine_comes_with_its_model_and_reasoning_effort() {
+    let config = with_review_tuning(
+        r#""reviewEngine": "codex", "reviewModel": {"claude": "sonnet", "codex": "gpt-5"}, "reviewReasoningEffort": {"codex": "high"}"#,
+    );
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = with_codex(tmp.path());
+
+    let out = review_engine(&fixture, tmp.path(), &path, true);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["engine"], "codex");
+    assert_eq!(j["model"], "gpt-5");
+    assert_eq!(j["reasoningEffort"], "high");
+    assert_eq!(j["refused"], serde_json::json!([]));
+    assert_eq!(
+        j["message"],
+        "reviewEngine is codex, so codex reviews this round (model gpt-5, reasoning effort high)"
+    );
+}
+
+#[test]
+fn an_engine_with_nothing_set_gets_nulls_and_the_old_message() {
+    let config =
+        with_review_tuning(r#""reviewEngine": "claude", "reviewModel": {"codex": "gpt-5"}"#);
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = with_codex(tmp.path());
+
+    let out = review_engine(&fixture, tmp.path(), &path, true);
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["engine"], "claude");
+    assert!(j["model"].is_null());
+    assert!(j["reasoningEffort"].is_null());
+    assert_eq!(
+        j["message"],
+        "reviewEngine is claude, so Claude reviews this round"
+    );
+}
+
+#[test]
+fn a_refused_model_is_left_out_and_said() {
+    let config =
+        with_review_tuning(r#""reviewEngine": "claude", "reviewModel": {"claude": "--yolo"}"#);
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = with_codex(tmp.path());
+
+    let out = review_engine(&fixture, tmp.path(), &path, true);
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(j["model"].is_null());
+    assert_eq!(j["refused"].as_array().unwrap().len(), 1);
+    let message = j["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(
+            "reviewEngine is claude, so Claude reviews this round; reviewModel.claude is ignored"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_review_model_that_is_not_an_object_is_said_in_the_output() {
+    let config = with_review_tuning(r#""reviewEngine": "claude", "reviewModel": 5"#);
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = with_codex(tmp.path());
+
+    let out = review_engine(&fixture, tmp.path(), &path, true);
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(j["model"].is_null());
+    let refused = j["refused"].as_array().unwrap();
+    assert_eq!(refused.len(), 1);
+    assert!(
+        refused[0]
+            .as_str()
+            .unwrap()
+            .contains("reviewModel is a number"),
+        "{refused:?}"
+    );
+    assert!(
+        j["message"]
+            .as_str()
+            .unwrap()
+            .contains("reviewModel is a number")
+    );
+}

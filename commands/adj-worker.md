@@ -1111,13 +1111,30 @@ is — it says which window tripped and when it resets, or why the check was ski
 - `engine: "codex"` → follow **Running a codex review** below.
 - `engine: "claude"` → follow **Running a Claude review** below.
 - The command fails → tell the user what it printed, and go on with **Running a Claude review**
-  below.
+  below, with no `model` and no `reasoningEffort` (there is no answer to take them from); tell the
+  user the configured ones were not applied this round.
+
+It also answers with `model` and `reasoningEffort`: what the repository's `reviewModel` and
+`reviewReasoningEffort` set for that engine, or `null` when they set nothing. Pass them as the two
+sections below say, and pass nothing for a `null`, so the reviewer runs on its own default. A
+configured value adjutant refused is `null` too, and `refused` (also at the end of `message`) says
+why; do not pass the refused value by hand. `reasoningEffort` is not `reviewEffort`: `reviewEffort`
+stays what the prompt asks of the reviewer, on either engine.
 
 #### Running a codex review
 
 ```bash
 codex exec --sandbox read-only --cd . --add-dir ~/.config/lk - < {prompt file}
 ```
+With a `model`, add `-m {model}`; with a `reasoningEffort`, add
+`-c model_reasoning_effort={reasoningEffort}`, both before the `-` (for example
+`codex exec -m 'gpt-5' -c 'model_reasoning_effort=high' --sandbox read-only …`). Single-quote
+each as shown: `adj review-engine` has checked neither holds a quote, but a model name may hold
+`[` `]`, which the shell would otherwise expand. Leave out whichever is `null`.
+adjutant passes any lowercase word as a codex effort and leaves codex to accept it, so if
+`codex exec` fails on the model or the effort, run it again without the value it refused, keeping
+the other, and once more without both if it then refuses the other one. Tell the user which values
+codex refused.
 `{prompt file}` is the path of a temporary file you wrote out. The prompt is long and full of
 quotes, so pass it on standard input rather than as an argument.
 **The sandbox is `read-only`.** You are asking for "report only, do not change the code", so there
@@ -1137,5 +1154,9 @@ checking diffs (its description mentions diffs, self-review or code review, or i
 Either way, tell it "Do not use any tool that changes files or runs commands, such as Write / Edit /
 Bash; only check the diff with Read / Grep / Glob and report a review" and "always return severity
 as must / want / scope", and run it (pass `reviewEffort`).
+With a `model`, pass it as the `Agent` tool's `model` parameter; with a `reasoningEffort`, pass it as
+its `effort` parameter. The repository's config is the instruction to set them. Leave out whichever
+is `null`, and leave out one the tool does not take (a model name outside its list, or a tool with
+no `effort` parameter): run the review without it and tell the user which value could not be passed.
 - Whichever engine reviewed, **triage, sweep, the convergence check and the fixes stay with you**.
   Choosing the engine only changes "who reads the diff".

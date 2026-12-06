@@ -1382,3 +1382,158 @@ fn an_unregistered_repo_keeps_the_built_in_task_keys() {
     assert!(settings.issue_keys.is_empty());
     assert!(settings.task_sources.is_empty());
 }
+
+#[test]
+fn review_tuning_is_merged_per_engine_with_the_entry_over_defaults() {
+    let (config, settings, warnings) = resolve(
+        json!({"defaults": {"reviewModel": {"claude": "opus", "codex": "gpt-5"},
+                     "reviewReasoningEffort": {"codex": "high"}},
+        "repos": {"acme/app": app(json!({
+            "reviewModel": {"claude": "sonnet"},
+            "reviewReasoningEffort": {"codex": null, "claude": "max"}
+        }))}}),
+        "acme/app",
+    );
+    assert!(
+        !warnings.iter().any(|w| w.contains("review")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        settings.review_tunings.claude.model.as_deref(),
+        Some("sonnet")
+    );
+    assert_eq!(
+        settings.review_tunings.codex.model.as_deref(),
+        Some("gpt-5")
+    );
+    assert_eq!(
+        settings.review_tunings.claude.reasoning_effort.as_deref(),
+        Some("max")
+    );
+    // A null in the entry clears what `defaults` gave that engine.
+    assert_eq!(settings.review_tunings.codex.reasoning_effort, None);
+    let config = config.unwrap();
+    assert_eq!(
+        config["reviewModel"],
+        json!({"claude": "sonnet", "codex": "gpt-5"})
+    );
+    assert_eq!(config["reviewReasoningEffort"], json!({"claude": "max"}));
+}
+
+#[test]
+fn no_review_tuning_passes_nothing() {
+    let (config, settings, _) = resolve(json!({"repos": {"acme/app": app(json!({}))}}), "acme/app");
+    assert_eq!(settings.review_tunings, ReviewTunings::default());
+    let config = config.unwrap();
+    assert!(config.get("reviewModel").is_none());
+    assert!(config.get("reviewReasoningEffort").is_none());
+}
+
+#[test]
+fn a_blank_review_model_is_the_same_as_none() {
+    let (_, settings, warnings) = resolve(
+        json!({"repos": {"acme/app": app(json!({"reviewModel": {"claude": "  "}}))}}),
+        "acme/app",
+    );
+    assert_eq!(settings.review_tunings.claude, ReviewTuning::default());
+    assert!(!warnings.iter().any(|w| w.contains("reviewModel")));
+
+    // Unset, not cleared: what `defaults` gave the engine still stands.
+    let (_, settings, _) = resolve(
+        json!({"defaults": {"reviewModel": {"claude": "opus"}},
+               "repos": {"acme/app": app(json!({"reviewModel": {"claude": ""}}))}}),
+        "acme/app",
+    );
+    assert_eq!(
+        settings.review_tunings.claude.model.as_deref(),
+        Some("opus")
+    );
+}
+
+#[test]
+fn a_bad_review_tuning_value_is_refused_and_said() {
+    let (_, settings, warnings) = resolve(
+        json!({"defaults": {"reviewModel": "sonnet"},
+        "repos": {"acme/app": app(json!({
+            "reviewModel": {"claude": "-rf", "codex": 5, "gemini": "flash"},
+            "reviewReasoningEffort": {"claude": "minimal", "codex": "high; rm"}
+        }))}}),
+        "acme/app",
+    );
+    let has = |needle: &str| warnings.iter().any(|w| w.contains(needle));
+    assert!(
+        has("defaults.reviewModel is a string but has to be an object"),
+        "{warnings:?}"
+    );
+    assert!(
+        has("reviewModel.gemini is not a review engine"),
+        "{warnings:?}"
+    );
+    assert!(
+        has("reviewModel.claude is ignored: refused model name"),
+        "{warnings:?}"
+    );
+    assert!(
+        has("reviewModel.codex is a number but has to be a string"),
+        "{warnings:?}"
+    );
+    assert!(
+        has("reviewReasoningEffort.claude is ignored"),
+        "{warnings:?}"
+    );
+    assert!(
+        has("reviewReasoningEffort.codex is ignored"),
+        "{warnings:?}"
+    );
+
+    let claude = &settings.review_tunings.claude;
+    assert_eq!(claude.model, None);
+    assert_eq!(claude.reasoning_effort, None);
+    // The two of its own, and `defaults.reviewModel`, which every engine lost.
+    assert_eq!(claude.refused.len(), 3);
+    let codex = &settings.review_tunings.codex;
+    assert_eq!(codex.model, None);
+    assert_eq!(codex.reasoning_effort, None);
+    assert_eq!(codex.refused.len(), 3);
+}
+
+#[test]
+fn a_codex_effort_is_any_lowercase_word_and_a_claude_one_is_the_agent_tools_list() {
+    let (_, settings, warnings) = resolve(
+        json!({"repos": {"acme/app": app(json!({
+            "reviewReasoningEffort": {"claude": "xhigh", "codex": "minimal"}
+        }))}}),
+        "acme/app",
+    );
+    assert!(
+        !warnings.iter().any(|w| w.contains("review")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        settings.review_tunings.claude.reasoning_effort.as_deref(),
+        Some("xhigh")
+    );
+    assert_eq!(
+        settings.review_tunings.codex.reasoning_effort.as_deref(),
+        Some("minimal")
+    );
+}
+
+#[test]
+fn a_value_that_is_not_a_string_leaves_the_inherited_one_standing() {
+    let (_, settings, warnings) = resolve(
+        json!({"defaults": {"reviewModel": {"claude": "opus"}},
+               "repos": {"acme/app": app(json!({"reviewModel": {"claude": 5}}))}}),
+        "acme/app",
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("reviewModel.claude is a number but has to be a string")),
+        "{warnings:?}"
+    );
+    let claude = &settings.review_tunings.claude;
+    assert_eq!(claude.model.as_deref(), Some("opus"));
+    assert_eq!(claude.refused.len(), 1);
+    assert!(settings.review_tunings.codex.refused.is_empty());
+}
