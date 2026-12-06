@@ -48,6 +48,21 @@ pub struct StatusLineSubagent {
     pub kind: Option<String>,
 }
 
+/// The usage windows one status line draw carried: Claude Code's five-hour and seven-day ones,
+/// or Antigravity's Gemini windows in the same two and its third-party model windows in the
+/// `third_party_*` pair.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DrawnLimits {
+    pub five_hour: Option<RateWindow>,
+    pub seven_day: Option<RateWindow>,
+    pub third_party_five_hour: Option<RateWindow>,
+    pub third_party_seven_day: Option<RateWindow>,
+    /// The draw gives every window whole (Antigravity's `quota`): a window it carries replaces
+    /// the stored one, and one it leaves out is gone. Otherwise (Claude Code) a window or field
+    /// the draw left out stays as it was.
+    pub whole: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum HookEvent {
     SessionStart,
@@ -78,12 +93,12 @@ pub enum HookEvent {
     /// One draw of the status line, not a hook: the figures it showed, each absent when the draw
     /// did not carry it. Claude Code carries only figures and never creates a row; Antigravity
     /// also carries `status` (`agent_state` / `tool_confirmation_pending`) and `subagents`, and
-    /// may create a row on an `Idle` / `Running` / `Waiting` draw.
+    /// may create a row on an `Idle` / `Running` / `Waiting` draw. `limits` is `None` when the
+    /// draw carried no usage window.
     StatusLine {
         model: Option<String>,
         context_percent: Option<f64>,
-        five_hour: Option<RateWindow>,
-        seven_day: Option<RateWindow>,
+        limits: Option<Box<DrawnLimits>>,
         status: Option<StatusLineState>,
         subagents: Option<Vec<StatusLineSubagent>>,
     },

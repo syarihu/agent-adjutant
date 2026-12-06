@@ -1736,8 +1736,7 @@ fn board_session_resolves_model_from_ledger_saved_session_and_runner() {
         &event(HookEvent::StatusLine {
             model: Some("Opus 5.5".to_string()),
             context_percent: None,
-            five_hour: None,
-            seven_day: None,
+            limits: None,
             status: None,
             subagents: None,
         }),

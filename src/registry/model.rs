@@ -624,7 +624,9 @@ pub struct AgentSession {
     pub other: Map<String, Value>,
 }
 
-/// The account's rate limit windows, as the status line last showed them.
+/// The account's rate limit windows, as the status line last showed them. Claude Code has the
+/// five-hour and seven-day windows; Antigravity has those for Gemini models, and its third-party
+/// models (Claude, GPT and the like) draw on a pair of their own, the `thirdParty` ones.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimits {
@@ -632,6 +634,10 @@ pub struct RateLimits {
     pub five_hour: Option<RateWindow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seven_day: Option<RateWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub third_party_five_hour: Option<RateWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub third_party_seven_day: Option<RateWindow>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -641,7 +647,7 @@ pub struct RateLimits {
 pub struct RateWindow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_percent: Option<f64>,
-    /// Epoch seconds, as Claude Code gives it.
+    /// Epoch seconds, as Claude Code gives it (Antigravity's `reset_time`, converted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
     #[serde(flatten)]
@@ -1120,6 +1126,19 @@ fn merge_window(stored: &mut Option<RateWindow>, drawn: Option<&RateWindow>) {
     );
 }
 
+/// A draw that gives each window whole over what the row has: the drawn window, keeping only
+/// the keys this version does not know of the stored one, or nothing when the draw left it out.
+fn replace_window(stored: &mut Option<RateWindow>, drawn: Option<&RateWindow>) {
+    let other = stored.take().map(|w| w.other).unwrap_or_default();
+    *stored = drawn.map(|drawn| {
+        let mut window = drawn.clone();
+        for (key, value) in other {
+            window.other.entry(key).or_insert(value);
+        }
+        window
+    });
+}
+
 /// The question tool names whose `request` text (`<tool>` or `<tool>: <question>`) stands for
 /// a question to the person rather than a tool permission prompt.
 const QUESTION_TOOLS: [&str; 2] = ["AskUserQuestion", "ask_question"];
@@ -1259,8 +1278,7 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
         HookEvent::StatusLine {
             model,
             context_percent,
-            five_hour,
-            seven_day,
+            limits: drawn,
             status,
             subagents,
         } => {
@@ -1270,10 +1288,27 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
             if context_percent.is_some() {
                 row.context_percent = *context_percent;
             }
-            if five_hour.is_some() || seven_day.is_some() {
+            if let Some(drawn) = drawn {
                 let limits = row.rate_limits.get_or_insert_with(RateLimits::default);
-                merge_window(&mut limits.five_hour, five_hour.as_ref());
-                merge_window(&mut limits.seven_day, seven_day.as_ref());
+                let pairs = [
+                    (&mut limits.five_hour, &drawn.five_hour),
+                    (&mut limits.seven_day, &drawn.seven_day),
+                    (
+                        &mut limits.third_party_five_hour,
+                        &drawn.third_party_five_hour,
+                    ),
+                    (
+                        &mut limits.third_party_seven_day,
+                        &drawn.third_party_seven_day,
+                    ),
+                ];
+                for (stored, window) in pairs {
+                    if drawn.whole {
+                        replace_window(stored, window.as_ref());
+                    } else {
+                        merge_window(stored, window.as_ref());
+                    }
+                }
             }
             if let Some(running) = subagents {
                 sync_status_line_subagents(row, running, now);

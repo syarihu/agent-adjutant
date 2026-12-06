@@ -373,6 +373,11 @@ used either). Two accounts have two sets of limits, so the row has to be of the 
 directory, found by the same rule the hook stores it by. The cache file stays as the fallback for a
 user who has it and not the relay, and `--json` says which one decided in `source`.
 
+The board's rate limit lines (「いまの仕事」) read the same rows: one line per account, an agent and
+its config directory, from its newest row with a figure, Claude's first. An Antigravity account
+has a line per pool it has drawn from (`pool`: `gemini` / `thirdParty`), since its Gemini and
+third-party windows run out apart; a pool that reads 0% with no reset time has no line.
+
 ## Which agents, in what order
 
 **Claude Code first.** It has per-session settings, the richest events, and payloads that carry
@@ -447,9 +452,25 @@ once empty).
   / `failed` from `agent_state` (preserving `done` / `failed` when a later `idle` draw arrives, and
   preserving an in-flight `ask_question` wait while `agent_state` reports `tool_use`), running
   `subagents` (tagged with a `status-line:` prefix so hook-tracked UUID sub-agents supersede them
-  without double counting), `model`, and `context_window.used_percentage`. Unlike Claude Code's
-  status line, it creates a row on `idle` / `running` / `waiting` once `conversation_id` is
-  non-empty, which also covers resumed sessions where `SessionStart` does not fire.
+  without double counting), `model`, `context_window.used_percentage`, and the usage windows in
+  `quota` (below). Unlike Claude Code's status line, it creates a row on `idle` / `running` /
+  `waiting` once `conversation_id` is non-empty, which also covers resumed sessions where
+  `SessionStart` does not fire.
+- **Usage windows (`quota`).** Antigravity keeps a five-hour and a weekly window for Gemini models
+  (`gemini-5h`, `gemini-weekly`) and another pair for third-party models (`3p-5h`, `3p-weekly`),
+  whichever model the session runs on. Each item is `{ remaining_fraction, reset_time,
+  reset_in_seconds }`; the row keeps the Gemini pair as `rateLimits.fiveHour` / `sevenDay` and the
+  third-party pair as `thirdPartyFiveHour` / `thirdPartySevenDay`, each `{ usedPercent, resetsAt }`
+  with `usedPercent` = (1 - `remaining_fraction`) × 100 and `resetsAt` from `reset_time` (else the
+  draw's time plus `reset_in_seconds`). A window untouched since its reset comes as a full fraction,
+  the epoch and 0 seconds, which is no reset time; a `reset_in_seconds` used for want of
+  `reset_time` is rounded to the minute, so two draws of one reset agree. Unlike Claude Code's,
+  every `quota` gives each window whole, so a drawn window replaces the stored one instead of
+  merging into it, and a window the `quota` leaves out, marks `disabled` or gives without
+  `remaining_fraction` is dropped from the row. A draw with no `quota` leaves the windows as they
+  are. The board shows each pool that has been drawn from as a line of its own (see [What comes from
+  the status line](#what-comes-from-the-status-line)); `adj review-engine` reads Claude's windows
+  only.
 - **Process join and liveness.** Antigravity has no `--session-id` flag and sets no pid variable
   for hooks, nor does it have a `SessionEnd` hook. `adj hook agy` (both normal hooks and
   `--status-line`) walks up its parent processes to find the nearest `agy` / `antigravity` process
