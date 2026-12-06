@@ -1025,8 +1025,13 @@ fn draw(
         HookEvent::StatusLine {
             model: model.map(str::to_string),
             context_percent,
-            five_hour,
-            seven_day,
+            limits: (five_hour.is_some() || seven_day.is_some()).then(|| {
+                Box::new(DrawnLimits {
+                    five_hour,
+                    seven_day,
+                    ..DrawnLimits::default()
+                })
+            }),
             status: None,
             subagents: None,
         },
@@ -1513,8 +1518,7 @@ fn agy_draw(
         hook: HookEvent::StatusLine {
             model: Some("Gemini 4 Neon (High)".to_string()),
             context_percent: Some(15.0),
-            five_hour: None,
-            seven_day: None,
+            limits: None,
             status,
             subagents,
         },
@@ -1688,4 +1692,70 @@ fn agy_status_line_subagents_never_double_count_hook_tracked_subagents() {
     let row = read(root, "s1");
     assert!(row.subagents.is_empty());
     assert_eq!(row.status, Some(AgentStatus::Failed));
+}
+
+#[test]
+fn an_agy_draw_replaces_its_windows_whole_and_keeps_both_pools() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let quota = |at: i64, gemini: Option<RateWindow>, third: Option<RateWindow>| {
+        let mut e = agy_draw(at, Some(StatusLineState::Idle), None);
+        if let HookEvent::StatusLine { limits, .. } = &mut e.hook {
+            *limits = Some(Box::new(DrawnLimits {
+                five_hour: gemini,
+                third_party_five_hour: third,
+                whole: true,
+                ..DrawnLimits::default()
+            }));
+        }
+        e
+    };
+    record(
+        root,
+        &quota(T0, Some(window(40.0, 9_000)), Some(window(5.0, 8_000))),
+    );
+    let limits = read(root, "s1").rate_limits.unwrap();
+    assert_eq!(limits.five_hour, Some(window(40.0, 9_000)));
+    assert_eq!(limits.third_party_five_hour, Some(window(5.0, 8_000)));
+    assert_eq!(limits.seven_day, None);
+
+    // The window was reset and nothing drawn since: no reset time, and the old one is not kept.
+    let fresh = RateWindow {
+        used_percent: Some(0.0),
+        ..RateWindow::default()
+    };
+    record(
+        root,
+        &quota(T0 + 1, Some(fresh.clone()), Some(window(6.0, 8_000))),
+    );
+    let limits = read(root, "s1").rate_limits.unwrap();
+    assert_eq!(limits.five_hour, Some(fresh.clone()));
+    assert_eq!(limits.third_party_five_hour, Some(window(6.0, 8_000)));
+
+    // A window the draw leaves out (dropped, or `disabled`) is gone, not kept at its last figure.
+    record(root, &quota(T0 + 2, Some(fresh), None));
+    let limits = read(root, "s1").rate_limits.unwrap();
+    assert_eq!(limits.third_party_five_hour, None);
+
+    // A draw with no quota at all leaves the windows as they are.
+    record(root, &agy_draw(T0 + 3, Some(StatusLineState::Idle), None));
+    assert!(read(root, "s1").rate_limits.unwrap().five_hour.is_some());
+}
+
+#[test]
+fn a_claude_draw_without_a_reset_time_keeps_the_stored_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    record(root, &event(HookEvent::SessionStart, T0));
+    record(
+        root,
+        &draw(T0 + 1, None, None, Some(window(10.0, 9_000)), None),
+    );
+    let bare = RateWindow {
+        used_percent: Some(20.0),
+        ..RateWindow::default()
+    };
+    record(root, &draw(T0 + 2, None, None, Some(bare), None));
+    let limits = read(root, "s1").rate_limits.unwrap();
+    assert_eq!(limits.five_hour, Some(window(20.0, 9_000)));
 }

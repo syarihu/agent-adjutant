@@ -70,6 +70,36 @@ pub fn stamp_from_iso(iso: &str) -> Option<String> {
     ))
 }
 
+/// Epoch seconds of `YYYY-MM-DDTHH:MM:SSZ` (a fractional second allowed and dropped), the same
+/// shapes `stamp_from_iso` takes; any other shape is `None`.
+pub fn epoch_from_iso(iso: &str) -> Option<i64> {
+    let stamp = stamp_from_iso(iso)?;
+    let num = |range: std::ops::Range<usize>| stamp[range].parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(4..6)?, num(6..8)?);
+    let (hh, mm, ss) = (num(9..11)?, num(11..13)?, num(13..15)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
+        return None;
+    }
+    // A day past the end of its month (`02-31`) would roll into the next; a date that does not
+    // come back as itself does not exist.
+    let days = days_from_civil(y, m, d);
+    if civil_from_days(days) != (y, m as u32, d as u32) {
+        return None;
+    }
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// Howard Hinnant's days-from-civil: days since 1970-01-01 of a proleptic Gregorian date.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Howard Hinnant's days-from-civil, inverted. Shifting the era to start in March makes the
 /// leap day the last day of the year, which is what removes the month-length special cases.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {

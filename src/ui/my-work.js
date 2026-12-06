@@ -1420,6 +1420,10 @@ function markWorkSelection() {
 
 /* ── the rate limits ── */
 
+/** What a `pool` of an account's windows is called: Antigravity keeps Gemini models and
+ *  third-party models (Claude, GPT and the like) on windows of their own. */
+const RATE_POOLS = { gemini: 'Gemini', thirdParty: '他社モデル' };
+
 function workRateHtml(rl, now) {
   if (!rl) return '';
   const accounts = rl.accounts || [];
@@ -1430,8 +1434,15 @@ function workRateHtml(rl, now) {
     const reset = left == null ? '' : left <= 0 ? ' · 更新待ち' : ` · あと${minutesLabel(Math.ceil(left / 60))}でリセット`;
     return `<span class="wk-rate-win" title="${esc(`${label}: ${used}% 使用${reset}`)}">${esc(label)}<span class="wk-ctx${used >= 90 ? ' crit' : used >= 70 ? ' warn' : ''}"><span class="wk-ctx-bar"><i style="width:${used}%"></i></span>${used}%</span>${esc(reset)}</span>`;
   };
+  // An account is named by its directory only when its agent has more than one; agy's two
+  // pools (Gemini and third-party models) are two lines of one account.
+  const dirsOf = agent => new Set(accounts.filter(x => x.agent === agent).map(x => x.configDir)).size;
   const lines = accounts.map(a => {
-    const name = accounts.length > 1 ? `${a.agent} · ${baseName(a.configDir) || a.configDir}` : a.agent;
+    const name = [
+      a.agent,
+      RATE_POOLS[a.pool] || a.pool,
+      dirsOf(a.agent) > 1 ? baseName(a.configDir) || a.configDir : null,
+    ].filter(Boolean).join(' · ');
     const seen = a.lastEventAt != null && now != null ? `最後に聞いたのは${agoLabel(minutesSince(a.lastEventAt, now))}` : '';
     return `<div class="wk-rate-acct" title="${esc(seen)}"><b>${esc(name)}</b>${win('5時間', a.fiveHour)}${win('7日', a.sevenDay)}</div>`;
   }).filter(x => x.includes('wk-rate-win'));

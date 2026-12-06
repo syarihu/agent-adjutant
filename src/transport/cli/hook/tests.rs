@@ -287,8 +287,11 @@ fn a_status_line_payload_is_the_figures_it_shows() {
         HookEvent::StatusLine {
             model: Some("Opus".to_string()),
             context_percent: Some(43.0),
-            five_hour: Some(window(23.5, 1_767_225_600)),
-            seven_day: Some(window(61.0, 1_767_744_000)),
+            limits: Some(Box::new(DrawnLimits {
+                five_hour: Some(window(23.5, 1_767_225_600)),
+                seven_day: Some(window(61.0, 1_767_744_000)),
+                ..DrawnLimits::default()
+            })),
             status: None,
             subagents: None,
         }
@@ -308,8 +311,7 @@ fn a_status_line_without_figures_records_nothing_and_blanks_are_absent() {
         Some(HookEvent::StatusLine {
             model,
             context_percent: None,
-            five_hour: None,
-            seven_day: None,
+            limits: None,
             status: None,
             subagents: None,
         }) => model,
@@ -338,7 +340,8 @@ fn a_status_line_without_figures_records_nothing_and_blanks_are_absent() {
     });
     assert!(matches!(
         open,
-        Some(HookEvent::StatusLine { five_hour: Some(RateWindow { used_percent: Some(u), resets_at: None, .. }), .. }) if u == 23.5
+        Some(HookEvent::StatusLine { limits: Some(l), .. })
+            if matches!(l.five_hour, Some(RateWindow { used_percent: Some(u), resets_at: None, .. }) if u == 23.5)
     ));
 
     // The model: the id when the name is blank, the string as it is, nothing for blank.
@@ -644,8 +647,19 @@ fn agy_status_line_parses_waiting_state_subagents_model_and_context() {
         HookEvent::StatusLine {
             model: Some("Gemini 4 Neon (High)".to_string()),
             context_percent: Some(14.0),
-            five_hour: None,
-            seven_day: None,
+            limits: Some(Box::new(DrawnLimits {
+                five_hour: Some(window(66.34, 1_767_236_400)),
+                seven_day: Some(window(41.59, 1_767_744_000)),
+                third_party_five_hour: Some(RateWindow {
+                    used_percent: Some(0.0),
+                    ..RateWindow::default()
+                }),
+                third_party_seven_day: Some(RateWindow {
+                    used_percent: Some(0.0),
+                    ..RateWindow::default()
+                }),
+                whole: true,
+            })),
             status: Some(StatusLineState::Waiting),
             subagents: Some(vec![StatusLineSubagent {
                 id: "research:Codebase Researcher".to_string(),
@@ -713,4 +727,109 @@ fn agy_status_line_parses_waiting_state_subagents_model_and_context() {
             }
         ));
     }
+}
+
+#[test]
+fn agy_quota_windows_are_the_share_used_and_the_reset_time() {
+    let at = 1_000;
+    let item = |json: Value| agy_quota_window(&json, at);
+    // reset_time wins over reset_in_seconds.
+    assert_eq!(
+        item(serde_json::json!({
+            "remaining_fraction": 0.25, "reset_time": "1970-01-01T01:00:00Z", "reset_in_seconds": 5
+        })),
+        Some(window(75.0, 3_600))
+    );
+    // Without a usable reset_time, reset_in_seconds counts from the draw, to the minute.
+    for reset_time in [serde_json::json!(null), serde_json::json!("soon")] {
+        assert_eq!(
+            item(serde_json::json!({
+                "remaining_fraction": 0.5, "reset_time": reset_time, "reset_in_seconds": 60
+            })),
+            Some(window(50.0, 1_080))
+        );
+    }
+    // An untouched window has no reset time.
+    assert_eq!(
+        item(serde_json::json!({
+            "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z", "reset_in_seconds": 0
+        })),
+        Some(RateWindow {
+            used_percent: Some(0.0),
+            ..RateWindow::default()
+        })
+    );
+    // A countdown too far off to be a reset time is none.
+    assert_eq!(
+        item(serde_json::json!({"remaining_fraction": 0.5, "reset_in_seconds": 1e300})),
+        Some(RateWindow {
+            used_percent: Some(50.0),
+            ..RateWindow::default()
+        })
+    );
+    // A fraction out of range is held to it.
+    assert_eq!(
+        item(serde_json::json!({"remaining_fraction": -0.5})).and_then(|w| w.used_percent),
+        Some(100.0)
+    );
+    // No fraction, a fraction that is not a number, or a disabled window says nothing.
+    for json in [
+        serde_json::json!({"remaining_amount": 10, "reset_in_seconds": 60}),
+        serde_json::json!({"remaining_fraction": "0.5"}),
+        serde_json::json!({"remaining_fraction": 0.5, "disabled": true}),
+        serde_json::json!(null),
+    ] {
+        assert_eq!(item(json), None);
+    }
+}
+
+#[test]
+fn an_agy_draw_with_only_its_quota_still_records_the_windows() {
+    let mut p = agy_fixture("status-line");
+    let object = p.as_object_mut().unwrap();
+    for key in [
+        "model",
+        "context_window",
+        "agent_state",
+        "tool_confirmation_pending",
+        "subagents",
+    ] {
+        object.remove(key);
+    }
+    let event = agy_status_line(&p, None, Path::new("/home/user"), 1)
+        .unwrap()
+        .unwrap();
+    let HookEvent::StatusLine { limits, status, .. } = event.hook else {
+        panic!("not a status line: {:?}", event.hook);
+    };
+    let limits = limits.unwrap();
+    assert_eq!(limits.five_hour, Some(window(66.34, 1_767_236_400)));
+    assert!(limits.whole);
+    assert_eq!(status, None);
+
+    // A `quota` with an item left out still replaces whole: the item is drawn as gone.
+    let mut q = p.clone();
+    q["quota"].as_object_mut().unwrap().remove("3p-5h");
+    q["quota"]["gemini-weekly"]["disabled"] = Value::from(true);
+    let event = agy_status_line(&q, None, Path::new("/home/user"), 1)
+        .unwrap()
+        .unwrap();
+    let HookEvent::StatusLine {
+        limits: Some(limits),
+        ..
+    } = event.hook
+    else {
+        panic!("no limits: {:?}", event.hook);
+    };
+    assert!(limits.whole);
+    assert_eq!(limits.third_party_five_hour, None);
+    assert_eq!(limits.seven_day, None);
+    assert!(limits.five_hour.is_some());
+
+    // Without a quota either, there is nothing to record.
+    p.as_object_mut().unwrap().remove("quota");
+    assert_eq!(
+        agy_status_line(&p, None, Path::new("/home/user"), 1).unwrap(),
+        None
+    );
 }

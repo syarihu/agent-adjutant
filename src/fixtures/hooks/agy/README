@@ -16,6 +16,8 @@ Hook and status-line payloads Antigravity CLI (`agy`) sends to `adj hook agy`, r
 
 The hook fixtures match the payloads recorded from Antigravity CLI 1.5.25, with neutral
 values (`/work/repo`, fixed UUIDs). `status-line.json` follows Antigravity CLI's status line
-JSON schema (`https://antigravity.google/docs/cli/statusline`).
+JSON schema (`https://antigravity.google/docs/cli/statusline`); its `quota` has the shape of one
+recorded from 1.5.25, with the reset times moved to fixed dates. The third-party windows are
+as an untouched one comes: a full `remaining_fraction`, the epoch and 0 seconds.
 
 The tests rewrite `cwd` to the fixture repository where needed; nothing else is edited.

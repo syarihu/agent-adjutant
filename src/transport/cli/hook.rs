@@ -13,13 +13,13 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
 use super::args::HookArgs;
-use crate::infra::clock::now_secs;
+use crate::infra::clock::{epoch_from_iso, now_secs};
 use crate::infra::env::{CLAUDE_CONFIG_DIR_ENV, CLAUDE_PID_ENV, CODEX_HOME_ENV};
 use crate::infra::paths::{agy_config_dir_from, claude_config_dir_from, codex_home_from, home_dir};
 use crate::infra::terminal::{ancestor_pid_matching, is_wake_line};
 use crate::registry::{
-    self, AgentEvent, HookEvent, LAST_MESSAGE_WHOLE_CHARS, RateWindow, StatusLineState,
-    StatusLineSubagent,
+    self, AgentEvent, DrawnLimits, HookEvent, LAST_MESSAGE_WHOLE_CHARS, RateWindow,
+    StatusLineState, StatusLineSubagent,
 };
 
 /// What is shown of a tool call or a notification: enough to tell what is going on, and a
@@ -410,14 +410,20 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
     if model.is_none() && context_percent.is_none() && five_hour.is_none() && seven_day.is_none() {
         return Ok(None);
     }
+    let limits = (five_hour.is_some() || seven_day.is_some()).then(|| {
+        Box::new(DrawnLimits {
+            five_hour,
+            seven_day,
+            ..DrawnLimits::default()
+        })
+    });
     Ok(Some(AgentEvent {
         agent: "claude".to_string(),
         session_id,
         hook: HookEvent::StatusLine {
             model,
             context_percent,
-            five_hour,
-            seven_day,
+            limits,
             status: None,
             subagents: None,
         },
@@ -431,9 +437,10 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
     }))
 }
 
-/// An Antigravity (`agy`) status line input as the session state, running sub-agents, model and
-/// context use it reports. Returns `Ok(None)` before a conversation has started (`conversation_id`
-/// empty or absent) or when the payload carries neither figures nor state.
+/// An Antigravity (`agy`) status line input as the session state, running sub-agents, model,
+/// context use and usage windows (`quota`, see `agy_quota_window`) it reports. Returns `Ok(None)`
+/// before a conversation has started (`conversation_id` empty or absent) or when the payload
+/// carries neither figures nor state.
 fn agy_status_line(
     payload: &Value,
     pid: Option<u32>,
@@ -473,7 +480,24 @@ fn agy_status_line(
         }
     };
     let subagents = status_line_subagents(payload);
-    if model.is_none() && context_percent.is_none() && status.is_none() && subagents.is_none() {
+    // `quota` gives every window each draw, so a window it leaves out (or one that is
+    // `disabled`) is gone, not unchanged: the draw replaces the row's windows whole.
+    let limits = payload.get("quota").filter(|q| q.is_object()).map(|quota| {
+        let window = |key: &str| agy_quota_window(quota.get(key)?, at);
+        Box::new(DrawnLimits {
+            five_hour: window("gemini-5h"),
+            seven_day: window("gemini-weekly"),
+            third_party_five_hour: window("3p-5h"),
+            third_party_seven_day: window("3p-weekly"),
+            whole: true,
+        })
+    });
+    if model.is_none()
+        && context_percent.is_none()
+        && status.is_none()
+        && subagents.is_none()
+        && limits.is_none()
+    {
         return Ok(None);
     }
     let config_dir = agy_config_dir_from(home).to_string_lossy().into_owned();
@@ -483,8 +507,7 @@ fn agy_status_line(
         hook: HookEvent::StatusLine {
             model,
             context_percent,
-            five_hour: None,
-            seven_day: None,
+            limits,
             status,
             subagents,
         },
@@ -496,6 +519,42 @@ fn agy_status_line(
         config_dir: Some(config_dir),
         at,
     }))
+}
+
+/// One item of Antigravity's `quota`, `{ remaining_fraction, reset_time, reset_in_seconds }`, as
+/// the share used and when it resets. A window nothing has been drawn from since it was reset
+/// gives `reset_time` as the epoch and `reset_in_seconds` as 0, which is no reset time. An item
+/// without a usable `remaining_fraction` (Antigravity documents `remaining_amount` as its
+/// alternative) is `None`: an amount without its limit says nothing of the share.
+fn agy_quota_window(item: &Value, at: i64) -> Option<RateWindow> {
+    if item.get("disabled").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let remaining = item
+        .get("remaining_fraction")
+        .and_then(Value::as_f64)
+        .filter(|fraction| fraction.is_finite())?
+        .clamp(0.0, 1.0);
+    let resets_at = text(item, "reset_time")
+        .and_then(|time| epoch_from_iso(&time))
+        .filter(|resets_at| *resets_at > 0)
+        .or_else(|| {
+            let secs = item
+                .get("reset_in_seconds")
+                .and_then(Value::as_f64)
+                .filter(|secs| secs.is_finite() && *secs > 0.0 && *secs < 1e12)?;
+            // Counted from the hook's clock, so two draws a second apart would differ by one:
+            // to the minute, the same reset reads the same and an unchanged row is not rewritten.
+            let resets_at = at.checked_add(secs.round() as i64)?;
+            Some((resets_at + 30).div_euclid(60) * 60)
+        });
+    Some(RateWindow {
+        // Two decimals, as Claude Code's `used_percentage` comes, so a draw that moved by a
+        // rounding error of the fraction is not a change.
+        used_percent: Some(((1.0 - remaining) * 10_000.0).round() / 100.0),
+        resets_at,
+        other: serde_json::Map::new(),
+    })
 }
 
 fn status_line_subagents(payload: &Value) -> Option<Vec<StatusLineSubagent>> {
