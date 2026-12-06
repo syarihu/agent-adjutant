@@ -16,14 +16,12 @@ const permissionLabel = s => isQuestion(s) || (!s?.agentSession?.request && s?.p
   : (s?.agentSession?.request || s?.prompt?.kind === 'permission')
     ? '許可待ち'
     : '入力待ち';
-/* A question the agent asks with its AskUserQuestion tool reaches the ledger as a permission
-   request whose text starts with this (src/transport/cli/hook.rs, tool_summary). */
-const QUESTION_PREFIX = 'AskUserQuestion: ';
-const isQuestion = s => {
-  const request = s?.agentSession?.request || '';
-  // Bare when the tool call carried no question text.
-  return request.startsWith(QUESTION_PREFIX) || request === QUESTION_PREFIX.trim();
-};
+/* A question the agent asks with its AskUserQuestion (Claude Code) or ask_question (Antigravity)
+   tool reaches the ledger as a permission request whose text starts with one of these
+   (src/transport/cli/hook.rs, tool_summary / agy_tool_summary). */
+const QUESTION_TOOLS = ['AskUserQuestion', 'ask_question'];
+const questionToolOf = request => QUESTION_TOOLS.find(t => request === t || request.startsWith(`${t}: `)) || null;
+const isQuestion = s => !!questionToolOf(s?.agentSession?.request || '');
 /* Seconds a status change must follow a gate's opening to count as the worker going on past it: the PostToolUse of
    `adj gate open` itself, after a permission prompt or a hub wake-up, lands a few seconds after, and a person rarely
    types an answer within half a minute. */
@@ -62,8 +60,9 @@ const taskPassedGate = (task, data = state) => !!task && sessionPassedGates(sess
 /* What the agent asks, in a sentence: a question, or the permission for a tool. Plain text. */
 const requestText = s => {
   const request = s?.agentSession?.request || '';
-  if (!isQuestion(s)) return `許可を求めています: ${request}`;
-  const question = request.slice(QUESTION_PREFIX.length).trim();
+  const tool = questionToolOf(request);
+  if (!tool) return `許可を求めています: ${request}`;
+  const question = request.slice(tool.length + 2).trim();
   return question ? `質問しています: ${question}` : '質問しています';
 };
 const STATE_ORDER = { waiting: 0, permission: 1, stopped: 2, restarting: 2, failed: 2, idle: 3, done: 3, unknown: 3, working: 4, ended: 5, none: 6 };
@@ -130,7 +129,7 @@ function ledgerState(s, data) {
 function unknownWhy(s) {
   if (!s?.present || agentStateOf(s)) return '';
   const a = s.agentSession;
-  if (!a) return 'エージェントのフックから何も届いていないため、作業中か入力待ちか分かりません。adjutant が起動した Claude Code は「セッションを再起動」で、それ以外は `adjutant setup claude` / `adjutant setup codex` のあとに起動し直すとフックが届きます。';
+  if (!a) return 'エージェントのフックから何も届いていないため、作業中か入力待ちか分かりません。adjutant が起動した Claude Code は「セッションを再起動」で、それ以外は `adjutant setup claude` / `adjutant setup codex` / `adjutant setup agy` のあとに起動し直すとフックが届きます。';
   if (a.error) return 'エージェントの状態を読めません';
   return `エージェントの報告: ${a.status}`;
 }

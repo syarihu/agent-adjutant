@@ -1738,6 +1738,8 @@ fn board_session_resolves_model_from_ledger_saved_session_and_runner() {
             context_percent: None,
             five_hour: None,
             seven_day: None,
+            status: None,
+            subagents: None,
         }),
     )
     .unwrap();

@@ -2,11 +2,12 @@
 //! the event to the session ledger, and never fails the agent: whatever goes wrong is said on
 //! stderr and the exit code is 0.
 //!
-//! The payload's shape is the agent's (Claude Code's or Codex's), so it is read here and
-//! `registry` is handed a typed `AgentEvent`; `registry` holds who is running and where, not what
-//! an agent's JSON looks like.
+//! The payload's shape is the agent's (Claude Code's, Codex's, or Antigravity's), so it is read
+//! here and `registry` is handed a typed `AgentEvent`; `registry` holds who is running and where,
+//! not what an agent's JSON looks like.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::Read;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
@@ -14,13 +15,26 @@ use std::path::Path;
 use super::args::HookArgs;
 use crate::infra::clock::now_secs;
 use crate::infra::env::{CLAUDE_CONFIG_DIR_ENV, CLAUDE_PID_ENV, CODEX_HOME_ENV};
-use crate::infra::paths::{claude_config_dir_from, codex_home_from, home_dir};
-use crate::infra::terminal::is_wake_line;
-use crate::registry::{self, AgentEvent, HookEvent, LAST_MESSAGE_WHOLE_CHARS, RateWindow};
+use crate::infra::paths::{agy_config_dir_from, claude_config_dir_from, codex_home_from, home_dir};
+use crate::infra::terminal::{ancestor_pid_matching, is_wake_line};
+use crate::registry::{
+    self, AgentEvent, HookEvent, LAST_MESSAGE_WHOLE_CHARS, RateWindow, StatusLineState,
+    StatusLineSubagent,
+};
 
 /// What is shown of a tool call or a notification: enough to tell what is going on, and a
 /// bounded size for the row that keeps it.
 const SHOWN_CHARS: usize = 80;
+
+/// Process basenames considered an Antigravity agent when walking ancestors from `adj hook agy`.
+const AGY_PROCESS_NAMES: [&str; 2] = ["agy", "antigravity"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HookAgent {
+    Claude,
+    Codex,
+    Agy,
+}
 
 /// A line on stderr that cannot panic: `eprintln!` does on a closed stderr, outside `catch_unwind`.
 fn say(message: std::fmt::Arguments) {
@@ -30,17 +44,18 @@ fn say(message: std::fmt::Arguments) {
 
 /// Always 0. Claude Code treats exit 2 as blocking and any other non-zero exit as a hook error.
 pub fn hook(args: &HookArgs) -> i32 {
-    let codex = match args.agent.as_str() {
-        "claude" => false,
-        "codex" => true,
+    let agent = match args.agent.as_str() {
+        "claude" => HookAgent::Claude,
+        "codex" => HookAgent::Codex,
+        "agy" => HookAgent::Agy,
         other => {
             say(format_args!("adjutant hook: unknown agent {other:?}"));
             return 0;
         }
     };
-    if codex && args.status_line {
+    if agent == HookAgent::Codex && args.status_line {
         say(format_args!(
-            "adjutant hook: --status-line is Claude Code's status line; Codex has none"
+            "adjutant hook: --status-line is for Claude Code and Antigravity; Codex has none"
         ));
         return 0;
     }
@@ -59,7 +74,7 @@ pub fn hook(args: &HookArgs) -> i32 {
     if args.status_line {
         // Whatever the status line's own script prints is what gets drawn, so nothing goes to
         // stdout here, whatever `hook_event_name` the payload carries.
-        match std::panic::catch_unwind(AssertUnwindSafe(|| record_status_line(&payload))) {
+        match std::panic::catch_unwind(AssertUnwindSafe(|| record_status_line(&payload, agent))) {
             Ok(Ok(())) => {}
             Ok(Err(message)) => say(format_args!("adjutant hook: {message}")),
             Err(_) => say(format_args!(
@@ -68,44 +83,71 @@ pub fn hook(args: &HookArgs) -> i32 {
         }
         return 0;
     }
-    let permission =
-        payload.get("hook_event_name").and_then(Value::as_str) == Some("PermissionRequest");
-    match std::panic::catch_unwind(AssertUnwindSafe(|| record(&payload, codex))) {
+    let reply = hook_stdout_reply(agent, &payload);
+    match std::panic::catch_unwind(AssertUnwindSafe(|| record(&payload, agent))) {
         Ok(Ok(())) => {}
         Ok(Err(message)) => say(format_args!("adjutant hook: {message}")),
         Err(_) => say(format_args!(
             "adjutant hook: panicked while recording the event"
         )),
     }
-    // The one event whose answer the agent reads: `{}` leaves the decision to its own prompt.
-    // Said even when recording failed, or the failure would be the agent's. Codex reads a hook's
-    // stdout as a decision, so nothing is printed for it, not even `{}`.
-    if permission && !codex {
+    // Said even when recording failed, or the failure would be the agent's.
+    if let Some(line) = reply {
         // Not `println!`, which panics on a closed stdout, outside the `catch_unwind`.
         use std::io::Write;
         let mut out = std::io::stdout();
-        let _ = writeln!(out, "{{}}");
+        let _ = writeln!(out, "{line}");
         let _ = out.flush();
     }
     0
 }
 
-fn record(payload: &Value, codex: bool) -> Result<(), String> {
-    let event = if codex {
-        codex_event(
-            payload,
-            std::env::var(CODEX_HOME_ENV).ok().as_deref(),
-            &home_dir(),
-            now_secs(),
-        )?
-    } else {
-        claude_event(
+/// The stdout line a hook's contract expects:
+/// - Claude Code: `{}` on `PermissionRequest` (leaves the decision to its own prompt), nothing else.
+/// - Codex: nothing at all (Codex reads stdout as a decision).
+/// - Antigravity: `{"decision":"allow"}` on `PreToolUse` (delegates to the next hook or default
+///   policy without auto-approving), `{}` on every other hook event.
+fn hook_stdout_reply(agent: HookAgent, payload: &Value) -> Option<&'static str> {
+    match agent {
+        HookAgent::Claude => {
+            let permission =
+                payload.get("hook_event_name").and_then(Value::as_str) == Some("PermissionRequest");
+            permission.then_some("{}")
+        }
+        HookAgent::Codex => None,
+        HookAgent::Agy => {
+            let pre_tool =
+                payload.get("hookEventName").and_then(Value::as_str) == Some("PreToolUse");
+            Some(if pre_tool {
+                r#"{"decision":"allow"}"#
+            } else {
+                "{}"
+            })
+        }
+    }
+}
+
+fn record(payload: &Value, agent: HookAgent) -> Result<(), String> {
+    let event = match agent {
+        HookAgent::Claude => claude_event(
             payload,
             std::env::var(CLAUDE_PID_ENV).ok().as_deref(),
             std::env::var(CLAUDE_CONFIG_DIR_ENV).ok().as_deref(),
             &home_dir(),
             now_secs(),
-        )?
+        )?,
+        HookAgent::Codex => codex_event(
+            payload,
+            std::env::var(CODEX_HOME_ENV).ok().as_deref(),
+            &home_dir(),
+            now_secs(),
+        )?,
+        HookAgent::Agy => agy_event(
+            payload,
+            ancestor_pid_matching(&AGY_PROCESS_NAMES),
+            &home_dir(),
+            now_secs(),
+        )?,
     };
     let root = registry::hook_state_root(event.cwd.as_deref().map(Path::new));
     registry::record_agent_event(&root, &event)
@@ -215,17 +257,131 @@ fn codex_event(
     })
 }
 
-fn record_status_line(payload: &Value) -> Result<(), String> {
-    let Some(event) = claude_status_line(payload, now_secs())? else {
-        return Ok(());
+/// An Antigravity (`agy`) hook payload as the event it reports.
+///
+/// Antigravity uses camelCase keys (`conversationId`, `rootConversationId`, `hookEventName`,
+/// `toolCall`). A sub-agent's hooks carry `rootConversationId != conversationId`, so they fold
+/// onto the parent's row under `agent_id = conversationId` (`SessionStart` → `SubagentStart`,
+/// `Stop` → `SubagentStop`). `PreInvocation` fires before every model call in a turn; only
+/// `invocationNum == 0` marks a new user prompt for `lastPromptAt`.
+fn agy_event(
+    payload: &Value,
+    pid: Option<u32>,
+    home: &Path,
+    at: i64,
+) -> Result<AgentEvent, String> {
+    let conv_id = text(payload, "conversationId");
+    let root_id = text(payload, "rootConversationId");
+    let (session_id, agent_id) = match (root_id, conv_id) {
+        (Some(root), Some(conv)) if root != conv => (root, Some(conv)),
+        (root, conv) => (conv.or(root).unwrap_or_default(), None),
+    };
+    if !registry::valid_session_id(&session_id) {
+        return Err(format!("not a usable session id: {session_id:?}"));
+    }
+    let name = text(payload, "hookEventName").ok_or("the payload has no hookEventName")?;
+    let is_subagent = agent_id.is_some();
+    let hook = match name.as_str() {
+        "SessionStart" => match is_subagent {
+            true => HookEvent::SubagentStart,
+            false => HookEvent::SessionStart,
+        },
+        "PreInvocation" => HookEvent::UserPromptSubmit {
+            typed: !is_subagent && agy_typed(payload),
+        },
+        "PreToolUse" => match agy_tool_name(payload).as_deref() {
+            Some("ask_question") => HookEvent::PermissionRequest,
+            _ => HookEvent::PostToolUse,
+        },
+        "PostToolUse" => match text(payload, "error").is_some() {
+            true => HookEvent::PostToolUseFailure,
+            false => HookEvent::PostToolUse,
+        },
+        "Stop" => match is_subagent {
+            true => HookEvent::SubagentStop,
+            false => {
+                let err = text(payload, "error");
+                let failed =
+                    text(payload, "terminationReason").as_deref() == Some("ERROR") || err.is_some();
+                if failed {
+                    HookEvent::StopFailure {
+                        message: err.map(|m| {
+                            registry::cut_last_message(m.trim(), LAST_MESSAGE_WHOLE_CHARS)
+                        }),
+                    }
+                } else {
+                    HookEvent::Stop {
+                        message: agy_last_message(payload),
+                    }
+                }
+            }
+        },
+        _ => HookEvent::Other(name),
     };
     let cwd = text(payload, "cwd").or_else(|| {
         payload
-            .get("workspace")
-            .and_then(|workspace| text(workspace, "current_dir"))
+            .get("workspacePaths")
+            .and_then(Value::as_array)
+            .and_then(|paths| paths.first())
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
     });
+    let config_dir = agy_config_dir_from(home).to_string_lossy().into_owned();
+    Ok(AgentEvent {
+        agent: "agy".to_string(),
+        session_id,
+        hook,
+        agent_id,
+        agent_type: None,
+        cwd,
+        summary: agy_tool_summary(payload),
+        pid: pid.filter(|pid| *pid > 0),
+        config_dir: Some(config_dir),
+        at,
+    })
+}
+
+fn record_status_line(payload: &Value, agent: HookAgent) -> Result<(), String> {
+    let event = match agent {
+        HookAgent::Claude => claude_status_line(payload, now_secs())?,
+        HookAgent::Agy => agy_status_line(
+            payload,
+            ancestor_pid_matching(&AGY_PROCESS_NAMES),
+            &home_dir(),
+            now_secs(),
+        )?,
+        HookAgent::Codex => return Ok(()),
+    };
+    let Some(event) = event else {
+        return Ok(());
+    };
+    let cwd = event.cwd.clone().or_else(|| status_line_cwd(payload));
     let root = registry::hook_state_root(cwd.as_deref().map(Path::new));
     registry::record_agent_event(&root, &event)
+}
+
+fn status_line_cwd(payload: &Value) -> Option<String> {
+    text(payload, "cwd").or_else(|| {
+        payload
+            .get("workspace")
+            .and_then(|workspace| text(workspace, "current_dir"))
+    })
+}
+
+fn status_line_model(payload: &Value) -> Option<String> {
+    match payload.get("model") {
+        Some(Value::String(name)) => Some(name.clone()).filter(|name| !name.trim().is_empty()),
+        Some(model @ Value::Object(_)) => text(model, "display_name").or_else(|| text(model, "id")),
+        _ => None,
+    }
+}
+
+fn status_line_context_percent(payload: &Value) -> Option<f64> {
+    payload
+        .get("context_window")
+        .and_then(|window| percent(window.get("used_percentage")))
+        .map(f64::round)
 }
 
 /// A Claude Code status line input as the figures it shows, or `None` when it shows none of
@@ -236,15 +392,8 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
     if !registry::valid_session_id(&session_id) {
         return Err(format!("not a usable session id: {session_id:?}"));
     }
-    let model = match payload.get("model") {
-        Some(Value::String(name)) => Some(name.clone()).filter(|name| !name.trim().is_empty()),
-        Some(model @ Value::Object(_)) => text(model, "display_name").or_else(|| text(model, "id")),
-        _ => None,
-    };
-    let context_percent = payload
-        .get("context_window")
-        .and_then(|window| percent(window.get("used_percentage")))
-        .map(f64::round);
+    let model = status_line_model(payload);
+    let context_percent = status_line_context_percent(payload);
     let limits = payload.get("rate_limits");
     let window = |key: &str| {
         let window = limits?.get(key)?;
@@ -269,6 +418,8 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
             context_percent,
             five_hour,
             seven_day,
+            status: None,
+            subagents: None,
         },
         agent_id: None,
         agent_type: None,
@@ -278,6 +429,102 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
         config_dir: None,
         at,
     }))
+}
+
+/// An Antigravity (`agy`) status line input as the session state, running sub-agents, model and
+/// context use it reports. Returns `Ok(None)` before a conversation has started (`conversation_id`
+/// empty or absent) or when the payload carries neither figures nor state.
+fn agy_status_line(
+    payload: &Value,
+    pid: Option<u32>,
+    home: &Path,
+    at: i64,
+) -> Result<Option<AgentEvent>, String> {
+    let raw_id = match (payload.get("conversation_id"), payload.get("session_id")) {
+        (Some(Value::String(s)), Some(other)) if s.trim().is_empty() => Some(other),
+        (Some(Value::Null), Some(other)) => Some(other),
+        (Some(v), _) => Some(v),
+        (None, Some(v)) => Some(v),
+        (None, None) => None,
+    };
+    let session_id = match raw_id {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) if s.trim().is_empty() => return Ok(None),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => return Err(format!("not a usable session id: {other}")),
+    };
+    if !registry::valid_session_id(&session_id) {
+        return Err(format!("not a usable session id: {session_id:?}"));
+    }
+    let model = status_line_model(payload);
+    let context_percent = status_line_context_percent(payload);
+    let status = if payload
+        .get("tool_confirmation_pending")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        Some(StatusLineState::Waiting)
+    } else {
+        match text(payload, "agent_state").as_deref() {
+            Some("working" | "tool_use" | "reviewing") => Some(StatusLineState::Running),
+            Some("idle") => Some(StatusLineState::Idle),
+            Some("error") => Some(StatusLineState::Failed),
+            _ => None,
+        }
+    };
+    let subagents = status_line_subagents(payload);
+    if model.is_none() && context_percent.is_none() && status.is_none() && subagents.is_none() {
+        return Ok(None);
+    }
+    let config_dir = agy_config_dir_from(home).to_string_lossy().into_owned();
+    Ok(Some(AgentEvent {
+        agent: "agy".to_string(),
+        session_id,
+        hook: HookEvent::StatusLine {
+            model,
+            context_percent,
+            five_hour: None,
+            seven_day: None,
+            status,
+            subagents,
+        },
+        agent_id: None,
+        agent_type: None,
+        cwd: status_line_cwd(payload),
+        summary: None,
+        pid: pid.filter(|pid| *pid > 0),
+        config_dir: Some(config_dir),
+        at,
+    }))
+}
+
+fn status_line_subagents(payload: &Value) -> Option<Vec<StatusLineSubagent>> {
+    let items = payload.get("subagents").and_then(Value::as_array)?;
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    Some(
+        items
+            .iter()
+            .filter(|item| text(item, "status").as_deref() == Some("running"))
+            .map(|item| {
+                let name = text(item, "name");
+                let role = text(item, "role");
+                let kind = role.clone().or_else(|| name.clone());
+                let base = match (name.as_deref(), role.as_deref()) {
+                    (Some(n), Some(r)) => format!("{n}:{r}"),
+                    (Some(n), None) => n.to_string(),
+                    (None, Some(r)) => r.to_string(),
+                    (None, None) => "subagent".to_string(),
+                };
+                let count = seen.entry(base.clone()).or_insert(0);
+                *count += 1;
+                let id = match *count {
+                    1 => base,
+                    n => format!("{base}#{n}"),
+                };
+                StatusLineSubagent { id, kind }
+            })
+            .collect(),
+    )
 }
 
 /// A percentage a status line gave: a finite number, not below zero.
@@ -292,6 +539,14 @@ fn percent(value: Option<&Value>) -> Option<f64> {
 /// wrote it, so it is not counted.
 fn typed(payload: &Value) -> bool {
     text(payload, "prompt").is_some_and(|prompt| !is_wake_line(&prompt))
+}
+
+/// Whether an Antigravity `PreInvocation` starts a turn typed by the person: `invocationNum == 0`
+/// (subsequent model calls inside the same turn carry `1, 2, ...` with the old `lastUserInput`)
+/// and `lastUserInput` is present and not a wake line.
+fn agy_typed(payload: &Value) -> bool {
+    payload.get("invocationNum").and_then(Value::as_u64) == Some(0)
+        && text(payload, "lastUserInput").is_some_and(|prompt| !is_wake_line(&prompt))
 }
 
 /// A string key, with blank the same as absent.
@@ -312,6 +567,69 @@ fn last_message(payload: &Value) -> Option<String> {
         message.trim(),
         LAST_MESSAGE_WHOLE_CHARS,
     ))
+}
+
+/// Antigravity's `Stop` currently carries no assistant message on normal completion, only `error`
+/// on failure; read `lastAssistantMessage` / `last_assistant_message` if a newer version adds it.
+fn agy_last_message(payload: &Value) -> Option<String> {
+    let message = text(payload, "lastAssistantMessage")
+        .or_else(|| text(payload, "last_assistant_message"))?;
+    Some(registry::cut_last_message(
+        message.trim(),
+        LAST_MESSAGE_WHOLE_CHARS,
+    ))
+}
+
+fn agy_tool_name(payload: &Value) -> Option<String> {
+    payload.get("toolCall").and_then(|call| text(call, "name"))
+}
+
+/// `run_command: cargo test` / `read_file: src/lib.rs`: Antigravity's `toolCall.name` and the
+/// first thing `toolCall.args` names.
+fn agy_tool_summary(payload: &Value) -> Option<String> {
+    let call = payload.get("toolCall")?;
+    let tool = text(call, "name")?;
+    let args = call.get("args");
+    let named = [
+        "Path",
+        "file_path",
+        "path",
+        "TargetFile",
+        "AbsolutePath",
+        "Url",
+        "url",
+        "CommandLine",
+        "command",
+        "query",
+        "Query",
+        "pattern",
+        "Pattern",
+        "Role",
+        "ToolName",
+        "toolSummary",
+        "description",
+    ]
+    .iter()
+    .find_map(|key| args.and_then(|args| text(args, key)))
+    .or_else(|| {
+        args?
+            .get("questions")?
+            .as_array()?
+            .first()
+            .and_then(|first| text(first, "question"))
+    })
+    .or_else(|| {
+        args?
+            .get("Subagents")?
+            .as_array()?
+            .first()
+            .and_then(|first| text(first, "Role").or_else(|| text(first, "TypeName")))
+    });
+    let summary = match named {
+        Some(what) => format!("{tool}: {}", first_line(&what)),
+        None => tool,
+    };
+    Some(summary.chars().take(SHOWN_CHARS).collect())
 }
 
 /// `Edit: src/lib.rs`: the tool, and the first thing its input names.

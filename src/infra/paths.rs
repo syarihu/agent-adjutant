@@ -100,6 +100,11 @@ pub fn codex_home_from(var: Option<&str>, home: &Path) -> PathBuf {
     dir_said(var).unwrap_or_else(|| home.join(".codex"))
 }
 
+/// Where Antigravity keeps its global customizations (`hooks.json` among them): `~/.gemini/config`.
+pub fn agy_config_dir_from(home: &Path) -> PathBuf {
+    home.join(".gemini").join("config")
+}
+
 pub fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => home_dir().join(rest),

@@ -229,7 +229,7 @@ fn what_cannot_be_recorded_is_said_on_stderr_and_still_exits_zero() {
         // A refused permission request is still answered: the agent is waiting for the line.
         assert_eq!(String::from_utf8_lossy(&out.stdout), said);
     }
-    let mut command = fx.command(["hook", "agy"]);
+    let mut command = fx.command(["hook", "unknown"]);
     let out = start(
         &mut command,
         sent(&fx, "session-start").to_string().as_bytes(),
@@ -471,4 +471,126 @@ fn a_codex_hook_records_a_row_without_a_pid_and_prints_nothing() {
 
     quiet_success(&codex_hook(&fx, &codex_sent(&fx, "stop")));
     assert_eq!(self::rows(&fx)[0]["lastMessage"], "Done.");
+}
+
+fn agy_sent(fixture: &Fixture, name: &str) -> Json {
+    let text = match name {
+        "session-start" => include_str!("../src/fixtures/hooks/agy/session-start.json"),
+        "pre-invocation" => include_str!("../src/fixtures/hooks/agy/pre-invocation.json"),
+        "pre-tool-use" => include_str!("../src/fixtures/hooks/agy/pre-tool-use.json"),
+        "pre-tool-use-ask-question" => {
+            include_str!("../src/fixtures/hooks/agy/pre-tool-use-ask-question.json")
+        }
+        "post-tool-use" => include_str!("../src/fixtures/hooks/agy/post-tool-use.json"),
+        "subagent-session-start" => {
+            include_str!("../src/fixtures/hooks/agy/subagent-session-start.json")
+        }
+        "subagent-stop" => include_str!("../src/fixtures/hooks/agy/subagent-stop.json"),
+        "stop" => include_str!("../src/fixtures/hooks/agy/stop.json"),
+        "stop-error" => include_str!("../src/fixtures/hooks/agy/stop-error.json"),
+        "status-line" => include_str!("../src/fixtures/hooks/agy/status-line.json"),
+        other => panic!("no agy fixture called {other}"),
+    };
+    let mut payload: Json = serde_json::from_str(text).unwrap();
+    payload["cwd"] = fixture.repo.to_string_lossy().to_string().into();
+    payload
+}
+
+fn agy_hook(fixture: &Fixture, payload: &Json) -> std::process::Output {
+    let mut command = fixture.command(["hook", "agy"]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn agy_relay(fixture: &Fixture, payload: &Json) -> std::process::Output {
+    let mut command = fixture.command(["hook", "agy", "--status-line"]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn agy_hooks_and_status_line_drive_a_session_through_waiting_subagents_and_done() {
+    let fx = fixture();
+
+    let out = agy_hook(&fx, &agy_sent(&fx, "session-start"));
+    quiet_success(&out);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "{}\n");
+    assert_eq!(rows(&fx)[0]["status"], "idle");
+    assert_eq!(rows(&fx)[0]["agent"], "agy");
+
+    let out = agy_hook(&fx, &agy_sent(&fx, "pre-invocation"));
+    quiet_success(&out);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "{}\n");
+    let after_prompt = rows(&fx);
+    assert_eq!(after_prompt[0]["status"], "running");
+    assert!(after_prompt[0]["lastPromptAt"].as_i64().unwrap() > 0);
+
+    // PreToolUse returns {"decision":"allow"} and records the tool activity; ask_question waits.
+    let out = agy_hook(&fx, &agy_sent(&fx, "pre-tool-use"));
+    quiet_success(&out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "{\"decision\":\"allow\"}\n"
+    );
+    assert_eq!(rows(&fx)[0]["activity"], "read_file: /work/repo/src/lib.rs");
+
+    let out = agy_hook(&fx, &agy_sent(&fx, "pre-tool-use-ask-question"));
+    quiet_success(&out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "{\"decision\":\"allow\"}\n"
+    );
+    assert_eq!(rows(&fx)[0]["status"], "waiting");
+    assert_eq!(rows(&fx)[0]["request"], "ask_question: Which fruit?");
+
+    // PostToolUse clears the wait; status line reports confirmation pending, model and context.
+    let out = agy_hook(&fx, &agy_sent(&fx, "post-tool-use"));
+    quiet_success(&out);
+    assert_eq!(rows(&fx)[0]["status"], "running");
+
+    let out = agy_relay(&fx, &agy_sent(&fx, "status-line"));
+    quiet_success(&out);
+    assert!(out.stdout.is_empty());
+    let sl = rows(&fx);
+    assert_eq!(sl[0]["status"], "waiting");
+    assert_eq!(sl[0]["model"], "Gemini 4 Neon (High)");
+    assert_eq!(sl[0]["contextPercent"], 14.0);
+    assert_eq!(sl[0]["subagents"].as_array().unwrap().len(), 1);
+
+    // Hook subagent start supersedes the status-line placeholder without double counting, and
+    // holds Stop until the subagent stops.
+    quiet_success(&agy_hook(&fx, &agy_sent(&fx, "subagent-session-start")));
+    assert_eq!(rows(&fx)[0]["subagents"].as_array().unwrap().len(), 1);
+    quiet_success(&agy_hook(&fx, &agy_sent(&fx, "stop")));
+    assert_eq!(rows(&fx)[0]["pendingStatus"], "done");
+    quiet_success(&agy_hook(&fx, &agy_sent(&fx, "subagent-stop")));
+    assert_eq!(rows(&fx)[0]["status"], "done");
+
+    // Error Stop records failed + error text as lastMessage.
+    quiet_success(&agy_hook(&fx, &agy_sent(&fx, "stop-error")));
+    let failed = rows(&fx);
+    assert_eq!(failed[0]["status"], "failed");
+    assert_eq!(failed[0]["lastMessage"], "Quota exceeded");
 }

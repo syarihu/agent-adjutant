@@ -73,4 +73,8 @@ fn a_config_dir_variable_that_says_something_is_used_as_given() {
         PathBuf::from("rel/cfg")
     );
     assert_eq!(dir_said(Some(" /cfg ")), Some(PathBuf::from(" /cfg ")));
+    assert_eq!(
+        agy_config_dir_from(home),
+        PathBuf::from("/home/a/.gemini/config")
+    );
 }

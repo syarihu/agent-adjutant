@@ -39,12 +39,72 @@ pub fn agent_session_of(
     let (Some(pid), Some(started)) = (identity.pid, anchor_of(identity.ps_started)) else {
         return Ok(None);
     };
-    // Newest first, so the first match is the one the process is on now.
-    Ok(agent_sessions_with(root, table)?.into_iter().find(|row| {
+    let rows = agent_sessions_with(root, table)?;
+    // Newest first, so the first match is the one the process is on now. Check direct matches
+    // before descendants so a child agent (e.g. a nested `agy -p`) cannot steal its parent's row.
+    if let Some(row) = rows.iter().find(|row| {
         row.pid == Some(pid)
             && anchor_of(row.ps_started.as_deref())
                 .is_some_and(|recorded| same_start(recorded, started) == Sameness::Same)
-    }))
+    }) {
+        return Ok(Some(row.clone()));
+    }
+    // Descendant fallback for wrapper shells: require that the row's own `(pid, psStarted)` still
+    // matches the live process in `table` (prevents a recycled pid with missing/unparseable
+    // `psStarted` from hijacking a worker), and pick the closest ancestor distance (breaking ties
+    // by newest-first order so a nested child cannot steal its parent's row).
+    let mut best: Option<(usize, AgentSession)> = None;
+    for row in rows {
+        let Some(row_pid) = row.pid else {
+            continue;
+        };
+        let Some(recorded) = anchor_of(row.ps_started.as_deref()) else {
+            continue;
+        };
+        if !table
+            .started(row_pid)
+            .is_some_and(|actual| same_start(&actual, recorded) == Sameness::Same)
+        {
+            continue;
+        }
+        let Some(depth) = ancestor_depth(table, row_pid, pid, started) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_depth, _)| depth < *best_depth)
+        {
+            best = Some((depth, row));
+        }
+    }
+    Ok(best.map(|(_, row)| row))
+}
+
+/// How many parent hops above `pid` the process `(target_pid, target_started)` sits in `table`,
+/// or `None` if it is not an ancestor: joins a session whose runner kept a wrapper shell as the
+/// recorded pid while the agent itself runs below it.
+fn ancestor_depth(
+    table: &ProcessTable,
+    pid: u32,
+    target_pid: u32,
+    target_started: &str,
+) -> Option<usize> {
+    let mut curr = pid;
+    let mut seen = std::collections::HashSet::new();
+    for depth in 1..=16 {
+        if curr <= 1 || !seen.insert(curr) {
+            return None;
+        }
+        let parent = table.parent(curr)?;
+        if parent == target_pid {
+            return table
+                .started(parent)
+                .is_some_and(|actual| same_start(&actual, target_started) == Sameness::Same)
+                .then_some(depth);
+        }
+        curr = parent;
+    }
+    None
 }
 
 /// The row of the agent a hub is running, from what the hub saved and recorded. `None` when it

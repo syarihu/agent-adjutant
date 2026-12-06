@@ -179,3 +179,85 @@ fn an_agent_with_no_saved_session_and_no_record_has_no_row() {
     assert!(hub_agent_session(dir.path(), &table(), "acme-widget").is_none());
     assert!(worker_agent_session(dir.path(), &table(), dir.path()).is_none());
 }
+
+#[test]
+fn a_child_agent_under_a_wrapper_process_joins_by_ancestor_while_a_direct_match_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    // Wrapper shell (pid 5, started "A") spawned agy (pid 15, started "C").
+    let table = ProcessTable::fixed_with_parents(Some(HashMap::from([
+        (5, (1, "A".to_string())),
+        (15, (5, "C".to_string())),
+        (25, (15, "D".to_string())),
+    ])));
+    let identity = AgentIdentity {
+        session_id: None,
+        pid: Some(5),
+        ps_started: Some("A"),
+    };
+    // Only the child row exists: walking up finds pid 5 with start "A".
+    put(dir.path(), &row("child-agy", Some(15), Some("C"), 10));
+    assert_eq!(
+        agent_session_of(dir.path(), &table, &identity)
+            .unwrap()
+            .map(|r| r.session_id)
+            .as_deref(),
+        Some("child-agy")
+    );
+    // A recycled wrapper pid (different start time) does not match.
+    let stale_identity = AgentIdentity {
+        session_id: None,
+        pid: Some(5),
+        ps_started: Some("Thu Jan  1 00:00:00 2026"),
+    };
+    let table_with_real_times = ProcessTable::fixed_with_parents(Some(HashMap::from([
+        (5, (1, "Thu Jan  1 00:00:09 2026".to_string())),
+        (15, (5, "Thu Jan  1 00:00:10 2026".to_string())),
+    ])));
+    put(
+        dir.path(),
+        &row("child-agy", Some(15), Some("Thu Jan  1 00:00:10 2026"), 10),
+    );
+    assert!(
+        agent_session_of(dir.path(), &table_with_real_times, &stale_identity)
+            .unwrap()
+            .is_none()
+    );
+
+    // When the parent process itself has a row, a newer nested child cannot steal it.
+    let dir2 = tempfile::tempdir().unwrap();
+    put(dir2.path(), &row("parent-agy", Some(5), Some("A"), 10));
+    put(dir2.path(), &row("nested-agy", Some(25), Some("D"), 20));
+    assert_eq!(
+        agent_session_of(dir2.path(), &table, &identity)
+            .unwrap()
+            .map(|r| r.session_id)
+            .as_deref(),
+        Some("parent-agy")
+    );
+
+    // Under a wrapper shell, the closer child (depth 1) beats a newer nested child (depth 2),
+    // and a row without a matching `ps_started` cannot hijack via a recycled child pid.
+    let dir3 = tempfile::tempdir().unwrap();
+    put(dir3.path(), &row("outer-agy", Some(15), Some("C"), 10));
+    put(dir3.path(), &row("nested-agy", Some(25), Some("D"), 20));
+    assert_eq!(
+        agent_session_of(dir3.path(), &table, &identity)
+            .unwrap()
+            .map(|r| r.session_id)
+            .as_deref(),
+        Some("outer-agy")
+    );
+
+    let dir4 = tempfile::tempdir().unwrap();
+    let now = now_secs();
+    put(dir4.path(), &row("no-anchor", Some(15), None, now));
+    put(
+        dir4.path(),
+        &row("unparseable-anchor", Some(15), Some("not-a-date"), now),
+    );
+    assert!(
+        agent_session_of(dir4.path(), &table, &identity)
+            .unwrap()
+            .is_none()
+    );
+}

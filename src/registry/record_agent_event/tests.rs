@@ -1027,6 +1027,8 @@ fn draw(
             context_percent,
             five_hour,
             seven_day,
+            status: None,
+            subagents: None,
         },
         at,
     )
@@ -1499,4 +1501,191 @@ fn a_side_file_is_readable_by_its_owner_only() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+fn agy_draw(
+    at: i64,
+    status: Option<StatusLineState>,
+    subagents: Option<Vec<StatusLineSubagent>>,
+) -> AgentEvent {
+    AgentEvent {
+        agent: "agy".to_string(),
+        hook: HookEvent::StatusLine {
+            model: Some("Gemini 4 Neon (High)".to_string()),
+            context_percent: Some(15.0),
+            five_hour: None,
+            seven_day: None,
+            status,
+            subagents,
+        },
+        ..event(HookEvent::SessionStart, at)
+    }
+}
+
+#[test]
+fn agy_status_line_creates_a_row_and_tracks_waiting_running_and_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // Failed alone does not create a row.
+    record(
+        root,
+        &agy_draw(T0, Some(StatusLineState::Failed), Some(vec![])),
+    );
+    assert!(!exists(root, "s1"));
+
+    // Idle creates a row, then Running -> Waiting -> Running -> Idle (= Done) transitions cleanly.
+    record(
+        root,
+        &agy_draw(T0 + 1, Some(StatusLineState::Idle), Some(vec![])),
+    );
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Idle));
+
+    record(
+        root,
+        &agy_draw(T0 + 2, Some(StatusLineState::Running), Some(vec![])),
+    );
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Running));
+
+    record(
+        root,
+        &agy_draw(T0 + 3, Some(StatusLineState::Waiting), Some(vec![])),
+    );
+    let waiting = read(root, "s1");
+    assert_eq!(waiting.status, Some(AgentStatus::Waiting));
+    assert_eq!(waiting.updated_at, Some(T0 + 3));
+
+    // Repeated waiting keeps updatedAt unchanged.
+    record(
+        root,
+        &agy_draw(T0 + 5, Some(StatusLineState::Waiting), Some(vec![])),
+    );
+    assert_eq!(read(root, "s1").updated_at, Some(T0 + 3));
+
+    // Answering moves back to Running; idle after Running finishes the turn as Done.
+    record(
+        root,
+        &agy_draw(T0 + 6, Some(StatusLineState::Running), Some(vec![])),
+    );
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Running));
+    record(
+        root,
+        &agy_draw(T0 + 7, Some(StatusLineState::Idle), Some(vec![])),
+    );
+    let done = read(root, "s1");
+    assert_eq!(done.status, Some(AgentStatus::Done));
+    assert_eq!(done.updated_at, Some(T0 + 7));
+
+    // A later idle status-line draw does not clobber Done or Failed.
+    record(
+        root,
+        &agy_draw(T0 + 8, Some(StatusLineState::Idle), Some(vec![])),
+    );
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Done));
+    assert_eq!(read(root, "s1").updated_at, Some(T0 + 7));
+    record(
+        root,
+        &event(HookEvent::StopFailure { message: None }, T0 + 9),
+    );
+    record(
+        root,
+        &agy_draw(T0 + 10, Some(StatusLineState::Idle), Some(vec![])),
+    );
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Failed));
+}
+
+#[test]
+fn agy_status_line_keeps_an_ask_question_wait_until_cleared_by_hook_or_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ask = AgentEvent {
+        agent: "agy".to_string(),
+        summary: Some("ask_question: Which one?".to_string()),
+        ..event(HookEvent::PermissionRequest, T0)
+    };
+    record(root, &ask);
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Waiting));
+    assert_eq!(
+        read(root, "s1").request.as_deref(),
+        Some("ask_question: Which one?")
+    );
+
+    // Status line reporting tool_use / working while ask_question is up does not clear the wait.
+    record(
+        root,
+        &agy_draw(T0 + 2, Some(StatusLineState::Running), Some(vec![])),
+    );
+    let still = read(root, "s1");
+    assert_eq!(still.status, Some(AgentStatus::Waiting));
+    assert_eq!(still.request.as_deref(), Some("ask_question: Which one?"));
+
+    // PostToolUse after answering clears the wait.
+    record(root, &event(HookEvent::PostToolUse, T0 + 5));
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Running));
+    assert_eq!(read(root, "s1").request, None);
+}
+
+#[test]
+fn agy_status_line_subagents_never_double_count_hook_tracked_subagents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sl_sub = vec![StatusLineSubagent {
+        id: "research:Codebase Researcher".to_string(),
+        kind: Some("Codebase Researcher".to_string()),
+    }];
+
+    // Status line alone tracks the running sub-agent; a later draw with `subagents: None` keeps it.
+    record(
+        root,
+        &agy_draw(T0, Some(StatusLineState::Running), Some(sl_sub.clone())),
+    );
+    record(
+        root,
+        &agy_draw(T0 + 1, Some(StatusLineState::Running), None),
+    );
+    let row = read(root, "s1");
+    assert_eq!(row.subagents.len(), 1);
+    assert_eq!(
+        row.subagents[0].kind.as_deref(),
+        Some("Codebase Researcher")
+    );
+
+    // Once a hook-tracked sub-agent arrives, it supersedes the status-line placeholder.
+    let hook_start = AgentEvent {
+        agent: "agy".to_string(),
+        agent_id: Some("sub-uuid-1".to_string()),
+        ..event(HookEvent::SubagentStart, T0 + 2)
+    };
+    record(root, &hook_start);
+    let row = read(root, "s1");
+    assert_eq!(row.subagents.len(), 1);
+    assert_eq!(row.subagents[0].id, "sub-uuid-1");
+
+    // A held StopFailure is not wiped by a concurrent status-line Running or Idle draw.
+    record(
+        root,
+        &event(HookEvent::StopFailure { message: None }, T0 + 3),
+    );
+    record(
+        root,
+        &agy_draw(T0 + 4, Some(StatusLineState::Running), Some(sl_sub.clone())),
+    );
+    record(
+        root,
+        &agy_draw(T0 + 5, Some(StatusLineState::Idle), Some(sl_sub)),
+    );
+    let row = read(root, "s1");
+    assert_eq!(row.subagents.len(), 1);
+    assert_eq!(row.subagents[0].id, "sub-uuid-1");
+    assert_eq!(row.pending_status, Some(AgentStatus::Failed));
+
+    // Hook SubagentStop applies the held Failed status and clears the sub-agent.
+    let hook_stop = AgentEvent {
+        agent: "agy".to_string(),
+        agent_id: Some("sub-uuid-1".to_string()),
+        ..event(HookEvent::SubagentStop, T0 + 6)
+    };
+    record(root, &hook_stop);
+    let row = read(root, "s1");
+    assert!(row.subagents.is_empty());
+    assert_eq!(row.status, Some(AgentStatus::Failed));
 }

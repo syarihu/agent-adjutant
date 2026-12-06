@@ -50,3 +50,125 @@ pub fn parent_of(pid: u32) -> Option<u32> {
         .ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
+
+/// The parent pid and command name of `pid`, from one `ps` call.
+pub fn parent_and_comm(pid: u32) -> Option<(u32, String)> {
+    let out = Command::new("ps")
+        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| parse_ppid_comm(&String::from_utf8_lossy(&out.stdout)))
+        .flatten()
+}
+
+pub(super) fn parse_ppid_comm(output: &str) -> Option<(u32, String)> {
+    let line = output.lines().find(|l| !l.trim().is_empty())?.trim();
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0
+        || !line[digits..]
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let ppid = line[..digits].parse().ok()?;
+    let comm = line[digits..].trim();
+    (!comm.is_empty()).then(|| (ppid, comm.to_string()))
+}
+
+fn comm_matches(comm: &str, names: &[&str]) -> bool {
+    let base = Path::new(comm.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(comm.trim())
+        .trim_start_matches('-');
+    names.contains(&base)
+}
+
+/// The nearest ancestor of this process whose executable basename is in `names`.
+///
+/// Used by `adj hook agy`, where the agent gives a hook no pid environment variable but runs
+/// hooks and status-line scripts as children of its own process.
+pub fn ancestor_pid_matching(names: &[&str]) -> Option<u32> {
+    #[cfg(unix)]
+    let start = std::os::unix::process::parent_id();
+    #[cfg(not(unix))]
+    let start = parent_of(std::process::id())?;
+    ancestor_pid_matching_with(start, names, parent_and_comm)
+}
+
+/// `ancestor_pid_matching`, starting at `start_pid` and asking `lookup` for each process's
+/// `(ppid, comm)` (rule 7).
+pub fn ancestor_pid_matching_with(
+    start_pid: u32,
+    names: &[&str],
+    lookup: impl Fn(u32) -> Option<(u32, String)>,
+) -> Option<u32> {
+    let mut pid = start_pid;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..16 {
+        if pid <= 1 || !seen.insert(pid) {
+            return None;
+        }
+        let (ppid, comm) = lookup(pid)?;
+        if comm_matches(&comm, names) {
+            return Some(pid);
+        }
+        pid = ppid;
+    }
+    None
+}
+
+#[cfg(test)]
+mod proc_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn ppid_and_comm_are_split_even_with_spaces_in_the_path() {
+        assert_eq!(
+            parse_ppid_comm("  68390 /Users/a b/.local/bin/agy\n"),
+            Some((68390, "/Users/a b/.local/bin/agy".to_string()))
+        );
+        assert_eq!(
+            parse_ppid_comm("90576 agy"),
+            Some((90576, "agy".to_string()))
+        );
+        assert_eq!(parse_ppid_comm(""), None);
+        assert_eq!(parse_ppid_comm("90576   "), None);
+        assert_eq!(parse_ppid_comm("90576abc"), None);
+        assert_eq!(parse_ppid_comm("abc agy"), None);
+    }
+
+    #[test]
+    fn ancestor_walk_returns_the_nearest_matching_process_and_stops_on_cycles() {
+        let tree = HashMap::from([
+            (400u32, (300u32, "/bin/sh".to_string())),
+            (300, (200, "/Users/u/.local/bin/agy".to_string())),
+            (200, (100, "agy".to_string())),
+            (100, (1, "-zsh".to_string())),
+        ]);
+        // Nearest `agy` wins over an outer `agy`.
+        assert_eq!(
+            ancestor_pid_matching_with(400, &["agy", "antigravity"], |p| tree.get(&p).cloned()),
+            Some(300)
+        );
+        // No match stops at pid 1.
+        assert_eq!(
+            ancestor_pid_matching_with(100, &["agy"], |p| tree.get(&p).cloned()),
+            None
+        );
+        // A cycle does not loop.
+        let cycle = HashMap::from([
+            (10u32, (20u32, "sh".to_string())),
+            (20, (10, "sh".to_string())),
+        ]);
+        assert_eq!(
+            ancestor_pid_matching_with(10, &["agy"], |p| cycle.get(&p).cloned()),
+            None
+        );
+    }
+}

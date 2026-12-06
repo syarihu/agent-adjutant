@@ -75,7 +75,7 @@ keys this binary does not know are kept in `other`, as `WorkerRecord.other` does
 | Key | What |
 |---|---|
 | `sessionId` | The key, as above |
-| `agent` | `claude` first; `codex` and `agy` later |
+| `agent` | `claude`, `codex` or `agy` |
 | `status` | `idle`, `running`, `waiting`, `done` or `failed` |
 | `pendingStatus` | A `done` or `failed` held back while sub-agents run |
 | `cwd`, `worktree` | The payload's `cwd` and its `git rev-parse --show-toplevel` (absent outside git; the row is still written) |
@@ -162,10 +162,12 @@ root rather than a `Context`, because the receiver loads no config (below).
 ## Receiving hooks
 
 One hidden command, `adj hook <agent>`, reads the payload from stdin and takes the event from the
-payload's `hook_event_name`, so every entry in the generated settings is the same command. It lives
-in `transport/cli/hook.rs`, calls `registry::record_agent_event`, and prints only what the event's
-contract needs (Claude Code: `{}` for `PermissionRequest`, nothing otherwise; Codex: nothing at all,
-see [Codex](#codex)).
+payload's `hook_event_name` (`hookEventName` for Antigravity), so every entry in the generated
+settings is the same command. It lives in `transport/cli/hook.rs`, calls
+`registry::record_agent_event`, and prints only what the event's contract needs (Claude Code: `{}`
+for `PermissionRequest`, nothing otherwise; Codex: nothing at all, see [Codex](#codex);
+Antigravity: `{"decision":"allow"}` for `PreToolUse`, `{}` for other hook events, and nothing for
+`--status-line`, see [Antigravity](#antigravity)).
 
 It runs after every tool call, so it must be fast and must not fail the agent:
 
@@ -383,8 +385,9 @@ hook files. Their differences, from proctor's guides, decide the details of thos
 - Codex treats hook stdout as a decision, so its hook must print nothing; it asks the user to trust
   new hook commands; it has no `StopFailure`; its rows rely on the 24-hour rule unless a pid is
   found.
-- Antigravity has no hook for waiting on approval (proctor polls its conversation store) and reports
-  sub-agents only through `PreToolUse` on `invoke_subagent`.
+- Antigravity uses a named-hook map in `~/.gemini/config/hooks.json`, carries camelCase payloads
+  with `rootConversationId` for sub-agents, has no `SessionEnd` hook, and reports tool confirmation
+  dialogs through its custom `statusLine` (`tool_confirmation_pending`) rather than a hook.
 
 ### Codex
 
@@ -407,12 +410,57 @@ existing entries are kept, a rerun changes nothing, and `--remove` takes out onl
   and trust the hooks again.
 - Codex's `Stop` carries `last_assistant_message`, and the row records it as Claude Code's does.
 - Codex gives a hook no pid, so a row has none and is aged out by the 24-hour rule.
-- `--status-line` is Claude Code's; with `codex` it only says so on stderr.
+- `--status-line` is for Claude Code and Antigravity; with `codex` it only says so on stderr.
 
-**Antigravity is still pending**, as a follow-up: `adj setup agy` and its receiver are not there yet. Its last message is recorded when the receiver lands ([#520](https://github.com/syarihu/agent-adjutant/issues/520)).
+### Antigravity
+
+Confirmed against Antigravity CLI (`agy`) 1.5.25. `adj setup agy` writes an `"adjutant"` named
+entry into `~/.gemini/config/hooks.json` (Antigravity does not load hooks from `settings.json` or
+`--settings`), keeping other named hooks intact; a rerun changes nothing, a moved binary is
+rewritten in place, and `--remove` removes only adjutant's entries (dropping the `"adjutant"` key
+once empty).
+
+- Five events run `adj hook agy --global`: `SessionStart`, `PreInvocation`, `PreToolUse` and
+  `PostToolUse` (the two tool events in matcher `*` groups; the other three as flat handler
+  arrays), and `Stop`.
+- Payloads use camelCase (`conversationId`, `rootConversationId`, `hookEventName`, `cwd`,
+  `toolCall`, `invocationNum`, `lastUserInput`, `terminationReason`, `error`).
+- Stdout contract: `PreToolUse` prints `{"decision":"allow"}` (delegates to the next hook or
+  default policy without auto-approving), and every other hook event prints `{}`.
+- Sub-agents (since `agy` 1.5.22): a sub-agent's hooks carry `rootConversationId != conversationId`,
+  so the receiver routes them onto the parent row (`session_id = rootConversationId`,
+  `agent_id = conversationId`), mapping `SessionStart` to `SubagentStart`, `Stop` to `SubagentStop`,
+  and `PreToolUse` / `PostToolUse` to sub-agent activity.
+- `PreInvocation` fires before every model call in a turn (`invocationNum: 0, 1, 2, …`). Only
+  `invocationNum == 0` with a non-wake `lastUserInput` records `lastPromptAt`, so mid-turn tool
+  continuations do not look like new user input.
+- `PreToolUse` on `ask_question` records `waiting` with `ask_question: <first question>` as
+  `request`; other `PreToolUse` calls record `running` and `activity`. `PostToolUse` with a
+  non-empty `error` maps to `PostToolUseFailure`.
+- `Stop` with `terminationReason` set to `"ERROR"` or a non-empty `error` records `failed` (with `error` as
+  `lastMessage`); normal `Stop` records `done` (Antigravity's `Stop` payload carries no
+  `last_assistant_message`).
+- **Status line (`adj hook agy --status-line`).** Antigravity has no hook for tool confirmation
+  dialogs, so no poller of its conversation store is needed: piping stdin from a custom
+  `statusLine` script in `~/.gemini/antigravity-cli/settings.json` to `adj hook agy --status-line`
+  (which prints nothing) records `waiting` on `tool_confirmation_pending: true`, `running` / `idle`
+  / `failed` from `agent_state` (preserving `done` / `failed` when a later `idle` draw arrives, and
+  preserving an in-flight `ask_question` wait while `agent_state` reports `tool_use`), running
+  `subagents` (tagged with a `status-line:` prefix so hook-tracked UUID sub-agents supersede them
+  without double counting), `model`, and `context_window.used_percentage`. Unlike Claude Code's
+  status line, it creates a row on `idle` / `running` / `waiting` once `conversation_id` is
+  non-empty, which also covers resumed sessions where `SessionStart` does not fire.
+- **Process join and liveness.** Antigravity has no `--session-id` flag and sets no pid variable
+  for hooks, nor does it have a `SessionEnd` hook. `adj hook agy` (both normal hooks and
+  `--status-line`) walks up its parent processes to find the nearest `agy` / `antigravity` process
+  and records its `(pid, psStarted)`. That lets `registry::agent_session_of` join the row to a
+  worker or hub record by `(pid, psStarted)` (directly when `exec` replaced the launcher, or by
+  walking ancestors in `ProcessTable` when a wrapper shell stays between them) and lets
+  `agent_session_dead` prune the row as soon as `agy` exits.
 
 adjutant runs Codex as `Agent::Generic` today, and a `Generic` session gets no injection; its row
-comes from the global hooks above.
+comes from the global hooks above. Antigravity (`Agent::Agy`) likewise has no per-session hook
+flag, so its row comes from `adj setup agy` and optionally `adj hook agy --status-line`.
 
 ## How adjutant uses it
 
@@ -488,7 +536,7 @@ is listed so the ledger carries what it will need.
   `new Notification(title, {body, tag: 'notice-<id>'})`. A notice not taken within 100 seconds is taken by the server's watch
   and rung through `terminal-notifier` if installed, else dropped. The open-terminal check is per process: a terminal open on one board does
   not stop another process that wins the claim. The announcement runs the configured `notification` (`"{name} is waiting:
-  {request}"`, or `"{name} is asking: {question}"` for an AskUserQuestion), and `/api/state` and
+  {request}"`, or `"{name} is asking: {question}"` for `AskUserQuestion` / `ask_question`), and `/api/state` and
   `/api/boards` carry every wait as `waits`. On the resident server the page lists each as a 新着 item of its session's row in
   「いまの仕事」 (whose middle column is that session's terminal), counts it in the badge on the sidebar's 「いまの仕事」 tab, and rings its own
   desktop notification for the ones that are not `quiet`, which opens that session in 「いまの仕事」 when clicked. A board served
