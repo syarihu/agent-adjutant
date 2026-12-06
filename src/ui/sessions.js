@@ -286,11 +286,12 @@ function boardTaskTitle(s, ask) {
 function sessionTip(s, st, data = state) {
   const { title } = sessionTitle(s, false, data);
   const where = s.kind === 'hub' ? '' : `${sessionKey(s, data)}${s.branch ? ` (${s.branch})` : ''}`;
+  const who = sessionAgentTip(s);
   const sub = st ? [STATE_LABEL[st], s.present ? lastOutputText(s, data) : null].filter(Boolean).join(' · ') : '';
   // The ledger's own word, as it was written: only here and in the panel, and never as a class.
   const said = s.present && s.agentSession?.status ? `エージェントの報告: ${s.agentSession.status}` : '';
   const noRow = s.present && !s.agentSession ? unknownWhy(s) : '';
-  return [title, where, s.title && s.title !== title && s.kind !== 'hub' ? s.title : '', sub, agentText(s, data), said, noRow].filter(Boolean).join('\n');
+  return [title, where, s.title && s.title !== title && s.kind !== 'hub' ? s.title : '', who, sub, agentText(s, data), said, noRow].filter(Boolean).join('\n');
 }
 
 /* What a row says under its title: what it asks permission for, else the last line the session
@@ -306,6 +307,57 @@ function sessionLastText(s, data) {
   if (asks) return add(requestText(s));
   if (s.lastLine) return add(s.lastLine);
   return agentText(s, data) || add(when ? `最後の出力: ${when}` : '');
+}
+
+/* The raw model string of a session: what the live ledger row reports when present, else the
+   model resolved by the server from the saved session or runner template. Blank strings count
+   as absent. */
+function sessionModel(s) {
+  if (!s) return '';
+  const live = s.present ? s.agentSession?.model : '';
+  return (typeof live === 'string' && live.trim()) || (typeof s.model === 'string' && s.model.trim()) || '';
+}
+
+/* Turn a known Claude model id (or short alias) into a short display name like `Opus 5.5`
+   so narrow rows do not repeat `claude / claude-...` or lose the version to a date suffix.
+   Already-formatted display names (`Opus 4.6`, `Opus 4.6 (1M context)`) and non-Claude ids
+   (`gpt-5-codex`, `gemini-2.5-pro`) pass through unchanged. */
+function modelDisplayName(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return '';
+  const cap = w => w[0].toUpperCase() + w.slice(1).toLowerCase();
+  const alias = text.match(/^(opus|sonnet|haiku)(\[[^\]]+\])?$/i);
+  if (alias) return alias[2] ? `${cap(alias[1])} ${alias[2]}` : cap(alias[1]);
+  const claude = text.match(
+    /^(?:(?:[a-z0-9-]+\.)*anthropic\.)?claude-(?:(\d{1,2})(?:-(\d{1,2}))?-(opus|sonnet|haiku)|(opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?)(?:[-@]\d{8}|-latest)?(?:-v\d+:\d+)?(\[[^\]]+\])?$/i,
+  );
+  if (!claude) return text;
+  const family = cap(claude[3] || claude[4]);
+  const major = claude[1] || claude[5];
+  const minor = claude[2] || claude[6];
+  const suffix = claude[7] ? ` ${claude[7]}` : '';
+  return `${family} ${minor ? `${major}.${minor}` : major}${suffix}`;
+}
+
+/* How a session's agent and model read together: `claude / Opus 5.5`, or the agent alone
+   when no model is known. */
+function sessionAgentLabel(s) {
+  if (!s) return '';
+  const agent = typeof s.agent === 'string' ? s.agent.trim() : '';
+  const model = modelDisplayName(sessionModel(s));
+  if (agent && model) return `${agent} / ${model}`;
+  return agent || model;
+}
+
+/* Full agent/model text for tooltips when a model is known (empty when only the agent is
+   shown). When a model id was shortened to a display name, keeps the raw id beside it. */
+function sessionAgentTip(s) {
+  const raw = sessionModel(s);
+  if (!raw) return '';
+  const agent = typeof s.agent === 'string' ? s.agent.trim() : '';
+  const display = modelDisplayName(raw);
+  const modelPart = display !== raw ? `${display} (${raw})` : raw;
+  return agent ? `${agent} / ${modelPart}` : modelPart;
 }
 
 /* The element `html` makes. */

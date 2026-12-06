@@ -1329,6 +1329,7 @@ fn session(id: &str, backend: &str, window: Option<&str>, present: bool) -> Sess
         id: id.to_string(),
         kind: "worker".to_string(),
         agent: "claude".to_string(),
+        model: None,
         terminal: SessionTerminal {
             backend: backend.to_string(),
             socket: Some("adj-test".to_string()),
@@ -1655,6 +1656,100 @@ fn the_last_message_of_a_session_is_read_through_the_boards_join() {
     assert_eq!(read.at, Some(at));
     assert_eq!(read.text.as_deref(), Some(whole.as_str()));
     assert!(read.whole);
+}
+
+#[test]
+fn board_session_resolves_model_from_ledger_saved_session_and_runner() {
+    use crate::kernel::config::Settings;
+    use crate::registry::{AgentEvent, HookEvent, record_agent_event};
+    let sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(&main).unwrap();
+    crate::testing::init_repo(&main, "main");
+    let record = crate::registry::worker_record_path(&main);
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let me = std::process::id();
+    std::fs::write(&record, json!({"pid": me, "task": "WID-5"}).to_string()).unwrap();
+    let session_file = main.join(".claude").join("adjutant-session.json");
+    std::fs::write(&session_file, json!({"sessionId": "agent-m"}).to_string()).unwrap();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: main.to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let server = Server {
+        ctx: crate::registry::context_of(repo).unwrap(),
+        token: String::new(),
+        port: 0,
+        resident: false,
+        jules: Arc::default(),
+        hub_titles: Arc::default(),
+        last_lines: Arc::default(),
+        prompts: Arc::default(),
+        diffs: Arc::default(),
+        machine: Default::default(),
+        terminals: Arc::default(),
+        pr_poll: None,
+        waits: Arc::default(),
+    };
+    let settings = Settings {
+        agent_runner: Some("agy --model gemini-2.5-pro -i {prompt}".to_string()),
+        ..Settings::default()
+    };
+
+    // 1. Neither ledger nor saved session has a model -> falls back to runner's static --model.
+    let s = board_session(&server, &settings, "worker-main").unwrap();
+    assert_eq!(s.agent, "agy");
+    assert_eq!(s.model.as_deref(), Some("gemini-2.5-pro"));
+
+    // 2. Saved session model overrides the runner's static --model.
+    std::fs::write(
+        &session_file,
+        json!({"sessionId": "agent-m", "model": "claude-opus-5-5"}).to_string(),
+    )
+    .unwrap();
+    let s = board_session(&server, &settings, "worker-main").unwrap();
+    assert_eq!(s.model.as_deref(), Some("claude-opus-5-5"));
+
+    // 3. Live ledger model overrides the saved session model.
+    let at = crate::infra::clock::now_secs();
+    let event = |hook: HookEvent| AgentEvent {
+        agent: "claude".to_string(),
+        session_id: "agent-m".to_string(),
+        hook,
+        agent_id: None,
+        agent_type: None,
+        cwd: Some(main.to_string_lossy().to_string()),
+        summary: None,
+        pid: Some(me),
+        config_dir: None,
+        at,
+    };
+    record_agent_event(&sandbox.state(), &event(HookEvent::SessionStart)).unwrap();
+    record_agent_event(
+        &sandbox.state(),
+        &event(HookEvent::StatusLine {
+            model: Some("Opus 5.5".to_string()),
+            context_percent: None,
+            five_hour: None,
+            seven_day: None,
+        }),
+    )
+    .unwrap();
+    let s = board_session(&server, &settings, "worker-main").unwrap();
+    assert_eq!(s.model.as_deref(), Some("Opus 5.5"));
+
+    // 4. When stopped (no worker record), falls back to the saved session model.
+    std::fs::remove_file(&record).unwrap();
+    let s = board_session(&server, &settings, "worker-main").unwrap();
+    assert!(!s.present);
+    assert!(s.agent_session.is_none());
+    assert_eq!(s.model.as_deref(), Some("claude-opus-5-5"));
 }
 
 // ── resident config reload ──────────────────────────────────────────

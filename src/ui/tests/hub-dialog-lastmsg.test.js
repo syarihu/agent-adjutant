@@ -29,6 +29,7 @@ const ctx = vm.createContext({
 });
 vm.runInContext([
   read('util.js'),
+  ...['sessionModel', 'modelDisplayName'].map(n => cut(read('sessions.js'), new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))),
   cut(read('card-dialog.js'), /^const expandAttrs = [\s\S]*?;\nconst expandBtnHtml = [\s\S]*?;\n/m),
   cut(read('sessions-side.js'), /^const LAST_MESSAGE_SHOWN_CHARS = [^\n]*\n/m),
   cut(read('sessions-side.js'), /^const lastMessageKey = [^\n]*\n/m),
@@ -60,6 +61,15 @@ test('agentFactsHtml draws the whole long message when expanded, and the cut one
   const plain = ctx.agentFactsHtml(s);
   assert.ok(plain.includes('class="tp-lastmsg"'));
   assert.ok(!plain.includes('END') && !plain.includes('line 299'), 'the panel form is the cut text');
+});
+
+test('agentFactsHtml shows the session model from fallback even without a ledger row', () => {
+  const withoutRow = ctx.agentFactsHtml({ id: 'w1', present: true, agent: 'agy', model: 'gemini-2.5-pro' });
+  assert.ok(withoutRow.includes('モデル') && withoutRow.includes('gemini-2.5-pro'), withoutRow);
+  const withRowFallback = ctx.agentFactsHtml({ id: 'w1', present: true, agent: 'claude', model: 'claude-opus-5-5', agentSession: { status: 'running' } });
+  assert.ok(withRowFallback.includes('Opus 5.5') && withRowFallback.includes('title="claude-opus-5-5"'), withRowFallback);
+  const stopped = ctx.agentFactsHtml({ id: 'w1', present: false, agent: 'claude', model: 'claude-opus-5-5' });
+  assert.strictEqual(stopped, '');
 });
 
 test('workHubInfoHtml asks for the whole text, draws the expanded body and drops the expand button', () => {

@@ -281,14 +281,15 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-row[aria-current="true"] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-radius: var(--md-shape-corner-lg); }
 .wk-row[aria-current="true"]:hover { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-hover), var(--md-sys-color-secondary-container)); }
 .wk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.wk-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font: var(--md-sys-typescale-label-small); color: var(--md-sys-color-on-surface-variant); }
-.wk-sep { opacity: .7; }
-.wk-who { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
-.wk-agent-icon { font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
+.wk-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font: var(--md-sys-typescale-label-small); color: var(--md-sys-color-on-surface-variant); }
+.wk-sep { flex: none; opacity: .7; }
+.wk-who { display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.wk-who-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-agent-icon { flex: none; font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
 .wk-agent-icon[data-agent="claude"] { color: var(--wk-agent-claude); }
 .wk-agent-icon[data-agent="codex"] { color: var(--wk-agent-codex); }
 .wk-agent-icon[data-agent="gemini"] { color: var(--wk-agent-gemini); }
-.wk-hk { font-weight: 700; color: var(--md-sys-color-tertiary); }
+.wk-hk { flex: none; white-space: nowrap; font-weight: 700; color: var(--md-sys-color-tertiary); }
 .wk-row[aria-current="true"] .wk-hk { color: inherit; }
 .wk-row[aria-current="true"] .wk-agent, .wk-row[aria-current="true"] .wk-meta { color: inherit; }
 /* The state is told by the icon's container, not by the colour of the title. */
@@ -417,7 +418,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
   #wk-groups .wk-acts { opacity: 0; transition: opacity var(--md-sys-motion-spring-fast-effects-duration) var(--md-sys-motion-spring-fast-effects); }
   #wk-groups :is(.wk-band-row, .wk-hubhead):is(:hover, :focus-within) .wk-acts { opacity: 1; }
 }
-.wk-ctx { display: inline-flex; align-items: center; gap: 4px; }
+.wk-ctx { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
 .wk-ctx-bar { width: 38px; height: 4px; border-radius: 2px; background: var(--md-sys-color-surface-container-highest); overflow: hidden; }
 .wk-ctx-bar i { display: block; height: 100%; background: var(--md-sys-color-primary); }
 .wk-ctx.warn .wk-ctx-bar i { background: var(--md-sys-color-warning); }

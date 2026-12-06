@@ -73,7 +73,7 @@ function taskDetailParts(task, pick = {}) {
     waiting,
     review: gateForTab(task, 'review', all, pick),
     check: gateForTab(task, 'check', all, pick),
-    agent: own ? [own.agent, own.agentSession?.model].filter(Boolean).join(' · ') : '',
+    agent: sessionAgentLabel(own),
   };
   const frame = tocDialogHtml({
     sub: taskDetailSub(task, { repo: workRepoName(board?.nwo || ''), phase: agentLabel(agentColOf(task)) }),

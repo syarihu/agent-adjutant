@@ -726,11 +726,12 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null) {
   const { s, st, data, task } = r;
   const a = s.present ? s.agentSession || {} : {};
   const ctx = a.contextPercent != null ? workPercent(a.contextPercent) : null;
-  const who = [esc(s.agent), a.model ? esc(a.model) : ''].filter(Boolean).join(' · ');
+  const who = sessionAgentLabel(s);
+  const whoTip = sessionAgentTip(s);
   const ctxHtml = ctx == null ? '' : `<span class="wk-ctx${ctx >= 90 ? ' crit' : ctx >= 70 ? ' warn' : ''}" title="コンテキスト ${ctx}%">Context: ${ctx}%<span class="wk-ctx-bar"><i style="width:${ctx}%"></i></span></span>`;
   const agentLine = [
     r.isHub ? `<span class="wk-hk">${esc(workHubKind(r, named))}</span>` : '',
-    who ? `<span class="wk-who"><span class="material-symbols-outlined wk-agent-icon" data-agent="${workAgentTone(s.agent)}" aria-hidden="true">terminal</span>${who}</span>` : '',
+    who ? `<span class="wk-who"${whoTip ? ` title="${esc(whoTip)}"` : ''}><span class="material-symbols-outlined wk-agent-icon" data-agent="${workAgentTone(s.agent)}" aria-hidden="true">terminal</span><span class="wk-who-text">${esc(who)}</span></span>` : '',
     ctxHtml,
   ].filter(Boolean).join('<span class="wk-sep" aria-hidden="true">·</span>');
   const label = sessionLabel(s, false, data);
@@ -1554,7 +1555,7 @@ function workTermMoreItems(s) {
    A hub's has its status in one line; the buttons are on a row under the title, at its right end (a task's Issue and PR, then `workTermHeadActsHtml`, for a task with answered
    questions 「質問と回答」, which opens the sidebar of qa-side-view.js, and last a worker's ⋯ menu, clicked in work-term-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
 function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null) {
-  const agent = own ? [own.agent, own.agentSession?.model].filter(Boolean).join(' · ') : '';
+  const agent = sessionAgentLabel(own || sel?.session || free);
   const stateWord = own && own.kind !== 'hub' ? STATE_LABEL[sessionState(own)] || '' : '';
   let main = workTermTitleHtml(sel, free, agent, stateWord);
   if (!main) return '';

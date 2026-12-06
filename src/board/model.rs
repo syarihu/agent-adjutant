@@ -30,6 +30,11 @@ pub struct Session {
     pub kind: String,
     /// Agent binary / harness name (e.g. "claude", "agy"), derived from the runner template.
     pub agent: String,
+    /// Model the session uses: the live model from `agentSession` when present, else the model
+    /// saved in the session record (`.claude/adjutant-session.json`), else a static `--model` /
+    /// `-m` flag in the runner template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Where the session runs.
     pub terminal: SessionTerminal,
     /// The hub this session belongs to (e.g. "hub", "hub-ALPHA-233"). None for hubs themselves.
@@ -413,6 +418,7 @@ mod tests {
             id: "worker-a".to_string(),
             kind: "worker".to_string(),
             agent: "claude".to_string(),
+            model: None,
             terminal: SessionTerminal {
                 backend: "tmux".to_string(),
                 socket: None,
@@ -450,6 +456,7 @@ mod tests {
         };
         let bare = serde_json::to_value(&session).unwrap();
         for key in [
+            "model",
             "phases",
             "lastActivityAt",
             "lastLine",
@@ -465,6 +472,7 @@ mod tests {
         ] {
             assert!(bare.get(key).is_none(), "{key} should be left out");
         }
+        session.model = Some("Opus 5".to_string());
         session.phases = vec![("plan".to_string(), 123), ("verify".to_string(), 456)];
         session.last_activity_at = Some(99);
         session.last_line = Some("Running tests".to_string());
@@ -529,6 +537,7 @@ mod tests {
             state: "draft".to_string(),
         });
         let full = serde_json::to_value(&session).unwrap();
+        assert_eq!(full["model"], "Opus 5");
         assert_eq!(full["agentSession"]["sessionId"], "agent-1");
         assert_eq!(full["agentSession"]["status"], "waiting");
         assert_eq!(full["agentSession"]["updatedAt"], 7);

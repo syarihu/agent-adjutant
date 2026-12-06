@@ -10,7 +10,7 @@ const ctx = vm.createContext({ state: {}, BASE: '' });
 for (const file of ['util.js', 'sessions.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
 }
-const { ledgerState, sessionState, sessionTip, unknownWhy, passedGate, sessionLastText } = ctx;
+const { ledgerState, sessionState, sessionTip, unknownWhy, passedGate, sessionLastText, sessionModel, modelDisplayName, sessionAgentLabel, sessionAgentTip } = ctx;
 const table = name => vm.runInContext(name, ctx);
 const gateFirst = s => table('gateFirst')(s);
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -261,4 +261,44 @@ test('a session with no task and no terminal keeps the panel', () => {
   const c = openWith({ hasSession: () => false });
   assert.deepStrictEqual(c.panel, [['session:w1', 'detail']]);
   assert.deepStrictEqual(c.detail, []);
+});
+
+test('modelDisplayName shortens known Claude model ids and aliases and leaves other names as-is', () => {
+  assert.strictEqual(modelDisplayName('Opus 5.5'), 'Opus 5.5');
+  assert.strictEqual(modelDisplayName('Opus 4.6 (1M context)'), 'Opus 4.6 (1M context)');
+  assert.strictEqual(modelDisplayName('opus'), 'Opus');
+  assert.strictEqual(modelDisplayName('sonnet[1m]'), 'Sonnet [1m]');
+  assert.strictEqual(modelDisplayName('claude-opus-5-5'), 'Opus 5.5');
+  assert.strictEqual(modelDisplayName('claude-opus-4-6[1m]'), 'Opus 4.6 [1m]');
+  assert.strictEqual(modelDisplayName('claude-opus-4-20250514'), 'Opus 4');
+  assert.strictEqual(modelDisplayName('claude-sonnet-4-5-20250929'), 'Sonnet 4.5');
+  assert.strictEqual(modelDisplayName('claude-3-7-sonnet-20250219'), 'Sonnet 3.7');
+  assert.strictEqual(modelDisplayName('claude-3-5-sonnet-latest'), 'Sonnet 3.5');
+  assert.strictEqual(modelDisplayName('claude-3-opus-20240229'), 'Opus 3');
+  assert.strictEqual(modelDisplayName('us.anthropic.claude-sonnet-4-5-20250929-v1:0'), 'Sonnet 4.5');
+  assert.strictEqual(modelDisplayName('claude-opus-4-5@20251101'), 'Opus 4.5');
+  assert.strictEqual(modelDisplayName('gpt-5-codex'), 'gpt-5-codex');
+  assert.strictEqual(modelDisplayName('gemini-2.5-pro'), 'gemini-2.5-pro');
+  assert.strictEqual(modelDisplayName('o3'), 'o3');
+  assert.strictEqual(modelDisplayName('  '), '');
+  assert.strictEqual(modelDisplayName(null), '');
+});
+
+test('sessionModel, sessionAgentLabel and sessionAgentTip follow live -> saved precedence and include raw ids in tooltips', () => {
+  assert.strictEqual(sessionModel({ present: true, model: 'sonnet', agentSession: { model: 'Opus 5.5' } }), 'Opus 5.5');
+  assert.strictEqual(sessionModel({ present: true, model: 'claude-opus-5-5', agentSession: {} }), 'claude-opus-5-5');
+  assert.strictEqual(sessionModel({ present: false, model: 'claude-opus-5-5', agentSession: { model: 'Opus 5.5' } }), 'claude-opus-5-5');
+  assert.strictEqual(sessionModel({ present: true, model: '  ', agentSession: { model: ' ' } }), '');
+
+  assert.strictEqual(sessionAgentLabel({ present: true, agent: 'claude', agentSession: { model: 'Opus 5.5' } }), 'claude / Opus 5.5');
+  assert.strictEqual(sessionAgentLabel({ present: true, agent: 'claude', model: 'claude-opus-5-5' }), 'claude / Opus 5.5');
+  assert.strictEqual(sessionAgentLabel({ present: true, agent: 'codex', model: 'gpt-5-codex' }), 'codex / gpt-5-codex');
+  assert.strictEqual(sessionAgentLabel({ present: true, agent: 'agy' }), 'agy');
+
+  assert.strictEqual(sessionAgentTip({ present: true, agent: 'claude', agentSession: { model: 'Opus 5.5' } }), 'claude / Opus 5.5');
+  assert.strictEqual(sessionAgentTip({ present: true, agent: 'claude', model: 'claude-opus-5-5' }), 'claude / Opus 5.5 (claude-opus-5-5)');
+  assert.strictEqual(sessionAgentTip({ present: true, agent: 'agy' }), '');
+
+  const tip = sessionTip(session({ agent: 'claude', model: 'claude-opus-5-5' }), 'working', data);
+  assert.ok(tip.includes('claude / Opus 5.5 (claude-opus-5-5)'), tip);
 });
