@@ -17,5 +17,17 @@ All of them are written by hand from the hook input types in openai/codex
 (`/work/repo`, a fixed session id). None was recorded from a running Codex. When one is recorded,
 replace the hand-written file and note it here.
 
+Two rollouts sit beside them, the file a payload's `transcript_path` names, read by
+`src/task/codex_usage` and `src/transport/cli/hook/tests.rs`:
+
+    rollout-weekly-only.jsonl           a plan with only the 7-day window (`primary`, `secondary` null)
+    rollout-five-hour-and-weekly.jsonl  a plan with both (`primary` 5-hour, `secondary` 7-day)
+
+They are hand-written too, with neutral ids and figures, in the shape of the `token_count` lines
+a Codex rollout holds (`payload.rate_limits`, windows told apart by `window_minutes`). Each has
+other kinds of line, a `token_count` with `rate_limits: null`, a tool output that contains the
+text `rate_limits`, and an older `token_count` with other figures, so that the newest real one is
+the one read.
+
 The tests rewrite `cwd` to the fixture repository and `session_id` where they need more than one
 session; nothing else is edited.

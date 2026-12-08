@@ -154,3 +154,21 @@ test('agy pools are lines of their own after Claude, and an account directory is
   // A pool this page does not know is shown by its key.
   assert.deepStrictEqual(names([{ ...gemini, pool: 'other' }]), ['agy · other']);
 });
+
+test('a codex account with only a seven-day window is one line named by its agent, with no pool', () => {
+  const now = localSecs(2026, 12, 7, 2, 59);
+  const html = workRateHtml({
+    accounts: [{
+      agent: 'codex',
+      configDir: '/home/u/.codex',
+      lastEventAt: now - 60,
+      sevenDay: { usedPercent: 13, resetsAt: localSecs(2026, 12, 9, 19, 26) },
+    }],
+  }, now);
+
+  assert.strictEqual(html.match(/<div class="wk-rate-acct"/g).length, 1);
+  assert.match(html, /<b>codex<\/b>/);
+  const wins = windowsOf(html);
+  assert.strictEqual(wins.length, 1);
+  assert.strictEqual(wins[0].text, '7日13% · 12/9 19:26');
+});

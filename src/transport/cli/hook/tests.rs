@@ -475,6 +475,106 @@ fn the_codex_config_dir_falls_back_to_the_default_install() {
     assert!(codex(&bad).is_err());
 }
 
+/// A Codex payload ending a turn, with `transcript_path` pointing at a rollout fixture.
+fn codex_stop_with_rollout(name: &str, event: &str) -> Value {
+    let mut payload = codex_fixture("stop");
+    payload["hook_event_name"] = serde_json::json!(event);
+    payload["transcript_path"] = serde_json::json!(format!(
+        "{}/src/fixtures/hooks/codex/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ));
+    payload
+}
+
+fn codex_limits(payload: &Value) -> Option<AgentEvent> {
+    codex_limits_event(payload, Some("/cx"), Path::new("/home/user"), 2_000)
+}
+
+#[test]
+fn a_codex_stop_with_a_rollout_gives_its_windows_for_the_same_session() {
+    for name in ["Stop", "Interrupt"] {
+        let payload = codex_stop_with_rollout("rollout-five-hour-and-weekly.jsonl", name);
+        let event = codex_limits(&payload).unwrap();
+        assert_eq!(event.agent, "codex");
+        assert_eq!(event.session_id, "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d");
+        // No `cwd`: a sub-agent's `Stop` names its own directory, not the parent's.
+        assert_eq!(event.cwd, None);
+        assert_eq!(event.config_dir.as_deref(), Some("/cx"));
+        assert_eq!(
+            (event.pid, event.agent_id, event.summary),
+            (None, None, None)
+        );
+        assert_eq!(event.at, 2_000);
+        let window = |used: f64, resets_at: i64| RateWindow {
+            used_percent: Some(used),
+            resets_at: Some(resets_at),
+            other: serde_json::Map::new(),
+        };
+        assert_eq!(
+            event.hook,
+            HookEvent::StatusLine {
+                model: None,
+                context_percent: None,
+                limits: Some(Box::new(DrawnLimits {
+                    five_hour: Some(window(62.5, 1_796_940_000)),
+                    seven_day: Some(window(44.0, 1_797_400_000)),
+                    whole: true,
+                    ..DrawnLimits::default()
+                })),
+                status: None,
+                subagents: None,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_codex_weekly_only_rollout_gives_no_five_hour_window() {
+    let payload = codex_stop_with_rollout("rollout-weekly-only.jsonl", "Stop");
+    let Some(HookEvent::StatusLine {
+        limits: Some(limits),
+        ..
+    }) = codex_limits(&payload).map(|event| event.hook)
+    else {
+        panic!("no limits event");
+    };
+    assert_eq!(limits.five_hour, None);
+    assert_eq!(limits.seven_day.unwrap().used_percent, Some(13.0));
+}
+
+#[test]
+fn a_codex_event_with_nothing_to_read_gives_no_windows() {
+    // Not a turn's end.
+    let mut other = codex_stop_with_rollout("rollout-weekly-only.jsonl", "PostToolUse");
+    assert!(codex_limits(&other).is_none());
+    other["hook_event_name"] = serde_json::json!("UserPromptSubmit");
+    assert!(codex_limits(&other).is_none());
+
+    // No usable path.
+    let mut payload = codex_stop_with_rollout("rollout-weekly-only.jsonl", "Stop");
+    for path in [
+        serde_json::json!(null),
+        serde_json::json!("  "),
+        serde_json::json!(7),
+    ] {
+        payload["transcript_path"] = path;
+        assert!(codex_limits(&payload).is_none());
+    }
+    payload.as_object_mut().unwrap().remove("transcript_path");
+    assert!(codex_limits(&payload).is_none());
+
+    // A path with no file, a rollout with no figures, and a session id that is refused.
+    assert!(codex_limits(&codex_stop_with_rollout("none.jsonl", "Stop")).is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("rollout-empty.jsonl");
+    std::fs::write(&empty, "{}\n").unwrap();
+    payload["transcript_path"] = serde_json::json!(empty.to_string_lossy());
+    assert!(codex_limits(&payload).is_none());
+    let mut bad = codex_stop_with_rollout("rollout-weekly-only.jsonl", "Stop");
+    bad["session_id"] = serde_json::json!("../x");
+    assert!(codex_limits(&bad).is_none());
+}
+
 #[test]
 fn a_prompt_is_typed_unless_it_is_a_wake_line_or_absent() {
     use crate::infra::terminal::{HUB_WAKE_LINE, WORKER_WAKE_LINE};

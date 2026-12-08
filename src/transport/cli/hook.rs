@@ -5,6 +5,9 @@
 //! The payload's shape is the agent's (Claude Code's, Codex's, or Antigravity's), so it is read
 //! here and `registry` is handed a typed `AgentEvent`; `registry` holds who is running and where,
 //! not what an agent's JSON looks like.
+//!
+//! Codex's usage windows are in none of its payloads, so when a Codex turn ends they are read
+//! from the rollout its payload names (`codex_limits_event`).
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -21,6 +24,7 @@ use crate::registry::{
     self, AgentEvent, DrawnLimits, HookEvent, LAST_MESSAGE_WHOLE_CHARS, RateWindow,
     StatusLineState, StatusLineSubagent,
 };
+use crate::task::codex_rollout_limits;
 
 /// What is shown of a tool call or a notification: enough to tell what is going on, and a
 /// bounded size for the row that keeps it.
@@ -150,7 +154,25 @@ fn record(payload: &Value, agent: HookAgent) -> Result<(), String> {
         )?,
     };
     let root = registry::hook_state_root(event.cwd.as_deref().map(Path::new));
-    registry::record_agent_event(&root, &event)
+    let recorded = registry::record_agent_event(&root, &event);
+    // Whatever became of the event, the figures are still worth keeping: a failure to sweep
+    // other rows says nothing of this one's.
+    let limits = match agent {
+        HookAgent::Codex => codex_limits_event(
+            payload,
+            std::env::var(CODEX_HOME_ENV).ok().as_deref(),
+            &home_dir(),
+            now_secs(),
+        )
+        .map(|limits| registry::record_agent_event(&root, &limits)),
+        _ => None,
+    };
+    match (recorded, limits) {
+        (Err(first), Some(Err(second))) => Err(format!("{first}; {second}")),
+        (Err(first), _) => Err(first),
+        (Ok(()), Some(Err(second))) => Err(second),
+        (Ok(()), _) => Ok(()),
+    }
 }
 
 /// A Claude Code hook payload as the event it reports. `pid` and `config_dir` are the hook's
@@ -255,6 +277,52 @@ fn codex_event(
         config_dir: Some(config_dir),
         at,
     })
+}
+
+/// The usage windows Codex's rollout holds, as a status line event for the session whose turn a
+/// Codex `Stop` or `Interrupt` payload ends. Codex has no status line and no rate limits in its
+/// hook payloads, but the rollout `transcript_path` names records them with every `token_count`.
+///
+/// `None` for any other event, a payload without a usable `transcript_path`, and a rollout with
+/// no window in it: the figures the row has stay as they were, since a turn that said nothing
+/// does not mean the windows are gone. The event carries the windows whole, because Codex says
+/// every window it has in each `token_count` (a plan with only a weekly window gives no 5-hour
+/// one), so the stored 5-hour window of an account that has since dropped it does not linger.
+fn codex_limits_event(
+    payload: &Value,
+    codex_home: Option<&str>,
+    home: &Path,
+    at: i64,
+) -> Option<AgentEvent> {
+    if !matches!(
+        text(payload, "hook_event_name").as_deref(),
+        Some("Stop" | "Interrupt")
+    ) {
+        return None;
+    }
+    let path = text(payload, "transcript_path")?;
+    let limits = codex_rollout_limits(Path::new(&path))?;
+    let mut event = codex_event(payload, codex_home, home, at).ok()?;
+    event.hook = HookEvent::StatusLine {
+        model: None,
+        context_percent: None,
+        limits: Some(Box::new(DrawnLimits {
+            five_hour: limits.five_hour,
+            seven_day: limits.seven_day,
+            whole: true,
+            ..DrawnLimits::default()
+        })),
+        status: None,
+        subagents: None,
+    };
+    // It is the figures of the session, not of a sub-agent or a tool call. With no `agent_id` it
+    // reads as the parent's own event, so it carries no `cwd`: a sub-agent's `Stop` names the
+    // sub-agent's directory, which must not move the parent's row there.
+    event.agent_id = None;
+    event.agent_type = None;
+    event.summary = None;
+    event.cwd = None;
+    Some(event)
 }
 
 /// An Antigravity (`agy`) hook payload as the event it reports.

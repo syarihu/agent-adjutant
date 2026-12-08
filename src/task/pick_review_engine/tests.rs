@@ -8,16 +8,24 @@ pub(crate) const NOW: i64 = 1_800_000_000;
 
 #[test]
 fn a_pinned_engine_does_not_read_the_cache() {
-    let (engine, reason) = decide(&ReviewEngine::Claude, &Usage::Missing, NOW, || {
-        panic!("PATH was searched although nothing tripped")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Claude,
+        &Usage::Missing,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || panic!("codex's usage was read for a pinned engine"),
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(reason, Reason::Pinned);
 
-    let (engine, reason) = decide(&ReviewEngine::Codex, &Usage::Missing, NOW, || {
-        panic!("PATH was searched although nothing tripped")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Codex,
+        &Usage::Missing,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || panic!("codex's usage was read for a pinned engine"),
+    )
     .unwrap();
     assert_eq!(engine, Engine::Codex);
     assert_eq!(reason, Reason::Pinned);
@@ -30,6 +38,7 @@ fn an_unknown_setting_is_an_error() {
         &Usage::Missing,
         NOW,
         || false,
+        || None,
     )
     .unwrap_err();
     assert_eq!(
@@ -44,7 +53,7 @@ fn five_hour_trips_at_fifty() {
         "captured_at": NOW,
         "five_hour": { "used_percentage": 50.0 }
     }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(engine, Engine::Codex);
     assert_eq!(
         reason,
@@ -59,9 +68,13 @@ fn five_hour_trips_at_fifty() {
         "captured_at": NOW,
         "five_hour": { "used_percentage": 49.9 }
     }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || {
-        panic!("PATH was searched although nothing tripped")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || None,
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(
@@ -79,9 +92,13 @@ fn seven_day_trips_only_above_seventy() {
         "captured_at": NOW,
         "seven_day": { "used_percentage": 70.0 }
     }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || {
-        panic!("PATH was searched although nothing tripped")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || None,
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(
@@ -96,7 +113,7 @@ fn seven_day_trips_only_above_seventy() {
         "captured_at": NOW,
         "seven_day": { "used_percentage": 70.1 }
     }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(engine, Engine::Codex);
     assert_eq!(
         reason,
@@ -115,7 +132,7 @@ fn when_both_trip_the_five_hour_window_is_named_with_its_own_reset() {
         "five_hour": { "used_percentage": 60.0, "resets_at": 100 },
         "seven_day": { "used_percentage": 90.0, "resets_at": 200 }
     }));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(
         reason,
         Reason::Tripped(Window {
@@ -132,7 +149,7 @@ fn each_window_is_judged_on_its_own() {
         "captured_at": NOW,
         "seven_day": { "used_percentage": 80.0 }
     }));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(
         reason,
         Reason::Tripped(Window {
@@ -146,7 +163,7 @@ fn each_window_is_judged_on_its_own() {
         "captured_at": NOW,
         "five_hour": { "used_percentage": 10.0 }
     }));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false, || None).unwrap();
     assert_eq!(
         reason,
         Reason::WithinLimits {
@@ -159,9 +176,13 @@ fn each_window_is_judged_on_its_own() {
 #[test]
 fn a_cache_with_neither_window_skips_the_check() {
     let usage = Usage::Read(json!({ "captured_at": NOW }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || {
-        panic!("PATH was searched although nothing tripped")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || None,
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(reason, Reason::NoUsage);
@@ -171,12 +192,12 @@ fn a_cache_with_neither_window_skips_the_check() {
 fn a_cache_older_than_fifteen_minutes_skips_the_check() {
     let usage =
         Usage::Read(json!({ "captured_at": NOW - 901, "five_hour": { "used_percentage": 90.0 } }));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false, || None).unwrap();
     assert_eq!(reason, Reason::CacheStale { age_secs: 901 });
 
     let usage =
         Usage::Read(json!({ "captured_at": NOW - 900, "five_hour": { "used_percentage": 90.0 } }));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(
         reason,
         Reason::Tripped(Window {
@@ -190,11 +211,11 @@ fn a_cache_older_than_fifteen_minutes_skips_the_check() {
 #[test]
 fn a_cache_without_captured_at_or_not_an_object_is_broken() {
     let usage = Usage::Read(json!({ "five_hour": { "used_percentage": 90.0 } }));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false, || None).unwrap();
     assert_eq!(reason, Reason::CacheBroken);
 
     let usage = Usage::Read(json!([1, 2]));
-    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false).unwrap();
+    let (_, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false, || None).unwrap();
     assert_eq!(reason, Reason::CacheBroken);
 }
 
@@ -202,7 +223,7 @@ fn a_cache_without_captured_at_or_not_an_object_is_broken() {
 fn a_tripped_window_without_codex_stays_with_claude() {
     let usage =
         Usage::Read(json!({ "captured_at": NOW, "five_hour": { "used_percentage": 62.0 } }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false).unwrap();
+    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false, || None).unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(
         reason,
@@ -371,7 +392,7 @@ fn ledger_figures_trip_by_the_same_rules_as_the_cache() {
         Some(window(Some(50.0), Some(NOW + 60))),
         Some(window(Some(10.0), None)),
     );
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(engine, Engine::Codex);
     assert_eq!(
         reason,
@@ -383,7 +404,7 @@ fn ledger_figures_trip_by_the_same_rules_as_the_cache() {
     );
 
     let usage = ledger(None, Some(window(Some(71.0), Some(NOW + 5))));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(engine, Engine::Codex);
     assert_eq!(
         reason,
@@ -395,9 +416,13 @@ fn ledger_figures_trip_by_the_same_rules_as_the_cache() {
     );
 
     let usage = ledger(Some(window(Some(10.0), None)), None);
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || {
-        panic!("PATH was searched although nothing tripped")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || None,
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(
@@ -409,14 +434,167 @@ fn ledger_figures_trip_by_the_same_rules_as_the_cache() {
     );
 
     let usage = ledger(Some(window(Some(60.0), None)), None);
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false).unwrap();
+    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || false, || None).unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(reason.code(), "codex-missing");
 
-    let (engine, reason) = decide(&ReviewEngine::Claude, &usage, NOW, || {
-        panic!("PATH was searched although the engine is pinned")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Claude,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although the engine is pinned"),
+        || None,
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(reason, Reason::Pinned);
+}
+
+fn codex_limits(
+    five: Option<(f64, Option<i64>)>,
+    seven: Option<(f64, Option<i64>)>,
+) -> CodexLimits {
+    let window = |w: Option<(f64, Option<i64>)>| {
+        w.map(|(used, resets_at)| RateWindow {
+            used_percent: Some(used),
+            resets_at,
+            ..RateWindow::default()
+        })
+    };
+    CodexLimits {
+        five_hour: window(five),
+        seven_day: window(seven),
+    }
+}
+
+/// Claude's 5-hour window at 62%, past the limit, as the cache says it.
+fn claude_short() -> Usage {
+    Usage::Read(json!({
+        "captured_at": NOW,
+        "five_hour": { "used_percentage": 62.0, "resets_at": NOW + 600 }
+    }))
+}
+
+#[test]
+fn codex_usage_is_not_read_when_nothing_trips_or_codex_is_missing() {
+    let usage = Usage::Read(json!({
+        "captured_at": NOW,
+        "five_hour": { "used_percentage": 10.0 }
+    }));
+    let (engine, _) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although nothing tripped"),
+        || panic!("codex's usage was read although nothing tripped"),
+    )
+    .unwrap();
+    assert_eq!(engine, Engine::Claude);
+
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &claude_short(),
+        NOW,
+        || false,
+        || panic!("codex's usage was read although codex is not on PATH"),
+    )
+    .unwrap();
+    assert_eq!(engine, Engine::Claude);
+    assert_eq!(reason.code(), "codex-missing");
+}
+
+#[test]
+fn a_codex_window_that_trips_keeps_the_review_on_claude() {
+    let claude = Window {
+        name: "5h",
+        used: 62.0,
+        resets_at: Some(NOW + 600),
+    };
+    let tripped = |limits: CodexLimits| {
+        decide(
+            &ReviewEngine::Auto,
+            &claude_short(),
+            NOW,
+            || true,
+            || Some(limits),
+        )
+        .unwrap()
+    };
+
+    let (engine, reason) = tripped(codex_limits(None, Some((80.0, Some(NOW + 86_400)))));
+    assert_eq!(engine, Engine::Claude);
+    assert_eq!(
+        reason,
+        Reason::CodexTripped {
+            claude: claude.clone(),
+            codex: Window {
+                name: "7d",
+                used: 80.0,
+                resets_at: Some(NOW + 86_400)
+            }
+        }
+    );
+    assert_eq!(reason.code(), "codex-tripped");
+
+    // The same thresholds as Claude's, the 5-hour window first.
+    let (_, reason) = tripped(codex_limits(
+        Some((50.0, Some(NOW + 60))),
+        Some((90.0, Some(NOW + 86_400))),
+    ));
+    assert!(matches!(
+        reason,
+        Reason::CodexTripped {
+            codex: Window { name: "5h", .. },
+            ..
+        }
+    ));
+    let (engine, reason) = tripped(codex_limits(
+        Some((49.9, Some(NOW + 60))),
+        Some((70.0, Some(NOW + 86_400))),
+    ));
+    assert_eq!(engine, Engine::Codex);
+    assert_eq!(reason, Reason::Tripped(claude));
+}
+
+#[test]
+fn a_codex_window_that_is_over_or_has_no_reset_time_counts_for_nothing() {
+    for limits in [
+        codex_limits(Some((99.0, Some(NOW))), None),
+        codex_limits(Some((99.0, Some(NOW - 5))), Some((99.0, None))),
+        codex_limits(None, None),
+    ] {
+        let (engine, reason) = decide(
+            &ReviewEngine::Auto,
+            &claude_short(),
+            NOW,
+            || true,
+            || Some(limits),
+        )
+        .unwrap();
+        assert_eq!(engine, Engine::Codex);
+        assert_eq!(reason.code(), "tripped");
+    }
+}
+
+#[test]
+fn codex_whose_usage_is_unknown_is_taken_as_before() {
+    let (engine, reason) =
+        decide(&ReviewEngine::Auto, &claude_short(), NOW, || true, || None).unwrap();
+    assert_eq!(engine, Engine::Codex);
+    assert_eq!(reason.code(), "tripped");
+}
+
+#[test]
+fn the_ledger_path_asks_codex_too() {
+    let usage = ledger(Some(window(Some(55.0), Some(NOW + 60))), None);
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || true,
+        || Some(codex_limits(Some((51.0, Some(NOW + 30))), None)),
+    )
+    .unwrap();
+    assert_eq!(engine, Engine::Claude);
+    assert_eq!(reason.code(), "codex-tripped");
 }

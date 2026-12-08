@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod check_pr_base;
+mod codex_usage;
 mod collect;
 mod create;
 mod edit;
@@ -40,6 +41,7 @@ mod update;
 mod write_brief;
 
 pub use check_pr_base::*;
+pub use codex_usage::*;
 pub use collect::*;
 pub use create::*;
 pub use edit::*;

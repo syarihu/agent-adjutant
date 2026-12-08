@@ -7,9 +7,13 @@ use crate::task::{NOW, Usage, Window};
 fn a_cache_stamped_in_the_future_skips_the_check() {
     let usage =
         Usage::Read(json!({ "captured_at": NOW + 1, "five_hour": { "used_percentage": 90.0 } }));
-    let (engine, reason) = decide(&ReviewEngine::Auto, &usage, NOW, || {
-        panic!("PATH was searched although the cache is not trusted")
-    })
+    let (engine, reason) = decide(
+        &ReviewEngine::Auto,
+        &usage,
+        NOW,
+        || panic!("PATH was searched although the cache is not trusted"),
+        || None,
+    )
     .unwrap();
     assert_eq!(engine, Engine::Claude);
     assert_eq!(reason, Reason::CacheFuture { ahead_secs: 1 });
@@ -23,7 +27,7 @@ fn a_cache_stamped_in_the_future_skips_the_check() {
 
     let usage =
         Usage::Read(json!({ "captured_at": NOW, "five_hour": { "used_percentage": 90.0 } }));
-    let (engine, _) = decide(&ReviewEngine::Auto, &usage, NOW, || true).unwrap();
+    let (engine, _) = decide(&ReviewEngine::Auto, &usage, NOW, || true, || None).unwrap();
     assert_eq!(engine, Engine::Codex);
 }
 
@@ -84,5 +88,39 @@ fn a_missing_cache_says_no_session_reported_either() {
     assert_eq!(
         text,
         "The usage check was skipped (no session reported rate limits in the last 15 minutes and /cache does not exist), so Claude reviews this round"
+    );
+}
+
+#[test]
+fn the_message_for_a_codex_that_is_short_too_names_both_windows() {
+    let claude = Window {
+        name: "5h",
+        used: 62.0,
+        resets_at: Some(NOW + 600),
+    };
+    let codex = |resets_at| Window {
+        name: "7d",
+        used: 80.0,
+        resets_at,
+    };
+    let said = |codex| {
+        message(
+            Engine::Claude,
+            &Reason::CodexTripped {
+                claude: claude.clone(),
+                codex,
+            },
+            "auto",
+            Path::new("/cache"),
+            NOW,
+        )
+    };
+    assert_eq!(
+        said(codex(Some(NOW + 3900))),
+        "5h is at 62%, but codex's 7d is at 80% too (resets in 1 h 5 min), so Claude reviews this round"
+    );
+    assert_eq!(
+        said(codex(None)),
+        "5h is at 62%, but codex's 7d is at 80% too, so Claude reviews this round"
     );
 }

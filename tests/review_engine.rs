@@ -1,7 +1,7 @@
 //! `adj review-engine` — which engine reads the diff in this self-review round.
 //!
-//! The cache and `codex` are machine-local, so every test sets `CLAUDE_CONFIG_DIR` (or `HOME`)
-//! and `PATH` itself.
+//! The cache, `codex` and codex's rollouts are machine-local, so every test sets
+//! `CLAUDE_CONFIG_DIR` (or `HOME`), `CODEX_HOME` and `PATH` itself.
 
 mod common;
 
@@ -53,15 +53,49 @@ fn without_codex(root: &Path) -> OsString {
     std::env::join_paths([bin]).unwrap()
 }
 
+/// Runs with a `CODEX_HOME` that has no rollouts, so the real one is never read.
 fn review_engine(fixture: &Fixture, config_dir: &Path, path: &OsStr, json: bool) -> Output {
+    review_engine_with_codex_home(
+        fixture,
+        config_dir,
+        &config_dir.join("no-codex-home"),
+        path,
+        json,
+    )
+}
+
+fn review_engine_with_codex_home(
+    fixture: &Fixture,
+    config_dir: &Path,
+    codex_home: &Path,
+    path: &OsStr,
+    json: bool,
+) -> Output {
     let mut cmd = fixture.command(["review-engine"]);
     if json {
         cmd.arg("--json");
     }
     cmd.env("CLAUDE_CONFIG_DIR", config_dir)
+        .env("CODEX_HOME", codex_home)
         .env("PATH", path)
         .output()
         .unwrap()
+}
+
+/// A codex home whose newest rollout last reported `seven_day` percent of its weekly window
+/// used (as its only window), resetting at `resets_at`.
+fn codex_home_with_weekly(root: &Path, seven_day: f64, resets_at: i64) -> std::path::PathBuf {
+    let home = root.join("codex-home");
+    let day = home.join("sessions").join("2026").join("12").join("01");
+    std::fs::create_dir_all(&day).unwrap();
+    let lines = [
+        r#"{"type":"session_meta","payload":{"id":"s"}}"#.to_string(),
+        format!(
+            r#"{{"type":"event_msg","payload":{{"type":"token_count","info":null,"rate_limits":{{"limit_id":"codex","primary":{{"used_percent":{seven_day},"window_minutes":10080,"resets_at":{resets_at}}},"secondary":null}}}}}}"#
+        ),
+    ];
+    std::fs::write(day.join("rollout-test.jsonl"), lines.join("\n") + "\n").unwrap();
+    home
 }
 
 #[test]
@@ -88,6 +122,62 @@ fn a_tripped_window_sends_the_review_to_codex() {
     assert_eq!(j["window"], "5h");
     assert_eq!(j["resetsAt"], n + 3600);
     assert!(j["message"].as_str().unwrap().contains("5h is at 62%"));
+}
+
+fn write_tripped_claude_cache(dir: &Path) -> i64 {
+    let n = now();
+    write_cache(
+        dir,
+        serde_json::json!({
+            "captured_at": n,
+            "five_hour": {"used_percentage": 62, "resets_at": n + 3600},
+            "seven_day": {"used_percentage": 10}
+        }),
+    );
+    n
+}
+
+#[test]
+fn a_codex_that_is_short_too_keeps_the_review_with_claude() {
+    let fixture = Fixture::new(QUIET);
+    let tmp = tempfile::tempdir().unwrap();
+    let n = write_tripped_claude_cache(tmp.path());
+    let codex_home = codex_home_with_weekly(tmp.path(), 80.0, n + 86_400);
+    let path = with_codex(tmp.path());
+
+    let out = review_engine_with_codex_home(&fixture, tmp.path(), &codex_home, &path, true);
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    assert_eq!(j["engine"], "claude");
+    assert_eq!(j["reason"], "codex-tripped");
+    assert_eq!(j["window"], "5h");
+    assert_eq!(j["usedPercentage"], 62.0);
+    assert_eq!(j["resetsAt"], n + 3600);
+    assert_eq!(j["codexWindow"], "7d");
+    assert_eq!(j["codexUsedPercentage"], 80.0);
+    assert_eq!(j["codexResetsAt"], n + 86_400);
+    let message = j["message"].as_str().unwrap();
+    assert!(message.contains("codex's 7d is at 80% too"), "{message}");
+}
+
+#[test]
+fn a_codex_with_room_or_a_window_already_over_still_takes_the_review() {
+    let fixture = Fixture::new(QUIET);
+    let tmp = tempfile::tempdir().unwrap();
+    let n = write_tripped_claude_cache(tmp.path());
+    let path = with_codex(tmp.path());
+    for (used, resets_at) in [(20.0, n + 86_400), (95.0, n - 60)] {
+        let codex_home = codex_home_with_weekly(tmp.path(), used, resets_at);
+        let out = review_engine_with_codex_home(&fixture, tmp.path(), &codex_home, &path, true);
+        assert!(out.status.success());
+        let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(j["engine"], "codex", "{used}");
+        assert_eq!(j["reason"], "tripped");
+        assert!(j["codexWindow"].is_null());
+        assert!(j["codexUsedPercentage"].is_null());
+        assert!(j["codexResetsAt"].is_null());
+    }
 }
 
 #[test]

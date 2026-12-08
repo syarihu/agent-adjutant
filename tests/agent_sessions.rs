@@ -473,6 +473,73 @@ fn a_codex_hook_records_a_row_without_a_pid_and_prints_nothing() {
     assert_eq!(self::rows(&fx)[0]["lastMessage"], "Done.");
 }
 
+#[test]
+fn a_codex_stop_records_the_windows_of_the_rollout_it_names() {
+    let fx = fixture();
+    quiet_success(&codex_hook(&fx, &codex_sent(&fx, "session-start")));
+    assert!(rows(&fx)[0].get("rateLimits").is_none());
+
+    // Not a turn's end, so the rollout is not read.
+    let mut early = codex_sent(&fx, "permission-request");
+    early["transcript_path"] = rollout_path("rollout-five-hour-and-weekly.jsonl");
+    quiet_success(&codex_hook(&fx, &early));
+    assert!(rows(&fx)[0].get("rateLimits").is_none());
+
+    let mut stop = codex_sent(&fx, "stop");
+    stop["transcript_path"] = rollout_path("rollout-five-hour-and-weekly.jsonl");
+    let out = codex_hook(&fx, &stop);
+    quiet_success(&out);
+    assert!(out.stdout.is_empty());
+    let row = &rows(&fx)[0];
+    assert_eq!(row["lastMessage"], "Done.");
+    assert_eq!(row["rateLimits"]["fiveHour"]["usedPercent"], 62.5);
+    assert_eq!(row["rateLimits"]["fiveHour"]["resetsAt"], 1_796_940_000);
+    assert_eq!(row["rateLimits"]["sevenDay"]["usedPercent"], 44.0);
+
+    // A rollout that is gone leaves the figures as they were.
+    let mut gone = codex_sent(&fx, "stop");
+    gone["transcript_path"] = rollout_path("none.jsonl");
+    quiet_success(&codex_hook(&fx, &gone));
+    assert_eq!(rows(&fx)[0]["rateLimits"]["sevenDay"]["usedPercent"], 44.0);
+
+    // A plan with only a weekly window drops the 5-hour one.
+    let mut weekly = codex_sent(&fx, "stop");
+    weekly["transcript_path"] = rollout_path("rollout-weekly-only.jsonl");
+    quiet_success(&codex_hook(&fx, &weekly));
+    let row = &rows(&fx)[0];
+    assert!(row["rateLimits"].get("fiveHour").is_none());
+    assert_eq!(row["rateLimits"]["sevenDay"]["usedPercent"], 13.0);
+}
+
+#[test]
+fn a_codex_sub_agent_stop_records_the_windows_without_moving_the_parent_row() {
+    let fx = fixture();
+    quiet_success(&codex_hook(&fx, &codex_sent(&fx, "session-start")));
+    let before = rows(&fx)[0].clone();
+
+    // A sub-agent's turn ends in a directory of its own.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut stop = codex_sent(&fx, "stop");
+    stop["agent_id"] = "sub-1".into();
+    stop["agent_type"] = "worker".into();
+    stop["cwd"] = elsewhere.path().to_string_lossy().to_string().into();
+    stop["transcript_path"] = rollout_path("rollout-five-hour-and-weekly.jsonl");
+    quiet_success(&codex_hook(&fx, &stop));
+
+    let row = &rows(&fx)[0];
+    assert_eq!(row["rateLimits"]["sevenDay"]["usedPercent"], 44.0);
+    assert_eq!(row["cwd"], before["cwd"]);
+    assert_eq!(row.get("worktree"), before.get("worktree"));
+}
+
+fn rollout_path(name: &str) -> Json {
+    format!(
+        "{}/src/fixtures/hooks/codex/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    )
+    .into()
+}
+
 fn agy_sent(fixture: &Fixture, name: &str) -> Json {
     let text = match name {
         "session-start" => include_str!("../src/fixtures/hooks/agy/session-start.json"),
