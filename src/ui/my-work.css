@@ -275,8 +275,11 @@ button.wk-head-main:hover { background: var(--wk-hover); }
     transform var(--md-sys-motion-spring-fast-spatial-duration) var(--md-sys-motion-spring-fast-spatial),
     background-color var(--md-sys-motion-spring-fast-effects-duration) var(--md-sys-motion-spring-fast-effects);
 }
-/* The red dot of an unread row (.todo-unseen, todo.css) sits at the corner, so the row is its anchor and keeps its text clear of it. */
-.wk-row:has(> .todo-unseen) { position: relative; padding-right: 22px; }
+/* The red dot of an unread row (.todo-unseen, todo.css) is out of the row's layout, so the text keeps the full width. The row is its
+   anchor and its own stacking context, so the dot at z-index -1 paints above the row's hover/selected background but under the text
+   and controls, and hides nothing where it overlaps them. */
+.wk-row:has(> .todo-unseen) { position: relative; isolation: isolate; }
+.wk-row > .todo-unseen { z-index: -1; }
 .wk-row:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), transparent); }
 .wk-row:active { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent); transform: scale(.98); }
 .wk-row:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }
