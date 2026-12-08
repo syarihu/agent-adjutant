@@ -1,10 +1,13 @@
 //! Which engine reads the diff in a self-review round, decided from the rate limits of the agent
 //! session ledger (`adj hook claude --status-line` fills it) or, failing that, the rate-limit cache.
+//! When Claude is short, codex's own windows (read from its rollout) say whether switching to it
+//! would only move the problem.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::CodexLimits;
 use crate::kernel::config::ReviewEngine;
 use crate::registry::{AgentSession, RateLimits, RateWindow};
 
@@ -54,6 +57,11 @@ pub enum Reason {
     Pinned,
     Tripped(Window),
     CodexMissing(Window),
+    /// Claude's window tripped, but so did one of codex's: switching would not help.
+    CodexTripped {
+        claude: Window,
+        codex: Window,
+    },
     WithinLimits {
         five_hour: Option<f64>,
         seven_day: Option<f64>,
@@ -76,6 +84,7 @@ impl Reason {
             Reason::Pinned => "pinned",
             Reason::Tripped(_) => "tripped",
             Reason::CodexMissing(_) => "codex-missing",
+            Reason::CodexTripped { .. } => "codex-tripped",
             Reason::WithinLimits { .. } => "within-limits",
             Reason::CacheMissing => "cache-missing",
             Reason::CacheBroken => "cache-broken",
@@ -181,17 +190,10 @@ pub fn ledger_usage(rows: &[AgentSession], config_dir: &Path, now: i64) -> Optio
         .then_some(usage)
 }
 
-/// The trip rules, over figures already known to be fresh. The 5-hour window is judged first; a
-/// window that is missing is judged alone. `codex_on_path` is only called when a window trips.
-fn judge(
-    five: Option<(f64, Option<i64>)>,
-    seven: Option<(f64, Option<i64>)>,
-    codex_on_path: impl FnOnce() -> bool,
-) -> (Engine, Reason) {
-    if five.is_none() && seven.is_none() {
-        return (Engine::Claude, Reason::NoUsage);
-    }
-    let tripped = match (five, seven) {
+/// The window that trips, if any: the 5-hour window is judged first, a window that is missing is
+/// judged alone.
+fn tripped(five: Option<(f64, Option<i64>)>, seven: Option<(f64, Option<i64>)>) -> Option<Window> {
+    match (five, seven) {
         (Some((f, resets_at)), _) if f >= FIVE_HOUR_LIMIT => Some(Window {
             name: "5h",
             used: f,
@@ -203,8 +205,37 @@ fn judge(
             resets_at,
         }),
         _ => None,
+    }
+}
+
+/// The window of codex's that trips, by the same rules as Claude's. A window with no reset time,
+/// or one that has already passed, is the figure of a period that is over, so it counts for
+/// nothing: codex may well have more room than it last said.
+fn codex_tripped(limits: &CodexLimits, now: i64) -> Option<Window> {
+    let live = |w: &Option<RateWindow>| {
+        let w = w.as_ref()?;
+        let resets_at = w.resets_at.filter(|at| *at > now)?;
+        Some((w.used_percent?, Some(resets_at)))
     };
-    match tripped {
+    tripped(live(&limits.five_hour), live(&limits.seven_day))
+}
+
+/// The trip rules, over figures already known to be fresh. The 5-hour window is judged first; a
+/// window that is missing is judged alone. `codex_on_path` is only called when a window trips,
+/// and `codex_usage` only when it returned true: switching to codex that is as short as Claude
+/// is no relief, so Claude stays. Codex whose usage is unknown is taken as having room, as it
+/// was before its windows were read.
+fn judge(
+    five: Option<(f64, Option<i64>)>,
+    seven: Option<(f64, Option<i64>)>,
+    now: i64,
+    codex_on_path: impl FnOnce() -> bool,
+    codex_usage: impl FnOnce() -> Option<CodexLimits>,
+) -> (Engine, Reason) {
+    if five.is_none() && seven.is_none() {
+        return (Engine::Claude, Reason::NoUsage);
+    }
+    match tripped(five, seven) {
         None => (
             Engine::Claude,
             Reason::WithinLimits {
@@ -212,12 +243,18 @@ fn judge(
                 seven_day: seven.map(|(s, _)| s),
             },
         ),
-        Some(w) if codex_on_path() => (Engine::Codex, Reason::Tripped(w)),
+        Some(w) if codex_on_path() => {
+            match codex_usage().and_then(|limits| codex_tripped(&limits, now)) {
+                Some(codex) => (Engine::Claude, Reason::CodexTripped { claude: w, codex }),
+                None => (Engine::Codex, Reason::Tripped(w)),
+            }
+        }
         Some(w) => (Engine::Claude, Reason::CodexMissing(w)),
     }
 }
 
-/// The decision, as a function of its inputs. `codex_on_path` is only called when a window trips.
+/// The decision, as a function of its inputs. `codex_on_path` is only called when a window trips,
+/// and `codex_usage` only when one has and codex is on PATH.
 /// Err only for a `reviewEngine` value that is not auto / claude / codex; the message shows
 /// the value as it was configured.
 pub fn decide(
@@ -225,6 +262,7 @@ pub fn decide(
     usage: &Usage,
     now: i64,
     codex_on_path: impl FnOnce() -> bool,
+    codex_usage: impl FnOnce() -> Option<CodexLimits>,
 ) -> Result<(Engine, Reason), String> {
     match setting {
         ReviewEngine::Claude => Ok((Engine::Claude, Reason::Pinned)),
@@ -241,7 +279,9 @@ pub fn decide(
                 Ok(judge(
                     window(&l.five_hour),
                     window(&l.seven_day),
+                    now,
                     codex_on_path,
+                    codex_usage,
                 ))
             }
             Usage::Read(v) => {
@@ -277,7 +317,9 @@ pub fn decide(
                 Ok(judge(
                     window("five_hour"),
                     window("seven_day"),
+                    now,
                     codex_on_path,
+                    codex_usage,
                 ))
             }
         },

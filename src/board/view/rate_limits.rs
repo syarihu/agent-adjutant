@@ -23,8 +23,8 @@ pub struct RateLimitsState {
 /// when the figures were drawn, so the page judges how old they may be.
 ///
 /// Antigravity keeps one pair of windows for Gemini models and another for third-party models,
-/// so an `agy` account makes one entry per `pool` (`gemini` / `thirdParty`); a Claude account
-/// has no `pool`.
+/// so an `agy` account makes one entry per `pool` (`gemini` / `thirdParty`); a Claude or Codex
+/// account has no `pool`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountRateLimits {
@@ -57,8 +57,9 @@ fn window(w: &RateWindow) -> RateLimitWindow {
     }
 }
 
-/// The agents whose status line draws rate limit windows.
-const AGENTS: [&str; 2] = ["claude", "agy"];
+/// The agents whose rows carry rate limit windows: Claude Code and Antigravity from their status
+/// lines, Codex from its rollout when a turn ends.
+const AGENTS: [&str; 3] = ["claude", "codex", "agy"];
 
 /// Whether a pair of windows says anything: some share used, or a reset coming. An Antigravity
 /// pool nobody has drawn from since its reset reads 0% with no reset time on every draw, and
@@ -70,8 +71,8 @@ fn drawn_from(windows: [&Option<RateWindow>; 2]) -> bool {
 }
 
 /// The accounts of `rows`, by config directory, each from the row `newest_limits` picks for it,
-/// ordered by agent (Claude first), then by directory, then Gemini before third-party models.
-/// `codex` draws no figures, so it has no entry.
+/// ordered by agent (Claude, Codex, Antigravity), then by directory, then Gemini before
+/// third-party models.
 pub fn rate_limits_of(rows: Result<Vec<AgentSession>, String>) -> RateLimitsState {
     let rows = match rows {
         Ok(rows) => rows,
@@ -113,7 +114,7 @@ pub fn rate_limits_of(rows: Result<Vec<AgentSession>, String>) -> RateLimitsStat
                         seven_day: seven.as_ref().map(window),
                     }
                 };
-            if agent == "claude" {
+            if agent != "agy" {
                 accounts.push(account(None, &limits.five_hour, &limits.seven_day));
                 continue;
             }
@@ -219,8 +220,43 @@ mod tests {
 
     #[test]
     fn a_row_of_another_agent_is_not_an_account() {
-        let state = rate_limits_of(Ok(vec![row("x", "codex", "/cfg/a", 100, Some(5.0))]));
+        let state = rate_limits_of(Ok(vec![row("x", "other", "/cfg/a", 100, Some(5.0))]));
         assert!(state.accounts.is_empty());
+    }
+
+    #[test]
+    fn a_codex_account_is_one_entry_without_a_pool_between_claude_and_agy() {
+        let codex = AgentSession {
+            rate_limits: Some(RateLimits {
+                seven_day: used(13.0, Some(9_000)),
+                ..RateLimits::default()
+            }),
+            ..row("x", "codex", "/home/.codex", 100, None)
+        };
+        let state = rate_limits_of(Ok(vec![
+            AgentSession {
+                rate_limits: Some(RateLimits {
+                    five_hour: used(1.0, Some(800)),
+                    ..RateLimits::default()
+                }),
+                ..row("g", "agy", "/home/.gemini/config", 100, None)
+            },
+            codex,
+            row("c", "claude", "/cfg/z", 100, Some(3.0)),
+        ]));
+        let agents: Vec<&str> = state.accounts.iter().map(|a| a.agent.as_str()).collect();
+        assert_eq!(agents, ["claude", "codex", "agy"]);
+        let account = &state.accounts[1];
+        assert_eq!(account.pool, None);
+        assert_eq!(account.config_dir, "/home/.codex");
+        assert_eq!(account.five_hour, None);
+        assert_eq!(
+            account.seven_day,
+            Some(RateLimitWindow {
+                used_percent: Some(13.0),
+                resets_at: Some(9_000)
+            })
+        );
     }
 
     fn agy_row(id: &str, dir: &str, at: i64, limits: RateLimits) -> AgentSession {

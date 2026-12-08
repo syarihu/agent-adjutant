@@ -1105,7 +1105,9 @@ adj review-engine --json
 ```
 
 It applies the `reviewEngine` setting (default `auto`) and, under `auto`, the rate-limit check, and
-answers with `engine` (`claude` or `codex`), `reason`, and `message`. Tell the user `message` as it
+answers with `engine` (`claude` or `codex`), `reason`, and `message`. When Claude's window trips,
+it also checks codex's own windows: if one of those is short too, the review stays with Claude
+(`reason: "codex-tripped"`), since switching would only move the problem. Tell the user `message` as it
 is — it says which window tripped and when it resets, or why the check was skipped — then:
 
 - `engine: "codex"` → follow **Running a codex review** below.

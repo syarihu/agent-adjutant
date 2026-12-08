@@ -7,8 +7,12 @@ use serde_json::json;
 use std::path::Path;
 
 use super::args::ReviewEngineArgs;
+use crate::infra::env::CODEX_HOME_ENV;
+use crate::infra::paths::{codex_home_from, home_dir};
 use crate::kernel::config::ReviewTuning;
-use crate::task::{Engine, Reason, Usage, cache_path, decide, ledger_usage, read_cache};
+use crate::task::{
+    Engine, Reason, Usage, cache_path, decide, ledger_usage, newest_codex_limits, read_cache,
+};
 
 /// The one line the worker tells the user.
 fn message(engine: Engine, reason: &Reason, setting: &str, cache: &Path, now: i64) -> String {
@@ -37,6 +41,15 @@ fn message(engine: Engine, reason: &Reason, setting: &str, cache: &Path, now: i6
             "{} is at {}%, but codex is not on PATH, so Claude reviews this round",
             w.name, w.used
         ),
+        Reason::CodexTripped { claude, codex } => {
+            let resets = codex.resets_at.map_or_else(String::new, |r| {
+                format!(" (resets in {})", super::ago((r - now).max(0)))
+            });
+            format!(
+                "{} is at {}%, but codex's {} is at {}% too{resets}, so Claude reviews this round",
+                claude.name, claude.used, codex.name, codex.used
+            )
+        }
         Reason::WithinLimits {
             five_hour,
             seven_day,
@@ -114,9 +127,17 @@ pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
         Some(l) => (Usage::Ledger(l), "ledger"),
         None => (read_cache(&cache), "cache"),
     };
-    let (engine, reason) = decide(setting, &usage, now, || {
-        crate::infra::shell::on_path("codex")
-    })?;
+    let (engine, reason) = decide(
+        setting,
+        &usage,
+        now,
+        || crate::infra::shell::on_path("codex"),
+        || {
+            let codex_home =
+                codex_home_from(std::env::var(CODEX_HOME_ENV).ok().as_deref(), &home_dir());
+            newest_codex_limits(&codex_home, now)
+        },
+    )?;
     let empty = ReviewTuning::default();
     let tuning = ctx
         .settings
@@ -130,9 +151,16 @@ pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
     );
 
     if args.json {
+        // The window of Claude's that tripped; codex's, when it tripped too, is told apart.
         let (window, used_percentage, resets_at) = match &reason {
-            Reason::Tripped(w) | Reason::CodexMissing(w) => {
-                (Some(w.name), Some(w.used), w.resets_at)
+            Reason::Tripped(w)
+            | Reason::CodexMissing(w)
+            | Reason::CodexTripped { claude: w, .. } => (Some(w.name), Some(w.used), w.resets_at),
+            _ => (None, None, None),
+        };
+        let (codex_window, codex_used_percentage, codex_resets_at) = match &reason {
+            Reason::CodexTripped { codex, .. } => {
+                (Some(codex.name), Some(codex.used), codex.resets_at)
             }
             _ => (None, None, None),
         };
@@ -147,6 +175,9 @@ pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
             "window": window,
             "usedPercentage": used_percentage,
             "resetsAt": resets_at,
+            "codexWindow": codex_window,
+            "codexUsedPercentage": codex_used_percentage,
+            "codexResetsAt": codex_resets_at,
             "source": source,
             "cache": cache.to_string_lossy(),
             "message": text

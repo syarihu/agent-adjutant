@@ -87,7 +87,7 @@ keys this binary does not know are kept in `other`, as `WorkerRecord.other` does
 | `request` | What a permission prompt is asking for, while `waiting` |
 | `subagents` | Running sub-agents: `[{ id, type, startedAt, lastSeenAt, activity? }]`, keyed by `agent_id`. `activity` is the tool it last ran, as the parent's `activity` words one. `lastSeenAt` moves at most once a minute, like `lastEventAt`; a sub-agent not seen for ten minutes (its `SubagentStop` never came) is dropped on the next event, and the parent's `pendingStatus` applied if it was the last |
 | `finishedSubagents` | `{ agent_id: time }` for five minutes after each stop, so a late event cannot bring one back |
-| `model`, `contextPercent`, `rateLimits` | From the status line relay, when wired in |
+| `model`, `contextPercent`, `rateLimits` | From the status line relay, when wired in. A Codex row gets `rateLimits` from its rollout when a turn ends, see [Codex](#codex) |
 | `lastPromptAt` | When the person last typed into the session: the last `UserPromptSubmit` whose prompt is not one of adjutant's wake lines (the sentences it types into a terminal, which reach the session as a prompt too; recognised by their fixed start, `Something arrived in the inbox` and `The hub sent you something`). A prompt the payload does not carry does not count. A custom `wake` / `workerWake` / `hubWake` line that types other text is not recognised, so it counts as typing. Codex's payload carries `prompt` too, so it is recorded for both agents. Nothing else changes it, and it goes with the row on `SessionEnd` |
 | `lastMessage`, `lastMessageAt` | What the agent said at the end of its last turn (`last_assistant_message` of `Stop` and `StopFailure`), cut to 1000 characters with its line breaks kept, and when it was received. The whole text, capped at 50,000 characters, goes to a side file `agent-sessions/messages/<session id>.json` (`{sessionId, at, text}`, owner-only like the row) only when the row had to cut it: it is replaced or removed with each message, removed with the row on `SessionEnd` and by the sweep, and a side file with no row is swept too. `at` is the row's `lastMessageAt`, so a reader knows which message it holds. It lives in a subdirectory because the ledger reads every `*.json` beside it as a row. The board's expanded view reads it through `GET /api/sessions/<id>/message`; the poll still carries the cut text. Only the latest is kept, until the next one replaces it: a turn with no message, a new prompt and a sub-agent's events leave it. The same words again within a minute leave `lastMessageAt` alone, so that a repeated `Stop` is not a write. It goes with the row on `SessionEnd`. Held `done` records it too, since it was said. On `StopFailure` it is the error text Claude Code puts there (such as the rate-limit message), and it replaces what the agent said before |
 
@@ -373,10 +373,20 @@ used either). Two accounts have two sets of limits, so the row has to be of the 
 directory, found by the same rule the hook stores it by. The cache file stays as the fallback for a
 user who has it and not the relay, and `--json` says which one decided in `source`.
 
+When one of Claude's windows trips and `codex` is on PATH, the command also reads codex's own
+windows (from the rollouts under `$CODEX_HOME/sessions`, see [Codex](#codex); the five newest files of all the day directories, by modification time, are read and the figure written last, by its `timestamp`, wins; one dated in the future is ignored) before sending the
+review there. A codex window that trips by the same rules (5-hour at 50% or more, 7-day above 70%)
+keeps the review with Claude: the reason is `codex-tripped`, `window` / `usedPercentage` /
+`resetsAt` stay Claude's tripped window, and `codexWindow` / `codexUsedPercentage` /
+`codexResetsAt` are codex's (`null` in every other case). A codex window with no reset time, or
+whose reset time has passed, is left out, since it describes a period that is over. When no
+rollout gives a usable window, codex is taken as having room, as it was before.
+
 The board's rate limit lines (「いまの仕事」) read the same rows: one line per account, an agent and
 its config directory, from its newest row with a figure, Claude's first. An Antigravity account
 has a line per pool it has drawn from (`pool`: `gemini` / `thirdParty`), since its Gemini and
-third-party windows run out apart; a pool that reads 0% with no reset time has no line.
+third-party windows run out apart; a pool that reads 0% with no reset time has no line. A Codex
+account has one line, with no pool, once one of its rows has `rateLimits`.
 
 ## Which agents, in what order
 
@@ -416,6 +426,19 @@ existing entries are kept, a rerun changes nothing, and `--remove` takes out onl
 - Codex's `Stop` carries `last_assistant_message`, and the row records it as Claude Code's does.
 - Codex gives a hook no pid, so a row has none and is aged out by the 24-hour rule.
 - `--status-line` is for Claude Code and Antigravity; with `codex` it only says so on stderr.
+- Codex has no status line and no rate limits in a hook payload, but every `token_count` event in
+  its session rollout (`transcript_path` of the payload, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`,
+  one JSON object per line) carries `rate_limits`. On `Stop` and `Interrupt`, after recording the
+  event, `adj hook codex` reads the rollout from its end (at most 8 MiB, since a rollout holds the
+  tool output of the whole session) and records the newest `token_count` event with a usable window
+  as `rateLimits`, the same as a status line draw. Every line is parsed as JSON and must be an
+  `event_msg` / `token_count` whose `rate_limits.limit_id` is `codex` (or absent): Codex copies
+  the text it reads into the rollout, so a search for `rate_limits` would find other things. A
+  window is told apart by `window_minutes`, 300 for the 5-hour window and 10080 for the 7-day
+  window, not by `primary` / `secondary`: a plan with only a weekly window gives it as `primary`.
+  The event carries both windows whole, so a window the newest event does not have is dropped
+  from the row. Without a usable `transcript_path`, or when the rollout has no window, nothing is
+  recorded and the stored figures stay.
 
 ### Antigravity
 
