@@ -777,7 +777,7 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null) {
   const gate = s.waiting ? workChipHtml('wk-gate', workGateWho(s.waiting.kind, task, !first)) : '';
   const pKind = s.prompt?.kind;
   return `<button type="button" class="wk-row ${st}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data))}">
-    ${r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind)}<span class="wk-main">
+    ${todoUnseenDot(r.cls === 'new')}${r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind)}<span class="wk-main">
       ${agentLine ? `<span class="wk-agent">${agentLine}</span>` : ''}
       <span class="wk-title">${r.isHub ? hubTitleMarkHtml(r.hub) : ''}${esc(parent ? workParentName(parent) || title : title)}</span>
       ${meta ? `<span class="wk-meta">${meta}</span>` : ''}${asks}${gate}${doing}${said}${parked}${tree}
@@ -862,7 +862,7 @@ function workTurnRowHtml(r, cell = '', band = false) {
     + (pr ? workChipHtml('wk-line ask', WORK_PR_NOW[pr.turn] || 'PR があなたの番です') : '');
   const st = r.st === 'parked' ? 'parked' : 'waiting';
   return `<button type="button" class="wk-row ${st}" data-wk="${esc(r.key)}"${cell}>
-    ${r.isHub ? workGlyphHtml(st, ' hubicon', 'hub') : workGlyphHtml(st)}<span class="wk-main">
+    ${todoUnseenDot(r.cls === 'new')}${r.isHub ? workGlyphHtml(st, ' hubicon', 'hub') : workGlyphHtml(st)}<span class="wk-main">
       ${r.isHub ? '<span class="wk-agent"><span class="wk-hk">hub</span></span>' : ''}
       <span class="wk-title">${esc(title)}</span>
       ${meta ? `<span class="wk-meta">${meta}</span>` : ''}${lines}${gate ? '' : workParkedHtml(r)}

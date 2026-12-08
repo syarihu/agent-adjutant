@@ -275,6 +275,8 @@ button.wk-head-main:hover { background: var(--wk-hover); }
     transform var(--md-sys-motion-spring-fast-spatial-duration) var(--md-sys-motion-spring-fast-spatial),
     background-color var(--md-sys-motion-spring-fast-effects-duration) var(--md-sys-motion-spring-fast-effects);
 }
+/* The red dot of an unread row (.todo-unseen, todo.css) sits at the corner, so the row is its anchor and keeps its text clear of it. */
+.wk-row:has(> .todo-unseen) { position: relative; padding-right: 22px; }
 .wk-row:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), transparent); }
 .wk-row:active { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent); transform: scale(.98); }
 .wk-row:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 2px; }

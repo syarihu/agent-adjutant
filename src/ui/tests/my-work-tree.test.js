@@ -28,6 +28,7 @@ const ctx = vm.createContext({
   // What a row's own markup reads from the page's other files.
   sessionLabel: () => ({ text: 'the title' }), sessionTip: () => '', agoLabel: () => '', minutesSince: () => 0, prRefNumber: () => null, workNewest: () => null, WORK_PR_NOW: {}, agentStateOf: () => 'working',
   requestText: () => '', workAwayChip: () => '', workParkedHtml: () => '', workSaidHtml: m => `<said>${m}</said>`, kindOf: () => ['gate'], workGateWho: (kind, t, passed) => passed ? 'who-passed' : 'who', WORK_SUBAGENTS_SHOWN: 4,
+  todoUnseenDot: u => (u ? '<span class="todo-unseen"></span>' : ''),
   httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null),
 });
 vm.runInContext([
@@ -709,6 +710,18 @@ test('a task row is a bare row button unless it is new, and then has 既読 besi
   const task = { key: 'b/t1', id: 'b/t1', st: 'working', s: { present: true }, data: { now: 1 }, task: { id: 't1' } };
   assert.ok(itemHtml(task, 'tree').startsWith('<button type="button" class="wk-row'));
   assert.ok(itemHtml({ ...task, cls: 'new' }, 'tree').startsWith('<div class="wk-band-row" '));
+});
+
+test('a new row has the unread dot inside its row button, and a row that is not new has none', () => {
+  const dots = html => (html.match(/class="todo-unseen"/g) || []).length;
+  const inRow = html => dots(html.match(/<button type="button" class="wk-row[\s\S]*?<\/button>/)[0]);
+  const session = { key: 'b/t1', id: 'b/t1', st: 'working', s: { present: true }, data: { now: 1 }, task: { id: 't1' } };
+  const turn = { ...session, turn: true, entry: {}, live: [], r: null };
+  for (const r of [session, turn]) {
+    assert.strictEqual(dots(itemHtml({ ...r, cls: 'new' }, 'tree')), 1);
+    assert.strictEqual(inRow(itemHtml({ ...r, cls: 'new' }, 'tree')), 1);
+    assert.strictEqual(dots(itemHtml({ ...r, cls: null }, 'tree')), 0);
+  }
 });
 
 test('a folded node counts the hubs below it once, and a stopped hub is not counted from its row twice', () => {
