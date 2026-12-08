@@ -100,3 +100,14 @@ test('reduced motion stills a row container with a selector as specific as the o
 test('the count of a selected hub head takes the selection tone\'s text colour', () => {
   assert.match(ruleOf('.wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count') || '', /color:\s*inherit/);
 });
+
+test('the red dot of an unread row takes no room from the text and sits under it', () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const anchors = rules.filter(m => m[1].includes('.wk-row:has(> .todo-unseen)'));
+  assert.ok(anchors.length > 0, 'the anchor rule is found');
+  for (const [, selector, body] of anchors) {
+    assert.doesNotMatch(body, /(^|[;\s])padding(-[a-z-]+)?\s*:/, `${selector.trim()} must not pad the row for the dot`);
+  }
+  assert.match(ruleOf('.wk-row:has(> .todo-unseen)') || '', /isolation:\s*isolate/, 'the row is the dot\'s stacking context');
+  assert.match(ruleOf('.wk-row > .todo-unseen') || '', /z-index:\s*-1/, 'the dot is in the lowest layer of the row');
+});
