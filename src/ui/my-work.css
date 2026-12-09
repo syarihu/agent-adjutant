@@ -275,9 +275,10 @@ button.wk-head-main:hover { background: var(--wk-hover); }
     transform var(--md-sys-motion-spring-fast-spatial-duration) var(--md-sys-motion-spring-fast-spatial),
     background-color var(--md-sys-motion-spring-fast-effects-duration) var(--md-sys-motion-spring-fast-effects);
 }
-/* The red dot of an unread row (.todo-unseen, todo.css) is out of the row's layout, so the text keeps the full width. The row is its
-   anchor and its own stacking context, so the dot at z-index -1 paints above the row's hover/selected background but under the text
-   and controls, and hides nothing where it overlaps them. */
+/* The red dot of an unread row (.todo-unseen, todo.css) is out of the row's layout, so the text keeps the full width. Where the row sits in
+   a card (below), the card is the dot's anchor and its own stacking context, so the dot sits at the card's corner and, at z-index -1,
+   paints above the card's hover/selected background but under the text and controls, and hides nothing where it overlaps them. A row
+   in no card (the buttons laid over a PR row of 「他の人の PR」) is its own anchor and stacking context. */
 .wk-row:has(> .todo-unseen) { position: relative; isolation: isolate; }
 .wk-row > .todo-unseen { z-index: -1; }
 .wk-row:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), transparent); }
@@ -352,6 +353,11 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 :is(.wk-band-row:not(.ov-row-wrap), .wk-hubhead):has(.wk-row:active) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent); transform: scale(.98); }
 :is(.wk-band-row:not(.ov-row-wrap), .wk-hubhead):has(.wk-row[aria-current="true"]) { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-radius: var(--md-shape-corner-lg); }
 :is(.wk-band-row:not(.ov-row-wrap), .wk-hubhead):has(.wk-row[aria-current="true"]):hover { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-hover), var(--md-sys-color-secondary-container)); }
+/* The card of an unread row anchors its dot, so the row inside it is neither positioned nor a stacking context. The card of a hub's row
+   inside a group's head is the head (the wrapper of the row draws nothing), and the dot sits inside the corner's curve. */
+:is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap, .wk-hubhead > .wk-band-row)):has(.wk-row > .todo-unseen) { position: relative; isolation: isolate; }
+:is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap)) .wk-row:has(> .todo-unseen) { position: static; isolation: auto; }
+:is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap)) .wk-row > .todo-unseen { top: 6px; right: 6px; }
 /* The hub's row inside a group's head: the head is the container, so the row's own wrapper draws nothing (the class is doubled to
    outweigh the container rules above). */
 .wk-hubhead > .wk-band-row.wk-band-row:is(:hover, :has(.wk-row:active), :has(.wk-row[aria-current="true"])) { background: transparent; transform: none; }
