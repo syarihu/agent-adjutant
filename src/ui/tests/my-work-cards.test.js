@@ -101,13 +101,18 @@ test('the count of a selected hub head takes the selection tone\'s text colour',
   assert.match(ruleOf('.wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count') || '', /color:\s*inherit/);
 });
 
-test('the red dot of an unread row takes no room from the text and sits under it', () => {
+test('the red dot of an unread row sits at its card\'s corner, takes no room from the text and sits under it', () => {
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  const anchors = rules.filter(m => m[1].includes('.wk-row:has(> .todo-unseen)'));
-  assert.ok(anchors.length > 0, 'the anchor rule is found');
+  const anchors = rules.filter(m => m[1].includes(':has(.wk-row > .todo-unseen)') || m[1].includes('.wk-row:has(> .todo-unseen)'));
+  assert.ok(anchors.length > 0, 'the anchor rules are found');
   for (const [, selector, body] of anchors) {
     assert.doesNotMatch(body, /(^|[;\s])padding(-[a-z-]+)?\s*:/, `${selector.trim()} must not pad the row for the dot`);
   }
-  assert.match(ruleOf('.wk-row:has(> .todo-unseen)') || '', /isolation:\s*isolate/, 'the row is the dot\'s stacking context');
-  assert.match(ruleOf('.wk-row > .todo-unseen') || '', /z-index:\s*-1/, 'the dot is in the lowest layer of the row');
+  // The card is the dot's anchor and stacking context: the band row, and the group's head for a hub's row inside it (its band row is not).
+  const card = ':is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap, .wk-hubhead > .wk-band-row)):has(.wk-row > .todo-unseen)';
+  assert.match(ruleOf(card) || '', /position:\s*relative;\s*isolation:\s*isolate/, 'the card is the dot\'s anchor and stacking context');
+  // The row inside a card is neither, or the dot would anchor to the row again.
+  assert.match(ruleOf(':is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap)) .wk-row:has(> .todo-unseen)') || '', /position:\s*static;\s*isolation:\s*auto/, 'the row in a card is not the anchor');
+  assert.match(ruleOf(':is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap)) .wk-row > .todo-unseen') || '', /top:\s*6px;\s*right:\s*6px/, 'the dot is at the card\'s corner, inside its curve');
+  assert.match(ruleOf('.wk-row > .todo-unseen') || '', /z-index:\s*-1/, 'the dot is in the lowest layer of the card');
 });
