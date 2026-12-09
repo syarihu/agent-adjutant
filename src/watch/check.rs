@@ -33,7 +33,8 @@ pub(super) fn claim_nonce(body: &str) -> Option<&str> {
     let end = rest
         .find(|c: char| !c.is_ascii_alphanumeric())
         .unwrap_or(rest.len());
-    Some(&rest[..end]).filter(|nonce| !nonce.is_empty())
+    // The exact shape `claim_body` writes: an unterminated marker is not a claim.
+    Some(&rest[..end]).filter(|nonce| !nonce.is_empty() && rest[end..].starts_with(" -->"))
 }
 
 /// The comment a watch posts to claim an issue.

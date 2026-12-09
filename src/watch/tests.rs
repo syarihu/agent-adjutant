@@ -73,6 +73,9 @@ struct World {
     no_total: bool,
     /// A key left out of every issue answer, wherever it is.
     strip: Option<&'static str>,
+    /// What happens to the issue when our comment is posted.
+    close_on_post: bool,
+    bot_edit_on_post: bool,
     /// The count a search reports, instead of the number of issues.
     issue_count: Option<u64>,
     /// The time the search reports for every issue, instead of the issue's own.
@@ -104,6 +107,8 @@ impl Fake {
             exit_fails: false,
             no_total: false,
             strip: None,
+            close_on_post: false,
+            bot_edit_on_post: false,
             issue_count: None,
             search_time: None,
             after_post: None,
@@ -277,6 +282,12 @@ impl Fake {
                 push_comment(&mut w, number, user("me"), &body);
                 for (author, text) in w.race_after.clone() {
                     push_comment(&mut w, number, author, &text);
+                }
+                if w.close_on_post {
+                    w.issues.get_mut(&number).unwrap().closed = true;
+                }
+                if w.bot_edit_on_post {
+                    w.issues.get_mut(&number).unwrap().editor = bot("ci");
                 }
                 if let Some(hook) = &w.after_post {
                     hook();
@@ -1794,14 +1805,15 @@ fn an_issue_closed_between_the_claim_and_the_start_is_not_started() {
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    // Our own claim is already there; the issue closes before the second read.
-    let nonce = the_watch(&ctx).nonce;
-    fake.comment(1, user("me"), &check::claim_body(&nonce));
-    fake.world().issues.get_mut(&1).unwrap().closed = true;
-    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+    // It closes just as our claim is posted, so only the read after the claim can see it.
+    fake.world().close_on_post = true;
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
+    assert!(reason.contains("closed"), "{reason}");
+    assert_eq!(fake.count("comment"), 1);
     assert!(picked_up_tasks(&ctx).is_empty());
+    assert_eq!(fake.count("assign"), 0);
 }
 
 // ── regressions of the first self-review ─────────────────────────────────────
@@ -2720,4 +2732,114 @@ fn the_account_that_claims_needs_write_access_whenever_this_watch_asks_for_it() 
     };
     assert!(reason.contains("no write access"), "{reason}");
     assert_eq!(fake.count("comment"), 0);
+}
+
+// ── regressions of the CodeRabbit review ─────────────────────────────────────
+
+#[test]
+fn a_qualifier_is_refused_as_a_whole_word_and_a_longer_one_passes() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "x", false).unwrap();
+    for ok in [
+        "is:private",
+        "is:primary",
+        "type:pretty",
+        "label:bug is:prio",
+    ] {
+        assert!(set_query(&ctx, REPO, ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        "is:pr",
+        "(is:pr)",
+        "-is:pr",
+        "is:pull-request)",
+        "type:pr",
+        "label:x type:pull-request",
+    ] {
+        assert!(set_query(&ctx, REPO, bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn an_unterminated_marker_is_not_a_claim() {
+    assert_eq!(
+        check::claim_nonce("<!-- adjutant-watch-claim:abc -->\nhi"),
+        Some("abc")
+    );
+    assert_eq!(check::claim_nonce("<!-- adjutant-watch-claim:abc"), None);
+    assert_eq!(check::claim_nonce("<!-- adjutant-watch-claim:abc-->"), None);
+    assert_eq!(
+        check::claim_nonce("<!-- adjutant-watch-claim:abc def -->"),
+        None
+    );
+}
+
+#[test]
+fn the_checks_run_again_on_the_read_after_the_claim() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    // The issue's last editor becomes a bot just as our claim is posted.
+    fake.world().bot_edit_on_post = true;
+    let [(1, Move::Reset { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(picked_up_tasks(&ctx).is_empty());
+    assert_eq!(fake.count("assign"), 0);
+}
+
+#[test]
+fn a_passed_record_whose_text_is_missing_or_belongs_to_another_read_is_judged_again() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    let path = ctx
+        .state
+        .join("watch/acme-widget/acme/widget/issues/text/1.json");
+    std::fs::remove_file(&path).unwrap();
+    let again = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!((again.unchanged, again.judged), (0, 1));
+    assert!(path.is_file());
+    assert_eq!(again.candidates.len(), 1);
+    // A text of another read.
+    let generation = the_watch(&ctx).generation;
+    store::save_text(
+        &ctx,
+        REPO,
+        1,
+        &CheckedText {
+            updated_at: "2000-01-01T00:00:00Z".into(),
+            generation,
+            issue: Default::default(),
+            extra: Default::default(),
+        },
+    )
+    .unwrap();
+    let third = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!((third.unchanged, third.judged), (0, 1));
+    assert_eq!(third.candidates.len(), 1);
+}
+
+#[test]
+fn nothing_is_assigned_when_the_watch_is_stopped_between_the_claim_and_the_start() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    let stopper = ctx.clone();
+    fake.world().after_post = Some(Box::new(move || {
+        stop(&stopper, REPO).unwrap();
+    }));
+    let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("assign"), 0);
+    assert!(picked_up_tasks(&ctx).is_empty());
 }

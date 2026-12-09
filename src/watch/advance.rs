@@ -271,19 +271,32 @@ impl Run<'_> {
             // Not shown yet: the post is kept in the record and found next time, not repeated.
             None => return Err("the claim comment is not on the issue yet".to_string()),
         }
-        // Anything but claim comments that came after the check is not what was judged.
-        if super::check::frozen(&after) != checked.issue {
-            return reset(ctx, repo, record);
+        // The same checks as before the claim, over what the issue is now: anything but claim
+        // comments that came after the check is not what was judged, and a last editor who
+        // became a bot, say, is not one to start from.
+        match self.judge_now(watch, &after)? {
+            Judgement::Passed(text) if text == checked.issue => {}
+            Judgement::Failed {
+                reason: FailReason::ClaimedElsewhere,
+                detail,
+            } => return lost_because(ctx, repo, record, short(&detail)),
+            Judgement::Failed {
+                reason: FailReason::PermissionLookup,
+                detail,
+            } => return Err(detail),
+            _ => return reset(ctx, repo, record),
         }
 
-        let mut warnings = Vec::new();
-        if let Err(why) = super::github::assign_me(self.gh, repo, number) {
-            warnings.push(format!("could not assign the issue to you: {why}"));
-        }
         let at = stamp();
         change_if_running(ctx, repo, number, record, |r| {
             r.decision = Decision::Starting { at }
         })?;
+        // Only now: the save above checked that the watch still runs and the record is unchanged,
+        // so a stop between the claim and here leaves nothing assigned.
+        let mut warnings = Vec::new();
+        if let Err(why) = super::github::assign_me(self.gh, repo, number) {
+            warnings.push(format!("could not assign the issue to you: {why}"));
+        }
         let created = task::create(
             ctx,
             NewTask {

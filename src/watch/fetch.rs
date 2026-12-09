@@ -125,7 +125,8 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
             && (record.is_pinned()
                 || (record.updated_at.as_deref() == Some(found.updated_at.as_str())
                     && record.generation == generation
-                    && !rechecked))
+                    && !rechecked
+                    && text_stands(state, slug, &repo, record)))
         {
             out.unchanged += 1;
             continue;
@@ -234,6 +235,15 @@ pub(super) fn stale_for(old: &IssueRecord, required: bool) -> bool {
             ))
 }
 
+/// Whether a passed record still has the text it was checked as: a text file that is missing or
+/// belongs to another read means the pass has to be made again.
+fn text_stands(state: &std::path::Path, slug: &str, repo: &str, record: &IssueRecord) -> bool {
+    record.check != Check::Passed
+        || store::load_text(state, slug, repo, record.number)
+            .and_then(|text| matching(record, text))
+            .is_ok()
+}
+
 /// The text of a record, when the two agree on the time and the generation they were checked
 /// under; an error otherwise.
 pub(super) fn matching(record: &IssueRecord, text: CheckedText) -> Result<CheckedText, String> {
@@ -285,7 +295,8 @@ pub(super) fn save_judged(
             let same = record.updated_at.is_some()
                 && old.updated_at == record.updated_at
                 && judged_here
-                && !stale_for(old, record.write_checked);
+                && !stale_for(old, record.write_checked)
+                && text_stands(&ctx.state, &ctx.repo.slug, repo, old);
             // A save that carries no time (a read or a lookup that failed) says nothing of the
             // issue, and never replaces a judgement made at or after the time the search
             // reported. The one exception is a lookup that could not be made for a check that is
