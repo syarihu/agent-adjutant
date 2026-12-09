@@ -1,0 +1,342 @@
+//! Reading the issues a watch's query finds, checking each, and freezing the text of the ones
+//! that pass.
+
+use super::*;
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+
+use super::check::{Judgement, WriteCheck, judge};
+use super::github::Gh;
+use crate::registry::Context;
+use crate::task::PickedUpIssue;
+
+/// An issue that passed the checks and has no decision yet: for the hub to judge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub number: u64,
+    pub url: String,
+    /// What `decide` must be given back: the judgement is of the text as of this time...
+    pub updated_at: String,
+    /// ...and under this generation of the watch.
+    pub generation: u64,
+    /// The text that was checked, which is the text a task is started from.
+    pub issue: PickedUpIssue,
+}
+
+/// What a fetch did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fetched {
+    pub repo: String,
+    /// `private`, `public`, or `unknown` (treated as public).
+    pub visibility: &'static str,
+    /// Whether write access was asked of the author and the commenters.
+    pub write_access_checked: bool,
+    /// How many open issues the query found.
+    pub found: usize,
+    /// GitHub cut the search at its limit: there are more than were read.
+    pub truncated: bool,
+    /// Left as they were: already judged at the same time, or started.
+    pub unchanged: usize,
+    /// Read and checked on this pass.
+    pub judged: usize,
+    pub passed: usize,
+    /// Checked and failed, or not readable (read again next time).
+    pub failed: usize,
+    /// Not saved: the watch changed or stopped meanwhile, or a newer record was there.
+    pub dropped: usize,
+    pub candidates: Vec<Candidate>,
+}
+
+/// Fetch with the real `gh`.
+pub fn fetch(ctx: &Context, repo: &str) -> Result<Fetched, String> {
+    fetch_with(ctx, repo, &super::github::run_gh)
+}
+
+/// What became of one issue on a pass.
+pub(super) enum Saved {
+    Passed,
+    Failed,
+    Dropped,
+}
+
+/// Fetch the open issues the watch's query finds, and judge each one that is new or changed
+/// since it was judged. Nothing is saved when the search itself fails.
+pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
+    let repo = super::add::check_watchable(ctx, repo)?;
+    let (state, slug) = (&ctx.state, ctx.repo.slug.as_str());
+    let watch =
+        store::load_watch(state, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
+    let query = watch
+        .query
+        .clone()
+        .ok_or_else(|| format!("{repo} has no query: set one with `adj watch set-query`"))?;
+    if !watch.running {
+        return Err(format!(
+            "{repo} is stopped: start it with `adj watch start`"
+        ));
+    }
+    let generation = watch.generation;
+    // Anything but a repository known to be private is treated as public, which only makes the
+    // checks stricter.
+    let private = super::github::is_private(gh, &repo);
+    let write_access_checked = watch.write_access_check || private != Some(true);
+    let viewer = super::github::viewer(gh)?;
+    let search = super::github::search(gh, &repo, &query)?;
+
+    let mut out = Fetched {
+        repo: repo.clone(),
+        visibility: match private {
+            Some(true) => "private",
+            Some(false) => "public",
+            None => "unknown",
+        },
+        write_access_checked,
+        found: search.found.len(),
+        truncated: search.truncated,
+        unchanged: 0,
+        judged: 0,
+        passed: 0,
+        failed: 0,
+        dropped: 0,
+        candidates: Vec::new(),
+    };
+    // One lookup per login on a pass, whatever the issue.
+    let mut writers: HashMap<String, Result<bool, String>> = HashMap::new();
+    for found in &search.found {
+        let existing = match store::load_issue(state, slug, &repo, found.number) {
+            Ok(existing) => existing,
+            // A record that cannot be read may be one that was started: leave it alone.
+            Err(_) => {
+                out.failed += 1;
+                continue;
+            }
+        };
+        // A pass made without the write access check does not stand once it is required, and a
+        // failure of that check does not stand once the check is no longer applied (or the other
+        // way round).
+        let rechecked = existing
+            .as_ref()
+            .is_some_and(|r| stale_for(r, write_access_checked));
+        if let Some(record) = &existing
+            && (record.is_pinned()
+                || (record.updated_at.as_deref() == Some(found.updated_at.as_str())
+                    && record.generation == generation
+                    && !rechecked))
+        {
+            out.unchanged += 1;
+            continue;
+        }
+        out.judged += 1;
+        let url = issue_url(&found.nwo, found.number);
+        let read = super::github::read_issue(gh, &repo, found.number);
+        let (updated_at, check, text) = match read {
+            Err(why) => (
+                None,
+                Check::Failed {
+                    reason: FailReason::Fetch,
+                    detail: short(&why),
+                },
+                None,
+            ),
+            // The search matched the issue as it was at `found.updated_at`; a read of another
+            // version says nothing of that match. The next pass takes it.
+            Ok(data) if data.updated_at != found.updated_at => {
+                out.judged -= 1;
+                out.dropped += 1;
+                continue;
+            }
+            Ok(data) => {
+                let mut lookup = |login: &str| {
+                    writers
+                        .entry(login.to_string())
+                        .or_insert_with(|| super::github::can_write(gh, &repo, login))
+                        .clone()
+                };
+                let asked: Option<WriteCheck> = write_access_checked.then_some(&mut lookup);
+                match judge(&data, &watch.nonce, &viewer, asked) {
+                    Judgement::Passed(text) => (Some(data.updated_at), Check::Passed, Some(text)),
+                    // A lookup that failed says nothing of the issue: no time is kept, so the
+                    // next pass asks again.
+                    Judgement::Failed { reason, detail } => (
+                        (reason != FailReason::PermissionLookup).then_some(data.updated_at),
+                        Check::Failed { reason, detail },
+                        None,
+                    ),
+                }
+            }
+        };
+        let record = IssueRecord {
+            number: found.number,
+            url,
+            updated_at,
+            checked_at: stamp(),
+            generation,
+            check,
+            decision: Decision::None,
+            claiming: None,
+            write_checked: write_access_checked,
+            extra: Default::default(),
+        };
+        let reported = &found.updated_at;
+        match save_judged(ctx, &repo, generation, reported, record, text.as_ref())? {
+            Saved::Passed => out.passed += 1,
+            Saved::Failed => out.failed += 1,
+            Saved::Dropped => out.dropped += 1,
+        }
+    }
+    for found in &search.found {
+        let Ok(Some(record)) = store::load_issue(state, slug, &repo, found.number) else {
+            continue;
+        };
+        let (Check::Passed, Decision::None, Some(updated_at)) =
+            (&record.check, &record.decision, &record.updated_at)
+        else {
+            continue;
+        };
+        // Only a record made from the version of the issue this pass's search matched.
+        if record.generation != generation
+            || (write_access_checked && !record.write_checked)
+            || record.updated_at.as_deref() != Some(found.updated_at.as_str())
+        {
+            continue;
+        }
+        if let Ok(CheckedText { issue, .. }) =
+            store::load_text(state, slug, &repo, record.number).and_then(|t| matching(&record, t))
+        {
+            out.candidates.push(Candidate {
+                number: record.number,
+                url: record.url.clone(),
+                updated_at: updated_at.clone(),
+                generation: record.generation,
+                issue,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a judgement no longer stands for a pass that does (`required`) or does not apply the
+/// write access check: a pass made without it when it is required, or a failure of the check
+/// itself when the check is applied differently now.
+pub(super) fn stale_for(old: &IssueRecord, required: bool) -> bool {
+    (required && !old.write_checked && old.check == Check::Passed)
+        || (old.write_checked != required
+            && matches!(
+                old.check,
+                Check::Failed {
+                    reason: FailReason::NoWriteAccess | FailReason::PermissionLookup,
+                    ..
+                }
+            ))
+}
+
+/// The text of a record, when the two agree on the time and the generation they were checked
+/// under; an error otherwise.
+pub(super) fn matching(record: &IssueRecord, text: CheckedText) -> Result<CheckedText, String> {
+    if record.updated_at.as_deref() == Some(text.updated_at.as_str())
+        && record.generation == text.generation
+    {
+        Ok(text)
+    } else {
+        Err(format!(
+            "the checked text of #{} is not the one the record was made with",
+            record.number
+        ))
+    }
+}
+
+/// Save what a pass made of one issue, unless it is stale: the watch has moved on or stopped,
+/// the issue was started meanwhile, the record there was made from a newer read or from this very
+/// one (a pass that ran late keeps what the hub has decided since), or this pass could not read
+/// the issue and a judgement of it at the time the search reported is there already. `reported`
+/// is the time the search reported for the issue.
+pub(super) fn save_judged(
+    ctx: &Context,
+    repo: &str,
+    generation: u64,
+    reported: &str,
+    mut record: IssueRecord,
+    text: Option<&PickedUpIssue>,
+) -> Result<Saved, String> {
+    let mut saved = Saved::Dropped;
+    store::with_issue(ctx, repo, record.number, |old| {
+        let watch = store::load_watch(&ctx.state, &ctx.repo.slug, repo)?;
+        if !watch.is_some_and(|w| w.running && w.generation == generation) {
+            return Ok(None);
+        }
+        if let Some(old) = &old {
+            let judged_here = old.generation == generation
+                && !matches!(
+                    old.check,
+                    Check::Unjudged
+                        | Check::Failed {
+                            reason: FailReason::Fetch,
+                            ..
+                        }
+                );
+            let newer = match (&old.updated_at, &record.updated_at) {
+                (Some(old), Some(new)) => old > new,
+                _ => false,
+            };
+            let same = record.updated_at.is_some()
+                && old.updated_at == record.updated_at
+                && judged_here
+                && !stale_for(old, record.write_checked);
+            // A save that carries no time (a read or a lookup that failed) says nothing of the
+            // issue, and never replaces a judgement made at or after the time the search
+            // reported. The one exception is a lookup that could not be made for a check that is
+            // now required: it replaces a pass made without the check. A read that failed never
+            // does.
+            // And only over a record that is not newer than what the search reported.
+            let lookup_for_required_check = record.write_checked
+                && !old.write_checked
+                && old.updated_at.as_deref().is_none_or(|t| t <= reported)
+                && matches!(
+                    record.check,
+                    Check::Failed {
+                        reason: FailReason::PermissionLookup,
+                        ..
+                    }
+                );
+            let unread = record.updated_at.is_none()
+                && !lookup_for_required_check
+                && judged_here
+                && old.updated_at.as_deref().is_some_and(|t| t >= reported);
+            if old.is_pinned() || newer || same || unread {
+                return Ok(None);
+            }
+            // What this binary does not know of the record stays.
+            record.extra = old.extra.clone();
+        }
+        // The text first: a record that says "passed" always has text to start from, and a
+        // crash between the two leaves a text and a record that disagree, which is refused.
+        if let (Some(text), Some(updated_at)) = (text, &record.updated_at) {
+            // What this binary does not know of the text file stays as well.
+            let extra = store::load_text(&ctx.state, &ctx.repo.slug, repo, record.number)
+                .map(|t| t.extra)
+                .unwrap_or_default();
+            store::save_text(
+                ctx,
+                repo,
+                record.number,
+                &CheckedText {
+                    updated_at: updated_at.clone(),
+                    generation,
+                    issue: text.clone(),
+                    extra,
+                },
+            )?;
+        }
+        saved = if record.check == Check::Passed {
+            Saved::Passed
+        } else {
+            Saved::Failed
+        };
+        Ok(Some(record))
+    })?;
+    Ok(saved)
+}

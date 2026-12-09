@@ -1,0 +1,49 @@
+//! Changing what a watch asks for.
+
+use super::*;
+
+use crate::registry::Context;
+
+/// What `edit` may change. A field left `None` stays as it is.
+#[derive(Debug, Clone, Default)]
+pub struct EditRequest {
+    pub condition: Option<String>,
+    pub write_access_check: Option<bool>,
+}
+
+/// Change a watch's condition or its write access check.
+///
+/// A new condition clears the query and stops the watch: the query was made from the old one, and
+/// a person has to confirm the one made from the new. Either change moves the generation on, so
+/// what was judged before no longer counts.
+pub fn edit(ctx: &Context, repo: &str, request: &EditRequest) -> Result<Watch, String> {
+    let repo = super::add::check_watchable(ctx, repo)?;
+    let condition = request
+        .condition
+        .as_deref()
+        .map(super::add::check_condition)
+        .transpose()?;
+    if condition.is_none() && request.write_access_check.is_none() {
+        return Err("nothing to change: give a condition or a write access check".to_string());
+    }
+    store::update_watch(ctx, &repo, |watch| {
+        let mut changed = false;
+        if let Some(condition) = condition
+            && condition != watch.condition
+        {
+            watch.condition = condition;
+            watch.query = None;
+            watch.running = false;
+            watch.generation += 1;
+            changed = true;
+        }
+        if let Some(check) = request.write_access_check
+            && check != watch.write_access_check
+        {
+            watch.write_access_check = check;
+            watch.generation += 1;
+            changed = true;
+        }
+        Ok(changed)
+    })
+}

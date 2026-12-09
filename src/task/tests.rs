@@ -3110,3 +3110,19 @@ fn write_brief_clears_an_issue_file_left_by_an_earlier_start() {
         "{brief}"
     );
 }
+
+#[test]
+fn list_checked_fails_on_a_record_it_cannot_read_where_list_skips_it() {
+    let (_sandbox, ctx) = hub();
+    save(&ctx, &sample()).unwrap();
+    assert_eq!(list_checked(&ctx.state, &ctx.repo.slug).unwrap().len(), 1);
+    let dir = dir(&ctx.state, &ctx.repo.slug);
+    std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
+    assert_eq!(list(&ctx.state, &ctx.repo.slug).len(), 1);
+    assert!(list_checked(&ctx.state, &ctx.repo.slug).is_err());
+    assert!(list_checked(&ctx.state, "no-such-hub").unwrap().is_empty());
+    // A name reserved by `claim_id` is an empty file: no task yet. One with content is not.
+    std::fs::remove_file(dir.join("broken.json")).unwrap();
+    std::fs::write(dir.join("reserved.json"), "").unwrap();
+    assert_eq!(list_checked(&ctx.state, &ctx.repo.slug).unwrap().len(), 1);
+}

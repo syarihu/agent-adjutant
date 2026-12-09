@@ -19,6 +19,7 @@ mod others;
 mod registry;
 mod task;
 mod transport;
+mod watch;
 
 pub use transport::cli::run;
 

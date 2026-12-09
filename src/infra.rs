@@ -19,6 +19,7 @@ pub mod notify;
 pub mod paths;
 #[cfg(unix)]
 pub mod pty;
+pub mod random;
 pub mod shell;
 pub mod template;
 pub mod terminal;
