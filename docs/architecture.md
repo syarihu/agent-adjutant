@@ -134,8 +134,10 @@ fixtures.
   operations `request_read`, `claim_reads`, `note_reader`, `fail_read`, `reap_reads`, `submit_read`,
   `read_context` and `read_through`): the queue of readers is its records, and it starts no process. `open_reader` names the reader of a read that is open and `close_read` marks the read closed (a running one fails) once the caller has stopped the process.
 - `watch`: a per-repository watch on this machine, one per hub and watched repository: its settings
-  (`add`, `edit`, `set_query`, `start`, `stop`; the repository is this hub's own or the `issueRepo` of
-  one of its `github` task sources, because a worker works in this hub's checkout) and a record of
+  (`add`, `edit`, `set_query`, `start`, `stop`; the repository is this hub's own, the `issueRepo` of
+  one of its `github` task sources, or, when a `github-project` board can be told (the only one, or the only one with `projectFields`),
+  a repository of `issueKeys`, because a worker works in this hub's checkout; `fetch` reads the board from the config each time and adds
+  `project:<owner>/<number>` to the search of a repository watchable only through it, and refuses one that no longer is) and a record of
   every issue it read. `fetch` reads the open issues a GitHub search query finds (the query goes to
   GraphQL as a variable, never into the document) and checks each new or changed one with a pure
   function (`check`): a bot or missing author or last editor (an editor who is not the author is

@@ -2825,6 +2825,16 @@ with no open point skips the gate: "When `autopilot` is on").
   in the inbox and operations on the board are separate routes, so **the record's `status` is the
   referee**. **With `autopilot` on, run the overlap check here too** ("When `autopilot` is on"): a
   held task is not started.
+- **A record with a `pickedUp` key (a task a watch picked up) skips the assignment** (the watch has
+  already tried it: a second try would only fail the same way) **but not In Progress.** When its issue is
+  on a `github-project` source's board whose `projectFields` has an `inProgressOptionId` (without one,
+  skip it as §claim says), move it to In Progress once `adjutant work`
+  in §worker-spawn has exited 0 (not on exit 3: the task is still queued), and only while the record
+  has no `pr` (a resumed worker's issue may already be In Review: do not move it back). The item id is not at hand, so
+  look it up as §claim does for a new issue the hub filed, by the issue's own repo and number, but ask
+  for `project { id }` and keep only the item whose project id is `projectFields.projectId` (two owners'
+  boards can share a number); then `item-edit`. Zero or several ids: skip the status update and say which
+  issue in `--note`.
 - **A record with `worktree` written was queued waiting for a slot** (exit code 3 in §worker-spawn). If the
   worktree and the brief are still there, run only the `adjutant work` of §worker-spawn. If the worktree is gone,
   create it again.
@@ -3212,7 +3222,8 @@ server fetches every running watch every 5 minutes and runs `advance` after it, 
 A person adds, edits, confirms and starts a watch in the board's 「見張り」 view. Your part is two
 jobs: make the search query, and judge what the search found.
 
-The watched repository may be an issue repository that several code repositories take their issues
+The watched repository may be one in `issueKeys` that only the hub's `github-project` board makes
+watchable (the fetch then pins the search to that board itself), or an issue repository that several code repositories take their issues
 from, each with its own hub and its own watch. The claim comment keeps two hubs from starting one
 issue, not the wrong one from winning it, so the condition has to say which issues are this
 repository's (a label, a milestone). If it does not, still propose the query, and tell the person in
@@ -3234,7 +3245,8 @@ checkout.
 2. Turn the condition into a GitHub search query. Use only what search can express: labels, assignee
    (including `assignee:@me` and `no:assignee`), author, milestone, words in the text, dates. **Never**
    `repo:`, `org:`, `user:`, `owner:`, `is:pr` or `type:pr`: the fetch pins the repository and
-   `is:issue is:open` itself, and the command refuses these. What search cannot say (how hard it is,
+   `is:issue is:open` itself, and the command refuses these. For a repository watchable only
+   through the board, do not add `project:`: the fetch pins the board. What search cannot say (how hard it is,
    how many files it touches) is not left out: it is judged per issue later (below).
 3. `adj watch propose-query R --generation G --query -` with the query on stdin, `G` being the
    generation from step 1. If it is refused because the generation moved, the condition was edited
@@ -3284,6 +3296,9 @@ Its record has a `pickedUp` key. It stops at no gate for a person's approval, an
 You never merge it, whatever `autopilot` and `merge` say: the table in "When `autopilot` is on" and
 §hub-merge already say so; do not work around them here. When the worker's `done` arrives, §cleanup-one
 treats it as the person's merge.
+
+When a picked-up task's issue is on a `github-project` board with `projectFields.inProgressOptionId`, starting it moves
+the issue to In Progress (§board-request-run says how). The watch has already tried to assign `@me`: do not assign again.
 
 <!-- section: task-sources -->
 ## Task sources

@@ -1488,7 +1488,7 @@ pub(crate) enum WatchAction {
 
 #[derive(Args)]
 pub(crate) struct WatchAddArgs {
-    /// The repository to watch, `owner/repo`: this hub's own or the issueRepo of one of its github task sources
+    /// The repository to watch, `owner/repo`: this hub's own, the issueRepo of one of its github task sources, or an issueKeys repository of its github-project board
     pub(crate) watched: String,
     /// Which issues may be picked up, in the person's words (`-` reads stdin)
     #[arg(long)]
