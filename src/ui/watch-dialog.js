@@ -235,6 +235,8 @@ async function watchFormCommit(start) {
   // A condition just saved has no query until the hub makes one: the dialog stays and says so, instead of closing on a watch that waits.
   if (!failed && askedAgain) { watchForm.making = true; watchFormRender(); watchFormAwait(); return; }
   if (!failed && !last?.askError) { dialogStack.closeAll(); return; }
+  // The refresh above came in while the form was busy, so the dialog did not follow it: it does now.
+  watchDialogFollow();
   watchFormRender();
 }
 

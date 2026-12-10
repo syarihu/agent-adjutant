@@ -233,6 +233,8 @@ document.addEventListener('click', async e => {
     note(`adj watch ${act} ${w.repo} → ${err.message}`, true);
   } finally {
     watchUi.acting.delete(key);
+    // The buttons come back now, even when the refresh below fails or finds nothing changed.
+    watchRenderChrome();
   }
   await watchPoll(true);
 });
