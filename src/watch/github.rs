@@ -75,7 +75,7 @@ fn graphql(gh: Gh, query: &str, variables: &Value) -> Result<Value, String> {
         });
     }
     let Ok(reply) = parsed else {
-        return Err(format!("gh answered {:?}", run.stdout.trim()));
+        return Err("gh answered something that is not JSON".to_string());
     };
     if let Some(message) = reply.get("message").and_then(Value::as_str)
         && reply.get("data").is_none()
@@ -320,10 +320,7 @@ pub(super) fn can_write(gh: Gh, repo: &str, login: &str) -> Result<bool, String>
         return Err(said(&run));
     }
     let reply: Value = serde_json::from_str(&run.stdout).map_err(|_| {
-        format!(
-            "gh answered {:?} for the permission of {login}",
-            run.stdout.trim()
-        )
+        format!("gh answered something that is not JSON for the permission of {login}")
     })?;
     let permission = reply["permission"]
         .as_str()

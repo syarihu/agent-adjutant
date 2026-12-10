@@ -56,6 +56,7 @@ pub use set_query::*;
 pub use show::*;
 pub use start::*;
 pub use stop::*;
+pub use store::Unreadable;
 pub use visibility::*;
 
 #[cfg(test)]

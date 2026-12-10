@@ -148,8 +148,9 @@ pub(crate) mod testing {
         write(
             "poll.json",
             serde_json::json!({
-                "checkedAt": "20260101T000100Z", "visibility": "private", "error": null,
-                "found": numbers, "signalled": [],
+                "checkedAt": "20260101T000100Z", "visibility": "private", "error": null, "generation": 1,
+                "found": numbers.iter().map(|n| serde_json::json!({"number": n, "updatedAt": "20260101T000000Z"})).collect::<Vec<_>>(),
+                "signalled": [],
             }),
         );
         for n in numbers {

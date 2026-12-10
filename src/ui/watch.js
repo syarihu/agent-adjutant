@@ -36,6 +36,8 @@ const watchScope = () => {
 
 /* 「見張り」 in the rail: the watch looked at last, else the list with none chosen. */
 function watchOpen() {
+  // Watches are the resident server's: a board served alone has none.
+  if (!multiBoard) return;
   if (watchOn() && !watchChosen()) return;
   const last = watchUi.last && watchRowOf(watchUi.last.slug, watchUi.last.repo) ? watchUi.last : null;
   go({ board: last?.slug || 'all', view: 'watch', watch: last?.repo || null, task: null, pane: 'detail' });
@@ -312,6 +314,13 @@ function watchItemOpen(x) {
   if (nav.task || selectedTaskId) go({ task: null, pane: 'detail' });
   watchItemSync();
   render();
+}
+
+/* 見張り was left (for 工程, 「いまの仕事」 …): the panel of a left issue and what marks the page for it go. */
+function watchLeave() {
+  watchUi.item = null;
+  watchItemSync();
+  document.body.classList.remove('watch-item-open');
 }
 
 /* A card's terminal opened beside the board: the one sidebar is its, so the panel of a left issue goes (called by syncBoardSide). */

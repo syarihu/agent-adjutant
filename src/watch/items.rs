@@ -88,6 +88,8 @@ pub(super) fn classify(
     records: &[IssueRecord],
     generation: u64,
     title_of: &dyn Fn(&IssueRecord) -> Option<String>,
+    candidate_title: &dyn Fn(&IssueRecord) -> Option<String>,
+    searched: &dyn Fn(&IssueRecord) -> bool,
 ) -> Items {
     let mut items = Items::default();
     for record in records {
@@ -137,14 +139,22 @@ pub(super) fn classify(
                 title: passed_title(),
                 at: at.clone(),
             }),
+            // What waits for a decision is what `candidates` would list: found by the last search at the
+            // version checked, under this generation. A record that is not (a closed issue, one the query
+            // no longer finds, a version since changed) is not a waiting issue.
             Decision::None => match &record.check {
-                Check::Passed => items.waiting.push(WaitingItem {
-                    number,
-                    url,
-                    state: WaitingState::Undecided,
-                    title: passed_title(),
-                    at: record.checked_at.clone(),
-                }),
+                Check::Passed => {
+                    if let Some(title) = candidate_title(record) {
+                        items.waiting.push(WaitingItem {
+                            number,
+                            url,
+                            state: WaitingState::Undecided,
+                            title: Some(title),
+                            at: record.checked_at.clone(),
+                        });
+                    }
+                }
+                Check::Unjudged if !searched(record) => {}
                 Check::Unjudged => items.waiting.push(WaitingItem {
                     number,
                     url,
@@ -157,7 +167,7 @@ pub(super) fn classify(
                     url,
                     kind: SkippedKind::Check,
                     reason: reason_word(*reason),
-                    detail: Some(detail.clone()),
+                    detail: Some(safe_detail(*reason, detail)),
                     title: None,
                     at: record.checked_at.clone(),
                 }),
@@ -167,12 +177,13 @@ pub(super) fn classify(
     items
 }
 
-/// The issues of one watch, by what became of them. Titles come from the stored text of a
-/// record that passed, and only when that text is the one the record was made with.
+/// The issues of one watch, by what became of them. Titles come from the stored text of a record that
+/// passed, and only when that text is the one the record was made with.
 pub fn items(root: &Path, slug: &str, repo: &str) -> Result<Items, String> {
     let repo = normalize_repo(repo)?;
     let watch =
         store::load_watch(root, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
+    let poll = store::load_poll(root, slug, &repo)?;
     let records = store::list_issues(root, slug, &repo)?;
     let title_of = |record: &IssueRecord| {
         store::load_text(root, slug, &repo, record.number)
@@ -180,5 +191,26 @@ pub fn items(root: &Path, slug: &str, repo: &str) -> Result<Items, String> {
             .ok()
             .map(|text| text.issue.title)
     };
-    Ok(classify(&records, watch.generation, &title_of))
+    let candidates = match &poll {
+        Some(poll) => super::fetch::current_candidates(root, slug, &repo, &watch, poll)?,
+        None => Vec::new(),
+    };
+    let candidate_title = |record: &IssueRecord| {
+        candidates
+            .iter()
+            .find(|c| c.number == record.number)
+            .map(|c| c.issue.title.clone())
+    };
+    let searched = |record: &IssueRecord| {
+        poll.as_ref().is_some_and(|p| {
+            p.generation == watch.generation && p.found.iter().any(|f| f.number == record.number)
+        })
+    };
+    Ok(classify(
+        &records,
+        watch.generation,
+        &title_of,
+        &candidate_title,
+        &searched,
+    ))
 }

@@ -1,6 +1,9 @@
 /* ── 見張り: the list column, the head over the board, the strip with the condition, the dialog, and the issue panel ──────────────────
    The stages and the cards are the board's own (board.css); only what is new is here. The screen is the board view with `body.view-watch`. */
 
+/* A board served alone has no list of watches (they are the resident server's). */
+.single-board #nav-watch { display: none; }
+
 /* The column shows the watches here: not the boards, 「いまの仕事」's list or the TODO's. */
 body:not(.view-watch) #watch-list, body:not(.view-watch) #watch-ask { display: none; }
 body.view-watch #side-boards, body.view-watch #wk-list, body.view-watch #list-ask, body.view-watch #wk-rate { display: none; }

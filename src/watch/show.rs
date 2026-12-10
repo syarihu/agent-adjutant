@@ -23,8 +23,15 @@ pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
     let watch =
         store::load_watch(root, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
     let items = super::items::items(root, slug, &repo)?;
+    let mut issues = store::list_issues(root, slug, &repo)?;
+    // What `gh` said of a failed read is not shown, as on the board (`safe_detail`).
+    for record in &mut issues {
+        if let Check::Failed { reason, detail } = &mut record.check {
+            *detail = safe_detail(*reason, detail);
+        }
+    }
     Ok(Shown {
-        issues: store::list_issues(root, slug, &repo)?,
+        issues,
         state: watch.state(),
         poll: store::load_poll(root, slug, &repo)?,
         counts: count(&items, &crate::task::list(root, slug)),

@@ -124,6 +124,15 @@ pub struct Signalled {
     pub generation: u64,
 }
 
+/// One issue the last search found, at the time it said the issue was updated: a record made from
+/// another version of the issue is not what the search matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundIssue {
+    pub number: u64,
+    pub updated_at: String,
+}
+
 /// What the polling of one watch last found, in a file of its own beside `watch.json`: the
 /// settings are a person's to edit and this is the machine's, and the two change at different
 /// paces under different locks.
@@ -138,9 +147,13 @@ pub struct Poll {
     /// Why the last pass failed; cleared by the next fetch that succeeds.
     #[serde(default)]
     pub error: Option<String>,
-    /// The numbers the last successful search found.
+    /// The watch's generation the search was made under. A snapshot of an older one is no answer for the
+    /// watch as it is now, and one that is older than what is there never replaces it.
     #[serde(default)]
-    pub found: Vec<u64>,
+    pub generation: u64,
+    /// What the last successful search found.
+    #[serde(default)]
+    pub found: Vec<FoundIssue>,
     #[serde(default)]
     pub signalled: Vec<Signalled>,
     /// Keys this binary does not know, kept like `Watch.extra`.
@@ -372,6 +385,21 @@ pub(super) fn cut_chars(text: &str, cap: usize) -> String {
 pub(super) fn short(text: &str) -> String {
     let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     cut_bytes(&one_line, TEXT_CAP)
+}
+
+/// What is kept and shown of a failed check's detail. A failed read or permission lookup carries what
+/// `gh` said, which may hold text a stranger wrote; the other reasons are sentences the check composed
+/// itself.
+pub(super) fn safe_detail(reason: FailReason, detail: &str) -> String {
+    match reason {
+        FailReason::Fetch => {
+            "the issue could not be read from GitHub; it is read again on the next pass".to_string()
+        }
+        FailReason::PermissionLookup => {
+            "write access could not be looked up; it is asked again on the next pass".to_string()
+        }
+        _ => detail.to_string(),
+    }
 }
 
 /// The adj stamp for now.

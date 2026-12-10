@@ -106,54 +106,70 @@ const watchRefOf = text => (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,10
 /* The path of the watch's own record, under a board. */
 const watchPathOf = repo => `/api/watches/${repo}`;
 
+/* The tick on 「この検索条件で確認した」 is for one thing: the proposal as it was on screen, under the watch's generation then. It
+   stands only while the screen still shows exactly that pair, so a poll that replaces the proposal (or a change that moves the
+   generation) takes it off, and what is sent is the pair that was ticked, never whatever is shown at the moment of the press. */
+const watchConfirmOf = (watch, ticked) => (ticked && watch?.proposedQuery && ticked.query === watch.proposedQuery && ticked.generation === watch.generation ? ticked : null);
+
 /* What the dialog's controls say, from what is in it.
-   `watch` is the saved watch (null when adding), `condition` the textarea, `confirmed` the box 「この検索条件で確認した」, `vis` the
-   repository's visibility. `making` is when the hub was asked and has not answered. */
-function watchFormView({ watch, condition, confirmed, vis, making }) {
+   `watch` is the saved watch (null when adding), `condition` the textarea, `confirmedFor` the pair that was ticked ({ generation, query } or null),
+   `vis` the repository's visibility: 'public', 'private', '' when it could not be read, and null while it is still being read. `making` is
+   when the hub was asked and has not answered. */
+function watchFormView({ watch, condition, confirmedFor, vis, making }) {
   const text = String(condition || '').trim();
   const proposal = watch?.proposedQuery || null;
   // A query the person can confirm: a proposal that is there, for the condition as saved (an edited condition has none until it is saved).
   const changed = !!watch && text !== String(watch.condition || '').trim();
   const queryShown = changed ? null : proposal || watch?.query || null;
   const canConfirm = !!proposal && !changed;
-  const forced = vis !== 'private';
+  const ticked = canConfirm && !!watchConfirmOf(watch, confirmedFor);
+  // Only a repository known to be public, or one that could not be read, is forced on; while it is being read the saved choice stands.
+  const loading = vis === null || vis === undefined;
+  const forced = !loading && vis !== 'private';
   const query = !text ? 'empty' : changed || !watch ? 'unsaved' : making ? 'making' : proposal ? 'proposal' : watch.query ? 'query' : 'making';
   return {
     query, queryShown, proposal,
     canConfirm,
-    confirmChecked: canConfirm && !!confirmed,
+    confirmChecked: ticked,
     // 開始 is for a proposal that was confirmed, or for a stopped watch that has its confirmed query; a changed condition is saved first.
-    startDisabled: !(canConfirm && confirmed) && !(watch?.query && !changed && !proposal),
+    startDisabled: !ticked && !(watch?.query && !changed && !proposal),
     saveDisabled: !text,
     // Said under the condition when saving it would make the watch start over: the query is made again and the watch waits for it.
     conditionNote: changed ? (watch.state === 'running' ? '条件を変えて保存すると、いまの検索条件は外れ、見張りは止まります' : '条件を変えて保存すると、いまの検索条件は外れます') : '',
     writeForced: forced,
-    writeNote: forced
-      ? (vis === 'public'
-        ? 'public リポジトリでは外せません。コメントは誰でも書けるので、書き込み権限のある人のコメントだけを指示として読みます。'
-        : 'リポジトリが public か分からないので、外せません。書き込み権限のある人のコメントだけを指示として読みます。')
-      : 'private リポジトリはメンバーしかコメントできないので、外してもかまいません。',
+    writeNote: loading ? '公開かどうかを確かめています…'
+      : forced
+        ? (vis === 'public'
+          ? 'public リポジトリでは外せません。コメントは誰でも書けるので、書き込み権限のある人のコメントだけを指示として読みます。'
+          : 'リポジトリが public か分からないので、外せません。書き込み権限のある人のコメントだけを指示として読みます。')
+        : 'private リポジトリはメンバーしかコメントできないので、外してもかまいません。',
   };
 }
 
-/* The calls a save or a start makes, in order, as [verb, body]. The first is the one that matters: `add` for a new watch, `edit` when the
-   condition or the write access check changed, then `confirm` for the proposal the person ticked (with `start` when 開始 was pressed). A
-   save that changes nothing makes no call. `watch` is null when adding. */
-function watchSavePlan({ watch, repo, condition, writeAccessCheck, confirmed, start }) {
+/* The calls a save or a start makes, in order, as [verb, body]. `add` for a new watch; for an existing one `edit` when the condition or the write
+   access check changed, `confirm` for the pair the person ticked (`confirmedFor`, sent as it was ticked: the server refuses it when the watch has
+   moved on), and `start` when 開始 was pressed. A proposal that was not ticked is never confirmed, 開始 or not. A save that changes nothing makes
+   no call. `watch` is null when adding.
+   A confirmation goes before an edit of the write access check, which moves the generation it was made under; the start goes last, so the watch
+   starts with the check as it was saved. */
+function watchSavePlan({ watch, repo, condition, writeAccessCheck, confirmedFor, start }) {
   const text = String(condition || '').trim();
   if (!watch) return [['add', { repo, condition: text, writeAccessCheck: !!writeAccessCheck }]];
   const calls = [];
   const condChanged = text !== String(watch.condition || '').trim();
   const checkChanged = !!writeAccessCheck !== !!watch.writeAccessCheck;
-  if (condChanged || checkChanged) {
-    calls.push(['edit', { action: 'edit', ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }]);
-  }
+  const edit = () => ['edit', { action: 'edit', ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
   // A changed condition drops the proposal on the server: nothing to confirm after it.
-  if (!condChanged && watch.proposedQuery && (confirmed || start)) {
-    calls.push(['confirm', { action: 'confirm', query: watch.proposedQuery, start: !!start }]);
-  } else if (!condChanged && start && watch.query && watch.state !== 'running') {
-    calls.push(['start', { action: 'start' }]);
+  if (condChanged) return [edit()];
+  const confirm = watchConfirmOf(watch, confirmedFor);
+  if (confirm) {
+    calls.push(['confirm', { action: 'confirm', query: confirm.query, generation: confirm.generation, start: !!start && !checkChanged }]);
+    if (checkChanged) calls.push(edit());
+    if (start && checkChanged) calls.push(['start', { action: 'start' }]);
+    return calls;
   }
+  if (checkChanged) calls.push(edit());
+  if (start && !watch.proposedQuery && watch.query && watch.state !== 'running') calls.push(['start', { action: 'start' }]);
   return calls;
 }
 

@@ -63,8 +63,12 @@ pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<V
         }
         "confirm" => {
             let query = text(&map, "query")?.ok_or("query is required")?;
+            let generation = map
+                .get("generation")
+                .and_then(Value::as_u64)
+                .ok_or("generation is required: the one the proposal was shown under")?;
             let start = flag(&map, "start")?.unwrap_or(false);
-            Ok(json!({ "watch": watch::confirm(ctx, repo, &query, start)? }))
+            Ok(json!({ "watch": watch::confirm(ctx, repo, &query, generation, start)? }))
         }
         "start" => Ok(json!({ "watch": watch::start(ctx, repo)? })),
         "stop" => Ok(json!({ "watch": watch::stop(ctx, repo)? })),

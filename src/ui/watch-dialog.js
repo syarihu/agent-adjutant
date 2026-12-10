@@ -5,7 +5,7 @@
 
 /* The form in hand: the board the watch lives on, the watch as saved (null while adding), whether the hub was asked and has not
    answered, and the timer that looks for its answer. */
-const watchForm = { slug: null, watch: null, making: false, timer: null, busy: false, repos: null };
+const watchForm = { slug: null, watch: null, making: false, timer: null, busy: false, choices: null, ticked: null };
 
 const watchLayer = () => dialogStack.layerEl('watch');
 const watchField = (layer, name) => layer.querySelector(`[data-wf="${name}"]`);
@@ -58,11 +58,15 @@ function watchFormRepo(layer) {
   return slug && repo ? { slug, repo } : null;
 }
 
+/* The repository's visibility as far as the page knows: the watch's own poll first, else what /api/watches/repos says; null while neither
+   has answered (the write access choice is left as it was saved until then), '' when it could not be read. */
 const watchVisOfRepo = (layer, at) => {
-  if (!at) return '';
+  if (!at) return null;
   const row = watchRowOf(at.slug, at.repo);
-  if (row) return watchVisOf(row);
-  return (watchForm.choices || []).find(c => c.slug === at.slug && c.repo === at.repo)?.vis || '';
+  const own = row ? watchVisOf(row) : '';
+  if (own) return own;
+  if (watchForm.choices === null) return null;
+  return watchForm.choices.find(c => c.slug === at.slug && c.repo === at.repo)?.vis || '';
 };
 
 /* What the controls say now: the query box, the two checkboxes and the buttons, from what is typed and what the hub has made. */
@@ -72,8 +76,10 @@ function watchFormRender() {
   const at = watchFormRepo(layer);
   const w = watchForm.watch;
   const confirmBox = watchField(layer, 'confirm');
+  // The tick is for the proposal and the generation that were on screen when it was made: it goes when either has changed.
+  if (watchForm.ticked && !watchConfirmOf(w, watchForm.ticked)) watchForm.ticked = null;
   const v = watchFormView({
-    watch: w, condition: watchField(layer, 'condition').value, confirmed: confirmBox.checked,
+    watch: w, condition: watchField(layer, 'condition').value, confirmedFor: watchForm.ticked,
     vis: watchVisOfRepo(layer, at), making: watchForm.making,
   });
   const box = watchField(layer, 'query');
@@ -104,6 +110,7 @@ async function openWatchDialog(w) {
   watchForm.making = false;
   watchForm.busy = false;
   watchForm.choices = null;
+  watchForm.ticked = null;
   dialogStack.push({
     key: 'watch', title: w ? '見張りを編集' : '見張りを追加', body: watchDialogBody(w), foot: watchDialogFoot(), opener: document.activeElement,
     onClose: () => { clearTimeout(watchForm.timer); watchForm.timer = null; watchForm.watch = null; },
@@ -184,12 +191,14 @@ async function watchFormCommit(start) {
   const existing = watchForm.watch;
   const calls = watchSavePlan({
     watch: existing, repo: at.repo, condition, writeAccessCheck: watchField(layer, 'write').checked,
-    confirmed: watchField(layer, 'confirm').checked, start,
+    confirmedFor: watchForm.ticked, start,
   });
   err.textContent = '';
   watchForm.busy = true;
   watchFormRender();
   const base = `/b/${at.slug}`;
+  // The dialog can be closed (and another opened) while a call is out: what is done to the form afterwards is only for this layer.
+  const same = () => watchLayer() === layer;
   let last = null, failed = false, askedAgain = false;
   for (const [verb, body] of calls) {
     const line = `adj watch ${verb === 'add' ? 'add' : body.action} ${at.repo}`;
@@ -198,16 +207,16 @@ async function watchFormCommit(start) {
         : await boardApi(base, watchPathOf(at.repo), { method: 'POST', body: JSON.stringify(body) });
       note(line, false, verb === 'add' ? '見張りを追加しました。hub が検索条件を作ります' : verb === 'edit' ? '保存しました' : verb === 'confirm' ? (body.start ? '確認して、見張りを始めました' : '検索条件を確認しました') : '見張りを始めました');
       if (verb === 'add' || (verb === 'edit' && body.condition != null)) askedAgain = true;
-      if (last?.askError) err.textContent = `hub に検索条件の作成を頼めませんでした: ${last.askError}`;
+      if (last?.askError && same()) err.textContent = `hub に検索条件の作成を頼めませんでした: ${last.askError}`;
     } catch (e) {
       note(`${line} → ${e.message}`, true);
-      err.textContent = e.why ? `${e.message}（${e.why}）` : e.message;
+      if (same()) err.textContent = e.why ? `${e.message}（${e.why}）` : e.message;
       failed = true;
       break;
     }
   }
+  if (!same()) { await watchPoll(true); return; }
   watchForm.busy = false;
-  if (!watchLayer()) return;
   if (last?.watch) { watchForm.watch = { ...(existing || {}), ...last.watch, state: watchStateOf(last.watch), slug: at.slug }; watchForm.slug = at.slug; }
   if (!existing && last?.watch) {
     watchField(layer, 'repo').disabled = true;
@@ -215,7 +224,7 @@ async function watchFormCommit(start) {
     watchSelect(at.slug, last.watch.repo);
   }
   await watchPoll(true);
-  if (!watchLayer()) return;
+  if (!same()) return;
   // A condition just saved has no query until the hub makes one: the dialog stays and says so, instead of closing on a watch that waits.
   if (!failed && askedAgain) { watchForm.making = true; watchFormRender(); watchFormAwait(); return; }
   if (!failed && !last?.askError) { dialogStack.closeAll(); return; }
@@ -227,18 +236,22 @@ async function watchFormStop() {
   const layer = watchLayer();
   const w = watchForm.watch;
   if (!layer || !w || watchForm.busy) return;
+  const same = () => watchLayer() === layer;
   watchForm.busy = true;
   watchFormRender();
   try {
     await boardApi(`/b/${watchForm.slug}`, watchPathOf(w.repo), { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
     note(`adj watch stop ${w.repo}`, false, '見張りを止めました');
-    watchForm.busy = false;
     await watchPoll(true);
+    if (!same()) return;
+    watchForm.busy = false;
     dialogStack.closeAll();
   } catch (e) {
-    watchForm.busy = false;
     note(`adj watch stop ${w.repo} → ${e.message}`, true);
-    if (watchLayer()) { watchField(layer, 'error').textContent = e.message; watchFormRender(); }
+    if (!same()) return;
+    watchForm.busy = false;
+    watchField(layer, 'error').textContent = e.message;
+    watchFormRender();
   }
 }
 
@@ -254,4 +267,12 @@ document.getElementById('question-dialog').addEventListener('click', e => {
   else if (act === 'stop') watchFormStop();
 });
 document.getElementById('question-dialog').addEventListener('input', e => { if (watchDialogEl(e)) watchFormRender(); });
-document.getElementById('question-dialog').addEventListener('change', e => { if (watchDialogEl(e)) watchFormRender(); });
+document.getElementById('question-dialog').addEventListener('change', e => {
+  if (!watchDialogEl(e)) return;
+  // The tick takes the proposal and the generation on screen at this moment, and nothing later.
+  if (e.target.matches('[data-wf="confirm"]')) {
+    const w = watchForm.watch;
+    watchForm.ticked = e.target.checked && w?.proposedQuery ? { generation: w.generation, query: w.proposedQuery } : null;
+  }
+  watchFormRender();
+});

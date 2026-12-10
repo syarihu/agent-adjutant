@@ -19,7 +19,7 @@ run(read('util.js'), 'util.js');
 run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchFormView, watchSavePlan, watchStateOf, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchFormView, watchSavePlan, watchConfirmOf, watchStateOf, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -146,10 +146,10 @@ test('the address names the repository as owner/repo and nothing that could clim
   assert.strictEqual(m.watchPathOf('acme/widget'), '/api/watches/acme/widget');
 });
 
-const watch = (extra = {}) => ({ repo: 'acme/widget', state: 'pending', condition: '誤字を直すだけのもの', query: null, proposedQuery: null, writeAccessCheck: true, ...extra });
+const watch = (extra = {}) => ({ repo: 'acme/widget', generation: 1, state: 'pending', condition: '誤字を直すだけのもの', query: null, proposedQuery: null, writeAccessCheck: true, ...extra });
 
 test('the query box and the buttons follow what was typed and what the hub has made', () => {
-  const view = (w, extra = {}) => plain(m.watchFormView({ watch: w, condition: w ? w.condition : '', confirmed: false, vis: 'private', making: false, ...extra }));
+  const view = (w, extra = {}) => plain(m.watchFormView({ watch: w, condition: w ? w.condition : '', confirmedFor: null, vis: 'private', making: false, ...extra }));
   // Nothing written yet: nothing to make a query from.
   assert.strictEqual(view(null, { condition: '' }).query, 'empty');
   assert.strictEqual(view(null, { condition: '誤字' }).query, 'unsaved');
@@ -160,7 +160,7 @@ test('the query box and the buttons follow what was typed and what the hub has m
   const proposed = watch({ proposedQuery: 'label:typo no:assignee' });
   const v = view(proposed);
   assert.deepStrictEqual([v.query, v.queryShown, v.canConfirm, v.confirmChecked, v.startDisabled], ['proposal', 'label:typo no:assignee', true, false, true]);
-  const ticked = view(proposed, { confirmed: true });
+  const ticked = view(proposed, { confirmedFor: { generation: 1, query: 'label:typo no:assignee' } });
   assert.deepStrictEqual([ticked.confirmChecked, ticked.startDisabled], [true, false]);
   // A confirmed query on a stopped watch starts without a tick; saving is for a condition that is there.
   const stopped = watch({ state: 'stopped', query: 'label:typo' });
@@ -171,16 +171,16 @@ test('the query box and the buttons follow what was typed and what the hub has m
 
 test('an edited condition drops the proposal from the form and says the watch starts over', () => {
   const proposed = watch({ proposedQuery: 'label:typo' });
-  const v = plain(m.watchFormView({ watch: proposed, condition: '別の条件', confirmed: true, vis: 'private', making: false }));
+  const v = plain(m.watchFormView({ watch: proposed, condition: '別の条件', confirmedFor: { generation: 1, query: 'label:typo' }, vis: 'private', making: false }));
   assert.deepStrictEqual([v.query, v.canConfirm, v.confirmChecked, v.startDisabled], ['unsaved', false, false, true]);
   assert.match(v.conditionNote, /検索条件は外れ/);
-  const running = plain(m.watchFormView({ watch: watch({ state: 'running', query: 'q' }), condition: '別の条件', confirmed: false, vis: 'private', making: false }));
+  const running = plain(m.watchFormView({ watch: watch({ state: 'running', query: 'q' }), condition: '別の条件', confirmedFor: null, vis: 'private', making: false }));
   assert.match(running.conditionNote, /止まります/);
-  assert.strictEqual(plain(m.watchFormView({ watch: proposed, condition: '  誤字を直すだけのもの ', confirmed: false, vis: 'private', making: false })).conditionNote, '');
+  assert.strictEqual(plain(m.watchFormView({ watch: proposed, condition: '  誤字を直すだけのもの ', confirmedFor: null, vis: 'private', making: false })).conditionNote, '');
 });
 
 test('write access is forced on for a public repository and for one whose visibility is not known', () => {
-  const view = vis => plain(m.watchFormView({ watch: null, condition: 'x', confirmed: false, vis, making: false }));
+  const view = vis => plain(m.watchFormView({ watch: null, condition: 'x', confirmedFor: null, vis, making: false }));
   assert.strictEqual(view('public').writeForced, true);
   assert.match(view('public').writeNote, /public リポジトリでは外せません/);
   assert.strictEqual(view('').writeForced, true);
@@ -189,37 +189,70 @@ test('write access is forced on for a public repository and for one whose visibi
   assert.match(view('private').writeNote, /外してもかまいません/);
 });
 
+test('while the visibility is still being read the saved write access choice stands, and nothing is forced', () => {
+  const v = plain(m.watchFormView({ watch: null, condition: 'x', confirmedFor: null, vis: null, making: false }));
+  assert.strictEqual(v.writeForced, false);
+  assert.match(v.writeNote, /確かめています/);
+  assert.strictEqual(plain(m.watchFormView({ watch: null, condition: 'x', confirmedFor: null, vis: undefined, making: false })).writeForced, false);
+});
+
+test('the tick is for the proposal and the generation on screen when it was made, and goes when either changes', () => {
+  const proposed = watch({ proposedQuery: 'label:typo', generation: 3 });
+  const tick = { generation: 3, query: 'label:typo' };
+  assert.deepStrictEqual(plain(m.watchConfirmOf(proposed, tick)), tick);
+  // A poll replaced the proposal with another query, or the same words under a newer generation: not what was ticked.
+  assert.strictEqual(m.watchConfirmOf({ ...proposed, proposedQuery: 'label:other' }, tick), null);
+  assert.strictEqual(m.watchConfirmOf({ ...proposed, generation: 4 }, tick), null);
+  assert.strictEqual(m.watchConfirmOf({ ...proposed, proposedQuery: null }, tick), null);
+  assert.strictEqual(m.watchConfirmOf(proposed, null), null);
+  // The form then shows it unticked and 開始 off, and the save sends nothing for it.
+  const view = w => plain(m.watchFormView({ watch: w, condition: w.condition, confirmedFor: tick, vis: 'private', making: false }));
+  assert.deepStrictEqual([view(proposed).confirmChecked, view(proposed).startDisabled], [true, false]);
+  const replaced = { ...proposed, proposedQuery: 'label:other' };
+  assert.deepStrictEqual([view(replaced).confirmChecked, view(replaced).startDisabled], [false, true]);
+  const plan = w => plain(m.watchSavePlan({ watch: w, condition: w.condition, writeAccessCheck: true, confirmedFor: tick, start: true }));
+  assert.deepStrictEqual(plan(replaced), []);
+  // What is sent is the ticked pair, with the generation.
+  assert.deepStrictEqual(plan(proposed), [['confirm', { action: 'confirm', query: 'label:typo', generation: 3, start: true }]]);
+});
+
 test('a save of a new watch is one add; an edit sends what changed, then the confirmation the person ticked', () => {
   const plan = a => plain(m.watchSavePlan(a));
   assert.deepStrictEqual(plan({ watch: null, repo: 'acme/widget', condition: ' 誤字 ', writeAccessCheck: false }),
     [['add', { repo: 'acme/widget', condition: '誤字', writeAccessCheck: false }]]);
   const proposed = watch({ proposedQuery: 'label:typo' });
   // Nothing changed and nothing ticked: no call.
-  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmed: false, start: false }), []);
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmedFor: null, start: false }), []);
+  const tick = { generation: 1, query: 'label:typo' };
   // Ticked and saved: confirm what was shown, without starting.
-  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmed: true, start: false }),
-    [['confirm', { action: 'confirm', query: 'label:typo', start: false }]]);
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmedFor: tick, start: false }),
+    [['confirm', { action: 'confirm', query: 'label:typo', generation: 1, start: false }]]);
   // 開始 on a ticked proposal confirms and starts in one call.
-  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmed: true, start: true }),
-    [['confirm', { action: 'confirm', query: 'label:typo', start: true }]]);
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmedFor: tick, start: true }),
+    [['confirm', { action: 'confirm', query: 'label:typo', generation: 1, start: true }]]);
+  // 開始 on a proposal that was not ticked confirms nothing.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmedFor: null, start: true }), []);
+  // A ticked proposal and a changed write access check: confirm first (the edit moves the generation), then the edit, then the start.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: false, confirmedFor: tick, start: true }),
+    [['confirm', { action: 'confirm', query: 'label:typo', generation: 1, start: false }], ['edit', { action: 'edit', writeAccessCheck: false }], ['start', { action: 'start' }]]);
   // Only the write access changed: an edit of it alone, and the proposal is kept for the person to confirm.
-  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: false, confirmed: false, start: false }),
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: false, confirmedFor: null, start: false }),
     [['edit', { action: 'edit', writeAccessCheck: false }]]);
   // A changed condition: the server drops the proposal and the query, so nothing is confirmed after it, ticked or not.
-  assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: true, confirmed: true, start: true }),
+  assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: true, confirmedFor: tick, start: true }),
     [['edit', { action: 'edit', condition: '別の条件' }]]);
-  assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: false, confirmed: false, start: false }),
+  assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: false, confirmedFor: null, start: false }),
     [['edit', { action: 'edit', condition: '別の条件', writeAccessCheck: false }]]);
 });
 
 test('開始 on a stopped watch with its confirmed query is a start; on a running one it is nothing', () => {
   const plan = a => plain(m.watchSavePlan(a));
   const stopped = watch({ state: 'stopped', query: 'label:typo' });
-  assert.deepStrictEqual(plan({ watch: stopped, condition: stopped.condition, writeAccessCheck: true, confirmed: false, start: true }), [['start', { action: 'start' }]]);
+  assert.deepStrictEqual(plan({ watch: stopped, condition: stopped.condition, writeAccessCheck: true, confirmedFor: null, start: true }), [['start', { action: 'start' }]]);
   const running = watch({ state: 'running', query: 'label:typo' });
-  assert.deepStrictEqual(plan({ watch: running, condition: running.condition, writeAccessCheck: true, confirmed: false, start: true }), []);
+  assert.deepStrictEqual(plan({ watch: running, condition: running.condition, writeAccessCheck: true, confirmedFor: null, start: true }), []);
   // No query at all: there is nothing to start.
-  assert.deepStrictEqual(plan({ watch: watch(), condition: watch().condition, writeAccessCheck: true, confirmed: false, start: true }), []);
+  assert.deepStrictEqual(plan({ watch: watch(), condition: watch().condition, writeAccessCheck: true, confirmedFor: null, start: true }), []);
 });
 
 // ── the address ──────────────────────────────────────────────────────────────

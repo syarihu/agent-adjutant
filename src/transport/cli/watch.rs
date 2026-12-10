@@ -8,6 +8,8 @@ use super::args::{
     WatchAddArgs, WatchCandidatesArgs, WatchConfirmArgs, WatchDecideArgs, WatchEditArgs,
     WatchListArgs, WatchProposeQueryArgs, WatchRepoArgs, WatchSetQueryArgs,
 };
+use crate::board::watch_actions::{Changed, add_watch, edit_watch};
+use crate::board::watch_signal::Signal;
 use crate::registry::Context;
 use crate::watch::{self, AdvanceOutcome, Decision, EditRequest, Move, Verdict, Watch};
 
@@ -47,13 +49,39 @@ fn changed(watch: &Watch, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// What `add` and a condition `edit` answer: the watch as `changed` says it, and whether the hub was asked
+/// to make a query for it (the same board operation the page's buttons use, so a watch made here gets a
+/// query too). `--json` keeps the watch's own keys and adds `asked` and `askError` beside them.
+fn changed_and_asked(done: &Changed, json: bool) -> Result<(), String> {
+    if json {
+        let mut value = serde_json::to_value(&done.watch)
+            .map_err(|e| format!("cannot serialize the answer: {e}"))?;
+        value["asked"] = json!(done.asked);
+        value["askError"] = json!(done.ask_error);
+        return print_json(&value);
+    }
+    changed(&done.watch, false)?;
+    match (&done.asked, &done.ask_error) {
+        (Some(signal), _) => println!("asked the hub for a query: {}", asked_word(*signal)),
+        (None, Some(why)) => eprintln!("could not ask the hub for a query: {why}"),
+        (None, None) => {}
+    }
+    Ok(())
+}
+
+fn asked_word(signal: Signal) -> &'static str {
+    match signal {
+        Signal::Posted => "message left in its inbox",
+        Signal::AlreadyAsked => "an earlier ask is still unread",
+        Signal::Nothing => "nothing to ask",
+    }
+}
+
 pub fn add(args: &WatchAddArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     let condition = super::dash_is_stdin(&args.condition)?;
-    changed(
-        &watch::add(&ctx, &args.watched, &condition, args.write_access_check)?,
-        args.json,
-    )
+    let added = add_watch(&ctx, &args.watched, &condition, args.write_access_check)?;
+    changed_and_asked(&added, args.json)
 }
 
 pub fn edit(args: &WatchEditArgs) -> Result<(), String> {
@@ -66,7 +94,7 @@ pub fn edit(args: &WatchEditArgs) -> Result<(), String> {
             .transpose()?,
         write_access_check: args.write_access_check,
     };
-    changed(&watch::edit(&ctx, &args.watched, &request)?, args.json)
+    changed_and_asked(&edit_watch(&ctx, &args.watched, &request)?, args.json)
 }
 
 pub fn set_query(args: &WatchSetQueryArgs) -> Result<(), String> {
@@ -88,7 +116,7 @@ pub fn confirm(args: &WatchConfirmArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     let query = super::dash_is_stdin(&args.query)?;
     changed(
-        &watch::confirm(&ctx, &args.watched, &query, args.start)?,
+        &watch::confirm(&ctx, &args.watched, &query, args.generation, args.start)?,
         args.json,
     )
 }
@@ -308,7 +336,7 @@ mod tests {
             "adj watch edit acme/widget --write-access-check false",
             "adj watch set-query acme/widget --query label:bug",
             "adj watch propose-query acme/widget --generation 2 --query label:bug",
-            "adj watch confirm acme/widget --query label:bug --start",
+            "adj watch confirm acme/widget --query label:bug --generation 2 --start",
             "adj watch candidates acme/widget --limit 5 --json",
             "adj watch start acme/widget",
             "adj watch stop acme/widget --json",

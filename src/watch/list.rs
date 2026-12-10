@@ -13,6 +13,12 @@ pub fn list(root: &Path, slug: &str) -> Result<Vec<Watch>, String> {
     store::list_watches(root, slug)
 }
 
+/// `list`, each watch read on its own (see `store::list_watches_each`): for the polling job, which must go on
+/// with the watches it can read when one record is broken.
+pub fn list_each(root: &Path, slug: &str) -> Result<Vec<Result<Watch, Unreadable>>, String> {
+    store::list_watches_each(root, slug)
+}
+
 /// A watch with what the polling last found and where its issues stand.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

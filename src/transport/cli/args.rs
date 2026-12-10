@@ -1565,6 +1565,9 @@ pub(crate) struct WatchConfirmArgs {
     /// The query the person confirmed (`-` reads stdin): refused unless it is the proposal
     #[arg(long)]
     pub(crate) query: String,
+    /// The watch's `generation` as it was when the person saw the proposal: refused when it has moved on
+    #[arg(long)]
+    pub(crate) generation: u64,
     /// Run the watch too
     #[arg(long)]
     pub(crate) start: bool,

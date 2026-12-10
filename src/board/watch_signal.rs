@@ -23,6 +23,9 @@ pub const KIND: &str = "watch";
 pub const REPO_TAG: &str = "watch-repo";
 /// The header that says why the hub is told.
 pub const ASK_TAG: &str = "watch-ask";
+/// The watch's generation an ask for a query was made under: an unread ask for an older one does not
+/// stand in for the ask for the condition as it is now.
+pub const GENERATION_TAG: &str = "watch-generation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
@@ -84,9 +87,9 @@ pub(crate) fn plan(current: &[Signalled], told: &[Signalled], pending: bool) -> 
     }
 }
 
-/// Whether an unacked message of this reason for `repo` is among `inbox`. Matched on the headers
-/// the message was sent with.
-pub(crate) fn is_pending(inbox: &[Entry], repo: &str, ask: Ask) -> bool {
+/// Whether an unacked message of this reason for `repo` is among `inbox`, and, when `generation` is given,
+/// made under it. Matched on the headers the message was sent with.
+pub(crate) fn is_pending(inbox: &[Entry], repo: &str, ask: Ask, generation: Option<u64>) -> bool {
     let tag = |entry: &Entry, key: &str| {
         entry
             .tags
@@ -98,17 +101,21 @@ pub(crate) fn is_pending(inbox: &[Entry], repo: &str, ask: Ask) -> bool {
         entry.kind == KIND
             && tag(entry, REPO_TAG).as_deref() == Some(repo)
             && tag(entry, ASK_TAG).as_deref() == Some(ask.as_str())
+            && generation.is_none_or(|g| {
+                tag(entry, GENERATION_TAG).as_deref() == Some(g.to_string().as_str())
+            })
     })
 }
 
-fn message(ask: Ask, repo: &str, count: usize) -> Message {
+fn message(ask: Ask, repo: &str, count: usize, generation: u64) -> Message {
     let (subject, body) = match ask {
         Ask::Query => (
             format!("watch {repo}: make a query from its condition"),
             format!(
                 "The watch on {repo} has a condition and no query to run. Read it with \
                  `adj watch show {repo} --json`, make a GitHub search query, and keep it with \
-                 `adj watch propose-query {repo} --generation <generation> --query -`."
+                 `adj watch propose-query {repo} --generation {generation} --query -` (the generation \
+                 as `adj watch show` says it now: it is {generation} at the moment of this message)."
             ),
         ),
         Ask::Candidates => (
@@ -174,6 +181,7 @@ pub fn signal_candidates(ctx: &Context, repo: &str) -> Result<Signal, String> {
         &mail::pending(&ctx.state, slug).messages,
         &repo,
         Ask::Candidates,
+        None,
     );
     match plan(&current, &told, pending) {
         Plan::Nothing => Ok(Signal::Nothing),
@@ -189,7 +197,7 @@ pub fn signal_candidates(ctx: &Context, repo: &str) -> Result<Signal, String> {
             ];
             let posted = mail::post_to_hub_tagged(
                 ctx,
-                &message(Ask::Candidates, &repo, found.total),
+                &message(Ask::Candidates, &repo, found.total, 0),
                 &tags,
                 None,
             )?;
@@ -203,24 +211,30 @@ pub fn signal_candidates(ctx: &Context, repo: &str) -> Result<Signal, String> {
     }
 }
 
-/// Ask the hub to make a query for the watch on `repo`, unless that was asked already and the hub
-/// has not looked at it yet.
+/// Ask the hub to make a query for the watch on `repo`, unless that was asked under the watch's current
+/// generation already and the hub has not looked at it yet.
 pub fn ask_for_query(ctx: &Context, repo: &str) -> Result<Signal, String> {
     own_hub(ctx)?;
     let repo = watch::normalize_repo(repo)?;
     let slug = ctx.repo.slug.as_str();
-    if !watch::list(&ctx.state, slug)?
+    let generation = watch::list(&ctx.state, slug)?
         .iter()
-        .any(|w| w.repo == repo)
-    {
-        return Err(format!("{repo} is not watched"));
-    }
+        .find(|w| w.repo == repo)
+        .map(|w| w.generation)
+        .ok_or_else(|| format!("{repo} is not watched"))?;
     let guard = guard(ctx)?;
-    if is_pending(&mail::pending(&ctx.state, slug).messages, &repo, Ask::Query) {
+    let inbox = mail::pending(&ctx.state, slug).messages;
+    if is_pending(&inbox, &repo, Ask::Query, Some(generation)) {
         return Ok(Signal::AlreadyAsked);
     }
-    let tags = [(REPO_TAG, repo.as_str()), (ASK_TAG, Ask::Query.as_str())];
-    let posted = mail::post_to_hub_tagged(ctx, &message(Ask::Query, &repo, 0), &tags, None)?;
+    let generation_text = generation.to_string();
+    let tags = [
+        (REPO_TAG, repo.as_str()),
+        (ASK_TAG, Ask::Query.as_str()),
+        (GENERATION_TAG, generation_text.as_str()),
+    ];
+    let posted =
+        mail::post_to_hub_tagged(ctx, &message(Ask::Query, &repo, 0, generation), &tags, None)?;
     drop(guard);
     posted.follow_up(ctx, false);
     Ok(Signal::Posted)
@@ -297,20 +311,38 @@ mod tests {
             KIND,
             &[(REPO_TAG, "acme/widget"), (ASK_TAG, "candidates")],
         )];
-        assert!(is_pending(&waiting, "acme/widget", Ask::Candidates));
-        assert!(!is_pending(&waiting, "acme/widget", Ask::Query));
-        assert!(!is_pending(&waiting, "acme/other", Ask::Candidates));
+        assert!(is_pending(&waiting, "acme/widget", Ask::Candidates, None));
+        assert!(!is_pending(&waiting, "acme/widget", Ask::Query, None));
+        assert!(!is_pending(&waiting, "acme/other", Ask::Candidates, None));
         // A subject that names the repository is not a match, and neither is another kind.
         assert!(!is_pending(
             &[entry(KIND, &[])],
             "acme/widget",
-            Ask::Candidates
+            Ask::Candidates,
+            None
         ));
+        // A query ask is for the generation it was made under: an older one is not the new one's.
+        let asked = [entry(
+            KIND,
+            &[
+                (REPO_TAG, "acme/widget"),
+                (ASK_TAG, "query"),
+                (GENERATION_TAG, "3"),
+            ],
+        )];
+        assert!(is_pending(&asked, "acme/widget", Ask::Query, Some(3)));
+        assert!(!is_pending(&asked, "acme/widget", Ask::Query, Some(4)));
+        assert!(is_pending(&asked, "acme/widget", Ask::Query, None));
         let other_kind = [entry(
             "report",
             &[(REPO_TAG, "acme/widget"), (ASK_TAG, "candidates")],
         )];
-        assert!(!is_pending(&other_kind, "acme/widget", Ask::Candidates));
+        assert!(!is_pending(
+            &other_kind,
+            "acme/widget",
+            Ask::Candidates,
+            None
+        ));
     }
 
     fn hub(hub: Option<&str>) -> (crate::testing::Sandbox, Context) {
@@ -349,7 +381,7 @@ mod tests {
         let waiting = inbox(&ctx);
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].kind, KIND);
-        assert!(is_pending(&waiting, "acme/widget", Ask::Candidates));
+        assert!(is_pending(&waiting, "acme/widget", Ask::Candidates, None));
         assert!(waiting[0].subject.contains("2 issue(s)"));
         let text =
             std::fs::read_to_string(ctx.state.join("inbox/acme-widget").join(&waiting[0].name))
@@ -427,9 +459,49 @@ mod tests {
         );
         let waiting = inbox(&ctx);
         assert_eq!(waiting.len(), 2);
-        assert!(is_pending(&waiting, "acme/widget", Ask::Query));
-        assert!(is_pending(&waiting, "acme/widget", Ask::Candidates));
+        assert!(is_pending(&waiting, "acme/widget", Ask::Query, None));
+        assert!(is_pending(&waiting, "acme/widget", Ask::Candidates, None));
         assert!(ask_for_query(&ctx, "acme/unwatched").is_err());
+    }
+
+    #[test]
+    fn an_ask_for_an_older_generation_does_not_stand_in_for_the_new_one() {
+        let (sandbox, ctx) = hub(None);
+        crate::testing::seed_watch(&sandbox.state(), "acme-widget", "acme/widget", &[]);
+        assert_eq!(ask_for_query(&ctx, "acme/widget").unwrap(), Signal::Posted);
+        assert_eq!(
+            ask_for_query(&ctx, "acme/widget").unwrap(),
+            Signal::AlreadyAsked
+        );
+        // The condition changes while the first ask is unread.
+        watch::edit(
+            &ctx,
+            "acme/widget",
+            &watch::EditRequest {
+                condition: Some("something else".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(ask_for_query(&ctx, "acme/widget").unwrap(), Signal::Posted);
+        let waiting = inbox(&ctx);
+        assert_eq!(waiting.len(), 2);
+        let mut generations: Vec<String> = waiting
+            .iter()
+            .flat_map(|e| {
+                e.tags
+                    .iter()
+                    .filter(|(k, _)| k == GENERATION_TAG)
+                    .map(|(_, v)| v.clone())
+            })
+            .collect();
+        generations.sort();
+        assert_eq!(generations, vec!["1".to_string(), "2".to_string()]);
+        // And that one is not asked twice either.
+        assert_eq!(
+            ask_for_query(&ctx, "acme/widget").unwrap(),
+            Signal::AlreadyAsked
+        );
     }
 
     #[test]

@@ -10,15 +10,21 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::board::watch_signal::signal_candidates;
+use crate::board::watch_signal::{ask_for_query, signal_candidates};
 use crate::registry::Context;
-use crate::watch::{self, AdvanceOutcome, Fetched, Watch};
+use crate::watch::{self, AdvanceOutcome, Fetched, Move, Watch};
 
-/// How often a round runs. A search is a request to GitHub for each watch, and an issue is not
+/// How often a round starts. A search is a request to GitHub for each watch, and an issue is not
 /// something that has to be noticed in the minute.
 pub const EVERY: Duration = Duration::from_secs(300);
+
+/// How long to wait after a round that took `elapsed`: rounds start `EVERY` apart, not `EVERY` after the
+/// last one ended, so a slow round does not push the next one back.
+pub(crate) fn next_wait(elapsed: Duration) -> Duration {
+    EVERY.saturating_sub(elapsed)
+}
 
 /// The repositories of `watches` a round polls: those that run and have a query.
 pub(crate) fn due(watches: &[Watch]) -> Vec<String> {
@@ -29,21 +35,57 @@ pub(crate) fn due(watches: &[Watch]) -> Vec<String> {
         .collect()
 }
 
-/// Whether board `slug` has a watch a round polls. A watch list that cannot be read is
-/// answered `true`: the round that opens the board says why it cannot read it.
+/// The repositories whose hub has to be asked for a query again: no query and no proposal, so the watch
+/// waits for one. The ask itself is not repeated while an unread one for the same generation is in the
+/// inbox (`ask_for_query`), which also covers an ask that could not be written at first and one the hub
+/// acked without proposing.
+pub(crate) fn needs_query(watches: &[Watch]) -> Vec<String> {
+    watches
+        .iter()
+        .filter(|w| w.query.is_none() && w.proposed_query.is_none())
+        .map(|w| w.repo.clone())
+        .collect()
+}
+
+/// Whether board `slug` has something a round does. A watch list that cannot be read is answered
+/// `true`: the round that opens the board says why.
 pub fn has_work(root: &Path, slug: &str) -> bool {
-    watch::list(root, slug).map_or(true, |watches| !due(&watches).is_empty())
+    match watch::list_each(root, slug) {
+        Err(_) => true,
+        Ok(each) => each.iter().any(|w| match w {
+            Err(_) => true,
+            Ok(w) => {
+                w.running && w.query.is_some() || w.query.is_none() && w.proposed_query.is_none()
+            }
+        }),
+    }
 }
 
 /// What a watch's pass failed with, if it did. The fetch and the advance are both run, whatever
 /// the other did: an advance that is waiting on a limit has work after a fetch that failed. A
-/// busy advance is another run doing it, not a failure.
+/// busy advance is another run doing it, not a failure; a start that failed is (`Move::Failed`).
 pub(crate) fn pass(
     fetch: impl FnOnce() -> Result<Fetched, String>,
     advance: impl FnOnce() -> Result<AdvanceOutcome, String>,
 ) -> Option<String> {
     let fetched = fetch().err().map(|e| format!("fetch: {e}"));
-    let advanced = advance().err().map(|e| format!("advance: {e}"));
+    let advanced = match advance() {
+        Err(e) => Some(format!("advance: {e}")),
+        Ok(AdvanceOutcome::Busy) => None,
+        Ok(AdvanceOutcome::Ran(ran)) => {
+            let failed: Vec<String> = ran
+                .moves
+                .iter()
+                .filter_map(|m| match &m.what {
+                    Move::Failed { error } => {
+                        Some(format!("#{} not started yet: {error}", m.number))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (!failed.is_empty()).then(|| format!("advance: {}", failed.join("; ")))
+        }
+    };
     match (fetched, advanced) {
         (Some(f), Some(a)) => Some(format!("{f}; {a}")),
         (f, a) => f.or(a),
@@ -89,36 +131,58 @@ fn poll_watch(ctx: &Context, repo: &str) -> Option<String> {
     failure
 }
 
-/// Run rounds for as long as the process lives. `boards` is asked each round for the boards with
-/// a watch to poll.
+/// One board's round: the running watches are polled, the ones waiting for a query are asked about, and a
+/// record that cannot be read is said without stopping the others.
+fn round_of(ctx: &Context, said: &mut HashMap<String, String>) {
+    let each = match watch::list_each(&ctx.state, &ctx.repo.slug) {
+        Ok(each) => each,
+        Err(e) => return say(said, &ctx.repo.slug, Some(&e)),
+    };
+    let mut watches = Vec::new();
+    for entry in each {
+        match entry {
+            Ok(w) => watches.push(w),
+            Err(broken) => say(
+                said,
+                &format!("{}/{}", ctx.repo.slug, broken.repo),
+                Some(&format!("its record cannot be read: {}", broken.error)),
+            ),
+        }
+    }
+    for repo in due(&watches) {
+        // One watch's panic or failure leaves the others be.
+        let failure =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll_watch(ctx, &repo)))
+                .unwrap_or_else(|_| Some("the pass panicked".to_string()));
+        say(
+            said,
+            &format!("{}/{repo}", ctx.repo.slug),
+            failure.as_deref(),
+        );
+    }
+    for repo in needs_query(&watches) {
+        let failure = ask_for_query(ctx, &repo).err().map(|e| format!("ask: {e}"));
+        say(
+            said,
+            &format!("{}/{repo}/ask", ctx.repo.slug),
+            failure.as_deref(),
+        );
+    }
+}
+
+/// Run rounds for as long as the process lives, each starting `EVERY` after the one before started.
+/// `boards` is asked each round for the boards with a watch to look after.
 pub fn run(boards: impl Fn() -> Vec<Context>) {
     let mut said: HashMap<String, String> = HashMap::new();
     loop {
+        let started = Instant::now();
         // A round that panics is a failed round, not the end of the job, as in `PrPoll::run`.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for ctx in boards() {
-                let watches = match watch::list(&ctx.state, &ctx.repo.slug) {
-                    Ok(watches) => watches,
-                    Err(e) => {
-                        say(&mut said, &ctx.repo.slug, Some(&e));
-                        continue;
-                    }
-                };
-                for repo in due(&watches) {
-                    // One watch's panic or failure leaves the others be.
-                    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        poll_watch(&ctx, &repo)
-                    }))
-                    .unwrap_or_else(|_| Some("the pass panicked".to_string()));
-                    say(
-                        &mut said,
-                        &format!("{}/{repo}", ctx.repo.slug),
-                        failure.as_deref(),
-                    );
-                }
+                round_of(&ctx, &mut said);
             }
         }));
-        std::thread::sleep(EVERY);
+        std::thread::sleep(next_wait(started.elapsed()));
     }
 }
 
@@ -212,5 +276,61 @@ mod tests {
         assert!(should_say(&mut said, "k", Some("other")));
         // Another watch has its own memory.
         assert!(should_say(&mut said, "j", Some("other")));
+    }
+
+    #[test]
+    fn a_start_that_failed_is_a_failure_of_the_pass_and_busy_or_waiting_is_not() {
+        use crate::watch::{Advanced, Moved};
+        let moved = |number, what| Moved { number, what };
+        let ran = |moves| {
+            Ok(AdvanceOutcome::Ran(Advanced {
+                repo: "a/one".into(),
+                moves,
+            }))
+        };
+        let failure = pass(
+            || Ok(fetched()),
+            || {
+                ran(vec![
+                    moved(4, Move::Waiting),
+                    moved(
+                        7,
+                        Move::Failed {
+                            error: "gh said no".into(),
+                        },
+                    ),
+                ])
+            },
+        );
+        assert_eq!(
+            failure.as_deref(),
+            Some("advance: #7 not started yet: gh said no")
+        );
+        assert_eq!(
+            pass(|| Ok(fetched()), || ran(vec![moved(4, Move::Waiting)])),
+            None
+        );
+        assert_eq!(pass(|| Ok(fetched()), || ran(vec![])), None);
+    }
+
+    #[test]
+    fn rounds_start_five_minutes_apart_whatever_a_round_takes() {
+        assert_eq!(next_wait(Duration::ZERO), EVERY);
+        assert_eq!(next_wait(Duration::from_secs(40)), Duration::from_secs(260));
+        // A round that took longer than that is followed at once.
+        assert_eq!(next_wait(Duration::from_secs(301)), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_watch_with_neither_a_query_nor_a_proposal_is_asked_about() {
+        let mut proposed = watch("a/two", false, None);
+        proposed.proposed_query = Some("label:bug".to_string());
+        let watches = [
+            watch("a/one", false, None),
+            proposed,
+            watch("a/three", true, Some("label:bug")),
+            watch("a/four", false, Some("label:bug")),
+        ];
+        assert_eq!(needs_query(&watches), vec!["a/one".to_string()]);
     }
 }

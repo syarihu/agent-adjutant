@@ -2677,8 +2677,8 @@ fn adding_a_watch_asks_the_hub_for_a_query_once_and_an_edit_of_the_condition_ask
     assert!(again["error"].as_str().unwrap().contains("already watched"));
     assert_eq!(the_inbox(&server).len(), 1);
 
-    // A write access change is not a reason to make a query again; a new condition is, but the
-    // hub has not read the first ask yet, so none is added.
+    // A write access change is not a reason to make a query again; a new condition is, and the unread
+    // ask for the old one does not stand in for it.
     let (code, edited) = send_json(
         &server,
         "POST",
@@ -2693,9 +2693,9 @@ fn adding_a_watch_asks_the_hub_for_a_query_once_and_an_edit_of_the_condition_ask
         "/api/watches/acme/widget",
         json!({"action": "edit", "condition": "something else"}),
     );
-    assert_eq!(edited["asked"], "already-asked");
+    assert_eq!(edited["asked"], "posted");
     assert_eq!(edited["watch"]["condition"], "something else");
-    assert_eq!(the_inbox(&server).len(), 1);
+    assert_eq!(the_inbox(&server).len(), 2);
 }
 
 #[test]
@@ -2713,7 +2713,7 @@ fn a_proposed_query_is_confirmed_as_it_was_proposed_and_start_and_stop_move_the_
         |body: serde_json::Value| send_json(&server, "POST", "/api/watches/acme/widget", body);
 
     // Nothing is proposed yet.
-    let (code, refused) = act(json!({"action": "confirm", "query": "label:bug"}));
+    let (code, refused) = act(json!({"action": "confirm", "query": "label:bug", "generation": 1}));
     assert_eq!(code, 400);
     assert!(refused["error"].as_str().unwrap().contains("proposed"));
 
@@ -2722,11 +2722,23 @@ fn a_proposed_query_is_confirmed_as_it_was_proposed_and_start_and_stop_move_the_
     assert_eq!(shown["proposedQuery"], "label:bug");
     assert_eq!(shown["state"], "pending");
     assert_eq!(
-        act(json!({"action": "confirm", "query": "label:p1"})).0,
+        act(json!({"action": "confirm", "query": "label:p1", "generation": 1})).0,
         400
     );
+    // The generation is part of what was shown: missing, or another, is refused and changes nothing.
+    assert_eq!(
+        act(json!({"action": "confirm", "query": "label:bug"})).0,
+        400
+    );
+    assert_eq!(
+        act(json!({"action": "confirm", "query": "label:bug", "generation": 2})).0,
+        400
+    );
+    let (_, still) = send_json(&server, "GET", "/api/watches/acme/widget", json!(null));
+    assert_eq!(still["proposedQuery"], "label:bug");
 
-    let (code, confirmed) = act(json!({"action": "confirm", "query": "label:bug", "start": true}));
+    let (code, confirmed) =
+        act(json!({"action": "confirm", "query": "label:bug", "generation": 1, "start": true}));
     assert_eq!(code, 200, "{confirmed}");
     assert_eq!(confirmed["watch"]["running"], true);
     assert_eq!(confirmed["watch"]["query"], "label:bug");

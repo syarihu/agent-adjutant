@@ -53,6 +53,8 @@ function setView(v) {
   document.body.classList.toggle('view-todo', v === 'todo');
   // 「見張り」 is the board view with another head, list and stages (watch.js).
   document.body.classList.toggle('view-watch', v === 'board' && nav.view === 'watch');
+  // Leaving 見張り takes the panel of a left issue with it.
+  if (!(v === 'board' && nav.view === 'watch')) watchLeave();
   // The work view's terminal also sits beside the board, so which of the two shows it is decided there.
   syncBoardSide();
   // The TODO has no task panel of its own: the one left open on the board is closed.

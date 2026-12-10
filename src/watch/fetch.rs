@@ -156,11 +156,11 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
         let url = issue_url(&found.nwo, found.number);
         let read = super::github::read_issue(gh, &repo, found.number);
         let (updated_at, check, text) = match read {
-            Err(why) => (
+            Err(_) => (
                 None,
                 Check::Failed {
                     reason: FailReason::Fetch,
-                    detail: short(&why),
+                    detail: safe_detail(FailReason::Fetch, ""),
                 },
                 None,
             ),
@@ -229,15 +229,68 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
             out.candidates.push(candidate);
         }
     }
-    // What this search found, for `candidates` and the board. A watch that changed meanwhile
-    // keeps its record: the numbers of an older search are filtered by generation there.
-    let numbers: Vec<u64> = search.found.iter().map(|f| f.number).collect();
+    // What this search found, at the times it said, for `candidates` and the board. A pass that began
+    // under an older generation than the snapshot there never replaces it: it answers a condition
+    // that is no longer the watch's.
+    let seen: Vec<FoundIssue> = search
+        .found
+        .iter()
+        .map(|f| FoundIssue {
+            number: f.number,
+            updated_at: f.updated_at.clone(),
+        })
+        .collect();
     store::update_poll(ctx, &repo, |poll| {
+        if poll.generation > generation {
+            return;
+        }
+        poll.generation = generation;
         poll.checked_at = Some(stamp());
         poll.visibility = visibility;
-        poll.found = numbers;
+        poll.found = seen;
         poll.error = None;
     })?;
+    Ok(out)
+}
+
+/// Whether the write access check is required of what `poll` was made under: the watch asks for it,
+/// or the repository is not known to be private.
+pub(super) fn write_required(watch: &Watch, poll: &Poll) -> bool {
+    watch.write_access_check || poll.visibility != Visibility::Private
+}
+
+/// The candidates as the last search and the records say, in number order: what the search found at the
+/// time the record was made from, under the watch's generation (a snapshot of another is no answer),
+/// that passed and wait for a decision. The one rule `candidates`, the board's waiting issues and the
+/// signal go by. An unreadable record is an error: leaving it out would read as an issue not there.
+pub(super) fn current_candidates(
+    state: &std::path::Path,
+    slug: &str,
+    repo: &str,
+    watch: &Watch,
+    poll: &Poll,
+) -> Result<Vec<Candidate>, String> {
+    if poll.generation != watch.generation {
+        return Ok(Vec::new());
+    }
+    let required = write_required(watch, poll);
+    let mut found: Vec<&FoundIssue> = poll.found.iter().collect();
+    found.sort_by_key(|f| f.number);
+    found.dedup_by_key(|f| f.number);
+    let mut out = Vec::new();
+    for seen in found {
+        let Some(record) = store::load_issue(state, slug, repo, seen.number)? else {
+            continue;
+        };
+        if record.updated_at.as_deref() != Some(seen.updated_at.as_str()) {
+            continue;
+        }
+        if let Some(candidate) =
+            candidate_of(state, slug, repo, &record, watch.generation, required)
+        {
+            out.push(candidate);
+        }
+    }
     Ok(out)
 }
 

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::fetch::{Candidate, candidate_of};
+use super::fetch::Candidate;
 
 /// How many candidates `candidates` lists when no limit is given.
 pub const DEFAULT_CANDIDATES: usize = 10;
@@ -36,23 +36,7 @@ pub fn candidates(root: &Path, slug: &str, repo: &str, limit: usize) -> Result<C
             total: 0,
         });
     };
-    let required = watch.write_access_check || poll.visibility != Visibility::Private;
-    let mut found = poll.found.clone();
-    found.sort_unstable();
-    found.dedup();
-    let mut all = Vec::new();
-    for number in found {
-        // A record that cannot be read fails the listing: leaving it out would read as an
-        // issue that is not there.
-        let Some(record) = store::load_issue(root, slug, &repo, number)? else {
-            continue;
-        };
-        if let Some(candidate) =
-            candidate_of(root, slug, &repo, &record, watch.generation, required)
-        {
-            all.push(candidate);
-        }
-    }
+    let mut all = super::fetch::current_candidates(root, slug, &repo, &watch, &poll)?;
     let total = all.len();
     all.truncate(limit);
     Ok(Candidates {
