@@ -2843,3 +2843,546 @@ fn nothing_is_assigned_when_the_watch_is_stopped_between_the_claim_and_the_start
     assert_eq!(fake.count("assign"), 0);
     assert!(picked_up_tasks(&ctx).is_empty());
 }
+
+// ── the proposal, the poll record, candidates, items ─────────────────────────
+
+fn proposed(ctx: &Context, query: &str) -> Watch {
+    let generation = the_watch(ctx).generation;
+    propose_query(ctx, REPO, query, generation).unwrap()
+}
+
+#[test]
+fn a_watch_is_pending_without_a_query_then_stopped_then_running() {
+    let (_sandbox, ctx) = hub_plain();
+    let added = add(&ctx, REPO, "crashes", false).unwrap();
+    assert_eq!(added.state(), WatchState::Pending);
+    let queried = set_query(&ctx, REPO, "label:bug").unwrap();
+    assert_eq!(queried.state(), WatchState::Stopped);
+    assert_eq!(start(&ctx, REPO).unwrap().state(), WatchState::Running);
+    assert_eq!(
+        serde_json::to_value(WatchState::Pending).unwrap(),
+        json!("pending")
+    );
+}
+
+#[test]
+fn a_watch_is_refused_on_a_parent_task_hub() {
+    let sandbox = crate::testing::Sandbox::new(r#"{"repos": {}}"#);
+    let repo = crate::kernel::identity::RepoInfo {
+        main: "/tmp/acme-widget".to_string(),
+        nwo: "Acme/Widget".to_string(),
+        repo: "Widget".to_string(),
+        hub: Some("ALPHA-1".to_string()),
+        slug: "acme-widget-proj-1".to_string(),
+        hub_name: "adjutant-acme-widget-proj-1".to_string(),
+        nwo_source: "dirname",
+    };
+    let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+    let err = add(&ctx, REPO, "crashes", false).unwrap_err();
+    assert!(err.contains("repository's own hub"), "{err}");
+    assert!(list(&ctx.state, &ctx.repo.slug).unwrap().is_empty());
+}
+
+#[test]
+fn a_proposal_is_kept_until_the_condition_or_the_query_changes() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    let w = proposed(&ctx, " label:bug ");
+    assert_eq!(w.proposed_query.as_deref(), Some("label:bug"));
+    // The proposal does not run anything.
+    assert_eq!((w.query, w.running), (None, false));
+
+    // A condition that changes takes it away.
+    edit(
+        &ctx,
+        REPO,
+        &EditRequest {
+            condition: Some("other".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(the_watch(&ctx).proposed_query, None);
+
+    // A write access change does not: the proposal answers the condition.
+    proposed(&ctx, "label:bug");
+    edit(
+        &ctx,
+        REPO,
+        &EditRequest {
+            write_access_check: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(the_watch(&ctx).proposed_query.as_deref(), Some("label:bug"));
+
+    // So does `set_query`, even for the query that is set already.
+    set_query(&ctx, REPO, "label:bug").unwrap();
+    assert_eq!(the_watch(&ctx).proposed_query, None);
+    proposed(&ctx, "label:p1");
+    set_query(&ctx, REPO, "label:bug").unwrap();
+    assert_eq!(the_watch(&ctx).proposed_query, None);
+}
+
+#[test]
+fn a_proposal_made_for_an_older_generation_or_with_a_bad_query_is_refused() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    let old = the_watch(&ctx).generation;
+    edit(
+        &ctx,
+        REPO,
+        &EditRequest {
+            condition: Some("other".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = propose_query(&ctx, REPO, "label:bug", old).unwrap_err();
+    assert!(err.contains("older condition"), "{err}");
+    let now = the_watch(&ctx).generation;
+    assert!(propose_query(&ctx, REPO, "repo:other/x", now).is_err());
+    assert!(propose_query(&ctx, REPO, "  ", now).is_err());
+    assert_eq!(the_watch(&ctx).proposed_query, None);
+}
+
+#[test]
+fn confirm_needs_exactly_the_proposal_and_does_what_set_query_does() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    // Nothing proposed.
+    assert!(confirm(&ctx, REPO, "label:bug", false).is_err());
+    proposed(&ctx, "label:bug");
+    let generation = the_watch(&ctx).generation;
+    // What the person saw, and not another query.
+    assert!(confirm(&ctx, REPO, "label:p1", true).is_err());
+    assert_eq!(the_watch(&ctx).proposed_query.as_deref(), Some("label:bug"));
+    assert!(!the_watch(&ctx).running);
+
+    let confirmed = confirm(&ctx, REPO, " label:bug ", false).unwrap();
+    assert_eq!(confirmed.query.as_deref(), Some("label:bug"));
+    assert_eq!(confirmed.proposed_query, None);
+    assert!(!confirmed.running);
+    assert_eq!(confirmed.generation, generation + 1);
+    // Confirmed once: the same call again has nothing to confirm.
+    assert!(confirm(&ctx, REPO, "label:bug", true).is_err());
+}
+
+#[test]
+fn confirm_with_start_runs_the_watch_in_the_same_step() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    proposed(&ctx, "label:bug");
+    let w = confirm(&ctx, REPO, "label:bug", true).unwrap();
+    assert_eq!(w.state(), WatchState::Running);
+    assert_eq!(the_watch(&ctx), w);
+    // A proposal that equals the running query starts a stopped watch without a new generation.
+    stop(&ctx, REPO).unwrap();
+    let generation = the_watch(&ctx).generation;
+    proposed(&ctx, "label:bug");
+    let again = confirm(&ctx, REPO, "label:bug", true).unwrap();
+    assert_eq!((again.running, again.generation), (true, generation));
+}
+
+#[test]
+fn a_record_written_before_proposals_still_reads() {
+    let old = json!({"repo": "acme/widget", "condition": "c", "running": true, "query": "q"});
+    let read: Watch = serde_json::from_value(old).unwrap();
+    assert_eq!(read.proposed_query, None);
+    // And a missing key is not written back as a null.
+    assert!(
+        serde_json::to_value(&read)
+            .unwrap()
+            .get("proposedQuery")
+            .is_none()
+    );
+    let poll: Poll = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(poll, Poll::default());
+}
+
+#[test]
+fn a_fetch_writes_the_poll_record_and_clears_the_error() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    assert_eq!(read_poll(&ctx.state, &ctx.repo.slug, REPO).unwrap(), None);
+    fake.add_issue(3, user("alice"));
+    fake.add_issue(1, user("alice"));
+    record_error(&ctx, REPO, "gh said\nno").unwrap();
+    let before = read_poll(&ctx.state, &ctx.repo.slug, REPO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(before.error.as_deref(), Some("gh said no"));
+    assert_eq!(before.checked_at, None);
+
+    fetch_it(&ctx, &fake).unwrap();
+    let poll = read_poll(&ctx.state, &ctx.repo.slug, REPO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(poll.error, None);
+    assert!(poll.checked_at.is_some());
+    assert_eq!(poll.visibility, Visibility::Private);
+    let mut found = poll.found.clone();
+    found.sort_unstable();
+    assert_eq!(found, vec![1, 3]);
+
+    // A failed search leaves the record as it was.
+    fake.world().search_fails = true;
+    assert!(fetch_it(&ctx, &fake).is_err());
+    assert_eq!(
+        read_poll(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .unwrap(),
+        poll
+    );
+    // A record that cannot be read does not stop the next pass from writing a new one.
+    let path = ctx.state.join("watch/acme-widget/acme/widget/poll.json");
+    std::fs::write(&path, "not json").unwrap();
+    assert!(read_poll(&ctx.state, &ctx.repo.slug, REPO).is_err());
+    fake.world().search_fails = false;
+    fetch_it(&ctx, &fake).unwrap();
+    assert!(
+        read_poll(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn recording_for_a_repository_nobody_watches_is_refused_and_writes_nothing() {
+    let (_sandbox, ctx) = hub_plain();
+    assert!(record_error(&ctx, REPO, "x").is_err());
+    assert!(record_signalled(&ctx, REPO, Vec::new()).is_err());
+    assert!(!ctx.state.join("watch/acme-widget/acme/widget").exists());
+}
+
+#[test]
+fn one_pass_judges_at_most_the_cap_and_the_rest_follow_on_the_next() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    let total = JUDGE_PER_PASS as u64 + 5;
+    for n in 1..=total {
+        fake.add_issue(n, user("alice"));
+    }
+    let first = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(
+        (first.found, first.judged, first.deferred, first.passed),
+        (total as usize, JUDGE_PER_PASS, 5, JUDGE_PER_PASS)
+    );
+    // The poll record has all of them: they were found.
+    assert_eq!(
+        read_poll(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .unwrap()
+            .found
+            .len(),
+        total as usize
+    );
+    let second = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(
+        (second.judged, second.deferred, second.unchanged),
+        (5, 0, JUDGE_PER_PASS)
+    );
+    assert_eq!(second.candidates.len(), total as usize);
+}
+
+#[test]
+fn candidates_come_from_the_records_oldest_first_with_a_limit_and_a_total() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    for n in [5, 2, 9, 4] {
+        fake.add_issue(n, user("alice"));
+    }
+    fetch_it(&ctx, &fake).unwrap();
+    let calls = fake.calls().len();
+    let all = candidates(&ctx.state, &ctx.repo.slug, REPO, 10).unwrap();
+    assert_eq!(
+        all.candidates.iter().map(|c| c.number).collect::<Vec<_>>(),
+        vec![2, 4, 5, 9]
+    );
+    assert_eq!(all.total, 4);
+    assert_eq!(all.candidates[0].issue.title, "Issue 2");
+    let two = candidates(&ctx.state, &ctx.repo.slug, REPO, 2).unwrap();
+    assert_eq!((two.candidates.len(), two.total), (2, 4));
+    // GitHub was not asked.
+    assert_eq!(fake.calls().len(), calls);
+
+    // Decided ones, and ones of an older generation, are not candidates.
+    decide_it(
+        &ctx,
+        &fake,
+        2,
+        &Verdict::Skip {
+            reason: "no".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        candidates(&ctx.state, &ctx.repo.slug, REPO, 10)
+            .unwrap()
+            .total,
+        3
+    );
+    edit(
+        &ctx,
+        REPO,
+        &EditRequest {
+            write_access_check: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        candidates(&ctx.state, &ctx.repo.slug, REPO, 10)
+            .unwrap()
+            .total,
+        0
+    );
+}
+
+#[test]
+fn candidates_need_the_write_access_check_when_it_is_required_and_the_text_to_agree() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fake.add_issue(2, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(
+        candidates(&ctx.state, &ctx.repo.slug, REPO, 10)
+            .unwrap()
+            .total,
+        2
+    );
+
+    // The text file of #2 belongs to another read: that one is not offered.
+    let text_path = ctx
+        .state
+        .join("watch/acme-widget/acme/widget/issues/text/2.json");
+    let mut text: Value =
+        serde_json::from_str(&std::fs::read_to_string(&text_path).unwrap()).unwrap();
+    text["updatedAt"] = json!("elsewhen");
+    std::fs::write(&text_path, text.to_string()).unwrap();
+    let found = candidates(&ctx.state, &ctx.repo.slug, REPO, 10).unwrap();
+    assert_eq!(
+        found
+            .candidates
+            .iter()
+            .map(|c| c.number)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+
+    // A repository that turns out not to be private makes the write access check required, and
+    // the pass made without it no longer counts.
+    store::update_poll(&ctx, REPO, |poll| poll.visibility = Visibility::Public).unwrap();
+    assert_eq!(
+        candidates(&ctx.state, &ctx.repo.slug, REPO, 10)
+            .unwrap()
+            .total,
+        0
+    );
+}
+
+#[test]
+fn candidates_of_a_watch_without_a_poll_record_are_none() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    let found = candidates(&ctx.state, &ctx.repo.slug, REPO, 10).unwrap();
+    assert_eq!((found.candidates.len(), found.total), (0, 0));
+    assert!(candidates(&ctx.state, &ctx.repo.slug, "acme/other", 10).is_err());
+}
+
+#[test]
+fn items_sort_what_became_of_each_issue_and_titles_come_from_checked_text_only() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice")); // waits for a decision
+    fake.add_issue(2, user("alice")); // skipped by the hub
+    fake.add_issue(3, bot("dependabot")); // fails the check
+    fake.add_issue(4, user("alice")); // taken, started
+    fetch_it(&ctx, &fake).unwrap();
+    decide_it(
+        &ctx,
+        &fake,
+        2,
+        &Verdict::Skip {
+            reason: "not a bug".into(),
+        },
+    )
+    .unwrap();
+    decide_it(&ctx, &fake, 4, &Verdict::Take).unwrap();
+
+    let got = items(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!(got.started.len(), 1);
+    assert_eq!(got.started[0].number, 4);
+    assert!(!got.started[0].task_id.is_empty());
+    assert_eq!(got.waiting.len(), 1);
+    assert_eq!(
+        (
+            got.waiting[0].number,
+            got.waiting[0].state,
+            got.waiting[0].title.as_deref()
+        ),
+        (1, WaitingState::Undecided, Some("Issue 1"))
+    );
+    let by_number = |n: u64| got.skipped.iter().find(|s| s.number == n).unwrap();
+    let skipped = by_number(2);
+    assert_eq!(skipped.kind, SkippedKind::Skip);
+    assert_eq!(skipped.reason, "not a bug");
+    assert_eq!(skipped.title.as_deref(), Some("Issue 2"));
+    let failed = by_number(3);
+    assert_eq!(failed.kind, SkippedKind::Check);
+    assert_eq!(failed.reason, "bot-author");
+    assert!(failed.detail.is_some());
+    // Text that did not pass the checks is never served, whatever sits in the text file.
+    assert_eq!(failed.title, None);
+
+    // A text that belongs to another read gives no title.
+    let text_path = ctx
+        .state
+        .join("watch/acme-widget/acme/widget/issues/text/1.json");
+    let mut text: Value =
+        serde_json::from_str(&std::fs::read_to_string(&text_path).unwrap()).unwrap();
+    text["updatedAt"] = json!("elsewhen");
+    std::fs::write(&text_path, text.to_string()).unwrap();
+    let again = items(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!(again.waiting[0].title, None);
+}
+
+#[test]
+fn judgements_of_an_older_generation_are_not_listed_but_a_started_task_always_is() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fake.add_issue(2, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    decide_it(&ctx, &fake, 1, &Verdict::Take).unwrap();
+    decide_it(
+        &ctx,
+        &fake,
+        2,
+        &Verdict::Skip {
+            reason: "no".into(),
+        },
+    )
+    .unwrap();
+    edit(
+        &ctx,
+        REPO,
+        &EditRequest {
+            condition: Some("something else".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let got = items(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!(got.started.len(), 1);
+    assert!(got.waiting.is_empty() && got.skipped.is_empty());
+}
+
+#[test]
+fn counts_place_a_picked_up_task_by_the_status_of_its_task() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    for n in 1..=4 {
+        fake.add_issue(n, user("alice"));
+    }
+    fake.add_issue(5, bot("dependabot"));
+    fake.add_issue(6, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    decide_it(&ctx, &fake, 1, &Verdict::Take).unwrap();
+    decide_it(&ctx, &fake, 2, &Verdict::Take).unwrap();
+    // Two are active at once at most; the rest wait taken.
+    let tasks = picked_up_tasks(&ctx);
+    assert_eq!(tasks.len(), 2);
+    let counts = overview(&ctx.state, &ctx.repo.slug, REPO).unwrap().counts;
+    assert_eq!(
+        (
+            counts.working,
+            counts.pr,
+            counts.done,
+            counts.waiting,
+            counts.skipped
+        ),
+        (2, 0, 0, 3, 1)
+    );
+    for (task, status) in tasks.iter().zip([Status::Pr, Status::Done]) {
+        task::update(
+            &ctx,
+            &task.id,
+            &task::TaskPatch {
+                status: Some(status),
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    }
+    let counts = overview(&ctx.state, &ctx.repo.slug, REPO).unwrap().counts;
+    assert_eq!((counts.working, counts.pr, counts.done), (0, 1, 1));
+}
+
+#[test]
+fn list_and_show_say_where_each_watch_stands_beside_what_they_said_before() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    let listed = list_all(&ctx.state, &ctx.repo.slug).unwrap();
+    let value = serde_json::to_value(&listed).unwrap();
+    // The keys of a watch are where they were; the new ones are beside them.
+    assert_eq!(value[0]["repo"], REPO);
+    assert_eq!(value[0]["running"], true);
+    assert_eq!(value[0]["state"], "running");
+    assert_eq!(value[0]["poll"]["visibility"], "private");
+    assert_eq!(value[0]["counts"]["waiting"], 1);
+    let shown = serde_json::to_value(show(&ctx.state, &ctx.repo.slug, REPO).unwrap()).unwrap();
+    assert_eq!(shown["watch"]["repo"], REPO);
+    assert_eq!(shown["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["state"], "running");
+    assert!(shown["poll"]["checkedAt"].is_string());
+}
+
+#[test]
+fn the_watchable_repositories_are_the_hubs_own_and_its_issue_repos() {
+    let (_sandbox, ctx) = hub(
+        r#"{"repos": {"Acme/Widget": {"taskSources": [{"type": "github", "issueRepo": "Acme/Tracker"}, {"type": "github", "issueRepo": "bad repo"}, {"type": "other", "issueRepo": "acme/ignored"}]}}}"#,
+    );
+    assert_eq!(
+        watchable_repos(&ctx),
+        vec!["acme/widget".to_string(), "acme/tracker".to_string()]
+    );
+    assert!(add(&ctx, "acme/tracker", "x", false).is_ok());
+    assert!(add(&ctx, "acme/ignored", "x", false).is_err());
+}
+
+#[test]
+fn a_visibility_that_cannot_be_read_is_unknown() {
+    let fake = Fake::new();
+    assert_eq!(
+        visibility_with("acme/widget", &|a, i, d| fake.run(a, i, d)),
+        Visibility::Private
+    );
+    fake.world().private = Some(false);
+    assert_eq!(
+        visibility_with("acme/widget", &|a, i, d| fake.run(a, i, d)),
+        Visibility::Public
+    );
+    fake.world().private = None;
+    assert_eq!(
+        visibility_with("acme/widget", &|a, i, d| fake.run(a, i, d)),
+        Visibility::Unknown
+    );
+    assert_eq!(
+        visibility_with("../x", &|a, i, d| fake.run(a, i, d)),
+        Visibility::Unknown
+    );
+}

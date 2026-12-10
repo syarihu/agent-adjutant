@@ -26,6 +26,11 @@ pub struct Candidate {
     pub issue: PickedUpIssue,
 }
 
+/// How many issues one fetch pass reads and judges. The rest wait for the next pass: the first
+/// pass over a big repository would otherwise read hundreds of issues and look up as many
+/// logins in one go.
+pub const JUDGE_PER_PASS: usize = 30;
+
 /// What a fetch did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +48,8 @@ pub struct Fetched {
     pub unchanged: usize,
     /// Read and checked on this pass.
     pub judged: usize,
+    /// New or changed, and left for the next pass: `JUDGE_PER_PASS` were read already.
+    pub deferred: usize,
     pub passed: usize,
     /// Checked and failed, or not readable (read again next time).
     pub failed: usize,
@@ -87,18 +94,16 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
     let viewer = super::github::viewer(gh)?;
     let search = super::github::search(gh, &repo, &query)?;
 
+    let visibility = Visibility::of(private);
     let mut out = Fetched {
         repo: repo.clone(),
-        visibility: match private {
-            Some(true) => "private",
-            Some(false) => "public",
-            None => "unknown",
-        },
+        visibility: visibility.as_str(),
         write_access_checked,
         found: search.found.len(),
         truncated: search.truncated,
         unchanged: 0,
         judged: 0,
+        deferred: 0,
         passed: 0,
         failed: 0,
         dropped: 0,
@@ -129,6 +134,10 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
                     && text_stands(state, slug, &repo, record)))
         {
             out.unchanged += 1;
+            continue;
+        }
+        if out.judged >= JUDGE_PER_PASS {
+            out.deferred += 1;
             continue;
         }
         out.judged += 1;
@@ -193,31 +202,62 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
         let Ok(Some(record)) = store::load_issue(state, slug, &repo, found.number) else {
             continue;
         };
-        let (Check::Passed, Decision::None, Some(updated_at)) =
-            (&record.check, &record.decision, &record.updated_at)
-        else {
-            continue;
-        };
         // Only a record made from the version of the issue this pass's search matched.
-        if record.generation != generation
-            || (write_access_checked && !record.write_checked)
-            || record.updated_at.as_deref() != Some(found.updated_at.as_str())
-        {
+        if record.updated_at.as_deref() != Some(found.updated_at.as_str()) {
             continue;
         }
-        if let Ok(CheckedText { issue, .. }) =
-            store::load_text(state, slug, &repo, record.number).and_then(|t| matching(&record, t))
-        {
-            out.candidates.push(Candidate {
-                number: record.number,
-                url: record.url.clone(),
-                updated_at: updated_at.clone(),
-                generation: record.generation,
-                issue,
-            });
+        if let Some(candidate) = candidate_of(
+            state,
+            slug,
+            &repo,
+            &record,
+            generation,
+            write_access_checked,
+        ) {
+            out.candidates.push(candidate);
         }
     }
+    // What this search found, for `candidates` and the board. A watch that changed meanwhile
+    // keeps its record: the numbers of an older search are filtered by generation there.
+    let numbers: Vec<u64> = search.found.iter().map(|f| f.number).collect();
+    store::update_poll(ctx, &repo, |poll| {
+        poll.checked_at = Some(stamp());
+        poll.visibility = visibility;
+        poll.found = numbers;
+        poll.error = None;
+    })?;
     Ok(out)
+}
+
+/// The record as a candidate for the hub: it passed under `generation` with the write access
+/// check when `write_required`, has no decision, and the text that was checked is there and
+/// agrees with it. The one rule `fetch` and `candidates` both go by.
+pub(super) fn candidate_of(
+    state: &std::path::Path,
+    slug: &str,
+    repo: &str,
+    record: &IssueRecord,
+    generation: u64,
+    write_required: bool,
+) -> Option<Candidate> {
+    let (Check::Passed, Decision::None, Some(updated_at)) =
+        (&record.check, &record.decision, &record.updated_at)
+    else {
+        return None;
+    };
+    if record.generation != generation || (write_required && !record.write_checked) {
+        return None;
+    }
+    let CheckedText { issue, .. } = store::load_text(state, slug, repo, record.number)
+        .and_then(|t| matching(record, t))
+        .ok()?;
+    Some(Candidate {
+        number: record.number,
+        url: record.url.clone(),
+        updated_at: updated_at.clone(),
+        generation: record.generation,
+        issue,
+    })
 }
 
 /// Whether a judgement no longer stands for a pass that does (`required`) or does not apply the

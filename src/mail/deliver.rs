@@ -200,16 +200,37 @@ pub fn post_to_hub_with_wake(
     message: &Message,
     wake: Option<bool>,
 ) -> Result<Posted, String> {
-    let subject = header_value(&render_message(message), "subject").unwrap_or_default();
     let delivery = send(&ctx.state, &ctx.repo.slug, &ctx.repo.hub_name, message)?;
+    Ok(posted(ctx, message, delivery, wake))
+}
+
+/// `post_to_hub_with_wake`, with headers of the sender's own (`send_tagged`).
+pub fn post_to_hub_tagged(
+    ctx: &Context,
+    message: &Message,
+    tags: &[(&str, &str)],
+    wake: Option<bool>,
+) -> Result<Posted, String> {
+    let delivery = send_tagged(
+        &ctx.state,
+        &ctx.repo.slug,
+        &ctx.repo.hub_name,
+        message,
+        tags,
+    )?;
+    Ok(posted(ctx, message, delivery, wake))
+}
+
+fn posted(ctx: &Context, message: &Message, delivery: Delivery, wake: Option<bool>) -> Posted {
+    let subject = header_value(&render_message(message), "subject").unwrap_or_default();
     let wake_needed = wake.unwrap_or_else(|| {
         should_wake_hub(&message.from, &ctx.repo.hub_name, &message.kind, &subject)
     });
-    Ok(Posted {
+    Posted {
         subject,
         delivery,
         wake_needed,
-    })
+    }
 }
 
 impl Posted {

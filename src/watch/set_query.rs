@@ -53,18 +53,24 @@ pub(super) fn check_query(query: &str) -> Result<String, String> {
     Ok(query.to_string())
 }
 
+/// Put `query` (already checked) in the watch. One that differs from the one set moves the
+/// generation on and stops the watch. The proposal is cleared either way: the person has now
+/// said what runs. Whether anything changed.
+pub(super) fn apply_query(watch: &mut Watch, query: String) -> bool {
+    let mut changed = watch.proposed_query.take().is_some();
+    if watch.query.as_deref() != Some(query.as_str()) {
+        watch.query = Some(query);
+        watch.running = false;
+        watch.generation += 1;
+        changed = true;
+    }
+    changed
+}
+
 /// Set the query. A query that differs from the one set moves the generation on and stops the
 /// watch: what it finds is for a person to confirm before it runs.
 pub fn set_query(ctx: &Context, repo: &str, query: &str) -> Result<Watch, String> {
     let repo = super::add::check_watchable(ctx, repo)?;
     let query = check_query(query)?;
-    store::update_watch(ctx, &repo, |watch| {
-        if watch.query.as_deref() == Some(query.as_str()) {
-            return Ok(false);
-        }
-        watch.query = Some(query);
-        watch.running = false;
-        watch.generation += 1;
-        Ok(true)
-    })
+    store::update_watch(ctx, &repo, |watch| Ok(apply_query(watch, query)))
 }

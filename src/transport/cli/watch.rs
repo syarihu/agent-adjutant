@@ -5,7 +5,8 @@
 use serde_json::json;
 
 use super::args::{
-    WatchAddArgs, WatchDecideArgs, WatchEditArgs, WatchListArgs, WatchRepoArgs, WatchSetQueryArgs,
+    WatchAddArgs, WatchCandidatesArgs, WatchConfirmArgs, WatchDecideArgs, WatchEditArgs,
+    WatchListArgs, WatchProposeQueryArgs, WatchRepoArgs, WatchSetQueryArgs,
 };
 use crate::registry::Context;
 use crate::watch::{self, AdvanceOutcome, Decision, EditRequest, Move, Verdict, Watch};
@@ -22,11 +23,7 @@ fn print_json(value: &impl serde::Serialize) -> Result<(), String> {
 }
 
 fn state_of(watch: &Watch) -> &'static str {
-    match (watch.running, watch.query.is_some()) {
-        (true, _) => "running",
-        (false, true) => "stopped",
-        (false, false) => "no query yet",
-    }
+    watch.state().as_str()
 }
 
 /// What a command that changed a watch answers.
@@ -43,6 +40,9 @@ fn changed(watch: &Watch, json: bool) -> Result<(), String> {
     println!("condition: {}", watch.condition);
     if let Some(query) = &watch.query {
         println!("query: {query}");
+    }
+    if let Some(query) = &watch.proposed_query {
+        println!("proposed query (not confirmed): {query}");
     }
     Ok(())
 }
@@ -75,6 +75,49 @@ pub fn set_query(args: &WatchSetQueryArgs) -> Result<(), String> {
     changed(&watch::set_query(&ctx, &args.watched, &query)?, args.json)
 }
 
+pub fn propose_query(args: &WatchProposeQueryArgs) -> Result<(), String> {
+    let ctx = context_of(&args.repo, &args.hub)?;
+    let query = super::dash_is_stdin(&args.query)?;
+    changed(
+        &watch::propose_query(&ctx, &args.watched, &query, args.generation)?,
+        args.json,
+    )
+}
+
+pub fn confirm(args: &WatchConfirmArgs) -> Result<(), String> {
+    let ctx = context_of(&args.repo, &args.hub)?;
+    let query = super::dash_is_stdin(&args.query)?;
+    changed(
+        &watch::confirm(&ctx, &args.watched, &query, args.start)?,
+        args.json,
+    )
+}
+
+pub fn candidates(args: &WatchCandidatesArgs) -> Result<(), String> {
+    let ctx = context_of(&args.repo, &args.hub)?;
+    let found = watch::candidates(
+        &ctx.state,
+        &ctx.repo.slug,
+        &args.watched,
+        args.limit.unwrap_or(watch::DEFAULT_CANDIDATES),
+    )?;
+    if args.json {
+        return print_json(&found);
+    }
+    println!(
+        "{} candidates ({} shown)",
+        found.total,
+        found.candidates.len()
+    );
+    for candidate in &found.candidates {
+        println!(
+            "#{} {} (updatedAt {}, generation {})",
+            candidate.number, candidate.issue.title, candidate.updated_at, candidate.generation
+        );
+    }
+    Ok(())
+}
+
 pub fn start(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     changed(&watch::start(&ctx, &args.watched)?, args.json)
@@ -87,15 +130,15 @@ pub fn stop(args: &WatchRepoArgs) -> Result<(), String> {
 
 pub fn list(args: &WatchListArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
-    let watches = watch::list(&ctx.state, &ctx.repo.slug)?;
+    let watches = watch::list_all(&ctx.state, &ctx.repo.slug)?;
     if args.json {
         return print_json(&watches);
     }
     if watches.is_empty() {
         println!("No watches.");
     }
-    for watch in &watches {
-        println!("{} — {}", watch.repo, state_of(watch));
+    for listed in &watches {
+        println!("{} — {}", listed.watch.repo, listed.state.as_str());
     }
     Ok(())
 }
@@ -125,7 +168,7 @@ pub fn fetch(args: &WatchRepoArgs) -> Result<(), String> {
         return print_json(&fetched);
     }
     println!(
-        "{}: found {} ({}), unchanged {}, judged {} (passed {}, failed {}), dropped {}",
+        "{}: found {} ({}), unchanged {}, judged {} (passed {}, failed {}), deferred {}, dropped {}",
         fetched.repo,
         fetched.found,
         fetched.visibility,
@@ -133,6 +176,7 @@ pub fn fetch(args: &WatchRepoArgs) -> Result<(), String> {
         fetched.judged,
         fetched.passed,
         fetched.failed,
+        fetched.deferred,
         fetched.dropped
     );
     if fetched.truncated {
@@ -263,6 +307,9 @@ mod tests {
             "adj watch add acme/widget --condition x",
             "adj watch edit acme/widget --write-access-check false",
             "adj watch set-query acme/widget --query label:bug",
+            "adj watch propose-query acme/widget --generation 2 --query label:bug",
+            "adj watch confirm acme/widget --query label:bug --start",
+            "adj watch candidates acme/widget --limit 5 --json",
             "adj watch start acme/widget",
             "adj watch stop acme/widget --json",
             "adj watch list",

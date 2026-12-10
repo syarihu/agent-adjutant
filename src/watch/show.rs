@@ -6,19 +6,28 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::counts::{Counts, count};
+
 /// A watch and its issue records, by number.
 #[derive(Debug, Clone, Serialize)]
 pub struct Shown {
     pub watch: Watch,
     pub issues: Vec<IssueRecord>,
+    pub state: WatchState,
+    pub poll: Option<Poll>,
+    pub counts: Counts,
 }
 
 pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
     let repo = normalize_repo(repo)?;
     let watch =
         store::load_watch(root, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
+    let items = super::items::items(root, slug, &repo)?;
     Ok(Shown {
         issues: store::list_issues(root, slug, &repo)?,
+        state: watch.state(),
+        poll: store::load_poll(root, slug, &repo)?,
+        counts: count(&items, &crate::task::list(root, slug)),
         watch,
     })
 }

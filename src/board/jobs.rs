@@ -2,8 +2,8 @@
 //! notifications and of the pull requests the cards hold, the parent-task titles of the hubs,
 //! and what Jules says about the sessions the cards follow, the sweep that closes the gates
 //! whose worker has moved on, the queue of the code-review readers (which also closes the readers
-//! of finished tasks), the watch that announces a session waiting on a person, and the GitHub icons
-//! of the repository owners.
+//! of finished tasks), the watch that announces a session waiting on a person, the GitHub icons
+//! of the repository owners, and the poll of the repository watches (`watch_poll`).
 
 mod branch_prs;
 mod hub_titles;
@@ -15,6 +15,7 @@ mod pr_poll;
 pub mod review_queue;
 pub mod sweep_gates;
 mod wait_watch;
+pub mod watch_poll;
 
 pub use hub_titles::{HubTitles, ReadNow, cached_title};
 pub use jules_watch::{JulesSeen, Watch};

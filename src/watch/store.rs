@@ -27,6 +27,10 @@ fn watch_path(dir: &Path) -> PathBuf {
     dir.join("watch.json")
 }
 
+fn poll_path(dir: &Path) -> PathBuf {
+    dir.join("poll.json")
+}
+
 fn issues_dir(dir: &Path) -> PathBuf {
     dir.join("issues")
 }
@@ -205,4 +209,28 @@ pub(super) fn load_text(
 /// Hold the right to advance this repository's watch; `None` when another `advance` has it.
 pub(super) fn try_lock_advance(ctx: &Context, repo: &str) -> Result<Option<std::fs::File>, String> {
     crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, repo)?.join("advance.lock"))
+}
+
+/// What the polling last found. `Ok(None)` before the first pass.
+pub(super) fn load_poll(state: &Path, slug: &str, repo: &str) -> Result<Option<Poll>, String> {
+    read(&poll_path(&dir(state, slug, repo)?))
+}
+
+/// Change the poll record as one step. A record that cannot be read is started over: it holds
+/// nothing a decision depends on (what was found is looked at again by the next fetch), and a
+/// file that could never be replaced would stop every pass from reporting.
+pub(super) fn update_poll(
+    ctx: &Context,
+    repo: &str,
+    change: impl FnOnce(&mut Poll),
+) -> Result<Poll, String> {
+    let dir = dir(&ctx.state, &ctx.repo.slug, repo)?;
+    let _lock = crate::infra::fs::lock(&dir.join("poll.lock"))?;
+    let mut poll: Poll = read(&poll_path(&dir)).ok().flatten().unwrap_or_default();
+    let before = poll.clone();
+    change(&mut poll);
+    if poll != before || !poll_path(&dir).is_file() {
+        crate::infra::fs::write_json(&poll_path(&dir), &poll)?;
+    }
+    Ok(poll)
 }

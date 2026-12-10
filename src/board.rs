@@ -1,7 +1,7 @@
 //! The board: the server that answers the page, the read model it answers from, the jobs it
 //! runs in the background beside answering requests, and the operations a person runs from
-//! it. Names `infra`, `kernel`, `registry`, `mail`, `task`, `gate`, `jules`, `others` and `lifecycle`,
-//! and nothing above them.
+//! it. Names `infra`, `kernel`, `registry`, `mail`, `task`, `gate`, `jules`, `others`, `watch` and
+//! `lifecycle`, and nothing above them.
 //!
 //! The dashboard is not a second coordination system. Every button on it ends in something
 //! this binary could already do: a task handed over becomes a `request` in the hub's inbox
@@ -21,6 +21,8 @@ pub mod jobs;
 pub mod review;
 pub mod session;
 pub mod view;
+pub mod watch_actions;
+pub mod watch_signal;
 pub mod worktree;
 
 mod ask_resident;

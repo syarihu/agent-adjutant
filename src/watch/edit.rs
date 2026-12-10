@@ -13,8 +13,8 @@ pub struct EditRequest {
 
 /// Change a watch's condition or its write access check.
 ///
-/// A new condition clears the query and stops the watch: the query was made from the old one, and
-/// a person has to confirm the one made from the new. Either change moves the generation on, so
+/// A new condition clears the query and the proposed one and stops the watch: they were made
+/// from the old condition, and a person has to confirm the one made from the new. Either change moves the generation on, so
 /// what was judged before no longer counts.
 pub fn edit(ctx: &Context, repo: &str, request: &EditRequest) -> Result<Watch, String> {
     let repo = super::add::check_watchable(ctx, repo)?;
@@ -33,6 +33,7 @@ pub fn edit(ctx: &Context, repo: &str, request: &EditRequest) -> Result<Watch, S
         {
             watch.condition = condition;
             watch.query = None;
+            watch.proposed_query = None;
             watch.running = false;
             watch.generation += 1;
             changed = true;

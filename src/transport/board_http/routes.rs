@@ -22,10 +22,12 @@ use super::sessions::{
     last_message_of_session, link_session, open_session, restart_session, resume_session,
     start_session,
 };
+use super::watches::{act_on_watch, create_watch, show_watch};
 use crate::board::Server;
 use crate::board::view::{
     ANSWERED_DAYS_DEFAULT, ANSWERED_DAYS_MAX, Lines, answered_gates, state, task_history, task_read,
 };
+use crate::watch;
 
 // ── routing ──────────────────────────────────────────────────────────
 
@@ -91,6 +93,13 @@ pub(super) enum Route<Id = String> {
         days: u32,
     },
     Terminal(Id),
+    /// `GET /api/watches/<owner>/<repo>`: the watch and its issues. The repository is as
+    /// `normalize_repo` keys it.
+    Watch(String),
+    /// `POST /api/watches`: add one.
+    AddWatch,
+    /// `POST /api/watches/<owner>/<repo>`: edit, confirm, start or stop it.
+    ActOnWatch(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +168,9 @@ impl<'a> Route<&'a str> {
         if let Some(rest) = path.strip_prefix("/api/hubs/") {
             return Ok(Self::hub(method, rest));
         }
+        if let Some(rest) = path.strip_prefix("/api/watches/") {
+            return Self::watch(method, rest);
+        }
         // One id and `report`; anything else under `/api/gates/` is not a GET route.
         if method == "GET"
             && let Some(rest) = path.strip_prefix("/api/gates/")
@@ -188,6 +200,7 @@ impl<'a> Route<&'a str> {
                 None => return Ok(None),
             },
             ("POST", "/api/tasks") => Route::CreateTask,
+            ("POST", "/api/watches") => Route::AddWatch,
             ("POST", "/api/refresh") => Route::Refresh,
             ("POST", "/api/sessions") => Route::StartSession,
             ("POST", "/api/hubs") => Route::StartParentHub,
@@ -249,6 +262,24 @@ impl<'a> Route<&'a str> {
         })
     }
 
+    /// `<owner>/<repo>` under `/api/watches/`. Each segment is checked as `normalize_repo` checks
+    /// them and is never decoded, so nothing that names another path gets as far as the
+    /// records. `Ok(None)` for a path of another shape (`/api/watches/repos` is the resident's).
+    fn watch(method: &str, rest: &str) -> Result<Option<Self>, String> {
+        let Some((owner, name)) = rest.split_once('/') else {
+            return Ok(None);
+        };
+        if name.contains('/') {
+            return Ok(None);
+        }
+        let repo = watch::normalize_repo(&format!("{owner}/{name}"))?;
+        Ok(match method {
+            "GET" => Some(Route::Watch(repo)),
+            "POST" => Some(Route::ActOnWatch(repo)),
+            _ => None,
+        })
+    }
+
     /// `<id>/<action>` under `/api/hubs/`, split as `session` does: the page sends the id
     /// through `encodeURIComponent`, and a key may hold a `/`, a space or a letter that is not
     /// ASCII.
@@ -300,6 +331,9 @@ impl<'a> Route<&'a str> {
             Route::AnswerGate(id) => Route::AnswerGate(id),
             Route::GateReport(id) => Route::GateReport(id),
             Route::AnsweredGates { days } => Route::AnsweredGates { days },
+            Route::Watch(repo) => Route::Watch(repo),
+            Route::AddWatch => Route::AddWatch,
+            Route::ActOnWatch(repo) => Route::ActOnWatch(repo),
         })
     }
 }
@@ -393,6 +427,9 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::Worktree(action) => reply(out, act_on_worktree(server, &action, &req.body)),
         Route::AnswerGate(id) => reply(out, answer_gate(server, &id, &req.body)),
         Route::GateReport(id) => serve_report(server, &id, req, out),
+        Route::Watch(repo) => reply(out, show_watch(server, &repo)),
+        Route::AddWatch => reply(out, create_watch(server, &req.body)),
+        Route::ActOnWatch(repo) => reply(out, act_on_watch(server, &repo, &req.body)),
         Route::Terminal(_) => no_such_route(out),
     }
 }
