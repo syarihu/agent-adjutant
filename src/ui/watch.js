@@ -16,6 +16,8 @@ const watchUi = {
   last: null,        // { slug, repo }: the watch 「見張り」 opens on next
   item: null,        // { extra, number }: the left issue whose panel is open
   failedOnce: false,
+  seq: 0,            // numbers the refreshes as they start
+  committed: 0,      // the number of the last one taken in
 };
 
 const watchOn = () => view === 'board' && nav.view === 'watch';
@@ -67,10 +69,12 @@ async function watchPoll(force = false) {
   if (watchPolling && !force) return;
   const epoch = navEpoch;
   const at = watchChosen();
+  const mine = ++watchUi.seq;
   const run = (async () => {
     try {
       const doc = await boardApi('', '/api/watches');
-      if (epoch !== navEpoch) return;
+      if (epoch !== navEpoch || !watchSeqAccept(watchUi.committed, mine)) return;
+      watchUi.committed = mine;
       const rows = Array.isArray(doc.watches) ? doc.watches : [];
       const json = JSON.stringify([rows, doc.errors || []]);
       let changed = json !== watchUi.rowsJson;
@@ -81,7 +85,7 @@ async function watchPoll(force = false) {
       if (at) {
         let d = null;
         try { d = await boardApi(`/b/${at.slug}`, watchPathOf(at.repo)); } catch (e) { if (e.status !== 400 && e.status !== 404) throw e; }
-        if (epoch !== navEpoch || !watchOn() || nav.board !== at.slug || nav.watch !== at.repo) return;
+        if (epoch !== navEpoch || !watchOn() || nav.board !== at.slug || nav.watch !== at.repo || !watchSeqAccept(watchUi.committed, mine)) return;
         const dj = JSON.stringify(d);
         if (dj !== watchUi.detailJson) { watchUi.detail = d; watchUi.detailJson = dj; changed = true; }
       }

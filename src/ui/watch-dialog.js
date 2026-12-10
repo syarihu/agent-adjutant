@@ -192,7 +192,9 @@ async function watchFormCommit(start) {
   if (!condition.trim()) { err.textContent = '拾う条件を書いてください'; return; }
   const existing = watchForm.watch;
   const calls = watchSavePlan({
-    watch: existing, repo: at.repo, condition, writeAccessCheck: watchField(layer, 'write').checked,
+    watch: existing, repo: at.repo, condition,
+    // A box that is forced on (public, or not known) is not the person's choice: the saved preference is not sent, so a save that changed nothing changes nothing.
+    writeAccessCheck: existing && watchField(layer, 'write').disabled ? undefined : watchField(layer, 'write').checked,
     confirmedFor: watchForm.ticked, start,
   });
   err.textContent = '';

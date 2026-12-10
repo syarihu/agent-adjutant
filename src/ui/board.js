@@ -349,13 +349,14 @@ function boardStages(scope = null) {
   });
 }
 
-/* 「PR確認」 is where a PR's state is read again, and the warning says that the automatic reading has stopped: both are
+/* In 見張り neither button is offered: both act on the whole board's hub, not on the watch chosen.
+   「PR確認」 is where a PR's state is read again, and the warning says that the automatic reading has stopped: both are
    セルフレビュー's, where the PRs that wait on the person are. */
-const prBtnHtml = id => id === 'me' && !scopeAll()
+const prBtnHtml = id => id === 'me' && !scopeAll() && !watchOn()
   ? '<button type="button" class="col-btn-nudge" title="PR の状態を読み直す" data-act="refresh-prs"><span class="material-symbols-outlined" aria-hidden="true" style="font-size:13px;">sync</span><span>PR確認</span></button>' : '';
 const prWarnHtml = id => id === 'me' && state.prPoll?.error
   ? `<div class="col-warn" title="${esc(state.prPoll.error)}">PR の自動確認が止まっています: ${esc(state.prPoll.error)}</div>` : '';
-const nextBtnHtml = id => id === 'before' && !scopeAll()
+const nextBtnHtml = id => id === 'before' && !scopeAll() && !watchOn()
   ? '<button type="button" class="col-btn-nudge" title="workerの枠が空いていれば次を着手" data-action="nudge-hub"><span class="material-symbols-outlined" aria-hidden="true" style="font-size:13px;">bolt</span><span>次を流す</span></button>' : '';
 
 /* The scroll position each drawing had when it was last on screen: the list's, and each column's. The drawing that is not shown

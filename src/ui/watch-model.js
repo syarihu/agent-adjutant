@@ -159,7 +159,8 @@ function watchSavePlan({ watch, repo, condition, writeAccessCheck, confirmedFor,
   if (!watch) return [['add', { repo, condition: text, writeAccessCheck: !!writeAccessCheck }]];
   const calls = [];
   const condChanged = text !== String(watch.condition || '').trim();
-  const checkChanged = !!writeAccessCheck !== !!watch.writeAccessCheck;
+  // `writeAccessCheck` is left out (undefined) when the box is forced on: what is saved stays as it was, and an untouched save moves nothing.
+  const checkChanged = writeAccessCheck !== undefined && !!writeAccessCheck !== !!watch.writeAccessCheck;
   const edit = () => ['edit', { action: 'edit', ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
   // A changed condition drops the proposal on the server: nothing to confirm after it.
   if (condChanged) return [edit()];
@@ -226,6 +227,10 @@ function watchSharedRepos(items) {
 
 /* The label of a repository in the dialog's select: `acme/tracker（private）`, and when another hub can watch it too, `· acme/android` after it. */
 const watchRepoLabel = (c, shared) => `${c.repo}（${watchVisWord(c.vis) || '不明'}）${shared && c.hub ? ` · ${c.hub}` : ''}`;
+
+/* Refreshes of the list and of the chosen watch are numbered as they start; one that started before the last that was taken in is dropped, so an
+   early answer that comes late cannot undo what a later one (after a stop or a start) showed. */
+const watchSeqAccept = (committed, mine) => mine >= committed;
 
 /* Whether two lists of watches say the same, so a poll that found nothing new draws nothing. */
 const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);

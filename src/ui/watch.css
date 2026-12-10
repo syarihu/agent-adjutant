@@ -71,13 +71,12 @@ body.watch-item-open .watch-item-side {
   border-left: 1px solid var(--md-sys-color-outline-variant); min-height: 0; overflow: hidden;
 }
 .watch-item-side[hidden] { display: none; }
-/* Where the list goes above the board (shell.css), the panel has no room beside it: it lies over the main area instead, with its close button in view. */
-@media (max-width: 720px) {
-  body.watch-item-open main { position: relative; }
+/* When what main leaves is too little for the panel beside the board (a narrow window, or a list widened), the panel lies over the main area
+   instead, whatever the window's width: it is `main` that is measured. The panel needs about 380px and the board 320px beside it. */
+body.watch-item-open main { container: watchmain / inline-size; position: relative; }
+@container watchmain (max-width: 700px) {
   body.watch-item-open .watch-item-side { position: absolute; inset: 0; width: auto; z-index: 20; background: var(--md-sys-color-surface); border-left: 0; }
 }
-.watch-item-side .board-side-close { display: inline-flex; position: absolute; top: 6px; right: 8px; z-index: 4; }
-.watch-item-side .wk-term-head { padding-right: 44px; }
 
 /* The dialog's own parts: the checkboxes and the box with the query. */
 .wf-form { display: flex; flex-direction: column; gap: 14px; }

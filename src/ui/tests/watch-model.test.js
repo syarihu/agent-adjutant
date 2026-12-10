@@ -19,7 +19,7 @@ run(read('util.js'), 'util.js');
 run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -257,6 +257,29 @@ test('a save of a new watch is one add; an edit sends what changed, then the con
     [['edit', { action: 'edit', condition: '別の条件' }]]);
   assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: false, confirmedFor: null, start: false }),
     [['edit', { action: 'edit', condition: '別の条件', writeAccessCheck: false }]]);
+});
+
+test('an answer older than the last one taken in is dropped', () => {
+  // Started 1, then 2 (after a stop): 2 is taken in first, and 1 arriving late must not undo it.
+  let committed = 0;
+  assert.strictEqual(m.watchSeqAccept(committed, 2), true);
+  committed = 2;
+  assert.strictEqual(m.watchSeqAccept(committed, 1), false);
+  assert.strictEqual(m.watchSeqAccept(committed, 2), true);
+  assert.strictEqual(m.watchSeqAccept(committed, 3), true);
+});
+
+test('a forced write access box sends nothing: an untouched save of a watch whose saved preference is off makes no call', () => {
+  const plan = a => plain(m.watchSavePlan(a));
+  const off = watch({ writeAccessCheck: false, state: 'stopped', query: 'q' });
+  // The box shows on (forced by a public repository) and the dialog leaves the value out.
+  assert.deepStrictEqual(plan({ watch: off, condition: off.condition, writeAccessCheck: undefined, confirmedFor: null, start: false }), []);
+  // The person's own choice, when the box is free, still counts.
+  assert.deepStrictEqual(plan({ watch: off, condition: off.condition, writeAccessCheck: true, confirmedFor: null, start: false }), [['edit', { action: 'edit', writeAccessCheck: true }]]);
+  // A changed condition sends the condition alone.
+  assert.deepStrictEqual(plan({ watch: off, condition: '別', writeAccessCheck: undefined, confirmedFor: null, start: false }), [['edit', { action: 'edit', condition: '別' }]]);
+  // 開始 on it starts without touching the preference (and so without moving the generation).
+  assert.deepStrictEqual(plan({ watch: off, condition: off.condition, writeAccessCheck: undefined, confirmedFor: null, start: true }), [['start', { action: 'start' }]]);
 });
 
 test('開始 on a stopped watch with its confirmed query is a start; on a running one it is nothing', () => {
