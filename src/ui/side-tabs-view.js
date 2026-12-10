@@ -36,7 +36,7 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
   function paint() {
     closeMenu();
     const active = document.activeElement;
-    const keep = host.contains(active) ? { tab: active.dataset?.stTab || null, menu: active.classList?.contains('st-menu-btn') ? active.closest('.st-side')?.dataset.stSide : null } : null;
+    const keep = host.contains(active) ? { tab: active.dataset?.stTab || null, menu: active.classList?.contains('st-menu-btn') ? active.closest('.st-side')?.dataset.stSide : null, add: active.classList?.contains('st-add-btn') ? active.closest('.st-side')?.dataset.stSide : null } : null;
     const rows = stRows(st, layout);
     const visible = stVisible(st, layout);
     sidesEl.dataset.layout = layout;
@@ -63,7 +63,11 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
     noteEl.hidden = !stFolded(st, splitBounds, area);
     noteEl.textContent = noteEl.hidden ? '' : ST_FOLDED_NOTE;
     if (keep?.tab && tabEl(keep.tab)) tabEl(keep.tab).focus({ preventScroll: true });
-    else if (keep?.menu) {
+    else if (keep?.add) {
+      // The add button of the side it was in, if that is on screen, else of one that is.
+      const own = sideEl(keep.add);
+      ((!own.hidden && own.querySelector('.st-add-btn')) || host.querySelector('.st-side:not([hidden]) .st-add-btn'))?.focus({ preventScroll: true });
+    } else if (keep?.menu) {
       // The button of the side it was in if that is on screen, else the one that is, else the selected tab: never an element that is hidden.
       const own = sideEl(keep.menu);
       const target = (!own.hidden && own.querySelector('.st-menu-btn')) || host.querySelector('.st-side:not([hidden]) .st-menu-btn') || host.querySelector('.st-side:not([hidden]) .st-tab[tabindex="0"]');
@@ -140,12 +144,14 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
 
   host.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (menu && menu.el.contains(e.target)) {
+    // The menu is open and the keyboard is in it or on the button that opened it (where every item may be disabled, it stays there).
+    if (menu && (menu.el.contains(e.target) || menu.btn?.contains(e.target))) {
       const items = [...menu.el.querySelectorAll('[role="menuitem"]:not([disabled])')];
       const at = items.indexOf(document.activeElement);
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closeMenu({ focus: true }); }
       if (e.key === 'Tab') return closeMenu();
-      const to = e.key === 'ArrowDown' ? items[(at + 1) % items.length] : e.key === 'ArrowUp' ? items[(at - 1 + items.length) % items.length]
+      if (!items.length) return;
+      const to = e.key === 'ArrowDown' ? items[(at + 1) % items.length] : e.key === 'ArrowUp' ? items[at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length]
         : e.key === 'Home' ? items[0] : e.key === 'End' ? items[items.length - 1] : null;
       if (to) { e.preventDefault(); to.focus({ preventScroll: true }); }
       return;
@@ -193,7 +199,11 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
     /* A tab whose id has changed keeps its place and its selection. The pane of the new id has to be there (`paneOf`). */
     rename(from, to) {
       const next = stRename(st, from, to);
-      if (next !== st) set(next);
+      if (next === st) return;
+      // A tab that has the keyboard keeps it under its new id.
+      const had = host.contains(document.activeElement) && document.activeElement.dataset?.stTab === from;
+      set(next);
+      if (had) tabEl(to)?.focus({ preventScroll: true });
     },
     info,
     state: () => st,

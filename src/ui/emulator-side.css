@@ -10,7 +10,7 @@
 .emu-x .material-symbols-outlined { font-size: 18px; }
 .emu-x:focus-visible, .emu-key:focus-visible, .emu-retry:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 
-.emu-empty { padding: 24px 16px; color: var(--md-sys-color-on-surface-variant); }
+.emu-empty { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 24px 16px; color: var(--md-sys-color-on-surface-variant); }
 .emu-empty[hidden] { display: none; }
 .emu-empty-text { margin: 0 0 6px; font-size: 14px; color: var(--md-sys-color-on-surface); }
 .emu-empty-hint { margin: 0; font-size: 12px; }

@@ -314,41 +314,66 @@ async function emuPost(path, body) {
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
-/* An AVD is started: its tab is there at once as 「起動中…」, and the list is read often until the emulator shows up. */
-async function emuLaunch(name) {
-  emuStatus(`${name} を起動しています…`);
-  try {
-    const { status, body } = await emuPost('/api/emulators/launch', { avd: name });
-    if (status !== 202) return emuStatus(emLaunchError(status, body));
-    emuStatus('');
-    emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, launching: true, failed: null } : a)), sdk: emuSide.sdk });
-    emuReadList().then(emuSchedule);
-  } catch {
-    emuStatus('起動できませんでした。');
+/* Something the person asked for is under way, by a key of what it is: asked again meanwhile (a second press or key), it is not done twice. The
+   buttons that ask are disabled for as long. */
+const emuBusy = new Set();
+async function emuOnce(key, buttons, run) {
+  if (emuBusy.has(key)) return;
+  emuBusy.add(key);
+  for (const b of buttons) b.disabled = true;
+  try { await run(); } finally {
+    emuBusy.delete(key);
+    for (const b of buttons) b.disabled = false;
   }
+}
+const emuButtons = (attr, value) => [...(emuEl()?.querySelectorAll(`[${attr}]`) || [])].filter(b => b.getAttribute(attr) === value);
+
+/* An AVD is started: its tab is there at once as 「起動中…」, and the list is read often until the emulator shows up. */
+function emuLaunch(name) {
+  return emuOnce(`launch:${name}`, emuButtons('data-emu-launch', name), async () => {
+    emuStatus(`${name} を起動しています…`);
+    try {
+      const { status, body } = await emuPost('/api/emulators/launch', { avd: name });
+      if (status !== 202) return emuStatus(emLaunchError(status, body));
+      emuStatus('');
+      emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, launching: true, failed: null } : a)), sdk: emuSide.sdk });
+      // The keyboard goes to the new tab, which the menu it was chosen from has let go of.
+      emuSide.frame.focusTab(emPlaceholderId(name));
+      emuReadList().then(emuSchedule);
+    } catch {
+      emuStatus('起動できませんでした。');
+    }
+  });
 }
 
 /* An emulator is ended, after the person has said yes: it goes from the list when it has gone, which is read often meanwhile. */
-async function emuStop(id) {
-  const v = emuSide.views.get(id);
-  if (!v || !confirm(emStopConfirm(v.entry.name))) return;
-  emuStatus('終了しています…');
-  try {
-    const { status } = await emuPost('/api/emulators/stop', { id });
-    if (status !== 200) return emuStatus('終了できませんでした。');
-    emuSide.fastUntil = Date.now() + EM_FAST_AFTER_STOP_MS;
-    emuReadList().then(emuSchedule);
-  } catch {
-    emuStatus('終了できませんでした。');
-  }
+function emuStop(id) {
+  return emuOnce(`stop:${id}`, [], async () => {
+    const v = emuSide.views.get(id);
+    if (!v || !confirm(emStopConfirm(v.entry.name))) return;
+    emuStatus('終了しています…');
+    try {
+      const { status } = await emuPost('/api/emulators/stop', { id });
+      if (status !== 200) return emuStatus('終了できませんでした。');
+      emuSide.fastUntil = Date.now() + EM_FAST_AFTER_STOP_MS;
+      emuReadList().then(emuSchedule);
+    } catch {
+      emuStatus('終了できませんでした。');
+    }
+  });
 }
 
-/* A failed start has been read: the tab goes. */
-async function emuDismiss(name) {
-  try {
-    await emuPost('/api/emulators/dismiss', { avd: name });
-  } catch { /* the next list says whether it went */ }
-  emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, failed: null } : a)), sdk: emuSide.sdk });
+/* A failed start has been read: the tab goes, once the server has forgotten it (else it would be back with the next list). */
+function emuDismiss(name) {
+  return emuOnce(`dismiss:${name}`, emuButtons('data-emu-dismiss', name), async () => {
+    try {
+      const { status } = await emuPost('/api/emulators/dismiss', { avd: name });
+      if (status !== 200) return emuStatus('閉じられませんでした。');
+    } catch {
+      return emuStatus('閉じられませんでした。');
+    }
+    emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, failed: null } : a)), sdk: emuSide.sdk });
+  });
 }
 
 async function emuReadList() {

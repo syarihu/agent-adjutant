@@ -230,3 +230,15 @@ test('the tab menu has what the panel adds after its own items, escaped', () => 
   assert.match(html, /data-st-act="split-right"[^>]*>右に分割<[\s\S]*data-st-extra="stop"[^>]*>エミュレータを終了</);
   assert.ok(!html.includes('<img>') && !html.includes('"<x>"'));
 });
+
+test('an open menu takes Escape and Tab from the button that opened it too, and the keyboard follows a renamed tab and the add button across a redraw', () => {
+  const view = read('side-tabs-view.js');
+  assert.match(view, /if \(menu && \(menu\.el\.contains\(e\.target\) \|\| menu\.btn\?\.contains\(e\.target\)\)\) \{/);
+  // Escape and Tab are handled before the arrows, which a menu with every item disabled has none to move to.
+  const keys = view.slice(view.indexOf("if (menu && (menu.el.contains"));
+  assert.ok(keys.indexOf("e.key === 'Escape'") < keys.indexOf('if (!items.length) return;'));
+  assert.ok(keys.indexOf("e.key === 'Tab'") < keys.indexOf('if (!items.length) return;'));
+  assert.match(view, /add: active\.classList\?\.contains\('st-add-btn'\)/);
+  assert.match(view, /else if \(keep\?\.add\) \{/);
+  assert.match(view, /document\.activeElement\.dataset\?\.stTab === from;\s*set\(next\);\s*if \(had\) tabEl\(to\)\?\.focus/);
+});

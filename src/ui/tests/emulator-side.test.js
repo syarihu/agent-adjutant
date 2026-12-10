@@ -299,3 +299,17 @@ test('the panel reads the list often while something starts, posts with the toke
   const apply = view.slice(view.indexOf('function emuApplyData'));
   assert.ok(apply.indexOf('emuMakeView(list.find') < apply.indexOf('frame.rename') && apply.indexOf('frame.rename') < apply.indexOf('emuDestroy(emuSide.views.get(from))'));
 });
+
+test('a request that changes something is done once however often it is asked, a failed dismissal keeps the tab, and a launch hands the keyboard to the new tab', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /async function emuOnce\(key, buttons, run\) \{\s*if \(emuBusy\.has\(key\)\) return;/);
+  for (const [fn, key] of [['emuLaunch', 'launch:'], ['emuStop', 'stop:'], ['emuDismiss', 'dismiss:']]) {
+    assert.match(view, new RegExp(`function ${fn}\\([^)]*\\) \\{\\s*return emuOnce\\(\`${key}`), fn);
+  }
+  const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
+  // The tab is cleared only after a 200; a failure of either kind says so and returns first.
+  assert.ok(dismiss.indexOf("status !== 200") < dismiss.indexOf('emuApplyData('));
+  assert.strictEqual((dismiss.match(/閉じられませんでした/g) || []).length, 2);
+  assert.match(view, /emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
+  assert.match(read('emulator-side.css'), /\.emu-empty \{[^}]*overflow-y: auto/);
+});

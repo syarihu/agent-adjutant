@@ -26,6 +26,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Starts that may be under way at once: each is a process that uses a good part of a machine.
@@ -77,6 +78,13 @@ pub fn list_avds(dir: &Path) -> std::io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in entries {
         let path = entry?.path();
+        // A folder named like an ini file is not an AVD (the folder of an AVD is `<name>.avd`, but nothing stops another).
+        if !std::fs::metadata(&path)
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+        {
+            continue;
+        }
         if path.extension().and_then(|e| e.to_str()) != Some("ini") {
             continue;
         }
@@ -118,9 +126,25 @@ pub fn sdk_candidates(
     out
 }
 
-/// The first of `candidates` that is a file.
+/// A file that may be run: on unix one with an execute bit.
+fn runnable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
+/// The first of `candidates` that is a file that can be run.
 pub fn find_emulator(candidates: &[PathBuf]) -> Option<PathBuf> {
-    candidates.iter().find(|p| p.is_file()).cloned()
+    candidates.iter().find(|p| runnable(p)).cloned()
 }
 
 pub fn emulator_from_env() -> Option<PathBuf> {
@@ -205,11 +229,21 @@ pub fn failure_text(status: &ExitStatus, tail: &str) -> String {
     }
 }
 
-/// What is known of one AVD's start.
+/// What is known of one AVD's start. Each start is an attempt with a number of its own, so that what an
+/// old child does (its exit) is never taken for what the one started after it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Launch {
-    Launching(Instant),
-    Failed(String),
+    /// The child is running and the emulator has not been seen yet. It holds its place (and the AVD's name)
+    /// until the child has ended or the emulator has been seen, however long that takes: the time only
+    /// changes what is shown. `hidden` is a start that is shown as failed for taking too long and that the
+    /// person has dismissed.
+    Launching {
+        attempt: u64,
+        since: Instant,
+        hidden: bool,
+    },
+    /// The child ended before the emulator was seen.
+    Failed { attempt: u64, why: String },
 }
 
 /// What a page is told of an AVD's start.
@@ -223,6 +257,7 @@ pub struct LaunchView {
 #[derive(Default)]
 pub struct Launches {
     table: Mutex<BTreeMap<String, Launch>>,
+    next: AtomicU64,
 }
 
 /// Why a start is not made.
@@ -242,10 +277,19 @@ pub enum Refusal {
     Spawn(String),
 }
 
+/// What the child's waiter asks of the world: whether the AVD shows up as a running emulator, and how often to look.
+pub struct Watch {
+    pub seen: Box<dyn Fn() -> bool + Send>,
+    pub every: Duration,
+}
+
+const TOO_LONG: &str = "the emulator did not show up in 5 minutes";
+
 impl Launches {
     pub const fn new() -> Launches {
         Launches {
             table: Mutex::new(BTreeMap::new()),
+            next: AtomicU64::new(1),
         }
     }
 
@@ -253,53 +297,64 @@ impl Launches {
         self.table.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A start under way for more than `GIVE_UP` is reported as failed.
-    fn aged(launch: &Launch) -> Launch {
-        match launch {
-            Launch::Launching(since) if since.elapsed() > GIVE_UP => {
-                Launch::Failed("the emulator did not show up in 5 minutes".to_string())
-            }
-            other => other.clone(),
-        }
-    }
-
     pub fn view(&self, name: &str) -> LaunchView {
-        match self.lock().get(name).map(Self::aged) {
-            Some(Launch::Launching(_)) => LaunchView {
+        match self.lock().get(name) {
+            Some(Launch::Launching { hidden: true, .. }) | None => LaunchView::default(),
+            // Over the time it may take, it is shown as failed; the child is left alone and still holds its place.
+            Some(Launch::Launching { since, .. }) if since.elapsed() > GIVE_UP => LaunchView {
+                launching: false,
+                failed: Some(TOO_LONG.to_string()),
+            },
+            Some(Launch::Launching { .. }) => LaunchView {
                 launching: true,
                 failed: None,
             },
-            Some(Launch::Failed(why)) => LaunchView {
+            Some(Launch::Failed { why, .. }) => LaunchView {
                 launching: false,
-                failed: Some(why),
+                failed: Some(why.clone()),
             },
-            None => LaunchView::default(),
         }
     }
 
-    /// Note a start, unless one of the refusals that depend on the table holds.
-    fn begin(&self, name: &str) -> Result<(), Refusal> {
+    /// Note a start, unless one of the refusals that depend on the table holds. The attempt's number is given.
+    fn begin(&self, name: &str) -> Result<u64, Refusal> {
         let mut table = self.lock();
-        let in_flight = table
-            .values()
-            .filter(|l| matches!(Self::aged(l), Launch::Launching(_)))
-            .count();
-        if matches!(table.get(name).map(Self::aged), Some(Launch::Launching(_))) {
+        if matches!(table.get(name), Some(Launch::Launching { .. })) {
             return Err(Refusal::Launching);
         }
+        let in_flight = table
+            .values()
+            .filter(|l| matches!(l, Launch::Launching { .. }))
+            .count();
         if in_flight >= MAX_IN_FLIGHT {
             return Err(Refusal::TooMany);
         }
-        table.insert(name.to_string(), Launch::Launching(Instant::now()));
-        Ok(())
+        let attempt = self.next.fetch_add(1, Ordering::SeqCst);
+        table.insert(
+            name.to_string(),
+            Launch::Launching {
+                attempt,
+                since: Instant::now(),
+                hidden: false,
+            },
+        );
+        Ok(attempt)
     }
 
-    /// A start that ended before the emulator showed up. Nothing is noted for one that is not under
-    /// way any more (it showed up, and was cleared).
-    fn fail(&self, name: &str, why: String) {
+    /// The child of `attempt` ended before the emulator was seen. Nothing is noted for another attempt
+    /// than the one the table holds, or for one that is not under way any more.
+    fn fail(&self, name: &str, attempt: u64, why: String) {
         let mut table = self.lock();
-        if matches!(table.get(name), Some(Launch::Launching(_))) {
-            table.insert(name.to_string(), Launch::Failed(why));
+        if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
+            table.insert(name.to_string(), Launch::Failed { attempt, why });
+        }
+    }
+
+    /// The emulator of `attempt` was seen running: the note of its start is no more.
+    fn came_up(&self, name: &str, attempt: u64) {
+        let mut table = self.lock();
+        if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
+            table.remove(name);
         }
     }
 
@@ -308,29 +363,43 @@ impl Launches {
         self.lock().retain(|name, _| !running.contains(name));
     }
 
-    /// A failure that has been read: it goes. A start that is under way stays.
+    /// A failure that has been read goes. A start that is under way stays, as does its place, but one that is
+    /// shown as failed for taking too long is not shown any more.
     pub fn dismiss(&self, name: &str) {
         let mut table = self.lock();
-        if matches!(table.get(name), Some(Launch::Failed(_))) {
-            table.remove(name);
+        match table.get_mut(name) {
+            Some(Launch::Launching { since, hidden, .. }) if since.elapsed() > GIVE_UP => {
+                *hidden = true
+            }
+            Some(Launch::Failed { .. }) => {
+                table.remove(name);
+            }
+            _ => {}
         }
     }
 
-    fn forget(&self, name: &str) {
-        self.lock().remove(name);
+    fn forget(&self, name: &str, attempt: u64) {
+        self.came_up(name, attempt);
     }
 }
 
-/// Start the AVD `name`, once the refusals have been looked at, and note it in `launches`. `known`
-/// are the AVDs there are, `running` the AVDs that run. A child that ends before it has been cleared
-/// from `launches` (by `clear_running`) is noted as failed, with `log`'s end.
+/// The log of an attempt: its own file, so that an old child's output is not mixed into a new one's.
+pub fn log_path(dir: &Path, name: &str, attempt: u64) -> PathBuf {
+    dir.join(format!("{name}-{attempt}.log"))
+}
+
+/// Start the AVD `name`, once the refusals have been looked at, and note it in `launches`. `known` are
+/// the AVDs there are, `running` the AVDs that run. The child is waited for in a thread that also asks `watch`
+/// whether the emulator has shown up: from then on its end is no failed start. One that ends before that is noted
+/// as failed, with the end of its log. The logs of the attempts before are removed.
 pub fn launch(
     launches: &'static Launches,
     binary: Option<&Path>,
     name: &str,
     known: &[String],
     running: &[String],
-    log: PathBuf,
+    log_dir: &Path,
+    watch: Watch,
 ) -> Result<(), Refusal> {
     if !known.iter().any(|k| k == name) {
         return Err(Refusal::Unknown);
@@ -341,21 +410,59 @@ pub fn launch(
     let Some(binary) = binary else {
         return Err(Refusal::NoSdk);
     };
-    launches.begin(name)?;
+    let attempt = launches.begin(name)?;
+    let log = log_path(log_dir, name, attempt);
     let mut child = match spawn(binary, name, &log) {
         Ok(child) => child,
         Err(e) => {
-            launches.forget(name);
+            launches.forget(name, attempt);
             return Err(Refusal::Spawn(e.kind().to_string()));
         }
     };
+    remove_old_logs(log_dir, name, &log);
     let name = name.to_string();
     std::thread::spawn(move || {
-        if let Ok(status) = child.wait() {
-            launches.fail(&name, failure_text(&status, &log_tail(&log)));
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    launches.fail(&name, attempt, failure_text(&status, &log_tail(&log)));
+                    return;
+                }
+                Ok(None) => {
+                    if (watch.seen)() {
+                        // It is up: what it does from here is its own, and the process is only waited for.
+                        launches.came_up(&name, attempt);
+                        let _ = child.wait();
+                        return;
+                    }
+                    std::thread::sleep(watch.every);
+                }
+                Err(_) => return,
+            }
         }
     });
     Ok(())
+}
+
+/// The logs of this AVD's earlier attempts (`<name>-<n>.log` but `keep`), best effort.
+fn remove_old_logs(dir: &Path, name: &str, keep: &Path) {
+    let prefix = format!("{name}-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let file = entry.file_name();
+        let Some(file) = file.to_str() else { continue };
+        let number = file
+            .strip_prefix(&prefix)
+            .and_then(|r| r.strip_suffix(".log"));
+        if path != keep
+            && number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -439,6 +546,11 @@ mod tests {
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
         std::fs::create_dir(&a).unwrap(); // a directory is not a program
         std::fs::write(&b, "x").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         assert_eq!(
             find_emulator(&[dir.path().join("none"), a.clone(), b.clone()]),
             Some(b)
@@ -466,6 +578,18 @@ mod tests {
         }
     }
 
+    /// A watch that never sees the emulator, and looks often.
+    fn unseen() -> Watch {
+        Watch {
+            seen: Box::new(|| false),
+            every: Duration::from_millis(20),
+        }
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_start_passes_the_name_as_one_argument_with_no_window_and_no_shell() {
@@ -479,15 +603,14 @@ mod tests {
             ),
         );
         let launches = leak();
-        // A name with shell characters is not in the list; the one that is, is passed whole.
-        let known = vec!["Pixel_9_API_36".to_string()];
         launch(
             launches,
             Some(&bin),
             "Pixel_9_API_36",
-            &known,
+            &names(&["Pixel_9_API_36"]),
             &[],
-            dir.path().join("log"),
+            dir.path(),
+            unseen(),
         )
         .unwrap();
         wait_until("the arguments", || {
@@ -515,14 +638,14 @@ mod tests {
             dir.path(),
             &format!("ps -o pid=,sess= -p $$ > {}", out.display()),
         );
-        let launches = leak();
         launch(
-            launches,
+            leak(),
             Some(&bin),
             "A",
-            &["A".to_string()],
+            &names(&["A"]),
             &[],
-            dir.path().join("log"),
+            dir.path(),
+            unseen(),
         )
         .unwrap();
         wait_until("the ids", || {
@@ -551,9 +674,10 @@ mod tests {
             launches,
             Some(&bin),
             "A",
-            &["A".to_string()],
+            &names(&["A"]),
             &[],
-            dir.path().join("log"),
+            dir.path(),
+            unseen(),
         )
         .unwrap();
         wait_until("the failure", || launches.view("A").failed.is_some());
@@ -572,23 +696,80 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_child_that_ends_after_the_emulator_showed_up_is_no_failure() {
+    fn a_child_that_ends_after_the_emulator_was_seen_is_no_failure_even_if_nobody_polled() {
         let dir = tempfile::tempdir().unwrap();
         let bin = fake_emulator(dir.path(), "sleep 1");
         let launches = leak();
+        // The waiter itself asks whether it is up, and it is.
+        let up = Watch {
+            seen: Box::new(|| true),
+            every: Duration::from_millis(20),
+        };
         launch(
             launches,
             Some(&bin),
             "A",
-            &["A".to_string()],
+            &names(&["A"]),
             &[],
-            dir.path().join("log"),
+            dir.path(),
+            up,
         )
         .unwrap();
-        // Discovery sees it running: the note is cleared, and the end of the process says nothing.
-        launches.clear_running(&["A".to_string()]);
+        wait_until("the note to go", || {
+            launches.view("A") == LaunchView::default()
+        });
         std::thread::sleep(Duration::from_millis(1500));
-        assert_eq!(launches.view("A"), LaunchView::default());
+        assert_eq!(
+            launches.view("A"),
+            LaunchView::default(),
+            "the exit after it came up is no failed start"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_childs_end_is_not_noted_on_a_later_attempt_and_each_attempt_has_a_log_of_its_own() {
+        let launches = leak();
+        // Attempt 1 is noted, ends, and is dismissed; attempt 2 is under way when attempt 1's late `fail` arrives.
+        let first = launches.begin("A").unwrap();
+        launches.fail("A", first, "first".to_string());
+        launches.dismiss("A");
+        let second = launches.begin("A").unwrap();
+        assert_ne!(first, second);
+        launches.fail("A", first, "late word of the first".to_string());
+        assert!(
+            launches.view("A").launching,
+            "the second is still under way"
+        );
+        assert!(launches.view("A").failed.is_none());
+        launches.fail("A", second, "second".to_string());
+        assert_eq!(launches.view("A").failed.as_deref(), Some("second"));
+        let dir = Path::new("/logs");
+        assert_ne!(log_path(dir, "A", first), log_path(dir, "A", second));
+        assert_eq!(log_path(dir, "A", 7), PathBuf::from("/logs/A-7.log"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn earlier_logs_of_an_avd_are_removed_when_it_starts_again_and_other_files_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [
+            "A-1.log",
+            "A-2.log",
+            "A-b-3.log",
+            "B-1.log",
+            "A.log",
+            "A-x.log",
+        ] {
+            std::fs::write(dir.path().join(f), "x").unwrap();
+        }
+        remove_old_logs(dir.path(), "A", &dir.path().join("A-5.log"));
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["A-b-3.log", "A-x.log", "A.log", "B-1.log"]);
     }
 
     #[cfg(unix)]
@@ -596,50 +777,21 @@ mod tests {
     fn the_refusals_are_unknown_running_launching_no_sdk_and_too_many() {
         let dir = tempfile::tempdir().unwrap();
         let bin = fake_emulator(dir.path(), "sleep 20");
-        let names: Vec<String> = ["A", "B", "C", "D", "E"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let all = names(&["A", "B", "C", "D", "E"]);
         let launches = leak();
-        let log = |n: &str| dir.path().join(format!("{n}.log"));
-        assert_eq!(
-            launch(launches, Some(&bin), "Z", &names, &[], log("Z")),
-            Err(Refusal::Unknown)
-        );
-        assert_eq!(
-            launch(launches, Some(&bin), "a b; rm -rf /", &names, &[], log("x")),
-            Err(Refusal::Unknown)
-        );
-        assert_eq!(
-            launch(
-                launches,
-                Some(&bin),
-                "A",
-                &names,
-                &["A".to_string()],
-                log("A")
-            ),
-            Err(Refusal::Running)
-        );
-        assert_eq!(
-            launch(launches, None, "A", &names, &[], log("A")),
-            Err(Refusal::NoSdk)
-        );
-        assert_eq!(
-            launch(launches, Some(&bin), "A", &names, &[], log("A")),
-            Ok(())
-        );
-        assert_eq!(
-            launch(launches, Some(&bin), "A", &names, &[], log("A")),
-            Err(Refusal::Launching)
-        );
+        let go = |n: &str, running: &[String], bin: Option<&Path>| {
+            launch(launches, bin, n, &all, running, dir.path(), unseen())
+        };
+        assert_eq!(go("Z", &[], Some(&bin)), Err(Refusal::Unknown));
+        assert_eq!(go("a b; rm -rf /", &[], Some(&bin)), Err(Refusal::Unknown));
+        assert_eq!(go("A", &names(&["A"]), Some(&bin)), Err(Refusal::Running));
+        assert_eq!(go("A", &[], None), Err(Refusal::NoSdk));
+        assert_eq!(go("A", &[], Some(&bin)), Ok(()));
+        assert_eq!(go("A", &[], Some(&bin)), Err(Refusal::Launching));
         for n in ["B", "C", "D"] {
-            assert_eq!(launch(launches, Some(&bin), n, &names, &[], log(n)), Ok(()));
+            assert_eq!(go(n, &[], Some(&bin)), Ok(()));
         }
-        assert_eq!(
-            launch(launches, Some(&bin), "E", &names, &[], log("E")),
-            Err(Refusal::TooMany)
-        );
+        assert_eq!(go("E", &[], Some(&bin)), Err(Refusal::TooMany));
         // A refusal leaves no note.
         assert_eq!(launches.view("E"), LaunchView::default());
         let _ = Command::new("pkill")
@@ -655,26 +807,66 @@ mod tests {
             launches,
             Some(&dir.path().join("nope")),
             "A",
-            &["A".to_string()],
+            &names(&["A"]),
             &[],
-            dir.path().join("log"),
+            dir.path(),
+            unseen(),
         );
         assert!(matches!(r, Err(Refusal::Spawn(_))), "{r:?}");
         assert_eq!(launches.view("A"), LaunchView::default());
     }
 
-    #[test]
-    fn a_start_that_takes_too_long_is_reported_failed() {
-        let launches = Launches::new();
-        launches.table.lock().unwrap().insert(
-            "A".to_string(),
-            Launch::Launching(Instant::now() - GIVE_UP - Duration::from_secs(1)),
+    fn aged(launches: &Launches, name: &str) {
+        let attempt = launches.begin(name).unwrap();
+        launches.lock().insert(
+            name.to_string(),
+            Launch::Launching {
+                attempt,
+                since: Instant::now() - GIVE_UP - Duration::from_secs(1),
+                hidden: false,
+            },
         );
+    }
+
+    #[test]
+    fn a_start_that_takes_too_long_is_shown_as_failed_but_keeps_its_place_until_its_child_is_done()
+    {
+        let launches = Launches::new();
+        aged(&launches, "A");
         let view = launches.view("A");
         assert!(!view.launching);
         assert!(view.failed.unwrap().contains("5 minutes"));
-        // And it no longer counts as one in flight.
-        assert!(launches.begin("B").is_ok());
+        // The child may still be running: the AVD cannot be started again and the place is not free.
+        assert_eq!(launches.begin("A"), Err(Refusal::Launching));
+        for n in ["B", "C", "D"] {
+            launches.begin(n).unwrap();
+        }
+        assert_eq!(
+            launches.begin("E"),
+            Err(Refusal::TooMany),
+            "the slot of the slow one is still taken"
+        );
+    }
+
+    #[test]
+    fn a_slow_start_that_is_dismissed_is_not_shown_again_and_still_holds_its_place() {
+        let launches = Launches::new();
+        aged(&launches, "A");
+        launches.dismiss("A");
+        assert_eq!(launches.view("A"), LaunchView::default());
+        assert_eq!(launches.begin("A"), Err(Refusal::Launching));
+        // A start that is not slow is not dismissed.
+        let fresh = Launches::new();
+        fresh.begin("B").unwrap();
+        fresh.dismiss("B");
+        assert!(fresh.view("B").launching);
+        // Once its child ends (or it is seen), it is cleared like any.
+        let attempt = match launches.lock().get("A") {
+            Some(Launch::Launching { attempt, .. }) => *attempt,
+            other => panic!("{other:?}"),
+        };
+        launches.came_up("A", attempt);
+        assert!(launches.begin("A").is_ok());
     }
 
     #[test]
@@ -687,5 +879,30 @@ mod tests {
         let tail = log_tail(&log);
         assert_eq!(tail.lines().count(), 3);
         assert_eq!(tail.lines().nth(1).unwrap().len(), TAIL_LINE_CHARS);
+    }
+
+    #[test]
+    fn a_folder_named_like_an_ini_file_is_not_an_avd() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Real.ini"), "x").unwrap();
+        std::fs::create_dir(dir.path().join("Folder.ini")).unwrap();
+        assert_eq!(list_avds(dir.path()).unwrap(), ["Real"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_candidate_that_cannot_be_run_is_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, program) = (dir.path().join("plain"), dir.path().join("program"));
+        std::fs::write(&plain, "x").unwrap();
+        std::fs::write(&program, "x").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            find_emulator(&[plain.clone(), program.clone()]),
+            Some(program)
+        );
+        assert_eq!(find_emulator(&[plain]), None);
     }
 }

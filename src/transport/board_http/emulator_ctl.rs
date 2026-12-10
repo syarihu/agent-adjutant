@@ -18,12 +18,16 @@ use std::io::Write;
 pub(super) use imp::{list, post};
 
 #[cfg(not(unix))]
-pub(super) fn list(out: &mut impl Write) -> std::io::Result<()> {
+pub(super) fn list(_root: &std::path::Path, out: &mut impl Write) -> std::io::Result<()> {
     crate::infra::http::json(out, 404, r#"{"error":"no such route"}"#)
 }
 
 #[cfg(not(unix))]
-pub(super) fn post(_req: &Request, out: &mut impl Write) -> std::io::Result<()> {
+pub(super) fn post(
+    _root: &std::path::Path,
+    _req: &Request,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
     crate::infra::http::json(out, 404, r#"{"error":"no such route"}"#)
 }
 
@@ -33,7 +37,7 @@ mod imp {
     use crate::infra::avd::{self, Launches, Refusal};
     use crate::infra::emulator::{self, Emulator};
     use serde_json::{Value, json};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     /// The starts under way and the ones that failed, for the whole process.
@@ -41,6 +45,8 @@ mod imp {
 
     /// How long the emulator may take to answer the call that ends it.
     const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+    /// How often a started emulator's waiter looks for it in discovery.
+    const WATCH_EVERY: Duration = Duration::from_secs(2);
 
     /// Where everything is looked for: given, so that the tests use directories of their own.
     pub(super) struct Env {
@@ -51,12 +57,14 @@ mod imp {
     }
 
     impl Env {
-        fn from_env() -> Env {
+        /// `root` is the state directory the resident runs with (not a fresh look at the environment, which a
+        /// relative `ADJUTANT_STATE_DIR` could resolve to another place).
+        fn from_env(root: &Path) -> Env {
             Env {
                 emulators: emulator::default_dir(),
                 avds: avd::avd_dir_from_env(),
                 binary: avd::emulator_from_env(),
-                logs: crate::infra::paths::state_dir().join("emulator-logs"),
+                logs: root.join("emulator-logs"),
             }
         }
     }
@@ -74,13 +82,12 @@ mod imp {
         }
     }
 
-    /// The AVDs there are. A list that cannot be read is no AVDs (the emulators are the panel's
-    /// business, and they are listed anyway).
-    fn avd_names(env: &Env) -> Vec<String> {
-        env.avds
-            .as_deref()
-            .and_then(|dir| avd::list_avds(dir).ok())
-            .unwrap_or_default()
+    /// The AVDs there are: none where there is no place to look or none there; an error where it cannot be read.
+    fn avd_names(env: &Env) -> std::io::Result<Vec<String>> {
+        match &env.avds {
+            Some(dir) => avd::list_avds(dir),
+            None => Ok(Vec::new()),
+        }
     }
 
     /// What the page is told. An AVD that runs needs no note of its start any more, so the table is
@@ -89,7 +96,7 @@ mod imp {
         let found = running(env)?;
         let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
         launches.clear_running(&running_avds);
-        let avds: Vec<Value> = avd_names(env)
+        let avds: Vec<Value> = avd_names(env)?
             .into_iter()
             .map(|name| {
                 let view = launches.view(&name);
@@ -108,23 +115,27 @@ mod imp {
         Ok(json!({ "emulators": emulators, "avds": avds, "sdk": env.binary.is_some() }))
     }
 
-    pub(in crate::transport::board_http) fn list(out: &mut impl Write) -> std::io::Result<()> {
-        match overview(&Env::from_env(), &LAUNCHES) {
+    pub(in crate::transport::board_http) fn list(
+        root: &Path,
+        out: &mut impl Write,
+    ) -> std::io::Result<()> {
+        match overview(&Env::from_env(root), &LAUNCHES) {
             Ok(body) => crate::infra::http::json(out, 200, &body.to_string()),
             // The page keeps what it has rather than being told there is nothing.
             Err(_) => crate::infra::http::json(
                 out,
                 500,
-                &json!({ "error": "cannot read the emulators' directory" }).to_string(),
+                &json!({ "error": "cannot read the emulators or the AVDs" }).to_string(),
             ),
         }
     }
 
     pub(in crate::transport::board_http) fn post(
+        root: &Path,
         req: &Request,
         out: &mut impl Write,
     ) -> std::io::Result<()> {
-        let (status, body) = act(&Env::from_env(), &LAUNCHES, &req.path, &req.body);
+        let (status, body) = act(&Env::from_env(root), &LAUNCHES, &req.path, &req.body);
         crate::infra::http::json(out, status, &body.to_string())
     }
 
@@ -158,15 +169,30 @@ mod imp {
         };
         let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
         launches.clear_running(&running_avds);
-        let known = avd_names(env);
-        let log = env.logs.join(format!("{name}.log"));
+        let known = match avd_names(env) {
+            Ok(known) => known,
+            Err(_) => return error(500, "cannot read the AVDs"),
+        };
+        // Does the AVD show up as a running emulator? The child's waiter asks, so that an emulator that came up while
+        // nobody was polling is not taken for a failed start when it ends.
+        let (emulators, avd_name) = (env.emulators.clone(), name.clone());
+        let watch = avd::Watch {
+            seen: Box::new(move || {
+                emulators
+                    .as_deref()
+                    .and_then(|dir| emulator::list(dir).ok())
+                    .is_some_and(|l| l.iter().any(|e| e.avd.as_deref() == Some(&avd_name)))
+            }),
+            every: WATCH_EVERY,
+        };
         match avd::launch(
             launches,
             env.binary.as_deref(),
             &name,
             &known,
             &running_avds,
-            log,
+            &env.logs,
+            watch,
         ) {
             Ok(()) => (
                 202,
@@ -481,6 +507,31 @@ mod imp {
             )
             .unwrap();
             assert_eq!(act(&d.env, launches, "/api/emulators/stop", body).0, 409);
+        }
+
+        #[test]
+        fn an_unreadable_avd_directory_is_an_error_for_the_overview_and_for_a_launch() {
+            let mut d = dirs(1, true);
+            let file = d.env.logs.parent().unwrap().join("an-avd-file");
+            std::fs::write(&file, "x").unwrap();
+            d.env.avds = Some(file);
+            assert!(overview(&d.env, leak()).is_err());
+            let (status, _) = act(
+                &d.env,
+                leak(),
+                "/api/emulators/launch",
+                br#"{"avd":"Tablet_API_35"}"#,
+            );
+            assert_eq!(status, 500);
+            // A directory that is not there has none, which is not an error.
+            d.env.avds = Some(d.env.logs.join("none"));
+            assert_eq!(overview(&d.env, leak()).unwrap()["avds"], json!([]));
+        }
+
+        #[test]
+        fn the_logs_are_under_the_state_root_the_resident_was_given() {
+            let root = std::path::Path::new("some/relative/state");
+            assert_eq!(Env::from_env(root).logs, root.join("emulator-logs"));
         }
 
         #[test]
