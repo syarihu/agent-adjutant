@@ -1,0 +1,357 @@
+/* ── The Android emulators beside the terminal: the page's half (emulator-side.js has the markup, the messages and the numbers) ──
+   The second panel of the tool window strip (side-tools-view.js). It lists the emulators that run on this machine (`GET /api/emulators`, on
+   `show` and then every EM_POLL_MS while shown; selecting a task reads nothing), puts them in tabs (side-tabs-view.js, which also splits two
+   of them side by side and folds the split back to tabs where there is no room) and streams the screen of the ones that are on screen: one
+   in tabs, two in a split. A screen is a WebSocket of its own to `/api/emulators/screen`, opened when its pane is visible and closed
+   when it is not and whenever the panel is hidden, so nothing runs for a panel nobody sees. Pictures are PNG in binary messages, decoded
+   one at a time and drawn on a canvas with their proportions kept (the latest one waits while one is decoding, so the screen never ends on
+   a picture that was dropped). A press, a drag and a release on the picture are sent as one finger (primary pointer, captured); a finger that
+   is down when the pane goes (a tab switched, the panel hidden, the connection lost) is cancelled first. The bar under the screen sends
+   戻る, ホーム and 最近のアプリ. Loaded after side-tools-view.js (which it registers with) and side-tabs-view.js. */
+
+/* What the panel keeps. `views` are the emulators by id (each with its pane, its connection and what the finger is doing), `list` the
+   listing last read, `gen` which show it is (an answer that comes after the panel was hidden is dropped), `fetching` the show a read is
+   under way for, `loaded` whether a listing has come in this show, and `wantFocus` that the keyboard is to go in when it has. */
+const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false };
+
+/* What the panel tells the strip with ({ close, setBadge, requestWide, relayout }), once it is registered (the bottom of this file). */
+let emuStrip = null;
+
+/* The panel's registration. It keeps its layout here, which the strip reads (`sideLayout`): two screens side by side need more room than one. */
+const emuReg = {
+  id: 'emulator', icon: 'smartphone', label: 'エミュレータ', multi: true,
+  widths: { tabs: { min: 300, def: 380, max: 640 }, split: { min: 600, def: 780, max: 1200 } },
+  layout: 'tabs',
+};
+
+const emuEl = () => emuSide.host;
+const emuSend = (v, msg) => { if (msg && v.ws && v.ws.readyState === WebSocket.OPEN) v.ws.send(msg); };
+
+/* ── one emulator's screen ── */
+
+function emuMakeView(entry) {
+  const pane = document.createElement('section');
+  pane.className = 'emu-pane';
+  pane.dataset.emuId = entry.id;
+  pane.innerHTML = emPaneHtml(entry);
+  const v = {
+    id: entry.id, entry, pane, state: 'idle', ws: null, opened: false, bitmap: null, decoding: false, queued: null, token: 0,
+    off: false, pressed: false, pointerId: null, last: null, moveRaf: 0, sizeTimer: 0, sentSize: '', ro: null,
+  };
+  if (entry.controllable) emuWireView(v);
+  return v;
+}
+
+const emuCanvasOf = v => v.pane.querySelector('.emu-canvas');
+const emuBoxOf = v => v.pane.querySelector('.emu-screen')?.getBoundingClientRect() || { width: 0, height: 0 };
+const emuSizeOf = v => { const b = emuBoxOf(v); return emCanvasSize(b.width, b.height, window.devicePixelRatio || 1); };
+
+/* The canvas has as many pixels as the screen's box has on the display (a canvas of another size is scaled blurred), and the picture is
+   drawn again after it was cleared by resizing it. */
+function emuFitCanvas(v) {
+  const canvas = emuCanvasOf(v);
+  const size = emuSizeOf(v);
+  if (!canvas || !size) return;
+  if (canvas.width !== size.w || canvas.height !== size.h) { canvas.width = size.w; canvas.height = size.h; }
+  emuDraw(v);
+}
+
+function emuDraw(v) {
+  const canvas = emuCanvasOf(v);
+  const ctx = canvas?.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!v.bitmap) return;
+  const fit = emFitRect(canvas.width, canvas.height, v.bitmap.width, v.bitmap.height);
+  ctx.drawImage(v.bitmap, fit.x, fit.y, fit.w, fit.h);
+}
+
+/* What the cover over the screen says (nothing hides it), and whether it offers 「再接続」. */
+function emuCover(v, text, retry = false) {
+  const cover = v.pane.querySelector('.emu-cover');
+  if (!cover) return;
+  cover.hidden = !text;
+  cover.querySelector('.emu-cover-text').textContent = text || '';
+  cover.querySelector('.emu-retry').hidden = !retry;
+}
+
+/* A picture is decoded one at a time; one that comes in meanwhile waits (the latest of them), and is the next. */
+function emuOnFrame(v, buf) {
+  if (v.decoding) { v.queued = buf; return; }
+  v.decoding = true;
+  const mine = v.token;
+  createImageBitmap(new Blob([buf], { type: 'image/png' })).then(bitmap => {
+    if (mine !== v.token) { bitmap.close?.(); return; }
+    v.bitmap?.close?.();
+    v.bitmap = bitmap;
+    emuFitCanvas(v);
+    if (!v.off) emuCover(v, '');
+  }).catch(() => { /* a picture that cannot be decoded is skipped: the next one is drawn */ }).finally(() => {
+    v.decoding = false;
+    if (v.queued) { const next = v.queued; v.queued = null; emuOnFrame(v, next); }
+  });
+}
+
+function emuOnNote(v, text) {
+  const note = emParseNote(text);
+  if (note?.type === 'display') {
+    v.off = !note.on;
+    emuCover(v, v.off ? EM_DISPLAY_OFF : '');
+  }
+}
+
+/* The finger is lifted: with `phase` ('cancel' for a pane that goes), the emulator is told; without, it is not (the connection is gone). */
+function emuEndPress(v, phase) {
+  if (!v.pressed) return;
+  if (v.moveRaf) cancelAnimationFrame(v.moveRaf);
+  v.moveRaf = 0;
+  v.pressed = false;
+  v.pointerId = null;
+  if (phase && v.last) emuSend(v, emTouchMsg(phase, v.last.x, v.last.y));
+}
+
+function emuConnect(v) {
+  if (v.ws || !v.entry.controllable) return;
+  v.state = 'connecting';
+  v.opened = false;
+  v.off = false;
+  emuCover(v, '接続中…');
+  const size = emuSizeOf(v);
+  const ws = new WebSocket(emStreamUrl(location, v.id, size, TOKEN));
+  ws.binaryType = 'arraybuffer';
+  v.ws = ws;
+  v.sentSize = size ? `${size.w}x${size.h}` : '';
+  ws.onopen = () => {
+    if (v.ws !== ws) return;
+    v.opened = true;
+    v.state = 'live';
+    emuCover(v, '画面を読み込み中…');
+  };
+  ws.onmessage = e => {
+    if (v.ws !== ws) return;
+    if (typeof e.data === 'string') emuOnNote(v, e.data);
+    else emuOnFrame(v, e.data);
+  };
+  ws.onclose = e => {
+    if (v.ws !== ws) return;
+    v.ws = null;
+    emuEndPress(v, null);
+    v.state = 'closed';
+    v.token++;
+    v.queued = null;
+    emuCover(v, emCloseText(e.code, e.reason, v.opened), emCanReconnect(e.code));
+  };
+}
+
+/* The connection goes, by the page's choice: a finger that is down is cancelled first, and the picture is let go of. */
+function emuDisconnect(v) {
+  emuEndPress(v, 'cancel');
+  clearTimeout(v.sizeTimer);
+  const ws = v.ws;
+  v.ws = null;
+  v.token++;
+  v.queued = null;
+  if (ws) { ws.onclose = null; ws.close(1000); }
+  v.bitmap?.close?.();
+  v.bitmap = null;
+  v.state = 'idle';
+  emuDraw(v);
+}
+
+function emuDestroy(v) {
+  emuDisconnect(v);
+  v.ro?.disconnect();
+  v.pane.remove();
+}
+
+/* The pointer is a finger: only the primary one, only the main button, and only a press on the picture (the bars beside it are not the screen). */
+function emuWireView(v) {
+  const canvas = emuCanvasOf(v);
+  const point = (e, clamp) => (v.bitmap ? emPointToUnit(canvas.getBoundingClientRect(), v.bitmap.width, v.bitmap.height, e.clientX, e.clientY, { clamp }) : null);
+  canvas.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || v.pressed || v.state !== 'live' || v.off) return;
+    const pt = point(e, false);
+    if (!pt) return;
+    e.preventDefault();
+    canvas.setPointerCapture?.(e.pointerId);
+    v.pressed = true;
+    v.pointerId = e.pointerId;
+    v.last = pt;
+    emuSend(v, emTouchMsg('down', pt.x, pt.y));
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!v.pressed || e.pointerId !== v.pointerId) return;
+    v.last = point(e, true) || v.last;
+    // Once a frame, whatever the pointer's rate: the latest place is the one that is sent.
+    if (!v.moveRaf) v.moveRaf = requestAnimationFrame(() => { v.moveRaf = 0; if (v.pressed) emuSend(v, emTouchMsg('move', v.last.x, v.last.y)); });
+  });
+  canvas.addEventListener('pointerup', e => {
+    if (!v.pressed || e.pointerId !== v.pointerId) return;
+    v.last = point(e, true) || v.last;
+    emuEndPress(v, 'up');
+    canvas.releasePointerCapture?.(e.pointerId);
+  });
+  canvas.addEventListener('pointercancel', e => { if (e.pointerId === v.pointerId) emuEndPress(v, 'cancel'); });
+  canvas.addEventListener('lostpointercapture', e => { if (e.pointerId === v.pointerId) emuEndPress(v, 'cancel'); });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  if (typeof ResizeObserver === 'function') {
+    v.ro = new ResizeObserver(() => {
+      emuFitCanvas(v);
+      clearTimeout(v.sizeTimer);
+      v.sizeTimer = setTimeout(() => emuSendSize(v), EM_SIZE_DEBOUNCE_MS);
+    });
+    v.ro.observe(v.pane.querySelector('.emu-screen'));
+  }
+}
+
+/* The size of the screen changed (a window, the split): the server is asked for pictures of that size, when it is another. */
+function emuSendSize(v) {
+  const size = emuSizeOf(v);
+  const key = size ? `${size.w}x${size.h}` : '';
+  if (!size || key === v.sentSize || v.pane.hidden) return;
+  v.sentSize = key;
+  emuSend(v, emSizeMsg(size.w, size.h));
+}
+
+/* ── which screens run ── */
+
+/* The panes on screen (one in tabs, two in a split) stream while the panel is shown; the rest and a hidden panel do not. */
+function emuSync() {
+  const visible = new Set(emuSide.frame?.info().visible || []);
+  for (const v of emuSide.views.values()) {
+    const run = emuSide.shown && visible.has(v.id) && v.entry.controllable;
+    if (run && v.state === 'idle') emuConnect(v);
+    else if (!run && v.ws) emuDisconnect(v);
+  }
+}
+
+/* The frame says what is on screen and in which layout: the strip is told the layout (it has a width for each), and the screens follow. */
+function emuOnChange(info) {
+  if (emuReg.layout !== info.layout) {
+    emuReg.layout = info.layout;
+    emuStrip?.relayout();
+  }
+  emuSync();
+}
+
+/* ── the list ── */
+
+function emuStatus(text) {
+  const el = emuEl()?.querySelector('.emu-status');
+  if (el) el.textContent = text;
+}
+
+function emuApplyList(list) {
+  const first = !emuSide.loaded;
+  const same = !first && emSameList(emuSide.list, list);
+  emuSide.loaded = true;
+  emuSide.failed = false;
+  emuStatus('');
+  // The frame is on screen before the panes are told they are visible, so that a screen opens at the size it has.
+  emuEl().querySelector('.emu-empty').hidden = list.length > 0;
+  emuEl().querySelector('.emu-frame').hidden = list.length === 0;
+  if (!same) {
+    const byId = new Map(list.map(e => [e.id, e]));
+    for (const [id, v] of emuSide.views) {
+      const e = byId.get(id);
+      // Gone from the list, or it can be controlled now (or no more): its pane is another one.
+      if (!e || e.controllable !== v.entry.controllable) { emuDestroy(v); emuSide.views.delete(id); }
+      else v.entry = e;
+    }
+    for (const e of list) if (!emuSide.views.has(e.id)) emuSide.views.set(e.id, emuMakeView(e));
+    emuSide.list = list;
+    emuSide.labels = emLabels(list);
+    emuSide.frame.setIds(emIds(list));
+    emuSide.frame.refresh();
+  }
+  emuSync();
+  if (emuSide.wantFocus) {
+    emuSide.wantFocus = false;
+    (emuEl().querySelector('.st-tab[tabindex="0"]') || emuEl().querySelector('[data-emu-close]'))?.focus({ preventScroll: true });
+  }
+}
+
+async function emuReadList() {
+  const gen = emuSide.gen;
+  if (!emuSide.shown || emuSide.fetching === gen || document.hidden) return;
+  emuSide.fetching = gen;
+  try {
+    const res = await fetch('/api/emulators', { headers: { 'X-Adjutant-Token': TOKEN } });
+    if (!res.ok) throw new Error(String(res.status));
+    const list = emCleanList(await res.json());
+    if (gen === emuSide.gen && emuSide.shown) emuApplyList(list);
+  } catch {
+    // What was shown stays, and the panel says the list is not being kept up to date.
+    if (gen === emuSide.gen && emuSide.shown) { emuSide.failed = true; emuStatus(EM_LIST_FAILED); }
+  } finally {
+    if (emuSide.fetching === gen) emuSide.fetching = -1;
+  }
+}
+
+/* ── what the strip tells it ── */
+
+function emuMount(host) {
+  emuSide.host = host;
+  host.classList.add('emu-panel');
+  host.innerHTML = '<header class="emu-head"><h2 class="emu-title">エミュレータ</h2><span class="emu-status" role="status"></span>'
+    + '<button type="button" class="m3-icon-button emu-x" data-emu-close aria-label="隠す" title="隠す（右端の列に戻ります）"><span class="material-symbols-outlined" aria-hidden="true">remove</span></button></header>'
+    + `<div class="emu-empty" role="status" hidden><p class="emu-empty-text">${esc(EM_EMPTY)}</p><p class="emu-empty-hint">${esc(EM_EMPTY_HINT)}</p></div>`
+    + '<div class="emu-frame" hidden></div>';
+  emuSide.frame = sideTabsCreate(host.querySelector('.emu-frame'), {
+    prefix: 'emu', labelOf: id => emuSide.labels.get(id) || id, paneOf: id => emuSide.views.get(id)?.pane || null,
+    splitBounds: emuReg.widths.split, tablistLabel: 'エミュレータ', onChange: emuOnChange,
+  });
+  host.addEventListener('click', e => {
+    const t = e.target;
+    if (t.closest('[data-emu-close]')) return emuStrip?.close({ focus: true });
+    const retry = t.closest('[data-emu-retry]');
+    if (retry) { const v = emuSide.views.get(retry.closest('.emu-pane')?.dataset.emuId); if (v && v.state === 'closed') { v.state = 'idle'; emuSync(); } return; }
+    const key = t.closest('[data-emu-key]');
+    if (key) { const v = emuSide.views.get(key.closest('.emu-pane')?.dataset.emuId); if (v) emuSend(v, emKeyMsg(key.dataset.emuKey)); }
+  });
+  // Escape in the panel hides it back to the strip, as the first panel's does; an open tab menu takes its own first. An IME's is not ours.
+  host.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    e.stopPropagation();
+    emuStrip?.close({ focus: true });
+  });
+}
+
+/* `show`: the list is read at once and then every EM_POLL_MS, and the screens that are on screen open. */
+function emuShow(_sel, { focus = false } = {}) {
+  emuSide.shown = true;
+  emuSide.gen++;
+  emuSide.loaded = false;
+  emuSide.wantFocus = focus;
+  emuStatus('読み込み中…');
+  emuReadList();
+  clearInterval(emuSide.timer);
+  emuSide.timer = setInterval(emuReadList, EM_POLL_MS);
+}
+
+/* `hide`: every connection is closed (a finger that is down is cancelled first), the list is not read, and an answer that is still on its
+   way is dropped. What is on the screen stays until it is shown again, which reads the list first. */
+function emuHide() {
+  emuSide.shown = false;
+  emuSide.gen++;
+  emuSide.fetching = -1;
+  emuSide.wantFocus = false;
+  clearInterval(emuSide.timer);
+  emuSide.frame?.closeMenu();
+  for (const v of emuSide.views.values()) {
+    emuDisconnect(v);
+  }
+}
+
+/* `resize`: the room the split has is the work area's, so the frame is told that (it folds the split to tabs, or opens it again). */
+function emuResize({ area }) {
+  emuSide.frame?.setArea(area);
+}
+
+emuReg.mount = emuMount;
+emuReg.show = emuShow;
+emuReg.hide = emuHide;
+emuReg.resize = emuResize;
+emuReg.select = () => {};
+emuStrip = sideToolsRegister(emuReg);

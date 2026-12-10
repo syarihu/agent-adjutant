@@ -6,7 +6,8 @@
 # that a module uses only the one directly below it (`transport` calls `task` directly).
 #
 #   infra      plumbing: fs, clock, paths, env, shell, git and gh runners, the terminal
-#              mechanism and its settings types, agent kind, notify, ide, template, pty, http, ws
+#              mechanism and its settings types, agent kind, notify, ide, template, pty, http, ws,
+#              protobuf, hpack, h2, grpc and emulator (a std-only gRPC client and the emulators' discovery)
 #   kernel     config, repository identity, worktree git state, prompts and skill rendering,
 #              runner, brief
 #   registry   Context and addressing, hub and worker records, saved sessions, liveness,

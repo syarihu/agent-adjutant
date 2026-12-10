@@ -169,7 +169,21 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     // The panels are registered once each, in the strip's order, and 「質問と回答」 is the first.
     assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 1);
     assert!(UI_HTML.contains("id: 'qa', icon: 'forum'"));
-    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa'];"));
+    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator'];"));
+    // 「エミュレータ」 is the second: it registers its object by name after the first's, with the tabs frame loaded before it.
+    assert_eq!(
+        UI_HTML
+            .matches("emuStrip = sideToolsRegister(emuReg);")
+            .count(),
+        1
+    );
+    assert!(UI_HTML.contains("id: 'emulator', icon: 'smartphone'"));
+    assert!(at("const qaSide = ") < at("const emuSide = "));
+    assert!(at("function sideTabsCreate") < at("const emuSide = "));
+    assert!(at("function stRowHtml") < at("function emPaneHtml"));
+    assert!(at(".wk-qa-layers {") < at(".st-tablist {"));
+    assert!(at(".st-tablist {") < at(".emu-panel {"));
+    assert!(at(".emu-panel {") < at("@keyframes mo-from-right"));
     // The strip's rules come before the panel that uses them; the page's half of the strip after the work view's helpers it calls
     // (`bindWidthHandle`) and before the panel that registers with it.
     assert!(at("const SIDE_TOOLS = ") < at("const qaAnsweredOf"));
@@ -1391,6 +1405,7 @@ fn only_the_resident_serves_what_reaches_outside_the_repository() {
         ("POST", "/api/hubs"),
         ("POST", "/api/hubs/x/start"),
         ("GET", "/api/sessions/x/terminal"),
+        ("GET", "/api/emulators"),
         ("GET", "/vendor/xterm.js"),
     ] {
         let route = parsed(method, path).unwrap().unwrap();
@@ -2533,4 +2548,141 @@ fn the_page_shows_a_report_in_a_sandbox_that_cannot_reach_it() {
     assert!(UI_HTML.contains("sandbox=\"allow-scripts\""));
     assert!(UI_HTML.contains("referrerpolicy=\"no-referrer\""));
     assert!(!UI_HTML.contains("allow-same-origin"));
+}
+
+// ── the emulators ──
+
+#[cfg(unix)]
+mod emulators {
+    use super::super::resident::{handle_resident, route_resident};
+    use super::*;
+    use crate::board::Resident;
+    use serde_json::Value;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    fn resident() -> Resident {
+        Resident {
+            root: std::env::temp_dir(),
+            token: TOKEN.to_string(),
+            port: PORT,
+            boards: Default::default(),
+            machine: Default::default(),
+            terminals: Default::default(),
+            pr_poll: Default::default(),
+            waits: Default::default(),
+            owner_icons: Default::default(),
+            work_cache: Default::default(),
+        }
+    }
+
+    /// Send `raw` to the resident over a real socket and return what it answers.
+    fn exchange(resident: &Resident, raw: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        client.write_all(raw.as_bytes()).unwrap();
+        handle_resident(resident, server).unwrap();
+        let mut got = String::new();
+        client.read_to_string(&mut got).unwrap();
+        got
+    }
+
+    fn upgrade(path_and_query: &str, token: Option<&str>, origin: Option<&str>) -> String {
+        let mut raw = format!(
+            "GET {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\n\
+             Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        );
+        if let Some(token) = token {
+            raw.push_str(&format!("X-Adjutant-Token: {token}\r\n"));
+        }
+        if let Some(origin) = origin {
+            raw.push_str(&format!("Origin: {origin}\r\n"));
+        }
+        raw.push_str("\r\n");
+        exchange(&resident(), &raw)
+    }
+
+    #[test]
+    fn the_list_is_the_residents_and_names_no_port_or_token() {
+        let r = resident();
+        let mut out = Vec::new();
+        route_resident(&r, &request("GET", "/api/emulators", &[]), &mut out).unwrap();
+        let got = String::from_utf8(out).unwrap();
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        let body: Value = serde_json::from_str(got.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        for emulator in body.as_array().expect("a list") {
+            let mut keys: Vec<_> = emulator.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            assert_eq!(keys, ["controllable", "id", "name"]);
+        }
+        // Behind the token like any other route.
+        let got = exchange(&r, "GET /api/emulators HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+        let got = exchange(
+            &r,
+            &format!("GET /api/emulators HTTP/1.1\r\nHost: x\r\nX-Adjutant-Token: {TOKEN}\r\n\r\n"),
+        );
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+    }
+
+    #[test]
+    fn a_board_the_resident_serves_does_not_answer_the_list() {
+        let r = resident();
+        let mut out = Vec::new();
+        route_resident(
+            &r,
+            &request("GET", "/b/some-board/api/emulators", &[]),
+            &mut out,
+        )
+        .unwrap();
+        let got = String::from_utf8(out).unwrap();
+        // There is no such board here, and so nothing to answer for it.
+        assert!(got.starts_with("HTTP/1.1 404"), "{got}");
+    }
+
+    #[test]
+    fn the_screen_needs_the_token_and_our_origin_like_the_terminal() {
+        let own = format!("http://127.0.0.1:{PORT}");
+        let path = "/api/emulators/screen?id=5554-Whatever";
+        assert!(upgrade(path, None, Some(&own)).starts_with("HTTP/1.1 403"));
+        assert!(upgrade(path, Some("wrong"), Some(&own)).starts_with("HTTP/1.1 403"));
+        assert!(upgrade(path, Some(TOKEN), None).starts_with("HTTP/1.1 403"));
+        assert!(
+            upgrade(path, Some(TOKEN), Some("http://evil.example")).starts_with("HTTP/1.1 403")
+        );
+        // And the same page that may open a terminal may open this: it gets as far as looking
+        // the emulator up, which finds nothing by this name.
+        let got = upgrade(path, Some(TOKEN), Some(&own));
+        assert!(got.starts_with("HTTP/1.1 404"), "{got}");
+        assert!(!got.contains("101"), "{got}");
+    }
+
+    #[test]
+    fn the_screen_refuses_an_id_of_a_wrong_shape_before_looking_for_it() {
+        let own = format!("http://127.0.0.1:{PORT}");
+        for path in [
+            "/api/emulators/screen",
+            "/api/emulators/screen?id=",
+            "/api/emulators/screen?id=..%2F..%2Fetc",
+            "/api/emulators/screen?id=a%20b",
+            "/api/emulators/screen?id=127.0.0.1:8554",
+        ] {
+            let got = upgrade(path, Some(TOKEN), Some(&own));
+            assert!(got.starts_with("HTTP/1.1 400"), "{path}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_is_not_a_websocket_gets_no_screen() {
+        let r = resident();
+        let got = exchange(
+            &r,
+            &format!(
+                "GET /api/emulators/screen?id=a HTTP/1.1\r\nHost: x\r\nX-Adjutant-Token: {TOKEN}\r\n\r\n"
+            ),
+        );
+        assert!(got.starts_with("HTTP/1.1 404"), "{got}");
+    }
 }

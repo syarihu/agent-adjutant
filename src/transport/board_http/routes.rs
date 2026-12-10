@@ -91,6 +91,9 @@ pub(super) enum Route<Id = String> {
         days: u32,
     },
     Terminal(Id),
+    /// `GET /api/emulators`: the emulators on this machine. The resident answers it at its root,
+    /// and no board does.
+    Emulators,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +131,7 @@ impl<Id> Route<Id> {
                 | Route::StartParentHub
                 | Route::Hub(..)
                 | Route::Terminal(_)
+                | Route::Emulators
                 | Route::Asset(..)
         )
     }
@@ -183,6 +187,7 @@ impl<'a> Route<&'a str> {
                     _ => Lines::None,
                 },
             },
+            ("GET", "/api/emulators") => Route::Emulators,
             ("GET", _) => match vendor_asset(path) {
                 Some((kind, body)) => Route::Asset(kind, body),
                 None => return Ok(None),
@@ -300,6 +305,7 @@ impl<'a> Route<&'a str> {
             Route::AnswerGate(id) => Route::AnswerGate(id),
             Route::GateReport(id) => Route::GateReport(id),
             Route::AnsweredGates { days } => Route::AnsweredGates { days },
+            Route::Emulators => Route::Emulators,
         })
     }
 }
@@ -310,8 +316,11 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Ok(None) => return no_such_route(out),
         Err(e) => return reply(out, Err::<(), _>(e)),
     };
-    // A terminal is a WebSocket, answered by the resident before routing; here it is no route.
-    if matches!(named, Route::Terminal(_)) || (named.resident_only() && !server.resident) {
+    // A terminal is a WebSocket, answered by the resident before routing, and the emulators are the
+    // resident's own root route; here neither is a route.
+    if matches!(named, Route::Terminal(_) | Route::Emulators)
+        || (named.resident_only() && !server.resident)
+    {
         return no_such_route(out);
     }
     let route = match named.decoded() {
@@ -393,7 +402,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::Worktree(action) => reply(out, act_on_worktree(server, &action, &req.body)),
         Route::AnswerGate(id) => reply(out, answer_gate(server, &id, &req.body)),
         Route::GateReport(id) => serve_report(server, &id, req, out),
-        Route::Terminal(_) => no_such_route(out),
+        Route::Terminal(_) | Route::Emulators => no_such_route(out),
     }
 }
 
