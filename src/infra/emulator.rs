@@ -540,7 +540,7 @@ pub fn send_key(client: &mut Client, key: Key) -> Result<(), grpc::Error> {
 mod tests {
     use super::*;
 
-    const INI: &str = "avd.id=After_Pixel_10\nport.serial=5554\nport.adb=5555\navd.name=After Pixel 10\n\
+    const INI: &str = "avd.id=Pixel_9_API_36\nport.serial=5554\nport.adb=5555\navd.name=Pixel 9 API 36\n\
                        emulator.version=37.2.13.0\ngrpc.token=sEcReT-tok_en\ngrpc.port=8554\n";
 
     /// This process's own pid, which is certainly alive.
@@ -568,8 +568,8 @@ mod tests {
         let found = list(dir.path()).unwrap();
         assert_eq!(found.len(), 1);
         let e = &found[0];
-        assert_eq!(e.id, "5554-After_Pixel_10");
-        assert_eq!(e.name, "After Pixel 10");
+        assert_eq!(e.id, "5554-Pixel_9_API_36");
+        assert_eq!(e.name, "Pixel 9 API 36");
         assert_eq!(e.pid, me());
         assert!(e.controllable());
         let control = e.control.as_ref().unwrap();
@@ -737,12 +737,12 @@ mod tests {
     fn find_only_answers_a_well_formed_id_that_a_fresh_listing_has() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), me(), INI);
-        assert!(find(dir.path(), "5554-After_Pixel_10").unwrap().is_some());
+        assert!(find(dir.path(), "5554-Pixel_9_API_36").unwrap().is_some());
         for id in [
             "",
             "nope",
             "../etc/passwd",
-            "5554-After Pixel 10",
+            "5554-Pixel 9 API 36",
             "a/b",
             &"x".repeat(65),
         ] {
@@ -750,7 +750,7 @@ mod tests {
         }
         // Gone once the file is.
         std::fs::remove_file(dir.path().join(format!("pid_{}.ini", me()))).unwrap();
-        assert!(find(dir.path(), "5554-After_Pixel_10").unwrap().is_none());
+        assert!(find(dir.path(), "5554-Pixel_9_API_36").unwrap().is_none());
     }
 
     #[test]
