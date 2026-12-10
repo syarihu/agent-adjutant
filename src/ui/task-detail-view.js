@@ -270,7 +270,7 @@ function drawTaskDetailFollow() {
 /* ── the table of contents and the layers over the detail ── */
 
 /* The card of a question as it was asked, read only: { head, body } for a layer, built the same way wherever it is shown (over the detail
-   here, in the sidebar of qa-side-view.js). The panel's renderers are cleaned of what answers, as the detail's own are. */
+   here, in the panel of qa-side-view.js). The panel's renderers are cleaned of what answers, as the detail's own are. */
 function taskDetailCardParts(g) {
   const c = questionCardHtml(g, { ...questionCtxOf(g), key: gateKey(g), readOnly: true });
   const how = `<p class="tp-muted td-was">${esc(`${when(g.answeredAt)} に ${taskDetailPickText(g)}`)}</p>`;

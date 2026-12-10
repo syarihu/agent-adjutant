@@ -62,7 +62,7 @@
 .td-layer .td-row h5 { margin: 6px 0 2px; font-size: 13px; }
 .td-layer .td-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 
-/* A question that was answered; also in the sidebar of 「いまの仕事」 (qa-side.css). The question gets a row of its own so a narrow column does not wrap it every few words. */
+/* A question that was answered; also in the panel of answered questions in 「いまの仕事」's strip (qa-side.css; its host is `.wk-qa`). The question gets a row of its own so a narrow column does not wrap it every few words. */
 :is(.td-layer, .wk-qa) .td-qa { align-self: stretch; border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container-low); }
 :is(.td-layer, .wk-qa) .td-qa-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; font-size: 12.5px; }
 :is(.td-layer, .wk-qa) .td-qa-at { flex: none; white-space: nowrap; font-family: var(--font-mono); font-size: 11px; color: var(--md-sys-color-on-surface-variant); }

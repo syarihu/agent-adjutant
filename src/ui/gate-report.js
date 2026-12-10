@@ -20,7 +20,7 @@ function reportDocument(html) {
 }
 
 /* The body of a report's layer: the frame the report is shown in, a note that it is sandboxed, and the place for an error. Shared by every
-   layer that shows a report (the dialog's, and the sidebar's in qa-side-view.js). */
+   layer that shows a report (the dialog's, and the panel's of answered questions in qa-side-view.js). */
 const GATE_REPORT_BODY = '<div class="qc-report"><div class="qc-report-h"><span class="material-symbols-outlined" aria-hidden="true">lock</span>worker が書いた HTML（自己完結 · sandbox で表示）</div>'
   + '<iframe class="qc-report-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="レポート"></iframe><p class="qc-report-err" hidden></p></div>';
 

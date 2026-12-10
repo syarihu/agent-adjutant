@@ -1,12 +1,15 @@
 /* Keys that move around the board without the pointer, as Slack's do: Cmd+1…9 switch the organisation, Option+↑/↓ move between the
-   sessions of 「いまの仕事」, and Option+Shift+↑/↓ between the unread ones. The first half is pure (which keys, and which row is next);
-   the second half applies the rules of where they work and does the action. */
+   sessions of 「いまの仕事」, and Option+Shift+↑/↓ between the unread ones; Option+Cmd+1…9 open and close the Nth panel of the tool window
+   strip at the right edge of 「いまの仕事」 (macOS only). The first half is pure (which keys, and which row is next); the second half applies
+   the rules of where they work and does the action. */
 
 /* Which board shortcut a keydown is, or null. Exact modifiers: Cmd+Shift+1 or Option+Cmd+↑ are not ours. No IME conversion open, no
    key held down does not act again (it would churn terminals and history): `repeat` says so, and the caller takes the key without
    acting, so that the repeats do not reach a terminal as escape sequences. `mac` is whether the modifier is Option (Alt elsewhere); the organisation
    keys exist only in the macOS app (`app`): in a browser tab Cmd+1…9 are the browser's own tab switch, which the page leaves alone.
-   The digit is read from `e.code`, so a layout that types the digits with Shift (AZERTY) still has Cmd+1…9. */
+   The digit is read from `e.code`, so a layout that types the digits with Shift (AZERTY) still has Cmd+1…9. The strip's keys are Option+Cmd+digit
+   (the same `e.code`), which is no other key's: the organisations' are Cmd+digit alone. They are for macOS only (`mac`), in the app and in a browser
+   tab alike; elsewhere there is no key for the strip. */
 function boardShortcut(e, { mac = IS_MAC, app = isAppShell() } = {}) {
   if (e.type && e.type !== 'keydown') return null;
   if (e.isComposing || e.keyCode === 229) return null;
@@ -14,6 +17,10 @@ function boardShortcut(e, { mac = IS_MAC, app = isAppShell() } = {}) {
   if (mac && app && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     const n = /^Digit([1-9])$/.exec(String(e.code ?? ''))?.[1];
     if (n) return { kind: 'org', n: Number(n), repeat };
+  }
+  if (mac && e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey) {
+    const n = /^Digit([1-9])$/.exec(String(e.code ?? ''))?.[1];
+    if (n) return { kind: 'side', n: Number(n), repeat };
   }
   if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     return { kind: 'move', dir: e.key === 'ArrowDown' ? 1 : -1, unread: !!e.shiftKey, repeat };
@@ -90,6 +97,15 @@ function planBoardShortcut(e, { fromTerminal = false } = {}) {
       sw?.classList.toggle('shut', sw.matches(':hover'));
       switchOrg(org.login, { focusTerm: fromTerminal });
     };
+  }
+  if (sc.kind === 'side') {
+    // Only where the strip is: elsewhere the key is not taken, and the panel it names is not opened behind another view.
+    const id = sideToolsOn() ? sideToolsIdAt(sc.n) : null;
+    if (!id) return null;
+    // A popover that is a dialog by role (the TODO's, a stack's) has the keyboard as a native dialog does: the key is not taken from it.
+    if (document.activeElement?.closest?.('[role="dialog"]:not([hidden])')) return null;
+    // A held key takes the key but toggles once. From a terminal the keyboard stays in it: the panel opens beside it.
+    return sc.repeat ? () => {} : () => sideToolsToggle(id, { focus: !fromTerminal });
   }
   // Only 「いまの仕事」: elsewhere the keys keep their meaning (scrolling the page).
   if (!boardMoveKeysOn()) return null;

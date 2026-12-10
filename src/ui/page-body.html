@@ -198,13 +198,15 @@
         </div>
         <div class="task-read" id="task-read" hidden data-drafts="off"><nav class="cd-index task-read-index" id="task-read-index" aria-label="目次"></nav><div class="task-read-body" id="task-read-body" role="region" tabindex="0" aria-label="AI 下読み"><div class="task-read-band" id="task-read-band"></div><div class="task-read-content" id="task-read-content"></div></div></div>
       </section>
-      <!-- The answered questions of the selected task, to the right of the terminal (qa-side-view.js): hidden until 「質問と回答」 in the
-           heading opens it, and it grows in width, so the terminal gives way. Its left edge is the handle for its width; the layers
-           (the list, a question's card, the Issue, the report) are drawn into .wk-qa-layers. Not shown beside the board (body.board-side). -->
-      <aside class="wk-qa" id="wk-qa" aria-label="質問と回答" hidden>
-        <div class="wk-qa-resize" id="wk-qa-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="質問と回答の幅" title="ドラッグで幅を変える（矢印キーでも変えられます。ダブルクリックで元に戻します）"></div>
-        <div class="wk-qa-inner"><div class="wk-qa-layers"></div></div>
+      <!-- The tool window strip (side-tools-view.js): the column a panel opens in, to the right of the terminal and growing in width, so the
+           terminal gives way; its left edge is the handle for the panel's width, and each registered panel gets a host in #side-hosts
+           (「質問と回答」 is the first: qa-side-view.js draws its layers into its own). Then the strip itself, at the right edge, with one
+           button for each panel. Neither is shown in レビュー's list or beside the board (body.board-side). -->
+      <aside class="side-col" id="side-col" aria-label="パネル" hidden>
+        <div class="side-resize" id="side-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="パネルの幅" title="ドラッグで幅を変える（矢印キーでも変えられます。ダブルクリックで元に戻します）"></div>
+        <div class="side-inner"><div class="side-hosts" id="side-hosts"></div></div>
       </aside>
+      <nav class="side-strip" id="side-strip" aria-label="パネルの切り替え" hidden></nav>
     </div>
     <!-- What waits on the person: the list is in the list column (#todo-list), the selected question's card here (todo-view.js). -->
     <div id="todo-view"><section class="todo-card" id="todo-card" aria-label="選んだ質問"></section></div>
