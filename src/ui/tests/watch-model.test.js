@@ -17,9 +17,10 @@ const ctx = vm.createContext({ URL, URLSearchParams });
 const run = (code, name) => vm.runInContext(code, ctx, { filename: name });
 run(read('util.js'), 'util.js');
 run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js');
+run(cut(read('org.js'), /^const orgOf = [^\n]*\n/m), 'org.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -379,6 +380,46 @@ test('a repository two hubs can watch is told apart by the hub in the select and
   assert.strictEqual(label({ repo: 'acme/ios', vis: '', hub: 'acme/ios' }), 'acme/ios（不明）');
   assert.strictEqual(m.watchRepoLabel({ repo: 'a/b', vis: null, hub: 'x/y' }, true), 'a/b（不明） · x/y');
   assert.strictEqual(m.watchSharedRepos(null).size, 0);
+});
+
+test('見張り is split by the owner of the hub\'s repository, not of the repository watched', () => {
+  const rows = [
+    { repo: 'shared/tracker', hubRepo: 'acme/android' },
+    { repo: 'shared/tracker', hubRepo: 'other/web' },
+    { repo: 'acme/widget', hubRepo: 'Acme/Widget' },
+  ];
+  // The issue repository lives in another organisation than the hub that watches it: the hub's is what counts.
+  assert.deepStrictEqual(plain(m.watchRowsIn(rows, 'acme')).map(r => r.hubRepo), ['acme/android', 'Acme/Widget']);
+  assert.deepStrictEqual(plain(m.watchRowsIn(rows, 'other')).map(r => r.hubRepo), ['other/web']);
+  assert.deepStrictEqual(plain(m.watchRowsIn(rows, 'nobody')), []);
+  // No organisation known yet: nothing is hidden.
+  assert.strictEqual(m.watchRowsIn(rows, null).length, 3);
+  assert.deepStrictEqual(plain(m.watchRowsIn(undefined, 'acme')), []);
+  // The count and the shared-repository label are worked out inside the organisation: `shared/tracker` is one hub's there.
+  const inAcme = m.watchRowsIn(rows, 'acme');
+  assert.strictEqual(m.watchSharedRepos(inAcme.map(r => ({ repo: r.repo, hub: r.hubRepo }))).size, 0);
+});
+
+test('the errors and the dialog\'s choices follow the same organisation', () => {
+  const nwo = { a: 'acme/android', o: 'other/web' };
+  const errors = [{ slug: 'a', error: 'x' }, { slug: 'o', error: 'y' }, { slug: 'gone', error: 'z' }];
+  assert.deepStrictEqual(plain(m.watchErrorsIn(errors, 'acme', s => nwo[s])).map(e => e.slug), ['a', 'gone']);
+  assert.deepStrictEqual(plain(m.watchErrorsIn(errors, 'other', s => nwo[s])).map(e => e.slug), ['o', 'gone']);
+  assert.strictEqual(m.watchErrorsIn(errors, null, s => nwo[s]).length, 3);
+  const choices = [{ slug: 'a', repo: 'shared/tracker', hub: 'acme/android' }, { slug: 'o', repo: 'shared/tracker', hub: 'other/web' }];
+  assert.deepStrictEqual(plain(m.watchChoicesIn(choices, 'acme')).map(c => c.slug), ['a']);
+  assert.strictEqual(m.watchChoicesIn(choices, null).length, 2);
+  // Within one organisation the same repository is no longer told apart by hub: there is one.
+  assert.strictEqual(m.watchSharedRepos(m.watchChoicesIn(choices, 'acme')).size, 0);
+  assert.strictEqual(m.watchSharedRepos(choices).size, 1);
+});
+
+test('selecting another organisation clears a watch of the old one and keeps one of the new', () => {
+  const row = { repo: 'acme/widget', hubRepo: 'acme/widget' };
+  assert.strictEqual(m.watchOutsideOrg(row, 'other'), true);
+  assert.strictEqual(m.watchOutsideOrg(row, 'acme'), false);
+  assert.strictEqual(m.watchOutsideOrg(null, 'other'), false);
+  assert.strictEqual(m.watchOutsideOrg(row, null), false);
 });
 
 // ── the address ──────────────────────────────────────────────────────────────

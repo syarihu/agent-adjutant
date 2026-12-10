@@ -121,11 +121,14 @@ function watchRenderList() {
   const box = document.getElementById('watch-rows');
   const count = document.getElementById('watch-count');
   if (!box) return;
-  if (count) count.textContent = String(watchUi.rows.length);
-  const errors = watchUi.errors.map(e => `<p class="todo-hint err">${esc([e.slug, e.repo].filter(Boolean).join(' '))}: ${esc(e.error)}</p>`).join('');
-  const empty = watchUi.loaded && !watchUi.rows.length ? '<p class="todo-hint">まだ見張りがありません。「見張りを追加」から作ります</p>' : '';
-  const shared = watchSharedRepos(watchUi.rows.map(r => ({ repo: r.repo, hub: r.hubRepo })));
-  const html = errors + empty + watchUi.rows.map(r => watchRowHtml(r, shared)).join('');
+  if (count) count.textContent = String(watchRowsIn(watchUi.rows, currentOrg()).length);
+  const org = currentOrg();
+  const nwoOfSlug = slug => boards.find(b => b.slug === slug)?.nwo || '';
+  const rows = watchRowsIn(watchUi.rows, org);
+  const errors = watchErrorsIn(watchUi.errors, org, nwoOfSlug).map(e => `<p class="todo-hint err">${esc([e.slug, e.repo].filter(Boolean).join(' '))}: ${esc(e.error)}</p>`).join('');
+  const empty = watchUi.loaded && !watchRowsIn(watchUi.rows, currentOrg()).length ? '<p class="todo-hint">まだ見張りがありません。「見張りを追加」から作ります</p>' : '';
+  const shared = watchSharedRepos(rows.map(r => ({ repo: r.repo, hub: r.hubRepo })));
+  const html = errors + empty + rows.map(r => watchRowHtml(r, shared)).join('');
   if (html === watchRowsHtml) return;
   watchRowsHtml = html;
   box.innerHTML = html;
@@ -344,4 +347,12 @@ function watchItemClose() {
 }
 
 /* The page redraws the board often: the panel follows the document (a left issue that is gone closes it). */
-registerView('watch', { render: () => { if (watchOn()) watchItemSync(); }, reset: () => { watchUi.item = null; } });
+// Another organisation was selected: the list is that one's, and a watch chosen in the old one is no longer chosen (the address loses it too).
+onOrgChange(org => {
+  watchRenderList();
+  if (!watchOn()) return;
+  if (watchOutsideOrg(watchSelected(), org)) { watchItemClose(); go({ board: 'all', view: 'watch', watch: null, task: null, pane: 'detail' }); }
+  else render();
+});
+
+registerView('watch', { render: () => { if (watchOn()) { watchItemSync(); watchRenderList(); } }, reset: () => { watchUi.item = null; } });

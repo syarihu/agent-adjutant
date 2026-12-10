@@ -232,5 +232,20 @@ const watchRepoLabel = (c, shared) => `${c.repo}（${watchVisWord(c.vis) || '不
    early answer that comes late cannot undo what a later one (after a stop or a start) showed. */
 const watchSeqAccept = (committed, mine) => mine >= committed;
 
+/* 見張り is split by organisation as the rest of the page is, and by the owner of the hub's repository (`hubRepo`, a board's `nwo`), not of
+   the repository watched: an issue repository may belong to another organisation. `org` is the login selected (`currentOrg()`); null, while
+   none is known, shows everything. `orgOf` is org.js's. */
+const watchRowsIn = (rows, org) => (rows || []).filter(r => org == null || orgOf(r.hubRepo) === org);
+
+/* The errors of the boards in that organisation: an error names the board by slug, and `nwoOfSlug` says its repository. An error of a board
+   that is not known is kept (it cannot be placed, and hiding it would hide a failure). */
+const watchErrorsIn = (errors, org, nwoOfSlug) => (errors || []).filter(e => org == null || !nwoOfSlug(e.slug) || orgOf(nwoOfSlug(e.slug)) === org);
+
+/* The dialog's choices ({ slug, hub, ... }) of the boards in that organisation. */
+const watchChoicesIn = (choices, org) => (choices || []).filter(c => org == null || orgOf(c.hub) === org);
+
+/* Whether the watch chosen (by its hub's repository) is outside the organisation just selected, so the choice is cleared. */
+const watchOutsideOrg = (row, org) => !!row && org != null && orgOf(row.hubRepo) !== org;
+
 /* Whether two lists of watches say the same, so a poll that found nothing new draws nothing. */
 const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);

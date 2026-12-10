@@ -124,8 +124,10 @@ async function openWatchDialog(w) {
   try {
     const doc = await boardApi('', '/api/watches/repos');
     if (watchLayer() !== layer) return;
-    const choices = watchRepoChoices(doc);
-    watchForm.choices = [...choices, ...(doc.boards || []).flatMap(b => (b.repos || []).filter(r => r.watched).map(r => ({ slug: b.slug, repo: r.repo, hub: b.nwo, vis: watchVisWord(r.visibility) })))];
+    // Only the boards of the organisation selected, as the other views narrow what they list; so is the label that tells one hub's repository from another's.
+    const org = currentOrg();
+    const choices = watchChoicesIn(watchRepoChoices(doc), org);
+    watchForm.choices = [...choices, ...watchChoicesIn((doc.boards || []).flatMap(b => (b.repos || []).filter(r => r.watched).map(r => ({ slug: b.slug, repo: r.repo, hub: b.nwo, vis: watchVisWord(r.visibility) }))), org)];
     const shared = watchSharedRepos(watchForm.choices);
     if (w) {
       sel.innerHTML = `<option>${esc(watchRepoLabel({ repo: w.repo, vis: watchVisOfRepo(layer, at), hub: w.hubRepo }, shared.has(w.repo)))}</option>`;
