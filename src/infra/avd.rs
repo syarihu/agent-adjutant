@@ -1021,6 +1021,11 @@ mod tests {
     #[test]
     fn a_candidate_is_run_only_if_this_process_may_run_it() {
         use std::os::unix::fs::PermissionsExt;
+        // The superuser may run anything that has an execute bit for anyone, so there is nothing to tell apart.
+        // SAFETY: `geteuid` has no arguments and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let (other, owner) = (dir.path().join("other"), dir.path().join("owner"));
         std::fs::write(&other, "x").unwrap();

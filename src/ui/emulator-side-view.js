@@ -382,6 +382,8 @@ function emuStop(id) {
 
 /* A failed start has been read: the tab goes, once the server has forgotten it (else it would be back with the next list). */
 function emuDismiss(name) {
+  // Whether the keyboard is in the panel, before the button that was pressed is disabled (which takes the focus off it).
+  const had = emuEl().contains(document.activeElement);
   return emuOnce(`dismiss:${name}`, emuButtons('data-emu-dismiss', name), async () => {
     try {
       const { status } = await emuPost('/api/emulators/dismiss', { avd: name });
@@ -389,7 +391,6 @@ function emuDismiss(name) {
     } catch {
       return emuStatus('閉じられませんでした。');
     }
-    const had = emuEl().contains(document.activeElement);
     emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, failed: null } : a)), sdk: emuSide.sdk });
     // The button that was pressed went with its tab: the keyboard goes to what is there now.
     const at = document.activeElement;

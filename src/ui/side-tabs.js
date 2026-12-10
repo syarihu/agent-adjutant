@@ -49,13 +49,13 @@ function stSync(s, ids, side = 'left') {
   });
 }
 
-/* The tab `id`, which is there already, goes to the side the person used (the right only if there is one) and is the one shown and in use there. The
-   left keeps one tab at least: the only tab of the left is not moved, only selected. */
+/* The tab `id`, which is there already, goes to the side the person used (the right only if there is one) and is the one shown and in use there. If it was
+   the only tab of the left, the left is empty and the sides merge, as they do whenever a side empties (`stNormal`). */
 function stPlace(s, id, side) {
   const from = stSideOf(s, id);
   if (!from) return s;
   const to = side === 'right' && s.right.tabs.length ? 'right' : 'left';
-  if (from === to || (from === 'left' && s.left.tabs.length < 2)) return stSelect(s, id);
+  if (from === to) return stSelect(s, id);
   return stNormal({
     left: stSide(from === 'left' ? s.left.tabs.filter(t => t !== id) : [...s.left.tabs, id], to === 'left' ? id : s.left.sel),
     right: stSide(from === 'right' ? s.right.tabs.filter(t => t !== id) : [...s.right.tabs, id], to === 'right' ? id : s.right.sel),

@@ -631,12 +631,12 @@
   </form>
 </dialog>
 
-<dialog id="emulator-stop-dialog">
+<dialog id="emulator-stop-dialog" aria-labelledby="emulator-stop-title" aria-describedby="emulator-stop-text">
   <form method="dialog">
     <div class="head">
       <div style="display:flex;align-items:center;gap:8px;">
         <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;color:var(--md-sys-color-error);">warning</span>
-        <span>エミュレータを終了</span>
+        <span id="emulator-stop-title">エミュレータを終了</span>
       </div>
       <button type="submit" value="cancel" class="m3-icon-button" style="padding:4px;" title="キャンセル" aria-label="キャンセル">
         <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>

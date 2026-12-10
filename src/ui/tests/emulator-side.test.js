@@ -304,7 +304,7 @@ test('a request that changes something is done once however often it is asked, a
   const view = read('emulator-side-view.js');
   assert.match(view, /async function emuOnce\(key, buttons, run\) \{\s*if \(emuBusy\.has\(key\)\) return;/);
   for (const [fn, key] of [['emuLaunch', 'launch:'], ['emuStop', 'stop:'], ['emuDismiss', 'dismiss:']]) {
-    assert.match(view, new RegExp(`function ${fn}\\([^)]*\\) \\{\\s*return emuOnce\\(\`${key}`), fn);
+    assert.match(view, new RegExp(`function ${fn}\\([^)]*\\) \\{[^}]*?return emuOnce\\(\`${key}`), fn);
   }
   const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
   // The tab is cleared only after a 200; a failure of either kind says so and returns first.
@@ -343,7 +343,7 @@ test('ending an emulator is asked in the page, as closing a worker is, and no fi
   assert.match(view, /if \(!v \|\| !\(await emuAskStop\(v\.entry\.name\)\)\) return;/);
   assert.match(view, /dialog\.addEventListener\('close', \(\) => resolve\(dialog\.returnValue === 'stop'\), \{ once: true \}\);\s*dialog\.showModal\(\);/);
   const body = read('page-body.html');
-  const dialog = body.slice(body.indexOf('<dialog id="emulator-stop-dialog">'));
+  const dialog = body.slice(body.indexOf('<dialog id="emulator-stop-dialog"'));
   const only = dialog.slice(0, dialog.indexOf('</dialog>'));
   // Cancel is the default and the one with the focus; only the button that says so ends it.
   assert.match(only, /value="cancel" class="btn-m3-text" autofocus/);
@@ -353,4 +353,14 @@ test('ending an emulator is asked in the page, as closing a worker is, and no fi
     assert.ok(!/(^|[^.\w])(window\.)?(confirm|alert|prompt)\(/m.test(read(f).replace(/\/\*[\s\S]*?\*\//g, '')), `${f} asks with a browser prompt`);
   }
   assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);/);
+});
+
+test('whether the keyboard is in the panel is read before the pressed button is disabled, and the stop dialog is named and described', () => {
+  const view = read('emulator-side-view.js');
+  const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
+  assert.ok(dismiss.indexOf('const had = emuEl().contains(document.activeElement);') < dismiss.indexOf('return emuOnce('));
+  assert.strictEqual((dismiss.match(/const had =/g) || []).length, 1);
+  const body = read('page-body.html');
+  assert.match(body, /<dialog id="emulator-stop-dialog" aria-labelledby="emulator-stop-title" aria-describedby="emulator-stop-text">/);
+  assert.ok(body.includes('id="emulator-stop-title"') && body.includes('id="emulator-stop-text"'));
 });

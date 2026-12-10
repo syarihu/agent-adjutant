@@ -264,9 +264,11 @@ test('a tab that is there already goes to the side that was used, is selected an
   assert.deepStrictEqual(shape(T.stPlace(moved, 'launch-A', 'left')), { l: ['b', 'launch-A'], ls: 'launch-A', r: ['c'], rs: 'c', f: 'left' });
   // Already there: only selected, and the side is the one in use.
   assert.deepStrictEqual(shape(T.stPlace(s, 'b', 'left')), { l: ['launch-A', 'b'], ls: 'b', r: ['c'], rs: 'c', f: 'left' });
-  // No right side: the left. The only tab of the left stays where it is.
+  // No right side: the left.
   assert.deepStrictEqual(shape(T.stPlace(three(), 'c', 'right')).l, ['a', 'b', 'c']);
+  // The only tab of the left, started again from the right's button: it goes right, the left is empty and the sides merge, with it selected and in use.
   const lone = T.stSplitRight(T.stSync(T.stNew(), ['x', 'y']), 'y');
-  assert.deepStrictEqual(shape(T.stPlace(lone, 'x', 'right')), { l: ['x'], ls: 'x', r: ['y'], rs: 'y', f: 'left' });
+  assert.deepStrictEqual(shape(T.stPlace(lone, 'x', 'right')), { l: ['y', 'x'], ls: 'x', r: [], rs: null, f: 'left' });
+  assert.deepStrictEqual(plain(T.stVisible(T.stPlace(lone, 'x', 'right'), 'tabs')), ['x']);
   assert.strictEqual(T.stPlace(s, 'zzz', 'right'), s);
 });
