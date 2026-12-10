@@ -771,12 +771,13 @@ mod imp {
         }
 
         /// Open the screen again at another size. A finger that is down is lifted first, as the
-        /// page's picture under it is about to change.
-        fn restart(&mut self, size: (u32, u32)) -> Result<(), (u16, String)> {
+        /// page's picture under it is about to change. `Ok(false)` is a view that has closed
+        /// meanwhile: nothing more is to be sent for it.
+        fn restart(&mut self, size: (u32, u32)) -> Result<bool, (u16, String)> {
             let wanted = stream_size(self.device, size);
             if wanted == stream_size(self.device, self.size) {
                 self.size = size;
-                return Ok(());
+                return Ok(true);
             }
             self.lift().map_err(|e| run_close(&e))?;
             if let Some(screen) = self.screen.take() {
@@ -785,12 +786,12 @@ mod imp {
             self.size = size;
             // A view that has been closed meanwhile does not get a stream.
             if self.shared.closing.load(Ordering::SeqCst) {
-                return Ok(());
+                return Ok(false);
             }
             let screen = Screen::start(&self.control, self.device, size, &self.shared)
                 .map_err(|e| open_close(&e))?;
             self.screen = Some(screen);
-            Ok(())
+            Ok(true)
         }
 
         /// Read the page until it or the emulator ends the view, then take everything down.
@@ -866,10 +867,12 @@ mod imp {
                                 size = Some((w, h));
                                 continue;
                             }
-                            if let Some(size) = size.take()
-                                && let Err(close) = self.restart(size)
-                            {
-                                return Some(close);
+                            if let Some(size) = size.take() {
+                                match self.restart(size) {
+                                    Err(close) => return Some(close),
+                                    Ok(false) => return None,
+                                    Ok(true) => {}
+                                }
                             }
                             if let Err(e) = self.apply(message) {
                                 return Some(run_close(&e));
@@ -904,10 +907,12 @@ mod imp {
                 if let Err(e) = self.flush_move() {
                     return Some(run_close(&e));
                 }
-                if let Some(size) = size
-                    && let Err(close) = self.restart(size)
-                {
-                    return Some(close);
+                if let Some(size) = size {
+                    match self.restart(size) {
+                        Err(close) => return Some(close),
+                        Ok(false) => return None,
+                        Ok(true) => {}
+                    }
                 }
             }
         }
@@ -1853,6 +1858,30 @@ mod imp {
             if let Some(screen) = session.screen.take() {
                 screen.stop();
             }
+        }
+
+        #[test]
+        fn a_restart_that_finds_the_view_closed_says_so_and_opens_no_stream() {
+            let (port, seen) = fake_emulator(Mode::Normal);
+            let dir = ini_dir(port, "tok");
+            let found = emulator::find(dir.path(), "5554-Test_AVD")
+                .unwrap()
+                .unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let _page = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            let wire: Wire = Arc::new(Mutex::new(server));
+            let mut session = Session::open(&found, dir.path(), (270, 606), &wire).unwrap();
+            wait_for("the first stream", || {
+                seen.lock().unwrap().streams.len() == 1
+            });
+            assert!(matches!(session.restart((270, 606)), Ok(true)), "same size");
+            session.shared.closing.store(true, Ordering::SeqCst);
+            assert!(matches!(session.restart((135, 303)), Ok(false)));
+            assert!(session.screen.is_none());
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(seen.lock().unwrap().streams.len(), 1, "no second stream");
+            session.shared.mailbox.close();
         }
 
         #[test]

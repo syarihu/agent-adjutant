@@ -189,3 +189,18 @@ test('a list read that failed, or is not a list, leaves the tabs and the screens
   const failure = read_.slice(read_.indexOf('} catch {'));
   assert.ok(!failure.includes('emuApplyList') && !failure.includes('emuDestroy') && !failure.includes('emuDisconnect'));
 });
+
+test('a view that ended as not found opens again when its id is in a later list, and the other ends keep their button', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /v\.state = 'closed';\s*v\.code = e\.code;/);
+  assert.match(view, /if \(v\.state === 'closed' && v\.code === 4404\) v\.state = 'idle';/);
+  // It is in `emuApplyList`, after the views are reconciled with the list, and before the screens are synced.
+  const apply = view.slice(view.indexOf('function emuApplyList'), view.indexOf('async function emuReadList'));
+  assert.ok(apply.indexOf("v.code === 4404") > apply.indexOf('emuMakeView') && apply.indexOf("v.code === 4404") < apply.indexOf('emuSync();'));
+});
+
+test('a list that comes late does not take the keyboard from where the person has gone', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /emuSide\.focusWas = document\.activeElement;/);
+  assert.match(view, /if \(!at \|\| at === document\.body \|\| at === emuSide\.focusWas \|\| emuEl\(\)\.contains\(at\)\)/);
+});

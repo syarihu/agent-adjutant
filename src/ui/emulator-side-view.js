@@ -12,7 +12,7 @@
 /* What the panel keeps. `views` are the emulators by id (each with its pane, its connection and what the finger is doing), `list` the
    listing last read, `gen` which show it is (an answer that comes after the panel was hidden is dropped), `fetching` the show a read is
    under way for, `loaded` whether a listing has come in this show, and `wantFocus` that the keyboard is to go in when it has. */
-const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false };
+const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false, focusWas: null };
 
 /* What the panel tells the strip with ({ close, setBadge, requestWide, relayout }), once it is registered (the bottom of this file). */
 let emuStrip = null;
@@ -144,6 +144,7 @@ function emuConnect(v) {
     v.ws = null;
     emuEndPress(v, null);
     v.state = 'closed';
+    v.code = e.code;
     v.token++;
     v.queued = null;
     emuCover(v, emCloseText(e.code, e.reason, v.opened), emCanReconnect(e.code));
@@ -272,10 +273,14 @@ function emuApplyList(list) {
     emuSide.frame.setIds(emIds(list));
     emuSide.frame.refresh();
   }
+  // An emulator that was not found has come back into the list (the AVD started again): its screen opens again. The ends that offer 「再接続」 wait for it.
+  for (const v of emuSide.views.values()) if (v.state === 'closed' && v.code === 4404) v.state = 'idle';
   emuSync();
   if (emuSide.wantFocus) {
     emuSide.wantFocus = false;
-    (emuEl().querySelector('.st-tab[tabindex="0"]') || emuEl().querySelector('[data-emu-close]'))?.focus({ preventScroll: true });
+    // Only if the keyboard is where it was when the panel opened (or in the panel, or nowhere): the list can come after the person has gone elsewhere.
+    const at = document.activeElement;
+    if (!at || at === document.body || at === emuSide.focusWas || emuEl().contains(at)) (emuEl().querySelector('.st-tab[tabindex="0"]') || emuEl().querySelector('[data-emu-close]'))?.focus({ preventScroll: true });
   }
 }
 
@@ -335,6 +340,7 @@ function emuShow(_sel, { focus = false } = {}) {
   emuSide.gen++;
   emuSide.loaded = false;
   emuSide.wantFocus = focus;
+  emuSide.focusWas = document.activeElement;
   emuStatus('読み込み中…');
   emuReadList();
   clearInterval(emuSide.timer);
