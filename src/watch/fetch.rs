@@ -111,7 +111,19 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
     };
     // One lookup per login on a pass, whatever the issue.
     let mut writers: HashMap<String, Result<bool, String>> = HashMap::new();
-    for found in &search.found {
+    // Issues never judged, or changed since, go before the ones whose last read failed: those are
+    // tried again every pass, and issues that can never be read must not use up the budget.
+    let mut order: Vec<&super::github::Found> = search.found.iter().collect();
+    order.sort_by_key(|found| {
+        matches!(
+            store::load_issue(state, slug, &repo, found.number),
+            Ok(Some(IssueRecord {
+                updated_at: None,
+                ..
+            }))
+        )
+    });
+    for found in order {
         let existing = match store::load_issue(state, slug, &repo, found.number) {
             Ok(existing) => existing,
             // A record that cannot be read may be one that was started: leave it alone.

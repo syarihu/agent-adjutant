@@ -1,0 +1,257 @@
+/* ── 見張りを追加・編集: one layer of the dialog stack (dialog-stack.js), as 依頼する is (request-dialog.js) ──────────────────────
+   The person picks a repository and writes the condition in their own words; the hub makes a GitHub search query from it, and the
+   person confirms the query as it is shown before the watch can start. What each control says is watch-model.js's
+   (`watchFormView`), and the calls a save makes are its `watchSavePlan`. Loaded after watch.js. */
+
+/* The form in hand: the board the watch lives on, the watch as saved (null while adding), whether the hub was asked and has not
+   answered, and the timer that looks for its answer. */
+const watchForm = { slug: null, watch: null, making: false, timer: null, busy: false, repos: null };
+
+const watchLayer = () => dialogStack.layerEl('watch');
+const watchField = (layer, name) => layer.querySelector(`[data-wf="${name}"]`);
+
+/* The repositories a watch can be added for, as { slug, repo, vis }, from /api/watches/repos: the ones with no watch yet. */
+function watchRepoChoices(doc) {
+  const out = [];
+  for (const board of doc?.boards || []) {
+    for (const r of board.repos || []) if (!r.watched) out.push({ slug: board.slug, repo: r.repo, vis: watchVisWord(r.visibility) });
+  }
+  return out;
+}
+
+const watchVisLabel = vis => vis || '不明';
+
+function watchRepoOptionsHtml(choices, chosen) {
+  return choices.map(c => `<option value="${esc(c.slug)}|${esc(c.repo)}"${`${c.slug}|${c.repo}` === chosen ? ' selected' : ''}>${esc(`${c.repo}（${watchVisLabel(c.vis)}）`)}</option>`).join('');
+}
+
+function watchDialogBody(w) {
+  return `<div class="wf-form">
+    <label class="wf-field"><span>リポジトリ</span><select data-wf="repo" disabled><option>読み込んでいます…</option></select>
+      <span class="wf-note">${w ? '保存したあとは変えられない' : 'この hub が見張れるリポジトリから選ぶ。保存したあとは変えられない'}</span></label>
+    <label class="wf-field"><span>拾う条件</span><textarea data-wf="condition" placeholder="例: bug ラベルで担当者なし、1〜2ファイルで直せそうなもの">${esc(w?.condition || '')}</textarea>
+      <span class="wf-note">自然な言葉で書く。hub が GitHub の検索条件に直す</span><span class="wf-note" data-wf="condition-note"></span></label>
+    <div class="wf-field"><span>hub が作った検索条件</span>
+      <div class="wf-query" data-wf="query"></div>
+      <label class="wf-check"><input type="checkbox" data-wf="confirm" disabled><span>この検索条件で確認した</span></label>
+    </div>
+    <div class="wf-field"><span>書き込み権限チェック</span>
+      <label class="wf-check"><input type="checkbox" data-wf="write"><span>書き込み権限のない人のコメントを指示として拾わない</span></label>
+      <span class="wf-note" data-wf="write-note"></span>
+    </div>
+    <p class="wf-error" role="alert" data-wf="error"></p>
+  </div>`;
+}
+
+const watchDialogFoot = () => `<div class="wf-foot">
+  <button type="button" class="btn-m3-text danger" data-wf-act="stop" hidden><span class="material-symbols-outlined" aria-hidden="true">stop</span><span>停止</span></button>
+  <span class="grow"></span>
+  <button type="button" class="btn-m3-text" data-wf-act="cancel">キャンセル</button>
+  <button type="button" class="btn-m3-tonal" data-wf-act="save">保存</button>
+  <button type="button" class="btn-m3-primary" data-wf-act="start" title="検索条件を確認すると押せる"><span class="material-symbols-outlined" aria-hidden="true">play_arrow</span><span>開始</span></button>
+</div>`;
+
+/* The repository the form is about: the saved watch's, else what the select says. */
+function watchFormRepo(layer) {
+  if (watchForm.watch) return { slug: watchForm.slug, repo: watchForm.watch.repo };
+  const [slug, repo] = String(watchField(layer, 'repo').value || '').split('|');
+  return slug && repo ? { slug, repo } : null;
+}
+
+const watchVisOfRepo = (layer, at) => {
+  if (!at) return '';
+  const row = watchRowOf(at.slug, at.repo);
+  if (row) return watchVisOf(row);
+  return (watchForm.choices || []).find(c => c.slug === at.slug && c.repo === at.repo)?.vis || '';
+};
+
+/* What the controls say now: the query box, the two checkboxes and the buttons, from what is typed and what the hub has made. */
+function watchFormRender() {
+  const layer = watchLayer();
+  if (!layer) return;
+  const at = watchFormRepo(layer);
+  const w = watchForm.watch;
+  const confirmBox = watchField(layer, 'confirm');
+  const v = watchFormView({
+    watch: w, condition: watchField(layer, 'condition').value, confirmed: confirmBox.checked,
+    vis: watchVisOfRepo(layer, at), making: watchForm.making,
+  });
+  const box = watchField(layer, 'query');
+  const note = '<div class="tp-muted">ファイル数や難しさは検索では絞れないので、拾った Issue ごとに hub が判定する。見つかった Issue は、まず検索条件で絞ってから判定にかける。</div>';
+  box.innerHTML = v.query === 'empty' ? '<div class="wf-making">拾う条件を書くと、hub がここに検索条件を作ります</div>'
+    : v.query === 'unsaved' ? `<div class="wf-making">${w ? '条件を変えたので、保存すると hub が検索条件を作り直します。作り直すまで見張りは止まります' : '保存すると、hub が検索条件を作ります'}</div>`
+      : v.query === 'making' ? '<div class="wf-making"><span class="wf-dots"><i></i><i></i><i></i></span><span>hub が作成中…</span></div>'
+        : `<div class="eg-cmd"><code class="eg-code">${esc(v.queryShown)}</code></div>${v.query === 'proposal' ? note : '<div class="tp-muted">確認済みの検索条件です。</div>'}`;
+  confirmBox.disabled = !v.canConfirm;
+  confirmBox.checked = v.confirmChecked;
+  const write = watchField(layer, 'write');
+  if (v.writeForced) { write.checked = true; write.disabled = true; } else write.disabled = false;
+  watchField(layer, 'write-note').textContent = v.writeNote;
+  watchField(layer, 'condition-note').textContent = v.conditionNote;
+  const running = w?.state === 'running';
+  const set = (name, fn) => { const b = layer.querySelector(`[data-wf-act="${name}"]`); if (b) fn(b); };
+  set('stop', b => { b.hidden = !running; });
+  set('save', b => { b.disabled = v.saveDisabled || watchForm.busy; });
+  set('start', b => { b.hidden = running; b.disabled = v.startDisabled || watchForm.busy; });
+}
+
+/* Open the dialog for `w` (a watch as the page has it) or, with none, to add one. */
+async function openWatchDialog(w) {
+  if (!multiBoard || dialogStack.has('watch')) return;
+  const at = w ? { slug: w.slug, repo: w.repo } : null;
+  watchForm.slug = at?.slug || null;
+  watchForm.watch = w ? { ...w } : null;
+  watchForm.making = false;
+  watchForm.busy = false;
+  watchForm.choices = null;
+  dialogStack.push({
+    key: 'watch', title: w ? '見張りを編集' : '見張りを追加', body: watchDialogBody(w), foot: watchDialogFoot(), opener: document.activeElement,
+    onClose: () => { clearTimeout(watchForm.timer); watchForm.timer = null; watchForm.watch = null; },
+  });
+  const layer = watchLayer();
+  const write = watchField(layer, 'write');
+  write.checked = w ? !!w.writeAccessCheck : true;
+  watchFormRender();
+  // The repositories the hubs may watch, with their visibility: asked of `gh` by the server, so the dialog does not wait on it.
+  const sel = watchField(layer, 'repo');
+  try {
+    const doc = await boardApi('', '/api/watches/repos');
+    if (watchLayer() !== layer) return;
+    const choices = watchRepoChoices(doc);
+    watchForm.choices = [...choices, ...(doc.boards || []).flatMap(b => (b.repos || []).filter(r => r.watched).map(r => ({ slug: b.slug, repo: r.repo, vis: watchVisWord(r.visibility) })))];
+    if (w) {
+      sel.innerHTML = `<option>${esc(`${w.repo}（${watchVisLabel(watchVisOfRepo(layer, at))}）`)}</option>`;
+    } else if (!choices.length) {
+      sel.innerHTML = '<option value="">見張れるリポジトリがありません</option>';
+      watchField(layer, 'error').textContent = (doc.errors || []).length ? doc.errors.map(e => `${e.slug}: ${e.error}`).join(' / ') : 'すべてのリポジトリに見張りがあります';
+    } else {
+      const here = choices.find(c => c.slug === nav.board) || choices[0];
+      sel.innerHTML = watchRepoOptionsHtml(choices, `${here.slug}|${here.repo}`);
+      sel.disabled = false;
+    }
+  } catch (e) {
+    if (watchLayer() === layer) watchField(layer, 'error').textContent = `リポジトリの一覧を取得できませんでした: ${e.message}`;
+  }
+  watchFormRender();
+  watchField(layer, 'condition').focus();
+  if (w && !w.query && !w.proposedQuery) watchFormAwait();
+}
+
+/* The hub was asked for a query and has not made it: look every two seconds until it has, and as long as the dialog is open. */
+function watchFormAwait() {
+  watchForm.making = true;
+  clearTimeout(watchForm.timer);
+  const layer = watchLayer();
+  if (!layer || !watchForm.watch) return;
+  const { slug } = watchForm;
+  const repo = watchForm.watch.repo;
+  watchForm.timer = setTimeout(async () => {
+    if (watchLayer() !== layer || !watchForm.watch) return;
+    try {
+      const d = await boardApi(`/b/${slug}`, watchPathOf(repo));
+      if (watchLayer() !== layer) return;
+      watchForm.watch = { ...watchForm.watch, ...d };
+      if (d.proposedQuery || d.query) watchForm.making = false;
+      watchFormRender();
+    } catch { /* the next look tries again */ }
+    if (watchLayer() === layer && watchForm.making) watchFormAwait();
+  }, 2000);
+}
+
+/* The list or the watch's document brought news while the dialog is open: what the dialog does not hold itself is taken over. */
+function watchDialogFollow() {
+  if (!dialogStack.has('watch') || !watchForm.watch || watchForm.busy) return;
+  const row = watchRowOf(watchForm.slug, watchForm.watch.repo);
+  if (!row) return;
+  const layer = watchLayer();
+  const proposal = row.proposedQuery || null;
+  if (proposal !== (watchForm.watch.proposedQuery || null) || row.query !== watchForm.watch.query || row.state !== watchForm.watch.state) {
+    watchForm.watch = { ...watchForm.watch, ...row };
+    if (row.proposedQuery || row.query) watchForm.making = false;
+    if (layer) watchFormRender();
+  }
+}
+
+/* Saved or started: the calls of the plan one after the other, the first that fails stops the rest and is said in the dialog. */
+async function watchFormCommit(start) {
+  const layer = watchLayer();
+  if (!layer || watchForm.busy) return;
+  const err = watchField(layer, 'error');
+  const at = watchFormRepo(layer);
+  if (!at) { err.textContent = '見張るリポジトリを選んでください'; return; }
+  const condition = watchField(layer, 'condition').value;
+  if (!condition.trim()) { err.textContent = '拾う条件を書いてください'; return; }
+  const existing = watchForm.watch;
+  const calls = watchSavePlan({
+    watch: existing, repo: at.repo, condition, writeAccessCheck: watchField(layer, 'write').checked,
+    confirmed: watchField(layer, 'confirm').checked, start,
+  });
+  err.textContent = '';
+  watchForm.busy = true;
+  watchFormRender();
+  const base = `/b/${at.slug}`;
+  let last = null, failed = false, askedAgain = false;
+  for (const [verb, body] of calls) {
+    const line = `adj watch ${verb === 'add' ? 'add' : body.action} ${at.repo}`;
+    try {
+      last = verb === 'add' ? await boardApi(base, '/api/watches', { method: 'POST', body: JSON.stringify(body) })
+        : await boardApi(base, watchPathOf(at.repo), { method: 'POST', body: JSON.stringify(body) });
+      note(line, false, verb === 'add' ? '見張りを追加しました。hub が検索条件を作ります' : verb === 'edit' ? '保存しました' : verb === 'confirm' ? (body.start ? '確認して、見張りを始めました' : '検索条件を確認しました') : '見張りを始めました');
+      if (verb === 'add' || (verb === 'edit' && body.condition != null)) askedAgain = true;
+      if (last?.askError) err.textContent = `hub に検索条件の作成を頼めませんでした: ${last.askError}`;
+    } catch (e) {
+      note(`${line} → ${e.message}`, true);
+      err.textContent = e.why ? `${e.message}（${e.why}）` : e.message;
+      failed = true;
+      break;
+    }
+  }
+  watchForm.busy = false;
+  if (!watchLayer()) return;
+  if (last?.watch) { watchForm.watch = { ...(existing || {}), ...last.watch, state: watchStateOf(last.watch), slug: at.slug }; watchForm.slug = at.slug; }
+  if (!existing && last?.watch) {
+    watchField(layer, 'repo').disabled = true;
+    layer.querySelector('.qd-title').textContent = '見張りを編集';
+    watchSelect(at.slug, last.watch.repo);
+  }
+  await watchPoll(true);
+  if (!watchLayer()) return;
+  // A condition just saved has no query until the hub makes one: the dialog stays and says so, instead of closing on a watch that waits.
+  if (!failed && askedAgain) { watchForm.making = true; watchFormRender(); watchFormAwait(); return; }
+  if (!failed && !last?.askError) { dialogStack.closeAll(); return; }
+  watchFormRender();
+}
+
+/* 停止 in the dialog. */
+async function watchFormStop() {
+  const layer = watchLayer();
+  const w = watchForm.watch;
+  if (!layer || !w || watchForm.busy) return;
+  watchForm.busy = true;
+  watchFormRender();
+  try {
+    await boardApi(`/b/${watchForm.slug}`, watchPathOf(w.repo), { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
+    note(`adj watch stop ${w.repo}`, false, '見張りを止めました');
+    watchForm.busy = false;
+    await watchPoll(true);
+    dialogStack.closeAll();
+  } catch (e) {
+    watchForm.busy = false;
+    note(`adj watch stop ${w.repo} → ${e.message}`, true);
+    if (watchLayer()) { watchField(layer, 'error').textContent = e.message; watchFormRender(); }
+  }
+}
+
+const watchDialogEl = e => (dialogStack.has('watch') ? e.target.closest('[data-qd-key="watch"]') : null);
+document.getElementById('question-dialog').addEventListener('click', e => {
+  if (!watchDialogEl(e)) return;
+  const b = e.target.closest('[data-wf-act]');
+  if (!b || b.disabled) return;
+  const act = b.dataset.wfAct;
+  if (act === 'cancel') dialogStack.closeAll();
+  else if (act === 'save') watchFormCommit(false);
+  else if (act === 'start') watchFormCommit(true);
+  else if (act === 'stop') watchFormStop();
+});
+document.getElementById('question-dialog').addEventListener('input', e => { if (watchDialogEl(e)) watchFormRender(); });
+document.getElementById('question-dialog').addEventListener('change', e => { if (watchDialogEl(e)) watchFormRender(); });

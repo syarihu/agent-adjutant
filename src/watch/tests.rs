@@ -3386,3 +3386,23 @@ fn a_visibility_that_cannot_be_read_is_unknown() {
         Visibility::Unknown
     );
 }
+
+#[test]
+fn issues_that_cannot_be_read_do_not_use_up_the_budget_of_a_pass() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    let broken = JUDGE_PER_PASS as u64;
+    for n in 1..=broken {
+        fake.add_issue(n, user("alice"));
+        fake.world().issues.get_mut(&n).unwrap().unreadable = true;
+    }
+    fetch_it(&ctx, &fake).unwrap();
+    // New issues arrive, numbered after the broken ones.
+    for n in broken + 1..=broken + 3 {
+        fake.add_issue(n, user("alice"));
+    }
+    let second = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(second.passed, 3, "{second:?}");
+    assert_eq!(second.deferred, 3);
+}

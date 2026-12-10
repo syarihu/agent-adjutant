@@ -51,6 +51,8 @@ function setView(v) {
   if (todoView) todoView.style.display = v === 'todo' ? 'flex' : 'none';
   document.body.classList.toggle('view-work', v === 'work');
   document.body.classList.toggle('view-todo', v === 'todo');
+  // 「見張り」 is the board view with another head, list and stages (watch.js).
+  document.body.classList.toggle('view-watch', v === 'board' && nav.view === 'watch');
   // The work view's terminal also sits beside the board, so which of the two shows it is decided there.
   syncBoardSide();
   // The TODO has no task panel of its own: the one left open on the board is closed.
@@ -67,7 +69,7 @@ function setView(v) {
 
   // The address follows the screen when something other than `go` moved it.
   if (!navApplying) {
-    const want = v === 'board' ? 'agent' : v;
+    const want = v === 'board' ? (nav.view === 'watch' ? 'watch' : 'agent') : v;
     if (nav.view !== want) {
       nav.view = want;
       if (want !== 'work' && (isSessRef(nav.task) || isPrRef(nav.task))) { nav.task = null; nav.pane = 'detail'; }
@@ -131,7 +133,9 @@ const ACTIONS = {
   work: () => { if (view !== 'work' || nav.list !== 'task') go({ board: 'all', view: 'work', list: 'task', task: null, pane: 'detail' }); },
   review: () => openReviewList(),
   todo: () => todoOpen(),
-  boards: () => { if (view === 'work' || view === 'todo') go({ board: 'all', view: 'agent', task: null, pane: 'detail' }); },
+  boards: () => { if (view === 'work' || view === 'todo' || nav.view === 'watch') go({ board: 'all', view: 'agent', task: null, pane: 'detail' }); },
+  watch: () => watchOpen(),
+  'watch-add': () => openWatchDialog(null),
   'rail-toggle': () => { prefs.railHidden = !prefs.railHidden; applyLayout(); },
   display: () => openDisplayDialog(),
   notify: () => toggleNotify(),
@@ -174,7 +178,7 @@ async function boot() {
   // parseUrl has already sent to where they land (nav-legacy.js); a gate they name is opened once the work
   // document says where it is.
   const legacy = legacyNav(location, multiBoard);
-  Object.assign(nav, parseUrl(location));
+  Object.assign(nav, { watch: null }, parseUrl(location));
   BASE = multiBoard && nav.board && nav.board !== 'all' ? `/b/${nav.board}` : '';
   pendingGate = legacy?.pendingGate || null;
   // 「すべて」 has no task panel in its address (parseUrl drops `task` there), so the link opens that

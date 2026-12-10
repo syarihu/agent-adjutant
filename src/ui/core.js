@@ -81,11 +81,13 @@ if (!(prefs.panelWidth >= 320)) prefs.panelWidth = 520;
 const LIST_W = { min: 240, max: 560, def: 330 };
 const clampListWidth = v => Math.min(LIST_W.max, Math.max(LIST_W.min, Math.round(Number(v)) || LIST_W.def));
 // 「いまの仕事」 and 「レビュー」 are both the 'work' view and share one width; anything but work and todo is the board's.
-const listWidthKey = v => (v === 'work' || v === 'todo') ? v : 'board';
+const listWidthKey = v => (v === 'work' || v === 'todo' || v === 'watch') ? v : 'board';
+/* The view whose list width is shown: 「見張り」 is the board view with a list of its own. */
+const listWidthView = () => (view === 'board' && nav.view === 'watch') ? 'watch' : view;
 function cleanListWidths(raw, legacy) {
   const saved = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const width = key => Number.isFinite(saved[key]) ? clampListWidth(saved[key]) : clampListWidth(legacy);
-  return { work: width('work'), todo: width('todo'), board: width('board') };
+  return { work: width('work'), todo: width('todo'), board: width('board'), watch: width('watch') };
 }
 if (prefs.listWidth === undefined && Number(prefs.railWidth) !== 300) prefs.listWidth = prefs.railWidth;
 prefs.listWidths = cleanListWidths(prefs.listWidths, prefs.listWidth);
@@ -153,10 +155,10 @@ function renderRailToggle() {
 }
 
 /* The rail's entry for the place on screen is the one `aria-current="page"`: the work view's two lists are 「いまの仕事」 and
-   「レビュー」, the TODO is its own, and every board is under 「工程」. */
+   「レビュー」, the TODO is its own, and every board is under 「工程」 and 「見張り」 is the board view with the watch's own. */
 function markRail() {
-  const on = view === 'work' ? (nav.list === 'review' ? 'nav-review' : 'nav-work') : view === 'todo' ? 'nav-todo' : 'nav-boards';
-  for (const id of ['nav-work', 'nav-review', 'nav-todo', 'nav-boards']) {
+  const on = view === 'work' ? (nav.list === 'review' ? 'nav-review' : 'nav-work') : view === 'todo' ? 'nav-todo' : nav.view === 'watch' ? 'nav-watch' : 'nav-boards';
+  for (const id of ['nav-work', 'nav-review', 'nav-todo', 'nav-boards', 'nav-watch']) {
     const b = document.getElementById(id);
     if (!b) continue;
     if (id === on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -170,7 +172,7 @@ function applyLayout() {
   const boards = document.getElementById('boards');
   if (!boards) return;
   // The width of the list column of the view shown; the panel's own is set by renderTaskPanel.
-  const listW = prefs.listWidths[listWidthKey(view)];
+  const listW = prefs.listWidths[listWidthKey(listWidthView())];
   document.body.style.setProperty('--list-w-set', `${listW}px`);
   // The handle is shared by the views, so it says the width of the one shown, not the last one dragged.
   document.getElementById('list-resize')?.setAttribute('aria-valuenow', String(listW));
@@ -836,6 +838,8 @@ async function refresh(force = false) {
     todoFollow();
     return;
   }
+  // 「見張り」 with no watch chosen has no board to read: its own poll (watch.js) keeps the list.
+  if (view === 'board' && nav.view === 'watch' && (!nav.board || nav.board === 'all')) return;
   if (view === 'work') {
     // The popover over the list follows the work document too.
     refreshOthers(force);
@@ -923,7 +927,7 @@ function waitingIn(data = stateNow()) {
 
 /* The parts of the page, in the order `render` draws them and `resetViews` resets them. Each
    script registers its own parts at its end. */
-const VIEW_ORDER = ['columns', 'board-rows', 'title', 'notify', 'work-view', 'task-panel', 'question-dialog', 'task-detail', 'todo-view', 'layout'];
+const VIEW_ORDER = ['columns', 'watch', 'board-rows', 'title', 'notify', 'work-view', 'task-panel', 'question-dialog', 'task-detail', 'todo-view', 'layout'];
 const viewsByName = new Map();
 
 /* `render(data)` draws the part (from the page's `state`); `reset()`, where there is one, forgets

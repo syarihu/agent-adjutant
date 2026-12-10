@@ -1,0 +1,103 @@
+/* ── 見張り: the list column, the head over the board, the strip with the condition, the dialog, and the issue panel ──────────────────
+   The stages and the cards are the board's own (board.css); only what is new is here. The screen is the board view with `body.view-watch`. */
+
+/* The column shows the watches here: not the boards, 「いまの仕事」's list or the TODO's. */
+body:not(.view-watch) #watch-list, body:not(.view-watch) #watch-ask { display: none; }
+body.view-watch #side-boards, body.view-watch #wk-list, body.view-watch #list-ask, body.view-watch #wk-rate { display: none; }
+
+/* A row of the list: the todo list's, with a state, the condition cut to a line, and the counts. */
+.watch-row { padding-right: 10px; gap: 4px; }
+.watch-row.stopped:not([aria-current="true"]) { opacity: .75; }
+.watch-row-top { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.watch-row-top .todo-title { flex: 1; min-width: 0; }
+.watch-ask { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; width: 100%; }
+.watch-counts { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
+.todo-row[aria-current="true"] .watch-counts { color: inherit; }
+.watch-vis { display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-outline); }
+.todo-row[aria-current="true"] .watch-vis { color: inherit; }
+.watch-vis .material-symbols-outlined { font-size: 12px; }
+.watch-list .todo-hint.err { color: var(--md-sys-color-error); }
+
+/* The head: the name and what was last seen, the state, the switch, and the buttons. */
+.board-head-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.board-head-acts[hidden], #watch-status[hidden] { display: none; }
+body.view-watch .board-head { align-items: center; flex-wrap: wrap; }
+body.view-watch .board-head > .m3-pill { flex: none; }
+body.view-watch .board-head-tools { margin-left: auto; }
+.board-head-acts .m3-icon-button { padding: 7px 12px; font-size: 12px; }
+.board-head-acts .material-symbols-outlined, .watch-banners .material-symbols-outlined { font-size: 16px; }
+
+/* A warning over the board: the query is not confirmed, or the last look failed. */
+.watch-banners { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 0; }
+.watch-banners[hidden] { display: none; }
+.banner-warn { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); font-size: 12.5px; overflow-wrap: anywhere; }
+.banner-warn .material-symbols-outlined { font-size: 18px; margin-top: 1px; }
+.banner-warn .btn-m3-text { margin-left: auto; color: inherit; padding: 2px 10px; border: 1px solid currentColor; flex: none; }
+
+/* The condition, the query, and the two switches, in a strip over the board. */
+.watch-info { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 28px; padding: 10px 20px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.watch-info[hidden] { display: none; }
+.watch-info-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.watch-info .tp-sec-title { margin-bottom: 0; text-transform: none; }
+.watch-inst { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.watch-info .eg-code { flex: none; display: inline-block; font: 12px/1.5 var(--font-mono); padding: 2px 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.watch-kv { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
+.watch-kv .tp-kv { min-width: 0; }
+
+/* Nothing chosen. */
+.watch-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--md-sys-color-on-surface-variant); text-align: center; padding: 24px; }
+.watch-empty[hidden] { display: none; }
+.watch-empty .material-symbols-outlined { font-size: 36px; }
+
+/* Eight stages here: the board's seven and 見送り. */
+body.view-watch #board-agent { grid-template-columns: repeat(8, minmax(var(--board-col-w, 280px), 1fr)); }
+/* A left issue's judgement is long: the cell cuts it. */
+body.view-watch .list-row > [data-lc="for"] { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }
+.card.watch-item .judge { align-items: flex-start; }
+.card.watch-item .judge .material-symbols-outlined { margin-top: 2px; font-size: 14px; }
+.card.watch-item:not([role="button"]) { cursor: default; }
+.watch-item-muted { color: var(--md-sys-color-on-surface-variant); }
+
+/* The panel of an issue that was left: beside the board, as a card's terminal is. */
+.watch-item-side { display: none; }
+body.watch-item-open main { display: flex; }
+body.watch-item-open #board-view { flex: 1 1 0; width: auto; min-width: 0; }
+body.watch-item-open .watch-item-side {
+  display: flex; flex-direction: column; position: relative; flex: none;
+  width: min(var(--board-side-w, 640px), calc(100vw - var(--rail-w) - var(--list-w) - 320px));
+  border-left: 1px solid var(--md-sys-color-outline-variant); min-height: 0; overflow: hidden;
+}
+.watch-item-side[hidden] { display: none; }
+.watch-item-side .board-side-close { display: inline-flex; position: absolute; top: 6px; right: 8px; z-index: 4; }
+.watch-item-side .wk-term-head { padding-right: 44px; }
+
+/* The dialog's own parts: the checkboxes and the box with the query. */
+.wf-form { display: flex; flex-direction: column; gap: 14px; }
+.wf-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.wf-field > span:first-child { font-weight: 700; }
+.wf-field select, .wf-field textarea {
+  width: 100%; font: inherit; font-size: 13.5px; padding: 8px 10px; border-radius: var(--md-shape-corner-sm);
+  border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container-lowest); color: var(--md-sys-color-on-surface);
+}
+.wf-field textarea { min-height: 92px; resize: vertical; }
+.wf-field select:focus-visible, .wf-field textarea:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
+.wf-note { font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
+.wf-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; color: var(--md-sys-color-on-surface); }
+.wf-check input { margin-top: 3px; }
+.wf-check:has(input:disabled) { cursor: default; }
+.wf-check:has(input:disabled) span { color: var(--md-sys-color-on-surface-variant); }
+.wf-query { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container); border: 1px dashed var(--md-sys-color-outline-variant); }
+.wf-query .eg-code { flex: none; font: 12.5px/1.6 var(--font-mono); padding: 6px 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wf-making { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--md-sys-color-on-surface-variant); }
+.wf-dots i { display: inline-block; width: 5px; height: 5px; margin-right: 3px; border-radius: 50%; background: var(--md-sys-color-primary); animation: wfdot 1s infinite; }
+.wf-dots i:nth-child(2) { animation-delay: .15s; }
+.wf-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes wfdot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .wf-dots i { animation: none; } }
+.wf-error { margin: 0; min-height: 1em; font-size: 12px; font-weight: 700; color: var(--md-sys-color-error); overflow-wrap: anywhere; }
+.wf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wf-foot .grow { flex: 1; }
+.wf-foot .btn-m3-text.danger { color: var(--md-sys-color-error); }
+.wf-foot .btn-m3-text[hidden], .wf-foot .btn-m3-primary[hidden] { display: none; }
+.wf-foot :disabled { opacity: .5; cursor: default; box-shadow: none; }
+.wf-foot .material-symbols-outlined { font-size: 16px; }

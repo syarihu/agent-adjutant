@@ -1492,7 +1492,7 @@ const boardSideOn = () => multiBoard && view === 'board' && nav.pane === 'term' 
 /* Whether the middle terminal is on screen: in the work view, or beside the board. */
 const workTermOn = () => view === 'work' || boardSideOn();
 /* The view a move made from the middle terminal stays in: the board's, when the terminal is the board's sidebar. */
-const workNavView = () => boardSideOn() ? 'agent' : 'work';
+const workNavView = () => boardSideOn() ? (nav.view === 'watch' ? 'watch' : 'agent') : 'work';
 /* Whether the sidebar was shown at the last sync. */
 let boardSideShown = false;
 
@@ -1506,6 +1506,8 @@ function syncBoardSide() {
   const workView = wk('work-view');
   if (workView) workView.style.display = view === 'work' || on ? 'grid' : 'none';
   document.body.classList.toggle('board-side', on);
+  // 見張り's panel of a left issue is the same place: the card's terminal takes it.
+  if (on) watchItemYield();
   if (on === boardSideShown) return;
   boardSideShown = on;
   // The heading and the questions are the document's: a fresh one when the sidebar opens.
@@ -2184,9 +2186,9 @@ function bindWidthHandle(handle, { read, apply: set, min, max, reset, at, dir = 
 }
 
 bindWidthHandle(wk('list-resize'), {
-  read: () => prefs.listWidths[listWidthKey(view)], min: LIST_W.min, max: () => LIST_W.max, reset: LIST_W.def,
+  read: () => prefs.listWidths[listWidthKey(listWidthView())], min: LIST_W.min, max: () => LIST_W.max, reset: LIST_W.def,
   at: x => x - wk('nav-rail').offsetWidth,
-  apply: w => { prefs.listWidths[listWidthKey(view)] = w; document.body.style.setProperty('--list-w-set', `${w}px`); },
+  apply: w => { prefs.listWidths[listWidthKey(listWidthView())] = w; document.body.style.setProperty('--list-w-set', `${w}px`); },
 });
 
 /* The sidebar beside the board: as wide as the person made it, within what the window leaves the board (320px and the columns before it). */

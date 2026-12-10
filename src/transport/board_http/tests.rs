@@ -1462,7 +1462,7 @@ fn the_views_register_themselves() {
         .map(|n| n.trim().trim_matches('\''))
         .filter(|n| !n.is_empty())
         .collect();
-    assert_eq!(names.len(), 10);
+    assert_eq!(names.len(), 11);
     assert_eq!(
         names.iter().collect::<BTreeSet<_>>().len(),
         names.len(),
@@ -2824,4 +2824,27 @@ fn a_watch_is_read_with_its_issues_and_a_parent_task_hub_cannot_add_one() {
     );
     assert_eq!(code, 400);
     assert!(refused["error"].as_str().unwrap().contains("own hub"));
+}
+
+#[test]
+fn the_page_has_the_watch_entry_list_and_scripts_before_main() {
+    for piece in [
+        "id=\"nav-watch\"",
+        "data-action=\"watch\"",
+        "data-action=\"watch-add\"",
+        "id=\"watch-list\"",
+        "id=\"watch-rows\"",
+        "id=\"watch-info\"",
+        "id=\"watch-item-side\"",
+    ] {
+        assert_eq!(UI_HTML.matches(piece).count(), 1, "{piece}");
+    }
+    // The model comes before what draws from it, and the dialog after the layer stack it pushes to.
+    let at = |piece: &str| {
+        assert_eq!(UI_HTML.matches(piece).count(), 1, "{piece}");
+        UI_HTML.find(piece).unwrap()
+    };
+    assert!(at("function watchFormView") < at("function watchRenderChrome"));
+    assert!(at("const dialogStack = ") < at("function openWatchDialog"));
+    assert!(at("function openWatchDialog") < at("boot();"));
 }

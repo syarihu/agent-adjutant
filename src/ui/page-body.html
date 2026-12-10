@@ -26,6 +26,9 @@
   <button type="button" class="rail-btn" id="nav-boards" data-action="boards" title="工程">
     <span class="material-symbols-outlined rail-pill" aria-hidden="true">stacked_bar_chart</span><span class="rail-lbl">工程</span>
   </button>
+  <button type="button" class="rail-btn" id="nav-watch" data-action="watch" title="見張り">
+    <span class="material-symbols-outlined rail-pill" aria-hidden="true">visibility</span><span class="rail-lbl">見張り</span>
+  </button>
 
   <span class="rail-grow"></span>
 
@@ -71,6 +74,13 @@
   </section>
 
   <section class="todo-list" id="todo-list" aria-label="あなたの番"></section>
+
+  <!-- 見張り: the watches registered, with the button that adds one (watch.js). -->
+  <div class="list-ask" id="watch-ask"><button type="button" class="wk-req-btn" data-action="watch-add"><span class="material-symbols-outlined" aria-hidden="true">add</span><span>見張りを追加</span></button></div>
+  <section class="todo-list watch-list" id="watch-list" aria-label="登録した見張り">
+    <h2 class="todo-head"><span>登録した見張り</span><span class="rail-badge quiet" id="watch-count">0</span></h2>
+    <div class="todo-scroll" id="watch-rows"></div>
+  </section>
 
   <div class="wk-rate" id="wk-rate"></div>
 
@@ -150,6 +160,8 @@
     <div id="board-view" role="tabpanel">
       <div class="board-head" id="board-head">
         <h1 class="board-head-title" id="board-title"></h1>
+        <!-- 見張り only (watch.js renderWatchHead): where the watch stands, and what can be done to it. -->
+        <span class="m3-pill" id="watch-status" hidden></span>
         <!-- The list (the default) or the columns, and the grouping the list has; board-list.js. Beside the title, which renderBoardHead rewrites. -->
         <div class="board-head-tools">
           <div class="m3-segmented-tabs board-view-switch" role="group" aria-label="表示の切り替え">
@@ -158,9 +170,14 @@
           </div>
           <label class="wk-next" id="board-group-opt" title="リスト表示のとき、セルフレビューを親Issueごとにまとめる" hidden><input type="checkbox" id="board-group"><span>親Issueでまとめる</span></label>
         </div>
+        <div class="board-head-acts" id="watch-acts" hidden></div>
         <!-- A board served alone has no list of boards to open its hub from (renderBoardHead). -->
         <button type="button" class="btn-m3-tonal board-head-hub" id="board-hub" data-action="own-hub" title="このボードの hub を開く" hidden><span class="material-symbols-outlined" aria-hidden="true">terminal</span><span>hub</span></button>
       </div>
+      <!-- 見張り only: a warning or two, the condition and the query, and what the screen says while no watch is chosen (watch.js). -->
+      <div class="watch-banners" id="watch-banners" hidden></div>
+      <div class="watch-info" id="watch-info" hidden></div>
+      <div class="watch-empty" id="watch-empty" hidden></div>
       <div id="boards">
         <section class="pane" id="pane-agent">
           <div class="board" id="board-agent"></div>
@@ -168,6 +185,8 @@
         </section>
       </div>
     </div>
+    <!-- 見張り: the panel of an issue the watch left, which has no worker and so no terminal (watch.js). -->
+    <aside class="watch-item-side" id="watch-item-side" aria-label="見送った Issue" hidden></aside>
     <!-- The work under way in every repository: the selected session's terminal here (with nothing selected, an empty state),
          the list in the list column (#wk-list), and (the task panel, which is the body's own) what to judge. Nothing
          here is drawn from the board's state: the list is /api/work, and only the panel and the terminal read the board

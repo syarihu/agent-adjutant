@@ -1,0 +1,291 @@
+/* 見張り: the words, the stages and the steps of a save (src/ui/watch-model.js), and the address of the screen (nav.js), run with
+   `node --test`. watch-model.js has no DOM, so it is loaded whole into a context with util.js and the board's stages. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const cut = (src, re) => {
+  const m = src.match(re);
+  assert.ok(m, `not found: ${re}`);
+  return m[0];
+};
+
+const ctx = vm.createContext({ URL, URLSearchParams });
+const run = (code, name) => vm.runInContext(code, ctx, { filename: name });
+run(read('util.js'), 'util.js');
+run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js');
+run(read('watch-model.js'), 'watch-model.js');
+const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchFormView, watchSavePlan, watchStateOf, AGENT_COLUMNS })`, ctx);
+const plain = x => JSON.parse(JSON.stringify(x));
+
+const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+const NOW = Date.UTC(2026, 9, 1, 12, 0, 0) / 1000;
+
+test('a watch is 開始中, 停止中 or 検索条件の確認待ち, and a state this page does not know is shown as it came', () => {
+  assert.deepStrictEqual(plain(m.watchStatusOf({ state: 'running' })), ['開始中', 'pill-good']);
+  assert.deepStrictEqual(plain(m.watchStatusOf({ state: 'stopped' })), ['停止中', 'pill-neutral']);
+  assert.deepStrictEqual(plain(m.watchStatusOf({ state: 'pending' })), ['検索条件の確認待ち', 'pill-warn']);
+  assert.deepStrictEqual(plain(m.watchStatusOf({ state: 'paused-soon' })), ['paused-soon', 'pill-neutral']);
+  assert.deepStrictEqual(plain(m.watchStatusOf(null)), ['', 'pill-neutral']);
+  // What an action answers with has no state of its own: it is derived the way the server does.
+  assert.strictEqual(m.watchStateOf({ running: true, query: 'q' }), 'running');
+  assert.strictEqual(m.watchStateOf({ running: false, query: 'q' }), 'stopped');
+  assert.strictEqual(m.watchStateOf({ running: false }), 'pending');
+});
+
+test('visibility says public or private, and nothing for a repository that could not be read', () => {
+  assert.strictEqual(m.watchVisWord('public'), 'public');
+  assert.strictEqual(m.watchVisWord('private'), 'private');
+  assert.strictEqual(m.watchVisWord('unknown'), '');
+  assert.strictEqual(m.watchVisWord(undefined), '');
+  assert.strictEqual(m.watchVisOf({ poll: { visibility: 'public' } }), 'public');
+  assert.strictEqual(m.watchVisOf({ poll: null }), '');
+});
+
+test('the counts line has the three numbers, and a missing one is 0', () => {
+  assert.strictEqual(m.watchCountsLine({ working: 2, pr: 1, done: 5, skipped: 4 }), '作業中 2 · PR 1 · 見送り 4');
+  assert.strictEqual(m.watchCountsLine({}), '作業中 0 · PR 0 · 見送り 0');
+  assert.strictEqual(m.watchCountsLine(undefined), '作業中 0 · PR 0 · 見送り 0');
+});
+
+test('the checked line counts from the server stamp: running says when the next look is, stopped says how long ago the last was', () => {
+  const at = mins => ({ checkedAt: stamp(NOW - mins * 60) });
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: at(2) }, NOW), '2分前に確認・次は約3分後');
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: at(0) }, NOW), 'たった今に確認・次は約5分後');
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: at(7) }, NOW), '7分前に確認・次はまもなく');
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: at(125) }, NOW), '2時間前に確認・次はまもなく');
+  assert.strictEqual(m.watchCheckedLine({ state: 'stopped', poll: at(120) }, NOW), '停止中・最後の確認は2時間前');
+  assert.strictEqual(m.watchCheckedLine({ state: 'pending', poll: at(3) }, NOW), '停止中・最後の確認は3分前');
+  // Never looked, or a stamp that is not one: nothing to count from. A clock behind the server's is 0, not negative.
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: null }, NOW), 'まだ確認していない');
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: { checkedAt: null, error: 'x' } }, NOW), 'まだ確認していない');
+  assert.strictEqual(m.watchCheckedLine({ state: 'running', poll: { checkedAt: 'soon' } }, NOW), 'まだ確認していない');
+  assert.strictEqual(m.watchCheckedLine({ state: 'stopped', poll: { checkedAt: stamp(NOW + 90) } }, NOW), '停止中・最後の確認はたった今');
+});
+
+test('the head says the visibility first, and leaves it out when it is not known', () => {
+  const poll = { checkedAt: stamp(NOW - 60), visibility: 'private' };
+  assert.strictEqual(m.watchHeadSub({ state: 'running', poll }, NOW), 'private · 1分前に確認・次は約4分後');
+  assert.strictEqual(m.watchHeadSub({ state: 'running', poll: { ...poll, visibility: 'unknown' } }, NOW), '1分前に確認・次は約4分後');
+  assert.strictEqual(m.watchHeadSub({ state: 'pending', poll: null }, NOW), 'まだ確認していない');
+});
+
+test('every reason has its words, and one this page does not know falls back to what came', () => {
+  const label = item => m.watchReasonOf(item)[0];
+  assert.strictEqual(label({ kind: 'skip', reason: '1〜2ファイルでは収まらない' }), '条件に合わない');
+  assert.strictEqual(label({ kind: 'lost', reason: 'claimed by another watch' }), '他のマシンが着手済み');
+  const checks = {
+    fetch: '取得に失敗（次回再試行）', 'permission-lookup': '取得に失敗（次回再試行）', 'claimed-elsewhere': '他のマシンが着手済み',
+    'no-write-access': '書き込み権限のない人の書き込み', 'bot-author': 'bot の書き込み', 'bot-editor': 'bot の書き込み',
+    'no-author': '書いた人が分からない', 'no-comment-author': '書いた人が分からない', 'too-many-comments': 'コメントが多すぎる', closed: '閉じられた',
+  };
+  for (const [reason, words] of Object.entries(checks)) assert.strictEqual(label({ kind: 'check', reason }), words, reason);
+  // A reason from a newer server, and an item with none.
+  assert.strictEqual(label({ kind: 'check', reason: 'new-rule' }), 'new-rule');
+  assert.strictEqual(label({ kind: 'check' }), '見送り');
+  assert.strictEqual(label({ kind: 'other', reason: 'because' }), 'because');
+  assert.strictEqual(label({}), '見送り');
+  // Every row has a pill class and an icon, the fallback included.
+  for (const item of [{ kind: 'skip' }, { kind: 'lost' }, { kind: 'check', reason: 'closed' }, { kind: 'check', reason: 'zzz' }, {}]) {
+    const [, cls, icon] = m.watchReasonOf(item);
+    assert.match(cls, /^pill-/);
+    assert.ok(icon);
+  }
+});
+
+test('what is said about a left issue is the judgement, the claim, or the failure detail', () => {
+  assert.strictEqual(m.watchJudgeText({ kind: 'skip', reason: 'too big' }), 'too big');
+  assert.strictEqual(m.watchJudgeText({ kind: 'lost', reason: 'taken' }), 'taken');
+  assert.strictEqual(m.watchJudgeText({ kind: 'check', reason: 'fetch', detail: 'HTTP 502' }), 'HTTP 502');
+  assert.strictEqual(m.watchJudgeText({ kind: 'check', reason: 'fetch' }), '');
+});
+
+test('a waiting issue is 判定待ち until it is taken, then 着手待ち', () => {
+  assert.strictEqual(m.watchWaitingOf({ state: 'undecided' })[0], '判定待ち');
+  assert.strictEqual(m.watchWaitingOf({ state: 'unjudged' })[0], '判定待ち');
+  assert.strictEqual(m.watchWaitingOf({ state: 'taken' })[0], '着手待ち');
+  assert.strictEqual(m.watchWaitingOf({ state: 'starting' })[0], '着手待ち');
+  assert.strictEqual(m.watchWaitingOf({ state: 'later' })[0], '判定待ち');
+});
+
+test('a watch has the board\'s stages and 見送り after them; waiting issues go to 着手前 and left ones to 見送り', () => {
+  const detail = { items: {
+    started: [{ number: 4, taskId: 'adj-4' }, { number: 6, taskId: 'adj-6' }],
+    waiting: [{ number: 7, state: 'undecided' }],
+    skipped: [{ number: 8, kind: 'skip', reason: 'a' }, { number: 9, kind: 'check', reason: 'closed' }],
+  } };
+  const scope = m.watchScopeOf(detail, m.AGENT_COLUMNS);
+  const ids = plain(scope.defs).map(d => d.id);
+  assert.deepStrictEqual(ids, [...plain(m.AGENT_COLUMNS).map(d => d.id), 'skip']);
+  assert.strictEqual(ids[ids.length - 1], 'skip');
+  assert.deepStrictEqual(plain(scope.defs[scope.defs.length - 1]), { id: 'skip', label: '見送り', icon: 'block' });
+  assert.deepStrictEqual([...scope.taskIds].sort(), ['adj-4', 'adj-6']);
+  assert.deepStrictEqual(plain(scope.extras.before).map(x => [x.number, x.extra]), [[7, 'waiting']]);
+  assert.deepStrictEqual(plain(scope.extras.skip).map(x => [x.number, x.extra]), [[8, 'skipped'], [9, 'skipped']]);
+  // The board's stages are not changed by it.
+  assert.strictEqual(m.AGENT_COLUMNS.length + 1, scope.defs.length);
+});
+
+test('a watch with no document yet has the stages and nothing in them', () => {
+  const scope = m.watchScopeOf({ items: {} }, m.AGENT_COLUMNS);
+  assert.strictEqual(scope.taskIds.size, 0);
+  assert.deepStrictEqual(plain(scope.extras), { before: [], skip: [] });
+  assert.strictEqual(m.watchScopeOf(null, m.AGENT_COLUMNS).defs.length, m.AGENT_COLUMNS.length + 1);
+});
+
+test('the address names the repository as owner/repo and nothing that could climb', () => {
+  assert.strictEqual(m.watchRefOf('Acme/Widget'), 'acme/widget');
+  assert.strictEqual(m.watchRefOf('acme/my.repo_2-x'), 'acme/my.repo_2-x');
+  for (const bad of ['', null, undefined, 'acme', 'acme/', '/widget', 'a/b/c', '../x', 'acme/..', 'acme/.', '-acme/widget', 'ac me/widget', 'acme/wid get', 'acme/widget?x=1', 'acme/%2e%2e']) {
+    assert.strictEqual(m.watchRefOf(bad), null, String(bad));
+  }
+  assert.strictEqual(m.watchPathOf('acme/widget'), '/api/watches/acme/widget');
+});
+
+const watch = (extra = {}) => ({ repo: 'acme/widget', state: 'pending', condition: '誤字を直すだけのもの', query: null, proposedQuery: null, writeAccessCheck: true, ...extra });
+
+test('the query box and the buttons follow what was typed and what the hub has made', () => {
+  const view = (w, extra = {}) => plain(m.watchFormView({ watch: w, condition: w ? w.condition : '', confirmed: false, vis: 'private', making: false, ...extra }));
+  // Nothing written yet: nothing to make a query from.
+  assert.strictEqual(view(null, { condition: '' }).query, 'empty');
+  assert.strictEqual(view(null, { condition: '誤字' }).query, 'unsaved');
+  // Saved, the hub has not answered.
+  assert.strictEqual(view(watch(), { making: true }).query, 'making');
+  assert.strictEqual(view(watch()).query, 'making');
+  // The hub answered: a proposal to confirm, and 開始 waits for the tick.
+  const proposed = watch({ proposedQuery: 'label:typo no:assignee' });
+  const v = view(proposed);
+  assert.deepStrictEqual([v.query, v.queryShown, v.canConfirm, v.confirmChecked, v.startDisabled], ['proposal', 'label:typo no:assignee', true, false, true]);
+  const ticked = view(proposed, { confirmed: true });
+  assert.deepStrictEqual([ticked.confirmChecked, ticked.startDisabled], [true, false]);
+  // A confirmed query on a stopped watch starts without a tick; saving is for a condition that is there.
+  const stopped = watch({ state: 'stopped', query: 'label:typo' });
+  assert.deepStrictEqual([view(stopped).query, view(stopped).startDisabled, view(stopped).canConfirm], ['query', false, false]);
+  assert.strictEqual(view(null, { condition: '  ' }).saveDisabled, true);
+  assert.strictEqual(view(stopped).saveDisabled, false);
+});
+
+test('an edited condition drops the proposal from the form and says the watch starts over', () => {
+  const proposed = watch({ proposedQuery: 'label:typo' });
+  const v = plain(m.watchFormView({ watch: proposed, condition: '別の条件', confirmed: true, vis: 'private', making: false }));
+  assert.deepStrictEqual([v.query, v.canConfirm, v.confirmChecked, v.startDisabled], ['unsaved', false, false, true]);
+  assert.match(v.conditionNote, /検索条件は外れ/);
+  const running = plain(m.watchFormView({ watch: watch({ state: 'running', query: 'q' }), condition: '別の条件', confirmed: false, vis: 'private', making: false }));
+  assert.match(running.conditionNote, /止まります/);
+  assert.strictEqual(plain(m.watchFormView({ watch: proposed, condition: '  誤字を直すだけのもの ', confirmed: false, vis: 'private', making: false })).conditionNote, '');
+});
+
+test('write access is forced on for a public repository and for one whose visibility is not known', () => {
+  const view = vis => plain(m.watchFormView({ watch: null, condition: 'x', confirmed: false, vis, making: false }));
+  assert.strictEqual(view('public').writeForced, true);
+  assert.match(view('public').writeNote, /public リポジトリでは外せません/);
+  assert.strictEqual(view('').writeForced, true);
+  assert.match(view('').writeNote, /分からない/);
+  assert.strictEqual(view('private').writeForced, false);
+  assert.match(view('private').writeNote, /外してもかまいません/);
+});
+
+test('a save of a new watch is one add; an edit sends what changed, then the confirmation the person ticked', () => {
+  const plan = a => plain(m.watchSavePlan(a));
+  assert.deepStrictEqual(plan({ watch: null, repo: 'acme/widget', condition: ' 誤字 ', writeAccessCheck: false }),
+    [['add', { repo: 'acme/widget', condition: '誤字', writeAccessCheck: false }]]);
+  const proposed = watch({ proposedQuery: 'label:typo' });
+  // Nothing changed and nothing ticked: no call.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmed: false, start: false }), []);
+  // Ticked and saved: confirm what was shown, without starting.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmed: true, start: false }),
+    [['confirm', { action: 'confirm', query: 'label:typo', start: false }]]);
+  // 開始 on a ticked proposal confirms and starts in one call.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmed: true, start: true }),
+    [['confirm', { action: 'confirm', query: 'label:typo', start: true }]]);
+  // Only the write access changed: an edit of it alone, and the proposal is kept for the person to confirm.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: false, confirmed: false, start: false }),
+    [['edit', { action: 'edit', writeAccessCheck: false }]]);
+  // A changed condition: the server drops the proposal and the query, so nothing is confirmed after it, ticked or not.
+  assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: true, confirmed: true, start: true }),
+    [['edit', { action: 'edit', condition: '別の条件' }]]);
+  assert.deepStrictEqual(plan({ watch: proposed, condition: '別の条件', writeAccessCheck: false, confirmed: false, start: false }),
+    [['edit', { action: 'edit', condition: '別の条件', writeAccessCheck: false }]]);
+});
+
+test('開始 on a stopped watch with its confirmed query is a start; on a running one it is nothing', () => {
+  const plan = a => plain(m.watchSavePlan(a));
+  const stopped = watch({ state: 'stopped', query: 'label:typo' });
+  assert.deepStrictEqual(plan({ watch: stopped, condition: stopped.condition, writeAccessCheck: true, confirmed: false, start: true }), [['start', { action: 'start' }]]);
+  const running = watch({ state: 'running', query: 'label:typo' });
+  assert.deepStrictEqual(plan({ watch: running, condition: running.condition, writeAccessCheck: true, confirmed: false, start: true }), []);
+  // No query at all: there is nothing to start.
+  assert.deepStrictEqual(plan({ watch: watch(), condition: watch().condition, writeAccessCheck: true, confirmed: false, start: true }), []);
+});
+
+// ── the address ──────────────────────────────────────────────────────────────
+
+const navSrc = read('nav.js');
+function world(multiBoard = true) {
+  const c = vm.createContext({ URLSearchParams, URL, TOKEN: 't', multiBoard, nav: { board: null, view: 'agent', list: 'task', task: null, pane: 'detail', watch: null }, location: {},
+    pendingOwnRead: null, HUB_REF: 'hub:', SESS_REF: 'session:', PARENT_REF: 'parent:', WORK_GATE_REF: 'gate:' });
+  vm.runInContext([
+    read('nav-legacy.js'),
+    cut(read('core.js'), /^const PR_REF = [^\n]*;\nconst isPrRef = [^\n]*;\nconst prIdOfRef = [^\n]*;\nconst PR_PANES = [^\n]*;/m),
+    cut(read('core.js'), /^\/\* The ref of a task[^\n]*\nconst isTaskRef = [^\n]*;/m),
+    cut(read('watch-model.js'), /^const watchRefOf = [^\n]*\n/m),
+    cut(navSrc, /^const PANES = [^\n]*;/m),
+    cut(navSrc, /^const DEFAULT_MULTI_VIEW = [^\n]*;/m),
+    cut(navSrc, /^function parseUrl\([^)]*\) \{[\s\S]*?\n\}/m),
+    cut(navSrc, /^function urlOf\([^)]*\) \{[\s\S]*?\n\}/m),
+    cut(navSrc, /^const sameNav = [^\n]*\n/m),
+  ].join('\n'), c);
+  const parse = url => {
+    const u = new URL(url, 'http://adj.test');
+    return JSON.parse(JSON.stringify(c.parseUrl({ pathname: u.pathname, search: u.search, hash: u.hash })));
+  };
+  return { parse, urlOf: n => c.urlOf(n), c };
+}
+
+test('the address of 見張り names the watch and its board, and round-trips', () => {
+  const w = world();
+  assert.deepStrictEqual(w.parse('/?token=t&view=watch'), { board: 'all', view: 'watch', list: 'task', task: null, pane: 'detail', watch: null });
+  const at = w.parse('/b/acme-widget-1/?token=t&view=watch&watch=Acme/Widget');
+  assert.deepStrictEqual(at, { board: 'acme-widget-1', view: 'watch', list: 'task', task: null, pane: 'detail', watch: 'acme/widget' });
+  assert.strictEqual(w.urlOf(at), '/b/acme-widget-1/?token=t&view=watch&watch=acme/widget');
+  assert.strictEqual(w.urlOf({ board: 'all', view: 'watch', list: 'task', task: null, pane: 'detail', watch: null }), '/?token=t&view=watch');
+  assert.deepStrictEqual(w.parse(w.urlOf(at)), at);
+  // The encoded form of the slash reads the same.
+  assert.strictEqual(w.parse('/b/acme-widget-1/?token=t&view=watch&watch=acme%2Fwidget').watch, 'acme/widget');
+});
+
+test('a card of the watch\'s board keeps its task and pane in the address, and other views never carry a watch', () => {
+  const w = world();
+  const at = w.parse('/b/acme-widget-1/?token=t&view=watch&watch=acme/widget&task=adj-4&pane=term');
+  assert.deepStrictEqual([at.view, at.watch, at.task, at.pane], ['watch', 'acme/widget', 'adj-4', 'term']);
+  assert.strictEqual(w.urlOf(at), '/b/acme-widget-1/?token=t&view=watch&watch=acme/widget&task=adj-4&pane=term');
+  assert.strictEqual('watch' in w.parse('/b/acme-widget-1/?token=t&watch=acme/widget'), false);
+  assert.strictEqual('watch' in w.parse('/?token=t&view=work'), false);
+  // 「すべて」 has no watch and no task: a watch is on its own board.
+  const all = w.parse('/?token=t&view=watch&watch=acme/widget&task=adj-4');
+  assert.deepStrictEqual([all.board, all.watch, all.task], ['all', null, null]);
+});
+
+test('a watch that is not a repository name, and a board served alone, do not make the address', () => {
+  const w = world();
+  for (const bad of ['..%2Fx', 'acme', 'a/b/c', '']) {
+    const at = w.parse(`/b/acme-widget-1/?token=t&view=watch&watch=${bad}`);
+    assert.deepStrictEqual([at.view, at.board, at.watch], ['watch', 'all', null], bad);
+  }
+  // A board served alone has no list of watches: the view is the board's.
+  const alone = world(false).parse('/?token=t&view=watch&watch=acme/widget');
+  assert.strictEqual(alone.view, 'agent');
+  assert.strictEqual('watch' in alone, false);
+});
+
+test('two addresses are the same screen only if they name the same watch', () => {
+  const w = world();
+  const a = { board: 'b', view: 'watch', list: 'task', task: null, pane: 'detail', watch: 'a/x' };
+  assert.strictEqual(vm.runInContext('sameNav', w.c)(a, { ...a }), true);
+  assert.strictEqual(vm.runInContext('sameNav', w.c)(a, { ...a, watch: 'a/y' }), false);
+  assert.strictEqual(vm.runInContext('sameNav', w.c)({ ...a, watch: undefined }, { ...a, watch: null }), true);
+});

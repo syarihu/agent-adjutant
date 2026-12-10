@@ -21,6 +21,9 @@
      /?view=review&task=pr:<owner/repo#N>&pane=detail      レビュー with a PR waiting on your review in the
                                                            middle (one view, pane=detail: the read-through with its annotated diff; an older pane=diff or pane=drafts lands on it), its reader on the right
                                                            (/?view=work&task=pr:... from older links lands on the same)
+   /?view=watch                                          見張り, no watch chosen
+     /b/<slug>/?view=watch&watch=<owner/repo>              見張り with a watch chosen: the board is the watch's (its tasks, the sidebar and the
+                                                           detail work as on the board); task and pane as on a board
    /b/<slug>/?view=work&task=<id>&pane=ai                 an older link to a task's AI 下読み (pane: ai, or ai-drafts): the task opens
                                                            in いまの仕事 and its AI 下読み dialog opens over it
    A board served on its own has no list of boards, so it is `board: null` at `/`. Every
@@ -28,7 +31,7 @@
    tab and of 要対応, which are gone, are sent on by nav-legacy.js. */
 /* The task panel's tabs, as `pane=` names them; anything else is 詳細 (タスクサマリ). */
 const PANES = ['detail', 'term', 'review', 'check', 'history'];
-const nav = { board: null, view: 'agent', list: 'task', task: null, pane: 'detail' };
+const nav = { board: null, view: 'agent', list: 'task', task: null, pane: 'detail', watch: null };
 let boards = [];                 // /api/boards: the sidebar's rows
 let boardsLoaded = false;        // the list has been read at least once: an empty `boards` before that is not "no boards"
 let multiBoard = /^\/b\//.test(location.pathname);   // the resident server: more than one board
@@ -177,7 +180,7 @@ function withPanelState(fn) {
 }
 /* 「すべて」 is the merged board. The work view has no board of its own while nothing is selected, and
    reads its own document instead (my-work.js): it is not 「すべて」, whatever `nav.board` says. */
-const scopeAll = () => multiBoard && nav.board === 'all' && nav.view !== 'work';
+const scopeAll = () => multiBoard && nav.board === 'all' && nav.view !== 'work' && nav.view !== 'watch';
 /* No board is chosen: 「すべて」, or the work view with nothing selected. What would be sent to a board is asked for one. */
 const noBoard = () => multiBoard && (!nav.board || nav.board === 'all');
 /* The view `/` opens on a server that serves several boards. A constant so that one change moves it. */
@@ -202,6 +205,12 @@ function parseUrl(loc = location) {
   if (v === 'review' && multiBoard) { out.view = 'work'; out.list = 'review'; out.board = 'all'; }
   // The TODO reads every board too, and is on none of them.
   if (v === 'todo' && multiBoard) { out.view = 'todo'; out.board = 'all'; }
+  // 「見張り」: the board of the watch chosen (or 「すべて」 for none), and the watch as `owner/repo`.
+  if (v === 'watch' && multiBoard) {
+    out.view = 'watch';
+    out.watch = out.board && out.board !== 'all' ? watchRefOf(q.get('watch')) : null;
+    if (!out.watch) out.board = 'all';
+  }
   // The addresses of the セッション tab and of 要対応, which are gone, land where nav-legacy.js says.
   const legacy = legacyNav(loc, multiBoard);
   if (legacy) Object.assign(out, legacy.nav);
@@ -225,6 +234,7 @@ function urlOf(n = nav) {
   let url = path + '?token=' + encodeURIComponent(TOKEN);
   if (n.view === 'work') url += n.list === 'review' ? '&view=review' : '&view=work';
   else if (n.view === 'todo') url += `&view=${n.view}`;
+  else if (n.view === 'watch') url += '&view=watch' + (n.watch ? `&watch=${encodeURIComponent(n.watch).replace(/%2F/g, '/')}` : '');
   // 「すべて」 is what `/` no longer opens.
   else if (n.view === 'agent' && multiBoard && path === '/') url += '&view=agent';
   if (n.task) url += `&task=${encodeURIComponent(n.task)}`;
@@ -238,7 +248,7 @@ function setNav(patch) {
   history.replaceState(null, '', urlOf());
 }
 
-const sameNav = (a, b) => a.board === b.board && a.view === b.view && a.list === b.list && a.task === b.task && a.pane === b.pane;
+const sameNav = (a, b) => a.board === b.board && a.view === b.view && a.list === b.list && a.task === b.task && a.pane === b.pane && (a.watch || null) === (b.watch || null);
 
 /* Everything that pointed into the board being left. */
 function switchBoard() {
@@ -292,6 +302,8 @@ function go(patch = {}, { replace = false } = {}) {
   const prev = { ...nav };
   Object.assign(nav, patch);
   if (nav.board !== prev.board && !('task' in patch)) nav.task = null;
+  // A watch is chosen only in 「見張り」; a task of the board in the panel is kept across the move to the watch's own board.
+  if (nav.view !== 'watch') nav.watch = null;
   // A session with no task is shown over 「いまの仕事」: it does not follow a move off it.
   // A PR waiting on your review is shown over 「いまの仕事」 only, as a session with no task is.
   if (nav.view !== 'work' && !('task' in patch) && (isSessRef(nav.task) || isPrRef(nav.task))) { nav.task = null; nav.pane = 'detail'; }
@@ -313,7 +325,7 @@ function go(patch = {}, { replace = false } = {}) {
 
 /* Only the task panel's card or tab changed: the screen under it is as it was, and drawing it
    again would only rebuild the list under it. */
-const onlyPanelMoved = prev => nav.board === prev.board && nav.view === prev.view && nav.list === prev.list
+const onlyPanelMoved = prev => nav.board === prev.board && nav.view === prev.view && nav.list === prev.list && (nav.watch || null) === (prev.watch || null)
   && (nav.view === 'work' ? view === 'work' : view === 'board');
 
 /* A move to or from the work view changes what the next poll asks for (the work document, the last
@@ -353,7 +365,10 @@ function drawScreen(boardChanged) {
     } else if (nav.view === 'todo') {
       setView('todo');
     } else {
-      if (view !== 'board') setView('board'); else applyLayout();
+      // 「見張り」 is the board's own view with a different head, list and stages: `setView` puts the page in that mode.
+      const watching = nav.view === 'watch';
+      if (view !== 'board' || document.body.classList.contains('view-watch') !== watching) setView('board'); else applyLayout();
+      if (watching) watchSync();
     }
   } finally { navApplying = false; }
 }
@@ -406,7 +421,7 @@ window.addEventListener('popstate', () => {
   if (sameNav(next, nav)) return;
   const boardChanged = next.board !== nav.board;
   const prev = { ...nav };
-  Object.assign(nav, next);
+  Object.assign(nav, { watch: null }, next);
   backToWorkList(prev);
   if (boardChanged) switchBoard(); else leaveWork(prev);
   applyNav(boardChanged, onlyPanelMoved(prev));

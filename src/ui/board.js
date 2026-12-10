@@ -324,15 +324,19 @@ function bareSessions(all) {
 }
 
 /* What each stage holds, in the order it is drawn, for the columns and the list alike: `tasks` as shown (完了 folds what is
-   older than a day away unless asked for), `bare` the sessions with no task, `older` how many 完了 cards are folded, and
-   `count` what the stage's name says. */
-function boardStages() {
-  const all = [...(state.tasks || []), ...(state.hubTasks || [])];
-  const bare = bareSessions(all);
-  return AGENT_COLUMNS.map(def => {
+   older than a day away unless asked for), `bare` the sessions with no task, `extras` what is in the stage without being a task,
+   `older` how many 完了 cards are folded, and `count` what the stage's name says.
+   `scope` is null for a board. In 「見張り」 (watch-model.js `watchScopeOf`) it names the stages (the board's and 見送り), the tasks
+   the watch picked up (the only cards of the board there) and the issues that are no task, by stage: no session without a task is
+   the watch's. */
+function boardStages(scope = null) {
+  const all = scope ? (state.tasks || []).filter(t => scope.taskIds.has(t.id)) : [...(state.tasks || []), ...(state.hubTasks || [])];
+  const bare = scope ? [] : bareSessions(all);
+  return (scope ? scope.defs : AGENT_COLUMNS).map(def => {
     const items = all.filter(t => agentColOf(t) === def.id);
     const bareIn = def.id === 'before' || def.id === 'done' ? [] : bare.filter(w => bareCol(w) === def.id);
-    if (def.id === 'before') return { def, tasks: orderBefore(items), bare: bareIn, older: 0, count: items.length };
+    const extras = scope?.extras?.[def.id] || [];
+    if (def.id === 'before') return { def, tasks: orderBefore(items), bare: bareIn, extras, older: 0, count: items.length + extras.length };
     let shown = items;
     let older = 0;
     if (def.id === 'done') {
@@ -341,7 +345,7 @@ function boardStages() {
       if (!showOlderDone) shown = items.filter(t => updatedMs(t) >= cutoff);
     }
     // Done cards folded away still count: the stage holds them behind the 以前の完了 button.
-    return { def, tasks: orderStage(shown, state), bare: bareIn, older, count: shown.length + bareIn.length };
+    return { def, tasks: orderStage(shown, state), bare: bareIn, extras, older, count: shown.length + bareIn.length + extras.length };
   });
 }
 
@@ -395,13 +399,13 @@ function bindColResize(handle, col) {
   });
 }
 
-/* Draws the seven columns afresh. */
+/* Draws the columns afresh. */
 function renderColumns(stages) {
   const ab = document.getElementById('board-agent');
   if (!ab) return;
 
   ab.innerHTML = '';
-  for (const { def, tasks, bare, older, count } of stages) {
+  for (const { def, tasks, bare, extras = [], older, count } of stages) {
     const col = document.createElement('section');
     col.className = 'col' + (def.id === 'me' && count ? ' attention' : '');
     col.dataset.col = def.id;
@@ -422,9 +426,10 @@ function renderColumns(stages) {
 
     const cards = document.createElement('div');
     cards.className = 'col-cards';
-    if (!tasks.length && !bare.length) cards.insertAdjacentHTML('beforeend', '<div class="col-empty-placeholder">なし</div>');
+    if (!tasks.length && !bare.length && !extras.length) cards.insertAdjacentHTML('beforeend', '<div class="col-empty-placeholder">なし</div>');
     for (const t of tasks) cards.appendChild(agentCard(t));
     for (const w of bare) cards.appendChild(sessionCard(w));
+    for (const x of extras) cards.appendChild(watchItemCard(x));
     if (older && def.id === 'done') {
       cards.insertAdjacentHTML('beforeend',
         `<button type="button" class="more" style="width:100%;margin-top:6px;padding:6px;font-size:11.5px;border:1px dashed var(--md-sys-color-outline-variant);border-radius:var(--md-shape-corner-sm);background:transparent;color:var(--md-sys-color-primary);">${showOlderDone ? '以前の完了を畳む' : `以前の完了 ${older} 件`}</button>`);
@@ -578,7 +583,7 @@ function drawBoard() {
   const resizing = inBoard && active.matches('.col-resize') ? active.closest('[data-col]')?.dataset.col : null;
   const listResizing = inBoard && active.matches('.list-col-resize') ? active.dataset.lcH : null;
   const more = inBoard && !held && active.matches('.more, [data-more-done]');
-  const stages = boardStages();
+  const stages = boardStages(watchOn() ? watchScope() : null);
   if (list) {
     document.getElementById('board-agent')?.replaceChildren();
     renderBoardList(stages);
