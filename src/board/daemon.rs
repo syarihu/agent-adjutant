@@ -333,6 +333,22 @@ impl BoundResident {
         {
             let resident = Arc::clone(&resident);
             std::thread::spawn(move || {
+                jobs::watch_poll::run(|| {
+                    // The repository's own hub is the one with watches, and only a board with a
+                    // watch to poll is opened for it.
+                    addresses(&resident.root)
+                        .iter()
+                        .filter(|a| a.hub.is_none())
+                        .filter(|a| jobs::watch_poll::has_work(&resident.root, &a.slug))
+                        .filter_map(|a| resident.board(&a.slug))
+                        .map(|server| server.ctx.clone())
+                        .collect()
+                });
+            });
+        }
+        {
+            let resident = Arc::clone(&resident);
+            std::thread::spawn(move || {
                 let waits = Arc::clone(&resident.waits);
                 waits.run(
                     &resident.root.clone(),

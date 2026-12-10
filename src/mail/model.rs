@@ -69,6 +69,43 @@ pub struct Entry {
     /// Whether the hub has looked at it: its body was read after it arrived and it is not yet
     /// acked. A message that is only listed is not looked at.
     pub seen: bool,
+    /// The headers beyond the ones above, in the order they were written: what a sender attached
+    /// for a program to read (`send_tagged`), so that nothing has to be matched against the
+    /// subject's words.
+    pub tags: Vec<(String, String)>,
+}
+
+/// The headers `render_message` writes itself, which a tag may not take the place of.
+pub(super) const CORE_HEADERS: [&str; 5] = ["from", "worktree", "kind", "subject", "at"];
+
+/// Whether `key` may name a tag: lowercase letters, digits and `-`, and not one of the headers
+/// a message has already.
+pub(super) fn is_tag_key(key: &str) -> bool {
+    !key.is_empty()
+        && !CORE_HEADERS.contains(&key)
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Every header of `text` that is not one of the core ones.
+pub(super) fn tags_of(text: &str) -> Vec<(String, String)> {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return Vec::new();
+    }
+    let mut tags = Vec::new();
+    for line in lines {
+        if line == "---" {
+            break;
+        }
+        if let Some((key, value)) = line.split_once(':')
+            && is_tag_key(key)
+        {
+            tags.push((key.to_string(), value.trim().to_string()));
+        }
+    }
+    tags
 }
 
 pub fn header_value(text: &str, key: &str) -> Option<String> {

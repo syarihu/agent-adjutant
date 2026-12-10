@@ -113,7 +113,15 @@ pub(super) fn load(root: &Path, slug: &str, id: &str) -> Result<Task, String> {
         return Err(format!("no such task: {id}"));
     }
     let path = path_of(&dir(root, slug), id);
-    let text = std::fs::read_to_string(&path).map_err(|_| format!("no such task: {id}"))?;
+    // Missing is "no such task"; a file that is there and cannot be read is not that, and a caller that counts
+    // on the answer must be able to tell them apart.
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!("no such task: {id}")
+        } else {
+            format!("cannot read {}: {e}", path.display())
+        }
+    })?;
     serde_json::from_str(&text).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 

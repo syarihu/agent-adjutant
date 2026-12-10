@@ -128,6 +128,7 @@ function pageHub() {
 /* The tab's title. The board's name comes first so a narrow tab still shows it, and a parent-task
    hub's title is the one the hub's panel shows (`hubTitle`), so the two never disagree. */
 function boardTitle() {
+  if (watchOn()) return `${nav.watch || '見張り'} — adj`;
   if (view === 'work') return nav.list === 'review' ? 'レビュー — adj' : 'いまの仕事 — adj';
   if (scopeAll()) return 'すべて — adj';
   const entry = selectedBoard();
@@ -365,6 +366,8 @@ function renderBoardHead() {
   renderDocTitle();
   const title = document.getElementById('board-title');
   if (!title || view !== 'board') return;
+  // 「見張り」 has a head of its own (watch.js), and puts the board's back when it is left.
+  if (watchRenderChrome()) return;
   const entry = selectedBoard();
   // A repository's board is named for the repository, a hub's board for the repository and the hub.
   const name = scopeAll() ? 'すべて'

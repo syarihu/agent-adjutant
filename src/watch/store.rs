@@ -27,6 +27,10 @@ fn watch_path(dir: &Path) -> PathBuf {
     dir.join("watch.json")
 }
 
+fn poll_path(dir: &Path) -> PathBuf {
+    dir.join("poll.json")
+}
+
 fn issues_dir(dir: &Path) -> PathBuf {
     dir.join("issues")
 }
@@ -56,9 +60,19 @@ pub(super) fn load_watch(state: &Path, slug: &str, repo: &str) -> Result<Option<
     read(&watch_path(&dir(state, slug, repo)?))
 }
 
-/// Every watch this hub has, by repository. An error when a directory or a record cannot be
-/// read: a watch left out of the list reads as one that is not there.
-pub(super) fn list_watches(state: &Path, slug: &str) -> Result<Vec<Watch>, String> {
+/// A watch's record that could not be read, with the repository its directory names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub repo: String,
+    pub error: String,
+}
+
+/// Every watch this hub has, by repository, each one read on its own: one record that cannot be read
+/// is an entry of its own and does not hide the others. An error only when a directory cannot be read.
+pub(super) fn list_watches_each(
+    state: &Path,
+    slug: &str,
+) -> Result<Vec<Result<Watch, Unreadable>>, String> {
     let read_dir = |dir: &Path| match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .map(|e| {
@@ -69,21 +83,48 @@ pub(super) fn list_watches(state: &Path, slug: &str) -> Result<Vec<Watch>, Strin
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("cannot read {}: {e}", dir.display())),
     };
-    let mut watches = Vec::new();
+    let named = |path: &Path| {
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    let mut watches: Vec<(String, Result<Watch, Unreadable>)> = Vec::new();
     for owner in read_dir(&root(state, slug))? {
         if !owner.is_dir() {
             continue;
         }
-        for name in read_dir(&owner)? {
-            if name.is_dir()
-                && let Some(watch) = read::<Watch>(&watch_path(&name))?
-            {
-                watches.push(watch);
+        // An owner directory that cannot be read is an entry of its own: the other owners' watches are still listed.
+        let names = match read_dir(&owner) {
+            Ok(names) => names,
+            Err(error) => {
+                let repo = format!("{}/", named(&owner));
+                watches.push((repo.clone(), Err(Unreadable { repo, error })));
+                continue;
+            }
+        };
+        for name in names {
+            if !name.is_dir() {
+                continue;
+            }
+            let repo = format!("{}/{}", named(&owner), named(&name));
+            match read::<Watch>(&watch_path(&name)) {
+                Ok(Some(watch)) => watches.push((watch.repo.clone(), Ok(watch))),
+                Ok(None) => {}
+                Err(error) => watches.push((repo.clone(), Err(Unreadable { repo, error }))),
             }
         }
     }
-    watches.sort_by(|a, b| a.repo.cmp(&b.repo));
-    Ok(watches)
+    watches.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(watches.into_iter().map(|(_, w)| w).collect())
+}
+
+/// Every watch this hub has, by repository. An error when a directory or a record cannot be
+/// read: a watch left out of the list reads as one that is not there.
+pub(super) fn list_watches(state: &Path, slug: &str) -> Result<Vec<Watch>, String> {
+    list_watches_each(state, slug)?
+        .into_iter()
+        .map(|w| w.map_err(|u| u.error))
+        .collect()
 }
 
 /// Write a watch that is not there yet; refused when the repository already has one.
@@ -202,7 +243,37 @@ pub(super) fn load_text(
         .ok_or_else(|| format!("the checked text of #{number} is missing"))
 }
 
+/// Hold the right to fetch this repository's watch; `None` when another `fetch` has it. Two passes of one
+/// watch could otherwise publish their snapshots in the reverse order they began in.
+pub(super) fn try_lock_fetch(ctx: &Context, repo: &str) -> Result<Option<std::fs::File>, String> {
+    crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, repo)?.join("fetch.lock"))
+}
+
 /// Hold the right to advance this repository's watch; `None` when another `advance` has it.
 pub(super) fn try_lock_advance(ctx: &Context, repo: &str) -> Result<Option<std::fs::File>, String> {
     crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, repo)?.join("advance.lock"))
+}
+
+/// What the polling last found. `Ok(None)` before the first pass.
+pub(super) fn load_poll(state: &Path, slug: &str, repo: &str) -> Result<Option<Poll>, String> {
+    read(&poll_path(&dir(state, slug, repo)?))
+}
+
+/// Change the poll record as one step. A record that cannot be read is started over: it holds
+/// nothing a decision depends on (what was found is looked at again by the next fetch), and a
+/// file that could never be replaced would stop every pass from reporting.
+pub(super) fn update_poll(
+    ctx: &Context,
+    repo: &str,
+    change: impl FnOnce(&mut Poll),
+) -> Result<Poll, String> {
+    let dir = dir(&ctx.state, &ctx.repo.slug, repo)?;
+    let _lock = crate::infra::fs::lock(&dir.join("poll.lock"))?;
+    let mut poll: Poll = read(&poll_path(&dir)).ok().flatten().unwrap_or_default();
+    let before = poll.clone();
+    change(&mut poll);
+    if poll != before || !poll_path(&dir).is_file() {
+        crate::infra::fs::write_json(&poll_path(&dir), &poll)?;
+    }
+    Ok(poll)
 }

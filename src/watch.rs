@@ -8,35 +8,56 @@
 //! `take` or `skip`; `advance` claims a taken issue on GitHub and starts a picked-up task from the
 //! frozen text through `task::create`. The hub never starts one from text it did not check.
 //!
+//! A watch also keeps what its polling last found (`poll.json`: when, how the repository
+//! looked, what the search found, which candidates the hub was told about). `candidates` lists
+//! the issues waiting for the hub's judgement from the records alone, and `propose_query` and
+//! `confirm` are how a query the hub made becomes the one that runs.
+//!
 //! Names `infra`, `kernel`, `registry` and `task`. `store` is private: nothing else builds the
 //! paths under `watch/` or takes the locks there.
 
 mod add;
 mod advance;
+mod candidates;
 mod check;
+mod confirm;
+mod counts;
 mod decide;
 mod edit;
 mod fetch;
 mod github;
+mod items;
 mod list;
 mod model;
+mod poll;
+mod propose_query;
+mod record;
 mod set_query;
 mod show;
 mod start;
 mod stop;
 mod store;
+mod visibility;
 
 pub use add::*;
 pub use advance::*;
+pub use candidates::*;
+pub use confirm::*;
 pub use decide::*;
 pub use edit::*;
 pub use fetch::*;
+pub use items::*;
 pub use list::*;
 pub use model::*;
+pub use poll::*;
+pub use propose_query::*;
+pub use record::*;
 pub use set_query::*;
 pub use show::*;
 pub use start::*;
 pub use stop::*;
+pub use store::Unreadable;
+pub use visibility::*;
 
 #[cfg(test)]
 mod tests;

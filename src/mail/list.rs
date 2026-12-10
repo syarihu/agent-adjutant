@@ -60,6 +60,7 @@ pub(super) fn list(root: &Path, slug: &str) -> Vec<Entry> {
                     .filter(|at| !at.is_empty())
                     .or_else(|| stamp_of_name(&name)),
                 seen,
+                tags: tags_of(&text),
                 name,
             }
         })

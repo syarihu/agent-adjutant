@@ -210,10 +210,11 @@ pub(super) fn judge(
                         format!("{} has no write access", person.login),
                     );
                 }
-                Err(why) => {
+                Err(_) => {
+                    // What `gh` said is not kept: it may hold text a stranger wrote.
                     return failed(
                         FailReason::PermissionLookup,
-                        format!("could not tell whether {} may write: {why}", person.login),
+                        format!("could not tell whether {} may write", person.login),
                     );
                 }
             }
