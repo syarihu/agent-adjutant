@@ -145,29 +145,53 @@ fn the_page_has_one_question_dialog_with_the_card_and_the_stack() {
 }
 
 #[test]
-fn the_page_has_one_sidebar_of_answered_questions_beside_the_middle_terminal() {
-    // One sidebar, one handle and one holder for the layers, inside the work view and after the terminal's section.
+fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
+    // One strip, one column for the panels with one handle and one holder for the hosts, inside the work view and after the terminal's
+    // section. A host is made for each panel that registers, so adding a panel adds nothing here.
     for id in [
-        "id=\"wk-qa\"",
-        "id=\"wk-qa-resize\"",
-        "class=\"wk-qa-layers\"",
+        "id=\"side-strip\"",
+        "id=\"side-col\"",
+        "id=\"side-resize\"",
+        "id=\"side-hosts\"",
     ] {
         assert_eq!(UI_HTML.matches(id).count(), 1, "{id}");
     }
     let at = |piece: &str| UI_HTML.find(piece).unwrap();
-    assert!(at("id=\"wk-term\"") < at("id=\"wk-qa\""));
-    assert!(at("id=\"wk-qa\"") < at("id=\"todo-view\""));
+    assert!(at("id=\"wk-term\"") < at("id=\"side-col\""));
+    assert!(at("id=\"side-col\"") < at("id=\"side-strip\""));
+    assert!(at("id=\"side-strip\"") < at("id=\"todo-view\""));
+    // The old panel and its heading button are gone: the strip is the only way in.
+    assert!(!UI_HTML.contains("id=\"wk-qa\""));
+    assert!(!UI_HTML.contains("qaButtonHtml"));
+    assert!(!UI_HTML.contains("qaSideButtonOf"));
+    assert!(!UI_HTML.contains("data-wk-term-act=\"qa\""));
+    assert!(!UI_HTML.contains("if (act === 'qa')"));
+    // The panels are registered once each, in the strip's order, and 「質問と回答」 is the first.
+    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 1);
+    assert!(UI_HTML.contains("id: 'qa', icon: 'forum'"));
+    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa'];"));
+    // The strip's rules come before the panel that uses them; the page's half of the strip after the work view's helpers it calls
+    // (`bindWidthHandle`) and before the panel that registers with it.
+    assert!(at("const SIDE_TOOLS = ") < at("const qaAnsweredOf"));
+    assert!(at("function sideStripHtml") < at("const sideTools = "));
+    assert!(at("function bindWidthHandle") < at("const sideTools = "));
+    assert!(at("const sideTools = ") < at("const qaSide = "));
     // The list is the task detail's own rows, so the pure half comes after them; the page's half after the task detail's, whose card it
-    // builds, and after the report's loader; and the stylesheet before motion.css, which plays the layers' entrances.
+    // builds, and after the report's loader; and the stylesheets before motion.css, which plays the layers' entrances.
     assert!(at("function tdAnsweredOf") < at("const qaAnsweredOf"));
-    assert!(at("function dialogStackCore") < at("const QA_SIDE"));
+    assert!(at("function dialogStackCore") < at("const qaSide = "));
     assert!(at("function taskDetailCardParts") < at("const qaSide = "));
     assert!(at("function loadGateReport") < at("const qaSide = "));
-    assert!(at("function bindWidthHandle") < at("const qaSide = "));
-    assert!(at(".wk-qa {") < at("@keyframes mo-from-right"));
-    // The heading's button is the last of its buttons and is toggled from the heading's own click handler.
-    assert!(UI_HTML.contains("qaSideButtonOf(task)"));
-    assert!(UI_HTML.contains("if (act === 'qa')"));
+    assert!(at(".side-strip {") < at(".wk-qa-layers {"));
+    assert!(at(".wk-qa-layers {") < at("@keyframes mo-from-right"));
+    // Whenever the strip goes away it tells the open panel, and the callers do not guess whether it has loaded.
+    assert!(!UI_HTML.contains("typeof qaSideShut"));
+    assert!(!UI_HTML.contains("typeof qaSideFollow"));
+    assert!(UI_HTML.contains("sideToolsSync();"));
+    assert!(UI_HTML.contains("sideToolsFollow();"));
+    // The numbers the stylesheet and the script share are written once.
+    assert!(!UI_HTML.contains("--wk-qa-w"));
+    assert!(!UI_HTML.contains("calc(100cqw - 240px)"));
 }
 
 #[test]

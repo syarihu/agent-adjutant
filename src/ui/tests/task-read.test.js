@@ -513,7 +513,7 @@ test('pressing the heading\'s 下読み button opens the dialog from the termina
     cardDialog: { token: 0, mode: null, subject: null }, cardDialogEl: () => dlg, cardDialogShell: () => {}, ownReadDialogSync: () => {},
     cardDialogSpy: () => {}, prDialogDrawn: {}, taskRead: { key: null, doc: null }, workSelected: () => null,
     ownReadTitleText: () => '', ownReadSubText: () => '', ownReadRepoHint: () => ({}), taskReadAsk: () => {}, othersOutOfReview: () => false,
-    withPanelState: fn => fn(),
+    withPanelState: fn => fn(), sideToolsSync: () => {},
     // The heading's listener is captured when work-term-view.js registers it.
     wk: id => (id === 'wk-term-head' ? { addEventListener: (_, fn) => { listener ??= fn; } } : id === 'work-view' ? { style: {} } : null),
     document: { body: { classList: { toggle: () => {} } } }, requestAnimationFrame: () => {}, refreshWork: () => {}, disposeTermSlot: () => {}, workTerm: {},
