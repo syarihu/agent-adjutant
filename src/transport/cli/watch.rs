@@ -11,7 +11,9 @@ use super::args::{
 use crate::board::watch_actions::{Changed, add_watch, edit_watch};
 use crate::board::watch_signal::Signal;
 use crate::registry::Context;
-use crate::watch::{self, AdvanceOutcome, Decision, EditRequest, Move, Verdict, Watch};
+use crate::watch::{
+    self, AdvanceOutcome, Decision, EditRequest, FetchOutcome, Move, Verdict, Watch,
+};
 
 fn context_of(repo: &Option<String>, hub: &Option<String>) -> Result<Context, String> {
     crate::registry::context(repo.as_deref(), hub.as_deref())
@@ -191,7 +193,16 @@ pub fn show(args: &WatchRepoArgs) -> Result<(), String> {
 
 pub fn fetch(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
-    let fetched = watch::fetch(&ctx, &args.watched)?;
+    let fetched = match watch::fetch(&ctx, &args.watched)? {
+        FetchOutcome::Ran(fetched) => fetched,
+        FetchOutcome::Busy => {
+            if args.json {
+                return print_json(&json!({ "state": "busy" }));
+            }
+            println!("Another fetch of this watch is running; nothing was done.");
+            return Ok(());
+        }
+    };
     if args.json {
         return print_json(&fetched);
     }

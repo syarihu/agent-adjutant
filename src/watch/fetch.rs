@@ -58,8 +58,16 @@ pub struct Fetched {
     pub candidates: Vec<Candidate>,
 }
 
+/// What `fetch` came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchOutcome {
+    /// Another `fetch` of this watch is running; this one did nothing.
+    Busy,
+    Ran(Fetched),
+}
+
 /// Fetch with the real `gh`.
-pub fn fetch(ctx: &Context, repo: &str) -> Result<Fetched, String> {
+pub fn fetch(ctx: &Context, repo: &str) -> Result<FetchOutcome, String> {
     fetch_with(ctx, repo, &super::github::run_gh)
 }
 
@@ -72,8 +80,18 @@ pub(super) enum Saved {
 
 /// Fetch the open issues the watch's query finds, and judge each one that is new or changed
 /// since it was judged. Nothing is saved when the search itself fails.
-pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
+pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<FetchOutcome, String> {
     let repo = super::add::check_watchable(ctx, repo)?;
+    // One pass of a watch at a time, whole: what a pass publishes is the snapshot of one search, and two passes
+    // finishing in the reverse order of their start would put the older one last.
+    let Some(_lock) = store::try_lock_fetch(ctx, &repo)? else {
+        return Ok(FetchOutcome::Busy);
+    };
+    run_fetch(ctx, &repo, gh).map(FetchOutcome::Ran)
+}
+
+fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
+    let repo = repo.to_string();
     let (state, slug) = (&ctx.state, ctx.repo.slug.as_str());
     let watch =
         store::load_watch(state, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
@@ -90,11 +108,20 @@ pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> 
     // Anything but a repository known to be private is treated as public, which only makes the
     // checks stricter.
     let private = super::github::is_private(gh, &repo);
+    let visibility = Visibility::of(private);
+    // A stricter visibility is kept at once, before any call that can fail: a search that fails after the
+    // repository turned public must not leave the candidates of the old, private snapshot eligible.
+    if visibility != Visibility::Private {
+        store::update_poll(ctx, &repo, |poll| {
+            if poll.generation == generation {
+                poll.visibility = visibility;
+            }
+        })?;
+    }
     let write_access_checked = watch.write_access_check || private != Some(true);
     let viewer = super::github::viewer(gh)?;
     let search = super::github::search(gh, &repo, &query)?;
 
-    let visibility = Visibility::of(private);
     let mut out = Fetched {
         repo: repo.clone(),
         visibility: visibility.as_str(),

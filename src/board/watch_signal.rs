@@ -217,9 +217,7 @@ pub fn ask_for_query(ctx: &Context, repo: &str) -> Result<Signal, String> {
     own_hub(ctx)?;
     let repo = watch::normalize_repo(repo)?;
     let slug = ctx.repo.slug.as_str();
-    let generation = watch::list(&ctx.state, slug)?
-        .iter()
-        .find(|w| w.repo == repo)
+    let generation = watch::get(&ctx.state, slug, &repo)?
         .map(|w| w.generation)
         .ok_or_else(|| format!("{repo} is not watched"))?;
     let guard = guard(ctx)?;
@@ -502,6 +500,30 @@ mod tests {
             ask_for_query(&ctx, "acme/widget").unwrap(),
             Signal::AlreadyAsked
         );
+    }
+
+    #[test]
+    fn another_watchs_broken_record_does_not_stop_an_ask_or_an_edit() {
+        let (sandbox, ctx) = hub(None);
+        let state = sandbox.state();
+        crate::testing::seed_watch(&state, "acme-widget", "acme/widget", &[]);
+        crate::testing::seed_watch(&state, "acme-widget", "acme/other", &[]);
+        std::fs::write(
+            state.join("watch/acme-widget/acme/other/watch.json"),
+            "not json",
+        )
+        .unwrap();
+        assert_eq!(ask_for_query(&ctx, "acme/widget").unwrap(), Signal::Posted);
+        let done = crate::board::watch_actions::edit_watch(
+            &ctx,
+            "acme/widget",
+            &watch::EditRequest {
+                condition: Some("changed".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(done.asked, Some(Signal::Posted));
     }
 
     #[test]

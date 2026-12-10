@@ -165,18 +165,19 @@ function watchFormAwait() {
   }, 2000);
 }
 
-/* The list or the watch's document brought news while the dialog is open: what the dialog does not hold itself is taken over. */
+/* The list or the watch's document brought news while the dialog is open: what the dialog does not hold itself is taken over. A field the
+   person has changed stays as their draft; the tick goes when the proposal or the generation it was made for has changed (the render). */
 function watchDialogFollow() {
   if (!dialogStack.has('watch') || !watchForm.watch || watchForm.busy) return;
   const row = watchRowOf(watchForm.slug, watchForm.watch.repo);
-  if (!row) return;
   const layer = watchLayer();
-  const proposal = row.proposedQuery || null;
-  if (proposal !== (watchForm.watch.proposedQuery || null) || row.query !== watchForm.watch.query || row.state !== watchForm.watch.state) {
-    watchForm.watch = { ...watchForm.watch, ...row };
-    if (row.proposedQuery || row.query) watchForm.making = false;
-    if (layer) watchFormRender();
-  }
+  if (!row || !layer || !watchFollowChanged(watchForm.watch, row)) return;
+  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked });
+  watchField(layer, 'condition').value = draft.condition;
+  watchField(layer, 'write').checked = draft.write;
+  watchForm.watch = { ...watchForm.watch, ...row };
+  if (row.proposedQuery || row.query) watchForm.making = false;
+  watchFormRender();
 }
 
 /* Saved or started: the calls of the plan one after the other, the first that fails stops the rest and is said in the dialog. */
@@ -266,13 +267,12 @@ document.getElementById('question-dialog').addEventListener('click', e => {
   else if (act === 'start') watchFormCommit(true);
   else if (act === 'stop') watchFormStop();
 });
-document.getElementById('question-dialog').addEventListener('input', e => { if (watchDialogEl(e)) watchFormRender(); });
-document.getElementById('question-dialog').addEventListener('change', e => {
+/* `input` and `change` both come here: the pure `watchFormOnEvent` says what each does. */
+const watchDialogEvent = e => {
   if (!watchDialogEl(e)) return;
-  // The tick takes the proposal and the generation on screen at this moment, and nothing later.
-  if (e.target.matches('[data-wf="confirm"]')) {
-    const w = watchForm.watch;
-    watchForm.ticked = e.target.checked && w?.proposedQuery ? { generation: w.generation, query: w.proposedQuery } : null;
-  }
-  watchFormRender();
-});
+  const done = watchFormOnEvent(watchForm.ticked, watchForm.watch, { type: e.type, field: e.target.dataset?.wf, checked: !!e.target.checked });
+  watchForm.ticked = done.ticked;
+  if (done.rerender) watchFormRender();
+};
+document.getElementById('question-dialog').addEventListener('input', watchDialogEvent);
+document.getElementById('question-dialog').addEventListener('change', watchDialogEvent);

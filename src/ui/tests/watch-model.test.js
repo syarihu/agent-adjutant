@@ -19,7 +19,7 @@ run(read('util.js'), 'util.js');
 run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchFormView, watchSavePlan, watchConfirmOf, watchStateOf, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -253,6 +253,75 @@ test('開始 on a stopped watch with its confirmed query is a start; on a runnin
   assert.deepStrictEqual(plan({ watch: running, condition: running.condition, writeAccessCheck: true, confirmedFor: null, start: true }), []);
   // No query at all: there is nothing to start.
   assert.deepStrictEqual(plan({ watch: watch(), condition: watch().condition, writeAccessCheck: true, confirmedFor: null, start: true }), []);
+});
+
+test('clicking the confirm box (input, then change) ends with the tick made and a save that confirms', () => {
+  const w = watch({ proposedQuery: 'label:typo', generation: 2 });
+  // The dialog's handlers, as watch-dialog.js runs them: the page's box, the form's tick, and a draw that sets the box from the tick.
+  const box = { checked: false };
+  let ticked = null;
+  const draw = () => { box.checked = plain(m.watchFormView({ watch: w, condition: w.condition, confirmedFor: ticked, vis: 'private', making: false })).confirmChecked; };
+  const fire = (type, field, checked) => {
+    const done = m.watchFormOnEvent(ticked, w, { type, field, checked });
+    ticked = done.ticked;
+    if (done.rerender) draw();
+  };
+  draw();
+  // The person clicks: the browser sets the box, then `input`, then `change`, each reading the box as it is.
+  box.checked = true;
+  fire('input', 'confirm', box.checked);
+  assert.strictEqual(box.checked, true, 'an input event of the box does not draw it back');
+  fire('change', 'confirm', box.checked);
+  assert.strictEqual(box.checked, true);
+  assert.deepStrictEqual(plain(ticked), { generation: 2, query: 'label:typo' });
+  const plan = plain(m.watchSavePlan({ watch: w, condition: w.condition, writeAccessCheck: true, confirmedFor: ticked, start: true }));
+  assert.deepStrictEqual(plan, [['confirm', { action: 'confirm', query: 'label:typo', generation: 2, start: true }]]);
+  // Unticking takes it off.
+  box.checked = false;
+  fire('input', 'confirm', false);
+  fire('change', 'confirm', false);
+  assert.strictEqual(ticked, null);
+  assert.strictEqual(box.checked, false);
+  // Typing in the condition draws on every input; the checkbox that nobody pressed stays as it was.
+  assert.strictEqual(plain(m.watchFormOnEvent(null, w, { type: 'input', field: 'condition' })).rerender, true);
+  assert.strictEqual(plain(m.watchFormOnEvent(null, w, { type: 'input', field: 'write', checked: true })).rerender, false);
+  assert.strictEqual(plain(m.watchFormOnEvent(null, w, { type: 'change', field: 'repo' })).rerender, true);
+});
+
+test('a tick needs a proposal on screen', () => {
+  assert.strictEqual(m.watchTickFrom(true, watch()), null);
+  assert.strictEqual(m.watchTickFrom(false, watch({ proposedQuery: 'q' })), null);
+  assert.deepStrictEqual(plain(m.watchTickFrom(true, watch({ proposedQuery: 'q', generation: 5 }))), { generation: 5, query: 'q' });
+});
+
+test('a saved watch that moved under the dialog is followed by its generation too, and a draft is kept', () => {
+  const old = watch({ proposedQuery: 'q', generation: 2, condition: 'a', writeAccessCheck: true });
+  assert.strictEqual(m.watchFollowChanged(old, { ...old }), false);
+  assert.strictEqual(m.watchFollowChanged(old, { ...old, generation: 3 }), true);
+  assert.strictEqual(m.watchFollowChanged(old, { ...old, proposedQuery: 'r' }), true);
+  assert.strictEqual(m.watchFollowChanged(old, { ...old, condition: 'b' }), true);
+  assert.strictEqual(m.watchFollowChanged(null, old), false);
+  const next = { ...old, generation: 3, condition: 'b', writeAccessCheck: false };
+  // Untouched fields take the new saved values.
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false });
+  // A condition the person was editing is their draft, and so is a changed box.
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false });
+  // And the tick made for the old pair is gone once the generation moved.
+  const tick = { generation: 2, query: 'q' };
+  assert.strictEqual(m.watchConfirmOf({ ...old, generation: 3 }, tick), null);
+});
+
+test('the head shows the write access check in force: forced on for public and unknown, the saved choice for private', () => {
+  const at = (visibility, writeAccessCheck) => plain(m.watchWriteCheckView({ writeAccessCheck, poll: visibility === null ? null : { visibility } }));
+  assert.deepStrictEqual(at('private', false), { on: false, note: '' });
+  assert.deepStrictEqual(at('private', true), { on: true, note: '' });
+  assert.deepStrictEqual(at('public', false), { on: true, note: '（public のため固定）' });
+  assert.deepStrictEqual(at('public', true), { on: true, note: '（public のため固定）' });
+  // Not known (read failed, or not looked at yet): as strict as public, with a note of its own.
+  assert.deepStrictEqual(at('unknown', false), { on: true, note: '（公開かどうか不明のため固定）' });
+  assert.deepStrictEqual(at(null, false), { on: true, note: '（公開かどうか不明のため固定）' });
 });
 
 // ── the address ──────────────────────────────────────────────────────────────

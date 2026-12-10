@@ -51,14 +51,8 @@ pub fn add_watch(
 }
 
 /// Edit a watch, and ask the hub for a query when the condition changed: the query it has was
-/// made from the old one.
+/// made from the old one. Whether it changed is the update's own answer.
 pub fn edit_watch(ctx: &Context, repo: &str, request: &EditRequest) -> Result<Changed, String> {
-    let key = watch::normalize_repo(repo)?;
-    let before = watch::list(&ctx.state, &ctx.repo.slug)?
-        .into_iter()
-        .find(|w| w.repo == key)
-        .map(|w| w.condition);
-    let watch = watch::edit(ctx, repo, request)?;
-    let condition_changed = before.is_some_and(|before| before != watch.condition);
+    let (watch, condition_changed) = watch::edit_reporting(ctx, repo, request)?;
     Ok(with_ask(watch, condition_changed, ctx))
 }

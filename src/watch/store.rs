@@ -234,6 +234,12 @@ pub(super) fn load_text(
         .ok_or_else(|| format!("the checked text of #{number} is missing"))
 }
 
+/// Hold the right to fetch this repository's watch; `None` when another `fetch` has it. Two passes of one
+/// watch could otherwise publish their snapshots in the reverse order they began in.
+pub(super) fn try_lock_fetch(ctx: &Context, repo: &str) -> Result<Option<std::fs::File>, String> {
+    crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, repo)?.join("fetch.lock"))
+}
+
 /// Hold the right to advance this repository's watch; `None` when another `advance` has it.
 pub(super) fn try_lock_advance(ctx: &Context, repo: &str) -> Result<Option<std::fs::File>, String> {
     crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, repo)?.join("advance.lock"))

@@ -38,3 +38,10 @@ pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
         watch,
     })
 }
+
+/// One watch's own record, read alone: a record of another watch that cannot be read does not matter to it.
+/// `None` when it is not watched.
+pub fn get(root: &Path, slug: &str, repo: &str) -> Result<Option<Watch>, String> {
+    let repo = normalize_repo(repo)?;
+    store::load_watch(root, slug, &repo)
+}

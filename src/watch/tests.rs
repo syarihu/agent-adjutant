@@ -471,7 +471,10 @@ fn record(ctx: &Context, number: u64) -> IssueRecord {
 }
 
 fn fetch_it(ctx: &Context, fake: &Fake) -> Result<Fetched, String> {
-    fetch_with(ctx, REPO, &|a, i, d| fake.run(a, i, d))
+    match fetch_with(ctx, REPO, &|a, i, d| fake.run(a, i, d))? {
+        FetchOutcome::Ran(fetched) => Ok(fetched),
+        FetchOutcome::Busy => panic!("busy"),
+    }
 }
 
 fn advance_it(ctx: &Context, fake: &Fake) -> AdvanceOutcome {
@@ -3615,4 +3618,96 @@ fn one_watch_record_that_cannot_be_read_does_not_hide_the_others_from_the_job() 
             .collect::<Vec<_>>(),
         vec!["acme/widget"]
     );
+}
+
+#[test]
+fn a_repository_that_turned_public_is_remembered_even_when_the_search_then_fails() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    // Checked as a private repository's issue is checked: without asking for write access.
+    assert_eq!(
+        candidates(&ctx.state, &ctx.repo.slug, REPO, 10)
+            .unwrap()
+            .total,
+        1
+    );
+    // It turns public, and the next search fails.
+    fake.world().private = Some(false);
+    fake.world().search_fails = true;
+    assert!(fetch_it(&ctx, &fake).is_err());
+    let poll = read_poll(&ctx.state, &ctx.repo.slug, REPO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(poll.visibility, Visibility::Public);
+    // The pass made without the write access check is no candidate under the stricter rule, and the board
+    // does not show it as waiting either.
+    assert_eq!(
+        candidates(&ctx.state, &ctx.repo.slug, REPO, 10)
+            .unwrap()
+            .total,
+        0
+    );
+    assert!(
+        items(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .waiting
+            .is_empty()
+    );
+    // A visibility that could not be read is as strict.
+    fake.world().private = None;
+    fetch_it(&ctx, &fake).unwrap_err();
+    assert_eq!(
+        read_poll(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .unwrap()
+            .visibility,
+        Visibility::Unknown
+    );
+}
+
+#[test]
+fn a_second_fetch_of_the_same_watch_while_one_runs_does_nothing() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    let held = store::try_lock_fetch(&ctx, REPO).unwrap().unwrap();
+    let outcome = fetch_with(&ctx, REPO, &|a, i, d| fake.run(a, i, d)).unwrap();
+    assert_eq!(outcome, FetchOutcome::Busy);
+    // Nothing was asked of GitHub and nothing was written.
+    assert!(fake.calls().is_empty());
+    assert_eq!(read_poll(&ctx.state, &ctx.repo.slug, REPO).unwrap(), None);
+    drop(held);
+    assert!(matches!(
+        fetch_with(&ctx, REPO, &|a, i, d| fake.run(a, i, d)).unwrap(),
+        FetchOutcome::Ran(_)
+    ));
+}
+
+#[test]
+fn edit_says_from_its_own_update_whether_the_condition_changed() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    let same = EditRequest {
+        condition: Some("crashes".into()),
+        ..Default::default()
+    };
+    assert!(!edit_reporting(&ctx, REPO, &same).unwrap().1);
+    let other = EditRequest {
+        condition: Some("something else".into()),
+        ..Default::default()
+    };
+    assert!(edit_reporting(&ctx, REPO, &other).unwrap().1);
+    assert!(!edit_reporting(&ctx, REPO, &other).unwrap().1);
+    assert_eq!(
+        get(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .unwrap()
+            .condition,
+        "something else"
+    );
+    assert_eq!(get(&ctx.state, &ctx.repo.slug, "acme/none").unwrap(), None);
 }

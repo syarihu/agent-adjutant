@@ -173,5 +173,43 @@ function watchSavePlan({ watch, repo, condition, writeAccessCheck, confirmedFor,
   return calls;
 }
 
+/* The tick for what is on screen now, or null when it is taken off. */
+const watchTickFrom = (checked, watch) => (checked && watch?.proposedQuery ? { generation: watch.generation, query: watch.proposedQuery } : null);
+
+/* What the dialog does with an event (`ev`: { type, field, checked }, `field` the control's `data-wf`): the tick that follows, and whether the
+   controls are drawn again. A checkbox fires `input` and then `change`, and drawing again at the `input` would put the box back from a tick
+   that is not made until the `change`: so typing in the condition is the only `input` that draws, and the tick is taken from the box at its
+   `change`. */
+function watchFormOnEvent(ticked, watch, ev) {
+  if (ev.type === 'change' && ev.field === 'confirm') ticked = watchTickFrom(ev.checked, watch);
+  return { ticked, rerender: ev.type === 'change' || ev.field === 'condition' };
+}
+
+/* Whether the saved watch moved under an open dialog in a way the dialog shows: the proposal, the query, the state, or the generation. */
+const watchFollowChanged = (old, row) => !!old && !!row && ((old.proposedQuery || null) !== (row.proposedQuery || null) || (old.query || null) !== (row.query || null)
+  || old.state !== row.state || old.generation !== row.generation || old.condition !== row.condition || !!old.writeAccessCheck !== !!row.writeAccessCheck);
+
+/* The condition and the write access box after the saved watch changed under the dialog: a field the person has not touched (it still holds
+   what was saved before) takes the new saved value; one they changed is their draft and stays. */
+function watchDraftAfter(oldSaved, newSaved, draft) {
+  const untouched = (draftValue, saved) => draftValue === saved;
+  return {
+    condition: untouched(String(draft.condition), String(oldSaved?.condition || '')) ? String(newSaved?.condition || '') : draft.condition,
+    write: untouched(!!draft.write, !!oldSaved?.writeAccessCheck) ? !!newSaved?.writeAccessCheck : draft.write,
+  };
+}
+
+/* The write access check as the head shows it: what is in force, not what was saved. A public repository, and one whose visibility is not
+   known, are always asked; only a private one follows the saved choice. */
+function watchWriteCheckView(w) {
+  const vis = watchVisWord(w?.poll?.visibility);
+  const forced = vis !== 'private';
+  const known = vis === 'public';
+  return {
+    on: forced || !!w?.writeAccessCheck,
+    note: !forced ? '' : known ? '（public のため固定）' : '（公開かどうか不明のため固定）',
+  };
+}
+
 /* Whether two lists of watches say the same, so a poll that found nothing new draws nothing. */
 const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);

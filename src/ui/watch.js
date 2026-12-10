@@ -188,11 +188,11 @@ function watchRenderChrome() {
   const query = w.query ? `<code class="eg-code">${esc(w.query)}</code>`
     : w.proposedQuery ? `<code class="eg-code">${esc(w.proposedQuery)}</code> <span class="tp-muted">未確認</span>`
       : '<span class="tp-muted">まだありません</span>';
-  const forced = watchVisOf(w) !== 'private';
+  const write = watchWriteCheckView(w);
   info.hidden = false;
   info.innerHTML = `<div class="watch-info-main"><span class="tp-sec-title">拾う条件</span><div class="watch-inst">${esc(w.condition)}</div></div>
     <div class="watch-info-main"><span class="tp-sec-title">hub が作った検索条件</span><div>${query}</div></div>
-    <div class="watch-kv"><div class="tp-kv"><span>書き込み権限チェック</span><b>${w.writeAccessCheck ? 'オン' : 'オフ'}${forced && w.writeAccessCheck ? '（public のため固定）' : ''}</b></div>
+    <div class="watch-kv"><div class="tp-kv"><span>書き込み権限チェック</span><b>${write.on ? 'オン' : 'オフ'}${esc(write.note)}</b></div>
     <div class="tp-kv"><span>検索条件の確認</span><b>${w.query ? '確認済み' : '未確認'}</b></div></div>`;
   return true;
 }
