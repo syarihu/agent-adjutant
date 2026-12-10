@@ -108,3 +108,7 @@ body.watch-item-open main { container: watchmain / inline-size; position: relati
 .wf-foot .btn-m3-text[hidden], .wf-foot .btn-m3-primary[hidden] { display: none; }
 .wf-foot :disabled { opacity: .5; cursor: default; box-shadow: none; }
 .wf-foot .material-symbols-outlined { font-size: 16px; }
+
+/* 削除: the confirmation's paragraphs sit in the dialog body's own spacing, and the head's button is the error colour like the dialog's. */
+.wr-lines { display: contents; }
+#watch-acts [data-watch-act="remove"] { color: var(--md-sys-color-error); }

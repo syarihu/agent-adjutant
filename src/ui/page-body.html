@@ -621,6 +621,31 @@
   </form>
 </dialog>
 
+<dialog id="watch-remove-dialog" aria-labelledby="watch-remove-title">
+  <form method="dialog">
+    <div class="head">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;color:var(--md-sys-color-error);">warning</span>
+        <span id="watch-remove-title">見張りを削除する</span>
+      </div>
+      <button type="button" class="m3-icon-button" style="padding:4px;" data-dialog-close="watch-remove-dialog" title="キャンセル" aria-label="キャンセル">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>
+      </button>
+    </div>
+    <div class="body close-help">
+      <div id="watch-remove-lines" class="wr-lines"></div>
+      <p id="watch-remove-error" class="dlg-error" role="alert" hidden></p>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn-m3-text" data-dialog-close="watch-remove-dialog" id="watch-remove-cancel" autofocus>キャンセル</button>
+      <button type="button" class="btn-m3-danger" id="watch-remove-submit">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">delete</span>
+        <span>削除する</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="reader-close-dialog">
   <form method="dialog">
     <div class="head">

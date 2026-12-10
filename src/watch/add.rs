@@ -166,6 +166,6 @@ pub fn add(
         updated_at: now,
         extra: Default::default(),
     };
-    store::create_watch(ctx, &watch)?;
-    Ok(watch)
+    // The generation is the store's to answer: a repository that was watched before starts above it.
+    store::create_watch(ctx, &watch)
 }

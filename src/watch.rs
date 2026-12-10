@@ -11,7 +11,9 @@
 //! A watch also keeps what its polling last found (`poll.json`: when, how the repository
 //! looked, what the search found, which candidates the hub was told about). `candidates` lists
 //! the issues waiting for the hub's judgement from the records alone, and `propose_query` and
-//! `confirm` are how a query the hub made becomes the one that runs.
+//! `confirm` are how a query the hub made becomes the one that runs. `remove` stops a watch and
+//! deletes it with its records, leaving the tasks it picked up and the generation it had reached
+//! (so a watch added again never matches what was judged under the old one).
 //!
 //! Names `infra`, `kernel`, `registry` and `task`. `store` is private: nothing else builds the
 //! paths under `watch/` or takes the locks there.
@@ -32,6 +34,7 @@ mod model;
 mod poll;
 mod propose_query;
 mod record;
+mod remove;
 mod set_query;
 mod show;
 mod start;
@@ -52,6 +55,7 @@ pub use model::*;
 pub use poll::*;
 pub use propose_query::*;
 pub use record::*;
+pub use remove::*;
 pub use set_query::*;
 pub use show::*;
 pub use start::*;

@@ -2775,6 +2775,71 @@ fn a_proposed_query_is_confirmed_as_it_was_proposed_and_start_and_stop_move_the_
 }
 
 #[test]
+fn a_watch_is_removed_by_a_request_and_can_be_added_again() {
+    use serde_json::json;
+    let sandbox = crate::testing::Sandbox::empty();
+    let server = watch_board(&sandbox);
+    send_json(
+        &server,
+        "POST",
+        "/api/watches",
+        json!({"repo": "acme/widget", "condition": "crashes"}),
+    );
+    crate::watch::propose_query(&server.ctx, "acme/widget", "label:bug", 1).unwrap();
+    crate::watch::confirm(&server.ctx, "acme/widget", "label:bug", 1, true).unwrap();
+    let act =
+        |body: serde_json::Value| send_json(&server, "POST", "/api/watches/acme/widget", body);
+
+    // The page names the watch it showed: another one (added again since) is not removed.
+    let (_, shown) = send_json(&server, "GET", "/api/watches/acme/widget", json!(null));
+    let nonce = shown["nonce"].as_str().unwrap().to_string();
+    for body in [
+        json!({"action": "remove"}),
+        json!({"action": "remove", "nonce": null}),
+        json!({"action": "remove", "nonce": "  "}),
+    ] {
+        let (code, missing) = act(body);
+        assert_eq!(code, 400);
+        assert!(
+            missing["error"]
+                .as_str()
+                .unwrap()
+                .contains("nonce is required")
+        );
+    }
+    let (code, refused) = act(json!({"action": "remove", "nonce": "another"}));
+    assert_eq!(code, 400);
+    assert!(refused["error"].as_str().unwrap().contains("not the watch"));
+    assert_eq!(
+        send_json(&server, "GET", "/api/watches/acme/widget", json!(null)).0,
+        200
+    );
+    let (code, removed) = act(json!({"action": "remove", "nonce": nonce}));
+    assert_eq!(code, 200, "{removed}");
+    assert_eq!(removed["removed"]["repo"], "acme/widget");
+    assert_eq!(removed["removed"]["openTasks"], json!([]));
+    assert_eq!(removed["removed"]["claimedNotStarted"], json!([]));
+    assert_eq!(
+        send_json(&server, "GET", "/api/watches/acme/widget", json!(null)).0,
+        400
+    );
+    // Nothing is left to remove.
+    let (code, again) = act(json!({"action": "remove", "nonce": nonce}));
+    assert_eq!(code, 400);
+    assert!(again["error"].as_str().unwrap().contains("not watched"));
+
+    let (code, added) = send_json(
+        &server,
+        "POST",
+        "/api/watches",
+        json!({"repo": "acme/widget", "condition": "crashes"}),
+    );
+    assert_eq!(code, 200, "{added}");
+    // The generation goes on from the removed watch's.
+    assert!(added["watch"]["generation"].as_u64().unwrap() > 2);
+}
+
+#[test]
 fn a_bad_watch_request_is_a_400_that_changes_nothing() {
     use serde_json::json;
     let sandbox = crate::testing::Sandbox::empty();

@@ -17,6 +17,7 @@ const watchUi = {
   item: null,        // { extra, number }: the left issue whose panel is open
   failedOnce: false,
   acting: new Set(), // slug|repo of a start or stop in flight
+  missing: 0,        // how many reads in a row did not hold the watch chosen (it was removed, from here or from another page)
   seq: 0,            // numbers the refreshes as they start
   committed: 0,      // the number of the last one taken in
 };
@@ -82,6 +83,17 @@ async function watchPoll(force = false) {
       watchUi.rows = rows;
       watchUi.errors = doc.errors || [];
       watchUi.loaded = true;
+      // The watch chosen is gone from the list (removed on another page, or by `adj watch remove`): the selection goes with it. Two
+      // reads in a row, so a watch that was added a moment ago and is not in a read that began before is not taken for gone; and not
+      // while the board's own watches could not be read, which is not the same as none.
+      const gone = at && !watchRowOf(at.slug, at.repo) && !watchErrorHides(doc.errors, at);
+      watchUi.missing = gone ? watchUi.missing + 1 : 0;
+      if (gone && watchUi.missing >= 2) {
+        watchUi.missing = 0;
+        watchForget(at.slug, at.repo);
+        watchRenderList();
+        return;
+      }
       if (at) {
         let d = null;
         try { d = await boardApi(`/b/${at.slug}`, watchPathOf(at.repo)); } catch (e) { if (e.status !== 400 && e.status !== 404) throw e; }
@@ -187,6 +199,7 @@ function watchRenderChrome() {
   const canStart = !running && !!w.query;
   const busy = watchUi.acting.has(`${w.slug}|${w.repo}`);
   acts.innerHTML = `<button type="button" class="m3-icon-button" data-watch-act="edit">${iconHtml('edit', 14)}<span>編集</span></button>`
+    + `<button type="button" class="m3-icon-button" data-watch-act="remove"${busy ? ' disabled' : ''}>${iconHtml('delete', 14)}<span>削除</span></button>`
     + (running
       ? `<button type="button" class="btn-m3-tonal" data-watch-act="stop"${busy ? ' disabled' : ''}>${iconHtml('stop')}<span>停止</span></button>`
       : `<button type="button" class="btn-m3-primary" data-watch-act="start"${canStart && !busy ? '' : busy ? ' disabled' : ' disabled title="検索条件を確認すると押せる"'}>${iconHtml('play_arrow')}<span>開始</span></button>`);
@@ -219,6 +232,7 @@ document.addEventListener('click', async e => {
   if (!w) return;
   if (b.dataset.watchAct === 'edit') return openWatchDialog(w);
   if (b.disabled) return;
+  if (b.dataset.watchAct === 'remove') return openWatchRemoveDialog(w);
   const act = b.dataset.watchAct;
   if (act !== 'start' && act !== 'stop') return;
   // One start or stop of a watch at a time: the renderer dims the buttons while it is in flight, and a second press is refused here too.

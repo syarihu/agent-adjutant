@@ -80,6 +80,8 @@ fn watch_json(listed: &Listed) -> Value {
         "proposedQuery": watch.proposed_query,
         "writeAccessCheck": watch.write_access_check,
         "generation": watch.generation,
+        // Which watch this is: one removed and added again has another, so a page can say which one it meant.
+        "nonce": watch.nonce,
         "poll": listed.poll.as_ref().map(|poll| json!({
             "checkedAt": poll.checked_at,
             "visibility": poll.visibility,

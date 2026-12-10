@@ -20,7 +20,7 @@ run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js'
 run(cut(read('org.js'), /^const orgOf = [^\n]*\n/m), 'org.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, watchOpenTasksOf, watchRemoveLines, watchRemovedText, watchRemoveBusyText, watchErrorHides, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -488,4 +488,42 @@ test('two addresses are the same screen only if they name the same watch', () =>
   assert.strictEqual(vm.runInContext('sameNav', w.c)(a, { ...a }), true);
   assert.strictEqual(vm.runInContext('sameNav', w.c)(a, { ...a, watch: 'a/y' }), false);
   assert.strictEqual(vm.runInContext('sameNav', w.c)({ ...a, watch: undefined }, { ...a, watch: null }), true);
+});
+
+test('the confirmation of a removal names the repository and says what goes and what stays', () => {
+  const lines = plain(m.watchRemoveLines({ repo: 'acme/widget', counts: { working: 2, pr: 1, done: 4 } }));
+  assert.ok(lines[0].includes('acme/widget') && lines[0].includes('止め'));
+  assert.ok(lines.some(l => l.includes('確認結果') && l.includes('見送りの理由')));
+  assert.ok(lines.some(l => l.includes('消えません') && l.includes('3 件')));
+  assert.ok(lines.some(l => l.includes('宣言コメント') && l.includes('GitHub に残っていることがあります')));
+  // With nothing open, no count is claimed.
+  const none = plain(m.watchRemoveLines({ repo: 'acme/widget', counts: {} }));
+  assert.ok(!none.some(l => l.includes('0 件')));
+  assert.strictEqual(m.watchOpenTasksOf({ counts: { working: 2, pr: 1 } }), 3);
+  assert.strictEqual(m.watchOpenTasksOf({}), 0);
+});
+
+test('the toast after a removal says what was left, and the busy answer says whether the watch was stopped', () => {
+  assert.strictEqual(m.watchRemovedText({ repo: 'a/b', openTasks: [], claimedNotStarted: [] }), '見張りを削除しました');
+  const text = m.watchRemovedText({ repo: 'a/b', openTasks: [{ number: 1, taskId: 't' }], claimedNotStarted: [4, 9] });
+  assert.ok(text.includes('1 件') && text.includes('（#1）') && text.includes('#4、#9') && text.includes('残っていることがあります'));
+  // A task whose issue number is not known is named by its id, and records that could not be read are counted.
+  const odd = m.watchRemovedText({ repo: 'a/b', openTasks: [{ number: null, taskId: 'task-x' }], claimedNotStarted: [], unreadableRecords: 2 });
+  assert.ok(odd.includes('task-x') && odd.includes('2 件') && !odd.includes('GitHub に残'));
+  assert.ok(m.watchRemoveBusyText({ busy: true, stopped: true }).includes('止めました'));
+  assert.ok(!m.watchRemoveBusyText({ busy: true, stopped: false }).includes('止めました'));
+});
+
+test('only an error about the chosen watch (or its whole hub) keeps a missing watch from being taken for removed', () => {
+  const at = { slug: 'acme-widget', repo: 'acme/widget' };
+  assert.strictEqual(m.watchErrorHides([], at), false);
+  assert.strictEqual(m.watchErrorHides(null, at), false);
+  // A sibling watch with a broken record says nothing of this one.
+  assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', repo: 'acme/other', error: 'x' }], at), false);
+  assert.strictEqual(m.watchErrorHides([{ slug: 'other-hub', repo: 'acme/widget', error: 'x' }], at), false);
+  assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', repo: 'acme/widget', error: 'x' }], at), true);
+  assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', error: 'the hub cannot be listed' }], at), true);
+  assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', repo: 'acme/', error: 'the owner cannot be read' }], at), true);
+  assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', repo: 'zed/', error: 'x' }], at), false);
+  assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget' }], null), false);
 });

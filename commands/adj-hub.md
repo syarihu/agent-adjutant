@@ -3235,6 +3235,10 @@ A `watch` message carries the repository in its `watch-repo` header and the reas
 `watch-repo` value (`owner/repo`); it is the commands' first argument, not `--repo`, which names the
 checkout.
 
+A person can remove a watch (`adj watch remove`, or 「削除」 in the board's 見張り view) after it sent its
+message. If `adj watch show R` (or any command of this section) says that `R` is not watched, the watch is
+gone: do nothing for it, make no query and decide nothing, and ack the message.
+
 ### `watch-ask: query` — make the search query
 
 0. Compare the message's `watch-generation` header with the watch's current `generation` (`adj watch

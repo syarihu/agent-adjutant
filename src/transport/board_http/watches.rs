@@ -61,7 +61,7 @@ pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String
 }
 
 /// `POST /api/watches/<owner>/<repo>` with `{"action": ...}`: `edit` (`condition`,
-/// `writeAccessCheck`), `confirm` (`query`, `start`), `start` or `stop`.
+/// `writeAccessCheck`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
 pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<Value, String> {
     own_hub(server)?;
     let map = object(body)?;
@@ -86,6 +86,20 @@ pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<V
         }
         "start" => Ok(json!({ "watch": watch::start(ctx, repo)? })),
         "stop" => Ok(json!({ "watch": watch::stop(ctx, repo)? })),
+        // A pass still running is an answer, not a failure: the page says so and offers it again.
+        // The page names the watch it showed (its nonce): one added again since is not the one asked about. Only the
+        // command line removes without one.
+        "remove" => match watch::remove_shown(
+            ctx,
+            repo,
+            &text(&map, "nonce")?
+                .ok_or("nonce is required: the one of the watch that was shown")?,
+        )? {
+            watch::RemoveOutcome::Removed(removed) => Ok(json!({ "removed": removed })),
+            watch::RemoveOutcome::Busy { stopped } => {
+                Ok(json!({ "busy": true, "stopped": stopped }))
+            }
+        },
         other => Err(format!("no such action: {other}")),
     }
 }

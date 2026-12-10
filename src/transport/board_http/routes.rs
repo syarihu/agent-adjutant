@@ -98,7 +98,7 @@ pub(super) enum Route<Id = String> {
     Watch(String),
     /// `POST /api/watches`: add one.
     AddWatch,
-    /// `POST /api/watches/<owner>/<repo>`: edit, confirm, start or stop it.
+    /// `POST /api/watches/<owner>/<repo>`: edit, confirm, start, stop or remove it.
     ActOnWatch(String),
 }
 

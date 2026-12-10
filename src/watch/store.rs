@@ -8,6 +8,8 @@ use super::*;
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::registry::Context;
 
 /// Where this hub's watches live.
@@ -20,7 +22,20 @@ fn root(state: &Path, slug: &str) -> PathBuf {
 fn dir(state: &Path, slug: &str, repo: &str) -> Result<PathBuf, String> {
     let repo = normalize_repo(repo)?;
     let (owner, name) = repo.split_once('/').ok_or("not an owner/repo")?;
-    Ok(root(state, slug).join(owner).join(name))
+    let owner_dir = root(state, slug).join(owner);
+    let repo_dir = owner_dir.join(name);
+    // A link in place of either would take what is read, written and deleted here to wherever it points.
+    for path in [&owner_dir, &repo_dir] {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!("{} is a symbolic link: refused", path.display()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        }
+    }
+    Ok(repo_dir)
 }
 
 fn watch_path(dir: &Path) -> PathBuf {
@@ -127,9 +142,80 @@ pub(super) fn list_watches(state: &Path, slug: &str) -> Result<Vec<Watch>, Strin
         .collect()
 }
 
-/// Write a watch that is not there yet; refused when the repository already has one.
-pub(super) fn create_watch(ctx: &Context, watch: &Watch) -> Result<(), String> {
+/// What a removal leaves where the watch was: the generation the removed watch had reached. A watch
+/// added again there starts above it, so a generation the hub saw before the removal (in a
+/// `decide` or a `propose-query`) can never match the new watch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Tombstone {
+    generation: u64,
+    removed_at: String,
+    /// Keys this binary does not know, kept like the other records'.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn tombstone_path(dir: &Path) -> PathBuf {
+    dir.join("removed.json")
+}
+
+/// Whether a file is one of the lock files, which a removal leaves in place: another process may be
+/// waiting on one, and deleting it would let that process lock a file nobody else sees.
+fn is_lock(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "lock")
+}
+
+/// Delete everything below `dir` that is not a lock file, and the tombstone when `keep_tombstone` is
+/// false. Directories left empty go too. Answers how many files were deleted.
+fn sweep(dir: &Path, keep_tombstone: bool) -> Result<usize, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    let mut deleted = 0;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        let path = entry.path();
+        // The type of the entry itself: a symlink to a directory is a link to delete, never a
+        // directory to go into, so nothing outside the watch's own directory is touched.
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            // Renamed away (a writer's staging file) since it was listed: gone, which is what is wanted.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        if kind.is_dir() {
+            deleted += sweep(&path, false)?;
+            // Not empty when a lock file is in it: that one stays.
+            let _ = std::fs::remove_dir(&path);
+        } else if is_lock(&path) || (keep_tombstone && path == tombstone_path(dir)) {
+            continue;
+        } else {
+            match std::fs::remove_file(&path) {
+                Ok(()) => deleted += 1,
+                // A staging file a writer renamed into place, or removed, between the listing and here.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("cannot delete {}: {e}", path.display())),
+            }
+        }
+    }
+    Ok(deleted)
+}
+
+/// Whether the repository has a directory at all: a watch that was never there must not get one
+/// made by the lock files a removal would take.
+pub(super) fn has_dir(state: &Path, slug: &str, repo: &str) -> Result<bool, String> {
+    Ok(dir(state, slug, repo)?.is_dir())
+}
+
+/// Write a watch that is not there yet; refused when the repository already has one. Anything an
+/// earlier removal left is cleared first, and the generation starts above the removed watch's.
+/// Answers the watch as written.
+pub(super) fn create_watch(ctx: &Context, watch: &Watch) -> Result<Watch, String> {
     let dir = dir(&ctx.state, &ctx.repo.slug, &watch.repo)?;
+    // Before the lock file makes it: a directory that was there is a watch that was.
+    let existed = dir.is_dir();
     let _lock = crate::infra::fs::lock(&dir.join("watch.lock"))?;
     if read::<serde_json::Value>(&watch_path(&dir))?.is_some() {
         return Err(format!(
@@ -137,7 +223,174 @@ pub(super) fn create_watch(ctx: &Context, watch: &Watch) -> Result<(), String> {
             watch.repo
         ));
     }
-    crate::infra::fs::write_json(&watch_path(&dir), watch)
+    let mut watch = watch.clone();
+    // A tombstone that cannot be read stops the add: starting at 1 could match what the hub judged
+    // under the removed watch.
+    if let Some(tombstone) = read::<Tombstone>(&tombstone_path(&dir))? {
+        watch.generation = watch.generation.max(tombstone.generation.saturating_add(1));
+    }
+    if existed {
+        // Something was here (a removed watch, or one whose record was lost before it was removed, which
+        // leaves the tombstone behind what it had reached): only a directory that is new starts at 1.
+        // The floor is the unreadable watch's, above anything the old one can have had.
+        watch.generation = watch
+            .generation
+            .max(unreadable_generation(&dir).saturating_add(1));
+    }
+    // What a removal that was interrupted left, and what a write that ran outside its lock (a
+    // decision, a poll record) put back while it ran: none of it is this watch's.
+    sweep(&dir, true)?;
+    // The tombstone stays: the next removal raises it, and it is what keeps a generation from repeating.
+    crate::infra::fs::write_json(&watch_path(&dir), &watch)?;
+    Ok(watch)
+}
+
+/// Delete a watch and what it recorded, leaving the lock files and a tombstone. The caller holds
+/// the fetch and advance locks. `nonce`, when given, is the identity of the watch the caller
+/// meant: a watch that has another one (it was removed and added again meanwhile) is refused,
+/// nothing deleted.
+///
+/// The tombstone is written while the watch is still there, then `watch.json` goes, then the
+/// rest: the watch leaves every list in one step, a removal that fails part way never leaves a
+/// watch that can be started with half its records, and a repeated removal finishes the job. A
+/// watch whose record cannot be read has lost its generation: the tombstone takes the highest of
+/// what its issue records show, the time in milliseconds (above any count of edits) and one more than
+/// the tombstone before it, so it is above what the watch can have had, even when two such
+/// removals fall in the same moment.
+pub(super) fn remove_watch(ctx: &Context, repo: &str, nonce: Option<&str>) -> Result<(), String> {
+    let dir = dir(&ctx.state, &ctx.repo.slug, repo)?;
+    let _lock = crate::infra::fs::lock(&dir.join("watch.lock"))?;
+    let earlier = read::<Tombstone>(&tombstone_path(&dir))
+        .ok()
+        .flatten()
+        .map(|t| t.generation);
+    let generation = match read::<Watch>(&watch_path(&dir)) {
+        Ok(Some(watch)) => {
+            check_nonce(repo, nonce, Some(&watch.nonce))?;
+            watch.generation.max(earlier.unwrap_or(0))
+        }
+        Ok(None) => {
+            // A watch the caller named is not here to be removed, and what is left of one is not theirs to clear.
+            if nonce.is_some() {
+                return Err(format!("{repo} is not watched"));
+            }
+            // Leftovers of a removal that did not finish are cleared; with none, there is nothing here.
+            // The watch may have been added again since the tombstone and have gone above it: the
+            // floor is the unreadable watch's, taken before the records that show it are deleted.
+            if !has_leftovers(&dir, true)? {
+                return Err(format!("{repo} is not watched"));
+            }
+            let floor = unreadable_generation(&dir).max(earlier.map_or(0, |g| g.saturating_add(1)));
+            // The floor is kept before anything is deleted: an interruption in between leaves it.
+            write_tombstone(&dir, floor)?;
+            sweep(&dir, true)?;
+            return Ok(());
+        }
+        Err(_) => {
+            // Unreadable, so not confirmable as the watch that was shown: refused before anything is swept.
+            check_nonce(repo, nonce, None)?;
+            unreadable_generation(&dir).max(earlier.map_or(0, |g| g.saturating_add(1)))
+        }
+    };
+    write_tombstone(&dir, generation)?;
+    std::fs::remove_file(watch_path(&dir))
+        .map_err(|e| format!("cannot delete {}: {e}", watch_path(&dir).display()))?;
+    sweep(&dir, true)?;
+    Ok(())
+}
+
+/// Refuse a removal meant for another watch than the one that is there. With no nonce asked for,
+/// anything goes; with one, a watch that is gone or cannot be read does not match.
+pub(super) fn check_nonce(
+    repo: &str,
+    wanted: Option<&str>,
+    actual: Option<&str>,
+) -> Result<(), String> {
+    match (wanted, actual) {
+        (None, _) => Ok(()),
+        (Some(wanted), Some(actual)) if wanted == actual => Ok(()),
+        _ => Err(format!(
+            "{repo} is not the watch that was shown: it was removed and added again, or it cannot be read. Look at it again"
+        )),
+    }
+}
+
+fn write_tombstone(dir: &Path, generation: u64) -> Result<(), String> {
+    // What another version wrote in it stays.
+    let extra = read::<Tombstone>(&tombstone_path(dir))
+        .ok()
+        .flatten()
+        .map(|t| t.extra)
+        .unwrap_or_default();
+    crate::infra::fs::write_json(
+        &tombstone_path(dir),
+        &Tombstone {
+            generation,
+            removed_at: stamp(),
+            extra,
+        },
+    )
+}
+
+/// Whether `path` is a regular file itself, not a link to one: what is read as a record of this
+/// watch must be in its own directory.
+fn is_plain_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// Whether the watch's `issues` directory is a link: another place's records, not this watch's.
+fn issues_is_link(dir: &Path) -> bool {
+    std::fs::symlink_metadata(issues_dir(dir)).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Whether anything of a watch is left below `dir` that `sweep` would delete.
+fn has_leftovers(dir: &Path, keep_tombstone: bool) -> Result<bool, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        let path = entry.path();
+        let is_dir = entry.file_type().is_ok_and(|k| k.is_dir());
+        if is_dir {
+            if has_leftovers(&path, false)? {
+                return Ok(true);
+            }
+        } else if !(is_lock(&path) || keep_tombstone && path == tombstone_path(dir)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A generation above any the watch can have had, for a watch whose record is gone: the highest of
+/// its issue records' and the clock's milliseconds. Edits are a person's, so they cannot count
+/// faster than the clock does in milliseconds; seconds could be outpaced by an add and an edit
+/// in one. Records are read as plain JSON, so one the binary cannot parse as a whole still shows its number.
+fn unreadable_generation(dir: &Path) -> u64 {
+    let mut highest = crate::infra::clock::now_millis();
+    let entries = if issues_is_link(dir) {
+        None
+    } else {
+        std::fs::read_dir(issues_dir(dir)).ok()
+    };
+    if let Some(entries) = entries {
+        for path in entries.flatten().map(|e| e.path()) {
+            if !is_plain_file(&path) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let generation = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("generation").and_then(serde_json::Value::as_u64));
+            highest = highest.max(generation.unwrap_or(0));
+        }
+    }
+    highest
 }
 
 /// Change a watch as one step: read it, let `change` edit it, write it. `change` says whether
@@ -167,6 +420,54 @@ pub(super) fn load_issue(
     read(&issue_path(&dir(state, slug, repo)?, number))
 }
 
+/// Each issue record of a repository, read on its own, by number order of the names. An error
+/// only when the directory cannot be read.
+fn each_issue(
+    state: &Path,
+    slug: &str,
+    repo: &str,
+) -> Result<Vec<Result<IssueRecord, String>>, String> {
+    let repo_dir = dir(state, slug, repo)?;
+    if issues_is_link(&repo_dir) {
+        return Err(format!(
+            "{} is a symbolic link: refused",
+            issues_dir(&repo_dir).display()
+        ));
+    }
+    let dir = issues_dir(&repo_dir);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    let mut issues = Vec::new();
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                issues.push(Err(format!("cannot read {}: {e}", dir.display())));
+                continue;
+            }
+        };
+        let named_by_number = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.parse::<u64>().is_ok());
+        if !is_plain_file(&path)
+            || path.extension().is_none_or(|ext| ext != "json")
+            || !named_by_number
+        {
+            continue;
+        }
+        match read::<IssueRecord>(&path) {
+            Ok(Some(record)) => issues.push(Ok(record)),
+            Ok(None) => {}
+            Err(e) => issues.push(Err(e)),
+        }
+    }
+    Ok(issues)
+}
+
 /// Every issue record of a repository, by number. An error when the directory or a record
 /// cannot be read: what is decided from the list must not take a record it could not read for one
 /// that is not there.
@@ -175,30 +476,33 @@ pub(super) fn list_issues(
     slug: &str,
     repo: &str,
 ) -> Result<Vec<IssueRecord>, String> {
-    let dir = issues_dir(&dir(state, slug, repo)?);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
-    };
-    let mut issues = Vec::new();
-    for entry in entries {
-        let path = entry
-            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
-            .path();
-        let named_by_number = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.parse::<u64>().is_ok());
-        if !path.is_file() || path.extension().is_none_or(|ext| ext != "json") || !named_by_number {
-            continue;
-        }
-        if let Some(record) = read::<IssueRecord>(&path)? {
-            issues.push(record);
+    let mut issues = each_issue(state, slug, repo)?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    issues.sort_by_key(|i| i.number);
+    Ok(issues)
+}
+
+/// The issue records that can be read, and how many could not: for a removal, which must not be
+/// stopped by one broken record and says so instead.
+pub(super) fn list_issues_lenient(
+    state: &Path,
+    slug: &str,
+    repo: &str,
+) -> Result<(Vec<IssueRecord>, usize), String> {
+    // Another place's records are not this watch's: a linked directory is skipped, and counted as unreadable.
+    if issues_is_link(&dir(state, slug, repo)?) {
+        return Ok((Vec::new(), 1));
+    }
+    let (mut issues, mut unreadable) = (Vec::new(), 0);
+    for record in each_issue(state, slug, repo)? {
+        match record {
+            Ok(record) => issues.push(record),
+            Err(_) => unreadable += 1,
         }
     }
     issues.sort_by_key(|i| i.number);
-    Ok(issues)
+    Ok((issues, unreadable))
 }
 
 /// Change one issue record as one step. `change` gets the record as it is (`None` when there is
