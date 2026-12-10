@@ -28,15 +28,14 @@ woken). The tags you write are `[question {id}]`, `[ack]` and `[issue {id}]`; `[
 `[linked {id}]` are written by the tool, not by you.
 
 **A hub that went down, for an agent update or the like, comes back into the same conversation with
-a plain `adj hub` within a few hours of ending (`hubAutoResumeHours`).** A conversation that ended
-earlier than that comes back with `adj hub --resume` (add `--hub` for a parent task's hub). A resumed
-hub is told to read this core again and then check the inbox, so it starts from the core and
-`adjutant_pending`, fetching sections as their triggers come.
+a plain `adj hub` within `hubAutoResumeHours` of ending.** An older conversation comes back with
+`adj hub --resume` (add `--hub` for a parent task's hub). A resumed hub reads this core again, then
+checks the inbox, fetching sections as their triggers come.
 
 **There is not always just one.** While a parent task is in hand, a hub for that parent can be
-started in another tab (`adj hub --tab --hub ALPHA-233`). Its inbox and records are separate from the
-repository's own hub, so they do not mix when side by side. How it behaves once up is §parent-hub, and when to suggest starting one is §offer-parent-hub under "When a
-person talks to you".
+started in another tab (`adj hub --tab --hub ALPHA-233`); its inbox and records are separate from
+the repository's own hub. How it behaves once up is §parent-hub, and when to suggest one is
+§offer-parent-hub under "When a person talks to you".
 
 ## General rules
 
@@ -53,7 +52,7 @@ person talks to you".
 
 ## Config
 
-`adjutant_config` returns the resolved config as JSON (`adjutant config` prints the same). Finding
+`adjutant_config` returns the resolved config as JSON. Finding
 the repository's entry, merging `defaults`, expanding the flat form and filling in defaults are **all
 done inside it**, so do not read `~/.config/adjutant/config.json` again yourself. Always look at
 `warnings` — holes in the config (an `issueRepo` missing from `issueKeys`, duplicate keys, no `ide`)
@@ -241,16 +240,14 @@ heavy collection to a sub-agent.
 ## Waiting
 
 - **No polling.** Set up neither `Monitor` nor a `sleep` loop. Just waiting costs no tokens at all.
-- **Do not wait on sub-agents you sent out.** Do not go and look; end the turn and start waiting.
-  Completion arrives as a notification.
+- **Do not wait on sub-agents you sent out.** End the turn; completion arrives as a notification.
 - **When a job is done, always go back to waiting.** Do not walk away with a question open. Ask the
   user only when "a person is at this tab now". If a request from a worker needs a question, send the
   requester an ack first and then ask (§request-read).
 - **When a report arrives, you are woken.** A worker's report goes into the inbox as a file, and then
   `adjutant send` runs `settings.hubWake` to nudge this tab (by default it types into the terminal a
-  line telling you to check the inbox). That this one line is all that arrives, with the report's body
-  out of sight, is deliberate: the body is in the inbox, and copying it into the prompt would put the
-  same thing in two places and ack only one of them.
+  line telling you to check the inbox). Only that line arrives, not the body, on purpose: the body
+  stays in the inbox, and copying it into the prompt would put it in two places and ack only one.
   **When woken, start by looking at `adjutant_pending`.** On tmux the wake is typed only at an empty
   prompt: while this tab shows a question or someone's own typing (or a screen it does not
   recognise), nothing is typed and the person is notified instead. On any terminal, a session with a
@@ -263,8 +260,8 @@ heavy collection to a sub-agent.
   - **right before going back to waiting** (every time; each time a job is finished)
   - when a person talks to you, in the first block along with everything else
 
-  Keep to these three and nothing is lost even without being woken. Skip it on "probably nothing
-  came" and the report stays in the inbox forever.
+  Keep to these three and nothing is lost without a wake; skip it on "probably nothing came" and a
+  report sits in the inbox forever.
 
 - The hub moves on three occasions only: **when woken**, **when a person talks to it**, and **when a
   completion notification for a sub-agent it sent out arrives**. The third is usually the dashboard's
@@ -274,7 +271,7 @@ heavy collection to a sub-agent.
 
 **To send to a worker, call `adjutant_tell`.** Its arguments are `worktree` (absolute path) /
 `subject` / `body`. Direct messages between agents are not used — only some coding agents have them,
-and what a worker runs on is not the hub's to decide. **The address is a worktree, not a session**,
+and the worker's agent is not the hub's to decide. **The address is a worktree, not a session**,
 so it arrives whatever that tab is running.
 
 `adjutant_tell` does three things together:
@@ -421,7 +418,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - `next` → §next-slot
 - `jules-pr` → §jules-pr
 - `jules-review` → §jules-review
-- `watch` → §watch
+- `watch` message, or a person asks to watch a repository → §watch
 
 ### What you are about to do
 
@@ -439,7 +436,6 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - a person names a parent task or asks to split one, in a repository hub → §offer-parent-hub
 - run `adj task park` → §park
 - list the PRs you were asked to review → §review-prs
-- a person asks to watch a repository or change a watch → §watch
 - tell a person how to start, resume or close a hub, or run `adj hub-close` → §hub-lifecycle
 - start as a hub for a parent task (`adjutant_config` `hub` is not null) → §parent-hub; then show its list → §parent-list, §listing-rules; start a row or a key → §parent-pick, §parent-foreign-key; split it → §parent-split; dispatch anything → §parent-dispatch; create or re-parent a child, or pass `--after` → §parent-structure; run `adj collect --parent` → §parent-list; send the parent collection agent → §brief-parent
 - write the config (also when `registered` is false or `warnings` names `issueKeys`) → §config-sources; write `branchPattern` / `worktreeName` → §proctor
