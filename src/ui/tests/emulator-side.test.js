@@ -293,7 +293,7 @@ test('the panel reads the list often while something starts, posts with the toke
   assert.match(view, /emuSide\.avds\.some\(a => a\.launching\) \|\| Date\.now\(\) < emuSide\.fastUntil/);
   assert.ok(E.EM_FAST_POLL_MS < E.EM_POLL_MS);
   assert.match(view, /method: 'POST', headers: \{ 'X-Adjutant-Token': TOKEN, 'Content-Type': 'application\/json' \}/);
-  assert.match(view, /if \(!v \|\| !confirm\(emStopConfirm\(v\.entry\.name\)\)\) return;/);
+  assert.match(view, /if \(!v \|\| !\(await emuAskStop\(v\.entry\.name\)\)\) return;/);
   assert.match(view, /emuSide\.frame\.rename\(from, to\);/);
   // The renamed tab's pane is made before the frame is told, and the old one goes after.
   const apply = view.slice(view.indexOf('function emuApplyData'));
@@ -332,8 +332,25 @@ test('a list asked before a change is not applied, and the new tab is selected a
   assert.match(view, /const asked = emuSide\.mutations;/);
   assert.match(view, /if \(asked !== emuSide\.mutations\) stale = true;\s*else if/);
   assert.match(view, /if \(stale && gen === emuSide\.gen && emuSide\.shown\) return emuReadList\(\);/);
-  assert.match(view, /emuSide\.frame\.select\(emPlaceholderId\(name\)\);\s*emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
+  assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
   assert.match(view, /emuSide\.frame\.setIds\(emIds\(list\), emuSide\.frame\.addedOn\(\)\)/);
   const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
   assert.match(dismiss, /\.emu-empty:not\(\[hidden\]\) \.emu-launch'\) \|\| emuEl\(\)\.querySelector\('\.st-tab\[tabindex="0"\]'\)/);
+});
+
+test('ending an emulator is asked in the page, as closing a worker is, and no file of the panel opens a browser prompt', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /if \(!v \|\| !\(await emuAskStop\(v\.entry\.name\)\)\) return;/);
+  assert.match(view, /dialog\.addEventListener\('close', \(\) => resolve\(dialog\.returnValue === 'stop'\), \{ once: true \}\);\s*dialog\.showModal\(\);/);
+  const body = read('page-body.html');
+  const dialog = body.slice(body.indexOf('<dialog id="emulator-stop-dialog">'));
+  const only = dialog.slice(0, dialog.indexOf('</dialog>'));
+  // Cancel is the default and the one with the focus; only the button that says so ends it.
+  assert.match(only, /value="cancel" class="btn-m3-text" autofocus/);
+  assert.match(only, /value="stop" class="btn-m3-danger"/);
+  assert.strictEqual((only.match(/value="stop"/g) || []).length, 1);
+  for (const f of ['emulator-side.js', 'emulator-side-view.js', 'side-tabs.js', 'side-tabs-view.js', 'side-tools.js', 'side-tools-view.js']) {
+    assert.ok(!/(^|[^.\w])(window\.)?(confirm|alert|prompt)\(/m.test(read(f).replace(/\/\*[\s\S]*?\*\//g, '')), `${f} asks with a browser prompt`);
+  }
+  assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);/);
 });

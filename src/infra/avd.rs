@@ -163,14 +163,15 @@ pub fn emulator_from_env() -> Option<PathBuf> {
 
 // ── starting ─────────────────────────────────────────────────────────
 
-/// Start `binary -avd <name> -no-window` apart from this process, with its output in `log`
-/// (made empty first). The caller waits for the child.
+/// Start `binary -avd <name> -no-window` apart from this process, with its output in `log`, which is
+/// made new (an existing file is an error). The caller waits for the child.
 pub fn spawn(binary: &Path, name: &str, log: &Path) -> std::io::Result<Child> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
+    // Never an existing file: it may be the log of an emulator that is still running.
+    options.create_new(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -402,9 +403,15 @@ impl Launches {
     }
 }
 
-/// The log of an attempt: its own file, so that an old child's output is not mixed into a new one's.
+/// The log of an attempt: its own file, so that an old child's output is not mixed into a new one's. The number
+/// of attempts starts again with each process, and an emulator started by an earlier one may still be writing, so
+/// the name has this process's id in it too (and `spawn` never opens a file that exists).
+///
+/// Starting an AVD that an earlier process started and that still runs is not prevented here: discovery shows it
+/// running and the start is refused, and where it does not show yet the emulator itself refuses a second instance
+/// of a running AVD, which shows as a failed start.
 pub fn log_path(dir: &Path, name: &str, attempt: u64) -> PathBuf {
-    dir.join(format!("{name}-{attempt}.log"))
+    dir.join(format!("{name}-{}-{attempt}.log", std::process::id()))
 }
 
 /// Start the AVD `name`, once the refusals have been looked at, and note it in `launches`. `known` are
@@ -469,7 +476,7 @@ pub fn launch(
     Ok(())
 }
 
-/// The logs of this AVD's earlier attempts (`<name>-<n>.log` but `keep`), best effort.
+/// The logs of this AVD's earlier attempts (`<name>-<pid>-<n>.log` but `keep`), best effort.
 fn remove_old_logs(dir: &Path, name: &str, keep: &Path) {
     let prefix = format!("{name}-");
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -479,12 +486,18 @@ fn remove_old_logs(dir: &Path, name: &str, keep: &Path) {
         let path = entry.path();
         let file = entry.file_name();
         let Some(file) = file.to_str() else { continue };
-        let number = file
+        let numbers = file
             .strip_prefix(&prefix)
             .and_then(|r| r.strip_suffix(".log"));
-        if path != keep
-            && number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        {
+        // `<pid>-<attempt>`, both numbers: another AVD whose name goes on with a dash is not matched.
+        let ours = numbers.is_some_and(|n| {
+            let mut parts = n.split('-');
+            let digits = |p: Option<&str>| {
+                p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            };
+            digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+        });
+        if path != keep && ours {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -772,7 +785,10 @@ mod tests {
         assert_eq!(launches.view("A").failed.as_deref(), Some("second"));
         let dir = Path::new("/logs");
         assert_ne!(log_path(dir, "A", first), log_path(dir, "A", second));
-        assert_eq!(log_path(dir, "A", 7), PathBuf::from("/logs/A-7.log"));
+        assert_eq!(
+            log_path(dir, "A", 7),
+            PathBuf::from(format!("/logs/A-{}-7.log", std::process::id()))
+        );
     }
 
     #[cfg(unix)]
@@ -780,22 +796,34 @@ mod tests {
     fn earlier_logs_of_an_avd_are_removed_when_it_starts_again_and_other_files_are_not() {
         let dir = tempfile::tempdir().unwrap();
         for f in [
+            "A-10-1.log",
+            "A-11-2.log",
             "A-1.log",
-            "A-2.log",
             "A-b-3.log",
-            "B-1.log",
+            "A-b-4-5.log",
+            "B-1-1.log",
             "A.log",
             "A-x.log",
         ] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
-        remove_old_logs(dir.path(), "A", &dir.path().join("A-5.log"));
+        remove_old_logs(dir.path(), "A", &dir.path().join("A-10-5.log"));
         let mut left: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, ["A-b-3.log", "A-x.log", "A.log", "B-1.log"]);
+        assert_eq!(
+            left,
+            [
+                "A-1.log",
+                "A-b-3.log",
+                "A-b-4-5.log",
+                "A-x.log",
+                "A.log",
+                "B-1-1.log"
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -1001,5 +1029,23 @@ mod tests {
         std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o611)).unwrap();
         std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(find_emulator(&[other, owner.clone()]), Some(owner));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_exists_is_never_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_emulator(dir.path(), "exit 0");
+        let log = dir.path().join("A-1-1.log");
+        std::fs::write(&log, "what a running emulator wrote").unwrap();
+        let r = spawn(&bin, "A", &log);
+        assert_eq!(
+            r.err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "what a running emulator wrote"
+        );
     }
 }

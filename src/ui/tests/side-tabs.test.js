@@ -9,7 +9,7 @@ const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ctx = vm.createContext({});
 for (const f of ['util.js', 'side-tools.js', 'side-tabs.js']) vm.runInContext(read(f), ctx, { filename: f });
 const T = vm.runInContext(`({ SIDE_TOOLS, ST_ACTIONS, stNew, stSync, stSelect, stMove, stClose, stSplitRight, stMoveLeft, stUnsplit, stApply, stChosen, stFits, stLayout,
-  stFolded, stMenu, stRename, stAddMenuHtml, stRows, stVisible, stSideOf, stRowHtml, stMenuHtml, stNeighbour, stTabId, stPaneId })`, ctx);
+  stFolded, stMenu, stRename, stPlace, stAddMenuHtml, stRows, stVisible, stSideOf, stRowHtml, stMenuHtml, stNeighbour, stTabId, stPaneId })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
 
@@ -253,4 +253,20 @@ test('new tabs go to the side the add button was used on, if that side is there'
   // Selecting the new one makes it the shown tab of its side and the side in use.
   const added = T.stSelect(T.stSync(split, ['a', 'b', 'c', 'd'], 'right'), 'd');
   assert.deepStrictEqual([added.focus, added.right.sel], ['right', 'd']);
+});
+
+test('a tab that is there already goes to the side that was used, is selected and has the side', () => {
+  // `launch-A` is on the left; the right side's add button is used to start it again.
+  const s = T.stSplitRight(T.stSync(T.stNew(), ['launch-A', 'b', 'c']), 'c');
+  const moved = T.stPlace(s, 'launch-A', 'right');
+  assert.deepStrictEqual(shape(moved), { l: ['b'], ls: 'b', r: ['c', 'launch-A'], rs: 'launch-A', f: 'right' });
+  // And back, from the left's button.
+  assert.deepStrictEqual(shape(T.stPlace(moved, 'launch-A', 'left')), { l: ['b', 'launch-A'], ls: 'launch-A', r: ['c'], rs: 'c', f: 'left' });
+  // Already there: only selected, and the side is the one in use.
+  assert.deepStrictEqual(shape(T.stPlace(s, 'b', 'left')), { l: ['launch-A', 'b'], ls: 'b', r: ['c'], rs: 'c', f: 'left' });
+  // No right side: the left. The only tab of the left stays where it is.
+  assert.deepStrictEqual(shape(T.stPlace(three(), 'c', 'right')).l, ['a', 'b', 'c']);
+  const lone = T.stSplitRight(T.stSync(T.stNew(), ['x', 'y']), 'y');
+  assert.deepStrictEqual(shape(T.stPlace(lone, 'x', 'right')), { l: ['x'], ls: 'x', r: ['y'], rs: 'y', f: 'left' });
+  assert.strictEqual(T.stPlace(s, 'zzz', 'right'), s);
 });

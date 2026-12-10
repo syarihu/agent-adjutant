@@ -199,6 +199,8 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
       onChange(info());
     },
     select: id => set(stSelect(st, id)),
+    /* A tab that is there already goes to the side whose add button was used last, and is selected. */
+    place: id => set(stPlace(st, id, addSide)),
     /* The side whose add button was used last. */
     addedOn: () => addSide,
     /* A tab whose id has changed keeps its place and its selection. The pane of the new id has to be there (`paneOf`). */

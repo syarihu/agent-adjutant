@@ -49,6 +49,20 @@ function stSync(s, ids, side = 'left') {
   });
 }
 
+/* The tab `id`, which is there already, goes to the side the person used (the right only if there is one) and is the one shown and in use there. The
+   left keeps one tab at least: the only tab of the left is not moved, only selected. */
+function stPlace(s, id, side) {
+  const from = stSideOf(s, id);
+  if (!from) return s;
+  const to = side === 'right' && s.right.tabs.length ? 'right' : 'left';
+  if (from === to || (from === 'left' && s.left.tabs.length < 2)) return stSelect(s, id);
+  return stNormal({
+    left: stSide(from === 'left' ? s.left.tabs.filter(t => t !== id) : [...s.left.tabs, id], to === 'left' ? id : s.left.sel),
+    right: stSide(from === 'right' ? s.right.tabs.filter(t => t !== id) : [...s.right.tabs, id], to === 'right' ? id : s.right.sel),
+    focus: to,
+  });
+}
+
 /* A tab whose id has changed (a screen that was a placeholder for an emulator that was starting and is the emulator now): it keeps its place, its
    side, its selection and the focus. An id that is not a tab, or a new one that is a tab already, changes nothing. */
 function stRename(s, from, to) {

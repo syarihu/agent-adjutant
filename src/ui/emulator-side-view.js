@@ -341,7 +341,8 @@ function emuLaunch(name) {
       emuStatus('');
       emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, launching: true, busy: true, failed: null } : a)), sdk: emuSide.sdk });
       // The keyboard goes to the new tab, which the menu it was chosen from has let go of.
-      emuSide.frame.select(emPlaceholderId(name));
+      // On the side whose ＋ was used, selected and with the keyboard: a retry of a failed start reuses its tab, which may be on the other side.
+      emuSide.frame.place(emPlaceholderId(name));
       emuSide.frame.focusTab(emPlaceholderId(name));
       emuReadList().then(emuSchedule);
     } catch {
@@ -350,11 +351,23 @@ function emuLaunch(name) {
   });
 }
 
+/* Asked in the page, as a worker's tab is before it is closed (actions.js), not with confirm(): the macOS app's web view answers that with no, unasked.
+   Only the button that says so ends it: cancel, Escape and the header's close all leave the emulator running. */
+function emuAskStop(name) {
+  const dialog = document.getElementById('emulator-stop-dialog');
+  document.getElementById('emulator-stop-text').textContent = emStopConfirm(name);
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'stop'), { once: true });
+    dialog.showModal();
+  });
+}
+
 /* An emulator is ended, after the person has said yes: it goes from the list when it has gone, which is read often meanwhile. */
 function emuStop(id) {
   return emuOnce(`stop:${id}`, [], async () => {
     const v = emuSide.views.get(id);
-    if (!v || !confirm(emStopConfirm(v.entry.name))) return;
+    if (!v || !(await emuAskStop(v.entry.name))) return;
     emuStatus('終了しています…');
     try {
       const { status } = await emuPost('/api/emulators/stop', { id });
