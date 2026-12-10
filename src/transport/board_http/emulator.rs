@@ -92,8 +92,8 @@ mod imp {
     const MIN_SIDE: u32 = 16;
     const MAX_SIDE: u32 = 4096;
 
-    /// How long the emulator may take to answer a touch, a key or the status. It is on this
-    /// machine: an answer that takes this long is not coming.
+    /// How long the emulator may take to answer a touch, a key or the status, each wait and the
+    /// whole call. It is on this machine: an answer that takes this long is not coming.
     const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
     /// Silence this long is answered with a ping, and three in a row end the connection (as the
@@ -485,6 +485,18 @@ mod imp {
             }
             shutdown(&self.wire);
         }
+
+        /// Write a frame of the stream (a picture, a note), unless the close frame has been
+        /// claimed. `closing` is read under the lock the frame is written with, and the close
+        /// frame is written under it too, so nothing of the stream follows the close frame.
+        fn send_open(&self, frame: &[u8]) -> std::io::Result<()> {
+            let mut stream = self.wire.lock().unwrap_or_else(|e| e.into_inner());
+            if self.closing.load(Ordering::SeqCst) {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            stream.write_all(frame)?;
+            stream.flush()
+        }
     }
 
     /// The screen connection and the thread that reads it.
@@ -573,15 +585,16 @@ mod imp {
     fn write_screen(shared: &Shared) {
         while let Some((texts, picture)) = shared.mailbox.take() {
             for text in texts {
-                if send(&shared.wire, &ws::encode(ws::OP_TEXT, text.as_bytes())).is_err() {
-                    shutdown(&shared.wire);
+                if shared
+                    .send_open(&ws::encode(ws::OP_TEXT, text.as_bytes()))
+                    .is_err()
+                {
                     return;
                 }
             }
             if let Some(png) = picture
-                && send(&shared.wire, &ws::encode(ws::OP_BINARY, &png)).is_err()
+                && shared.send_open(&ws::encode(ws::OP_BINARY, &png)).is_err()
             {
-                shutdown(&shared.wire);
                 return;
             }
         }
@@ -636,6 +649,10 @@ mod imp {
             input
                 .set_read_timeout(Some(CALL_TIMEOUT))
                 .map_err(|_| (CLOSE_UNREACHABLE, "cannot reach the emulator".to_string()))?;
+            // And the whole of a call, which the read timeout does not bound: an emulator that
+            // keeps sending frames that mean nothing would hold this thread, the way out and the
+            // slot for ever.
+            input.set_call_timeout(Some(CALL_TIMEOUT));
             let device = emulator::status(&mut input).map_err(|e| gone(&e))?;
             let shared = Arc::new(Shared {
                 wire: Arc::clone(wire),
@@ -839,8 +856,9 @@ mod imp {
                         }
                         Ok(Some(ws::Message::Close { code, .. })) => {
                             let code = code.unwrap_or(ws::CLOSE_NORMAL);
-                            self.shared.closing.store(true, Ordering::SeqCst);
-                            let _ = send(wire, &ws::encode_close(code, ""));
+                            // The echo is the one close frame (and what is queued for the page is
+                            // not written after it).
+                            self.shared.close(code, "");
                             return None;
                         }
                         Err(e) => {
@@ -1625,6 +1643,44 @@ mod imp {
             page.send(ws::OP_CLOSE, &1000u16.to_be_bytes());
             while page.frame().is_some() {}
             page.server.join().unwrap().unwrap();
+        }
+
+        #[test]
+        fn nothing_of_the_stream_is_written_after_the_close_frame() {
+            for _ in 0..5 {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (server, _) = listener.accept().unwrap();
+                let shared = Arc::new(Shared {
+                    wire: Arc::new(Mutex::new(server)),
+                    closing: AtomicBool::new(false),
+                    mailbox: Mailbox::default(),
+                    rotation: AtomicU32::new(0),
+                    display_off: AtomicBool::new(false),
+                });
+                // A writer that has pictures queued while the page's close is echoed.
+                let writer = {
+                    let shared = Arc::clone(&shared);
+                    std::thread::spawn(move || {
+                        let picture = ws::encode(ws::OP_BINARY, &[7u8; 200]);
+                        let mut sent = 0;
+                        while shared.send_open(&picture).is_ok() {
+                            sent += 1;
+                        }
+                        sent
+                    })
+                };
+                std::thread::sleep(Duration::from_millis(2));
+                shared.close(1000, "");
+                let sent = writer.join().unwrap();
+                assert!(shared.send_open(b"late").is_err());
+                let mut got = Vec::new();
+                client.read_to_end(&mut got).unwrap();
+                // `sent` pictures of 204 bytes, and then the close frame, and not a byte more.
+                let picture = 4 + 200;
+                assert_eq!(got.len(), sent * picture + 4, "{sent}");
+                assert_eq!(&got[got.len() - 4..], &[0x88, 0x02, 0x03, 0xe8]);
+            }
         }
 
         #[test]

@@ -26,7 +26,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
@@ -57,6 +57,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// only keeps a peer that answers before it has read the request from filling memory. It is the
 /// order of `grpc::MAX_MESSAGE`, which is the most a caller takes in one piece.
 const MAX_PENDING_BYTES: usize = 20 * 1024 * 1024;
+/// The most events held then, whatever their size: a frame with no data is an event too.
+const MAX_PENDING_EVENTS: usize = 4096;
 
 const T_DATA: u8 = 0x0;
 const T_HEADERS: u8 = 0x1;
@@ -244,6 +246,9 @@ pub struct Connection {
     pending: VecDeque<Event>,
     /// The bytes of data and headers in `pending`.
     pending_bytes: usize,
+    /// What `set_read_timeout` was given, and the time by which the current call must be done.
+    read_timeout: Option<Duration>,
+    deadline: Option<Instant>,
     next_stream: u32,
     last_stream: u32,
     active: u32,
@@ -291,6 +296,8 @@ impl Connection {
             partial: None,
             pending: VecDeque::new(),
             pending_bytes: 0,
+            read_timeout: None,
+            deadline: None,
             next_stream: 1,
             last_stream: 0,
             active: 0,
@@ -303,8 +310,33 @@ impl Connection {
 
     /// How long a read may wait, or `None` to wait for ever. A read that times out fails the
     /// connection, since it may have stopped inside a frame.
-    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        self.read_timeout = timeout;
         self.reader.get_ref().set_read_timeout(timeout)
+    }
+
+    /// The time by which what is being done must be, or `None`. Each read waits no longer than
+    /// what is left of it, so a peer that keeps sending frames that mean nothing (PING,
+    /// SETTINGS, a window update) cannot keep a caller waiting past it: the read that finds it
+    /// passed fails with a timeout, which, like any, ends the connection.
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+    }
+
+    fn apply_deadline(&self) -> Result<(), Error> {
+        let Some(deadline) = self.deadline else {
+            return Ok(());
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the call took too long",
+            )));
+        }
+        let wait = self.read_timeout.map_or(left, |t| t.min(left));
+        self.reader.get_ref().set_read_timeout(Some(wait))?;
+        Ok(())
     }
 
     pub fn stopper(&self) -> Stopper {
@@ -410,7 +442,7 @@ impl Connection {
         let raw = self.read_frame()?;
         if let Some(event) = self.handle(raw)? {
             self.pending_bytes += event.size();
-            if self.pending_bytes > MAX_PENDING_BYTES {
+            if self.pending_bytes > MAX_PENDING_BYTES || self.pending.len() >= MAX_PENDING_EVENTS {
                 return Err(Error::Protocol(
                     "the peer sent too much before its window for the request opened",
                 ));
@@ -450,6 +482,7 @@ impl Connection {
     }
 
     fn read_frame(&mut self) -> Result<RawFrame, Error> {
+        self.apply_deadline()?;
         let mut head = [0u8; 9];
         loop {
             match self.reader.read(&mut head[..1]) {
@@ -963,6 +996,11 @@ pub(crate) mod fake {
         }
     }
 
+    /// A PING frame, which asks for an answer and means nothing else.
+    pub(crate) fn ping_frame() -> Vec<u8> {
+        frame(T_PING, 0, 0, b"12345678")
+    }
+
     /// Run `script` on a thread with the accepted peer, then wait for the client to hang up
     /// before the socket is closed, for the reason `Peer::close` says.
     pub(crate) fn serve(
@@ -984,7 +1022,7 @@ mod tests {
     use super::*;
 
     fn connect(addr: SocketAddr) -> Connection {
-        let c = Connection::connect(addr, Duration::from_secs(5)).unwrap();
+        let mut c = Connection::connect(addr, Duration::from_secs(5)).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         c
     }
@@ -1330,6 +1368,71 @@ mod tests {
         let id = c.open_stream(REQUEST, false).unwrap();
         let sent = c.send_data(id, &vec![7u8; 1 << 20], true);
         assert!(matches!(sent, Err(Error::Protocol(_))), "{sent:?}");
+        drop(c);
+        let _ = server.join();
+    }
+
+    #[test]
+    fn frames_that_carry_nothing_are_counted_too() {
+        let (listener, addr) = listen();
+        let server = serve(listener, |peer| {
+            let req_stream = loop {
+                if let Some((T_HEADERS, _, stream, _)) = peer.step().unwrap() {
+                    break stream;
+                }
+            };
+            // Empty DATA frames take no window and add no bytes, only events.
+            for _ in 0..3 * MAX_PENDING_EVENTS {
+                if peer
+                    .stream
+                    .write_all(&frame(T_DATA, 0, req_stream, &[]))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let mut c = connect(addr);
+        let id = c.open_stream(REQUEST, false).unwrap();
+        let sent = c.send_data(id, &vec![7u8; 1 << 20], true);
+        assert!(matches!(sent, Err(Error::Protocol(_))), "{sent:?}");
+        drop(c);
+        let _ = server.join();
+    }
+
+    #[test]
+    fn a_deadline_ends_a_wait_that_the_peer_keeps_alive_with_frames_that_mean_nothing() {
+        let (listener, addr) = listen();
+        let server = serve(listener, |peer| {
+            peer.read_request();
+            // A PING every 20 ms, for ever (until the client has gone).
+            while peer
+                .stream
+                .write_all(&frame(T_PING, 0, 0, b"12345678"))
+                .is_ok()
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let mut c = connect(addr);
+        c.open_stream(REQUEST, true).unwrap();
+        c.set_deadline(Some(Instant::now() + Duration::from_millis(300)));
+        let started = Instant::now();
+        match c.next_event() {
+            Err(Error::Io(e)) => assert!(
+                matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ),
+                "{e:?}"
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
         drop(c);
         let _ = server.join();
     }

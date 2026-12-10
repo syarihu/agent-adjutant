@@ -44,7 +44,8 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
       const el = sideEl(side);
       const row = rows.find(r => r.side === side);
       el.hidden = !row;
-      if (row) el.querySelector('.st-row').innerHTML = stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel });
+      // A side that is not shown (the right one while the split is folded) holds no tabs and no menu button, so nothing in it can be found or take the keyboard.
+      el.querySelector('.st-row').innerHTML = row ? stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel }) : '';
     }
     // A pane is in the side its tab is in; the ones that are not on screen wait in the left, hidden, with the markup they had.
     for (const id of stAll(st)) {
@@ -62,7 +63,12 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
     noteEl.hidden = !stFolded(st, splitBounds, area);
     noteEl.textContent = noteEl.hidden ? '' : ST_FOLDED_NOTE;
     if (keep?.tab && tabEl(keep.tab)) tabEl(keep.tab).focus({ preventScroll: true });
-    else if (keep?.menu) (sideEl(keep.menu).querySelector('.st-menu-btn') || host.querySelector('.st-tab[tabindex="0"]'))?.focus({ preventScroll: true });
+    else if (keep?.menu) {
+      // The button of the side it was in if that is on screen, else the one that is, else the selected tab: never an element that is hidden.
+      const own = sideEl(keep.menu);
+      const target = (!own.hidden && own.querySelector('.st-menu-btn')) || host.querySelector('.st-side:not([hidden]) .st-menu-btn') || host.querySelector('.st-side:not([hidden]) .st-tab[tabindex="0"]');
+      target?.focus({ preventScroll: true });
+    }
   }
 
   const info = () => ({ layout, visible: stVisible(st, layout), ids: stAll(st), folded: stFolded(st, splitBounds, area) });

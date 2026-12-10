@@ -175,3 +175,14 @@ test('everything that comes from a label or an id is escaped', () => {
   const s = T.stSync(T.stNew(), [evil, 'b']);
   assert.ok(!T.stMenuHtml(s, evil, evil).includes('<img'));
 });
+
+test('a side that is not shown is emptied, and the keyboard is only put back on an element that is on screen', () => {
+  const view = read('side-tabs-view.js');
+  // The right side's row is cleared while the split is folded, so no tab or menu button is left in it to be found.
+  assert.match(view, /el\.querySelector\('\.st-row'\)\.innerHTML = row \? stRowHtml\(row, \{[^}]*\}\) : '';/);
+  // The menu button's focus goes to a side that is shown, never to one that is hidden.
+  const menu = view.slice(view.indexOf('else if (keep?.menu) {'));
+  assert.match(menu, /!own\.hidden && own\.querySelector\('\.st-menu-btn'\)/);
+  assert.match(menu, /\.st-side:not\(\[hidden\]\) \.st-menu-btn/);
+  assert.ok(!/sideEl\(keep\.menu\)\.querySelector\('\.st-menu-btn'\) \|\|/.test(view));
+});

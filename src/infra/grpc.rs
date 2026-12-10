@@ -257,6 +257,8 @@ pub struct Client {
     authority: String,
     /// The value of `authorization`, kept out of `Debug` and of every message.
     bearer: Option<String>,
+    /// How long a unary call may take in all, or none.
+    call_timeout: Option<Duration>,
 }
 
 impl Client {
@@ -266,12 +268,20 @@ impl Client {
             conn: Connection::connect(addr, CONNECT_TIMEOUT)?,
             authority: addr.to_string(),
             bearer: token.map(|t| format!("Bearer {t}")),
+            call_timeout: None,
         })
     }
 
     /// How long a read may wait for the server, or `None` for ever.
-    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
         self.conn.set_read_timeout(timeout)
+    }
+
+    /// How long a unary call may take in all. A read timeout bounds each wait, which a peer that
+    /// keeps sending frames of no meaning (PING, SETTINGS) can renew for ever; this does not
+    /// renew. A call over it fails as a timeout, and the connection is not to be used again.
+    pub fn set_call_timeout(&mut self, timeout: Option<Duration>) {
+        self.call_timeout = timeout;
     }
 
     /// A handle that cancels the current call and closes the connection from another thread.
@@ -301,6 +311,14 @@ impl Client {
     /// A call that takes one message and answers with one. `path` is
     /// `/<package>.<Service>/<Method>`.
     pub fn unary(&mut self, path: &str, request: &[u8]) -> Result<Vec<u8>, Error> {
+        self.conn
+            .set_deadline(self.call_timeout.map(|t| std::time::Instant::now() + t));
+        let answer = self.unary_within(path, request);
+        self.conn.set_deadline(None);
+        answer
+    }
+
+    fn unary_within(&mut self, path: &str, request: &[u8]) -> Result<Vec<u8>, Error> {
         self.start(path, request)?;
         let mut state = State::default();
         let Some(answer) = state.next_message(&mut self.conn)? else {
@@ -365,7 +383,7 @@ mod tests {
     fn client(script: impl FnOnce(&mut Peer) + Send + 'static) -> (Client, JoinHandle<()>) {
         let (listener, addr) = listen();
         let server = serve(listener, script);
-        let client = Client::connect(addr, Some("tok")).unwrap();
+        let mut client = Client::connect(addr, Some("tok")).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
@@ -724,5 +742,33 @@ mod tests {
         stopper.stop();
         assert_eq!(reader.join().unwrap(), (1, true));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_unary_call_has_a_deadline_that_frames_of_no_meaning_do_not_renew() {
+        let (mut c, server) = client(|peer| {
+            peer.read_request();
+            use std::io::Write;
+            while peer
+                .stream
+                .write_all(&crate::infra::h2::fake::ping_frame())
+                .is_ok()
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        c.set_call_timeout(Some(Duration::from_millis(300)));
+        let started = std::time::Instant::now();
+        match c.unary(PATH, b"") {
+            Err(Error::Transport(h2::Error::Io(e))) => {
+                assert!(matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(started.elapsed() < Duration::from_secs(3));
+        finish(c, server);
     }
 }

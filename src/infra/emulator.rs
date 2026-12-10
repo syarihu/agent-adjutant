@@ -224,8 +224,11 @@ pub fn list(dir: &Path) -> std::io::Result<Vec<Emulator>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
+    // An entry that cannot be read from the directory is an error, not an entry left out: a
+    // list that is missing emulators must not pass for the whole.
+    let entries = entries.collect::<std::io::Result<Vec<_>>>()?;
     let mut found: Vec<(u32, PathBuf)> = entries
-        .filter_map(|e| e.ok())
+        .into_iter()
         .filter_map(|e| {
             let pid = pid_of(e.file_name().to_str()?)?;
             Some((pid, e.path()))
