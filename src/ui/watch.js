@@ -16,6 +16,7 @@ const watchUi = {
   last: null,        // { slug, repo }: the watch 「見張り」 opens on next
   item: null,        // { extra, number }: the left issue whose panel is open
   failedOnce: false,
+  acting: new Set(), // slug|repo of a start or stop in flight
   seq: 0,            // numbers the refreshes as they start
   committed: 0,      // the number of the last one taken in
 };
@@ -80,7 +81,6 @@ async function watchPoll(force = false) {
       let changed = json !== watchUi.rowsJson;
       watchUi.rows = rows;
       watchUi.errors = doc.errors || [];
-      watchUi.rowsJson = json;
       watchUi.loaded = true;
       if (at) {
         let d = null;
@@ -89,6 +89,8 @@ async function watchPoll(force = false) {
         const dj = JSON.stringify(d);
         if (dj !== watchUi.detailJson) { watchUi.detail = d; watchUi.detailJson = dj; changed = true; }
       }
+      // Taken as seen only when both reads have: a detail read that failed leaves the list to be drawn by the next poll.
+      watchUi.rowsJson = json;
       watchUi.failedOnce = false;
       if (changed || force) { watchRenderList(); if (watchOn()) render(); watchDialogFollow(); }
     } catch (e) {
@@ -183,10 +185,11 @@ function watchRenderChrome() {
   acts.hidden = false;
   const running = w.state === 'running';
   const canStart = !running && !!w.query;
+  const busy = watchUi.acting.has(`${w.slug}|${w.repo}`);
   acts.innerHTML = `<button type="button" class="m3-icon-button" data-watch-act="edit">${iconHtml('edit', 14)}<span>編集</span></button>`
     + (running
-      ? `<button type="button" class="btn-m3-tonal" data-watch-act="stop">${iconHtml('stop')}<span>停止</span></button>`
-      : `<button type="button" class="btn-m3-primary" data-watch-act="start"${canStart ? '' : ' disabled title="検索条件を確認すると押せる"'}>${iconHtml('play_arrow')}<span>開始</span></button>`);
+      ? `<button type="button" class="btn-m3-tonal" data-watch-act="stop"${busy ? ' disabled' : ''}>${iconHtml('stop')}<span>停止</span></button>`
+      : `<button type="button" class="btn-m3-primary" data-watch-act="start"${canStart && !busy ? '' : busy ? ' disabled' : ' disabled title="検索条件を確認すると押せる"'}>${iconHtml('play_arrow')}<span>開始</span></button>`);
   const lines = [];
   if (w.state === 'pending') {
     lines.push(`<div class="banner-warn" role="status">${iconHtml('warning')}<span>${w.proposedQuery ? 'hub が作った検索条件の確認が終わっていないので、まだ開始できません。内容を見て「この検索条件で確認した」を付けてください。' : 'hub が検索条件を作るのを待っています。できたら、内容を見て確認してください。'}</span><button type="button" class="btn-m3-text" data-watch-act="edit">確認する</button></div>`);
@@ -218,12 +221,18 @@ document.addEventListener('click', async e => {
   if (b.disabled) return;
   const act = b.dataset.watchAct;
   if (act !== 'start' && act !== 'stop') return;
+  // One start or stop of a watch at a time: the renderer dims the buttons while it is in flight, and a second press is refused here too.
+  const key = `${w.slug}|${w.repo}`;
+  if (watchUi.acting.has(key)) return;
+  watchUi.acting.add(key);
   b.disabled = true;
   try {
     await boardApi(`/b/${w.slug}`, watchPathOf(w.repo), { method: 'POST', body: JSON.stringify({ action: act }) });
     note(`adj watch ${act} ${w.repo}`, false, act === 'start' ? '見張りを始めました' : '見張りを止めました');
   } catch (err) {
     note(`adj watch ${act} ${w.repo} → ${err.message}`, true);
+  } finally {
+    watchUi.acting.delete(key);
   }
   await watchPoll(true);
 });

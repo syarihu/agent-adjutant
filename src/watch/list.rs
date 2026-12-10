@@ -34,18 +34,28 @@ pub struct Listed {
 
 fn listed_of(root: &Path, slug: &str, watch: Watch) -> Result<Listed, String> {
     let items = super::items::items(root, slug, &watch.repo)?;
-    let (counts, errors) = count(&items, &|id| lookup_in(root, slug, id));
+    let (counts, mut errors) = count(&items, &|id| lookup_in(root, slug, id));
+    // A poll record that cannot be read is said, not replaced by an empty one: the rest of the watch is still listed.
+    let poll = match store::load_poll(root, slug, &watch.repo) {
+        Ok(poll) => poll,
+        Err(e) => {
+            errors.push(e);
+            None
+        }
+    };
     Ok(Listed {
         state: watch.state(),
-        poll: store::load_poll(root, slug, &watch.repo)?,
+        poll,
         counts,
         errors,
         watch,
     })
 }
 
-/// `list`, with each watch's poll record and counts. Reads every issue record of every watch,
-/// so a caller that wants only the watches (the polling job) asks `list`.
+/// `list`, with each watch's poll record and counts, from the watch list as a whole: an error when the
+/// watches cannot all be read (the board reads them one by one with `list_each` and `overview`). Reads
+/// every issue record of every watch, so a caller that wants only the watches asks `list`. A poll
+/// record that cannot be read is in the watch's `errors`, not a failure.
 pub fn list_all(root: &Path, slug: &str) -> Result<Vec<Listed>, String> {
     list(root, slug)?
         .into_iter()

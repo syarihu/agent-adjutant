@@ -160,15 +160,16 @@ pub fn stop(args: &WatchRepoArgs) -> Result<(), String> {
 
 pub fn list(args: &WatchListArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
-    let watches = watch::list_all(&ctx.state, &ctx.repo.slug)?;
     if args.json {
-        return print_json(&watches);
+        return print_json(&watch::list_all(&ctx.state, &ctx.repo.slug)?);
     }
+    // The plain list says only what the watches' own records say: nothing a poll record holds.
+    let watches = watch::list(&ctx.state, &ctx.repo.slug)?;
     if watches.is_empty() {
         println!("No watches.");
     }
-    for listed in &watches {
-        println!("{} — {}", listed.watch.repo, listed.state.as_str());
+    for watch in &watches {
+        println!("{} — {}", watch.repo, watch.state().as_str());
     }
     Ok(())
 }

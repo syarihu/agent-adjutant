@@ -2795,6 +2795,18 @@ fn a_bad_watch_request_is_a_400_that_changes_nothing() {
     // Missing and mistyped fields.
     assert_eq!(post("/api/watches", json!({"condition": "x"})), 400);
     assert_eq!(post("/api/watches", json!({"repo": "acme/widget"})), 400);
+    // A blank string is absent, not a condition.
+    assert_eq!(
+        post(
+            "/api/watches",
+            json!({"repo": "acme/widget", "condition": "   "})
+        ),
+        400
+    );
+    assert_eq!(
+        post("/api/watches", json!({"repo": "  ", "condition": "x"})),
+        400
+    );
     assert_eq!(
         post(
             "/api/watches",

@@ -34,6 +34,8 @@ fn object(body: &[u8]) -> Result<serde_json::Map<String, Value>, String> {
 fn text(map: &serde_json::Map<String, Value>, key: &str) -> Result<Option<String>, String> {
     match map.get(key) {
         None | Some(Value::Null) => Ok(None),
+        // Blank means absent, as null does: a form that sends an empty field has not said anything.
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => Err(format!("{key} must be a string")),
     }

@@ -3798,3 +3798,38 @@ fn an_owner_directory_that_cannot_be_read_does_not_hide_the_other_owners_watches
     assert_eq!(broken.repo, "other/");
     assert!(broken.error.contains("cannot read"), "{}", broken.error);
 }
+
+#[test]
+fn an_unreadable_poll_record_is_said_in_errors_and_does_not_stop_show_or_list() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    std::fs::write(
+        ctx.state.join("watch/acme-widget/acme/widget/poll.json"),
+        "not json",
+    )
+    .unwrap();
+    // The hub can still read the watch, to make a query for it...
+    let shown = show(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!(shown.watch.repo, REPO);
+    assert!(shown.poll.is_none());
+    assert!(
+        shown.errors.iter().any(|e| e.contains("poll.json")),
+        "{:?}",
+        shown.errors
+    );
+    let listed = list_all(&ctx.state, &ctx.repo.slug).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].errors.iter().any(|e| e.contains("poll.json")));
+    assert_eq!(
+        overview(&ctx.state, &ctx.repo.slug, REPO)
+            .unwrap()
+            .errors
+            .len(),
+        1
+    );
+    // ...but candidates, which the hub acts on, refuse rather than answer from nothing.
+    assert!(candidates(&ctx.state, &ctx.repo.slug, REPO, 10).is_err());
+}

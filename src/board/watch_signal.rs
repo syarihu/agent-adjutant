@@ -164,7 +164,7 @@ fn stamps(candidates: &[watch::Candidate]) -> Vec<Signalled> {
 }
 
 /// Tell the hub about the issues of `repo` that wait for its judgement, when there are any it was
-/// not told about and no message about the repository waits in the inbox. What was told is
+/// not told about and no unread message for the same repository and ask (`candidates`) waits in the inbox. What was told is
 /// recorded in the watch's poll record, and only once the message is in the inbox: one that
 /// could not be left is tried again by the next round.
 pub fn signal_candidates(ctx: &Context, repo: &str) -> Result<Signal, String> {

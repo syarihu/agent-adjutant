@@ -222,7 +222,6 @@ async function watchFormCommit(start) {
     }
   }
   if (!same()) { await watchPoll(true); return; }
-  watchForm.busy = false;
   if (last?.watch) { watchForm.watch = { ...(existing || {}), ...last.watch, state: watchStateOf(last.watch), slug: at.slug }; watchForm.slug = at.slug; }
   if (!existing && last?.watch) {
     watchField(layer, 'repo').disabled = true;
@@ -231,6 +230,8 @@ async function watchFormCommit(start) {
   }
   await watchPoll(true);
   if (!same()) return;
+  // The form is free again only now: until the refresh is in, a second press would act on what is not shown yet.
+  watchForm.busy = false;
   // A condition just saved has no query until the hub makes one: the dialog stays and says so, instead of closing on a watch that waits.
   if (!failed && askedAgain) { watchForm.making = true; watchFormRender(); watchFormAwait(); return; }
   if (!failed && !last?.askError) { dialogStack.closeAll(); return; }

@@ -31,12 +31,20 @@ pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
             *detail = safe_detail(*reason, detail);
         }
     }
-    let (counts, errors) = count(&items, &|id| lookup_in(root, slug, id));
+    let (counts, mut errors) = count(&items, &|id| lookup_in(root, slug, id));
+    // An unreadable poll record is said in `errors`; it does not stop the hub from reading the watch.
+    let poll = match store::load_poll(root, slug, &repo) {
+        Ok(poll) => poll,
+        Err(e) => {
+            errors.push(e);
+            None
+        }
+    };
     Ok(Shown {
         issues,
         errors,
         state: watch.state(),
-        poll: store::load_poll(root, slug, &repo)?,
+        poll,
         counts,
         watch,
     })

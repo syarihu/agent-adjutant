@@ -183,7 +183,8 @@ pub fn items(root: &Path, slug: &str, repo: &str) -> Result<Items, String> {
     let repo = normalize_repo(repo)?;
     let watch =
         store::load_watch(root, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
-    let poll = store::load_poll(root, slug, &repo)?;
+    // A poll record that cannot be read is no answer: nothing is offered as waiting (the caller that lists says why).
+    let poll = store::load_poll(root, slug, &repo).unwrap_or(None);
     let records = store::list_issues(root, slug, &repo)?;
     let title_of = |record: &IssueRecord| {
         store::load_text(root, slug, &repo, record.number)

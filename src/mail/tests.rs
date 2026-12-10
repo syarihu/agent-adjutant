@@ -1529,9 +1529,16 @@ fn a_tag_cannot_take_a_core_header_or_forge_one_and_a_bad_key_writes_nothing() {
         vec![("tag".to_string(), "v --- kind: forged".to_string())]
     );
     // Without tags the message is as it was written before they existed.
+    // Compared without the `at:` line, which is the clock's and may differ between two renders.
+    let without_at = |text: String| -> String {
+        text.lines()
+            .filter(|l| !l.starts_with("at:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     assert_eq!(
-        render_tagged(&a_message("b"), &[]),
-        render_message(&a_message("b"))
+        without_at(render_tagged(&a_message("b"), &[])),
+        without_at(render_message(&a_message("b")))
     );
 }
 
