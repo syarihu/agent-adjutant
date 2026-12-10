@@ -25,7 +25,12 @@ const emuReg = {
 };
 
 const emuEl = () => emuSide.host;
-const emuSend = (v, msg) => { if (msg && v.ws && v.ws.readyState === WebSocket.OPEN) v.ws.send(msg); };
+/* Whether the message was sent: a socket that is still connecting or closed takes nothing. */
+const emuSend = (v, msg) => {
+  if (!msg || !v.ws || v.ws.readyState !== WebSocket.OPEN) return false;
+  v.ws.send(msg);
+  return true;
+};
 
 /* ── one emulator's screen ── */
 
@@ -126,6 +131,8 @@ function emuConnect(v) {
     v.opened = true;
     v.state = 'live';
     emuCover(v, '画面を読み込み中…');
+    // The box may have changed while it connected, and a size sent then was dropped: the stream is asked for the size it has now.
+    emuSendSize(v);
   };
   ws.onmessage = e => {
     if (v.ws !== ws) return;
@@ -209,8 +216,8 @@ function emuSendSize(v) {
   const size = emuSizeOf(v);
   const key = size ? `${size.w}x${size.h}` : '';
   if (!size || key === v.sentSize || v.pane.hidden) return;
-  v.sentSize = key;
-  emuSend(v, emSizeMsg(size.w, size.h));
+  // Recorded only when it went: a socket that is still connecting drops it, and it is sent when it opens.
+  if (emuSend(v, emSizeMsg(size.w, size.h))) v.sentSize = key;
 }
 
 /* ── which screens run ── */
@@ -219,7 +226,8 @@ function emuSendSize(v) {
 function emuSync() {
   const visible = new Set(emuSide.frame?.info().visible || []);
   for (const v of emuSide.views.values()) {
-    const run = emuSide.shown && visible.has(v.id) && v.entry.controllable;
+    // A tab of the browser that is in the background holds none: the server has a few screens to give.
+    const run = emuSide.shown && !document.hidden && visible.has(v.id) && v.entry.controllable;
     if (run && v.state === 'idle') emuConnect(v);
     else if (!run && v.ws) emuDisconnect(v);
   }
@@ -278,7 +286,10 @@ async function emuReadList() {
   try {
     const res = await fetch('/api/emulators', { headers: { 'X-Adjutant-Token': TOKEN } });
     if (!res.ok) throw new Error(String(res.status));
-    const list = emCleanList(await res.json());
+    const body = await res.json();
+    // Anything but a list is a failed read, not an empty list: the tabs and the screens stay as they are.
+    if (!Array.isArray(body)) throw new Error('not a list');
+    const list = emCleanList(body);
     if (gen === emuSide.gen && emuSide.shown) emuApplyList(list);
   } catch {
     // What was shown stays, and the panel says the list is not being kept up to date.
@@ -355,3 +366,11 @@ emuReg.hide = emuHide;
 emuReg.resize = emuResize;
 emuReg.select = () => {};
 emuStrip = sideToolsRegister(emuReg);
+
+/* The browser tab goes to the background: the screens are closed (a finger that is down is cancelled first) so that it does not hold the
+   server's few slots, and the visible ones open again, with the list read at once, when it is back. */
+document.addEventListener('visibilitychange', () => {
+  if (!emuSide.shown) return;
+  emuSync();
+  if (!document.hidden) emuReadList();
+});

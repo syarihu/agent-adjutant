@@ -151,7 +151,7 @@ test('a name from the list is escaped', () => {
 
 test('the page\'s half keeps to the rules: streams only for visible panes, every connection closed on hide, a finger cancelled first', () => {
   const view = read('emulator-side-view.js');
-  assert.match(view, /const run = emuSide\.shown && visible\.has\(v\.id\) && v\.entry\.controllable;/);
+  assert.match(view, /const run = emuSide\.shown && !document\.hidden && visible\.has\(v\.id\) && v\.entry\.controllable;/);
   assert.match(view, /function emuHide\(\) \{[\s\S]*?for \(const v of emuSide\.views\.values\(\)\) \{\s*emuDisconnect\(v\);/);
   assert.match(view, /function emuDisconnect\(v\) \{\s*emuEndPress\(v, 'cancel'\);/);
   assert.match(view, /id: 'emulator'/);
@@ -163,4 +163,29 @@ test('the page\'s half keeps to the rules: streams only for visible panes, every
   const css = read('emulator-side.css');
   assert.match(css, /\.emu-canvas \{[^}]*touch-action: none/);
   assert.ok(E.EM_POLL_MS >= 3000 && E.EM_POLL_MS <= 10000);
+});
+
+test('a size is recorded only when it was sent, and a socket that has just opened is asked for the size it has now', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /const emuSend = \(v, msg\) => \{\s*if \(!msg \|\| !v\.ws \|\| v\.ws\.readyState !== WebSocket\.OPEN\) return false;\s*v\.ws\.send\(msg\);\s*return true;/);
+  assert.match(view, /if \(emuSend\(v, emSizeMsg\(size\.w, size\.h\)\)\) v\.sentSize = key;/);
+  assert.ok(!/v\.sentSize = key;\s*emuSend/.test(view), 'recorded before it was sent');
+  assert.match(view, /ws\.onopen = \(\) => \{[\s\S]*?emuSendSize\(v\);/);
+});
+
+test('a tab of the browser that is in the background holds no screen, and the visible ones come back with it', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /const run = emuSide\.shown && !document\.hidden && visible\.has\(v\.id\)/);
+  assert.match(view, /document\.addEventListener\('visibilitychange', \(\) => \{\s*if \(!emuSide\.shown\) return;\s*emuSync\(\);\s*if \(!document\.hidden\) emuReadList\(\);/);
+});
+
+test('a list read that failed, or is not a list, leaves the tabs and the screens as they are', () => {
+  const view = read('emulator-side-view.js');
+  const read_ = view.slice(view.indexOf('async function emuReadList()'), view.indexOf('/* ── what the strip tells it'));
+  assert.match(read_, /if \(!res\.ok\) throw/);
+  assert.match(read_, /if \(!Array\.isArray\(body\)\) throw/);
+  // The only place the list is applied is after those, and the failure branch applies nothing.
+  assert.strictEqual((read_.match(/emuApplyList\(/g) || []).length, 1);
+  const failure = read_.slice(read_.indexOf('} catch {'));
+  assert.ok(!failure.includes('emuApplyList') && !failure.includes('emuDestroy') && !failure.includes('emuDisconnect'));
 });

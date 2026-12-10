@@ -52,6 +52,12 @@ const FRAME_OUT: usize = 64 * 1024;
 /// a write that stops for this long is a peer that has stopped reading.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The most of the peer's data that is held for `next_event` while a send waits for the peer's window
+/// to open. What arrives then is credited back at once, so the peer is not slowed by this number: it
+/// only keeps a peer that answers before it has read the request from filling memory. It is the
+/// order of `grpc::MAX_MESSAGE`, which is the most a caller takes in one piece.
+const MAX_PENDING_BYTES: usize = 20 * 1024 * 1024;
+
 const T_DATA: u8 = 0x0;
 const T_HEADERS: u8 = 0x1;
 const T_PRIORITY: u8 = 0x2;
@@ -136,6 +142,17 @@ pub enum Event {
     },
     /// The peer ended the stream with `RST_STREAM`.
     Reset { stream: u32, code: u32 },
+}
+
+impl Event {
+    /// What the event holds, for the bound on what is queued.
+    fn size(&self) -> usize {
+        match self {
+            Event::Data { data, .. } => data.len(),
+            Event::Headers { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
+            Event::Reset { .. } => 0,
+        }
+    }
 }
 
 /// What a `Stopper` and the connection both hold.
@@ -225,6 +242,8 @@ pub struct Connection {
     decoder: hpack::Decoder,
     partial: Option<Partial>,
     pending: VecDeque<Event>,
+    /// The bytes of data and headers in `pending`.
+    pending_bytes: usize,
     next_stream: u32,
     last_stream: u32,
     active: u32,
@@ -271,6 +290,7 @@ impl Connection {
             decoder: hpack::Decoder::default(),
             partial: None,
             pending: VecDeque::new(),
+            pending_bytes: 0,
             next_stream: 1,
             last_stream: 0,
             active: 0,
@@ -389,6 +409,12 @@ impl Connection {
     fn wait_for_window(&mut self) -> Result<(), Error> {
         let raw = self.read_frame()?;
         if let Some(event) = self.handle(raw)? {
+            self.pending_bytes += event.size();
+            if self.pending_bytes > MAX_PENDING_BYTES {
+                return Err(Error::Protocol(
+                    "the peer sent too much before its window for the request opened",
+                ));
+            }
             self.pending.push_back(event);
         }
         Ok(())
@@ -404,6 +430,7 @@ impl Connection {
             self.set_active(0);
         }
         self.pending.clear();
+        self.pending_bytes = 0;
     }
 
     /// The next thing the current stream's peer sent. Everything else the connection needs to
@@ -412,6 +439,7 @@ impl Connection {
     pub fn next_event(&mut self) -> Result<Event, Error> {
         loop {
             if let Some(event) = self.pending.pop_front() {
+                self.pending_bytes = self.pending_bytes.saturating_sub(event.size());
                 return Ok(event);
             }
             let raw = self.read_frame()?;
@@ -1262,5 +1290,47 @@ mod tests {
         stopper.stop();
         assert!(reader.join().unwrap().is_err());
         server.join().unwrap();
+    }
+
+    #[test]
+    fn what_is_queued_while_a_send_waits_for_the_window_is_bounded() {
+        let (listener, addr) = listen();
+        let server = serve(listener, |peer| {
+            let req_stream = loop {
+                if let Some((T_HEADERS, _, stream, _)) = peer.step().unwrap() {
+                    break stream;
+                }
+            };
+            // The window for the request never opens, and this peer answers at length instead.
+            // Its own writes fail once the client gives up, which is the end of the script.
+            let junk = vec![0u8; 2 * MAX_PENDING_BYTES];
+            let mut left = &junk[..];
+            while !left.is_empty() {
+                let room = peer.conn_window.min(peer.stream_window).min(16_384);
+                if room <= 0 {
+                    if peer.step().is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                let n = left.len().min(room as usize);
+                if peer
+                    .stream
+                    .write_all(&frame(T_DATA, 0, req_stream, &left[..n]))
+                    .is_err()
+                {
+                    return;
+                }
+                peer.conn_window -= n as i64;
+                peer.stream_window -= n as i64;
+                left = &left[n..];
+            }
+        });
+        let mut c = connect(addr);
+        let id = c.open_stream(REQUEST, false).unwrap();
+        let sent = c.send_data(id, &vec![7u8; 1 << 20], true);
+        assert!(matches!(sent, Err(Error::Protocol(_))), "{sent:?}");
+        drop(c);
+        let _ = server.join();
     }
 }

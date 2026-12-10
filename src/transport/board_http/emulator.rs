@@ -67,7 +67,7 @@ mod imp {
     use std::collections::VecDeque;
     use std::io::Read;
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread::JoinHandle;
     use std::time::Duration;
@@ -76,6 +76,10 @@ mod imp {
     /// emulator, and a stream of pictures that costs the emulator to encode.
     const MAX_SCREENS: usize = 4;
     static OPEN: AtomicUsize = AtomicUsize::new(0);
+    /// Numbers the fingers of the views of this process, so that two views of one emulator (two
+    /// windows of the board) never press and lift each other's. The emulator takes any
+    /// non-negative number and maps it to a slot of its own.
+    static NEXT_FINGER: AtomicI32 = AtomicI32::new(1);
 
     const CLOSE_NOT_FOUND: u16 = 4404;
     const CLOSE_UNAUTHENTICATED: u16 = 4401;
@@ -148,10 +152,20 @@ mod imp {
     }
 
     pub(in crate::transport::board_http) fn list(out: &mut impl Write) -> std::io::Result<()> {
-        let found = emulator::default_dir()
-            .map(|dir| emulator::list(&dir))
-            .unwrap_or_default();
-        crate::infra::http::json(out, 200, &list_json(&found))
+        // No directory to look in, or none there, is none running. A directory that cannot be read
+        // is an error: the page keeps what it has rather than being told there is nothing.
+        let found = match emulator::default_dir().map(|dir| emulator::list(&dir)) {
+            None => Ok(Vec::new()),
+            Some(found) => found,
+        };
+        match found {
+            Ok(found) => crate::infra::http::json(out, 200, &list_json(&found)),
+            Err(_) => crate::infra::http::json(
+                out,
+                500,
+                &json!({ "error": "cannot read the emulators' directory" }).to_string(),
+            ),
+        }
     }
 
     // ── the handshake ────────────────────────────────────────────────
@@ -161,13 +175,20 @@ mod imp {
         stream: TcpStream,
         reader: BufReader<TcpStream>,
     ) -> std::io::Result<()> {
-        serve_in(emulator::default_dir().as_deref(), req, stream, reader)
+        serve_in(
+            emulator::default_dir().as_deref(),
+            &OPEN,
+            req,
+            stream,
+            reader,
+        )
     }
 
     /// Answer the handshake for the emulator the request names in a fresh listing of `dir`, and
     /// relay it. An id that is not one, or names nothing, is refused before the handshake.
     fn serve_in(
         dir: Option<&Path>,
+        open: &'static AtomicUsize,
         req: &Request,
         mut stream: TcpStream,
         mut reader: BufReader<TcpStream>,
@@ -185,10 +206,12 @@ mod imp {
         let Some(dir) = dir else {
             return refuse(&mut stream, 404, "no such emulator");
         };
-        let Some(found) = emulator::find(dir, id) else {
-            return refuse(&mut stream, 404, "no such emulator");
+        let found = match emulator::find(dir, id) {
+            Ok(Some(found)) => found,
+            Ok(None) => return refuse(&mut stream, 404, "no such emulator"),
+            Err(_) => return refuse(&mut stream, 500, "cannot read the emulators' directory"),
         };
-        let Some(_slot) = Slot::take(&OPEN, MAX_SCREENS) else {
+        let Some(_slot) = Slot::take(open, MAX_SCREENS) else {
             return refuse(&mut stream, 503, "too many open emulator views");
         };
         // From here on the socket carries frames, for as long as the page keeps the view open.
@@ -330,25 +353,28 @@ mod imp {
 
     // ── what the emulator says ───────────────────────────────────────
 
-    /// The close for a call that failed while the view was being opened.
+    /// The close for a call that failed while the view was being opened. The reason is a fixed
+    /// word for its kind: nothing the emulator said (a gRPC message, an error's text) is passed
+    /// on to the page.
     fn open_close(e: &grpc::Error) -> (u16, String) {
         match e {
             grpc::Error::Status(s) if s.code == grpc::STATUS_UNAUTHENTICATED => (
                 CLOSE_UNAUTHENTICATED,
                 "the emulator refused the token".to_string(),
             ),
-            e => (CLOSE_UNREACHABLE, format!("cannot reach the emulator: {e}")),
+            _ => (CLOSE_UNREACHABLE, "cannot reach the emulator".to_string()),
         }
     }
 
-    /// The close for a call that failed once the view was running: the emulator went.
+    /// The close for a call that failed once the view was running: the emulator went. Fixed
+    /// words too.
     fn run_close(e: &grpc::Error) -> (u16, String) {
         match e {
             grpc::Error::Status(s) if s.code == grpc::STATUS_UNAUTHENTICATED => (
                 CLOSE_UNAUTHENTICATED,
                 "the emulator refused the token".to_string(),
             ),
-            e => (CLOSE_GONE, format!("the emulator went away: {e}")),
+            _ => (CLOSE_GONE, "the emulator went away".to_string()),
         }
     }
 
@@ -444,6 +470,10 @@ mod imp {
         mailbox: Mailbox,
         /// The rotation of the latest picture, for the touches.
         rotation: AtomicU32,
+        /// Whether the page was last told the display is off. It is the connection's, not a
+        /// reader's: a reader that starts again (a new size) must not say what the page was
+        /// told already, nor leave it unsaid that the display came back meanwhile.
+        display_off: AtomicBool,
     }
 
     impl Shared {
@@ -507,18 +537,15 @@ mod imp {
     ) {
         let outcome = (|| {
             let mut screen = emulator::stream_screen(&mut client, width, height)?;
-            let mut off = false;
             let mut rotation = None;
             while let Some(frame) = screen.next_frame()? {
                 if frame.is_blank() {
-                    if !off {
-                        off = true;
+                    if !shared.display_off.swap(true, Ordering::SeqCst) {
                         shared.mailbox.display_off(display_text(false));
                     }
                     continue;
                 }
-                if off {
-                    off = false;
+                if shared.display_off.swap(false, Ordering::SeqCst) {
                     shared.mailbox.text(display_text(true));
                 }
                 if rotation != Some(frame.rotation) {
@@ -577,6 +604,8 @@ mod imp {
         screen: Option<Screen>,
         size: (u32, u32),
         pointer: Pointer,
+        /// The number of this view's finger.
+        finger: i32,
         writer: Option<JoinHandle<()>>,
     }
 
@@ -597,7 +626,7 @@ mod imp {
             };
             let gone = |e: &grpc::Error| {
                 // A connection that fails may be an emulator that has just exited.
-                if emulator::find(dir, &found.id).is_none() {
+                if matches!(emulator::find(dir, &found.id), Ok(None)) {
                     (CLOSE_NOT_FOUND, "no such emulator".to_string())
                 } else {
                     open_close(e)
@@ -606,13 +635,14 @@ mod imp {
             let mut input = emulator::connect(&control).map_err(|e| gone(&e))?;
             input
                 .set_read_timeout(Some(CALL_TIMEOUT))
-                .map_err(|e| (CLOSE_UNREACHABLE, e.to_string()))?;
+                .map_err(|_| (CLOSE_UNREACHABLE, "cannot reach the emulator".to_string()))?;
             let device = emulator::status(&mut input).map_err(|e| gone(&e))?;
             let shared = Arc::new(Shared {
                 wire: Arc::clone(wire),
                 closing: AtomicBool::new(false),
                 mailbox: Mailbox::default(),
                 rotation: AtomicU32::new(0),
+                display_off: AtomicBool::new(false),
             });
             let screen = Screen::start(&control, device, size, &shared).map_err(|e| gone(&e))?;
             let writer = {
@@ -627,6 +657,7 @@ mod imp {
                 screen: Some(screen),
                 size,
                 pointer: Pointer::default(),
+                finger: NEXT_FINGER.fetch_add(1, Ordering::SeqCst) & i32::MAX,
                 writer: Some(writer),
             })
         }
@@ -641,7 +672,7 @@ mod imp {
         }
 
         fn touch(&mut self, x: i32, y: i32, down: bool) -> Result<(), grpc::Error> {
-            emulator::send_touch(&mut self.input, x, y, down)
+            emulator::send_touch(&mut self.input, self.finger, x, y, down)
         }
 
         /// Send the move that was held back, if there is one.
@@ -778,6 +809,9 @@ mod imp {
                     }
                     Err(_) => return None,
                 }
+                // A size is held until the next message that is not a size, and applied before it:
+                // what the page sent after a size is meant for the screen it asked for. A run of
+                // sizes is one restart, at the last.
                 let mut size = None;
                 loop {
                     match decoder.next() {
@@ -788,6 +822,12 @@ mod imp {
                             };
                             if let Input::Size(w, h) = message {
                                 size = Some((w, h));
+                                continue;
+                            }
+                            if let Some(size) = size.take()
+                                && let Err(close) = self.restart(size)
+                            {
+                                return Some(close);
                             }
                             if let Err(e) = self.apply(message) {
                                 return Some(run_close(&e));
@@ -808,8 +848,7 @@ mod imp {
                         }
                     }
                 }
-                // What was held back goes before anything else is done, and a run of size
-                // messages is one restart, at the last.
+                // What was held back goes before a size that came last is applied.
                 if let Err(e) = self.flush_move() {
                     return Some(run_close(&e));
                 }
@@ -1008,7 +1047,7 @@ mod imp {
                 "avd.id=A\nport.serial=5554\navd.name=Pixel A\ngrpc.port=8554\ngrpc.token=sEcReT\n",
             )
             .unwrap();
-            let text = list_json(&emulator::list(dir.path()));
+            let text = list_json(&emulator::list(dir.path()).unwrap());
             assert!(!text.contains("sEcReT") && !text.contains("8554"), "{text}");
             let value: serde_json::Value = serde_json::from_str(&text).unwrap();
             assert_eq!(
@@ -1052,6 +1091,8 @@ mod imp {
         struct Seen {
             /// (x, y, pressure) of each touch.
             touches: Vec<(i32, i32, i32)>,
+            /// The finger number of each touch.
+            fingers: Vec<i32>,
             keys: Vec<String>,
             /// The size asked of each screen stream, and whether it was cancelled.
             streams: Vec<(u64, u64)>,
@@ -1066,9 +1107,21 @@ mod imp {
                 .unwrap_or_default()
         }
 
+        /// How the scripted emulator behaves.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Mode {
+            /// Every screen stream sends a picture, a blank one and a picture.
+            Normal,
+            /// Every call is answered with UNAUTHENTICATED.
+            Refuse,
+            /// The first stream ends on a blank picture (the display went off) and holds; the
+            /// ones after it open on a picture (the display came back).
+            DisplayOffThenOn,
+        }
+
         /// An emulator on a loopback port that serves the four calls, one thread for each
-        /// connection it is given. `refuse` answers every call with UNAUTHENTICATED.
-        fn fake_emulator(refuse: bool) -> (u16, Arc<Mutex<Seen>>) {
+        /// connection it is given.
+        fn fake_emulator(mode: Mode) -> (u16, Arc<Mutex<Seen>>) {
             let (listener, addr) = listen();
             let seen = Arc::new(Mutex::new(Seen::default()));
             let record = Arc::clone(&seen);
@@ -1076,17 +1129,17 @@ mod imp {
                 loop {
                     let mut peer = Peer::accept(&listener);
                     let seen = Arc::clone(&record);
-                    std::thread::spawn(move || serve_connection(&mut peer, &seen, refuse));
+                    std::thread::spawn(move || serve_connection(&mut peer, &seen, mode));
                 }
             });
             (addr.port(), seen)
         }
 
-        fn serve_connection(peer: &mut Peer, seen: &Arc<Mutex<Seen>>, refuse: bool) {
+        fn serve_connection(peer: &mut Peer, seen: &Arc<Mutex<Seen>>, mode: Mode) {
             while let Some(req) = peer.try_read_request() {
                 let method = header(&req, ":path");
                 let method = method.rsplit('/').next().unwrap_or("").to_string();
-                if refuse {
+                if mode == Mode::Refuse {
                     peer.send_headers(
                         req.stream,
                         &[
@@ -1118,10 +1171,11 @@ mod imp {
                                 .and_then(|f| f.as_uint())
                                 .unwrap_or(0) as i32
                         };
-                        seen.lock()
-                            .unwrap()
-                            .touches
-                            .push((value(1), value(2), value(4)));
+                        {
+                            let mut seen = seen.lock().unwrap();
+                            seen.touches.push((value(1), value(2), value(4)));
+                            seen.fingers.push(value(3));
+                        }
                         peer.send_data(req.stream, &grpc_message(b""), 16_384, false);
                     }
                     "sendKey" => {
@@ -1142,13 +1196,27 @@ mod imp {
                                 .and_then(|f| f.as_uint())
                                 .unwrap_or(0)
                         };
-                        seen.lock().unwrap().streams.push((get(3), get(4)));
+                        let first = {
+                            let mut seen = seen.lock().unwrap();
+                            seen.streams.push((get(3), get(4)));
+                            seen.streams.len() == 1
+                        };
                         let (w, h) = (get(3) as u32, get(4) as u32);
-                        for message in [
-                            image_message(b"\x89PNG one", w, h),
-                            image_message(b"", 0, 0),
-                            image_message(b"\x89PNG two", w, h),
-                        ] {
+                        let pictures = match (mode, first) {
+                            (Mode::DisplayOffThenOn, true) => vec![
+                                image_message(b"\x89PNG one", w, h),
+                                image_message(b"", 0, 0),
+                            ],
+                            (Mode::DisplayOffThenOn, false) => {
+                                vec![image_message(b"\x89PNG two", w, h)]
+                            }
+                            _ => vec![
+                                image_message(b"\x89PNG one", w, h),
+                                image_message(b"", 0, 0),
+                                image_message(b"\x89PNG two", w, h),
+                            ],
+                        };
+                        for message in pictures {
                             peer.send_data(req.stream, &grpc_message(&message), 16_384, false);
                         }
                         // Until the client cancels or hangs up.
@@ -1219,7 +1287,9 @@ mod imp {
             let dir = dir.to_path_buf();
             let server = std::thread::spawn(move || {
                 let reader = BufReader::new(server.try_clone().unwrap());
-                serve_in(Some(&dir), &request, server, reader)
+                // A count of its own, so that tests running together do not fill the real one.
+                let open: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+                serve_in(Some(&dir), open, &request, server, reader)
             });
             // The head of the answer: a 101, or the refusal.
             let mut head = Vec::new();
@@ -1244,8 +1314,8 @@ mod imp {
         }
 
         impl Page {
-            fn send(&mut self, opcode: u8, payload: &[u8]) {
-                // A client frame is masked.
+            /// A client frame, which is masked.
+            fn masked(opcode: u8, payload: &[u8]) -> Vec<u8> {
                 let key = [0x11, 0x22, 0x33, 0x44];
                 let mut out = vec![0x80 | opcode];
                 match payload.len() {
@@ -1257,7 +1327,22 @@ mod imp {
                 }
                 out.extend_from_slice(&key);
                 out.extend(payload.iter().enumerate().map(|(i, b)| b ^ key[i % 4]));
-                self.socket.write_all(&out).unwrap();
+                out
+            }
+
+            fn send(&mut self, opcode: u8, payload: &[u8]) {
+                self.socket
+                    .write_all(&Self::masked(opcode, payload))
+                    .unwrap();
+            }
+
+            /// Several messages in one write, so that the server reads them together.
+            fn say_together(&mut self, messages: &[&str]) {
+                let bytes: Vec<u8> = messages
+                    .iter()
+                    .flat_map(|m| Self::masked(ws::OP_TEXT, m.as_bytes()))
+                    .collect();
+                self.socket.write_all(&bytes).unwrap();
             }
 
             fn say(&mut self, json: &str) {
@@ -1311,7 +1396,7 @@ mod imp {
 
         #[test]
         fn a_view_shows_the_screen_passes_touches_and_keys_and_lifts_the_finger_at_the_end() {
-            let (port, seen) = fake_emulator(false);
+            let (port, seen) = fake_emulator(Mode::Normal);
             let dir = ini_dir(port, "tok");
             let mut page = open_page(
                 dir.path(),
@@ -1407,8 +1492,144 @@ mod imp {
         }
 
         #[test]
+        fn no_text_of_the_emulators_is_passed_on_in_a_close_reason() {
+            let secret = "tok-SECRET /Users/someone/.android".repeat(8);
+            let status = grpc::Error::Status(grpc::Status {
+                code: 14,
+                message: secret.clone(),
+            });
+            let io = grpc::Error::Transport(h2::Error::Io(std::io::Error::other(secret.clone())));
+            let proto = grpc::Error::Protocol("a detail of the protocol");
+            for e in [&status, &io, &proto, &grpc::Error::Reset(8)] {
+                for (_, why) in [open_close(e), run_close(e)] {
+                    assert!(!why.contains("SECRET") && !why.contains("Users"), "{why}");
+                    assert!(!why.contains("protocol"), "{why}");
+                    assert!(why.len() <= 123, "{why}");
+                }
+            }
+            assert_eq!(open_close(&status).1, "cannot reach the emulator");
+            assert_eq!(run_close(&status).1, "the emulator went away");
+        }
+
+        #[test]
+        fn a_size_is_applied_before_what_the_page_sent_after_it() {
+            let (port, seen) = fake_emulator(Mode::Normal);
+            let dir = ini_dir(port, "tok");
+            let mut page = open_page(
+                dir.path(),
+                ws_request(Some("5554-Test_AVD"), Some((270, 606))),
+            );
+            assert!(page.head.starts_with("HTTP/1.1 101"), "{}", page.head);
+            wait_for("the first stream", || {
+                seen.lock().unwrap().streams.len() == 1
+            });
+            // One read holds both: the finger goes down on the screen of the new size, so the
+            // restart that the size brings must come first and not lift it.
+            page.say_together(&[
+                r#"{"type":"size","w":135,"h":303}"#,
+                r#"{"type":"touch","phase":"down","x":0.5,"y":0.5}"#,
+            ]);
+            wait_for("the second stream", || {
+                seen.lock().unwrap().streams.len() == 2
+            });
+            wait_for("the touch", || !seen.lock().unwrap().touches.is_empty());
+            std::thread::sleep(Duration::from_millis(300));
+            let touches = seen.lock().unwrap().touches.clone();
+            assert_eq!(
+                touches,
+                vec![(540, 1212, 1024)],
+                "pressed once and not lifted"
+            );
+            page.send(ws::OP_CLOSE, &1000u16.to_be_bytes());
+            while page.frame().is_some() {}
+            page.server.join().unwrap().unwrap();
+            // The lift at the end is the only one.
+            wait_for("the lift", || seen.lock().unwrap().touches.len() == 2);
+            assert_eq!(seen.lock().unwrap().touches.last().unwrap().2, 0);
+        }
+
+        #[test]
+        fn each_view_has_a_finger_of_its_own() {
+            let (port, seen) = fake_emulator(Mode::Normal);
+            let dir = ini_dir(port, "tok");
+            let mut pages: Vec<Page> = (0..2)
+                .map(|_| open_page(dir.path(), ws_request(Some("5554-Test_AVD"), None)))
+                .collect();
+            for page in &mut pages {
+                page.say(r#"{"type":"touch","phase":"down","x":0.2,"y":0.2}"#);
+                page.say(r#"{"type":"touch","phase":"up","x":0.2,"y":0.2}"#);
+            }
+            wait_for("four touches", || seen.lock().unwrap().touches.len() == 4);
+            let (touches, fingers) = {
+                let seen = seen.lock().unwrap();
+                (seen.touches.clone(), seen.fingers.clone())
+            };
+            assert!(fingers.iter().all(|f| *f > 0), "{fingers:?}");
+            let mut distinct = fingers.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), 2, "{fingers:?}");
+            // A finger's press and lift carry the same number.
+            for number in distinct {
+                let own: Vec<i32> = touches
+                    .iter()
+                    .zip(&fingers)
+                    .filter(|(_, f)| **f == number)
+                    .map(|(t, _)| t.2)
+                    .collect();
+                assert_eq!(own.len(), 2);
+                assert!(own.contains(&1024) && own.contains(&0), "{own:?}");
+            }
+            for mut page in pages {
+                page.send(ws::OP_CLOSE, &1000u16.to_be_bytes());
+                while page.frame().is_some() {}
+                page.server.join().unwrap().unwrap();
+            }
+        }
+
+        #[test]
+        fn a_display_that_comes_back_during_a_restart_is_told_to_the_page() {
+            let (port, seen) = fake_emulator(Mode::DisplayOffThenOn);
+            let dir = ini_dir(port, "tok");
+            let mut page = open_page(
+                dir.path(),
+                ws_request(Some("5554-Test_AVD"), Some((270, 606))),
+            );
+            assert!(page.head.starts_with("HTTP/1.1 101"), "{}", page.head);
+            let off = display_text(false);
+            let on = display_text(true);
+            let mut notes = Vec::new();
+            while !notes.contains(&off) {
+                let (opcode, payload) = page.frame().expect("the screen goes on");
+                if opcode == ws::OP_TEXT {
+                    notes.push(String::from_utf8(payload).unwrap());
+                }
+            }
+            // The display is off, and the page asks for another size: the stream starts again.
+            page.say(r#"{"type":"size","w":135,"h":303}"#);
+            wait_for("the second stream", || {
+                seen.lock().unwrap().streams.len() == 2
+            });
+            let mut picture = Vec::new();
+            while picture != b"\x89PNG two" {
+                let (opcode, payload) = page.frame().expect("the screen goes on");
+                match opcode {
+                    ws::OP_TEXT => notes.push(String::from_utf8(payload).unwrap()),
+                    _ => picture = payload,
+                }
+            }
+            assert!(
+                notes.contains(&on),
+                "the page was not told the display is on: {notes:?}"
+            );
+            page.send(ws::OP_CLOSE, &1000u16.to_be_bytes());
+            while page.frame().is_some() {}
+            page.server.join().unwrap().unwrap();
+        }
+
+        #[test]
         fn an_emulator_that_refuses_the_token_closes_with_4401() {
-            let (port, _) = fake_emulator(true);
+            let (port, _) = fake_emulator(Mode::Refuse);
             let dir = ini_dir(port, "wrong");
             let mut page = open_page(dir.path(), ws_request(Some("5554-Test_AVD"), None));
             assert!(page.head.starts_with("HTTP/1.1 101"), "{}", page.head);
@@ -1464,7 +1685,7 @@ mod imp {
             let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (server, _) = listener.accept().unwrap();
             let reader = BufReader::new(server.try_clone().unwrap());
-            serve_in(None, &ws_request(Some("a"), None), server, reader).unwrap();
+            serve_in(None, &OPEN, &ws_request(Some("a"), None), server, reader).unwrap();
             let mut got = String::new();
             client.read_to_string(&mut got).unwrap();
             assert!(got.starts_with("HTTP/1.1 404"), "{got}");

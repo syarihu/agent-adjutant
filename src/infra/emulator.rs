@@ -216,10 +216,13 @@ fn entry(pid: u32, ini: Option<&str>) -> Emulator {
 
 /// The emulators announced in `dir` whose process is alive, by pid. A file that cannot be read,
 /// or is half written, is listed as an emulator that cannot be controlled, and never keeps the
-/// others from being listed.
-pub fn list(dir: &Path) -> Vec<Emulator> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// others from being listed. A directory that is not there is none running; any other failure to
+/// read it is an error, which is not the same as none.
+pub fn list(dir: &Path) -> std::io::Result<Vec<Emulator>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
     let mut found: Vec<(u32, PathBuf)> = entries
         .filter_map(|e| e.ok())
@@ -242,16 +245,16 @@ pub fn list(dir: &Path) -> Vec<Emulator> {
         }
         out.push(emulator);
     }
-    out
+    Ok(out)
 }
 
 /// The emulator `id` names in a fresh listing of `dir`, or `None` for an id that is not one, in
-/// shape or in fact.
-pub fn find(dir: &Path, id: &str) -> Option<Emulator> {
+/// shape or in fact. A directory that cannot be read is an error.
+pub fn find(dir: &Path, id: &str) -> std::io::Result<Option<Emulator>> {
     if !valid_id(id) {
-        return None;
+        return Ok(None);
     }
-    list(dir).into_iter().find(|e| e.id == id)
+    Ok(list(dir)?.into_iter().find(|e| e.id == id))
 }
 
 // ── the control service ──────────────────────────────────────────────
@@ -421,13 +424,15 @@ impl Screen<'_> {
 }
 
 /// A `TouchEvent` of one finger: `touches = 1`, a `Touch` that has `x = 1`, `y = 2`,
-/// `identifier = 3` and `pressure = 4`. A pressure of 0 lifts the finger.
-fn touch_event(x: i32, y: i32, pressure: i32) -> Vec<u8> {
+/// `identifier = 3` and `pressure = 4`. A pressure of 0 lifts the finger. The identifier names the
+/// finger: the emulator maps each non-negative one it is given to a slot of its own, so fingers
+/// of different views must not share one or they would lift each other's.
+fn touch_event(x: i32, y: i32, pressure: i32, finger: i32) -> Vec<u8> {
     let mut out = Vec::new();
     pb::put_message(&mut out, 1, |touch| {
         pb::put_int32(touch, 1, x);
         pb::put_int32(touch, 2, y);
-        pb::put_int32(touch, 3, 0);
+        pb::put_int32(touch, 3, finger);
         pb::put_int32(touch, 4, pressure);
     });
     out
@@ -436,11 +441,21 @@ fn touch_event(x: i32, y: i32, pressure: i32) -> Vec<u8> {
 /// What the emulator reads as a finger that is down.
 const PRESSURE_DOWN: i32 = 1024;
 
-/// `sendTouch`: the finger is at (`x`, `y`) in device pixels, pressed or lifted.
-pub fn send_touch(client: &mut Client, x: i32, y: i32, down: bool) -> Result<(), grpc::Error> {
+/// `sendTouch`: finger number `finger` (not negative) is at (`x`, `y`) in device pixels, pressed or
+/// lifted.
+pub fn send_touch(
+    client: &mut Client,
+    finger: i32,
+    x: i32,
+    y: i32,
+    down: bool,
+) -> Result<(), grpc::Error> {
     let pressure = if down { PRESSURE_DOWN } else { 0 };
     client
-        .unary(&format!("{SERVICE}sendTouch"), &touch_event(x, y, pressure))
+        .unary(
+            &format!("{SERVICE}sendTouch"),
+            &touch_event(x, y, pressure, finger.max(0)),
+        )
         .map(|_| ())
 }
 
@@ -507,6 +522,7 @@ mod tests {
     }
 
     /// A pid that is not alive: a child that has been waited for.
+    #[cfg(unix)]
     fn dead_pid() -> u32 {
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let pid = child.id();
@@ -518,7 +534,7 @@ mod tests {
     fn an_emulator_is_listed_with_its_id_name_and_what_it_takes_to_reach_it() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), me(), INI);
-        let found = list(dir.path());
+        let found = list(dir.path()).unwrap();
         assert_eq!(found.len(), 1);
         let e = &found[0];
         assert_eq!(e.id, "5554-After_Pixel_10");
@@ -532,15 +548,37 @@ mod tests {
         assert!(valid_id(&e.id));
     }
 
+    /// Liveness is only looked at where `kill(pid, 0)` can be asked.
+    #[cfg(unix)]
     #[test]
-    fn a_dead_process_a_stray_file_and_a_missing_directory_are_not_listed() {
+    fn a_dead_process_is_not_listed() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), dead_pid(), INI);
+        assert!(list(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_stray_file_and_a_missing_directory_are_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
         std::fs::write(dir.path().join("pid_abc.ini"), INI).unwrap();
         std::fs::write(dir.path().join("pid_.ini"), INI).unwrap();
-        assert!(list(dir.path()).is_empty());
-        assert!(list(&dir.path().join("none")).is_empty());
+        assert!(list(dir.path()).unwrap().is_empty());
+        assert!(list(&dir.path().join("none")).unwrap().is_empty());
+    }
+
+    /// Only a directory that is not there is "none running": a path that is not a directory
+    /// is an error, which a caller does not read as an empty list.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_read_is_an_error_not_an_empty_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(list(&file).is_err());
+        assert!(find(&file, "5554-A").is_err());
+        // An id that cannot be one is none, with no directory read at all.
+        assert!(find(&file, "../x").unwrap().is_none());
     }
 
     #[test]
@@ -570,7 +608,7 @@ mod tests {
             ("not an ini at all\n\u{0}\u{1}", false),
         ] {
             write(dir.path(), pid, text);
-            let found = list(dir.path());
+            let found = list(dir.path()).unwrap();
             assert_eq!(found.len(), 1, "{text:?}");
             assert_eq!(found[0].controllable(), controllable, "{text:?}");
             assert!(valid_id(&found[0].id), "{text:?}");
@@ -586,7 +624,7 @@ mod tests {
         // The parent's pid is alive too, and is a different file.
         let parent = std::os::unix::process::parent_id();
         write(dir.path(), parent, INI);
-        let found = list(dir.path());
+        let found = list(dir.path()).unwrap();
         assert_eq!(found.len(), 2);
         let unreadable = found.iter().find(|e| e.pid == me()).unwrap();
         assert!(!unreadable.controllable());
@@ -608,7 +646,7 @@ mod tests {
         write(dir.path(), me(), text);
         let parent = std::os::unix::process::parent_id();
         write(dir.path(), parent, text);
-        let found = list(dir.path());
+        let found = list(dir.path()).unwrap();
         assert_eq!(found.len(), 2);
         assert_ne!(found[0].id, found[1].id);
         for e in &found {
@@ -618,14 +656,14 @@ mod tests {
         // A long AVD id is cut.
         let long = format!("avd.id={}\nport.serial=1\n", "a".repeat(200));
         write(dir.path(), me(), &long);
-        assert!(list(dir.path()).iter().all(|e| e.id.len() <= 64));
+        assert!(list(dir.path()).unwrap().iter().all(|e| e.id.len() <= 64));
     }
 
     #[test]
     fn find_only_answers_a_well_formed_id_that_a_fresh_listing_has() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), me(), INI);
-        assert!(find(dir.path(), "5554-After_Pixel_10").is_some());
+        assert!(find(dir.path(), "5554-After_Pixel_10").unwrap().is_some());
         for id in [
             "",
             "nope",
@@ -634,11 +672,11 @@ mod tests {
             "a/b",
             &"x".repeat(65),
         ] {
-            assert!(find(dir.path(), id).is_none(), "{id:?}");
+            assert!(find(dir.path(), id).unwrap().is_none(), "{id:?}");
         }
         // Gone once the file is.
         std::fs::remove_file(dir.path().join(format!("pid_{}.ini", me()))).unwrap();
-        assert!(find(dir.path(), "5554-After_Pixel_10").is_none());
+        assert!(find(dir.path(), "5554-After_Pixel_10").unwrap().is_none());
     }
 
     #[test]
@@ -674,7 +712,7 @@ mod tests {
             vec![(1, 0), (3, 270), (4, 606)]
         );
         // A touch: TouchEvent.touches[0] = Touch { x, y, identifier, pressure }.
-        let touch = touch_event(540, 1200, PRESSURE_DOWN);
+        let touch = touch_event(540, 1200, PRESSURE_DOWN, 7);
         let outer: Vec<_> = pb::fields(&touch).map(Result::unwrap).collect();
         assert_eq!(outer.len(), 1);
         assert_eq!(outer[0].number, 1);
@@ -684,7 +722,7 @@ mod tests {
                 (f.number, f.as_int32().unwrap())
             })
             .collect();
-        assert_eq!(inner, vec![(1, 540), (2, 1200), (3, 0), (4, 1024)]);
+        assert_eq!(inner, vec![(1, 540), (2, 1200), (3, 7), (4, 1024)]);
         // A key press by name.
         let key = key_event(Key::Home);
         let fields: Vec<_> = pb::fields(&key).map(Result::unwrap).collect();
