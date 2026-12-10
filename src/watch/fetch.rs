@@ -120,6 +120,12 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
     }
     let write_access_checked = watch.write_access_check || private != Some(true);
     let viewer = super::github::viewer(gh)?;
+    // The board of a repository watchable only through it is read from the config now: a repository
+    // that stopped being watchable fails here, before anything is searched.
+    let query = match super::add::board_pin(ctx, &repo)? {
+        Some(pin) => format!("{query} {pin}"),
+        None => query,
+    };
     let search = super::github::search(gh, &repo, &query)?;
 
     let mut out = Fetched {

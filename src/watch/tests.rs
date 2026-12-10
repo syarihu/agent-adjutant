@@ -3411,6 +3411,169 @@ fn the_watchable_repositories_are_the_hubs_own_and_its_issue_repos() {
     assert!(add(&ctx, "acme/ignored", "x", false).is_err());
 }
 
+/// A hub of acme/widget with these task sources and issueKeys.
+fn board_hub(sources: Value, issue_keys: Value) -> (crate::testing::Sandbox, Context) {
+    hub(
+        &json!({"repos": {"Acme/Widget": {"taskSources": sources, "issueKeys": issue_keys}}})
+            .to_string(),
+    )
+}
+
+fn board(owner: &str, number: Value) -> Value {
+    json!({"type": "github-project", "projectOwner": owner, "projectNumber": number})
+}
+
+fn board_with_fields(owner: &str, number: Value) -> Value {
+    json!({"type": "github-project", "projectOwner": owner, "projectNumber": number,
+           "projectFields": {"status": "Status"}})
+}
+
+#[test]
+fn the_issue_keys_widen_the_watchable_repositories_only_with_a_board() {
+    let keys = json!({"acme/widget": "WID", "Example/App": "WEB", "acme/empty": "", "acme/num": 3, "bad repo": "X", " acme/spaced": "ABC"});
+    let (_s, ctx) = board_hub(json!([board("acme", json!(7))]), keys.clone());
+    assert_eq!(
+        watchable_repos(&ctx),
+        vec!["acme/widget".to_string(), "example/app".to_string()]
+    );
+    assert!(add(&ctx, "example/app", "x", false).is_ok());
+    assert!(add(&ctx, "acme/empty", "x", false).is_err());
+    assert!(add(&ctx, "acme/num", "x", false).is_err());
+    assert!(add(&ctx, "acme/spaced", "x", false).is_err());
+    // Only github sources: the keys do not widen the list. (A sandbox holds a lock: one at a time.)
+    drop(_s);
+    let (_s, ctx) = board_hub(
+        json!([{"type": "github", "issueRepo": "acme/tracker"}]),
+        keys,
+    );
+    assert_eq!(
+        watchable_repos(&ctx),
+        vec!["acme/widget".to_string(), "acme/tracker".to_string()]
+    );
+    assert!(add(&ctx, "example/app", "x", false).is_err());
+}
+
+#[test]
+fn a_board_that_cannot_be_told_offers_no_board_only_repository() {
+    let keys = json!({"example/app": "WEB"});
+    let own = vec!["acme/widget".to_string()];
+    for sources in [
+        json!([board("acme", json!(1)), board("acme", json!(2))]),
+        json!([
+            board_with_fields("acme", json!(1)),
+            board_with_fields("acme", json!(2))
+        ]),
+        json!([board("acme", json!(0))]),
+        json!([board("acme", json!("x1"))]),
+        json!([board("bad/owner", json!(1))]),
+        json!([{"type": "github-project", "projectOwner": "acme"}]),
+    ] {
+        let (_s, ctx) = board_hub(sources.clone(), keys.clone());
+        assert_eq!(watchable_repos(&ctx), own, "{sources}");
+        assert!(add(&ctx, "example/app", "x", false).is_err());
+    }
+}
+
+#[test]
+fn a_board_repository_is_pinned_to_the_board_and_a_direct_one_never() {
+    let keys = json!({"acme/widget": "WID", "acme/tracker": "XYZ", "example/app": "WEB"});
+    let (_s, ctx) = board_hub(
+        json!([
+            board("acme", json!(1)),
+            board_with_fields("Acme", json!("7")),
+            {"type": "github", "issueRepo": "acme/tracker"}
+        ]),
+        keys,
+    );
+    assert_eq!(board_pin(&ctx, "acme/widget"), Ok(None));
+    assert_eq!(board_pin(&ctx, "acme/tracker"), Ok(None));
+    assert_eq!(
+        board_pin(&ctx, "Example/App"),
+        Ok(Some("project:Acme/7".to_string()))
+    );
+    assert!(board_pin(&ctx, "example/other").is_err());
+}
+
+/// A `gh` that answers an empty search and keeps the query of each one.
+fn searching(
+    queries: &Mutex<Vec<String>>,
+) -> impl Fn(&[&str], Option<&[u8]>, Instant) -> Result<GhRun, String> + Sync + '_ {
+    move |args, input, _| {
+        let out = |stdout: String| {
+            Ok(GhRun {
+                ok: true,
+                stdout,
+                stderr: String::new(),
+            })
+        };
+        match args {
+            ["repo", "view", ..] => out(json!({"isPrivate": true}).to_string()),
+            ["api", "--hostname", "github.com", "user", ..] => out("me\n".to_string()),
+            ["api", "--hostname", "github.com", "graphql", ..] => {
+                let body: Value = serde_json::from_slice(input.unwrap()).unwrap();
+                queries
+                    .lock()
+                    .unwrap()
+                    .push(body["variables"]["q"].as_str().unwrap().to_string());
+                out(json!({"data": {"search": {"issueCount": 0,
+                    "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}})
+                .to_string())
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn run_watch(
+    ctx: &Context,
+    repo: &str,
+    queries: &Mutex<Vec<String>>,
+) -> Result<FetchOutcome, String> {
+    fetch_with(ctx, repo, &searching(queries))
+}
+
+#[test]
+fn a_fetch_pins_a_board_repository_to_the_board_and_leaves_the_own_repository_alone() {
+    let (_s, ctx) = board_hub(
+        json!([board("acme", json!(7))]),
+        json!({"example/app": "WEB"}),
+    );
+    for repo in ["acme/widget", "example/app"] {
+        add(&ctx, repo, "x", false).unwrap();
+        set_query(&ctx, repo, "label:bug").unwrap();
+        start(&ctx, repo).unwrap();
+    }
+    let queries = Mutex::new(Vec::new());
+    run_watch(&ctx, "acme/widget", &queries).unwrap();
+    run_watch(&ctx, "example/app", &queries).unwrap();
+    let queries = queries.into_inner().unwrap();
+    assert_eq!(
+        queries,
+        vec![
+            "repo:acme/widget is:issue is:open sort:created-asc label:bug".to_string(),
+            "repo:example/app is:issue is:open sort:created-asc label:bug project:acme/7"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_fetch_of_a_repository_that_stopped_being_watchable_searches_nothing() {
+    let (_s, mut ctx) = board_hub(
+        json!([board("acme", json!(7))]),
+        json!({"example/app": "WEB"}),
+    );
+    add(&ctx, "example/app", "x", false).unwrap();
+    set_query(&ctx, "example/app", "label:bug").unwrap();
+    start(&ctx, "example/app").unwrap();
+    // The board is gone from the config.
+    ctx.settings.task_sources.clear();
+    let queries = Mutex::new(Vec::new());
+    let err = run_watch(&ctx, "example/app", &queries).unwrap_err();
+    assert!(err.contains("is not one this hub may watch"), "{err}");
+    assert!(queries.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_visibility_that_cannot_be_read_is_unknown() {
     let fake = Fake::new();
