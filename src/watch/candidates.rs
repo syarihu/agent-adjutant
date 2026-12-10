@@ -14,6 +14,10 @@ pub const DEFAULT_CANDIDATES: usize = 10;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidates {
+    /// The condition the candidates are to be judged against, and the generation `decide` must be given back:
+    /// a hub that restarted has no other source for either.
+    pub condition: String,
+    pub generation: u64,
     /// The oldest issues first, at most the limit.
     pub candidates: Vec<Candidate>,
     /// How many there are, whatever the limit.
@@ -32,6 +36,8 @@ pub fn candidates(root: &Path, slug: &str, repo: &str, limit: usize) -> Result<C
         store::load_watch(root, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
     let Some(poll) = store::load_poll(root, slug, &repo)? else {
         return Ok(Candidates {
+            condition: watch.condition,
+            generation: watch.generation,
             candidates: Vec::new(),
             total: 0,
         });
@@ -40,6 +46,8 @@ pub fn candidates(root: &Path, slug: &str, repo: &str, limit: usize) -> Result<C
     let total = all.len();
     all.truncate(limit);
     Ok(Candidates {
+        condition: watch.condition,
+        generation: watch.generation,
         candidates: all,
         total,
     })

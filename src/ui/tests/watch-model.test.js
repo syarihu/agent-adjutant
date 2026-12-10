@@ -169,6 +169,20 @@ test('the query box and the buttons follow what was typed and what the hub has m
   assert.strictEqual(view(stopped).saveDisabled, false);
 });
 
+test('a proposal that is already there is shown ahead of the wait, and is the only thing that can be confirmed', () => {
+  const proposed = watch({ proposedQuery: 'label:typo', generation: 2 });
+  const v = plain(m.watchFormView({ watch: proposed, condition: proposed.condition, confirmedFor: null, vis: 'private', making: true }));
+  assert.deepStrictEqual([v.query, v.queryShown, v.canConfirm], ['proposal', 'label:typo', true]);
+  // With none, the wait is shown and nothing can be confirmed.
+  const waiting = plain(m.watchFormView({ watch: watch(), condition: watch().condition, confirmedFor: null, vis: 'private', making: true }));
+  assert.deepStrictEqual([waiting.query, waiting.canConfirm], ['making', false]);
+  // Every state in which the box can be ticked shows the proposal it is for.
+  for (const making of [true, false]) {
+    const view = plain(m.watchFormView({ watch: proposed, condition: proposed.condition, confirmedFor: null, vis: 'private', making }));
+    assert.strictEqual(view.canConfirm, view.query === 'proposal');
+  }
+});
+
 test('an edited condition drops the proposal from the form and says the watch starts over', () => {
   const proposed = watch({ proposedQuery: 'label:typo' });
   const v = plain(m.watchFormView({ watch: proposed, condition: '別の条件', confirmedFor: { generation: 1, query: 'label:typo' }, vis: 'private', making: false }));

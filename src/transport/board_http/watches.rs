@@ -7,8 +7,18 @@ use crate::board::view::{VISIBILITY, watch_detail, watchable};
 use crate::board::watch_actions::{add_watch, edit_watch};
 use crate::watch::{self, EditRequest};
 
+/// A watch lives on the repository's own hub and is polled there only: one on a parent task's hub (a record
+/// from before that was refused) would never run, so nothing is shown or done to it here.
+fn own_hub(server: &Server) -> Result<(), String> {
+    if server.ctx.repo.hub.is_some() {
+        return Err("a watch lives on the repository's own hub".to_string());
+    }
+    Ok(())
+}
+
 /// `GET /api/watches/<owner>/<repo>`.
 pub(super) fn show_watch(server: &Server, repo: &str) -> Result<Value, String> {
+    own_hub(server)?;
     watch_detail(server, repo)
 }
 
@@ -39,6 +49,7 @@ fn flag(map: &serde_json::Map<String, Value>, key: &str) -> Result<Option<bool>,
 
 /// `POST /api/watches`: add a watch and ask the hub for its query.
 pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String> {
+    own_hub(server)?;
     let map = object(body)?;
     let repo = text(&map, "repo")?.ok_or("repo is required")?;
     let condition = text(&map, "condition")?.ok_or("condition is required")?;
@@ -50,6 +61,7 @@ pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String
 /// `POST /api/watches/<owner>/<repo>` with `{"action": ...}`: `edit` (`condition`,
 /// `writeAccessCheck`), `confirm` (`query`, `start`), `start` or `stop`.
 pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<Value, String> {
+    own_hub(server)?;
     let map = object(body)?;
     let action = text(&map, "action")?.ok_or("action is required")?;
     let ctx = &server.ctx;

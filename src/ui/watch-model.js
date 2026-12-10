@@ -126,7 +126,9 @@ function watchFormView({ watch, condition, confirmedFor, vis, making }) {
   // Only a repository known to be public, or one that could not be read, is forced on; while it is being read the saved choice stands.
   const loading = vis === null || vis === undefined;
   const forced = !loading && vis !== 'private';
-  const query = !text ? 'empty' : changed || !watch ? 'unsaved' : making ? 'making' : proposal ? 'proposal' : watch.query ? 'query' : 'making';
+  // A proposal that is there is shown ahead of the wait for one: the hub may have answered before the form says so, and what can be
+  // confirmed is only what is visible.
+  const query = !text ? 'empty' : changed || !watch ? 'unsaved' : proposal ? 'proposal' : making ? 'making' : watch.query ? 'query' : 'making';
   return {
     query, queryShown, proposal,
     canConfirm,

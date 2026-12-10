@@ -2836,6 +2836,38 @@ fn a_watch_is_read_with_its_issues_and_a_parent_task_hub_cannot_add_one() {
     );
     assert_eq!(code, 400);
     assert!(refused["error"].as_str().unwrap().contains("own hub"));
+    // A record left on a parent task's hub is neither shown nor started there: it would never be polled.
+    crate::testing::seed_watch(
+        &parent.ctx.state,
+        &parent.ctx.repo.slug,
+        "acme/widget",
+        &[4],
+    );
+    for (method, path, body) in [
+        ("GET", "/api/watches/acme/widget", json!(null)),
+        (
+            "POST",
+            "/api/watches/acme/widget",
+            json!({"action": "start"}),
+        ),
+        (
+            "POST",
+            "/api/watches/acme/widget",
+            json!({"action": "stop"}),
+        ),
+        (
+            "POST",
+            "/api/watches/acme/widget",
+            json!({"action": "edit", "condition": "x"}),
+        ),
+    ] {
+        let (code, refused) = send_json(&parent, method, path, body);
+        assert_eq!(code, 400, "{method} {path}");
+        assert!(
+            refused["error"].as_str().unwrap().contains("own hub"),
+            "{refused}"
+        );
+    }
 }
 
 #[test]
