@@ -3212,6 +3212,12 @@ server fetches every running watch every 5 minutes and runs `advance` after it, 
 A person adds, edits, confirms and starts a watch in the board's 「見張り」 view. Your part is two
 jobs: make the search query, and judge what the search found.
 
+The watched repository may be an issue repository that several code repositories take their issues
+from, each with its own hub and its own watch. The claim comment keeps two hubs from starting one
+issue, not the wrong one from winning it, so the condition has to say which issues are this
+repository's (a label, a milestone). If it does not, still propose the query, and tell the person in
+your tab that the condition should name which issues belong here.
+
 A `watch` message carries the repository in its `watch-repo` header and the reason in `watch-ask`
 (`query` or `candidates`). It carries no issue text, only a count. Read it with `adjutant_pending`
 `action: read`, do what its `watch-ask` says, then ack it (step 4 of the startup list). `R` below is the
