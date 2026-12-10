@@ -509,8 +509,15 @@ mod imp {
             if self.closing.load(Ordering::SeqCst) {
                 return Err(std::io::ErrorKind::BrokenPipe.into());
             }
-            stream.write_all(frame)?;
-            stream.flush()
+            let written = stream.write_all(frame).and_then(|()| stream.flush());
+            if written.is_err() {
+                // A frame may be half written: nothing may follow it. The view is marked closed
+                // and the socket shut while this lock is still held, so that no pong or close
+                // frame is written into the rest of it.
+                self.closing.store(true, Ordering::SeqCst);
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            written
         }
     }
 
@@ -849,6 +856,12 @@ mod imp {
                             let Some(message) = parse_control(&text) else {
                                 continue;
                             };
+                            // The view has ended (the stream, a failed write, the page's close):
+                            // what was decoded from the same read is not sent on. A finger that
+                            // is down is lifted by the cleanup, as it is for any end.
+                            if self.shared.closing.load(Ordering::SeqCst) {
+                                return None;
+                            }
                             if let Input::Size(w, h) = message {
                                 size = Some((w, h));
                                 continue;
@@ -864,7 +877,13 @@ mod imp {
                         }
                         Ok(Some(ws::Message::Binary(_) | ws::Message::Pong(_))) => {}
                         Ok(Some(ws::Message::Ping(payload))) => {
-                            let _ = self.shared.send_open(&ws::encode(ws::OP_PONG, &payload));
+                            if self
+                                .shared
+                                .send_open(&ws::encode(ws::OP_PONG, &payload))
+                                .is_err()
+                            {
+                                return None;
+                            }
                         }
                         Ok(Some(ws::Message::Close { code, .. })) => {
                             let code = code.unwrap_or(ws::CLOSE_NORMAL);
@@ -877,6 +896,9 @@ mod imp {
                             return Some((e.close_code(), e.reason().to_string()));
                         }
                     }
+                }
+                if self.shared.closing.load(Ordering::SeqCst) {
+                    return None;
                 }
                 // What was held back goes before a size that came last is applied.
                 if let Err(e) = self.flush_move() {
@@ -1786,6 +1808,51 @@ mod imp {
                 !serve_page.contains("send(wire"),
                 "an unguarded send in the page's loop"
             );
+        }
+
+        #[test]
+        fn a_failed_write_marks_the_view_closed_while_the_lock_is_still_held() {
+            let (shared, _client) = shared_pair();
+            shared
+                .wire
+                .lock()
+                .unwrap()
+                .set_write_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            assert!(shared.send_open(&vec![0u8; 64 << 20]).is_err());
+            // Nothing else is written, though `abort` was not called: the pong and the close
+            // frame of the page's own thread find the view closed.
+            assert!(shared.closing.load(Ordering::SeqCst));
+            assert!(shared.send_open(&ws::encode(ws::OP_PONG, b"")).is_err());
+        }
+
+        #[test]
+        fn what_was_decoded_after_the_view_closed_is_not_sent_on() {
+            let (port, seen) = fake_emulator(Mode::Normal);
+            let dir = ini_dir(port, "tok");
+            let found = emulator::find(dir.path(), "5554-Test_AVD")
+                .unwrap()
+                .unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut page = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            let wire: Wire = Arc::new(Mutex::new(server.try_clone().unwrap()));
+            let mut session = Session::open(&found, dir.path(), (270, 606), &wire).unwrap();
+            // The view ends (the stream, say) before what the page sent in the same read is applied.
+            session.shared.closing.store(true, Ordering::SeqCst);
+            page.write_all(&Page::masked(
+                ws::OP_TEXT,
+                br#"{"type":"touch","phase":"down","x":0.5,"y":0.5}"#,
+            ))
+            .unwrap();
+            let mut reader = BufReader::new(server);
+            assert_eq!(session.serve_page(&mut reader), None);
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(seen.lock().unwrap().touches.is_empty());
+            session.shared.mailbox.close();
+            if let Some(screen) = session.screen.take() {
+                screen.stop();
+            }
         }
 
         #[test]

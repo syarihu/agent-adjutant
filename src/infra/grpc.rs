@@ -114,9 +114,14 @@ impl Assembler {
             self.buf.reserve(5 + len - self.buf.len());
             return Ok(None);
         }
-        let rest = self.buf.split_off(5 + len);
-        let mut message = std::mem::replace(&mut self.buf, rest);
-        message.drain(..5);
+        // Copied out at its own size and the consumed prefix drained, so that what a message keeps
+        // is its own bytes and not the capacity of the buffer it came from (many small messages
+        // in one frame would each hold the whole of it).
+        let message = self.buf[5..5 + len].to_vec();
+        self.buf.drain(..5 + len);
+        if self.buf.is_empty() && self.buf.capacity() > 1 << 20 {
+            self.buf = Vec::new();
+        }
         Ok(Some(message))
     }
 
@@ -770,5 +775,23 @@ mod tests {
         }
         assert!(started.elapsed() < Duration::from_secs(3));
         finish(c, server);
+    }
+
+    #[test]
+    fn many_small_messages_in_one_piece_do_not_each_hold_the_piece() {
+        let mut body = Vec::new();
+        for n in 0..2000u32 {
+            body.extend(frame_message(&n.to_be_bytes()));
+        }
+        let mut assembler = Assembler::default();
+        assembler.push(&body);
+        let mut count = 0;
+        while let Some(message) = assembler.next().unwrap() {
+            assert_eq!(message, (count as u32).to_be_bytes());
+            assert!(message.capacity() <= 16, "{}", message.capacity());
+            count += 1;
+        }
+        assert_eq!(count, 2000);
+        assert!(assembler.is_empty());
     }
 }

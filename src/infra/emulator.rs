@@ -157,11 +157,23 @@ fn usable_token(token: &str) -> bool {
     !token.is_empty() && token.len() <= 4096 && token.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
+/// The text of an ini file, if it is a regular file. A FIFO or a device named like one would block
+/// a blocking open for ever, and the listing with it, so the file is opened without waiting and is
+/// looked at once it is open (so that it cannot change between a look and the open).
 fn read_ini(path: &Path) -> std::io::Result<String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(MAX_INI)
-        .read_to_end(&mut bytes)?;
+    file.take(MAX_INI).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -214,6 +226,23 @@ fn entry(pid: u32, ini: Option<&str>) -> Emulator {
     }
 }
 
+/// `base` with the pid after it, within `MAX_ID`: the base is cut to leave room for the suffix, so
+/// that a base already at the limit does not lose it. A number follows if even that is taken.
+fn unique_id(base: &str, pid: u32, taken: impl Fn(&str) -> bool) -> String {
+    let mut suffix = format!("-p{pid}");
+    let mut n = 1;
+    loop {
+        let keep = MAX_ID.saturating_sub(suffix.len());
+        // The id is ASCII, so any cut is on a boundary.
+        let id = format!("{}{suffix}", &base[..base.len().min(keep)]);
+        if !taken(&id) {
+            return id;
+        }
+        suffix = format!("-p{pid}-{n}");
+        n += 1;
+    }
+}
+
 /// The emulators announced in `dir` whose process is alive, by pid. A file that cannot be read,
 /// or is half written, is listed as an emulator that cannot be controlled, and never keeps the
 /// others from being listed. A directory that is not there is none running; any other failure to
@@ -243,8 +272,7 @@ pub fn list(dir: &Path) -> std::io::Result<Vec<Emulator>> {
         // Two files that make the same id (an emulator that left one behind and a new one of the
         // same serial and AVD): the id has to name one.
         if out.iter().any(|o| o.id == emulator.id) {
-            emulator.id = format!("{}-p{pid}", emulator.id);
-            emulator.id.truncate(MAX_ID);
+            emulator.id = unique_id(&emulator.id, pid, |id| out.iter().any(|o| o.id == id));
         }
         out.push(emulator);
     }
@@ -572,6 +600,49 @@ mod tests {
 
     /// Only a directory that is not there is "none running": a path that is not a directory
     /// is an error, which a caller does not read as an empty list.
+    /// A FIFO named like an ini file would block a blocking open for ever.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_not_a_regular_file_is_listed_as_one_that_cannot_be_controlled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("pid_{}.ini", me()));
+        let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir_path = dir.path().to_path_buf();
+        std::thread::spawn(move || tx.send(list(&dir_path)).ok());
+        let found = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the listing did not block on the FIFO")
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].controllable());
+    }
+
+    /// Two entries whose ids are at the limit are still two ids.
+    #[cfg(unix)]
+    #[test]
+    fn ids_stay_unique_when_the_base_is_already_at_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!("avd.id={}\nport.serial=5554\n", "a".repeat(200));
+        write(dir.path(), me(), &text);
+        write(dir.path(), std::os::unix::process::parent_id(), &text);
+        let found = list(dir.path()).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_ne!(found[0].id, found[1].id);
+        for e in &found {
+            assert!(valid_id(&e.id) && e.id.len() <= MAX_ID, "{}", e.id);
+        }
+        // And the helper keeps room for the suffix, and tries again if that is taken too.
+        let base = "b".repeat(64);
+        let id = unique_id(&base, 42, |_| false);
+        assert_eq!(id.len(), 64);
+        assert!(id.ends_with("-p42"));
+        let next = unique_id(&base, 42, |c| c == id);
+        assert_ne!(next, id);
+        assert!(next.len() <= 64 && next.ends_with("-p42-1"), "{next}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_directory_that_cannot_be_read_is_an_error_not_an_empty_list() {
