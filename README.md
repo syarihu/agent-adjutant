@@ -185,6 +185,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | `adj jules prepare --issue <n> \| --id <task>` | Before a Jules task is planned: assign its issue, cut a detached worktree, write the record and print what the planning agent needs (several in one call) |
 | `adj jules hand-over --id <task> [--discard]` | Once its plan is approved: check the planning worktree is clean and detached, start the Jules session, remove the worktree (`--discard`: remove it without a session) |
 | `adj collect [--parent <key>] [--repo <owner/name>] [--json]` | Collect the Dashboard's rows (or a parent task's) from the github and github-project task sources; jira and linear sources are returned for the collection agent |
+| `adj watch add\|edit\|set-query\|start\|stop\|list\|show\|fetch\|decide\|advance` | Watch a repository's issues: write the condition and the GitHub search query, then `fetch` reads the matching open issues with safety checks (bot authors, write access, claim comments), `decide` records the hub's take or skip, and `advance` starts what was taken as a task the person decides on (at most 2 active and 10 open per repository). Nothing runs a watch on a schedule yet: `fetch`, `decide` and `advance` are run by the hub or by hand |
 | `adj agent-sessions [--json]` | Inspect active agent states, tools, and token context from the session ledger |
 | `adj send --subject … --body …` | Send a message to the repository hub's inbox |
 | `adj tell --worktree … --subject …` | Send a message to a specific worker's outbox |

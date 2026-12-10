@@ -37,6 +37,7 @@ mod stdin;
 mod task;
 mod tell;
 pub mod tmux;
+mod watch;
 mod worker;
 pub mod worktree;
 

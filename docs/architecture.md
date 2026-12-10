@@ -3,7 +3,7 @@
 How the crate is put together, for people and agents changing the code. The crate is one library
 (`src/lib.rs`, library name `adjutant`) and two thin binaries, `adjutant` (`src/main.rs`) and `adj`
 (`src/bin/adj.rs`). Both call `adjutant::run`, which is `transport::cli::run`. Below the roots are
-eleven modules in a fixed rank. What `adj` does for a user is in the [README](../README.md); this page
+twelve modules in a fixed rank. What `adj` does for a user is in the [README](../README.md); this page
 is about where code goes.
 
 ## The layers
@@ -17,14 +17,15 @@ layer; any module's tests may name it.
 ```mermaid
 flowchart TB
     roots["lib.rs / main.rs (crate roots)"]
-    subgraph transport_box["11 transport"]
+    subgraph transport_box["12 transport"]
         cli["cli"]
         mcp["mcp"]
         board_http["board_http"]
         wording["wording"]
     end
-    board["10 board"]
-    lifecycle["9 lifecycle"]
+    board["11 board"]
+    lifecycle["10 lifecycle"]
+    watch["9 watch"]
     others["8 others"]
     jules["7 jules"]
     gate["6 gate"]
@@ -43,7 +44,8 @@ flowchart TB
     board_http --> wording
     transport_box --> board
     board --> lifecycle
-    lifecycle --> others
+    lifecycle --> watch
+    watch --> others
     others --> jules
     jules --> gate
     gate --> task
@@ -74,7 +76,7 @@ fixtures.
 - `infra`: plumbing. `fs` (atomic writes, locks), `clock`, `paths` (`state_dir`, `home_dir`),
   `env` (names of forwarded variables), `shell`, `git`, `gh`, `terminal` (opening, raising, naming,
   closing and waking tabs, plus its settings types `TerminalSettings`, `Wake`, `Hook`), `agent`
-  (`Agent`), `notify`, `ide`, `template`, `pty` (unix only), `http`, `ws`. It names no other module, reads no
+  (`Agent`), `notify`, `ide`, `template`, `pty` (unix only), `http`, `ws`, `random` (hex from the operating system's entropy). It names no other module, reads no
   config and knows no domain type (task, gate, hub record).
 - `kernel`: `config` (location, defaults, resolve), `identity` (repository identity, worktrees),
   `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `brief`. It names only
@@ -128,6 +130,25 @@ fixtures.
   It also holds the read-through of each PR (`read_through`: the schema types and `validate`, and the
   operations `request_read`, `claim_reads`, `note_reader`, `fail_read`, `reap_reads`, `submit_read`,
   `read_context` and `read_through`): the queue of readers is its records, and it starts no process. `open_reader` names the reader of a read that is open and `close_read` marks the read closed (a running one fails) once the caller has stopped the process.
+- `watch`: a per-repository watch on this machine, one per hub and watched repository: its settings
+  (`add`, `edit`, `set_query`, `start`, `stop`; the repository is this hub's own or the `issueRepo` of
+  one of its `github` task sources, because a worker works in this hub's checkout) and a record of
+  every issue it read. `fetch` reads the open issues a GitHub search query finds (the query goes to
+  GraphQL as a variable, never into the document) and checks each new or changed one with a pure
+  function (`check`): a bot or missing author or last editor (an editor who is not the author is
+  checked as an author is), a comment with no author, more than 90 comments or more than were read, another watch's claim comment, and, on a public repository, one whose visibility could not
+  be read, or when the watch asks, an author or commenter without write access, all fail closed. What
+  passed is frozen as the text a task is later started from. `decide` records the hub's `take` or
+  `skip` for a candidate (refused unless it passed under the current generation at the `updatedAt`
+  given and the generation the hub judged under; the text is a file of its own that must agree with
+  the record on both), and `advance` starts what was taken: under a try-lock of its own it judges the
+  issue again as of now (visibility and access may have changed), counts the limits
+  (`MAX_OPEN` open and `MAX_ACTIVE` active picked-up tasks of the repository), posts a claim comment
+  carrying the watch's nonce, lets the first claim comment decide, assigns `@me`, and makes the
+  picked-up task through `task::create` from the frozen text; an issue that changed since the check
+  goes back to unjudged. Every operation that runs `gh` has a `_with` variant that takes the runner.
+  It reads and writes records of its own only; the tasks it makes are `task`'s. Reads take a state
+  root and a hub's slug. Its records are under [Where state lives](#where-state-lives).
 - `lifecycle`: `lifecycle::hub` and `lifecycle::worker`: start, resume, focus, stop and close
   hubs and workers; plan and exec a launch, claim slots, register launches and link workers to
   tasks. `lifecycle::review` starts the readers of the code-review hub: `request`, `dispatch` (reap
@@ -166,7 +187,7 @@ fixtures.
    (`registry/context.rs`, `board/view/columns.rs`). Checked by `check-layering.sh` only for the
    names `usecase.rs`, `util.rs` and `common.rs`; the rest is by review
    ([review-checklist.md](review-checklist.md)).
-3. Private store. `mod store;` is private in `registry`, `mail`, `task` and `gate`, and no other
+3. Private store. `mod store;` is private in `registry`, `mail`, `task`, `gate` and `watch`, and no other
    module builds those paths or takes those locks. The exception is
    `#[cfg(test)] pub(crate) use store::...` for fixtures in other modules' tests. Checked by the
    compiler; no script checks that a module keeps it private, and that no other module builds the
@@ -214,7 +235,8 @@ fixtures.
 10. Records shared across versions. `adj server restart` leaves running hubs and workers on the old
     binary, so old and new binaries share the state dir. Paths, key names, lock names, the
     `.acking-` prefix and inbox file names stay as they are. Records keep keys they do not know
-    (`Task.extra`, `Gate.extra`, `WorkerRecord.other`, `HubRecord.other`, `SavedSession.other`),
+    (`Task.extra`, `Gate.extra`, `WorkerRecord.other`, `HubRecord.other`, `SavedSession.other`,
+    `Watch.extra`, `IssueRecord.extra`),
     and so does the board address book entry. A new key must be optional to the new binary (`serde(default)` or `Option`), because records
     the old one wrote lack it; the new binary never requires a key the old one does not write. Checked by the unit tests
     `a_key_this_binary_does_not_know_survives_a_load_and_save` (`task`),
@@ -222,12 +244,13 @@ fixtures.
     `a_worker_record_rewrite_keeps_unknown_keys_and_unreadable_phases`,
     `an_unknown_key_in_a_hub_record_is_kept_and_the_file_left_alone`,
     `a_saved_session_rewrite_keeps_unknown_keys` and
-    `a_board_address_keeps_keys_it_does_not_write` (`registry`); the rest is by
+    `a_board_address_keeps_keys_it_does_not_write` (`registry`) and
+    `records_keep_keys_this_binary_does_not_know` (`watch`); the rest is by
     review ([review-checklist.md](review-checklist.md)).
 
 ## How the board gets its handler
 
-`board` is rank 10 and cannot name `transport`, yet its accept loop runs `board_http` code. The
+`board` is rank 11 and cannot name `transport`, yet its accept loop runs `board_http` code. The
 transport passes the handler in. `cli/serve.rs` passes `board_http::handle` for `adj serve`,
 `mcp.rs` passes it as `board_connection` to `board::serve_for_hub` for a hub's own board, and
 `cli/server.rs` passes `board_http::handle_resident` to the resident. The resident strips
@@ -392,6 +415,9 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `inbox/<slug>/`, `inbox/<slug>/read/` | messages to the hub, read ones archived | mail (`store.rs`) |
 | `tasks/<slug>/<id>.json` (+ `<id>.lock`) | task records | task (`store.rs`) |
 | `tasks/<slug>/picked-up/<id>.json` | the issue a picked-up task was frozen from (title, body, comments); in a subdirectory so the listing of records never reads it | task (`store.rs`) |
+| `watch/<slug>/<owner>/<repo>/watch.json` (+ `watch.lock`, `advance.lock`) | a hub's watch of one repository (`<owner>/<repo>` lowercased): condition, query, whether it runs, the write access check, the generation, the claim nonce; the lock is held across one read and write, and `advance.lock` while one `advance` runs | watch (`store.rs`) |
+| `watch/<slug>/<owner>/<repo>/issues/<n>.json` (+ `<n>.lock`) | what the checks said of one issue and what was decided about it (`none`, `take`, `skip`, `starting`, `started`, `lost`) | watch (`store.rs`) |
+| `watch/<slug>/<owner>/<repo>/issues/text/<n>.json` | the issue as it was checked (title, body, comments), only for one that passed; in a subdirectory so listing the records never reads it | watch (`store.rs`) |
 | `others/<owner>~<repo>~<number>.json` (+ `.lock`), `others/sync.json`, `others/sync.lock` | PRs that asked for your review (and PRs of your tasks that a read-through was asked for), and how the last sync went | others (`store.rs`) |
 | `others/diffs/<owner>~<repo>~<number>.json` | the diff the stored read-through was made from, kept at hand-in | others (`store.rs`) |
 | `others/drafts/<owner>~<repo>~<number>.json` | the person's draft review comments of a PR, saved whole by the page | others (`store.rs`) |

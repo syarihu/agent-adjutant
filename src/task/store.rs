@@ -139,6 +139,44 @@ pub(super) fn list(root: &Path, slug: &str) -> Vec<Task> {
     tasks
 }
 
+/// Every task, or an error when a record cannot be read: for a caller that decides something
+/// from the whole set (a limit, whether an issue was already started) and must not take a record
+/// it could not read for one that is not there. A directory that does not exist is no tasks.
+pub(super) fn list_checked(root: &Path, slug: &str) -> Result<Vec<Task>, String> {
+    let dir = dir(root, slug);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    let mut tasks = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+            .path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        // `claim_id` reserves a name with an empty file until the record is written: it holds no
+        // task yet. A file with anything in it that does not parse is an error.
+        if text.is_empty() {
+            continue;
+        }
+        tasks.push(
+            serde_json::from_str::<Task>(&text)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?,
+        );
+    }
+    tasks.sort_by(|a, b| {
+        a.order
+            .cmp(&b.order)
+            .then_with(|| a.created_at.cmp(&b.created_at))
+    });
+    Ok(tasks)
+}
+
 /// Hold the write lock of one task record until the returned handle is dropped.
 ///
 /// A change is a read of the whole record and a write of the whole record, and two of them

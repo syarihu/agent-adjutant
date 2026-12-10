@@ -4,7 +4,7 @@ use clap::Parser;
 
 use super::args::{
     Cli, Commands, GateAction, JulesAction, PrAction, ReviewAction, ServerAction, TaskAction,
-    TmuxAction, WorktreeAction,
+    TmuxAction, WatchAction, WorktreeAction,
 };
 use super::outbox;
 use crate::transport::cli;
@@ -61,6 +61,7 @@ pub fn run() -> ! {
         Commands::Pr { action } => run_pr(action).map(|_| 0),
         Commands::Worktree { action } => run_worktree(action),
         Commands::Collect(args) => super::collect::run(args).map(|_| 0),
+        Commands::Watch { action } => run_watch(action).map(|_| 0),
     };
     match result {
         Ok(code) => std::process::exit(code),
@@ -148,5 +149,21 @@ fn run_worktree(action: &WorktreeAction) -> Result<i32, String> {
         WorktreeAction::Add(args) => super::worktree::add(args).map(|_| 0),
         WorktreeAction::Ls(args) => super::worktree::ls(args).map(|_| 0),
         WorktreeAction::Rm(args) => super::worktree::rm(args),
+    }
+}
+
+/// The `adj watch` verbs.
+fn run_watch(action: &WatchAction) -> Result<(), String> {
+    match action {
+        WatchAction::Add(args) => super::watch::add(args),
+        WatchAction::Edit(args) => super::watch::edit(args),
+        WatchAction::SetQuery(args) => super::watch::set_query(args),
+        WatchAction::Start(args) => super::watch::start(args),
+        WatchAction::Stop(args) => super::watch::stop(args),
+        WatchAction::List(args) => super::watch::list(args),
+        WatchAction::Show(args) => super::watch::show(args),
+        WatchAction::Fetch(args) => super::watch::fetch(args),
+        WatchAction::Decide(args) => super::watch::decide(args),
+        WatchAction::Advance(args) => super::watch::advance(args),
     }
 }

@@ -185,6 +185,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `adj jules prepare --issue <n> \| --id <task>` | Jules に渡すタスクの計画前に、issue のアサイン・detached worktree の作成・record の作成をして、計画用エージェントに必要な情報を出す(複数まとめて可) |
 | `adj jules hand-over --id <task> [--discard]` | 計画の承認後に、計画用 worktree が clean かつ detached かを確かめて Jules のセッションを始め、worktree を消す(`--discard` はセッションなしで消す) |
 | `adj collect [--parent <key>] [--repo <owner/name>] [--json]` | github / github-project のタスクソースから Dashboard（または親タスク配下）の行を集める。jira / linear のソースは収集エージェントに回す分として返す |
+| `adj watch add\|edit\|set-query\|start\|stop\|list\|show\|fetch\|decide\|advance` | リポジトリの Issue の watch。条件と GitHub 検索クエリを書き、`fetch` が該当する open な Issue を安全確認（bot の作者、書き込み権限、claim コメント）つきで読み、`decide` が hub の take / skip を記録し、`advance` が take した Issue を人が判断するタスクとして始める(1 リポジトリにつき稼働中は 2 件、未完了は 10 件まで)。いまのところ watch を定期的に動かす仕組みはなく、`fetch`、`decide`、`advance` は hub か手で実行する |
 | `adj agent-sessions [--json]` | 各エージェントセッションの稼働状態、ツール実行、トークン使用量を一覧表示 |
 | `adj send --subject … --body …` | リポジトリ hub の受信箱へメッセージを送信 |
 | `adj tell --worktree … --subject …` | 特定 worker の outbox へメッセージを送信 |

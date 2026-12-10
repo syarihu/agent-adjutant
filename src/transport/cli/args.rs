@@ -119,6 +119,11 @@ pub(crate) enum Commands {
     },
     /// Collect the Dashboard's rows, or a parent task's, from the github and github-project task sources
     Collect(CollectArgs),
+    /// Watch a repository's issues: which ones may be picked up on their own, checked and started
+    Watch {
+        #[command(subcommand)]
+        action: WatchAction,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1444,6 +1449,136 @@ pub(crate) struct TaskBriefArgs {
     /// Write here instead of {worktree}/.claude/task-brief.md
     #[arg(long, value_name = "PATH")]
     pub(crate) out: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WatchAction {
+    /// Start watching a repository: write the condition down (no query yet, not running)
+    Add(WatchAddArgs),
+    /// Change the condition (clears the query and stops the watch) or the write access check
+    Edit(WatchEditArgs),
+    /// Set the GitHub search query the watch runs. A query that differs stops the watch
+    SetQuery(WatchSetQueryArgs),
+    /// Let the watch run. Refused without a query
+    Start(WatchRepoArgs),
+    /// Stop the watch; what it recorded stays
+    Stop(WatchRepoArgs),
+    /// The watches this hub has
+    List(WatchListArgs),
+    /// One watch and what it recorded about each issue
+    Show(WatchRepoArgs),
+    /// Read the open issues the query finds, check each new or changed one, and list the ones that
+    /// passed and wait for a decision
+    Fetch(WatchRepoArgs),
+    /// Record the hub's decision about an issue that passed, then start what was taken
+    Decide(WatchDecideArgs),
+    /// Start the taken issues (claim each on GitHub, make a task from the checked text) while
+    /// the limits allow; run it after every fetch
+    Advance(WatchRepoArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct WatchAddArgs {
+    /// The repository to watch, `owner/repo`: this hub's own or the issueRepo of one of its github task sources
+    pub(crate) watched: String,
+    /// Which issues may be picked up, in the person's words (`-` reads stdin)
+    #[arg(long)]
+    pub(crate) condition: String,
+    /// Ask for write access of the issue's author and every commenter even on a private repository
+    /// (a public repository is always asked)
+    #[arg(long)]
+    pub(crate) write_access_check: bool,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchEditArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    /// The new condition (`-` reads stdin)
+    #[arg(long)]
+    pub(crate) condition: Option<String>,
+    /// true | false
+    #[arg(long, value_name = "BOOL")]
+    pub(crate) write_access_check: Option<bool>,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchSetQueryArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    /// The search query, as GitHub reads it. The watch adds the repository, `is:issue` and
+    /// `is:open` itself; `repo:`, `org:`, `user:`, `owner:`, `is:pr` and `type:pr` are refused
+    /// (`-` reads stdin)
+    #[arg(long)]
+    pub(crate) query: String,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// What `start`, `stop`, `show`, `fetch` and `advance` take.
+#[derive(Args)]
+pub(crate) struct WatchRepoArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchListArgs {
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchDecideArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    /// The issue's number
+    #[arg(long)]
+    pub(crate) number: u64,
+    /// The `updatedAt` the candidate was listed with: the decision is about the text as of then
+    #[arg(long)]
+    pub(crate) updated_at: String,
+    /// The `generation` the candidate was listed with
+    #[arg(long)]
+    pub(crate) generation: u64,
+    /// Take it: it is started by this command or by a later `advance`
+    #[arg(long, conflicts_with = "skip", required_unless_present = "skip")]
+    pub(crate) take: bool,
+    /// Skip it, and why (`-` reads stdin)
+    #[arg(long, value_name = "REASON")]
+    pub(crate) skip: Option<String>,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
     #[arg(long)]
     pub(crate) json: bool,
 }
