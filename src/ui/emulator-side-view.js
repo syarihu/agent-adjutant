@@ -251,7 +251,20 @@ function emuStatus(text) {
 }
 
 /* What the server said (`emParseOverview`'s): the tabs are the emulators that run and a placeholder for each AVD that is starting or failed. */
-function emuApplyData({ list: running, avds, sdk }) {
+/* Whether the keyboard has been lost from the panel's controls: nowhere, or on an element that is gone or hidden (the frame of the tabs is hidden when the
+   last emulator leaves the list). */
+function emuFocusLost() {
+  const at = document.activeElement;
+  return !at || at === document.body || !emuEl().contains(at) || !at.isConnected || !!at.closest('[hidden]');
+}
+
+/* The keyboard goes to what is there now: the first 「起動」 of the empty state, else the selected tab, else the way to hide the panel. */
+function emuRefocus() {
+  (emuEl().querySelector('.emu-empty:not([hidden]) .emu-launch') || emuEl().querySelector('.st-tab[tabindex="0"]') || emuEl().querySelector('[data-emu-close]'))?.focus({ preventScroll: true });
+}
+
+/* `had`: whether the keyboard was in the panel before what has brought this about (a button that is disabled while its request is made has let go of it). */
+function emuApplyData({ list: running, avds, sdk }, { had = emuEl().contains(document.activeElement) } = {}) {
   emuSide.avds = avds;
   emuSide.sdk = sdk;
   emuSide.running = running;
@@ -292,6 +305,8 @@ function emuApplyData({ list: running, avds, sdk }) {
   // An emulator that was not found has come back into the list (the AVD started again): its screen opens again. The ends that offer 「再接続」 wait for it.
   for (const v of emuSide.views.values()) if (v.state === 'closed' && v.code === 4404) v.state = 'idle';
   emuSync();
+  // What had the keyboard is gone or hidden (a tab, its menu button, the frame): it is not left nowhere.
+  if (had && emuFocusLost()) emuRefocus();
   if (emuSide.wantFocus) {
     emuSide.wantFocus = false;
     // Only if the keyboard is where it was when the panel opened (or in the panel, or nowhere): the list can come after the person has gone elsewhere.
@@ -332,12 +347,16 @@ async function emuOnce(key, buttons, run) {
 const emuButtons = (attr, value) => [...(emuEl()?.querySelectorAll(`[${attr}]`) || [])].filter(b => b.getAttribute(attr) === value);
 
 /* An AVD is started: its tab is there at once as 「起動中…」, and the list is read often until the emulator shows up. */
-function emuLaunch(name) {
-  return emuOnce(`launch:${name}`, emuButtons('data-emu-launch', name), async () => {
+async function emuLaunch(name) {
+  // What had the keyboard (a button of the empty state is disabled while it asks, and lets go of it).
+  const from = emuEl().contains(document.activeElement) ? document.activeElement : null;
+  let started = false;
+  await emuOnce(`launch:${name}`, emuButtons('data-emu-launch', name), async () => {
     emuStatus(`${name} を起動しています…`);
     try {
       const { status, body } = await emuPost('/api/emulators/launch', { avd: name });
       if (status !== 202) return emuStatus(emLaunchError(status, body));
+      started = true;
       emuStatus('');
       emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, launching: true, busy: true, failed: null } : a)), sdk: emuSide.sdk });
       // The keyboard goes to the new tab, which the menu it was chosen from has let go of.
@@ -349,6 +368,8 @@ function emuLaunch(name) {
       emuStatus('起動できませんでした。');
     }
   });
+  // Refused: the button is enabled again, and the keyboard goes back to where the request came from.
+  if (!started && from && from.isConnected && !from.closest('[hidden]') && emuFocusLost()) from.focus({ preventScroll: true });
 }
 
 /* Asked in the page, as a worker's tab is before it is closed (actions.js), not with confirm(): the macOS app's web view answers that with no, unasked.
@@ -391,12 +412,8 @@ function emuDismiss(name) {
     } catch {
       return emuStatus('閉じられませんでした。');
     }
-    emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, failed: null } : a)), sdk: emuSide.sdk });
-    // The button that was pressed went with its tab: the keyboard goes to what is there now.
-    const at = document.activeElement;
-    if (had && (!at || at === document.body || !emuEl().contains(at))) {
-      (emuEl().querySelector('.emu-empty:not([hidden]) .emu-launch') || emuEl().querySelector('.st-tab[tabindex="0"]') || emuEl().querySelector('[data-emu-close]'))?.focus({ preventScroll: true });
-    }
+    // The button that was pressed went with its tab: the keyboard goes to what is there now (`had` was read before it was disabled).
+    emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, failed: null } : a)), sdk: emuSide.sdk }, { had });
   });
 }
 

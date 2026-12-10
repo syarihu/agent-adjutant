@@ -304,7 +304,7 @@ test('a request that changes something is done once however often it is asked, a
   const view = read('emulator-side-view.js');
   assert.match(view, /async function emuOnce\(key, buttons, run\) \{\s*if \(emuBusy\.has\(key\)\) return;/);
   for (const [fn, key] of [['emuLaunch', 'launch:'], ['emuStop', 'stop:'], ['emuDismiss', 'dismiss:']]) {
-    assert.match(view, new RegExp(`function ${fn}\\([^)]*\\) \\{[^}]*?return emuOnce\\(\`${key}`), fn);
+    assert.match(view, new RegExp(`function ${fn}\\([^)]*\\) \\{[\\s\\S]*?(return|await) emuOnce\\(\`${key}`), fn);
   }
   const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
   // The tab is cleared only after a 200; a failure of either kind says so and returns first.
@@ -335,7 +335,7 @@ test('a list asked before a change is not applied, and the new tab is selected a
   assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
   assert.match(view, /emuSide\.frame\.setIds\(emIds\(list\), emuSide\.frame\.addedOn\(\)\)/);
   const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
-  assert.match(dismiss, /\.emu-empty:not\(\[hidden\]\) \.emu-launch'\) \|\| emuEl\(\)\.querySelector\('\.st-tab\[tabindex="0"\]'\)/);
+  assert.match(view, /\.emu-empty:not\(\[hidden\]\) \.emu-launch'\) \|\| emuEl\(\)\.querySelector\('\.st-tab\[tabindex="0"\]'\)/);
 });
 
 test('ending an emulator is asked in the page, as closing a worker is, and no file of the panel opens a browser prompt', () => {
@@ -363,4 +363,17 @@ test('whether the keyboard is in the panel is read before the pressed button is 
   const body = read('page-body.html');
   assert.match(body, /<dialog id="emulator-stop-dialog" aria-labelledby="emulator-stop-title" aria-describedby="emulator-stop-text">/);
   assert.ok(body.includes('id="emulator-stop-title"') && body.includes('id="emulator-stop-text"'));
+});
+
+test('the keyboard is not left on what a list apply hides, and a refused start gives it back to the button that asked', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /!at\.isConnected \|\| !!at\.closest\('\[hidden\]'\)/);
+  assert.match(view, /if \(had && emuFocusLost\(\)\) emuRefocus\(\);/);
+  assert.match(view, /\.emu-empty:not\(\[hidden\]\) \.emu-launch'\) \|\| emuEl\(\)\.querySelector\('\.st-tab\[tabindex="0"\]'\)/);
+  // Dismissing hands its own reading (made before the button was disabled) to the apply.
+  assert.match(view, /sdk: emuSide\.sdk \}, \{ had \}\);/);
+  const launch = view.slice(view.indexOf('async function emuLaunch'), view.indexOf('/* Asked in the page'));
+  assert.match(launch, /const from = emuEl\(\)\.contains\(document\.activeElement\) \? document\.activeElement : null;/);
+  assert.match(launch, /started = true;/);
+  assert.ok(launch.indexOf('await emuOnce(') < launch.indexOf('if (!started && from'), 'the keyboard is given back after the button is enabled again');
 });

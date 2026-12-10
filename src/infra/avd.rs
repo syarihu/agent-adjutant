@@ -199,7 +199,10 @@ pub fn spawn(binary: &Path, name: &str, log: &Path) -> std::io::Result<Child> {
             });
         }
     }
-    command.spawn()
+    command.spawn().inspect_err(|_| {
+        // The file was made for this child: with no child, it is an empty file left behind for nothing.
+        let _ = std::fs::remove_file(log);
+    })
 }
 
 /// The end of a log: the last few lines, each cut, with no empty ones.
@@ -867,6 +870,14 @@ mod tests {
             unseen(),
         );
         assert!(matches!(r, Err(Refusal::Spawn(_))), "{r:?}");
+        assert!(
+            std::fs::read_dir(dir.path()).unwrap().all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".log")),
+            "a log was left behind by a start that never began"
+        );
         assert_eq!(launches.view("A"), LaunchView::default());
     }
 
