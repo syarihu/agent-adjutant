@@ -99,13 +99,14 @@ async function watchPoll(force = false) {
 setInterval(() => { if (watchOn()) watchPoll(); }, 10000);
 
 /* ── the list column ── */
-function watchRowHtml(r) {
+function watchRowHtml(r, shared) {
   const [label, cls] = watchStatusOf(r);
   const vis = watchVisOf(r);
   const current = nav.board === r.slug && nav.watch === r.repo;
   const visHtml = vis ? `<span class="watch-vis"><span class="material-symbols-outlined" aria-hidden="true">${vis === 'public' ? 'public' : 'lock'}</span>${vis}</span>` : '';
   return `<button type="button" class="todo-row watch-row${r.state === 'stopped' ? ' stopped' : ''}" data-watch-slug="${esc(r.slug)}" data-watch-repo="${esc(r.repo)}" aria-current="${current}">
     <span class="watch-row-top"><span class="todo-title">${esc(r.repo)}</span><span class="m3-pill ${cls}">${esc(label)}</span></span>
+    ${shared.has(r.repo) && r.hubRepo ? `<span class="watch-vis">${esc(`· ${r.hubRepo}`)}</span>` : ''}
     <span class="todo-ask watch-ask">${esc(r.condition)}</span>
     <span class="watch-counts">${visHtml}<span>${esc(watchCountsLine(r.counts))}</span></span>
   </button>`;
@@ -117,9 +118,10 @@ function watchRenderList() {
   const count = document.getElementById('watch-count');
   if (!box) return;
   if (count) count.textContent = String(watchUi.rows.length);
-  const errors = watchUi.errors.map(e => `<p class="todo-hint err">${esc(e.slug)}: ${esc(e.error)}</p>`).join('');
+  const errors = watchUi.errors.map(e => `<p class="todo-hint err">${esc([e.slug, e.repo].filter(Boolean).join(' '))}: ${esc(e.error)}</p>`).join('');
   const empty = watchUi.loaded && !watchUi.rows.length ? '<p class="todo-hint">まだ見張りがありません。「見張りを追加」から作ります</p>' : '';
-  const html = errors + empty + watchUi.rows.map(watchRowHtml).join('');
+  const shared = watchSharedRepos(watchUi.rows.map(r => ({ repo: r.repo, hub: r.hubRepo })));
+  const html = errors + empty + watchUi.rows.map(r => watchRowHtml(r, shared)).join('');
   if (html === watchRowsHtml) return;
   watchRowsHtml = html;
   box.innerHTML = html;

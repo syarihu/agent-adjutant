@@ -94,22 +94,38 @@ fn is_repo_hub(address: &Address) -> bool {
     address.hub.is_none()
 }
 
-/// Every repository hub's watches (`GET /api/watches`). A board whose watches cannot be read is
-/// named in `errors` rather than left out: a list without it would read as a board with none.
+/// Every repository hub's watches (`GET /api/watches`), each read on its own: a watch (or one of its issue
+/// records) that cannot be read is named in `errors` with its repository, and the healthy ones are listed.
+/// A list without it would read as a hub with none. A hub whose directory cannot be listed is named
+/// by its slug alone.
 pub fn all_watches(root: &std::path::Path) -> Value {
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     for address in addresses(root).iter().filter(|a| is_repo_hub(a)) {
-        match watch::list_all(root, &address.slug) {
-            Ok(listed) => {
-                for l in &listed {
-                    let mut row = watch_json(l);
-                    row["slug"] = json!(address.slug);
-                    row["hubRepo"] = json!(address.nwo);
-                    rows.push(row);
-                }
+        let each = match watch::list_each(root, &address.slug) {
+            Ok(each) => each,
+            Err(e) => {
+                errors.push(json!({ "slug": address.slug, "error": e }));
+                continue;
             }
-            Err(e) => errors.push(json!({ "slug": address.slug, "error": e })),
+        };
+        for entry in each {
+            match entry {
+                Ok(w) => match watch::overview(root, &address.slug, &w.repo) {
+                    Ok(l) => {
+                        let mut row = watch_json(&l);
+                        row["slug"] = json!(address.slug);
+                        row["hubRepo"] = json!(address.nwo);
+                        rows.push(row);
+                    }
+                    Err(e) => {
+                        errors.push(json!({ "slug": address.slug, "repo": w.repo, "error": e }))
+                    }
+                },
+                Err(broken) => errors.push(
+                    json!({ "slug": address.slug, "repo": broken.repo, "error": broken.error }),
+                ),
+            }
         }
     }
     json!({ "watches": rows, "errors": errors })
@@ -123,9 +139,13 @@ pub fn watchable(
     lookup: &dyn Fn(&str) -> Visibility,
     now: Instant,
 ) -> Result<Value, String> {
-    let existing: Vec<String> = watch::list(&ctx.state, &ctx.repo.slug)?
+    // A watch whose record cannot be read still exists: its repository is not offered for a second one.
+    let existing: Vec<String> = watch::list_each(&ctx.state, &ctx.repo.slug)?
         .into_iter()
-        .map(|w| w.repo)
+        .map(|w| match w {
+            Ok(w) => w.repo,
+            Err(broken) => broken.repo,
+        })
         .collect();
     let repos: Vec<Value> = watch::watchable_repos(ctx)
         .into_iter()
@@ -277,6 +297,38 @@ mod tests {
         let broken = all_watches(&root);
         assert!(broken["watches"].as_array().unwrap().is_empty());
         assert_eq!(broken["errors"][0]["slug"], own.slug.as_str());
+    }
+
+    #[test]
+    fn one_broken_record_leaves_the_other_watches_of_the_hub_listed() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let root = sandbox.state();
+        let main = tempfile::tempdir().unwrap();
+        let own = repo_info(&main.path().to_string_lossy(), None);
+        crate::registry::note_board(&root, &own);
+        crate::testing::seed_watch(&root, &own.slug, "acme/widget", &[1]);
+        crate::testing::seed_watch(&root, &own.slug, "acme/tracker", &[2]);
+        // An issue record of one watch cannot be parsed.
+        std::fs::write(
+            root.join("watch")
+                .join(&own.slug)
+                .join("acme/tracker/issues/2.json"),
+            "not json",
+        )
+        .unwrap();
+        let doc = all_watches(&root);
+        let repos: Vec<&str> = doc["watches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["repo"].as_str().unwrap())
+            .collect();
+        assert_eq!(repos, vec!["acme/widget"]);
+        let errors = doc["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{doc}");
+        assert_eq!(errors[0]["repo"], "acme/tracker");
+        assert_eq!(errors[0]["slug"], own.slug.as_str());
+        assert!(errors[0]["error"].as_str().unwrap().contains("2.json"));
     }
 
     #[test]

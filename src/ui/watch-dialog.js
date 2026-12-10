@@ -14,15 +14,15 @@ const watchField = (layer, name) => layer.querySelector(`[data-wf="${name}"]`);
 function watchRepoChoices(doc) {
   const out = [];
   for (const board of doc?.boards || []) {
-    for (const r of board.repos || []) if (!r.watched) out.push({ slug: board.slug, repo: r.repo, vis: watchVisWord(r.visibility) });
+    for (const r of board.repos || []) if (!r.watched) out.push({ slug: board.slug, repo: r.repo, hub: board.nwo, vis: watchVisWord(r.visibility) });
   }
   return out;
 }
 
 const watchVisLabel = vis => vis || '不明';
 
-function watchRepoOptionsHtml(choices, chosen) {
-  return choices.map(c => `<option value="${esc(c.slug)}|${esc(c.repo)}"${`${c.slug}|${c.repo}` === chosen ? ' selected' : ''}>${esc(`${c.repo}（${watchVisLabel(c.vis)}）`)}</option>`).join('');
+function watchRepoOptionsHtml(choices, chosen, shared) {
+  return choices.map(c => `<option value="${esc(c.slug)}|${esc(c.repo)}"${`${c.slug}|${c.repo}` === chosen ? ' selected' : ''}>${esc(watchRepoLabel(c, shared.has(c.repo)))}</option>`).join('');
 }
 
 function watchDialogBody(w) {
@@ -125,15 +125,16 @@ async function openWatchDialog(w) {
     const doc = await boardApi('', '/api/watches/repos');
     if (watchLayer() !== layer) return;
     const choices = watchRepoChoices(doc);
-    watchForm.choices = [...choices, ...(doc.boards || []).flatMap(b => (b.repos || []).filter(r => r.watched).map(r => ({ slug: b.slug, repo: r.repo, vis: watchVisWord(r.visibility) })))];
+    watchForm.choices = [...choices, ...(doc.boards || []).flatMap(b => (b.repos || []).filter(r => r.watched).map(r => ({ slug: b.slug, repo: r.repo, hub: b.nwo, vis: watchVisWord(r.visibility) })))];
+    const shared = watchSharedRepos(watchForm.choices);
     if (w) {
-      sel.innerHTML = `<option>${esc(`${w.repo}（${watchVisLabel(watchVisOfRepo(layer, at))}）`)}</option>`;
+      sel.innerHTML = `<option>${esc(watchRepoLabel({ repo: w.repo, vis: watchVisOfRepo(layer, at), hub: w.hubRepo }, shared.has(w.repo)))}</option>`;
     } else if (!choices.length) {
       sel.innerHTML = '<option value="">見張れるリポジトリがありません</option>';
       watchField(layer, 'error').textContent = (doc.errors || []).length ? doc.errors.map(e => `${e.slug}: ${e.error}`).join(' / ') : 'すべてのリポジトリに見張りがあります';
     } else {
       const here = choices.find(c => c.slug === nav.board) || choices[0];
-      sel.innerHTML = watchRepoOptionsHtml(choices, `${here.slug}|${here.repo}`);
+      sel.innerHTML = watchRepoOptionsHtml(choices, `${here.slug}|${here.repo}`, shared);
       sel.disabled = false;
     }
   } catch (e) {

@@ -213,5 +213,19 @@ function watchWriteCheckView(w) {
   };
 }
 
+/* A repository that two hubs can both watch (two code repositories that share one issue repository) is told apart by the hub's own repository.
+   `items` are { repo, hub }: the set of repositories that appear under more than one hub. */
+function watchSharedRepos(items) {
+  const hubs = new Map();
+  for (const { repo, hub } of items || []) {
+    if (!hubs.has(repo)) hubs.set(repo, new Set());
+    hubs.get(repo).add(hub || '');
+  }
+  return new Set([...hubs].filter(([, set]) => set.size > 1).map(([repo]) => repo));
+}
+
+/* The label of a repository in the dialog's select: `acme/tracker（private）`, and when another hub can watch it too, `· acme/android` after it. */
+const watchRepoLabel = (c, shared) => `${c.repo}（${watchVisWord(c.vis) || '不明'}）${shared && c.hub ? ` · ${c.hub}` : ''}`;
+
 /* Whether two lists of watches say the same, so a poll that found nothing new draws nothing. */
 const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);

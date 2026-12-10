@@ -19,7 +19,7 @@ run(read('util.js'), 'util.js');
 run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -336,6 +336,26 @@ test('the head shows the write access check in force: forced on for public and u
   // Not known (read failed, or not looked at yet): as strict as public, with a note of its own.
   assert.deepStrictEqual(at('unknown', false), { on: true, note: '（公開かどうか不明のため固定）' });
   assert.deepStrictEqual(at(null, false), { on: true, note: '（公開かどうか不明のため固定）' });
+});
+
+test('a repository two hubs can watch is told apart by the hub in the select and the list, and one only one hub has is not', () => {
+  const items = [
+    { repo: 'acme/tracker', hub: 'acme/android' },
+    { repo: 'acme/tracker', hub: 'acme/ios' },
+    { repo: 'acme/android', hub: 'acme/android' },
+    // The same hub twice (a watched and an unwatched entry of one board) is not two hubs.
+    { repo: 'acme/ios', hub: 'acme/ios' },
+    { repo: 'acme/ios', hub: 'acme/ios' },
+  ];
+  const shared = m.watchSharedRepos(items);
+  assert.deepStrictEqual([...shared], ['acme/tracker']);
+  const label = (c) => m.watchRepoLabel(c, shared.has(c.repo));
+  assert.strictEqual(label({ repo: 'acme/tracker', vis: 'private', hub: 'acme/android' }), 'acme/tracker（private） · acme/android');
+  assert.strictEqual(label({ repo: 'acme/tracker', vis: 'public', hub: 'acme/ios' }), 'acme/tracker（public） · acme/ios');
+  assert.strictEqual(label({ repo: 'acme/android', vis: 'private', hub: 'acme/android' }), 'acme/android（private）');
+  assert.strictEqual(label({ repo: 'acme/ios', vis: '', hub: 'acme/ios' }), 'acme/ios（不明）');
+  assert.strictEqual(m.watchRepoLabel({ repo: 'a/b', vis: null, hub: 'x/y' }, true), 'a/b（不明） · x/y');
+  assert.strictEqual(m.watchSharedRepos(null).size, 0);
 });
 
 // ── the address ──────────────────────────────────────────────────────────────
