@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::counts::{Counts, count};
+use super::counts::{Counts, count, lookup_in};
 
 /// A watch and its issue records, by number.
 #[derive(Debug, Clone, Serialize)]
@@ -16,6 +16,7 @@ pub struct Shown {
     pub state: WatchState,
     pub poll: Option<Poll>,
     pub counts: Counts,
+    pub errors: Vec<String>,
 }
 
 pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
@@ -30,11 +31,13 @@ pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
             *detail = safe_detail(*reason, detail);
         }
     }
+    let (counts, errors) = count(&items, &|id| lookup_in(root, slug, id));
     Ok(Shown {
         issues,
+        errors,
         state: watch.state(),
         poll: store::load_poll(root, slug, &repo)?,
-        counts: count(&items, &crate::task::list(root, slug)),
+        counts,
         watch,
     })
 }

@@ -191,6 +191,7 @@ function watchRenderChrome() {
   if (w.state === 'pending') {
     lines.push(`<div class="banner-warn" role="status">${iconHtml('warning')}<span>${w.proposedQuery ? 'hub が作った検索条件の確認が終わっていないので、まだ開始できません。内容を見て「この検索条件で確認した」を付けてください。' : 'hub が検索条件を作るのを待っています。できたら、内容を見て確認してください。'}</span><button type="button" class="btn-m3-text" data-watch-act="edit">確認する</button></div>`);
   }
+  for (const why of w.errors || []) lines.push(`<div class="banner-warn" role="status">${iconHtml('error')}<span>${esc(why)}</span></div>`);
   if (w.poll?.error) lines.push(`<div class="banner-warn" role="status">${iconHtml('error')}<span>前回の確認に失敗しました: ${esc(w.poll.error)}</span></div>`);
   banners.hidden = !lines.length;
   banners.innerHTML = lines.join('');

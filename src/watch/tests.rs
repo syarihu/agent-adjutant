@@ -3730,3 +3730,71 @@ fn candidates_carry_the_condition_and_the_generation_to_judge_under() {
     assert_eq!(value["condition"], "crashes that can be reproduced");
     assert_eq!(value["generation"], found.generation);
 }
+
+#[test]
+fn a_task_record_that_cannot_be_read_is_not_counted_as_done_and_is_reported() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    for n in 1..=2 {
+        fake.add_issue(n, user("alice"));
+    }
+    fetch_it(&ctx, &fake).unwrap();
+    decide_it(&ctx, &fake, 1, &Verdict::Take).unwrap();
+    decide_it(&ctx, &fake, 2, &Verdict::Take).unwrap();
+    let tasks = picked_up_tasks(&ctx);
+    assert_eq!(tasks.len(), 2);
+    let before = overview(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!((before.counts.working, before.counts.done), (2, 0));
+    assert!(before.errors.is_empty());
+
+    let tasks_dir = ctx.state.join("tasks").join(&ctx.repo.slug);
+    // One record is garbage: not done, not working, and said.
+    std::fs::write(tasks_dir.join(format!("{}.json", tasks[0].id)), "not json").unwrap();
+    let broken = overview(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!((broken.counts.working, broken.counts.done), (1, 0));
+    assert_eq!(broken.errors.len(), 1, "{:?}", broken.errors);
+    assert!(
+        broken.errors[0].contains("cannot be read"),
+        "{:?}",
+        broken.errors
+    );
+    let shown = show(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!(shown.errors.len(), 1);
+    assert_eq!(shown.counts.done, 0);
+
+    // One that is confirmed missing keeps the rule: the task is gone, which is done.
+    std::fs::remove_file(tasks_dir.join(format!("{}.json", tasks[0].id))).unwrap();
+    let gone = overview(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert_eq!((gone.counts.working, gone.counts.done), (1, 1));
+    assert!(gone.errors.is_empty());
+}
+
+#[test]
+fn an_owner_directory_that_cannot_be_read_does_not_hide_the_other_owners_watches() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_sandbox, ctx) = hub(
+        r#"{"repos": {"acme/widget": {"taskSources": [{"type": "github", "issueRepo": "other/tracker"}]}}}"#,
+    );
+    add(&ctx, "acme/widget", "x", false).unwrap();
+    add(&ctx, "other/tracker", "y", false).unwrap();
+    let owner = ctx.state.join("watch/acme-widget/other");
+    std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // A harness that runs as root reads it anyway: there is nothing to test then.
+    let unreadable = std::fs::read_dir(&owner).is_err();
+    let each = list_each(&ctx.state, &ctx.repo.slug);
+    std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !unreadable {
+        return;
+    }
+    let each = each.unwrap();
+    let repos: Vec<&str> = each
+        .iter()
+        .filter_map(|e| e.as_ref().ok())
+        .map(|w| w.repo.as_str())
+        .collect();
+    assert_eq!(repos, vec!["acme/widget"]);
+    let broken = each.iter().find_map(|e| e.as_ref().err()).unwrap();
+    assert_eq!(broken.repo, "other/");
+    assert!(broken.error.contains("cannot read"), "{}", broken.error);
+}

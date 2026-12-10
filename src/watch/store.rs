@@ -93,7 +93,16 @@ pub(super) fn list_watches_each(
         if !owner.is_dir() {
             continue;
         }
-        for name in read_dir(&owner)? {
+        // An owner directory that cannot be read is an entry of its own: the other owners' watches are still listed.
+        let names = match read_dir(&owner) {
+            Ok(names) => names,
+            Err(error) => {
+                let repo = format!("{}/", named(&owner));
+                watches.push((repo.clone(), Err(Unreadable { repo, error })));
+                continue;
+            }
+        };
+        for name in names {
             if !name.is_dir() {
                 continue;
             }

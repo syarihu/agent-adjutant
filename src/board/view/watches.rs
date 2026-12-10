@@ -86,6 +86,7 @@ fn watch_json(listed: &Listed) -> Value {
             "error": poll.error,
         })),
         "counts": listed.counts,
+        "errors": listed.errors,
     })
 }
 

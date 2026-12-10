@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use super::items::Items;
-use crate::task::{Status, Task};
+use crate::task::Status;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
@@ -19,23 +19,46 @@ pub struct Counts {
     pub skipped: usize,
 }
 
-/// Count `items`, placing each picked-up one by the status of the task made from it.
-pub(super) fn count(items: &Items, tasks: &[Task]) -> Counts {
+/// What a picked-up task's record answered.
+pub(super) enum Lookup {
+    Found(Status),
+    /// Confirmed not there: the task is gone, which counts as done.
+    Missing,
+    /// There, and cannot be read: not counted as anything, and reported.
+    Unreadable(String),
+}
+
+/// Count `items`, placing each picked-up one by the status of the task made from it (`lookup`, which reads the
+/// record of one task id). A task whose record cannot be read is left out of the counts and its error is
+/// returned: it is neither done nor working as far as anyone can tell.
+pub(super) fn count(items: &Items, lookup: &dyn Fn(&str) -> Lookup) -> (Counts, Vec<String>) {
     let mut counts = Counts {
         waiting: items.waiting.len(),
         skipped: items.skipped.len(),
         ..Counts::default()
     };
+    let mut errors = Vec::new();
     for started in &items.started {
-        match tasks
-            .iter()
-            .find(|t| t.id == started.task_id)
-            .map(|t| t.status)
-        {
-            Some(Status::Pr) => counts.pr += 1,
-            Some(Status::Backlog | Status::Queued | Status::Dispatched) => counts.working += 1,
-            Some(Status::Done | Status::Cancelled) | None => counts.done += 1,
+        match lookup(&started.task_id) {
+            Lookup::Found(Status::Pr) => counts.pr += 1,
+            Lookup::Found(Status::Backlog | Status::Queued | Status::Dispatched) => {
+                counts.working += 1
+            }
+            Lookup::Found(Status::Done | Status::Cancelled) | Lookup::Missing => counts.done += 1,
+            Lookup::Unreadable(why) => errors.push(format!(
+                "the task of #{} cannot be read: {why}",
+                started.number
+            )),
         }
     }
-    counts
+    (counts, errors)
+}
+
+/// The record of task `id` of hub `slug`, read on its own.
+pub(super) fn lookup_in(root: &std::path::Path, slug: &str, id: &str) -> Lookup {
+    match crate::task::get(root, slug, id) {
+        Ok(task) => Lookup::Found(task.status),
+        Err(e) if e.starts_with("no such task") => Lookup::Missing,
+        Err(e) => Lookup::Unreadable(e),
+    }
 }
