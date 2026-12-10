@@ -103,6 +103,7 @@ mod imp {
                 json!({
                     "running": running_avds.contains(&name),
                     "launching": view.launching,
+                    "busy": view.busy,
                     "failed": view.failed,
                     "name": name,
                 })
@@ -313,8 +314,8 @@ mod imp {
             assert_eq!(
                 body["avds"],
                 json!([
-                    { "name": "Pixel_9_API_36", "running": true, "launching": false, "failed": null },
-                    { "name": "Tablet_API_35", "running": false, "launching": false, "failed": null },
+                    { "name": "Pixel_9_API_36", "running": true, "launching": false, "busy": false, "failed": null },
+                    { "name": "Tablet_API_35", "running": false, "launching": false, "busy": false, "failed": null },
                 ])
             );
             assert_eq!(
@@ -359,6 +360,7 @@ mod imp {
             // The overview says it is being started, and the program got the name and no window.
             let body = overview(&d.env, launches).unwrap();
             assert_eq!(body["avds"][1]["launching"], true);
+            assert_eq!(body["avds"][1]["busy"], true);
             let argv = d.env.logs.parent().unwrap().join("argv");
             let until = std::time::Instant::now() + Duration::from_secs(10);
             while std::fs::read_to_string(&argv)

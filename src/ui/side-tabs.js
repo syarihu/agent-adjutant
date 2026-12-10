@@ -34,14 +34,17 @@ function stNormal(s) {
 const stSideOf = (s, id) => (s.left.tabs.includes(id) ? 'left' : s.right.tabs.includes(id) ? 'right' : null);
 const stAll = s => [...s.left.tabs, ...s.right.tabs];
 
-/* The state with exactly the tabs `ids` (in this order for the ones that are new, which go at the end of the left side): the ones that are
+/* The state with exactly the tabs `ids` (in this order for the ones that are new, which go at the end of the left side, or of the right when asked): the ones that are
    gone are dropped, and the sides and selections are kept for the rest. */
-function stSync(s, ids) {
+function stSync(s, ids, side = 'left') {
   const want = [...new Set(ids)];
   const known = new Set(stAll(s));
+  const added = want.filter(id => !known.has(id));
+  // New tabs go to the side the person asked for them on (the one whose add button was used), if it is there.
+  const onRight = side === 'right' && s.right.tabs.length > 0;
   return stNormal({
-    left: stSide([...s.left.tabs.filter(id => want.includes(id)), ...want.filter(id => !known.has(id))], s.left.sel),
-    right: stSide(s.right.tabs.filter(id => want.includes(id)), s.right.sel),
+    left: stSide([...s.left.tabs.filter(id => want.includes(id)), ...(onRight ? [] : added)], s.left.sel),
+    right: stSide([...s.right.tabs.filter(id => want.includes(id)), ...(onRight ? added : [])], s.right.sel),
     focus: s.focus,
   });
 }

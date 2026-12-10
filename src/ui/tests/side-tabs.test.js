@@ -242,3 +242,15 @@ test('an open menu takes Escape and Tab from the button that opened it too, and 
   assert.match(view, /else if \(keep\?\.add\) \{/);
   assert.match(view, /document\.activeElement\.dataset\?\.stTab === from;\s*set\(next\);\s*if \(had\) tabEl\(to\)\?\.focus/);
 });
+
+test('new tabs go to the side the add button was used on, if that side is there', () => {
+  const split = T.stSplitRight(three(), 'c');
+  assert.deepStrictEqual(shape(T.stSync(split, ['a', 'b', 'c', 'd'], 'right')).r, ['c', 'd']);
+  assert.deepStrictEqual(shape(T.stSync(split, ['a', 'b', 'c', 'd'], 'left')).l, ['a', 'b', 'd']);
+  assert.deepStrictEqual(shape(T.stSync(split, ['a', 'b', 'c', 'd'])).l, ['a', 'b', 'd']);
+  // No right side: it is the left.
+  assert.deepStrictEqual(shape(T.stSync(three(), ['a', 'b', 'c', 'd'], 'right')).l, ['a', 'b', 'c', 'd']);
+  // Selecting the new one makes it the shown tab of its side and the side in use.
+  const added = T.stSelect(T.stSync(split, ['a', 'b', 'c', 'd'], 'right'), 'd');
+  assert.deepStrictEqual([added.focus, added.right.sel], ['right', 'd']);
+});

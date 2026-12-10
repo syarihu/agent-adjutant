@@ -211,9 +211,9 @@ test('the overview is read for its shape: a body that is not one is no answer, w
   const o = E.emParseOverview({ emulators: [{ id: '5554-Pixel_9', name: 'Pixel 9', avd: 'Pixel_9', controllable: true }], avds: [{ name: 'Pixel_9', running: true }, { name: 'Tab_1', launching: true }, { name: 'Bad', failed: 'boom' }, { name: 'x y' }, 7], sdk: false });
   assert.deepStrictEqual(plain(o.list.map(x => [x.id, x.avd])), [['5554-Pixel_9', 'Pixel_9']]);
   assert.deepStrictEqual(plain(o.avds), [
-    { name: 'Pixel_9', running: true, launching: false, failed: null },
-    { name: 'Tab_1', running: false, launching: true, failed: null },
-    { name: 'Bad', running: false, launching: false, failed: 'boom' },
+    { name: 'Pixel_9', running: true, launching: false, busy: false, failed: null },
+    { name: 'Tab_1', running: false, launching: true, busy: true, failed: null },
+    { name: 'Bad', running: false, launching: false, busy: false, failed: 'boom' },
   ]);
   assert.strictEqual(o.sdk, false);
   assert.strictEqual(E.emParseOverview({ emulators: [], avds: [] }).sdk, true);
@@ -312,4 +312,28 @@ test('a request that changes something is done once however often it is asked, a
   assert.strictEqual((dismiss.match(/閉じられませんでした/g) || []).length, 2);
   assert.match(view, /emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
   assert.match(read('emulator-side.css'), /\.emu-empty \{[^}]*overflow-y: auto/);
+});
+
+test('an AVD whose start holds its place is not offered again, even where its start is shown as failed for taking long', () => {
+  const avds = E.emCleanAvds([{ name: 'Slow', busy: true, failed: 'did not show up in 5 minutes' }, { name: 'Free' }, { name: 'Broke', failed: 'exit 3' }]);
+  assert.strictEqual(avds[0].busy, true);
+  assert.deepStrictEqual(plain(E.emAddItems(avds, true).map(i => i.key)), ['Free', 'Broke']);
+  const html = E.emEmptyHtml(avds, true);
+  assert.ok(!html.includes('data-emu-launch="Slow"') && html.includes('data-emu-launch="Free"') && html.includes('data-emu-launch="Broke"'));
+  // Its tab is still the failed one, with the way to close it.
+  assert.deepStrictEqual(plain(E.emTabs([], avds).map(t => [t.id, t.kind])), [['launch-Slow', 'failed'], ['launch-Broke', 'failed']]);
+});
+
+test('a list asked before a change is not applied, and the new tab is selected and has the keyboard, and dismissing leaves the keyboard somewhere', () => {
+  const view = read('emulator-side-view.js');
+  // A change bumps the count at its start and its end, and a read whose count has moved is read again rather than applied.
+  assert.match(view, /emuSide\.mutations\+\+;\s*for \(const b of buttons\) b\.disabled = true;/);
+  assert.match(view, /finally \{\s*emuSide\.mutations\+\+;/);
+  assert.match(view, /const asked = emuSide\.mutations;/);
+  assert.match(view, /if \(asked !== emuSide\.mutations\) stale = true;\s*else if/);
+  assert.match(view, /if \(stale && gen === emuSide\.gen && emuSide\.shown\) return emuReadList\(\);/);
+  assert.match(view, /emuSide\.frame\.select\(emPlaceholderId\(name\)\);\s*emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
+  assert.match(view, /emuSide\.frame\.setIds\(emIds\(list\), emuSide\.frame\.addedOn\(\)\)/);
+  const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
+  assert.match(dismiss, /\.emu-empty:not\(\[hidden\]\) \.emu-launch'\) \|\| emuEl\(\)\.querySelector\('\.st-tab\[tabindex="0"\]'\)/);
 });

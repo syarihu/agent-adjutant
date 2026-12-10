@@ -63,7 +63,7 @@ function emCleanAvds(raw) {
   for (const a of raw) {
     if (!a || !emValidName(a.name) || seen.has(a.name)) continue;
     seen.add(a.name);
-    out.push({ name: a.name, running: a.running === true, launching: a.launching === true, failed: typeof a.failed === 'string' && a.failed ? a.failed : null });
+    out.push({ name: a.name, running: a.running === true, launching: a.launching === true, busy: a.busy === true || a.launching === true, failed: typeof a.failed === 'string' && a.failed ? a.failed : null });
   }
   return out;
 }
@@ -104,10 +104,11 @@ function emRenames(viewIds, tabs) {
   return out;
 }
 
-/* The items of the add button's menu: the AVDs that are not running or being started (a failed one can be tried again). */
+/* The items of the add button's menu: the AVDs that are not running or being started (one whose start failed can be tried again). */
 function emAddItems(avds, sdk) {
   if (!sdk) return [{ key: '', label: EM_NO_SDK, disabled: true }];
-  const items = avds.filter(a => !a.running && !a.launching).map(a => ({ key: a.name, label: a.name, disabled: false }));
+  // An AVD whose start holds its place is not offered again even where it is shown as failed for taking long: asking would only be refused.
+  const items = avds.filter(a => !a.running && !a.busy).map(a => ({ key: a.name, label: a.name, disabled: false }));
   return items.length ? items : [{ key: '', label: EM_NO_AVD, disabled: true }];
 }
 
@@ -128,7 +129,7 @@ function emEmptyHtml(avds, sdk) {
   const head = `<p class="emu-empty-text">${esc(EM_EMPTY)}</p>`;
   if (!sdk) return `${head}<p class="emu-empty-hint">${esc(EM_NO_SDK)}</p>`;
   const rows = avds.map(a => `<li class="emu-avd"><span class="emu-avd-name">${esc(a.name)}</span>`
-    + (a.launching ? '<span class="emu-avd-note">起動中…</span>'
+    + (a.busy ? '<span class="emu-avd-note">起動中…</span>'
       : `<button type="button" class="emu-launch" data-emu-launch="${esc(a.name)}" aria-label="${esc(a.name)}を起動">起動</button>`) + '</li>').join('');
   return rows
     ? `${head}<p class="emu-empty-hint">AVD を選んで起動できます。</p><ul class="emu-avds">${rows}</ul>`

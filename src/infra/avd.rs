@@ -133,8 +133,13 @@ fn runnable(path: &Path) -> bool {
     };
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        use std::os::unix::ffi::OsStrExt;
+        // Whether this process may run it (not whether some class has the execute bit).
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: `c` is a NUL-terminated path that lives through the call.
+        meta.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
     }
     #[cfg(not(unix))]
     {
@@ -164,11 +169,15 @@ pub fn spawn(binary: &Path, name: &str, log: &Path) -> std::io::Result<Child> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let out = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(log)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // What an emulator writes is for the person who started it, as the resident's own log is.
+        options.mode(0o600);
+    }
+    let out = options.open(log)?;
     let err = out.try_clone()?;
     let mut command = Command::new(binary);
     command
@@ -251,6 +260,9 @@ enum Launch {
 pub struct LaunchView {
     pub launching: bool,
     pub failed: Option<String>,
+    /// The AVD's start holds its place: a child that has not ended and an emulator that has not been seen. It
+    /// says so whatever the start is shown as, so that a start shown as failed for taking long is not offered again.
+    pub busy: bool,
 }
 
 /// The starts that are under way or have failed, by AVD name.
@@ -299,19 +311,26 @@ impl Launches {
 
     pub fn view(&self, name: &str) -> LaunchView {
         match self.lock().get(name) {
-            Some(Launch::Launching { hidden: true, .. }) | None => LaunchView::default(),
+            None => LaunchView::default(),
+            Some(Launch::Launching { hidden: true, .. }) => LaunchView {
+                busy: true,
+                ..LaunchView::default()
+            },
             // Over the time it may take, it is shown as failed; the child is left alone and still holds its place.
             Some(Launch::Launching { since, .. }) if since.elapsed() > GIVE_UP => LaunchView {
                 launching: false,
                 failed: Some(TOO_LONG.to_string()),
+                busy: true,
             },
             Some(Launch::Launching { .. }) => LaunchView {
                 launching: true,
                 failed: None,
+                busy: true,
             },
             Some(Launch::Failed { why, .. }) => LaunchView {
                 launching: false,
                 failed: Some(why.clone()),
+                busy: false,
             },
         }
     }
@@ -411,6 +430,12 @@ pub fn launch(
         return Err(Refusal::NoSdk);
     };
     let attempt = launches.begin(name)?;
+    // The place is held now. The list of what runs was read before: an emulator of an earlier start may have come up
+    // since, and its waiter (which clears the place) with it, so it is asked again, with the place held.
+    if (watch.seen)() {
+        launches.forget(name, attempt);
+        return Err(Refusal::Running);
+    }
     let log = log_path(log_dir, name, attempt);
     let mut child = match spawn(binary, name, &log) {
         Ok(child) => child,
@@ -700,9 +725,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = fake_emulator(dir.path(), "sleep 1");
         let launches = leak();
-        // The waiter itself asks whether it is up, and it is.
+        // The waiter itself asks whether it is up, and it is (the question before the start was answered no).
+        let asked = std::sync::atomic::AtomicBool::new(false);
         let up = Watch {
-            seen: Box::new(|| true),
+            seen: Box::new(move || asked.swap(true, Ordering::SeqCst)),
             every: Duration::from_millis(20),
         };
         launch(
@@ -835,6 +861,10 @@ mod tests {
         aged(&launches, "A");
         let view = launches.view("A");
         assert!(!view.launching);
+        assert!(
+            view.busy,
+            "shown as failed, and still not to be started again"
+        );
         assert!(view.failed.unwrap().contains("5 minutes"));
         // The child may still be running: the AVD cannot be started again and the place is not free.
         assert_eq!(launches.begin("A"), Err(Refusal::Launching));
@@ -853,7 +883,13 @@ mod tests {
         let launches = Launches::new();
         aged(&launches, "A");
         launches.dismiss("A");
-        assert_eq!(launches.view("A"), LaunchView::default());
+        assert_eq!(
+            launches.view("A"),
+            LaunchView {
+                busy: true,
+                ..LaunchView::default()
+            }
+        );
         assert_eq!(launches.begin("A"), Err(Refusal::Launching));
         // A start that is not slow is not dismissed.
         let fresh = Launches::new();
@@ -904,5 +940,66 @@ mod tests {
             Some(program)
         );
         assert_eq!(find_emulator(&[plain]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_emulator_that_came_up_after_the_list_was_read_is_not_started_a_second_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let argv = dir.path().join("argv");
+        let bin = fake_emulator(
+            dir.path(),
+            &format!("echo started >> {}\nsleep 5", argv.display()),
+        );
+        let launches = leak();
+        // The list said it was not running; with the place held, discovery says it is.
+        let seen = Watch {
+            seen: Box::new(|| true),
+            every: Duration::from_millis(20),
+        };
+        let r = launch(
+            launches,
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            seen,
+        );
+        assert_eq!(r, Err(Refusal::Running));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!argv.exists(), "a second process was started");
+        // The place is not left held.
+        assert_eq!(launches.view("A"), LaunchView::default());
+        assert!(launches.begin("A").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_is_for_its_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_emulator(dir.path(), "exit 0");
+        let log = dir.path().join("logs").join("A-1.log");
+        let mut child = spawn(&bin, "A", &log).unwrap();
+        child.wait().unwrap();
+        assert_eq!(
+            std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_candidate_is_run_only_if_this_process_may_run_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (other, owner) = (dir.path().join("other"), dir.path().join("owner"));
+        std::fs::write(&other, "x").unwrap();
+        std::fs::write(&owner, "x").unwrap();
+        // Execute for the group and the world only: the owner (this process) may not run it.
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o611)).unwrap();
+        std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(find_emulator(&[other, owner.clone()]), Some(owner));
     }
 }

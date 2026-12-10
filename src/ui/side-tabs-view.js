@@ -13,6 +13,8 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
   let area = 0;
   let layout = 'tabs';
   let menu = null;
+  // The side whose add button was used last, which what is added by it goes to.
+  let addSide = 'left';
   host.classList.add('st-frame');
   host.innerHTML = '<div class="st-note" role="status" hidden></div><div class="st-sides">'
     + '<div class="st-side" data-st-side="left"><div class="st-row"></div><div class="st-panes"></div></div>'
@@ -109,6 +111,7 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
     const btn = e.target.closest('[data-st-menu]');
     if (btn) return menu && menu.btn === btn ? closeMenu({ focus: true }) : openMenu(btn.dataset.stMenu, btn);
     const plus = e.target.closest('[data-st-add]');
+    if (plus) addSide = plus.closest('.st-side')?.dataset.stSide || 'left';
     if (plus && add) return menu && menu.btn === plus ? closeMenu({ focus: true }) : openMenuHtml(null, plus, stAddMenuHtml(add.items(), add.label));
     const pick = e.target.closest('[data-st-add-item]');
     if (pick && menu && !pick.disabled) {
@@ -174,8 +177,8 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
 
   return {
     /* The tabs there are now (the panel's list, in its order for the new ones). Drawn and told only when they changed. */
-    setIds(ids) {
-      const next = stSync(st, ids);
+    setIds(ids, side = 'left') {
+      const next = stSync(st, ids, side);
       if (JSON.stringify(next) !== JSON.stringify(st)) set(next);
     },
     /* Draws again with `labelOf` and the panes as they are now (a name changed), keeping the state. */
@@ -196,6 +199,8 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
       onChange(info());
     },
     select: id => set(stSelect(st, id)),
+    /* The side whose add button was used last. */
+    addedOn: () => addSide,
     /* A tab whose id has changed keeps its place and its selection. The pane of the new id has to be there (`paneOf`). */
     rename(from, to) {
       const next = stRename(st, from, to);
