@@ -1,0 +1,71 @@
+/* ── The tool window strip and the column its panels open in (side-tools.js, side-tools-view.js) ──
+   #work-view is three columns: the terminal, the panel's column and the strip at the right edge. The terminal keeps the first and gives way
+   as the panel grows. The numbers (the strip's width, the room the terminal keeps) are variables set from side-tools.js on the body, so
+   they are written once. Loaded before qa-side.css and motion.css. */
+
+/* The work area is the container the panel measures itself against: in this view the task panel can take a column on the right, so the
+   window's width less the rail and the list is not the room there is (side-tools-view.js measures the same element, less the strip). */
+#work-view { position: relative; grid-template-columns: minmax(0, 1fr) auto auto; container-type: inline-size; }
+#work-view > .wk-term { grid-column: 1; }
+
+/* The strip: one button for each panel, always in the same place. A pressed one is the secondary container with a bar on the edge next to the panel. */
+.side-strip {
+  grid-column: 3; grid-row: 1; z-index: 7;
+  width: var(--side-strip-w); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0;
+  background: var(--md-sys-color-surface-container-low); border-left: 1px solid var(--md-sys-color-outline-variant);
+}
+.side-strip[hidden] { display: none; }
+.side-btn {
+  position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px;
+  background: transparent; color: var(--md-sys-color-on-surface-variant); cursor: pointer; font: inherit;
+}
+.side-btn .material-symbols-outlined { font-size: 22px; }
+.side-btn:hover { background: var(--wk-hover); }
+.side-btn[aria-expanded="true"] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.side-btn[aria-expanded="true"]::before {
+  content: ""; position: absolute; left: -2px; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0; background: var(--md-sys-color-primary);
+}
+.side-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
+/* How many there are, at the button's top right. */
+.side-badge {
+  position: absolute; top: -2px; right: -3px; min-width: 14px; padding: 0 4px; border-radius: var(--md-shape-corner-full);
+  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
+  font-size: 10px; font-weight: 700; line-height: 14px; text-align: center;
+}
+.side-badge[hidden] { display: none; }
+
+/* The column: the width the person set (--side-w, on the body) within the work area, where the terminal always keeps --side-rest of it
+   (side-tools.js lays the panel over the terminal instead where the work area has less room than that and the panel's least width). The
+   widened state is the wider of that and all of the room but --side-wide-rest, so widening never makes it narrower. The content is as wide
+   as the column will be and is clipped on the left while the width is on its way (it is animated from script), so the text does not reflow
+   as it comes. */
+.side-col {
+  --side-norm: min(var(--side-w), calc(100cqw - var(--side-strip-w) - var(--side-rest)));
+  --side-eff: var(--side-norm);
+  grid-column: 2; grid-row: 1;
+  position: relative; min-width: 0; min-height: 0; overflow: hidden; width: var(--side-eff);
+  border-left: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+}
+/* `display` is not set above, but a column that is shown is one of its own. */
+.side-col[hidden] { display: none; }
+.side-col.is-wide { --side-eff: max(var(--side-norm), calc(100cqw - var(--side-strip-w) - var(--side-wide-rest))); }
+.side-inner { position: absolute; top: 0; bottom: 0; right: 0; width: calc(var(--side-eff) - 1px); display: flex; flex-direction: column; min-height: 0; }
+.side-hosts { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.side-host { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.side-host[hidden] { display: none; }
+.side-resize { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; cursor: col-resize; z-index: 3; touch-action: none; }
+.side-resize:hover, .side-resize:focus-visible, .side-resize.dragging { background: color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent); }
+.side-col.is-wide .side-resize { display: none; }
+
+/* Laid over the terminal, from the strip's edge: the column takes no room from it, and is as wide as it was set within the work area. */
+#work-view.side-overlay > .side-col {
+  --side-norm: min(var(--side-w), calc(100cqw - var(--side-strip-w)));
+  position: absolute; top: 0; bottom: 0; right: var(--side-strip-w); z-index: 6; box-shadow: var(--md-elevation-4);
+}
+
+/* The terminal of the board's own sidebar has no room for another beside it, and a phone-width window has none either. */
+body.board-side :is(.side-strip, .side-col) { display: none; }
+@media (max-width: 720px) {
+  :is(.side-strip, .side-col) { display: none !important; }
+}

@@ -135,5 +135,7 @@
   [data-shell="app"] body:not(.panel-pop) #task-panel { top: var(--app-titlebar, 0px); }
 }
 
-/* The answered questions beside the terminal (qa-side.css): a column like the docked panel, so it takes the same veil. */
-[data-shell="app"] .wk-qa { background: var(--app-veil); }
+/* The tool window strip and the column its panels open in (side-tools.css): columns like the docked panel, so they take the same veil. A
+   column laid over the terminal has the terminal behind it, which must not show through. */
+[data-shell="app"] .side-strip, [data-shell="app"] .side-col { background: var(--app-veil); }
+[data-shell="app"] #work-view.side-overlay > .side-col { background: var(--md-sys-color-surface); }

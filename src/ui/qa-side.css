@@ -1,32 +1,10 @@
 /* ── The answered questions beside the middle terminal (qa-side.js, qa-side-view.js) ──
-   A sidebar in #work-view's second column: the terminal keeps the first and gives way as the sidebar grows. Its layers are the dialog's
-   (`.qd-layer`, `.qd-head`, `.qd-body`), made to fit a narrow column. Loaded before motion.css, which plays the layers' entrances. */
+   The first panel of the strip (side-tools.css has the column and the strip; the width, the strip's and the terminal's room are there too).
+   It fills its host (`.wk-qa`). Its layers are the dialog's (`.qd-layer`, `.qd-head`, `.qd-body`), made to fit a narrow column. Loaded
+   before motion.css, which plays the layers' entrances. */
 
-/* The work area is the container the sidebar measures itself against: in this view the task panel can take a column on the right, so the
-   window's width less the rail and the list is not the room there is (qa-side-view.js measures the same element). */
-#work-view { grid-template-columns: minmax(0, 1fr) auto; container-type: inline-size; }
-#work-view > .wk-term { grid-column: 1; }
-
-/* The width the person set (--wk-qa-w, on the body), within the work area: the terminal always keeps 240px of it (qa-side.js says "no room" for a work area under 560px and the sidebar is not offered there). The widened state is the wider of that and all of
-   the room but 360px, so widening never makes it narrower. The content is as wide as the sidebar will be and is clipped on the left while the width is on its way (it is animated
-   from script), so the text does not reflow as it comes. */
-.wk-qa {
-  --wk-qa-norm: min(var(--wk-qa-w, 420px), calc(100cqw - 240px));
-  --wk-qa-eff: var(--wk-qa-norm);
-  grid-column: 2; grid-row: 1;
-  position: relative; min-width: 0; min-height: 0; overflow: hidden; width: var(--wk-qa-eff);
-  border-left: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface);
-}
-/* `display` is not set above, but a sidebar that is shown is a column of its own. */
-.wk-qa[hidden] { display: none; }
-.wk-qa.is-wide { --wk-qa-eff: max(var(--wk-qa-norm), calc(100cqw - 360px)); }
 .wk-qa .qa-wide-btn[hidden] { display: none; }
-.wk-qa-inner { position: absolute; top: 0; bottom: 0; right: 0; width: calc(var(--wk-qa-eff) - 1px); display: flex; flex-direction: column; min-height: 0; }
 .wk-qa-layers { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.wk-qa-resize { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; cursor: col-resize; z-index: 3; touch-action: none; }
-.wk-qa-resize:hover, .wk-qa-resize:focus-visible, .wk-qa-resize.dragging { background: color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent); }
-.wk-qa.is-wide .wk-qa-resize { display: none; }
 
 /* The layers: the dialog's head and body, with less room around them. */
 .wk-qa .qd-head { padding: 10px 8px 10px 16px; }
@@ -50,12 +28,6 @@
 .wk-qa-report .qc-report { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 .wk-qa-report .qc-report-frame { flex: 1 1 auto; height: auto; min-height: 240px; }
 
-/* 「質問と回答」 in the heading's button row, before the ⋯ menu, with how many questions were answered. */
-.wk-qa-btn[aria-expanded="true"] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
-.wk-qa-count { min-width: 16px; padding: 0 5px; border-radius: var(--md-shape-corner-full); background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
-
-/* The terminal of the board's own sidebar has no room for another beside it, and a phone-width window has none either. */
-body.board-side .wk-qa { display: none; }
-@media (max-width: 720px) {
-  .wk-qa, .wk-qa-btn { display: none !important; }
-}
+/* 「－」 hides the panel back to the strip: a small round icon button at the head's right end, as the strip's own buttons are. */
+.wk-qa .qd-x { width: 28px; height: 28px; flex: none; }
+.wk-qa .qd-x .material-symbols-outlined { font-size: 18px; }

@@ -164,7 +164,7 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
     term.loadAddon(new WebLinksAddon.WebLinksAddon(openTerminalLink, { urlRegex: TERMINAL_URL }));
     term.unicode.activeVersion = '11';
     term.open(container);
-    // On macOS the board's shortcuts work even here (Cmd+K opens the session search; Cmd+1…9 and Option(+Shift)+↑/↓ move between organisations and sessions, which xterm would only send as escape sequences nobody binds); Shift+Enter sends a newline for the agent (see shiftEnterKey); every other key, Ctrl+K (readline's kill-line) included, is the agent's.
+    // On macOS the board's shortcuts work even here (Cmd+K opens the session search; Cmd+1…9 and Option(+Shift)+↑/↓ move between organisations and sessions, and Option+Cmd+1…9 open the panels of the strip at the right edge of 「いまの仕事」, which xterm would only send as escape sequences nobody binds); Shift+Enter sends a newline for the agent (see shiftEnterKey); every other key, Ctrl+K (readline's kill-line) included, is the agent's.
     term.attachCustomKeyEventHandler(e => {
       if (IS_MAC && isPaletteShortcut(e, true) && openPaletteFromKey(e)) return false;
       // The key is taken now and acted on after xterm has dispatched it: the action may dispose this terminal.

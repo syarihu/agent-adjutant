@@ -45,8 +45,8 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
       // done off the footer.
       if (!historyFailed.has(hk)) note(`経過を取得できませんでした: ${e.message}`, true);
       historyFailed.add(hk);
-      // The sidebar of answered questions says the read failed now, not when the retry below flips it back to waiting.
-      if (typeof qaSideFollow === 'function') qaSideFollow();
+      // The panel of answered questions says the read failed now, not when the retry below flips it back to waiting.
+      sideToolsFollow();
       // Nothing else redraws a quiet board, so the view asks again itself — while no comment
       // is being typed, since a redraw would cut an IME composition short.
       setTimeout(() => redrawHistoryOf(task.id), 30000);

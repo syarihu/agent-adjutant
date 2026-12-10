@@ -35,11 +35,50 @@ test('the digit is read from the key code, so a layout that types digits with Sh
   assert.strictEqual(boardShortcut(k({ metaKey: true, key: '0', code: 'Digit0' }), MAC_APP), null);
 });
 
-test('Cmd+digit with any other modifier is not ours', () => {
+test('Cmd+digit with any other modifier is not an organisation key', () => {
   for (const extra of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }]) {
-    assert.strictEqual(boardShortcut(k({ metaKey: true, code: 'Digit2', ...extra }), MAC_APP), null);
+    assert.notStrictEqual(boardShortcut(k({ metaKey: true, code: 'Digit2', ...extra }), MAC_APP)?.kind, 'org');
   }
+  assert.strictEqual(boardShortcut(k({ metaKey: true, shiftKey: true, code: 'Digit2' }), MAC_APP), null);
+  assert.strictEqual(boardShortcut(k({ metaKey: true, ctrlKey: true, code: 'Digit2' }), MAC_APP), null);
   assert.strictEqual(boardShortcut(k({ code: 'Digit2' }), MAC_APP), null);
+});
+
+test('Option+Cmd+1..9 is the Nth panel of the strip, on macOS, in the app or a browser tab', () => {
+  for (const app of [true, false]) {
+    for (let n = 1; n <= 9; n++) {
+      assert.deepStrictEqual(plain(boardShortcut(k({ metaKey: true, altKey: true, key: '¡', code: `Digit${n}` }), { mac: true, app })), { kind: 'side', n, repeat: false });
+    }
+  }
+  // Option types another character on the digit key, so the digit comes from the key code.
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, key: '1', code: 'Numpad1' }), MAC_APP), null);
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, key: '0', code: 'Digit0' }), MAC_APP), null);
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, key: '1' }), MAC_APP), null);
+});
+
+test('the strip\'s keys are macOS only, and need exactly Option and Cmd', () => {
+  const press = over => boardShortcut(k({ metaKey: true, altKey: true, code: 'Digit1', ...over }), MAC_APP);
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, code: 'Digit1' }), { mac: false, app: true }), null);
+  assert.strictEqual(boardShortcut(k({ ctrlKey: true, altKey: true, code: 'Digit1' }), { mac: false, app: false }), null);
+  assert.strictEqual(press({ shiftKey: true }), null);
+  assert.strictEqual(press({ ctrlKey: true }), null);
+  assert.strictEqual(boardShortcut(k({ altKey: true, code: 'Digit1' }), MAC_APP), null);
+});
+
+test('the strip\'s keys and the organisation keys are disjoint, and Option+Cmd+arrow is neither', () => {
+  for (let n = 1; n <= 9; n++) {
+    const org = boardShortcut(k({ metaKey: true, code: `Digit${n}` }), MAC_APP);
+    const side = boardShortcut(k({ metaKey: true, altKey: true, code: `Digit${n}` }), MAC_APP);
+    assert.deepStrictEqual([org.kind, side.kind], ['org', 'side']);
+  }
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, key: 'ArrowDown' }), MAC_APP), null);
+});
+
+test('a held strip key is flagged, and an IME conversion or a keyup is not one', () => {
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, code: 'Digit1', repeat: true }), MAC_APP).repeat, true);
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, code: 'Digit1', isComposing: true }), MAC_APP), null);
+  assert.strictEqual(boardShortcut(k({ metaKey: true, altKey: true, code: 'Digit1', keyCode: 229 }), MAC_APP), null);
+  assert.strictEqual(boardShortcut(k({ type: 'keyup', metaKey: true, altKey: true, code: 'Digit1' }), MAC_APP), null);
 });
 
 test('Option+Up/Down move, Option+Shift+Up/Down move to the unread; Alt is the modifier off macOS', () => {
@@ -169,6 +208,14 @@ test('the page handler leaves a key a terminal took, and runs the shortcut other
   };
   assert.strictEqual(run(true), 0);
   assert.strictEqual(run(false), 1);
+});
+
+test('the strip\'s key does nothing where the strip is not shown, for a panel there is none of, or on a repeat, and from a terminal leaves the keyboard there', () => {
+  assert.match(source, /const id = sideToolsOn\(\) \? sideToolsIdAt\(sc\.n\) : null;\s*if \(!id\) return null;/);
+  assert.match(source, /return sc\.repeat \? \(\) => \{\} : \(\) => sideToolsToggle\(id, \{ focus: !fromTerminal \}\);/);
+  assert.match(source, /closest\?\.\('\[role="dialog"\]:not\(\[hidden\]\)'\)\) return null;/);
+  // It is checked after the dialog and the text field, which every shortcut honours.
+  assert.ok(source.indexOf("sc.kind === 'side'") > source.indexOf("boardInTextField(e.target)"));
 });
 
 test('the shortcuts are not run for a text field, a dialog or the task panel shown as one', () => {

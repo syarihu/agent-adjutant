@@ -1501,11 +1501,12 @@ let boardSideShown = false;
    places the address's selection is read. */
 function syncBoardSide() {
   const on = boardSideOn();
-  // The sidebar of answered questions belongs to 「いまの仕事」: it is shut, not animated, when the view is left or the board's own sidebar comes.
-  if ((view !== 'work' || on) && typeof qaSideShut === 'function') qaSideShut();
   const workView = wk('work-view');
   if (workView) workView.style.display = view === 'work' || on ? 'grid' : 'none';
   document.body.classList.toggle('board-side', on);
+  // The tool window strip belongs to 「いまの仕事」: its open panel is told `hide`, not animated, when the view is left or the board's own
+  // sidebar comes, and the saved panel opens again when the view is back (after #work-view is shown, which its width is measured on).
+  sideToolsSync();
   if (on === boardSideShown) return;
   boardSideShown = on;
   // The heading and the questions are the document's: a fresh one when the sidebar opens.
@@ -1589,8 +1590,8 @@ function workTermMoreItems(s) {
 }
 
 /* The heading over the terminal. It is pinned: nothing in it depends on the questions, so its height never moves the terminal.
-   A hub's has its status in one line; the buttons are on a row under the title, at its right end (a task's Issue and PR, then `workTermHeadActsHtml`, for a task with answered
-   questions 「質問と回答」, which opens the sidebar of qa-side-view.js, and last a worker's ⋯ menu, clicked in work-term-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
+   A hub's has its status in one line; the buttons are on a row under the title, at its right end (a task's Issue and PR, then `workTermHeadActsHtml`, and last a worker's ⋯ menu,
+   clicked in work-term-view.js; the answered questions are the strip's, side-tools-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
 function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null) {
   const headSession = own || sel?.session || free;
   const agent = sessionAgentLabel(headSession);
@@ -1611,8 +1612,6 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
   })
-    // The sidebar of answered questions, before the ⋯ menu. Its `aria-expanded` is set on the button (qaSyncButton), not here.
-    + (task ? (({ count, keep }) => qaButtonHtml(count, false, { keep }))(qaSideButtonOf(task)) : '')
     // The ⋯ menu is the last item of the row.
     + workTermMoreHtml(workTermMoreItems(own));
   return acts ? `<div class="wk-head-main">${main}</div><span class="wk-head-acts">${acts}</span>` : main;
@@ -1639,7 +1638,7 @@ function renderWorkTerm() {
 }
 
 function drawWorkTerm() {
-  if (!workTermOn()) return void qaSideShut();
+  if (!workTermOn()) return void sideToolsSync();
   const review = nav.list === 'review';
   // Review requests turned off in the display settings: the review list's middle says so, whatever PR the address names.
   const hiddenReview = review && !prefs.useReviews;
@@ -1650,14 +1649,14 @@ function drawWorkTerm() {
   wk('wk-mid-empty').hidden = !empty;
   // No session's terminal stays in the middle under the review list.
   if (empty && review) { disposeTermSlot(workTerm); workTerm.board = null; }
-  if (hiddenReview) { qaSideRender(null); return; }
+  if (hiddenReview) { sideToolsSync(sideSelOf(null)); return; }
   // From the address, not `selectedTaskId`, which lags while the PR's record is still on its way (pr-panel.js).
   // A review request's middle is its read-through, with tabs of its own (pr-panel.js).
   if (isPrRef(nav.task)) {
     setWorkTermPart('ask', wk('wk-term-ask'), '');
     setWorkTermPart('fabs', wk('wk-term-fabs'), '');
     setWorkTermPart('askStatus', wk('wk-term-ask-status'), '');
-    qaSideRender(null);
+    sideToolsSync(sideSelOf(null));
     return renderPrRead(othersById(prIdOfRef(nav.task)));
   }
   const sel = workSelected();
@@ -1684,7 +1683,8 @@ function drawWorkTerm() {
     : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : null;
   setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
   if (heldAt && !held.isConnected) wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
-  qaSideRender(task);
+  // The strip's panels are told the selection: the open one draws it, and a hidden one keeps its count.
+  sideToolsSync(sideSelOf(task, ds || free));
   if (moreOpen && typeof openWorkMore === 'function' && wk('wk-term-head').querySelector('.wk-more-menu')?.hidden) {
     openWorkMore({ focus: false });
     if (moreFocus) wk('wk-term-head').querySelector(`[data-wk-more-act="${CSS.escape(moreFocus)}"]:not(:disabled)`)?.focus();
@@ -2138,15 +2138,18 @@ function parentDetailParts(p) {
 
 /* A width the person drags from an edge, or moves with the arrow keys, or puts back with a double click. `at` is the
    width the pointer's x asks for; `apply` sets it. `dir` is -1 for an edge on the left of what it widens, where the left arrow widens.
+   `min` and `reset` may be functions, for a handle whose range is the one of whatever it widens now (the strip's panels, side-tools-view.js).
    Saved when the pointer is let go. */
-function bindWidthHandle(handle, { read, apply: set, min, max, reset, at, dir = 1 }) {
+function bindWidthHandle(handle, { read, apply: set, min: lo, max, reset: back, at, dir = 1 }) {
+  const min = () => (typeof lo === 'function' ? lo() : lo);
+  const reset = () => (typeof back === 'function' ? back() : back);
   // A separator that can be focused says where it stands.
   // `reset` may be null (the size the page picks itself): the handle then says the width it has now.
   const apply = w => { set(w); handle.setAttribute('aria-valuenow', String(w ?? read())); };
-  handle.setAttribute('aria-valuemin', String(min));
+  handle.setAttribute('aria-valuemin', String(min()));
   handle.setAttribute('aria-valuemax', String(max()));
   handle.setAttribute('aria-valuenow', String(read()));
-  const clamp = w => Math.round(Math.max(min, Math.min(max(), w)));
+  const clamp = w => Math.round(Math.max(min(), Math.min(max(), w)));
   handle.addEventListener('pointerdown', e => {
     if (matchMedia('(max-width: 720px)').matches) return;
     e.preventDefault();
@@ -2178,7 +2181,7 @@ function bindWidthHandle(handle, { read, apply: set, min, max, reset, at, dir = 
     savePrefs();
   });
   handle.addEventListener('dblclick', () => {
-    apply(reset);
+    apply(reset());
     savePrefs();
   });
 }

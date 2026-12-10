@@ -83,6 +83,8 @@ function egDraw() {
   box.hidden = !on;
   // Only the body class hides the views: their inline display belongs to setView.
   document.body.classList.toggle('empty-guide-on', on);
+  // The work view is hidden under the guide: the tool window strip goes with it, and comes back with it.
+  sideToolsSync();
   if (!on) return;
   // Written only when it changes: the page polls, and a rewrite would drop the focus from a copy button.
   const html = egHtml(egSteps(scData));
