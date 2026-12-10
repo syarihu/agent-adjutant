@@ -186,3 +186,17 @@ test('a side that is not shown is emptied, and the keyboard is only put back on 
   assert.match(menu, /\.st-side:not\(\[hidden\]\) \.st-menu-btn/);
   assert.ok(!/sideEl\(keep\.menu\)\.querySelector\('\.st-menu-btn'\) \|\|/.test(view));
 });
+
+test('「分割を戻す」 from a tab\'s menu leaves that tab the one shown, whichever side was used last', () => {
+  // B is on the right and was used last; the menu of A, on the left, merges the sides.
+  const s = T.stSplitRight(three(), 'b');
+  assert.strictEqual(s.focus, 'right');
+  const merged = T.stApply(s, 'a', 'unsplit');
+  assert.deepStrictEqual(shape(merged), { l: ['a', 'c', 'b'], ls: 'a', r: [], rs: null, f: 'left' });
+  assert.deepStrictEqual(plain(T.stVisible(merged, 'tabs')), ['a']);
+  // The other way round: the menu of B on the right, while the left was used last.
+  const back = T.stSelect(s, 'c');
+  assert.deepStrictEqual(plain(T.stVisible(T.stApply(back, 'b', 'unsplit'), 'tabs')), ['b']);
+  // The pure merge on its own still keeps the tab last used.
+  assert.strictEqual(T.stUnsplit(s).left.sel, 'b');
+});

@@ -151,7 +151,11 @@ impl Event {
     fn size(&self) -> usize {
         match self {
             Event::Data { data, .. } => data.len(),
-            Event::Headers { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
+            // A field costs its name, its value and 32 octets, as HPACK counts an entry: a block of
+            // many small fields is bounded by the same cap.
+            Event::Headers { headers, .. } => {
+                headers.iter().map(|(n, v)| n.len() + v.len() + 32).sum()
+            }
             Event::Reset { .. } => 0,
         }
     }
@@ -1435,5 +1439,21 @@ mod tests {
         );
         drop(c);
         let _ = server.join();
+    }
+
+    #[test]
+    fn a_header_field_is_charged_its_overhead_in_the_pending_budget() {
+        let one = Event::Headers {
+            stream: 1,
+            headers: vec![("a".to_string(), "b".to_string())],
+            end_stream: false,
+        };
+        assert_eq!(one.size(), 1 + 1 + 32);
+        let many = Event::Headers {
+            stream: 1,
+            headers: vec![(String::new(), String::new()); 1000],
+            end_stream: false,
+        };
+        assert_eq!(many.size(), 32_000, "empty fields are not free");
     }
 }

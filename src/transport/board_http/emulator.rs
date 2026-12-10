@@ -480,10 +480,25 @@ mod imp {
         /// Tell the page why the view ends, once, and close the socket, which ends whoever
         /// reads it.
         fn close(&self, code: u16, why: &str) {
+            // The close frame and the shutdown are one step under the lock the frames are written
+            // with. Whoever takes the lock first wins the swap and writes the frame; one that comes
+            // after finds it claimed and only shuts, which is then after the frame.
+            let stream = self.wire.lock().unwrap_or_else(|e| e.into_inner());
             if !self.closing.swap(true, Ordering::SeqCst) {
-                let _ = send(&self.wire, &ws::encode_close(code, why));
+                let mut writer: &TcpStream = &stream;
+                let _ = writer.write_all(&ws::encode_close(code, why));
+                let _ = writer.flush();
             }
-            shutdown(&self.wire);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+
+        /// A write failed: the page is gone or too slow, and a frame may have been written in
+        /// part, so nothing more can be written to the socket. No frame is sent; the socket is
+        /// shut, which ends the thread that reads the page, and the view's end runs as for any.
+        fn abort(&self) {
+            let stream = self.wire.lock().unwrap_or_else(|e| e.into_inner());
+            self.closing.store(true, Ordering::SeqCst);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
         }
 
         /// Write a frame of the stream (a picture, a note), unless the close frame has been
@@ -584,18 +599,14 @@ mod imp {
     /// written to.
     fn write_screen(shared: &Shared) {
         while let Some((texts, picture)) = shared.mailbox.take() {
-            for text in texts {
-                if shared
-                    .send_open(&ws::encode(ws::OP_TEXT, text.as_bytes()))
-                    .is_err()
-                {
+            let notes = texts.iter().map(|t| ws::encode(ws::OP_TEXT, t.as_bytes()));
+            let picture = picture.map(|png| ws::encode(ws::OP_BINARY, &png));
+            for frame in notes.chain(picture) {
+                if shared.send_open(&frame).is_err() {
+                    // The view ends: see `Shared::abort`.
+                    shared.abort();
                     return;
                 }
-            }
-            if let Some(png) = picture
-                && shared.send_open(&ws::encode(ws::OP_BINARY, &png)).is_err()
-            {
-                return;
             }
         }
     }
@@ -777,7 +788,7 @@ mod imp {
 
         /// Read the page until it or the emulator ends the view, then take everything down.
         fn run(mut self, wire: &Wire, reader: &mut BufReader<TcpStream>) -> std::io::Result<()> {
-            let failure = self.serve_page(wire, reader);
+            let failure = self.serve_page(reader);
             if let Some((code, why)) = failure {
                 self.shared.close(code, &why);
             }
@@ -797,11 +808,7 @@ mod imp {
 
         /// The page's side of the connection. `Some` is a close to tell the page, `None` is an
         /// end that has been told already (or one the page asked for).
-        fn serve_page(
-            &mut self,
-            wire: &Wire,
-            reader: &mut BufReader<TcpStream>,
-        ) -> Option<(u16, String)> {
+        fn serve_page(&mut self, reader: &mut BufReader<TcpStream>) -> Option<(u16, String)> {
             let mut decoder = ws::Decoder::new();
             let mut buf = [0u8; 16 * 1024];
             let mut silent = 0;
@@ -819,7 +826,12 @@ mod imp {
                         ) =>
                     {
                         silent += 1;
-                        if silent >= 3 || send(wire, &ws::encode(ws::OP_PING, b"")).is_err() {
+                        if silent >= 3
+                            || self
+                                .shared
+                                .send_open(&ws::encode(ws::OP_PING, b""))
+                                .is_err()
+                        {
                             return None;
                         }
                         continue;
@@ -852,7 +864,7 @@ mod imp {
                         }
                         Ok(Some(ws::Message::Binary(_) | ws::Message::Pong(_))) => {}
                         Ok(Some(ws::Message::Ping(payload))) => {
-                            let _ = send(wire, &ws::encode(ws::OP_PONG, &payload));
+                            let _ = self.shared.send_open(&ws::encode(ws::OP_PONG, &payload));
                         }
                         Ok(Some(ws::Message::Close { code, .. })) => {
                             let code = code.unwrap_or(ws::CLOSE_NORMAL);
@@ -1670,17 +1682,110 @@ mod imp {
                         sent
                     })
                 };
+                // The page reads as it goes, as one that is keeping up does: the writer holds the
+                // lock while a write waits for room, and `close` waits for the lock.
+                let reader = std::thread::spawn(move || {
+                    let mut got = Vec::new();
+                    client.read_to_end(&mut got).unwrap();
+                    got
+                });
                 std::thread::sleep(Duration::from_millis(2));
                 shared.close(1000, "");
                 let sent = writer.join().unwrap();
                 assert!(shared.send_open(b"late").is_err());
-                let mut got = Vec::new();
-                client.read_to_end(&mut got).unwrap();
+                let got = reader.join().unwrap();
                 // `sent` pictures of 204 bytes, and then the close frame, and not a byte more.
                 let picture = 4 + 200;
                 assert_eq!(got.len(), sent * picture + 4, "{sent}");
                 assert_eq!(&got[got.len() - 4..], &[0x88, 0x02, 0x03, 0xe8]);
             }
+        }
+
+        /// A `Shared` over a connected socket, and the other end of it.
+        fn shared_pair() -> (Arc<Shared>, TcpStream) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            let shared = Arc::new(Shared {
+                wire: Arc::new(Mutex::new(server)),
+                closing: AtomicBool::new(false),
+                mailbox: Mailbox::default(),
+                rotation: AtomicU32::new(0),
+                display_off: AtomicBool::new(false),
+            });
+            (shared, client)
+        }
+
+        #[test]
+        fn two_that_close_at_once_leave_one_close_frame_with_the_winners_code() {
+            for _ in 0..50 {
+                let (shared, mut client) = shared_pair();
+                let barrier = Arc::new(std::sync::Barrier::new(2));
+                let threads: Vec<_> = [CLOSE_GONE, CLOSE_UNAUTHENTICATED]
+                    .into_iter()
+                    .map(|code| {
+                        let (shared, barrier) = (Arc::clone(&shared), Arc::clone(&barrier));
+                        std::thread::spawn(move || {
+                            barrier.wait();
+                            shared.close(code, "x");
+                        })
+                    })
+                    .collect();
+                for t in threads {
+                    t.join().unwrap();
+                }
+                let mut got = Vec::new();
+                client.read_to_end(&mut got).unwrap();
+                // Exactly one close frame: 2 bytes of header, the code and the reason.
+                assert_eq!(got.len(), 2 + 2 + 1, "{got:?}");
+                assert_eq!(got[0], 0x88);
+                let code = u16::from_be_bytes([got[2], got[3]]);
+                assert!(
+                    [CLOSE_GONE, CLOSE_UNAUTHENTICATED].contains(&code),
+                    "{code}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_write_that_fails_ends_the_whole_view() {
+            let (shared, mut client) = shared_pair();
+            shared
+                .wire
+                .lock()
+                .unwrap()
+                .set_write_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            // A picture too large for the socket's buffers, to a page that reads nothing: the
+            // write times out part way through, and that is the end of the view, not of the
+            // writer alone.
+            shared.mailbox.picture(vec![0u8; 64 << 20]);
+            write_screen(&shared);
+            assert!(shared.closing.load(Ordering::SeqCst));
+            assert!(shared.send_open(b"x").is_err(), "nothing more is written");
+            // The socket is shut, which is what ends the thread that reads the page: its other
+            // end reads what was sent and then the end of the stream.
+            let mut rest = Vec::new();
+            client.read_to_end(&mut rest).unwrap();
+            assert!(rest.len() < 64 << 20, "the picture was not cut short");
+        }
+
+        #[test]
+        fn keepalives_and_pongs_are_not_written_after_the_close_frame() {
+            let (shared, mut client) = shared_pair();
+            shared.close(1000, "");
+            assert!(shared.send_open(&ws::encode(ws::OP_PING, b"")).is_err());
+            assert!(shared.send_open(&ws::encode(ws::OP_PONG, b"p")).is_err());
+            let mut got = Vec::new();
+            client.read_to_end(&mut got).unwrap();
+            assert_eq!(got, [0x88, 0x02, 0x03, 0xe8]);
+            let source = include_str!("emulator.rs");
+            let serve_page = &source[source.find("fn serve_page(").unwrap()..];
+            let serve_page = &serve_page[..serve_page.find("\n        }\n    }\n").unwrap()];
+            assert!(
+                !serve_page.contains("send(wire"),
+                "an unguarded send in the page's loop"
+            );
         }
 
         #[test]

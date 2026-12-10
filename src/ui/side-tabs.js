@@ -100,7 +100,8 @@ function stUnsplit(s) {
 /* What a menu item does to the tab `id`. An action the tab's menu does not offer changes nothing. */
 function stApply(s, id, action) {
   if (!stMenu(s, id).includes(action)) return s;
-  return action === 'split-right' ? stSplitRight(s, id) : action === 'move-left' ? stMoveLeft(s, id) : stUnsplit(s);
+  // Merged back, the tab whose menu was used is the one shown, whichever side was used last.
+  return action === 'split-right' ? stSplitRight(s, id) : action === 'move-left' ? stMoveLeft(s, id) : stSelect(stUnsplit(s), id);
 }
 
 /* The two layouts the person's choice and the room decide. */
