@@ -8,7 +8,7 @@
    button in its row, or from the context menu key on a tab, and is a menu the arrows move through, closed by Escape (which is then not the
    panel's), a press outside and Tab. Loaded after side-tabs.js. */
 
-function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLabel = 'タブ', onChange = () => {} }) {
+function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLabel = 'タブ', onChange = () => {}, add = null, extras = () => [], onExtra = () => {} }) {
   let st = stNew();
   let area = 0;
   let layout = 'tabs';
@@ -20,7 +20,7 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
   const sidesEl = host.querySelector('.st-sides');
   const noteEl = host.querySelector('.st-note');
   const sideEl = side => host.querySelector(`.st-side[data-st-side="${side}"]`);
-  const menuOf = id => stMenu(st, id).length;
+  const menuOf = id => stMenu(st, id).length + extras(id).length;
   const tabEl = id => host.querySelector(`[data-st-tab="${CSS.escape(id)}"]`);
 
   function closeMenu({ focus = false } = {}) {
@@ -45,7 +45,7 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
       const row = rows.find(r => r.side === side);
       el.hidden = !row;
       // A side that is not shown (the right one while the split is folded) holds no tabs and no menu button, so nothing in it can be found or take the keyboard.
-      el.querySelector('.st-row').innerHTML = row ? stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel }) : '';
+      el.querySelector('.st-row').innerHTML = row ? stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel, add: add ? add.label : '' }) : '';
     }
     // A pane is in the side its tab is in; the ones that are not on screen wait in the left, hidden, with the markup they had.
     for (const id of stAll(st)) {
@@ -82,16 +82,21 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
   }
 
   function openMenu(id, btn) {
+    if (!btn || !menuOf(id)) return closeMenu();
+    openMenuHtml(id, btn, stMenuHtml(st, id, labelOf(id), extras(id)));
+  }
+
+  /* The menu is shown under the row of `btn`, the first item takes the keyboard, and it closes on a press outside, Escape and Tab. */
+  function openMenuHtml(id, btn, html) {
     closeMenu();
-    if (!btn || !menuOf(id)) return;
     const row = btn.closest('.st-row');
-    row.insertAdjacentHTML('beforeend', stMenuHtml(st, id, labelOf(id)));
+    row.insertAdjacentHTML('beforeend', html);
     const el = row.lastElementChild;
     const outside = e => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMenu(); };
     document.addEventListener('pointerdown', outside, true);
     menu = { id, el, btn, off: () => document.removeEventListener('pointerdown', outside, true) };
     btn.setAttribute('aria-expanded', 'true');
-    el.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+    el.querySelector('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
   }
 
   host.addEventListener('click', e => {
@@ -99,6 +104,21 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
     if (tab) return set(stSelect(st, tab.dataset.stTab));
     const btn = e.target.closest('[data-st-menu]');
     if (btn) return menu && menu.btn === btn ? closeMenu({ focus: true }) : openMenu(btn.dataset.stMenu, btn);
+    const plus = e.target.closest('[data-st-add]');
+    if (plus && add) return menu && menu.btn === plus ? closeMenu({ focus: true }) : openMenuHtml(null, plus, stAddMenuHtml(add.items(), add.label));
+    const pick = e.target.closest('[data-st-add-item]');
+    if (pick && menu && !pick.disabled) {
+      const owner = menu.btn;
+      closeMenu();
+      owner?.focus({ preventScroll: true });
+      return add?.onPick(pick.dataset.stAddItem);
+    }
+    const extra = e.target.closest('[data-st-extra]');
+    if (extra && menu) {
+      const id = menu.id;
+      closeMenu({ focus: true });
+      return onExtra(extra.dataset.stExtra, id);
+    }
     const act = e.target.closest('[data-st-act]');
     if (act && menu) {
       const id = menu.id;
@@ -121,7 +141,7 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
   host.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229) return;
     if (menu && menu.el.contains(e.target)) {
-      const items = [...menu.el.querySelectorAll('[role="menuitem"]')];
+      const items = [...menu.el.querySelectorAll('[role="menuitem"]:not([disabled])')];
       const at = items.indexOf(document.activeElement);
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closeMenu({ focus: true }); }
       if (e.key === 'Tab') return closeMenu();
@@ -170,6 +190,11 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
       onChange(info());
     },
     select: id => set(stSelect(st, id)),
+    /* A tab whose id has changed keeps its place and its selection. The pane of the new id has to be there (`paneOf`). */
+    rename(from, to) {
+      const next = stRename(st, from, to);
+      if (next !== st) set(next);
+    },
     info,
     state: () => st,
     focusTab: id => tabEl(id)?.focus({ preventScroll: true }),

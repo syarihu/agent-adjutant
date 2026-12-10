@@ -17,8 +17,15 @@ const EM_LIST_FAILED = 'エミュレータの一覧を読めませんでした';
 const EM_DISPLAY_OFF = '画面が消えています';
 const EM_NOT_CONTROLLABLE = 'このエミュレータは操作できません（gRPC のポートとトークンが見つかりません。新しいエミュレータは既定で gRPC を使います）';
 
-/* How often the list is read while the panel is shown, in ms. */
+const EM_NO_SDK = 'Android SDK のエミュレータが見つかりません。ANDROID_HOME を設定するか、SDK を既定の場所に入れてください。';
+const EM_NO_AVD = '起動できる AVD がありません。Android Studio の Device Manager などで作ってください。';
+const EM_ADD_LABEL = 'エミュレータを起動';
+
+/* How often the list is read while the panel is shown, in ms, and while something is starting or ending. */
 const EM_POLL_MS = 5000;
+const EM_FAST_POLL_MS = 1500;
+/* How long after ending an emulator the list is read often, in ms. */
+const EM_FAST_AFTER_STOP_MS = 20000;
 /* How long a run of size changes waits for the last, in ms. */
 const EM_SIZE_DEBOUNCE_MS = 200;
 
@@ -32,21 +39,106 @@ function emCanvasSize(boxW, boxH, dpr = 1) {
 }
 
 /* The listed emulators as the page keeps them: what is read from the list is trusted no further than its shape. */
+const emValidName = n => typeof n === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(n);
 function emCleanList(raw) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
   const out = [];
   for (const e of raw) {
-    if (!e || typeof e.id !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(e.id) || seen.has(e.id)) continue;
+    if (!e || !emValidName(e.id) || seen.has(e.id)) continue;
     seen.add(e.id);
-    out.push({ id: e.id, name: typeof e.name === 'string' && e.name.trim() ? e.name : e.id, controllable: e.controllable === true });
+    out.push({
+      id: e.id, name: typeof e.name === 'string' && e.name.trim() ? e.name : e.id, controllable: e.controllable === true,
+      avd: emValidName(e.avd) ? e.avd : null, kind: 'emulator', reason: '',
+    });
   }
   return out;
 }
 
+/* The AVDs as the server lists them: a name, whether it runs, is being started, and why its start failed. */
+function emCleanAvds(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const a of raw) {
+    if (!a || !emValidName(a.name) || seen.has(a.name)) continue;
+    seen.add(a.name);
+    out.push({ name: a.name, running: a.running === true, launching: a.launching === true, failed: typeof a.failed === 'string' && a.failed ? a.failed : null });
+  }
+  return out;
+}
+
+/* What `GET /api/emulators` answers: the emulators that run, the AVDs there are and whether an SDK was found. Anything else is not an answer (null),
+   which is a failed read and not an empty list. */
+function emParseOverview(body) {
+  if (!body || typeof body !== 'object' || !Array.isArray(body.emulators)) return null;
+  return { list: emCleanList(body.emulators), avds: emCleanAvds(body.avds), sdk: body.sdk !== false };
+}
+
+/* The tab of an emulator that is starting, until it shows up: it has an id of its own, and is told apart from an emulator by `kind`. */
+const emPlaceholderId = name => `launch-${name}`;
+
+/* The tabs: the emulators that run, then a placeholder for each AVD that is being started or whose start failed and that has no emulator in the
+   list yet (one that runs is its emulator's tab). */
+function emTabs(list, avds) {
+  const tabs = [...list];
+  for (const a of avds) {
+    if (a.running || list.some(e => e.avd === a.name) || !(a.launching || a.failed)) continue;
+    tabs.push({
+      id: emPlaceholderId(a.name), name: a.failed ? `${a.name}（起動に失敗）` : `${a.name} 起動中…`, controllable: false, avd: a.name,
+      kind: a.failed ? 'failed' : 'launching', reason: a.failed || '',
+    });
+  }
+  return tabs;
+}
+
+/* The placeholders among `viewIds` whose emulator is in `tabs` now, as [placeholder id, emulator id]: the tab changes its id and keeps its place. */
+function emRenames(viewIds, tabs) {
+  const out = [];
+  for (const id of viewIds) {
+    if (!id.startsWith('launch-')) continue;
+    const avd = id.slice('launch-'.length);
+    const real = tabs.find(e => e.kind === 'emulator' && e.avd === avd);
+    if (real && !viewIds.includes(real.id)) out.push([id, real.id]);
+  }
+  return out;
+}
+
+/* The items of the add button's menu: the AVDs that are not running or being started (a failed one can be tried again). */
+function emAddItems(avds, sdk) {
+  if (!sdk) return [{ key: '', label: EM_NO_SDK, disabled: true }];
+  const items = avds.filter(a => !a.running && !a.launching).map(a => ({ key: a.name, label: a.name, disabled: false }));
+  return items.length ? items : [{ key: '', label: EM_NO_AVD, disabled: true }];
+}
+
+/* What the tab's menu adds: ending an emulator that can be controlled (the others are not ours to end). */
+const emExtras = entry => (entry && entry.kind === 'emulator' && entry.controllable ? [{ key: 'stop', label: 'エミュレータを終了' }] : []);
+const emStopConfirm = name => `「${name}」を終了します。保存していない内容は失われます。よろしいですか？`;
+
+/* What a refused start says. */
+function emLaunchError(status, body) {
+  if (status === 404) return 'その AVD は見つかりません。';
+  if (status === 409) return 'その AVD はすでに動いているか、起動中です。';
+  if (status === 503) return body && body.why === 'no-sdk' ? EM_NO_SDK : '一度に起動できる数の上限です。しばらくしてからもう一度お試しください。';
+  return '起動できませんでした。';
+}
+
+/* The empty state: nothing runs. With AVDs it lists them with a button each to start it. */
+function emEmptyHtml(avds, sdk) {
+  const head = `<p class="emu-empty-text">${esc(EM_EMPTY)}</p>`;
+  if (!sdk) return `${head}<p class="emu-empty-hint">${esc(EM_NO_SDK)}</p>`;
+  const rows = avds.map(a => `<li class="emu-avd"><span class="emu-avd-name">${esc(a.name)}</span>`
+    + (a.launching ? '<span class="emu-avd-note">起動中…</span>'
+      : `<button type="button" class="emu-launch" data-emu-launch="${esc(a.name)}" aria-label="${esc(a.name)}を起動">起動</button>`) + '</li>').join('');
+  return rows
+    ? `${head}<p class="emu-empty-hint">AVD を選んで起動できます。</p><ul class="emu-avds">${rows}</ul>`
+    : `${head}<p class="emu-empty-hint">${esc(EM_NO_AVD)}</p>`;
+}
+
 const emIds = list => list.map(e => e.id);
 /* Whether two lists are the same to the eye: the tabs, their names and which can be controlled. */
-const emSameList = (a, b) => a.length === b.length && a.every((e, i) => e.id === b[i].id && e.name === b[i].name && e.controllable === b[i].controllable);
+const emSameList = (a, b) => a.length === b.length && a.every((e, i) => e.id === b[i].id && e.name === b[i].name && e.controllable === b[i].controllable
+  && e.kind === b[i].kind && e.reason === b[i].reason && e.avd === b[i].avd);
 
 /* The tab's label: the emulator's name, with its id after it where another has the same name, so two of one AVD are told apart. */
 function emLabels(list) {
@@ -131,6 +223,12 @@ const emKeyButtonsHtml = () => Object.entries(EM_KEYS).map(([key, label]) => `<b
 /* The inside of one emulator's pane. A controllable one has the canvas, the cover that says why there is no picture (and offers 「再接続」)
    and the bar of keys; one that cannot be controlled says why in place of them. */
 function emPaneHtml(entry) {
+  if (entry.kind === 'launching') return '<p class="emu-note" role="status">エミュレータを起動しています。画面が出るまで少しかかります。</p>';
+  if (entry.kind === 'failed') {
+    return '<div class="emu-note" role="alert"><p>エミュレータを起動できませんでした。</p>'
+      + (entry.reason ? `<pre class="emu-reason">${esc(entry.reason)}</pre>` : '')
+      + `<button type="button" class="emu-dismiss" data-emu-dismiss="${esc(entry.avd)}">閉じる</button></div>`;
+  }
   if (!entry.controllable) return `<p class="emu-note" role="status">${esc(EM_NOT_CONTROLLABLE)}</p>`;
   return `<div class="emu-screen"><canvas class="emu-canvas" aria-label="${esc(entry.name)}の画面"></canvas>`
     + '<div class="emu-cover" role="status" hidden><p class="emu-cover-text"></p><button type="button" class="emu-retry" data-emu-retry hidden>再接続</button></div></div>'

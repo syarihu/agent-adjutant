@@ -12,7 +12,7 @@
 /* What the panel keeps. `views` are the emulators by id (each with its pane, its connection and what the finger is doing), `list` the
    listing last read, `gen` which show it is (an answer that comes after the panel was hidden is dropped), `fetching` the show a read is
    under way for, `loaded` whether a listing has come in this show, and `wantFocus` that the keyboard is to go in when it has. */
-const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false, focusWas: null };
+const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false, focusWas: null, avds: [], sdk: true, fastUntil: 0, running: [] };
 
 /* What the panel tells the strip with ({ close, setBadge, requestWide, relayout }), once it is registered (the bottom of this file). */
 let emuStrip = null;
@@ -250,21 +250,37 @@ function emuStatus(text) {
   if (el) el.textContent = text;
 }
 
-function emuApplyList(list) {
+/* What the server said (`emParseOverview`'s): the tabs are the emulators that run and a placeholder for each AVD that is starting or failed. */
+function emuApplyData({ list: running, avds, sdk }) {
+  emuSide.avds = avds;
+  emuSide.sdk = sdk;
+  emuSide.running = running;
+  const list = emTabs(running, avds);
   const first = !emuSide.loaded;
   const same = !first && emSameList(emuSide.list, list);
   emuSide.loaded = true;
   emuSide.failed = false;
   emuStatus('');
   // The frame is on screen before the panes are told they are visible, so that a screen opens at the size it has.
-  emuEl().querySelector('.emu-empty').hidden = list.length > 0;
+  const empty = emuEl().querySelector('.emu-empty');
+  empty.hidden = list.length > 0;
   emuEl().querySelector('.emu-frame').hidden = list.length === 0;
+  // Drawn again only when it differs: a list read every few seconds must not take the keyboard off a button in it.
+  const emptyHtml = list.length === 0 ? emEmptyHtml(avds, sdk) : '';
+  if (empty.dataset.drawn !== emptyHtml) { empty.dataset.drawn = emptyHtml; empty.innerHTML = emptyHtml; }
   if (!same) {
+    // An emulator that was starting is in the list: its tab changes its id and keeps its place and whether it is selected.
+    for (const [from, to] of emRenames([...emuSide.views.keys()], list)) {
+      emuSide.views.set(to, emuMakeView(list.find(e => e.id === to)));
+      emuSide.frame.rename(from, to);
+      emuDestroy(emuSide.views.get(from));
+      emuSide.views.delete(from);
+    }
     const byId = new Map(list.map(e => [e.id, e]));
     for (const [id, v] of emuSide.views) {
       const e = byId.get(id);
-      // Gone from the list, or it can be controlled now (or no more): its pane is another one.
-      if (!e || e.controllable !== v.entry.controllable) { emuDestroy(v); emuSide.views.delete(id); }
+      // Gone from the list, or its pane is another one (it can be controlled now or no more, a start failed): the pane is made again.
+      if (!e || e.controllable !== v.entry.controllable || e.kind !== v.entry.kind || e.reason !== v.entry.reason) { emuDestroy(v); emuSide.views.delete(id); }
       else v.entry = e;
     }
     for (const e of list) if (!emuSide.views.has(e.id)) emuSide.views.set(e.id, emuMakeView(e));
@@ -284,6 +300,57 @@ function emuApplyList(list) {
   }
 }
 
+/* The list is read again in EM_POLL_MS, or in EM_FAST_POLL_MS while an emulator is starting or has just been told to end: what is waited for shows up soon. */
+function emuSchedule() {
+  clearTimeout(emuSide.timer);
+  if (!emuSide.shown) return;
+  const fast = emuSide.avds.some(a => a.launching) || Date.now() < emuSide.fastUntil;
+  emuSide.timer = setTimeout(() => emuReadList().then(emuSchedule), fast ? EM_FAST_POLL_MS : EM_POLL_MS);
+}
+
+/* A call to the server that changes something: the token as a header, a JSON body, and the answer's status and body. */
+async function emuPost(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'X-Adjutant-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+/* An AVD is started: its tab is there at once as 「起動中…」, and the list is read often until the emulator shows up. */
+async function emuLaunch(name) {
+  emuStatus(`${name} を起動しています…`);
+  try {
+    const { status, body } = await emuPost('/api/emulators/launch', { avd: name });
+    if (status !== 202) return emuStatus(emLaunchError(status, body));
+    emuStatus('');
+    emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, launching: true, failed: null } : a)), sdk: emuSide.sdk });
+    emuReadList().then(emuSchedule);
+  } catch {
+    emuStatus('起動できませんでした。');
+  }
+}
+
+/* An emulator is ended, after the person has said yes: it goes from the list when it has gone, which is read often meanwhile. */
+async function emuStop(id) {
+  const v = emuSide.views.get(id);
+  if (!v || !confirm(emStopConfirm(v.entry.name))) return;
+  emuStatus('終了しています…');
+  try {
+    const { status } = await emuPost('/api/emulators/stop', { id });
+    if (status !== 200) return emuStatus('終了できませんでした。');
+    emuSide.fastUntil = Date.now() + EM_FAST_AFTER_STOP_MS;
+    emuReadList().then(emuSchedule);
+  } catch {
+    emuStatus('終了できませんでした。');
+  }
+}
+
+/* A failed start has been read: the tab goes. */
+async function emuDismiss(name) {
+  try {
+    await emuPost('/api/emulators/dismiss', { avd: name });
+  } catch { /* the next list says whether it went */ }
+  emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, failed: null } : a)), sdk: emuSide.sdk });
+}
+
 async function emuReadList() {
   const gen = emuSide.gen;
   if (!emuSide.shown || emuSide.fetching === gen || document.hidden) return;
@@ -292,10 +359,10 @@ async function emuReadList() {
     const res = await fetch('/api/emulators', { headers: { 'X-Adjutant-Token': TOKEN } });
     if (!res.ok) throw new Error(String(res.status));
     const body = await res.json();
-    // Anything but a list is a failed read, not an empty list: the tabs and the screens stay as they are.
-    if (!Array.isArray(body)) throw new Error('not a list');
-    const list = emCleanList(body);
-    if (gen === emuSide.gen && emuSide.shown) emuApplyList(list);
+    // Anything but an overview is a failed read, not an empty list: the tabs and the screens stay as they are.
+    const overview = emParseOverview(body);
+    if (!overview) throw new Error('not an overview');
+    if (gen === emuSide.gen && emuSide.shown) emuApplyData(overview);
   } catch {
     // What was shown stays, and the panel says the list is not being kept up to date.
     if (gen === emuSide.gen && emuSide.shown) { emuSide.failed = true; emuStatus(EM_LIST_FAILED); }
@@ -316,10 +383,17 @@ function emuMount(host) {
   emuSide.frame = sideTabsCreate(host.querySelector('.emu-frame'), {
     prefix: 'emu', labelOf: id => emuSide.labels.get(id) || id, paneOf: id => emuSide.views.get(id)?.pane || null,
     splitBounds: emuReg.widths.split, tablistLabel: 'エミュレータ', onChange: emuOnChange,
+    // ＋ at the end of the row: the AVDs that can be started. The menu of a tab has 「エミュレータを終了」 for an emulator that can be controlled.
+    add: { label: EM_ADD_LABEL, items: () => emAddItems(emuSide.avds, emuSide.sdk), onPick: name => emuLaunch(name) },
+    extras: id => emExtras(emuSide.views.get(id)?.entry), onExtra: (key, id) => { if (key === 'stop') emuStop(id); },
   });
   host.addEventListener('click', e => {
     const t = e.target;
     if (t.closest('[data-emu-close]')) return emuStrip?.close({ focus: true });
+    const launch = t.closest('[data-emu-launch]');
+    if (launch) return emuLaunch(launch.dataset.emuLaunch);
+    const dismiss = t.closest('[data-emu-dismiss]');
+    if (dismiss) return emuDismiss(dismiss.dataset.emuDismiss);
     const retry = t.closest('[data-emu-retry]');
     if (retry) { const v = emuSide.views.get(retry.closest('.emu-pane')?.dataset.emuId); if (v && v.state === 'closed') { v.state = 'idle'; emuSync(); } return; }
     const key = t.closest('[data-emu-key]');
@@ -342,9 +416,7 @@ function emuShow(_sel, { focus = false } = {}) {
   emuSide.wantFocus = focus;
   emuSide.focusWas = document.activeElement;
   emuStatus('読み込み中…');
-  emuReadList();
-  clearInterval(emuSide.timer);
-  emuSide.timer = setInterval(emuReadList, EM_POLL_MS);
+  emuReadList().then(emuSchedule);
 }
 
 /* `hide`: every connection is closed (a finger that is down is cancelled first), the list is not read, and an answer that is still on its
@@ -354,7 +426,7 @@ function emuHide() {
   emuSide.gen++;
   emuSide.fetching = -1;
   emuSide.wantFocus = false;
-  clearInterval(emuSide.timer);
+  clearTimeout(emuSide.timer);
   emuSide.frame?.closeMenu();
   for (const v of emuSide.views.values()) {
     emuDisconnect(v);

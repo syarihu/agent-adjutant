@@ -187,7 +187,11 @@ impl<'a> Route<&'a str> {
                     _ => Lines::None,
                 },
             },
-            ("GET", "/api/emulators") => Route::Emulators,
+            ("GET", "/api/emulators")
+            | (
+                "POST",
+                "/api/emulators/launch" | "/api/emulators/stop" | "/api/emulators/dismiss",
+            ) => Route::Emulators,
             ("GET", _) => match vendor_asset(path) {
                 Some((kind, body)) => Route::Asset(kind, body),
                 None => return Ok(None),

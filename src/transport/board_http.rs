@@ -5,6 +5,7 @@
 mod assets;
 mod auth;
 mod emulator;
+mod emulator_ctl;
 mod handlers;
 mod notify_poll;
 mod report;

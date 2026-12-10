@@ -3,11 +3,12 @@
 //! The clock, the filesystem and shell helpers, the state and home directories, the names of
 //! the environment variables that are forwarded between processes, the `git` and `gh`
 //! runners, and the leaf modules (`template`, `ide`, `notify`, `http`, `ws`, `pty`, `protobuf`,
-//! `hpack`, `h2`, `grpc`, `emulator`) that import nothing from the rest of the crate. Also `terminal` (opening, raising, naming,
+//! `hpack`, `h2`, `grpc`, `emulator`, `avd`) that import nothing from the rest of the crate. Also `terminal` (opening, raising, naming,
 //! closing and waking tabs, and the settings types that drive it) and `agent` (the kind of
 //! agent).
 
 pub mod agent;
+pub mod avd;
 pub mod clock;
 pub mod emulator;
 pub mod env;

@@ -1406,6 +1406,9 @@ fn only_the_resident_serves_what_reaches_outside_the_repository() {
         ("POST", "/api/hubs/x/start"),
         ("GET", "/api/sessions/x/terminal"),
         ("GET", "/api/emulators"),
+        ("POST", "/api/emulators/launch"),
+        ("POST", "/api/emulators/stop"),
+        ("POST", "/api/emulators/dismiss"),
         ("GET", "/vendor/xterm.js"),
     ] {
         let route = parsed(method, path).unwrap().unwrap();
@@ -2612,10 +2615,14 @@ mod emulators {
         let got = String::from_utf8(out).unwrap();
         assert!(got.starts_with("HTTP/1.1 200"), "{got}");
         let body: Value = serde_json::from_str(got.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        for emulator in body.as_array().expect("a list") {
+        assert!(
+            body["avds"].is_array() && body["sdk"].is_boolean(),
+            "{body}"
+        );
+        for emulator in body["emulators"].as_array().expect("a list") {
             let mut keys: Vec<_> = emulator.as_object().unwrap().keys().cloned().collect();
             keys.sort();
-            assert_eq!(keys, ["controllable", "id", "name"]);
+            assert_eq!(keys, ["avd", "controllable", "id", "name"]);
         }
         // Behind the token like any other route.
         let got = exchange(&r, "GET /api/emulators HTTP/1.1\r\nHost: x\r\n\r\n");
@@ -2672,6 +2679,69 @@ mod emulators {
             let got = upgrade(path, Some(TOKEN), Some(&own));
             assert!(got.starts_with("HTTP/1.1 400"), "{path}: {got}");
         }
+    }
+
+    fn post(path: &str, token: bool, origin: Option<&str>, body: &str) -> String {
+        let mut raw = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        if token {
+            raw.push_str(&format!("X-Adjutant-Token: {TOKEN}\r\n"));
+        }
+        if let Some(origin) = origin {
+            raw.push_str(&format!("Origin: {origin}\r\n"));
+        }
+        raw.push_str("\r\n");
+        raw.push_str(body);
+        exchange(&resident(), &raw)
+    }
+
+    #[test]
+    fn starting_and_ending_an_emulator_need_the_token_as_a_header_and_our_origin() {
+        let own = format!("http://127.0.0.1:{PORT}");
+        for path in [
+            "/api/emulators/launch",
+            "/api/emulators/stop",
+            "/api/emulators/dismiss",
+        ] {
+            let body = r#"{"avd":"X","id":"x"}"#;
+            assert!(
+                post(path, false, Some(&own), body).starts_with("HTTP/1.1 403"),
+                "{path}: no token"
+            );
+            assert!(
+                post(path, true, None, body).starts_with("HTTP/1.1 403"),
+                "{path}: no Origin"
+            );
+            assert!(
+                post(path, true, Some("http://evil.example"), body).starts_with("HTTP/1.1 403"),
+                "{path}: another site"
+            );
+            // The token in the URL is not enough for a POST.
+            let via_url = exchange(
+                &resident(),
+                &format!(
+                    "POST {path}?token={TOKEN} HTTP/1.1\r\nHost: x\r\nOrigin: {own}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            );
+            assert!(via_url.starts_with("HTTP/1.1 403"), "{path}: {via_url}");
+            // Through, it is the route's own answer: a body that names nothing is a 400, and
+            // nothing is started or stopped.
+            assert!(
+                post(path, true, Some(&own), "{}").starts_with("HTTP/1.1 400"),
+                "{path}"
+            );
+        }
+        // A GET of a POST route is no route.
+        let got = exchange(
+            &resident(),
+            &format!(
+                "GET /api/emulators/launch HTTP/1.1\r\nHost: x\r\nX-Adjutant-Token: {TOKEN}\r\n\r\n"
+            ),
+        );
+        assert!(got.starts_with("HTTP/1.1 404"), "{got}");
     }
 
     #[test]

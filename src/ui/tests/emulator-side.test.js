@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ctx = vm.createContext({});
 for (const f of ['util.js', 'side-tools.js', 'emulator-side.js']) vm.runInContext(read(f), ctx, { filename: f });
-const E = vm.runInContext(`({ EM_KEYS, EM_EMPTY, EM_POLL_MS, emCanvasSize, emCleanList, emIds, emSameList, emLabels, emFitRect, emPointToUnit, emSizeMsg, emTouchMsg, emKeyMsg,
+const E = vm.runInContext(`({ emCleanAvds, emParseOverview, emPlaceholderId, emTabs, emRenames, emAddItems, emExtras, emStopConfirm, emLaunchError, emEmptyHtml, EM_FAST_POLL_MS, EM_ADD_LABEL, EM_KEYS, EM_EMPTY, EM_POLL_MS, emCanvasSize, emCleanList, emIds, emSameList, emLabels, emFitRect, emPointToUnit, emSizeMsg, emTouchMsg, emKeyMsg,
   emStreamUrl, emParseNote, emCloseText, emCanReconnect, emPaneHtml, emKeyButtonsHtml })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
@@ -35,8 +35,8 @@ test('the list is read for its shape only: an id the server could not have made,
     { id: 'x'.repeat(65) },
   ]);
   assert.deepStrictEqual(plain(list), [
-    { id: '5554-Pixel_10', name: 'Pixel 10', controllable: true },
-    { id: 'pid42', name: 'pid42', controllable: false },
+    { id: '5554-Pixel_10', name: 'Pixel 10', controllable: true, avd: null, kind: 'emulator', reason: '' },
+    { id: 'pid42', name: 'pid42', controllable: false, avd: null, kind: 'emulator', reason: '' },
   ]);
   assert.deepStrictEqual(plain(E.emCleanList({ id: 'a' })), []);
   assert.deepStrictEqual(plain(E.emCleanList(undefined)), []);
@@ -183,11 +183,11 @@ test('a list read that failed, or is not a list, leaves the tabs and the screens
   const view = read('emulator-side-view.js');
   const read_ = view.slice(view.indexOf('async function emuReadList()'), view.indexOf('/* ── what the strip tells it'));
   assert.match(read_, /if \(!res\.ok\) throw/);
-  assert.match(read_, /if \(!Array\.isArray\(body\)\) throw/);
+  assert.match(read_, /if \(!overview\) throw/);
   // The only place the list is applied is after those, and the failure branch applies nothing.
-  assert.strictEqual((read_.match(/emuApplyList\(/g) || []).length, 1);
+  assert.strictEqual((read_.match(/emuApplyData\(/g) || []).length, 1);
   const failure = read_.slice(read_.indexOf('} catch {'));
-  assert.ok(!failure.includes('emuApplyList') && !failure.includes('emuDestroy') && !failure.includes('emuDisconnect'));
+  assert.ok(!failure.includes('emuApplyData') && !failure.includes('emuDestroy') && !failure.includes('emuDisconnect'));
 });
 
 test('a view that ended as not found opens again when its id is in a later list, and the other ends keep their button', () => {
@@ -195,7 +195,7 @@ test('a view that ended as not found opens again when its id is in a later list,
   assert.match(view, /v\.state = 'closed';\s*v\.code = e\.code;/);
   assert.match(view, /if \(v\.state === 'closed' && v\.code === 4404\) v\.state = 'idle';/);
   // It is in `emuApplyList`, after the views are reconciled with the list, and before the screens are synced.
-  const apply = view.slice(view.indexOf('function emuApplyList'), view.indexOf('async function emuReadList'));
+  const apply = view.slice(view.indexOf('function emuApplyData'), view.indexOf('async function emuReadList'));
   assert.ok(apply.indexOf("v.code === 4404") > apply.indexOf('emuMakeView') && apply.indexOf("v.code === 4404") < apply.indexOf('emuSync();'));
 });
 
@@ -203,4 +203,99 @@ test('a list that comes late does not take the keyboard from where the person ha
   const view = read('emulator-side-view.js');
   assert.match(view, /emuSide\.focusWas = document\.activeElement;/);
   assert.match(view, /if \(!at \|\| at === document\.body \|\| at === emuSide\.focusWas \|\| emuEl\(\)\.contains\(at\)\)/);
+});
+
+const e = (id, avd = null, controllable = true) => ({ id, name: id, controllable, avd, kind: 'emulator', reason: '' });
+
+test('the overview is read for its shape: a body that is not one is no answer, which is not an empty list', () => {
+  const o = E.emParseOverview({ emulators: [{ id: '5554-Pixel_9', name: 'Pixel 9', avd: 'Pixel_9', controllable: true }], avds: [{ name: 'Pixel_9', running: true }, { name: 'Tab_1', launching: true }, { name: 'Bad', failed: 'boom' }, { name: 'x y' }, 7], sdk: false });
+  assert.deepStrictEqual(plain(o.list.map(x => [x.id, x.avd])), [['5554-Pixel_9', 'Pixel_9']]);
+  assert.deepStrictEqual(plain(o.avds), [
+    { name: 'Pixel_9', running: true, launching: false, failed: null },
+    { name: 'Tab_1', running: false, launching: true, failed: null },
+    { name: 'Bad', running: false, launching: false, failed: 'boom' },
+  ]);
+  assert.strictEqual(o.sdk, false);
+  assert.strictEqual(E.emParseOverview({ emulators: [], avds: [] }).sdk, true);
+  for (const bad of [[], null, 'x', { avds: [] }, { emulators: 'x' }]) assert.strictEqual(E.emParseOverview(bad), null, JSON.stringify(bad));
+});
+
+test('an AVD that is starting or failed is a tab of its own until its emulator is listed', () => {
+  const avds = E.emCleanAvds([{ name: 'A', launching: true }, { name: 'B', failed: 'it broke' }, { name: 'C' }, { name: 'D', running: true }]);
+  const tabs = plain(E.emTabs([e('5554-D', 'D')], avds));
+  assert.deepStrictEqual(tabs.map(t => [t.id, t.kind, t.name]), [['5554-D', 'emulator', '5554-D'], ['launch-A', 'launching', 'A 起動中…'], ['launch-B', 'failed', 'B（起動に失敗）']]);
+  assert.strictEqual(tabs[2].reason, 'it broke');
+  assert.strictEqual(tabs[1].controllable, false);
+  // Once its emulator is in the list, the placeholder is gone (the emulator's tab is there).
+  assert.deepStrictEqual(plain(E.emTabs([e('5554-A', 'A')], avds)).map(t => t.id), ['5554-A', 'launch-B']);
+  assert.strictEqual(E.emPlaceholderId('A'), 'launch-A');
+});
+
+test('a placeholder whose emulator has shown up is renamed to it, and only then', () => {
+  const tabs = [e('5554-A', 'A'), e('5556-Z', 'Z')];
+  assert.deepStrictEqual(plain(E.emRenames(['launch-A', '5556-Z'], tabs)), [['launch-A', '5554-A']]);
+  assert.deepStrictEqual(plain(E.emRenames(['launch-A'], [e('5556-Z', 'Z')])), [], 'not there yet');
+  assert.deepStrictEqual(plain(E.emRenames(['launch-A', '5554-A'], tabs)), [], 'its tab is there already');
+  assert.deepStrictEqual(plain(E.emRenames(['5554-A'], tabs)), []);
+});
+
+test('the add menu lists the AVDs that can be started and says why when there is none', () => {
+  const avds = E.emCleanAvds([{ name: 'A' }, { name: 'B', running: true }, { name: 'C', launching: true }, { name: 'D', failed: 'x' }]);
+  assert.deepStrictEqual(plain(E.emAddItems(avds, true)), [{ key: 'A', label: 'A', disabled: false }, { key: 'D', label: 'D', disabled: false }]);
+  const none = E.emAddItems(E.emCleanAvds([{ name: 'B', running: true }]), true);
+  assert.deepStrictEqual(plain(none.map(i => i.disabled)), [true]);
+  assert.match(none[0].label, /AVD がありません/);
+  const nosdk = E.emAddItems(avds, false);
+  assert.match(nosdk[0].label, /SDK/);
+  assert.strictEqual(nosdk[0].disabled, true);
+  assert.strictEqual(E.EM_ADD_LABEL, 'エミュレータを起動');
+});
+
+test('ending an emulator is offered for one that can be controlled, with a question that names it', () => {
+  assert.deepStrictEqual(plain(E.emExtras(e('a', null, true))), [{ key: 'stop', label: 'エミュレータを終了' }]);
+  assert.deepStrictEqual(plain(E.emExtras(e('a', null, false))), []);
+  assert.deepStrictEqual(plain(E.emExtras({ kind: 'launching', controllable: false })), []);
+  assert.deepStrictEqual(plain(E.emExtras(undefined)), []);
+  assert.match(E.emStopConfirm('Pixel 9'), /「Pixel 9」を終了します/);
+});
+
+test('a refused start says why in words, and no-sdk is told from a limit', () => {
+  assert.match(E.emLaunchError(404, {}), /見つかりません/);
+  assert.match(E.emLaunchError(409, {}), /起動中/);
+  assert.match(E.emLaunchError(503, { why: 'no-sdk' }), /SDK/);
+  assert.match(E.emLaunchError(503, {}), /上限/);
+  assert.match(E.emLaunchError(500, {}), /起動できませんでした/);
+});
+
+test('the empty state lists the AVDs with a button each, and says there is no SDK or no AVD', () => {
+  const avds = E.emCleanAvds([{ name: 'Pixel_9' }, { name: 'Tab_1', launching: true }]);
+  const html = E.emEmptyHtml(avds, true);
+  assert.match(html, /動いているエミュレータがありません/);
+  assert.match(html, /<button type="button" class="emu-launch" data-emu-launch="Pixel_9" aria-label="Pixel_9を起動">起動<\/button>/);
+  assert.ok(!html.includes('data-emu-launch="Tab_1"') && html.includes('起動中…'));
+  assert.match(E.emEmptyHtml(avds, false), /SDK/);
+  assert.ok(!E.emEmptyHtml(avds, false).includes('data-emu-launch'));
+  assert.match(E.emEmptyHtml([], true), /AVD がありません/);
+  assert.ok(!E.emEmptyHtml(E.emCleanAvds([{ name: '<img src=x>' }]), true).includes('<img'));
+});
+
+test('a placeholder pane says it is starting, or why it failed with a way to close it, escaped', () => {
+  assert.match(E.emPaneHtml({ id: 'launch-A', name: 'A', kind: 'launching', controllable: false, avd: 'A' }), /起動しています/);
+  const failed = E.emPaneHtml({ id: 'launch-A', name: 'A', kind: 'failed', controllable: false, avd: 'A', reason: '<b>boom</b>\nline 2' });
+  assert.match(failed, /起動できませんでした/);
+  assert.match(failed, /<button type="button" class="emu-dismiss" data-emu-dismiss="A">閉じる<\/button>/);
+  assert.ok(failed.includes('&lt;b&gt;boom') && !failed.includes('<b>boom'));
+  assert.ok(!E.emPaneHtml({ id: 'launch-A', name: 'A', kind: 'launching', controllable: false, avd: 'A' }).includes('<canvas'));
+});
+
+test('the panel reads the list often while something starts, posts with the token as a header, and asks before ending an emulator', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /emuSide\.avds\.some\(a => a\.launching\) \|\| Date\.now\(\) < emuSide\.fastUntil/);
+  assert.ok(E.EM_FAST_POLL_MS < E.EM_POLL_MS);
+  assert.match(view, /method: 'POST', headers: \{ 'X-Adjutant-Token': TOKEN, 'Content-Type': 'application\/json' \}/);
+  assert.match(view, /if \(!v \|\| !confirm\(emStopConfirm\(v\.entry\.name\)\)\) return;/);
+  assert.match(view, /emuSide\.frame\.rename\(from, to\);/);
+  // The renamed tab's pane is made before the frame is told, and the old one goes after.
+  const apply = view.slice(view.indexOf('function emuApplyData'));
+  assert.ok(apply.indexOf('emuMakeView(list.find') < apply.indexOf('frame.rename') && apply.indexOf('frame.rename') < apply.indexOf('emuDestroy(emuSide.views.get(from))'));
 });

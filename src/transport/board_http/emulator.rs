@@ -40,12 +40,7 @@ use std::io::{BufReader, Write};
 use std::net::TcpStream;
 
 #[cfg(unix)]
-pub(super) use imp::{list, serve};
-
-#[cfg(not(unix))]
-pub(super) fn list(out: &mut impl Write) -> std::io::Result<()> {
-    crate::infra::http::json(out, 404, r#"{"error":"no such route"}"#)
-}
+pub(super) use imp::serve;
 
 #[cfg(not(unix))]
 pub(super) fn serve(
@@ -140,33 +135,6 @@ mod imp {
     }
 
     // ── the list ─────────────────────────────────────────────────────
-
-    /// What the page is told of the emulators: an id to name one by, its name, and whether it can
-    /// be shown. Nothing that says how to reach it.
-    fn list_json(found: &[Emulator]) -> String {
-        let entries: Vec<_> = found
-            .iter()
-            .map(|e| json!({ "id": e.id, "name": e.name, "controllable": e.controllable() }))
-            .collect();
-        serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_string())
-    }
-
-    pub(in crate::transport::board_http) fn list(out: &mut impl Write) -> std::io::Result<()> {
-        // No directory to look in, or none there, is none running. A directory that cannot be read
-        // is an error: the page keeps what it has rather than being told there is nothing.
-        let found = match emulator::default_dir().map(|dir| emulator::list(&dir)) {
-            None => Ok(Vec::new()),
-            Some(found) => found,
-        };
-        match found {
-            Ok(found) => crate::infra::http::json(out, 200, &list_json(&found)),
-            Err(_) => crate::infra::http::json(
-                out,
-                500,
-                &json!({ "error": "cannot read the emulators' directory" }).to_string(),
-            ),
-        }
-    }
 
     // ── the handshake ────────────────────────────────────────────────
 
@@ -1094,23 +1062,6 @@ mod imp {
             ] {
                 assert_eq!(run_close(&gone).0, CLOSE_GONE);
             }
-        }
-
-        #[test]
-        fn the_list_says_nothing_of_how_to_reach_an_emulator() {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(
-                dir.path().join(format!("pid_{}.ini", std::process::id())),
-                "avd.id=A\nport.serial=5554\navd.name=Pixel A\ngrpc.port=8554\ngrpc.token=sEcReT\n",
-            )
-            .unwrap();
-            let text = list_json(&emulator::list(dir.path()).unwrap());
-            assert!(!text.contains("sEcReT") && !text.contains("8554"), "{text}");
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-            assert_eq!(
-                value,
-                json!([{ "id": "5554-A", "name": "Pixel A", "controllable": true }])
-            );
         }
 
         // ── against a scripted emulator ──────────────────────────────

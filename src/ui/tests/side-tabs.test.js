@@ -9,7 +9,7 @@ const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ctx = vm.createContext({});
 for (const f of ['util.js', 'side-tools.js', 'side-tabs.js']) vm.runInContext(read(f), ctx, { filename: f });
 const T = vm.runInContext(`({ SIDE_TOOLS, ST_ACTIONS, stNew, stSync, stSelect, stMove, stClose, stSplitRight, stMoveLeft, stUnsplit, stApply, stChosen, stFits, stLayout,
-  stFolded, stMenu, stRows, stVisible, stSideOf, stRowHtml, stMenuHtml, stNeighbour, stTabId, stPaneId })`, ctx);
+  stFolded, stMenu, stRename, stAddMenuHtml, stRows, stVisible, stSideOf, stRowHtml, stMenuHtml, stNeighbour, stTabId, stPaneId })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
 
@@ -199,4 +199,34 @@ test('「分割を戻す」 from a tab\'s menu leaves that tab the one shown, wh
   assert.deepStrictEqual(plain(T.stVisible(T.stApply(back, 'b', 'unsplit'), 'tabs')), ['b']);
   // The pure merge on its own still keeps the tab last used.
   assert.strictEqual(T.stUnsplit(s).left.sel, 'b');
+});
+
+test('a tab that is renamed keeps its place, its side, its selection and the focus', () => {
+  const s = T.stSelect(T.stSplitRight(three(), 'c'), 'b');
+  const r = T.stRename(s, 'b', 'bb');
+  assert.deepStrictEqual(shape(r), { l: ['a', 'bb'], ls: 'bb', r: ['c'], rs: 'c', f: 'left' });
+  const right = T.stRename(s, 'c', 'cc');
+  assert.deepStrictEqual(shape(right), { l: ['a', 'b'], ls: 'b', r: ['cc'], rs: 'cc', f: 'left' });
+  // Not a tab, the same id, or an id that is a tab already: nothing changes.
+  for (const [from, to] of [['zzz', 'x'], ['a', 'a'], ['a', 'b']]) assert.strictEqual(T.stRename(s, from, to), s);
+  // After it, the list that has the new id and not the old one changes nothing else.
+  assert.deepStrictEqual(shape(T.stSync(r, ['a', 'bb', 'c'])), shape(r));
+});
+
+test('the add button is a button with the name the panel gave, and the menu has the panel\'s items with the disabled one left out of the keys', () => {
+  const row = { side: 'left', tabs: ['a'], sel: 'a' };
+  const html = T.stRowHtml(row, { prefix: 'p', labelOf: id => id, menuOf: () => 0, add: 'エミュレータを起動' });
+  assert.match(html, /<button type="button" class="st-add-btn" data-st-add aria-haspopup="menu" aria-expanded="false" aria-label="エミュレータを起動" title="エミュレータを起動">/);
+  assert.ok(!T.stRowHtml(row, { prefix: 'p', labelOf: id => id, menuOf: () => 0 }).includes('st-add-btn'));
+  const menu = T.stAddMenuHtml([{ key: 'A', label: 'A' }, { key: '', label: 'none <b>', disabled: true }], 'エミュレータを起動');
+  assert.match(menu, /role="menu" aria-label="エミュレータを起動"/);
+  assert.match(menu, /data-st-add-item="A" tabindex="-1">A</);
+  assert.match(menu, /data-st-add-item="" tabindex="-1" disabled>none &lt;b&gt;</);
+});
+
+test('the tab menu has what the panel adds after its own items, escaped', () => {
+  const s = T.stSplitRight(three(), 'c');
+  const html = T.stMenuHtml(s, 'a', 'A', [{ key: 'stop', label: 'エミュレータを終了' }, { key: '<x>', label: '<img>' }]);
+  assert.match(html, /data-st-act="split-right"[^>]*>右に分割<[\s\S]*data-st-extra="stop"[^>]*>エミュレータを終了</);
+  assert.ok(!html.includes('<img>') && !html.includes('"<x>"'));
 });

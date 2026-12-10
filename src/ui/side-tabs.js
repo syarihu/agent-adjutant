@@ -46,6 +46,18 @@ function stSync(s, ids) {
   });
 }
 
+/* A tab whose id has changed (a screen that was a placeholder for an emulator that was starting and is the emulator now): it keeps its place, its
+   side, its selection and the focus. An id that is not a tab, or a new one that is a tab already, changes nothing. */
+function stRename(s, from, to) {
+  if (from === to || stSideOf(s, from) === null || stSideOf(s, to) !== null) return s;
+  const side = tabs => tabs.map(t => (t === from ? to : t));
+  return {
+    left: { tabs: side(s.left.tabs), sel: s.left.sel === from ? to : s.left.sel },
+    right: { tabs: side(s.right.tabs), sel: s.right.sel === from ? to : s.right.sel },
+    focus: s.focus,
+  };
+}
+
 /* Selects the tab `id`, which is the side it is on being used. An id that is no tab changes nothing. */
 function stSelect(s, id) {
   const side = stSideOf(s, id);
@@ -142,7 +154,7 @@ const stPaneId = (prefix, id) => `${prefix}-pane-${id}`;
 
 /* One row: a tablist, and the menu button of the selected tab. `labelOf` names a tab, `menuOf` says how many items its menu has (the button
    is left out for none). A tab is the one that takes the keyboard (tabindex 0) when it is selected, and the others are reached by the arrows. */
-function stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel = 'タブ' }) {
+function stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel = 'タブ', add = '' }) {
   const tabs = row.tabs.map(id => `<button type="button" role="tab" class="st-tab" id="${esc(stTabId(prefix, id))}" data-st-tab="${esc(id)}"`
     + ` aria-selected="${id === row.sel ? 'true' : 'false'}" aria-controls="${esc(stPaneId(prefix, id))}" tabindex="${id === row.sel ? '0' : '-1'}">`
     + `<span class="st-tab-label">${esc(labelOf(id))}</span></button>`).join('');
@@ -151,13 +163,27 @@ function stRowHtml(row, { prefix, labelOf, menuOf, tablistLabel = 'タブ' }) {
     ? `<button type="button" class="st-menu-btn" data-st-menu="${esc(row.sel)}" aria-haspopup="menu" aria-expanded="false"`
       + ` aria-label="${esc(label)}のメニュー" title="${esc(label)}のメニュー"><span class="material-symbols-outlined" aria-hidden="true">more_vert</span></button>`
     : '';
-  return `<div class="st-tablist" role="tablist" aria-label="${esc(tablistLabel)}">${tabs}</div>${menu}`;
+  // The way to add one (a button at the end of the row that opens a menu the panel fills): it has the name the panel gave it.
+  const plus = add
+    ? `<button type="button" class="st-add-btn" data-st-add aria-haspopup="menu" aria-expanded="false" aria-label="${esc(add)}" title="${esc(add)}">`
+      + '<span class="material-symbols-outlined" aria-hidden="true">add</span></button>'
+    : '';
+  return `<div class="st-tablist" role="tablist" aria-label="${esc(tablistLabel)}">${tabs}</div>${menu}${plus}`;
 }
 
 /* The menu of the tab `id`: its items as buttons the arrows move between. */
-function stMenuHtml(s, id, label) {
-  const items = stMenu(s, id).map(a => `<button type="button" role="menuitem" class="st-menu-item" data-st-act="${esc(a)}" tabindex="-1">${esc(ST_ACTIONS[a])}</button>`).join('');
+function stMenuHtml(s, id, label, extras = []) {
+  const items = stMenu(s, id).map(a => `<button type="button" role="menuitem" class="st-menu-item" data-st-act="${esc(a)}" tabindex="-1">${esc(ST_ACTIONS[a])}</button>`).join('')
+    // What the panel adds for its own kind of tab (ending an emulator), after the frame's.
+    + extras.map(x => `<button type="button" role="menuitem" class="st-menu-item" data-st-extra="${esc(x.key)}" tabindex="-1">${esc(x.label)}</button>`).join('');
   return `<div class="st-menu" role="menu" aria-label="${esc(label)}のメニュー" data-st-menu-of="${esc(id)}">${items}</div>`;
+}
+
+/* The menu of the add button: the items the panel gives, `{ key, label, disabled }`. One that is disabled says why nothing can be chosen and is not
+   reached by the keyboard. */
+function stAddMenuHtml(items, label) {
+  const rows = items.map(x => `<button type="button" role="menuitem" class="st-menu-item" data-st-add-item="${esc(x.key)}" tabindex="-1"${x.disabled ? ' disabled' : ''}>${esc(x.label)}</button>`).join('');
+  return `<div class="st-menu st-add-menu" role="menu" aria-label="${esc(label)}">${rows}</div>`;
 }
 
 /* The tab to take the keyboard when an arrow, Home or End is pressed on `from`, among `ids`; wraps round at the ends. */

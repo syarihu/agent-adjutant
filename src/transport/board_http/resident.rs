@@ -154,7 +154,11 @@ pub(super) fn route_resident(
         // What the resident last found on the machine, for the banner and `adj server status`.
         ("GET", "/api/server") => http::json(out, 200, &machine_json(resident.machine.latest())),
         // The emulators on this machine: the machine's, so not under a board.
-        ("GET", "/api/emulators") => super::emulator::list(out),
+        ("GET", "/api/emulators") => super::emulator_ctl::list(out),
+        // Starting, ending and forgetting a start: the token as a header and our Origin, as for every POST.
+        ("POST", "/api/emulators/launch" | "/api/emulators/stop" | "/api/emulators/dismiss") => {
+            super::emulator_ctl::post(req, out)
+        }
         // Runs on this connection's own thread, as a sync does: `gh auth status` can take a
         // while. A run that finished a moment ago, or one in flight, is not repeated.
         ("POST", "/api/server/check") => {

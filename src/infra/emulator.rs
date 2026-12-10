@@ -61,6 +61,9 @@ impl Control {
 pub struct Emulator {
     pub id: String,
     pub name: String,
+    /// The AVD it runs, as `emulator -avd` names it (`avd.id` of its announcement), when that has
+    /// the shape of one.
+    pub avd: Option<String>,
     pub pid: u32,
     /// `None` when the file does not say how to reach it (no port or no token, an older
     /// emulator, or a file that is half written): it is listed, but cannot be shown.
@@ -221,6 +224,7 @@ fn entry(pid: u32, ini: Option<&str>) -> Emulator {
     Emulator {
         id,
         name,
+        avd: avd.filter(|a| valid_id(a)).map(str::to_string),
         pid,
         control,
     }
@@ -454,6 +458,21 @@ impl Screen<'_> {
     }
 }
 
+/// `setVmState` with `SHUTDOWN`: the emulator ends, as it does when it is closed from its own window.
+/// `VmRunState` has `state = 1`, and `SHUTDOWN` is 5. The emulator may be gone before it answers, which
+/// is the call having worked: a connection that ends then is not an error.
+pub fn shutdown(client: &mut Client) -> Result<(), grpc::Error> {
+    let mut state = Vec::new();
+    pb::put_uint(&mut state, 1, 5);
+    match client.unary(&format!("{SERVICE}setVmState"), &state) {
+        Ok(_) => Ok(()),
+        Err(grpc::Error::Transport(
+            crate::infra::h2::Error::Closed | crate::infra::h2::Error::Truncated,
+        )) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// A `TouchEvent` of one finger: `touches = 1`, a `Touch` that has `x = 1`, `y = 2`,
 /// `identifier = 3` and `pressure = 4`. A pressure of 0 lifts the finger. The identifier names the
 /// finger: the emulator maps each non-negative one it is given to a slot of its own, so fingers
@@ -570,6 +589,7 @@ mod tests {
         let e = &found[0];
         assert_eq!(e.id, "5554-Pixel_9_API_36");
         assert_eq!(e.name, "Pixel 9 API 36");
+        assert_eq!(e.avd.as_deref(), Some("Pixel_9_API_36"));
         assert_eq!(e.pid, me());
         assert!(e.controllable());
         let control = e.control.as_ref().unwrap();

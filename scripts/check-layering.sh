@@ -7,7 +7,7 @@
 #
 #   infra      plumbing: fs, clock, paths, env, shell, git and gh runners, the terminal
 #              mechanism and its settings types, agent kind, notify, ide, template, pty, http, ws,
-#              protobuf, hpack, h2, grpc and emulator (a std-only gRPC client and the emulators' discovery)
+#              protobuf, hpack, h2, grpc, emulator and avd (a std-only gRPC client, the emulators' discovery and starting an AVD)
 #   kernel     config, repository identity, worktree git state, prompts and skill rendering,
 #              runner, brief
 #   registry   Context and addressing, hub and worker records, saved sessions, liveness,

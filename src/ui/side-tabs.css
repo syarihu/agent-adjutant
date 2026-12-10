@@ -40,3 +40,15 @@
 }
 .st-menu-item { display: block; width: 100%; padding: 8px 14px; border: 0; background: transparent; color: var(--md-sys-color-on-surface); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .st-menu-item:hover, .st-menu-item:focus-visible { background: var(--wk-hover); }
+
+/* The add button at the end of a row, which opens a menu the panel fills. */
+.st-add-btn {
+  flex: none; width: 28px; height: 28px; margin: 0 6px 0 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--md-sys-color-on-surface-variant); cursor: pointer;
+}
+.st-add-btn:hover, .st-add-btn[aria-expanded="true"] { background: var(--wk-hover); }
+.st-add-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.st-add-btn .material-symbols-outlined { font-size: 20px; }
+.st-menu-item[disabled] { color: var(--md-sys-color-on-surface-variant); cursor: default; white-space: normal; max-width: 260px; }
+.st-menu-item[disabled]:hover { background: transparent; }
+.st-add-menu { max-width: 280px; max-height: 50vh; overflow-y: auto; }
