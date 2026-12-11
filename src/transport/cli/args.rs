@@ -1469,6 +1469,8 @@ pub(crate) enum WatchAction {
     Start(WatchRepoArgs),
     /// Stop the watch; what it recorded stays
     Stop(WatchRepoArgs),
+    /// Stop the watch and delete it with what it recorded. The tasks it picked up stay
+    Remove(WatchRepoArgs),
     /// The watches this hub has
     List(WatchListArgs),
     /// One watch and what it recorded about each issue
@@ -1594,7 +1596,7 @@ pub(crate) struct WatchCandidatesArgs {
     pub(crate) json: bool,
 }
 
-/// What `start`, `stop`, `show`, `fetch` and `advance` take.
+/// What `start`, `stop`, `remove`, `show`, `fetch` and `advance` take.
 #[derive(Args)]
 pub(crate) struct WatchRepoArgs {
     /// The watched repository, `owner/repo`

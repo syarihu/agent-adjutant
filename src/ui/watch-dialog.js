@@ -284,3 +284,80 @@ const watchDialogEvent = e => {
 };
 document.getElementById('question-dialog').addEventListener('input', watchDialogEvent);
 document.getElementById('question-dialog').addEventListener('change', watchDialogEvent);
+
+/* ── 削除: asked in the page (watch-remove-dialog), as closing a worker's tab is (actions.js `openCloseDialog`). Only 「削除する」
+   removes: cancel, Escape and the header's close button do nothing. The watch is named when the dialog opens and that is what is
+   sent, so a screen that moves on meanwhile cannot send another watch's removal. ── */
+const watchRemove = { slug: null, repo: null, nonce: null, busy: false };
+const watchRemoveEl = id => document.getElementById(id);
+const watchRemoveError = text => {
+  const el = watchRemoveEl('watch-remove-error');
+  el.textContent = text;
+  el.hidden = !text;
+};
+
+function openWatchRemoveDialog(w) {
+  if (!multiBoard || watchRemove.busy) return;
+  watchRemove.slug = w.slug;
+  watchRemove.repo = w.repo;
+  // Which watch the person was shown: one removed and added again meanwhile has another, and is not removed by this dialog.
+  watchRemove.nonce = w.nonce || null;
+  watchRemoveEl('watch-remove-lines').innerHTML = watchRemoveLines(w).map(line => `<p>${esc(line)}</p>`).join('');
+  watchRemoveError('');
+  watchRemoveEl('watch-remove-submit').disabled = false;
+  const dialog = watchRemoveEl('watch-remove-dialog');
+  if (!dialog.open) dialog.showModal();
+}
+
+/* The selection goes with the watch: the address and what the page remembers of it. */
+function watchForget(slug, repo, nonce) {
+  // A watch added again in the meantime (another nonce) is not the one that was removed: its selection stays.
+  // Compared with the watch the page shows (the detail, which is read after the list), else the list's row.
+  const shown = watchSelected();
+  const now = shown && shown.slug === slug && shown.repo === repo ? shown : watchRowOf(slug, repo);
+  if (nonce && now?.nonce && now.nonce !== nonce) return;
+  if (watchUi.last && watchUi.last.slug === slug && watchUi.last.repo === repo) watchUi.last = null;
+  watchItemClose();
+  if (watchOn() && nav.board === slug && nav.watch === repo) {
+    watchUi.detail = null;
+    watchUi.detailJson = '';
+    go({ board: 'all', view: 'watch', watch: null, task: null, pane: 'detail' });
+  }
+}
+
+async function watchRemoveCommit() {
+  if (watchRemove.busy || !watchRemove.repo) return;
+  const { slug, repo, nonce } = watchRemove;
+  const line = `adj watch remove ${repo}`;
+  const submit = watchRemoveEl('watch-remove-submit');
+  watchRemove.busy = true;
+  submit.disabled = true;
+  watchRemoveError('');
+  try {
+    const answer = await boardApi(`/b/${slug}`, watchPathOf(repo), { method: 'POST', body: JSON.stringify({ action: 'remove', ...(nonce ? { nonce } : {}) }) });
+    if (answer?.busy) {
+      // Nothing was deleted: the dialog stays, says so, and the page shows the watch stopped if it was.
+      watchRemoveError(watchRemoveBusyText(answer));
+      note(`${line} → ${watchRemoveBusyText(answer)}`, true);
+    } else {
+      note(line, false, watchRemovedText(answer?.removed));
+      const dialog = watchRemoveEl('watch-remove-dialog');
+      if (dialog.open) dialog.close();
+      watchForget(slug, repo, nonce);
+    }
+  } catch (e) {
+    watchRemoveError(e.why ? `${e.message}（${e.why}）` : e.message);
+    note(`${line} → ${e.message}`, true);
+  } finally {
+    watchRemove.busy = false;
+    submit.disabled = false;
+  }
+  await watchPoll(true);
+}
+
+watchRemoveEl('watch-remove-submit').addEventListener('click', watchRemoveCommit);
+// Escape does not close the dialog while the removal is out: the answer has to be seen.
+watchRemoveEl('watch-remove-dialog').addEventListener('cancel', e => { if (watchRemove.busy) e.preventDefault(); });
+for (const b of document.querySelectorAll('[data-dialog-close="watch-remove-dialog"]')) {
+  b.addEventListener('click', e => { if (watchRemove.busy) e.stopImmediatePropagation(); }, true);
+}

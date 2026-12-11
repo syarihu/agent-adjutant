@@ -7,6 +7,13 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// `YYYYMMDDTHHMMSSZ`. UTC, and said so in the name: these strings sort, appear in filenames
 /// and get copied into issues, and a local time with no offset in it is the kind of thing
 /// that is wrong for half the year without anyone noticing.

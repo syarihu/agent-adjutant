@@ -249,3 +249,42 @@ const watchOutsideOrg = (row, org) => !!row && org != null && orgOf(row.hubRepo)
 
 /* Whether two lists of watches say the same, so a poll that found nothing new draws nothing. */
 const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/* ── 削除 ── */
+/* How many picked-up tasks a watch has open: the ones a worker is on and the ones whose PR is out. */
+const watchOpenTasksOf = w => (Number(w?.counts?.working) || 0) + (Number(w?.counts?.pr) || 0);
+
+/* What the confirmation of a removal says, one paragraph a line. The tasks the watch picked up stay, and so does a claim comment on
+   GitHub: neither is the page's to remove, so each is said. */
+function watchRemoveLines(w) {
+  const open = watchOpenTasksOf(w);
+  return [
+    `${w?.repo || ''} の見張りを削除します。動いている場合は先に止めます。`,
+    'Issue ごとの確認結果・判定・見送りの理由は消えます。',
+    open ? `この見張りが拾ったタスクは消えません（作業中・PR が ${open} 件）。` : 'この見張りが拾ったタスクは消えません。',
+    '着手を宣言して、まだタスクを作っていない Issue には、宣言コメントが GitHub に残っていることがあります。同じリポジトリをまた見張っても、コメントのある Issue は拾いません。',
+  ];
+}
+
+/* The toast after a removal. `removed` is what the server answered ({ repo, openTasks, claimedNotStarted, unreadableRecords }): which tasks
+   stayed (the issue's number, or the task's id when the URL named none) and which issues were claimed with no task, as `adj watch remove` says. */
+function watchRemovedText(removed) {
+  const tasks = (removed?.openTasks || []).map(t => (t.number != null ? `#${t.number}` : t.taskId));
+  const claimed = (removed?.claimedNotStarted || []).map(n => `#${n}`);
+  const unreadable = Number(removed?.unreadableRecords) || 0;
+  return ['見張りを削除しました',
+    tasks.length ? `拾ったタスク ${tasks.length} 件は残っています（${tasks.join('、')}）` : '',
+    claimed.length ? `着手を宣言して未着手の Issue（${claimed.join('、')}）には、宣言コメントが GitHub に残っていることがあります` : '',
+    unreadable ? `読めなかった Issue の記録が ${unreadable} 件あり、着手を宣言していたかは分かりません` : '',
+  ].filter(Boolean).join('。');
+}
+
+/* What the dialog says when the server could not remove the watch yet: a pass was still running. */
+const watchRemoveBusyText = busy => (busy?.stopped
+  ? '見張りは止めましたが、確認がまだ動いているので削除できませんでした。少ししてから、もう一度削除してください'
+  : '確認がまだ動いているので削除できませんでした。少ししてから、もう一度削除してください');
+
+/* Whether the list's errors leave it open that the chosen watch is still there: one about the whole hub (no repository), about
+   the chosen repository, or about its owner's directory (`owner/`). An error about another watch of the hub says nothing of it. */
+const watchErrorHides = (errors, at) => !!at && (errors || []).some(e => e.slug === at.slug
+  && (!e.repo || e.repo === at.repo || (String(e.repo).endsWith('/') && at.repo.startsWith(e.repo))));

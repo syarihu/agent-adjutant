@@ -82,6 +82,9 @@ pub(super) enum Saved {
 /// since it was judged. Nothing is saved when the search itself fails.
 pub fn fetch_with(ctx: &Context, repo: &str, gh: Gh) -> Result<FetchOutcome, String> {
     let repo = super::add::check_watchable(ctx, repo)?;
+    // Before any lock is made: a repository that is not watched (a removed one) leaves nothing behind.
+    store::load_watch(&ctx.state, &ctx.repo.slug, &repo)?
+        .ok_or_else(|| format!("{repo} is not watched"))?;
     // One pass of a watch at a time, whole: what a pass publishes is the snapshot of one search, and two passes
     // finishing in the reverse order of their start would put the older one last.
     let Some(_lock) = store::try_lock_fetch(ctx, &repo)? else {
@@ -157,6 +160,14 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
         )
     });
     for found in order {
+        // Read again each time, as `advance` does: a person may have stopped or removed the watch, or
+        // changed it, and a removal is waiting for this pass to end. What was judged so far is kept.
+        // Only a watch that is gone, stopped or changed ends the pass; one that cannot be read is an error, not
+        // a reason to publish this search as if the pass had gone well.
+        match store::load_watch(state, slug, &repo)? {
+            Some(now) if now.running && now.generation == generation => {}
+            _ => break,
+        }
         let existing = match store::load_issue(state, slug, &repo, found.number) {
             Ok(existing) => existing,
             // A record that cannot be read may be one that was started: leave it alone.

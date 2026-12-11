@@ -12,7 +12,7 @@ use crate::board::watch_actions::{Changed, add_watch, edit_watch};
 use crate::board::watch_signal::Signal;
 use crate::registry::Context;
 use crate::watch::{
-    self, AdvanceOutcome, Decision, EditRequest, FetchOutcome, Move, Verdict, Watch,
+    self, AdvanceOutcome, Decision, EditRequest, FetchOutcome, Move, RemoveOutcome, Verdict, Watch,
 };
 
 fn context_of(repo: &Option<String>, hub: &Option<String>) -> Result<Context, String> {
@@ -156,6 +156,50 @@ pub fn start(args: &WatchRepoArgs) -> Result<(), String> {
 pub fn stop(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     changed(&watch::stop(&ctx, &args.watched)?, args.json)
+}
+
+pub fn remove(args: &WatchRepoArgs) -> Result<(), String> {
+    let ctx = context_of(&args.repo, &args.hub)?;
+    let outcome = watch::remove(&ctx, &args.watched)?;
+    if args.json {
+        print_json(&outcome)?;
+    }
+    let removed = match outcome {
+        RemoveOutcome::Removed(removed) => removed,
+        // An error, so a script that removes and then adds again notices that nothing was deleted.
+        RemoveOutcome::Busy { stopped } => {
+            let stopped = if stopped { "It was stopped. " } else { "" };
+            return Err(format!(
+                "{} was not removed: a fetch or advance of it is still running. {stopped}Try again shortly.",
+                args.watched
+            ));
+        }
+    };
+    if args.json {
+        return Ok(());
+    }
+    println!(
+        "{} removed (stopped, and its records deleted)",
+        removed.repo
+    );
+    for task in &removed.open_tasks {
+        match task.number {
+            Some(n) => println!("task {} (#{n}) is open and was left as it is", task.task_id),
+            None => println!("task {} is open and was left as it is", task.task_id),
+        }
+    }
+    for n in &removed.claimed_not_started {
+        println!(
+            "#{n} was claimed and no task was started: a claim comment may remain on GitHub, and a watch added again skips an issue it finds one on"
+        );
+    }
+    if removed.unreadable_records > 0 {
+        println!(
+            "{} issue record(s) could not be read, so which of them were claimed is not known",
+            removed.unreadable_records
+        );
+    }
+    Ok(())
 }
 
 pub fn list(args: &WatchListArgs) -> Result<(), String> {
@@ -352,6 +396,7 @@ mod tests {
             "adj watch candidates acme/widget --limit 5 --json",
             "adj watch start acme/widget",
             "adj watch stop acme/widget --json",
+            "adj watch remove acme/widget --json",
             "adj watch list",
             "adj watch show acme/widget",
             "adj watch fetch acme/widget",

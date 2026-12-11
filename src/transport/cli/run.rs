@@ -162,6 +162,7 @@ fn run_watch(action: &WatchAction) -> Result<(), String> {
         WatchAction::Confirm(args) => super::watch::confirm(args),
         WatchAction::Start(args) => super::watch::start(args),
         WatchAction::Stop(args) => super::watch::stop(args),
+        WatchAction::Remove(args) => super::watch::remove(args),
         WatchAction::List(args) => super::watch::list(args),
         WatchAction::Show(args) => super::watch::show(args),
         WatchAction::Fetch(args) => super::watch::fetch(args),
