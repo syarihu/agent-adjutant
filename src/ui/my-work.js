@@ -669,6 +669,8 @@ async function refreshWork(force = false) {
     workTrackParks();
     // The sidebar counts what is new on every view; the list is drawn on its own.
     renderWorkBadge();
+    // The emulator icon's badge is this document's, so it is kept whether or not the list is drawn.
+    if (typeof emuFollowWork === 'function') emuFollowWork(doc);
     // The rail's レビュー count is narrowed by the organisations this document lists.
     renderOthersCount();
     if (pendingGate && view === 'work') openPendingGate();

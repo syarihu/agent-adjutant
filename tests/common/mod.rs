@@ -523,6 +523,11 @@ impl Resident {
             // on one machine-wide lock. Set before `envs` so a test that passes its own
             // `TMPDIR` still wins.
             .env("TMPDIR", &tmp)
+            // The work document counts the emulators the machine announces in a directory under
+            // the home (macOS) or the runtime directory (Linux, which falls back to `/tmp` only
+            // without one), so a resident that kept the developer's would count theirs.
+            .env("HOME", fixture._dir.path().join("home"))
+            .env("XDG_RUNTIME_DIR", fixture._dir.path().join("runtime"))
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(stderr)

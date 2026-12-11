@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ctx = vm.createContext({});
 for (const f of ['util.js', 'side-tools.js', 'emulator-side.js']) vm.runInContext(read(f), ctx, { filename: f });
-const E = vm.runInContext(`({ emCleanAvds, emParseOverview, emPlaceholderId, emTabs, emRenames, emAddItems, emExtras, emStopConfirm, emLaunchError, emEmptyHtml, EM_FAST_POLL_MS, EM_ADD_LABEL, EM_KEYS, EM_EMPTY, EM_POLL_MS, emCanvasSize, emCleanList, emIds, emSameList, emLabels, emFitRect, emPointToUnit, emSizeMsg, emTouchMsg, emKeyMsg,
+const E = vm.runInContext(`({ emCleanAvds, emParseOverview, emPlaceholderId, emTabs, emRenames, emAddItems, emExtras, emStopConfirm, emLaunchError, emEmptyHtml, EM_FAST_POLL_MS, EM_ADD_LABEL, EM_KEYS, EM_EMPTY, EM_POLL_MS, emCanvasSize, emCleanList, emIds, emSameList, emLabels, emFitRect, emBadgeOf, emPointToUnit, emSizeMsg, emTouchMsg, emKeyMsg,
   emStreamUrl, emParseNote, emCloseText, emCanReconnect, emPaneHtml, emKeyButtonsHtml })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
@@ -403,4 +403,19 @@ test('focus on a control outside the panel is not lost, and a refused launch has
   assert.match(lost, /!at \|\| at === document\.body \|\| !at\.isConnected \|\| !!at\.closest\('\[hidden\]'\)/);
   assert.match(view, /emuSide\.again = true;\s*emuReadList\(\)\.then\(emuSchedule\);\s*return;/);
   assert.match(view, /if \(\(stale \|\| emuSide\.again\) && gen === emuSide\.gen && emuSide\.shown\) \{\s*emuSide\.again = false;/);
+});
+
+test('the badge count is the document\'s whole number, and anything else leaves the badge as it is', () => {
+  assert.strictEqual(E.emBadgeOf({ runningEmulators: 3 }), 3);
+  assert.strictEqual(E.emBadgeOf({ runningEmulators: 0 }), 0);
+  for (const doc of [{ runningEmulators: null }, {}, null, undefined, { runningEmulators: -1 }, { runningEmulators: 1.5 }, { runningEmulators: '2' }, { runningEmulators: NaN }]) {
+    assert.strictEqual(E.emBadgeOf(doc), null, JSON.stringify(doc));
+  }
+});
+
+test('the work document writes the icon\'s badge and the panel\'s own listing does not', () => {
+  const view = read('emulator-side-view.js');
+  assert.match(view, /function emuFollowWork\(doc\) \{\s*const n = emBadgeOf\(doc\);\s*if \(n !== null\) emuStrip\?\.setBadge\(n\);/);
+  assert.strictEqual(view.split('.setBadge(').length - 1, 1);
+  assert.match(read('my-work.js'), /renderWorkBadge\(\);\s*\/\/[^\n]*\n\s*if \(typeof emuFollowWork === 'function'\) emuFollowWork\(doc\);/);
 });
