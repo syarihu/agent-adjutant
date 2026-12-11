@@ -2560,7 +2560,6 @@ mod emulators {
     use super::super::resident::{handle_resident, route_resident};
     use super::*;
     use crate::board::Resident;
-    use serde_json::Value;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
 
@@ -2608,30 +2607,17 @@ mod emulators {
     }
 
     #[test]
-    fn the_list_is_the_residents_and_names_no_port_or_token() {
+    fn the_list_is_behind_the_token_like_any_other_route() {
+        // What the list says (and that it names no port or token) is tested over directories of its own in
+        // emulator_ctl.rs: this route reads the host's own, which a test must not depend on.
         let r = resident();
-        let mut out = Vec::new();
-        route_resident(&r, &request("GET", "/api/emulators", &[]), &mut out).unwrap();
-        let got = String::from_utf8(out).unwrap();
-        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
-        let body: Value = serde_json::from_str(got.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert!(
-            body["avds"].is_array() && body["sdk"].is_boolean(),
-            "{body}"
-        );
-        for emulator in body["emulators"].as_array().expect("a list") {
-            let mut keys: Vec<_> = emulator.as_object().unwrap().keys().cloned().collect();
-            keys.sort();
-            assert_eq!(keys, ["avd", "controllable", "id", "name"]);
-        }
-        // Behind the token like any other route.
         let got = exchange(&r, "GET /api/emulators HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         let got = exchange(
             &r,
-            &format!("GET /api/emulators HTTP/1.1\r\nHost: x\r\nX-Adjutant-Token: {TOKEN}\r\n\r\n"),
+            "GET /api/emulators HTTP/1.1\r\nHost: x\r\nX-Adjutant-Token: wrong\r\n\r\n",
         );
-        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        assert!(got.starts_with("HTTP/1.1 403"), "{got}");
     }
 
     #[test]
@@ -2659,11 +2645,8 @@ mod emulators {
         assert!(
             upgrade(path, Some(TOKEN), Some("http://evil.example")).starts_with("HTTP/1.1 403")
         );
-        // And the same page that may open a terminal may open this: it gets as far as looking
-        // the emulator up, which finds nothing by this name.
-        let got = upgrade(path, Some(TOKEN), Some(&own));
-        assert!(got.starts_with("HTTP/1.1 404"), "{got}");
-        assert!(!got.contains("101"), "{got}");
+        // What follows (the emulator is looked up, and found or not) reads discovery, which the tests of
+        // `serve_in` in emulator.rs do over a directory of their own.
     }
 
     #[test]

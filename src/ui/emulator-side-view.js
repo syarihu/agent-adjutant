@@ -351,6 +351,7 @@ async function emuLaunch(name) {
   // What had the keyboard (a button of the empty state is disabled while it asks, and lets go of it).
   const from = emuEl().contains(document.activeElement) ? document.activeElement : null;
   let started = false;
+  let mine = false;
   await emuOnce(`launch:${name}`, emuButtons('data-emu-launch', name), async () => {
     emuStatus(`${name} を起動しています…`);
     try {
@@ -358,11 +359,13 @@ async function emuLaunch(name) {
       if (status !== 202) return emuStatus(emLaunchError(status, body));
       started = true;
       emuStatus('');
+      // The keyboard goes to the new tab only if it is still in the panel (or nowhere): the answer can come after the person has gone on to the terminal.
+      mine = !document.activeElement || document.activeElement === document.body || emuEl().contains(document.activeElement);
       emuApplyData({ list: emuSide.running, avds: emuSide.avds.map(a => (a.name === name ? { ...a, launching: true, busy: true, failed: null } : a)), sdk: emuSide.sdk });
       // The keyboard goes to the new tab, which the menu it was chosen from has let go of.
       // On the side whose ＋ was used, selected and with the keyboard: a retry of a failed start reuses its tab, which may be on the other side.
       emuSide.frame.place(emPlaceholderId(name));
-      emuSide.frame.focusTab(emPlaceholderId(name));
+      if (mine) emuSide.frame.focusTab(emPlaceholderId(name));
       emuReadList().then(emuSchedule);
     } catch {
       emuStatus('起動できませんでした。');

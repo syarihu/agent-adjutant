@@ -29,8 +29,8 @@
 //! - 4404: the emulator is not in the list any more (its process or its file is gone);
 //! - 4401: the emulator refused the token (gRPC `UNAUTHENTICATED`);
 //! - 4503: it could not be reached, or it does not offer control (no port or token announced);
-//! - 4410: it was there and has gone: its stream ended, it sent `GOAWAY` or reset the call, or
-//!   the connection broke.
+//! - 4410: it was there and has gone, or failed while the view ran (its stream ended, an input call failed, it sent `GOAWAY` or reset the call, or
+//!   the connection broke).
 //!
 //! Everything the page can send is a short JSON text message (WebSocket messages are capped
 //! by `ws::MAX_MESSAGE`): `size`, `touch` and `key`; anything else is ignored.
@@ -87,8 +87,9 @@ mod imp {
     const MIN_SIDE: u32 = 16;
     const MAX_SIDE: u32 = 4096;
 
-    /// How long the emulator may take to answer a touch, a key or the status, each wait and the
-    /// whole call. It is on this machine: an answer that takes this long is not coming.
+    /// How long the emulator may take to answer a touch, a key or the status: each wait, and the call as a whole, which
+    /// is checked as each frame is read (a frame that trickles in a little at a time can outlast it). It is on this
+    /// machine: an answer that takes this long is not coming.
     const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
     /// Silence this long is answered with a ping, and three in a row end the connection (as the

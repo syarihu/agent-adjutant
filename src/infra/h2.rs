@@ -319,10 +319,11 @@ impl Connection {
         self.reader.get_ref().set_read_timeout(timeout)
     }
 
-    /// The time by which what is being done must be, or `None`. Each read waits no longer than
-    /// what is left of it, so a peer that keeps sending frames that mean nothing (PING,
-    /// SETTINGS, a window update) cannot keep a caller waiting past it: the read that finds it
-    /// passed fails with a timeout, which, like any, ends the connection.
+    /// The time by which what is being done must be, or `None`. It is looked at before each frame is
+    /// read, and a read waits no longer than what is left of it, so a peer that keeps sending frames
+    /// that mean nothing (PING, SETTINGS, a window update) cannot keep a caller waiting past it: the
+    /// read that finds it passed fails with a timeout, which, like any, ends the connection. It is a
+    /// bound per frame, not per byte: a frame that arrives a little at a time can outlast it.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
         self.deadline = deadline;
     }

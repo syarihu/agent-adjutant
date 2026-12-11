@@ -291,11 +291,14 @@ pub enum Refusal {
     NoSdk,
     /// The process could not be started.
     Spawn(String),
+    /// What runs could not be read, so whether this AVD does is not known.
+    Discovery,
 }
 
 /// What the child's waiter asks of the world: whether the AVD shows up as a running emulator, and how often to look.
 pub struct Watch {
-    pub seen: Box<dyn Fn() -> bool + Send>,
+    /// `Err` is a discovery that could not be read: that is no answer, and is not taken for "not running".
+    pub seen: Box<dyn Fn() -> std::io::Result<bool> + Send>,
     pub every: Duration,
 }
 
@@ -442,9 +445,17 @@ pub fn launch(
     let attempt = launches.begin(name)?;
     // The place is held now. The list of what runs was read before: an emulator of an earlier start may have come up
     // since, and its waiter (which clears the place) with it, so it is asked again, with the place held.
-    if (watch.seen)() {
-        launches.forget(name, attempt);
-        return Err(Refusal::Running);
+    match (watch.seen)() {
+        Ok(false) => {}
+        Ok(true) => {
+            launches.forget(name, attempt);
+            return Err(Refusal::Running);
+        }
+        // Whether it runs is not known: not started on a guess.
+        Err(_) => {
+            launches.forget(name, attempt);
+            return Err(Refusal::Discovery);
+        }
     }
     let log = log_path(log_dir, name, attempt);
     let mut child = match spawn(binary, name, &log) {
@@ -464,7 +475,8 @@ pub fn launch(
                     return;
                 }
                 Ok(None) => {
-                    if (watch.seen)() {
+                    // A discovery that cannot be read is not "it is up": the waiter looks again.
+                    if (watch.seen)().unwrap_or(false) {
                         // It is up: what it does from here is its own, and the process is only waited for.
                         launches.came_up(&name, attempt);
                         let _ = child.wait();
@@ -622,7 +634,7 @@ mod tests {
     /// A watch that never sees the emulator, and looks often.
     fn unseen() -> Watch {
         Watch {
-            seen: Box::new(|| false),
+            seen: Box::new(|| Ok(false)),
             every: Duration::from_millis(20),
         }
     }
@@ -744,7 +756,7 @@ mod tests {
         // The waiter itself asks whether it is up, and it is (the question before the start was answered no).
         let asked = std::sync::atomic::AtomicBool::new(false);
         let up = Watch {
-            seen: Box::new(move || asked.swap(true, Ordering::SeqCst)),
+            seen: Box::new(move || Ok(asked.swap(true, Ordering::SeqCst))),
             every: Duration::from_millis(20),
         };
         launch(
@@ -993,7 +1005,7 @@ mod tests {
         let launches = leak();
         // The list said it was not running; with the place held, discovery says it is.
         let seen = Watch {
-            seen: Box::new(|| true),
+            seen: Box::new(|| Ok(true)),
             every: Duration::from_millis(20),
         };
         let r = launch(
@@ -1063,5 +1075,31 @@ mod tests {
             std::fs::read_to_string(&log).unwrap(),
             "what a running emulator wrote"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_discovery_that_cannot_be_read_is_a_refusal_and_not_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let argv = dir.path().join("argv");
+        let bin = fake_emulator(dir.path(), &format!("echo started >> {}", argv.display()));
+        let launches = leak();
+        let broken = Watch {
+            seen: Box::new(|| Err(std::io::Error::other("unreadable"))),
+            every: Duration::from_millis(20),
+        };
+        let r = launch(
+            launches,
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            broken,
+        );
+        assert_eq!(r, Err(Refusal::Discovery));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!argv.exists(), "started without knowing whether it runs");
+        assert_eq!(launches.view("A"), LaunchView::default());
     }
 }

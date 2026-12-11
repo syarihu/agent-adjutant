@@ -332,7 +332,7 @@ test('a list asked before a change is not applied, and the new tab is selected a
   assert.match(view, /const asked = emuSide\.mutations;/);
   assert.match(view, /if \(asked !== emuSide\.mutations\) stale = true;\s*else if/);
   assert.match(view, /if \(stale && gen === emuSide\.gen && emuSide\.shown\) return emuReadList\(\);/);
-  assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
+  assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*if \(mine\) emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
   assert.match(view, /emuSide\.frame\.setIds\(emIds\(list\), emuSide\.frame\.addedOn\(\)\)/);
   const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
   assert.match(view, /\.emu-empty:not\(\[hidden\]\) \.emu-launch'\) \|\| emuEl\(\)\.querySelector\('\.st-tab\[tabindex="0"\]'\)/);
@@ -376,4 +376,13 @@ test('the keyboard is not left on what a list apply hides, and a refused start g
   assert.match(launch, /const from = emuEl\(\)\.contains\(document\.activeElement\) \? document\.activeElement : null;/);
   assert.match(launch, /started = true;/);
   assert.ok(launch.indexOf('await emuOnce(') < launch.indexOf('if (!started && from'), 'the keyboard is given back after the button is enabled again');
+});
+
+test('a launch that is answered after the person has gone elsewhere selects the new tab and leaves the keyboard where it is', () => {
+  const view = read('emulator-side-view.js');
+  const launch = view.slice(view.indexOf('async function emuLaunch'), view.indexOf('/* Asked in the page'));
+  assert.match(launch, /mine = !document\.activeElement \|\| document\.activeElement === document\.body \|\| emuEl\(\)\.contains\(document\.activeElement\);/);
+  assert.match(launch, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*if \(mine\) emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
+  // `place` itself takes no focus: it only selects.
+  assert.ok(!/place:[^\n]*focus/.test(read('side-tabs-view.js')));
 });

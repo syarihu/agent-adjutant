@@ -179,10 +179,12 @@ mod imp {
         let (emulators, avd_name) = (env.emulators.clone(), name.clone());
         let watch = avd::Watch {
             seen: Box::new(move || {
-                emulators
-                    .as_deref()
-                    .and_then(|dir| emulator::list(dir).ok())
-                    .is_some_and(|l| l.iter().any(|e| e.avd.as_deref() == Some(&avd_name)))
+                // Not read is an error, which `launch` does not take for "not running".
+                match emulators.as_deref() {
+                    Some(dir) => emulator::list(dir)
+                        .map(|l| l.iter().any(|e| e.avd.as_deref() == Some(&avd_name))),
+                    None => Ok(false),
+                }
             }),
             every: WATCH_EVERY,
         };
@@ -208,6 +210,7 @@ mod imp {
                 json!({ "error": "no emulator program was found", "why": "no-sdk" }),
             ),
             Err(Refusal::Spawn(_)) => error(500, "the emulator could not be started"),
+            Err(Refusal::Discovery) => error(500, "cannot read the emulators' directory"),
         }
     }
 
