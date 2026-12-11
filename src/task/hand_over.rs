@@ -33,7 +33,7 @@ pub fn handed_over(ctx: &Context, task: &Task) -> Result<bool, String> {
     crate::mail::received(&ctx.state, &ctx.repo.slug, "request", |body| {
         body.lines()
             .next()
-            .and_then(|line| line.strip_prefix("## task"))
+            .and_then(|line| line.strip_prefix("## task "))
             .is_some_and(|id| id.trim() == task.id)
     })
 }

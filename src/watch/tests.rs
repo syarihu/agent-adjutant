@@ -2392,7 +2392,7 @@ fn requests_for(ctx: &Context, task_id: &str) -> usize {
         .filter(|text| {
             text.split_once("\n---\n\n")
                 .and_then(|(_, body)| body.lines().next())
-                .and_then(|l| l.strip_prefix("## task"))
+                .and_then(|l| l.strip_prefix("## task "))
                 .is_some_and(|id| id.trim() == task_id)
         })
         .count()
@@ -2516,6 +2516,45 @@ fn an_inbox_that_cannot_be_read_is_an_error_not_an_absent_request() {
     assert!(task::handed_over(&ctx, &task).is_err());
 }
 
+/// Gives a directory its permissions back when dropped, so a failed assertion does not leave
+/// the sandbox impossible to clean up.
+struct Restore(std::path::PathBuf);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[test]
+fn an_adoption_whose_lookup_works_but_whose_send_fails_is_retried_by_the_next_advance() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    // Readable, so the lookup finds nothing, and not writable, so the send fails.
+    let inbox = ctx.state.join("inbox").join(&ctx.repo.slug);
+    std::fs::create_dir_all(&inbox).unwrap();
+    let _restore = Restore(inbox.clone());
+    std::fs::set_permissions(&inbox, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(!matches!(
+        record(&ctx, 1).decision,
+        Decision::Started { .. }
+    ));
+    assert_eq!(requests_for(&ctx, &existing), 0);
+
+    std::fs::set_permissions(&inbox, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 1);
+    assert!(matches!(record(&ctx, 1).decision, Decision::Started { .. }));
+}
+
 #[test]
 fn a_request_for_another_task_that_shares_a_prefix_does_not_count_as_handed_over() {
     let (_sandbox, ctx) = hub_plain();
@@ -2526,6 +2565,13 @@ fn a_request_for_another_task_that_shares_a_prefix_does_not_count_as_handed_over
         &format!("{existing}-2"),
     );
     let task = picked_up_tasks(&ctx).remove(0);
+    assert!(!task::handed_over(&ctx, &task).unwrap());
+    // The separator is part of the line: an id with no space before it is not this task's.
+    put_message(
+        &ctx.state.join("inbox").join(&ctx.repo.slug),
+        "20260101T000001Z-request.md",
+        &format!("## task{existing}\n"),
+    );
     assert!(!task::handed_over(&ctx, &task).unwrap());
     let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
