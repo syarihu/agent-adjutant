@@ -134,29 +134,35 @@ function terminalWordEnd(word) {
   }
 }
 
+/* Whether the quotes in `word` leave it a word that can be read as a whole. A `"` or a backtick may only be the exact pair around the word (a
+   closing one may be followed by a sentence's punctuation), and an apostrophe only that or one between two letters or digits (`team's`);
+   anything else is a quote that may open or close something that spans words, or part of a word (`--output="x y.md"`), and where it ends is
+   not what it seems. */
+function terminalQuotesOk(word) {
+  const core = word.slice(0, terminalWordEnd(word));
+  const inside = core.length >= 2 && '"\'`'.includes(core[0]) && core.endsWith(core[0]) ? core.slice(1, -1) : word;
+  for (let i = 0; i < inside.length; i++) {
+    const c = inside[i];
+    if (c === '"' || c === '`') return false;
+    if (c === "'" && !(i > 0 && i < inside.length - 1 && /[\p{L}\p{N}]/u.test(inside[i - 1]) && /[\p{L}\p{N}]/u.test(inside[i + 1]))) return false;
+  }
+  return true;
+}
+
 /* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
-   A backslash anywhere in the text means no link at all: it escapes a space or a quote, and where a word ends is then not what it seems.
-   A word that starts with a quote or a backtick and does not end with it opens a quoted run: the words up to the one that ends with that
-   character are the inside of one quoted thing (`"docs/old draft.md notes.md"`), and give nothing, nor does everything after a quote that is
-   never closed. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
+   Two things make the whole text give no link, since where a word ends is then not what it seems: a backslash anywhere (it escapes a space or
+   a quote), and a quote that is not the exact pair around one word (`terminalQuotesOk`): `"docs/old draft.md"`, `--output="x y.md"`, `cat
+   "a b.md"` and `` `cat docs/a.md` `` give nothing, while `` `docs/a.md` と `docs/b.md` `` and `don't` do. `edges` says that the text is cut at its
    start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
    at the end may be inside a word, so the last word gives nothing. */
 function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   const source = String(text);
   const found = [];
   if (top || source.includes('\\')) return found;
-  let quote = '';
-  for (const m of source.matchAll(/\S+/g)) {
+  const words = [...source.matchAll(/\S+/g)];
+  if (!words.every(m => terminalQuotesOk(m[0]))) return found;
+  for (const m of words) {
     const word = m[0];
-    const end = terminalWordEnd(word);
-    if (quote) {
-      if (end > 0 && word[end - 1] === quote) quote = '';
-      continue;
-    }
-    if ('"\'`'.includes(word[0]) && !(end > 1 && word[end - 1] === word[0])) {
-      quote = word[0];
-      continue;
-    }
     if (bottom && m.index + word.length === source.length) continue;
     const span = terminalPathOf(word);
     if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });

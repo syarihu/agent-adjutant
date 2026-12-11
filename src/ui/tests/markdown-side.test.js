@@ -282,18 +282,38 @@ test('where the strip will not open it, nothing is left behind', () => {
   assert.strictEqual(p.requests.length, 0);
 });
 
-test('the middle terminal opens a path in the viewer, or says why it cannot', () => {
-  const my = read('my-work.js');
-  assert.match(my, /onMarkdownPath: file => \{\s*if \(sideToolsOn\(\)\) return mvOpenFile\(file\);\s*note\(/);
-  const panel = read('task-panel.js');
-  assert.match(panel, /onMarkdownPath: slot\.onMarkdownPath \? path => slot\.onMarkdownPath\(\{ sessionId: s\.id, base, path \}\) : null/);
-  // Only the work view's slot has such a link. The slots are declared where they are (`panelTerm` in core.js, `workTerm` in my-work.js), so
-  // the check is on those declarations; and the name appears nowhere in the page but the three files that carry it.
-  const slotOf = (file, name) => read(file).match(new RegExp(`^const ${name} = \\{[\\s\\S]*?\\};`, 'm'))[0];
-  assert.ok(slotOf('my-work.js', 'workTerm').includes('onMarkdownPath'));
-  assert.ok(!slotOf('core.js', 'panelTerm').includes('onMarkdownPath'));
-  const carriers = fs.readdirSync(path.join(__dirname, '..')).filter(f => f.endsWith('.js') && read(f).includes('onMarkdownPath')).sort();
-  assert.deepStrictEqual(carriers, ['my-work.js', 'task-panel.js', 'terminal.js']);
+test('the options each terminal is really mounted with: only the middle terminal has a Markdown path handler, bound to its session and board', () => {
+  // The slots and the mounting functions are the page's own, run with the page's globals stood in for.
+  const decl = (file, re) => read(file).match(re)[0];
+  const mounts = [];
+  const calls = { open: [], note: [] };
+  const state = { on: true };
+  const c = vm.createContext({
+    BASE: '/b/x', wk: () => ({}), document: { getElementById: () => ({}) }, renderWorkTerm() {}, renderTaskPanel() {}, workTermMayTakeFocus: () => true,
+    boardTerminalReady: () => true, disposeTermSlot() {}, keepScreen() {}, prReaderOpen: () => true, encodeURIComponent,
+    mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
+    sideToolsOn: () => state.on, mvOpenFile: f => calls.open.push(JSON.parse(JSON.stringify(f))), note: (...a) => calls.note.push(a),
+  });
+  vm.runInContext(`${decl('my-work.js', /^const workTerm = \{[\s\S]*?\} \};/m)}\n${decl('core.js', /^const panelTerm = \{[\s\S]*?\};/m)}\n${decl('task-panel.js', /^function syncTermSlot[\s\S]*?^}/m)}\n${decl('pr-panel.js', /^function syncReaderTerm[\s\S]*?^}/m)}`, c);
+  const mountedWith = code => { mounts.length = 0; vm.runInContext(code, c); return mounts[0]; };
+
+  const work = mountedWith("syncTermSlot(workTerm, 'b/s1', { id: 's1' }, 'term')");
+  assert.strictEqual(typeof work.onMarkdownPath, 'function');
+  work.onMarkdownPath('docs/a.md');
+  assert.deepStrictEqual(calls.open, [{ sessionId: 's1', base: '/b/x', path: 'docs/a.md' }]);
+  // Where the strip is not there the person is told, and nothing is opened.
+  state.on = false;
+  work.onMarkdownPath('docs/b.md');
+  assert.strictEqual(calls.open.length, 1);
+  assert.strictEqual(calls.note.length, 1);
+
+  const panel = mountedWith("syncTermSlot(panelTerm, 'b/s1', { id: 's1' }, 'term')");
+  assert.ok(panel, 'the task panel mounted a terminal');
+  assert.ok(!panel.onMarkdownPath);
+
+  const reader = mountedWith("syncReaderTerm({ host: () => ({}), taskId: null, reconnect: false, term: null, redraw() {} }, { id: 'o/r#1', ai: { sessionId: 'x' } }, 'pr:o/r#1')");
+  assert.ok(reader, 'the review reader mounted a terminal');
+  assert.ok(!reader.onMarkdownPath);
 });
 
 test('an answer that cannot be read is said so in the panel, whatever the status: not JSON, not a file, or a failure that says nothing', async () => {

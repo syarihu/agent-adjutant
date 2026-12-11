@@ -56,6 +56,47 @@ const parkOf = t => t?.parked?.reason && t.status !== 'done' && t.status !== 'ca
 /* 「PdM の確認待ち（資料を待つ）」 */
 const parkText = p => `${parkLabel(p)}${p?.text ? `（${p.text}）` : ''}`;
 
+/* `[text](https://address)` as a link, exactly as `text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener
+   noreferrer">$1</a>')` does it, without a regular expression: that one looks for the `]` and the end of the address again from every `[`, so a line
+   of unmatched `[` takes time in proportion to its square. Here the next `]` and the next white space or `)` are found for every position in one
+   pass backwards, and the line is read once from the left. At a `[` the text runs to the next `]` (it may hold a `[`) and is not empty, `(` and
+   `http://` or `https://` follow, then an address that is not empty and runs to the next white space or `)`, which has to be a `)`. A link
+   goes on being looked for after it, and a `[` that is no link is left as it is. */
+function mdLinks(text) {
+  if (!text.includes('[')) return text;
+  const n = text.length;
+  const closeAt = new Int32Array(n + 1);
+  const stopAt = new Int32Array(n + 1);
+  closeAt[n] = n;
+  stopAt[n] = n;
+  for (let i = n - 1; i >= 0; i--) {
+    const c = text[i];
+    closeAt[i] = c === ']' ? i : closeAt[i + 1];
+    stopAt[i] = c === ')' || /\s/.test(c) ? i : stopAt[i + 1];
+  }
+  let out = '';
+  let from = 0;
+  let i = 0;
+  while (i < n) {
+    if (text[i] !== '[') { i++; continue; }
+    const close = closeAt[i + 1];
+    let end = -1;
+    if (close < n && close > i + 1 && text[close + 1] === '(') {
+      const start = close + 2;
+      const rest = text.startsWith('https://', start) ? start + 8 : text.startsWith('http://', start) ? start + 7 : -1;
+      if (rest >= 0) {
+        const stop = stopAt[rest];
+        if (stop < n && stop > rest && text[stop] === ')') end = stop;
+      }
+    }
+    if (end < 0) { i++; continue; }
+    out += `${text.slice(from, i)}<a href="${text.slice(close + 2, end)}" target="_blank" rel="noopener noreferrer">${text.slice(i + 1, close)}</a>`;
+    i = end + 1;
+    from = i;
+  }
+  return out + text.slice(from);
+}
+
 /* Render markdown into safe HTML: headings (H1-H5), code blocks, tables, lists, blockquotes,
    horizontal rules, links, and inline decorations (bold, italic, strikethrough, inline code).
    Escaping happens before parsing so untrusted HTML is never executed.
@@ -163,15 +204,11 @@ function md(src, opts = {}) {
   }
 
   function inlineMd(text) {
-    return text
+    return mdLinks(text
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
       .replace(/\*([^*]+)\*/g, '<i>$1</i>')
-      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-      // Neither part holds a bracket, so each `[` is looked at as far as the next bracket and each address as far as the next bracket, space or
-      // `)`, and no further: a line of unmatched `[` (or of `[a](https://` with no end) costs time in proportion to its length, not its square. The
-      // length of a link is not limited. One bracketed host right after the scheme is allowed (`http://[::1]:8080/`), and something has to follow `//`.
-      .replace(/\[([^\[\]]+)\]\((https?:\/\/(?:\[[0-9A-Fa-f:.]+\][^\s)\[\]]*|[^\s)\[\]]+))\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>'));
   }
 
   let nonBlank = -1;

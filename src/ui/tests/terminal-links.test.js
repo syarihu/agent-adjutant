@@ -391,21 +391,29 @@ test('a window cut at the top gives nothing at all, and one cut at the bottom gi
   assert.deepStrictEqual(list(' b/c.md ', { bottom: true }), ['b/c.md']);
 });
 
-test('the words inside a quoted run are not paths, whatever their ends', () => {
-  assert.deepStrictEqual(found('cat "docs/old draft.md notes.md"'), []);
-  assert.deepStrictEqual(found("cat 'docs/old draft.md notes.md'"), []);
-  assert.deepStrictEqual(found('cat `docs/old draft.md notes.md`'), []);
-  assert.deepStrictEqual(found('cat "a b.md c" then d/e.md'), ['d/e.md']);
-  // After the closing word the line is plain again.
-  assert.deepStrictEqual(found('"x y.md" docs/a.md'), ['docs/a.md']);
-  assert.deepStrictEqual(found('"x y.md", docs/a.md'), ['docs/a.md']);
-  // A word that holds its own quotes is still a candidate, and an apostrophe inside a word opens nothing.
+test('a quote that is not the exact pair around one word gives the whole line no link', () => {
+  // The words inside a quoted run, and a quote in the middle of a word.
+  for (const text of ['cat "docs/old draft.md notes.md"', "cat 'docs/old draft.md notes.md'", 'cat `docs/old draft.md notes.md`', 'cat "a b.md c" then d/e.md',
+    'render --output="docs/old draft.md final.md"', "render --output='docs/old draft.md final.md'", 'render --output=`docs/old draft.md final.md`', 'render --output="x.md"',
+    '`cat docs/a.md`', 'cat "a b.md"', '"x y.md" docs/a.md', '"x y.md", docs/a.md', 'open "docs/a.md then b/c.md and d/e.md', '"', '`', "'", "see 'tis docs/a.md",
+    "docs/a.md and 'x", "(docs/a.md) x='y z'", "x:'y docs/a.md", 'docs/a.md "']) {
+    assert.deepStrictEqual(found(text), [], text);
+  }
+});
+
+test('the exact pair of a quote around one word, and an apostrophe inside a word, still link', () => {
+  assert.deepStrictEqual(found('"docs/a.md"'), ['docs/a.md']);
+  assert.deepStrictEqual(found("'docs/a.md'"), ['docs/a.md']);
+  assert.deepStrictEqual(found('`docs/a.md`'), ['docs/a.md']);
+  assert.deepStrictEqual(found('"docs/a.md",'), ['docs/a.md']);
+  assert.deepStrictEqual(found('`docs/a.md`.'), ['docs/a.md']);
+  assert.deepStrictEqual(found('`docs/a.md` と `docs/b.md`'), ['docs/a.md', 'docs/b.md']);
   assert.deepStrictEqual(found('"docs/a.md" and team\'s docs/b.md'), ['docs/a.md', 'docs/b.md']);
   assert.deepStrictEqual(found("see docs/team's-notes.md and c/d.md"), ["docs/team's-notes.md", 'c/d.md']);
-  // A quote never closed covers the rest of the line.
-  assert.deepStrictEqual(found('open "docs/a.md then b/c.md and d/e.md'), []);
   assert.deepStrictEqual(found("it's fine: a/b.md"), ['a/b.md']);
-  assert.deepStrictEqual(found('"'), []);
+  assert.deepStrictEqual(found("don't open it, but docs/a.md is the one"), ['docs/a.md']);
+  assert.deepStrictEqual(found("'docs/team's-notes.md'"), ["docs/team's-notes.md"]);
+  assert.deepStrictEqual(found('日本語の it\'s と docs/a.md'), ['docs/a.md']);
 });
 
 test('where the rows read are not the whole line, a line cut above gives no link, and a word cut below is not offered', async () => {
@@ -465,7 +473,6 @@ test('a line with a backslash in it gives no link at all, wherever the backslash
   }
   // Without one the same shapes link as before.
   assert.deepStrictEqual(found('docs/a.md docs/b.md'), ['docs/a.md', 'docs/b.md']);
-  assert.deepStrictEqual(found('cat "docs/old a" draft.md'), ['draft.md']);
 });
 
 /* tmux paints a long line with explicit cursor positions (CSI row;col H), so the rows it splits are not marked wrapped. */

@@ -159,14 +159,37 @@ test('a link of any length is a link: a 4096-character address, and a query with
   }
 });
 
-test('a link whose address has a bracketed host is a link, and https:// with nothing after it is not', () => {
+/* The matcher the board had before the link code was made linear: `mdLinks` has to do exactly what this does. */
+const originalLinks = text => text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+
+test('mdLinks does what the original link matcher did, for fixed tricky cases and for thousands of random strings', () => {
+  const { mdLinks } = ctx;
+  for (const text of ['[local](http://[::1]:8080/readme.md)', '[v6](https://[2001:db8::1]/)', 'a[]=1&state[]=open and [x](http://y.example)', '[a [b](https://x.example)]',
+    '[[a](https://x.example)](https://y.example)', '[a](https://)', '[a](http://)', '[](https://x.example)', '[a]( https://x.example)', '[a](https://x.example/ b)', '[a](https://x.example/a b)',
+    '[a](https://x.example/a)b)', '[a](https://x.example)[b](http://y.example)', '[a](https://[)', '[a](https://[])', '[a](ftp://x.example)', '[a](HTTPS://x.example)', '[a]\n(https://x.example)',
+    '[a](https://x.example/\u00a0y)', '[a](https://x.example/\u3000y)', '[ [ [a](https://x.example) ] ] (https://z)', `[long](https://x.example/${'p'.repeat(5000)}) [t${'t'.repeat(5000)}](http://y.example/)`,
+    'no brackets', '', '[', ']', '[]', '[](', '[a](https:/x)', '[a](http:///x)']) {
+    assert.strictEqual(mdLinks(text), originalLinks(text), JSON.stringify(text.slice(0, 80)));
+  }
+  // A small deterministic generator over the characters that matter.
+  const alphabet = ['[', ']', '(', ')', 'h', 't', 'p', 's', ':', '/', 'a', ' ', '&', '[', ']', '(', ')', 'http://', 'https://', '\n', '\u00a0'];
+  let seed = 12345;
+  const next = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  for (let round = 0; round < 6000; round++) {
+    let text = '';
+    for (let k = next(40); k > 0; k--) text += alphabet[next(alphabet.length)];
+    assert.strictEqual(mdLinks(text), originalLinks(text), JSON.stringify(text));
+  }
+});
+
+test('a link with a bracketed host, state[]=open in a line and nested brackets are drawn as they always were', () => {
   assert.ok(md('[local](http://[::1]:8080/readme.md)').includes('href="http://[::1]:8080/readme.md"'));
-  assert.ok(md('[v6](https://[2001:db8::1]/)').includes('href="https://[2001:db8::1]/"'));
-  assert.ok(md('[bare](http://[::1])').includes('<a '));
-  for (const text of ['[x](https://)', '[x](http://)', '[x](https://[)', '[x](https://[])', '[x](https://[zz]/)']) assert.ok(!md(text).includes('<a '), text);
+  assert.ok(!md('state[]=open and a[1]').includes('<a '));
+  assert.ok(md('[a [b](https://x.example)').includes('>a [b</a>'));
+  for (const text of ['[x](https://)', '[x](http://)']) assert.ok(!md(text).includes('<a '), text);
   const long = `[a](https://[::1]/${'p'.repeat(5000)})`;
   assert.ok(md(long).includes('<a '));
-  for (const line of ['[a](https://['.repeat(80000), '[a](http://[::1'.repeat(70000), '[::1]('.repeat(170000)]) {
+  for (const line of ['[a](https://['.repeat(80000), '[a](http://[::1'.repeat(70000), '[::1]('.repeat(170000), '['.repeat(1 << 20), '[a](https://'.repeat(90000)]) {
     const started = Date.now();
     md(line);
     assert.ok(Date.now() - started < 1500, `${line.slice(0, 12)}: ${Date.now() - started} ms`);
