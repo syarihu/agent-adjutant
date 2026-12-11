@@ -190,7 +190,7 @@ pub fn remove(args: &WatchRepoArgs) -> Result<(), String> {
     }
     for n in &removed.claimed_not_started {
         println!(
-            "#{n} was claimed and no task was started: a claim comment may remain on GitHub, and a watch added again skips an issue it finds one on"
+            "#{n} was claimed and no task was started: the issue may stay assigned to you on GitHub (or carry an older version's claim comment), and a watch added again skips an issue that has an assignee or such a comment"
         );
     }
     if removed.unreadable_records > 0 {

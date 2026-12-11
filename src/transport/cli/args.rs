@@ -1483,7 +1483,7 @@ pub(crate) enum WatchAction {
     Candidates(WatchCandidatesArgs),
     /// Record the hub's decision about an issue that passed, then start what was taken
     Decide(WatchDecideArgs),
-    /// Start the taken issues (claim each on GitHub, make a task from the checked text) while
+    /// Start the taken issues (claim each on GitHub by assigning it to you, make a task from the checked text) while
     /// the limits allow; run it after every fetch
     Advance(WatchRepoArgs),
 }

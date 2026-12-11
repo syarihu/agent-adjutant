@@ -32,9 +32,10 @@ pub struct Removed {
     pub repo: String,
     /// Picked-up tasks that were open. They stay: they are the worker's now.
     pub open_tasks: Vec<OpenTask>,
-    /// Issues this watch claimed, or was about to, and had not started a task for. A claim comment may
-    /// remain on GitHub (it is saved before it is posted, so it may not be there), and a watch added
-    /// again skips an issue it finds one on.
+    /// Issues this watch claimed, or was about to, and had not started a task for. The issue may stay
+    /// assigned to this account on GitHub (the claim is saved before the assignment is made, so it
+    /// may not be), or carry the claim comment of an older version, and a watch added again skips
+    /// an issue that has an assignee or such a comment.
     pub claimed_not_started: Vec<u64>,
     /// Issue records that could not be read: what they said of claims is not in the two lists above.
     pub unreadable_records: usize,
@@ -183,8 +184,9 @@ fn open_tasks(tasks: &[task::Task], records: &[IssueRecord]) -> Vec<OpenTask> {
 
 /// The issues this watch claimed (or was about to) and has no task for, whatever the task's status: a
 /// record still `Starting` after a crash that came after `task::create` is an issue with a task, and
-/// is reported as that one only. The claim comment is saved as intent before it is posted, so one
-/// may not be on GitHub at all.
+/// is reported as that one only. The claim is saved as intent before the assignment is made, so the
+/// issue may not be assigned on GitHub at all, and one an older version claimed carries its claim
+/// comment instead.
 fn claimed_not_started(records: &[IssueRecord], tasks: &[task::Task]) -> Vec<u64> {
     records
         .iter()

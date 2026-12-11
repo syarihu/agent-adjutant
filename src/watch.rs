@@ -5,7 +5,7 @@
 //! An issue is text written by strangers. `fetch` reads the open issues a GitHub search query
 //! finds, runs the safety checks over each (who wrote it, who commented, whether the repository
 //! is public) and freezes the text it checked; the hub judges what passed and `decide` records
-//! `take` or `skip`; `advance` claims a taken issue on GitHub and starts a picked-up task from the
+//! `take` or `skip`; `advance` claims a taken issue on GitHub (by assigning it to the account `gh` is logged in as; the watch writes no comment) and starts a picked-up task from the
 //! frozen text through `task::create`. The hub never starts one from text it did not check.
 //!
 //! A watch also keeps what its polling last found (`poll.json`: when, how the repository

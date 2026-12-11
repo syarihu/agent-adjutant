@@ -1,10 +1,10 @@
-//! What GitHub says about a watched repository's issues, and the two things the watch writes
-//! there (a claim comment and an assignee), through `gh`.
+//! What GitHub says about a watched repository's issues, and the one thing the watch writes
+//! there: its own account as an assignee (added when it claims an issue, taken off when it gives
+//! the claim back), through the endpoints that change only that account. It posts no comment and sets no label.
 //!
 //! Every `gh` call goes through one runner argument, so the tests answer without a network.
 //! Nothing a person or a stranger wrote is spliced into a GraphQL document or an argument: the
-//! search query and every number travel as GraphQL variables in a body on stdin, and a comment
-//! travels on stdin as well.
+//! search query and every number travel as GraphQL variables in a body on stdin.
 
 use super::*;
 
@@ -195,7 +195,7 @@ pub(super) fn search(gh: Gh, repo: &str, query: &str) -> Result<Search, String> 
     })
 }
 
-const ISSUE: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { title body updatedAt state lastEditedAt author { login __typename } editor { login __typename } comments(first: 100) { totalCount nodes { fullDatabaseId author { login __typename } editor { login __typename } lastEditedAt body createdAt } } } } }";
+const ISSUE: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { title body updatedAt state lastEditedAt author { login __typename } editor { login __typename } comments(first: 100) { totalCount nodes { fullDatabaseId author { login __typename } editor { login __typename } lastEditedAt body createdAt } } assignedActors(first: 20) { totalCount nodes { __typename ... on Actor { login } } } viewerCanAssign } } }";
 
 /// An author or editor object: `None` when GitHub says null (an account that is gone). An object
 /// without its login or its `__typename` is an error, never an account that is "not a bot".
@@ -240,8 +240,37 @@ fn required<'a>(node: &'a Value, key: &str, what: &str) -> Result<&'a str, Strin
         .ok_or_else(|| format!("GitHub answered {what} with no {key}"))
 }
 
-/// One issue as it is now: its text, who wrote and last edited it, and its first 100 comments.
-/// A field the checks need that GitHub did not send is an error, never a default.
+/// The logins an issue is assigned to. `assignedActors` also lists bot assignees such as Copilot,
+/// which `assignees` leaves out. A node without a login, or more assignees than were read, is an
+/// error: who holds the issue cannot be told from part of the list.
+fn assignees_of(issue: &Value) -> Result<Vec<String>, String> {
+    let actors = &issue["assignedActors"];
+    let nodes = actors["nodes"]
+        .as_array()
+        .ok_or("GitHub answered an issue with no assignees list")?;
+    let total = actors["totalCount"]
+        .as_u64()
+        .ok_or("GitHub answered an issue with no assignee count")?;
+    if total > nodes.len() as u64 {
+        return Err(format!(
+            "GitHub answered {total} assignees and only {} were read",
+            nodes.len()
+        ));
+    }
+    nodes
+        .iter()
+        .map(|node| {
+            node["login"]
+                .as_str()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| "GitHub answered an assignee with no login".to_string())
+        })
+        .collect()
+}
+
+/// One issue as it is now: its text, who wrote and last edited it, its first 100 comments and who
+/// it is assigned to. A field the checks need that GitHub did not send is an error, never a default.
 pub(super) fn read_issue(gh: Gh, repo: &str, number: u64) -> Result<IssueData, String> {
     let (owner, name) = repo.split_once('/').ok_or("not an owner/repo")?;
     let reply = graphql(
@@ -281,6 +310,10 @@ pub(super) fn read_issue(gh: Gh, repo: &str, number: u64) -> Result<IssueData, S
             .as_u64()
             .ok_or("GitHub answered an issue with no comment count")?,
         comments,
+        assignees: assignees_of(issue)?,
+        viewer_can_assign: issue["viewerCanAssign"]
+            .as_bool()
+            .ok_or("GitHub answered an issue with no viewerCanAssign")?,
     })
 }
 
@@ -301,9 +334,8 @@ pub(super) fn viewer(gh: Gh) -> Result<String, String> {
     Ok(login.to_string())
 }
 
-/// Whether `login` has write access to `repo` (`admin` or `write`; GitHub reports `maintain` as
-/// `write`). The login goes into a path, so it is checked first.
-pub(super) fn can_write(gh: Gh, repo: &str, login: &str) -> Result<bool, String> {
+/// A login that may go into a path or a request body.
+fn check_login(login: &str) -> Result<(), String> {
     if login.is_empty()
         || login.len() > 100
         || !login
@@ -314,54 +346,93 @@ pub(super) fn can_write(gh: Gh, repo: &str, login: &str) -> Result<bool, String>
             "not a login a permission can be asked for: {login}"
         ));
     }
+    Ok(())
+}
+
+/// What GitHub says of `login`'s access to `repo`.
+fn permission_of(gh: Gh, repo: &str, login: &str) -> Result<Value, String> {
+    check_login(login)?;
     let path = format!("repos/{repo}/collaborators/{login}/permission");
     let run = gh(&["api", "--hostname", HOST, &path], None, deadline())?;
     if !run.ok {
         return Err(said(&run));
     }
-    let reply: Value = serde_json::from_str(&run.stdout).map_err(|_| {
+    serde_json::from_str(&run.stdout).map_err(|_| {
         format!("gh answered something that is not JSON for the permission of {login}")
-    })?;
+    })
+}
+
+/// Whether `login` has write access to `repo` (`admin` or `write`; GitHub reports `maintain` as
+/// `write`). The login goes into a path, so it is checked first.
+pub(super) fn can_write(gh: Gh, repo: &str, login: &str) -> Result<bool, String> {
+    let reply = permission_of(gh, repo, login)?;
     let permission = reply["permission"]
         .as_str()
         .ok_or_else(|| format!("GitHub named no permission for {login}"))?;
     Ok(matches!(permission, "admin" | "write"))
 }
 
-/// Post `body` as a comment on the issue. The text goes on stdin.
-pub(super) fn post_comment(gh: Gh, repo: &str, number: u64, body: &str) -> Result<(), String> {
-    let number = number.to_string();
+/// Add `login` to, or take it off, the issue's assignees through the endpoint that changes only
+/// the account it names. `gh issue edit` reads the list and writes all of it back, which can erase
+/// someone assigned in between.
+fn change_assignee(
+    gh: Gh,
+    repo: &str,
+    number: u64,
+    login: &str,
+    method: &str,
+) -> Result<Vec<String>, String> {
+    check_login(login)?;
+    let path = format!("repos/{repo}/issues/{number}/assignees");
+    let body = json!({ "assignees": [login] }).to_string();
     let run = gh(
         &[
-            "issue",
-            "comment",
-            &number,
-            "-R",
-            &format!("{HOST}/{repo}"),
-            "--body-file",
+            "api",
+            "--hostname",
+            HOST,
+            "-X",
+            method,
+            &path,
+            "--input",
             "-",
         ],
         Some(body.as_bytes()),
         deadline(),
     )?;
-    if run.ok { Ok(()) } else { Err(said(&run)) }
+    if !run.ok {
+        return Err(said(&run));
+    }
+    // The answer is the issue as it is after the change; GitHub can accept a change and not make
+    // it, so what it lists is what counts.
+    let reply: Value = serde_json::from_str(&run.stdout)
+        .map_err(|_| "GitHub answered an assignee change with something that is not JSON")?;
+    reply["assignees"]
+        .as_array()
+        .ok_or("GitHub answered an assignee change with no assignees list")?
+        .iter()
+        .map(|a| {
+            a["login"]
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| "GitHub answered an assignee with no login".to_string())
+        })
+        .collect()
 }
 
-/// Assign the issue to whoever `gh` is logged in as.
-pub(super) fn assign_me(gh: Gh, repo: &str, number: u64) -> Result<(), String> {
-    let number = number.to_string();
-    let run = gh(
-        &[
-            "issue",
-            "edit",
-            &number,
-            "-R",
-            &format!("{HOST}/{repo}"),
-            "--add-assignee",
-            "@me",
-        ],
-        None,
-        deadline(),
-    )?;
-    if run.ok { Ok(()) } else { Err(said(&run)) }
+/// Assign the issue to `login`, the account `gh` is logged in as, and give the assignees the
+/// answer lists. Whether it took is for the caller to weigh: the call can fail after it was
+/// applied, or answer success and be ignored.
+pub(super) fn assign(gh: Gh, repo: &str, number: u64, login: &str) -> Result<Vec<String>, String> {
+    change_assignee(gh, repo, number, login, "POST")
+}
+
+/// Take `login` off the issue's assignees. Nobody else is touched, and it is not an error when
+/// the login was not assigned. An answer that still lists the login is an error: the release did
+/// not happen.
+pub(super) fn unassign(gh: Gh, repo: &str, number: u64, login: &str) -> Result<(), String> {
+    let left = change_assignee(gh, repo, number, login, "DELETE")?;
+    if left.iter().any(|a| a.eq_ignore_ascii_case(login)) {
+        return Err(format!("{login} is still assigned"));
+    }
+    Ok(())
 }

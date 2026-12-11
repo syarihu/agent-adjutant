@@ -26,18 +26,22 @@ fn failed(reason: FailReason, detail: impl Into<String>) -> Judgement {
     }
 }
 
-/// The nonce of a claim comment, when `body` holds the marker.
+/// The nonce of a claim comment, when `body` holds the marker. A watch no longer posts these, but
+/// an issue an earlier version claimed still carries one, and a running older watch still posts
+/// them.
 pub(super) fn claim_nonce(body: &str) -> Option<&str> {
     // Only a comment that starts with the marker is a claim: one that quotes it is not.
     let rest = body.trim_start().strip_prefix(CLAIM_MARKER)?;
     let end = rest
         .find(|c: char| !c.is_ascii_alphanumeric())
         .unwrap_or(rest.len());
-    // The exact shape `claim_body` writes: an unterminated marker is not a claim.
+    // The exact shape an earlier version wrote: an unterminated marker is not a claim.
     Some(&rest[..end]).filter(|nonce| !nonce.is_empty() && rest[end..].starts_with(" -->"))
 }
 
-/// The comment a watch posts to claim an issue.
+/// The comment an earlier version of a watch posted to claim an issue: what the tests put on an
+/// issue to stand for one.
+#[cfg(test)]
 pub(super) fn claim_body(nonce: &str) -> String {
     format!("{CLAIM_MARKER}{nonce} -->\nPicked up by an adjutant watch.")
 }
@@ -97,8 +101,16 @@ pub(super) fn frozen(data: &IssueData) -> PickedUpIssue {
     }
 }
 
+/// Whether two logins are the same account: GitHub does not tell logins apart by case.
+pub(super) fn same_login(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 /// Judge an issue. `can_write` is given when the write access check applies: it says whether a
 /// login may write, or why that could not be told. `viewer` is who `gh` is logged in as.
+/// `ours_allowed` says whether the viewer's own assignment counts as ours: only while this watch
+/// is claiming the issue (it assigned the viewer itself). Anywhere else an assignee, the viewer
+/// included, means the issue is taken.
 ///
 /// The author and whoever last edited the issue or a comment (when not the author) are the people
 /// whose words the text is, and every one of them goes through the same checks.
@@ -106,6 +118,7 @@ pub(super) fn judge(
     data: &IssueData,
     nonce: &str,
     viewer: &str,
+    ours_allowed: bool,
     mut can_write: Option<WriteCheck>,
 ) -> Judgement {
     if !data.open {
@@ -133,7 +146,7 @@ pub(super) fn judge(
             ),
         );
     }
-    // Claim comments are ours to make and need room; they do not count against the limit.
+    // Legacy claim comments are not text for the worker; they do not count against the limit.
     let talk = data
         .comments
         .iter()
@@ -143,7 +156,7 @@ pub(super) fn judge(
         return failed(
             FailReason::TooManyComments,
             format!(
-                "{talk} comments: at most {MAX_COMMENTS} are read, to leave room for claim comments"
+                "{talk} comments: at most {MAX_COMMENTS} are read, to leave room for claim comments of older versions"
             ),
         );
     }
@@ -194,6 +207,20 @@ pub(super) fn judge(
                 );
             }
         }
+    }
+    // The assignee is the claim, and it is looked at before the write access lookups: they can
+    // fail for reasons of their own and must not hide that the issue is taken. A watch assigns only an issue nobody is assigned to, so the same
+    // GitHub login on two machines, or two hubs on one machine, cannot both start one issue, bar
+    // the case where both assign at the same moment: the same login cannot be told apart, so the
+    // read after the assignment does not catch it. A person's own assignment is never taken off by
+    // a watch: only an issue that it claimed itself (it saved the login it assigned) has the
+    // viewer's assignment counted as ours.
+    if let Some(who) = data
+        .assignees
+        .iter()
+        .find(|a| !(ours_allowed && same_login(a, viewer)))
+    {
+        return failed(FailReason::ClaimedElsewhere, format!("assigned to {who}"));
     }
     if let Some(can_write) = can_write.as_mut() {
         let mut asked: Vec<&str> = Vec::new();

@@ -25,7 +25,7 @@ pub enum WaitingState {
     Unjudged,
     /// Taken; waits to be started.
     Taken,
-    /// Claimed; the task is being made.
+    /// Claimed (assigned to this account); the task is being made.
     Starting,
 }
 
@@ -46,7 +46,8 @@ pub struct WaitingItem {
 pub enum SkippedKind {
     /// The hub decided not to take it.
     Skip,
-    /// Another watch claimed it first.
+    /// Not ours to start: another watch claimed it first, someone is assigned to it, or this
+    /// account cannot assign it.
     Lost,
     /// It did not pass the checks.
     Check,

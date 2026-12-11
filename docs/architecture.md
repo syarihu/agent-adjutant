@@ -141,17 +141,31 @@ fixtures.
   every issue it read. `fetch` reads the open issues a GitHub search query finds (the query goes to
   GraphQL as a variable, never into the document) and checks each new or changed one with a pure
   function (`check`): a bot or missing author or last editor (an editor who is not the author is
-  checked as an author is), a comment with no author, more than 90 comments or more than were read, another watch's claim comment, and, on a public repository, one whose visibility could not
+  checked as an author is), a comment with no author, more than 90 comments or more than were read, an assignee (a person, a bot or another watch) or another watch's claim comment from an older version, and, on a public repository, one whose visibility could not
   be read, or when the watch asks, an author or commenter without write access, all fail closed. What
   passed is frozen as the text a task is later started from. `decide` records the hub's `take` or
   `skip` for a candidate (refused unless it passed under the current generation at the `updatedAt`
   given and the generation the hub judged under; the text is a file of its own that must agree with
   the record on both), and `advance` starts what was taken: under a try-lock of its own it judges the
   issue again as of now (visibility and access may have changed), counts the limits
-  (`MAX_OPEN` open and `MAX_ACTIVE` active picked-up tasks of the repository), posts a claim comment
-  carrying the watch's nonce, lets the first claim comment decide, assigns `@me`, and makes the
+  (`MAX_OPEN` open and `MAX_ACTIVE` active picked-up tasks of the repository), checks that the
+  account can assign the issue (`viewerCanAssign`), saves the claim, assigns `@me` and reads the
+  issue again: the assignee is the claim, and the watch writes no comment. The login it assigned
+  is saved (`IssueRecord::assigned_as`, read only while `claiming` is set) as soon as the answer of
+  the assignment, or else a read of the issue, shows it there. A watch assigns only an issue
+  nobody is assigned to, so two watches on one login or on one machine cannot both start it,
+  except when both assign at the same moment: the same login cannot be told apart, and both may
+  start it. Two accounts that assign at about the same moment step back, both or the one that
+  reads second. A claim that finds its account assigned without having saved that login (a run
+  that died around the call) cannot tell its own assignment from another hub's, so it records the
+  issue as lost and leaves the assignment for a person to check. Any exit that gives a claimed
+  issue up takes that login off again first. When the release fails the record stays claimed and
+  the next `advance` tries again, but only while the other assignee is still there: if they left
+  meanwhile, the next `advance` may start the issue with this account as the sole assignee. It
+  then makes the
   picked-up task through `task::create` from the frozen text; an issue that changed since the check
-  goes back to unjudged. Every operation that runs `gh` has a `_with` variant that takes the runner.
+  goes back to unjudged. Claim comments an earlier version posted are still read, so an issue
+  claimed that way is not picked again. Every operation that runs `gh` has a `_with` variant that takes the runner.
   A person confirms what runs: the hub files a query with `propose_query` (refused when the watch's
   generation moved on since the hub read it), and `confirm` puts exactly that query to work (refused when the generation it was shown under differs), optionally
   starting the watch in the same step; `edit` of the condition and `set_query` clear the proposal.
@@ -163,8 +177,8 @@ fixtures.
   first, so it leaves every list in one step, then the issue records, their text and `poll.json`. It needs only the
   repository's name (a repository that is no longer watchable, or a `watch.json` that cannot be read, is no obstacle), and
   it answers `Busy` when a pass is still running after the wait, saying whether the watch it stopped is still stopped (a `start` in the wait is not undone). It leaves the picked-up tasks (they are
-  `task`'s) and reports the open ones of its own (the tasks its `Started` records name, and ones made from the issue of a record being started; not a task an earlier watch of the repository made), and the issues this watch claimed (or was about to) without a task for them: a claim comment
-  may remain on GitHub (it is saved before it is posted), and a watch added again skips an issue it finds one on. An issue whose task
+  `task`'s) and reports the open ones of its own (the tasks its `Started` records name, and ones made from the issue of a record being started; not a task an earlier watch of the repository made), and the issues this watch claimed (or was about to) without a task for them: the issue
+  may stay assigned to the account (the claim is saved before the assignment is made), or carry the claim comment of an older version, and a watch added again skips an issue that has an assignee or such a comment. An issue whose task
   exists is reported as that task only. Issue records are read one by one: one that cannot be read does not stop the removal, and
   their count is in the answer. The page sends the watch's `nonce` it showed, and a removal meant for another watch (one added again
   since) is refused, checked under the watch's lock before anything is stopped and again before anything is deleted. The sweep never follows a
@@ -452,7 +466,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `inbox/<slug>/`, `inbox/<slug>/read/` | messages to the hub, read ones archived | mail (`store.rs`) |
 | `tasks/<slug>/<id>.json` (+ `<id>.lock`) | task records | task (`store.rs`) |
 | `tasks/<slug>/picked-up/<id>.json` | the issue a picked-up task was frozen from (title, body, comments); in a subdirectory so the listing of records never reads it | task (`store.rs`) |
-| `watch/<slug>/<owner>/<repo>/watch.json` (+ `watch.lock`, `fetch.lock`, `advance.lock`) | a hub's watch of one repository (`<owner>/<repo>` lowercased): condition, query, whether it runs, the write access check, the generation, the claim nonce; the lock is held across one read and write, `fetch.lock` while one `fetch` runs and `advance.lock` while one `advance` runs; `remove` takes both and leaves the lock files where they are | watch (`store.rs`) |
+| `watch/<slug>/<owner>/<repo>/watch.json` (+ `watch.lock`, `fetch.lock`, `advance.lock`) | a hub's watch of one repository (`<owner>/<repo>` lowercased): condition, query, whether it runs, the write access check, the generation, the nonce (it names the watch for a removal, and reads the claim comments of older versions); the lock is held across one read and write, `fetch.lock` while one `fetch` runs and `advance.lock` while one `advance` runs; `remove` takes both and leaves the lock files where they are | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/generation.json` | the highest `generation` the repository's watch has been given, and when it was raised; written before any watch record that carries a new generation, never lowered and never deleted (`remove` keeps it, `add` starts above it) | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/poll.json` (+ `poll.lock`) | what the polling last found, kept apart from `watch.json` because the machine writes it and the person's settings do not change with it: the watch's `generation` it was made under (a pass of an older one never replaces a newer snapshot, and `candidates` and the board's waiting issues ignore one that is not the watch's current), `checkedAt`, the repository's `visibility`, the last `error` (never what `gh` printed: a failed read or lookup is a fixed sentence), the `found` issues (`number`, `updatedAt`: a record counts only if made from that version) and the `signalled` candidates the hub was told about (`number`, `updatedAt`, `generation`); one that cannot be read is started over, since no decision depends on it | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/<n>.json` (+ `<n>.lock`) | what the checks said of one issue and what was decided about it (`none`, `take`, `skip`, `starting`, `started`, `lost`) | watch (`store.rs`) |

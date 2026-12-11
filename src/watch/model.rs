@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OPEN: usize = 10;
 /// How many of those may be active at once: queued, or holding a worker slot.
 pub const MAX_ACTIVE: usize = 2;
-/// The start of the comment that says which watch claimed an issue; the watch's nonce follows.
+/// The start of the comment an earlier version of a watch posted to claim an issue; the watch's
+/// nonce follows. A watch no longer posts one, but still reads them: an issue claimed that way is
+/// not picked again, and this watch yields to an older one that is still running.
 pub(super) const CLAIM_MARKER: &str = "<!-- adjutant-watch-claim:";
-/// An issue with more comments than this is not read: a claim comment (ours or another watch's)
-/// must always fit in the 100 comments one read holds.
+/// An issue with more comments than this is not read. It was set so that a claim comment (ours or
+/// another watch's) always fit in the 100 comments one read holds; claim comments are only legacy
+/// now, and the value stays so that no issue that was readable stops being so.
 pub(super) const MAX_COMMENTS: u64 = 90;
 /// How many bytes of a stored reason or detail are kept: they come from people and from `gh`.
 pub(super) const TEXT_CAP: usize = 500;
@@ -41,8 +44,10 @@ pub struct Watch {
     /// under an older one no longer counts.
     #[serde(default)]
     pub generation: u64,
-    /// Made when the watch is added, and put in the claim comment: two machines of one person
-    /// share a login, so the login cannot say whose claim came first.
+    /// Made when the watch is added. It reads the legacy claim comments (an earlier version put it
+    /// in the comment it posted, because two machines of one person share a login and the login
+    /// cannot say whose claim came first), and it is the watch's identity when one is removed
+    /// (`store::check_nonce`, `remove.rs`).
     #[serde(default)]
     pub nonce: String,
     #[serde(default)]
@@ -212,7 +217,7 @@ pub enum Decision {
         reason: String,
         at: String,
     },
-    /// The claim is ours and the task is being made.
+    /// The claim is ours (the issue is assigned to this account) and the task is being made.
     Starting {
         at: String,
     },
@@ -220,7 +225,8 @@ pub enum Decision {
         task_id: String,
         at: String,
     },
-    /// Another watch claimed it first.
+    /// The issue is not ours to start: another watch claimed it first, someone is assigned to it,
+    /// or this account cannot assign it.
     Lost {
         reason: String,
     },
@@ -238,7 +244,12 @@ impl Decision {
     }
 }
 
-/// The claim comment this watch is about to post, saved before it is posted.
+/// The claim this watch is about to make, saved before the assignment is made: a run that dies
+/// after it finds the record pinned, and the next `advance` finds the assignment already there (or
+/// makes it) instead of reading the issue as someone else's. The name and the fields stay as an
+/// older version wrote them, when this was saved before a claim comment was posted. The login the
+/// watch assigned is `IssueRecord::assigned_as`, not a field here: a record an older binary writes
+/// back keeps its unknown top-level keys, and would drop ones inside this struct.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Claiming {
@@ -265,6 +276,13 @@ pub struct IssueRecord {
     pub decision: Decision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claiming: Option<Claiming>,
+    /// The login this watch assigned for `claiming`, saved once the assignment shows on the issue.
+    /// Only this record's own run takes that account off again when it gives the issue up: a
+    /// claim without it finding the account assigned cannot tell its own assignment from another
+    /// hub's on the same login, and leaves it alone. Read only while `claiming` is set, and cleared
+    /// wherever `claiming` is (an older binary's reset clears `claiming` and leaves this behind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_as: Option<String>,
     /// Whether the write access check was applied when the issue was checked. A pass without it
     /// is checked again when the check becomes required (the repository turned public).
     #[serde(default)]
@@ -297,6 +315,11 @@ pub(super) struct IssueData {
     /// How many comments the issue has; `comments` holds the first 100.
     pub total_comments: u64,
     pub comments: Vec<CommentData>,
+    /// The logins the issue is assigned to, bots included.
+    pub assignees: Vec<String>,
+    /// Whether the account `gh` is logged in as may assign the issue (`viewerCanAssign`): it
+    /// covers write access, triage and custom roles built on it.
+    pub viewer_can_assign: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
