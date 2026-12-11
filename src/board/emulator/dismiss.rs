@@ -12,6 +12,8 @@ pub enum DismissOutcome {
     BadName,
     /// The emulators' directory could not be read: whether the AVD runs decides what a claim is, and is not known.
     Discovery,
+    /// The record of the failed start could not be removed, so it is still there.
+    NotForgotten,
 }
 
 /// Forget the failed start of `avd`, this process's or another's (the claim it left is removed).
@@ -24,7 +26,9 @@ pub fn dismiss(env: &Env, launches: &Launches, avd: &str) -> DismissOutcome {
         return DismissOutcome::Discovery;
     };
     let running: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
-    launches.dismiss_shared(avd, &env.claims, &running);
+    if launches.dismiss_shared(avd, &env.claims, &running).is_err() {
+        return DismissOutcome::NotForgotten;
+    }
     DismissOutcome::Dismissed
 }
 
@@ -32,6 +36,17 @@ pub fn dismiss(env: &Env, launches: &Launches, avd: &str) -> DismissOutcome {
 mod tests {
     use super::super::env::fixture::{dirs, leak};
     use super::*;
+
+    #[test]
+    fn a_record_that_cannot_be_removed_is_said_not_forgotten() {
+        let d = dirs(1, true);
+        // A directory where the file should be: it cannot be read as a record, and removing it as a file fails.
+        std::fs::create_dir_all(d.env.claims.join("Tablet_API_35.json")).unwrap();
+        assert_eq!(
+            dismiss(&d.env, leak(), "Tablet_API_35"),
+            DismissOutcome::NotForgotten
+        );
+    }
 
     #[test]
     fn a_name_that_no_avd_can_have_is_refused() {

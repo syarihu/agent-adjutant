@@ -138,6 +138,7 @@ mod imp {
             DismissOutcome::Dismissed => (200, json!({ "ok": true })),
             DismissOutcome::BadName => error(400, "an AVD name is required"),
             DismissOutcome::Discovery => error(500, "cannot read the emulators' directory"),
+            DismissOutcome::NotForgotten => error(500, "the failed start could not be forgotten"),
         }
     }
 

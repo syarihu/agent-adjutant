@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 /// How often `wait` looks, for the commands that give it no other.
 pub const POLL_EVERY: Duration = Duration::from_secs(2);
 
-/// How long the emulator may take to answer the call that says whether it has booted: at most, and at most what is left
-/// of the time that was given (but not less than `MIN_PROBE`, so that a wait of no time still looks once).
+/// How long the emulator may take to answer the call that says whether it has booted, at most. One that would have
+/// less than `MIN_PROBE` of the time given left is not made: the lists are looked at, and the emulator is not asked.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
-const MIN_PROBE: Duration = Duration::from_millis(300);
-/// How long to wait for the end of a child to be recorded, once its emulator has gone from the list.
+const MIN_PROBE: Duration = Duration::from_millis(100);
+/// How long to wait for the end of a child to be recorded, once its emulator has gone from the list (within the time given).
 const END_GRACE: Duration = Duration::from_secs(1);
 
 /// An emulator that runs: the id the board names it by and what `adb -s` takes.
@@ -59,8 +59,9 @@ pub enum WaitError {
 }
 
 /// Wait up to `timeout` for the emulator of `avd`, looking every `poll`. A start of this process and of another one
-/// are both waited for; what the answer can say of the end of a start depends on whose child it was. No look is
-/// begun once the time is up, and none lasts beyond it (but for a wait of no time, which looks once).
+/// are both waited for; what the answer can say of the end of a start depends on whose child it was. Everything is
+/// kept to one deadline: the emulator is asked only if enough time is left for it, and at the deadline the lists
+/// (not the emulator) are looked at once more, so that a failure that is already there is told.
 pub fn wait(
     env: &Env,
     launches: &Launches,
@@ -76,75 +77,97 @@ pub fn wait(
     let deadline = begun
         .checked_add(timeout)
         .unwrap_or_else(|| begun + Duration::from_secs(24 * 3600));
-    let mut seen_up = false;
+    let mut seen = false;
     loop {
-        let found = env.running().map_err(|_| WaitError::Discovery)?;
-        avd::check_claims(&env.claims).map_err(|_| WaitError::Discovery)?;
-        let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
-        launches.clear_running(&running_avds);
-        avd::note_up(&env.claims, &running_avds);
-        match found.iter().find(|e| e.avd.as_deref() == Some(avd)) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if let Some(outcome) = look(env, launches, avd, deadline, left >= MIN_PROBE, &mut seen)? {
+            return Ok(outcome);
+        }
+        if left.is_zero() {
+            return Ok(WaitOutcome::Booting);
+        }
+        std::thread::sleep(poll.min(left));
+    }
+}
+
+/// One look at the lists, and at the emulator if `probe`: the answer if there is one.
+fn look(
+    env: &Env,
+    launches: &Launches,
+    avd: &str,
+    deadline: Instant,
+    probe: bool,
+    seen: &mut bool,
+) -> Result<Option<WaitOutcome>, WaitError> {
+    let found = env.running().map_err(|_| WaitError::Discovery)?;
+    avd::check_claims(&env.claims).map_err(|_| WaitError::Discovery)?;
+    let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
+    launches.clear_running(&running_avds);
+    avd::note_up(&env.claims, &running_avds);
+    match found.iter().find(|e| e.avd.as_deref() == Some(avd)) {
+        Some(e) => {
+            // Seen at all, even by an announcement that is half written: if it goes before it has booted, that is a failure.
+            *seen = true;
             // An announcement that has no serial yet is half written: its emulator is not named yet.
-            Some(e) if e.port.is_some() => {
-                seen_up = true;
+            if e.port.is_some() {
                 let up = Up {
                     id: e.id.clone(),
                     serial: e.adb_serial().unwrap_or_default(),
                 };
-                match booted(e, deadline) {
-                    Some(true) => return Ok(WaitOutcome::Booted(up)),
-                    None => return Ok(WaitOutcome::Running(up)),
+                match booted(e, deadline, probe) {
+                    Some(true) => return Ok(Some(WaitOutcome::Booted(up))),
+                    None => return Ok(Some(WaitOutcome::Running(up))),
                     Some(false) => {}
                 }
             }
-            Some(_) => {}
-            None if seen_up => return Ok(WaitOutcome::Failed(vanished(env, launches, avd))),
-            None => {
-                if let Some(over) = ended(env, launches, avd, &running_avds)? {
-                    return Ok(over);
-                }
-            }
+            Ok(None)
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return Ok(WaitOutcome::Booting);
-        }
-        std::thread::sleep(poll.min(deadline - now));
-        if Instant::now() >= deadline {
-            return Ok(WaitOutcome::Booting);
-        }
+        None if *seen => Ok(Some(WaitOutcome::Failed(vanished(
+            env, launches, avd, deadline,
+        )))),
+        None => ended(env, launches, avd, &running_avds),
     }
 }
 
-/// Whether the emulator has booted: `None` where it offers no control to ask. One that cannot be reached yet is
-/// not booted (its service comes up some time after its announcement).
-fn booted(e: &Emulator, deadline: Instant) -> Option<bool> {
+/// Whether the emulator has booted: `None` where it offers no control to ask. One that cannot be reached yet, or
+/// that there is no time left to ask, is not booted (its service comes up some time after its announcement).
+fn booted(e: &Emulator, deadline: Instant, probe: bool) -> Option<bool> {
     let control = e.control.as_ref()?;
-    let left = deadline.saturating_duration_since(Instant::now());
-    let budget = left.clamp(MIN_PROBE, STATUS_TIMEOUT);
-    let asked = emulator::connect_within(control, budget).and_then(|mut client| {
-        client.set_read_timeout(Some(budget)).ok();
-        client.set_call_timeout(Some(budget));
-        emulator::booted(&mut client)
-    });
+    if !probe {
+        return Some(false);
+    }
+    let left = |deadline: Instant| deadline.saturating_duration_since(Instant::now());
+    let asked = emulator::connect_within(control, left(deadline).min(STATUS_TIMEOUT)).and_then(
+        |mut client| {
+            // What is left after the connection: the call and its reads share it.
+            let budget = left(deadline).min(STATUS_TIMEOUT);
+            if budget.is_zero() {
+                return Err(crate::infra::grpc::Error::Protocol("no time left"));
+            }
+            client.set_read_timeout(Some(budget)).ok();
+            client.set_call_timeout(Some(budget));
+            emulator::booted(&mut client)
+        },
+    );
     Some(asked.unwrap_or(false))
 }
 
 /// What a wait is told of an emulator that was in the list and has gone before it had booted: how its child ended
-/// where that is this process's and is known, else what its start's log ends with.
-fn vanished(env: &Env, launches: &Launches, avd: &str) -> Failure {
+/// where that is this process's and is known, else what its start's log ends with. The end of a child is recorded a
+/// moment after its emulator has gone, so it is waited for, within the time given.
+fn vanished(env: &Env, launches: &Launches, avd: &str, deadline: Instant) -> Failure {
     let ours = avd::read_claim(&env.claims, avd).is_some_and(|c| c.launcher == std::process::id());
     if ours {
-        // The thread that waits for the child records its end a moment after the emulator has gone.
-        let until = Instant::now() + END_GRACE;
+        let until = (Instant::now() + END_GRACE).min(deadline);
         loop {
             if let Some(text) = launches.ended_text(avd) {
                 return Failure::Exited(text);
             }
-            if Instant::now() >= until {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(left.min(Duration::from_millis(25)));
         }
     }
     Failure::NotOurChild {
@@ -160,7 +183,7 @@ fn ended(
     avd: &str,
     running_avds: &[String],
 ) -> Result<Option<WaitOutcome>, WaitError> {
-    let own = launches.view(avd);
+    let own = launches.own_view(avd, &env.claims);
     if own.busy {
         return Ok(None);
     }
@@ -231,8 +254,20 @@ mod tests {
     fn an_emulator_that_has_booted_is_booted_with_its_id_and_adb_serial() {
         let d = dirs(serve_status(booted_message(true)), true);
         assert_eq!(
-            wait(&d.env, leak(), "Pixel_9_API_36", NOW, FAST).unwrap(),
+            wait(
+                &d.env,
+                leak(),
+                "Pixel_9_API_36",
+                Duration::from_millis(500),
+                FAST
+            )
+            .unwrap(),
             WaitOutcome::Booted(up())
+        );
+        // With less time than a look at the emulator takes, it is not asked.
+        assert_eq!(
+            wait(&d.env, leak(), "Pixel_9_API_36", NOW, FAST).unwrap(),
+            WaitOutcome::Booting
         );
     }
 
@@ -510,5 +545,52 @@ mod tests {
             wait(&d.env, leak(), "Tablet_API_35", NOW, FAST).unwrap(),
             WaitOutcome::Failed(Failure::RecordUnreadable)
         );
+    }
+
+    #[test]
+    fn an_emulator_that_goes_before_its_announcement_is_whole_is_a_failure_too() {
+        let d = dirs(1, true);
+        let ini = d
+            .env
+            .emulators
+            .as_ref()
+            .unwrap()
+            .join(format!("pid_{}.ini", std::process::id()));
+        std::fs::write(&ini, "avd.id=Pixel_9_API_36\n").unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = std::fs::remove_file(ini);
+        });
+        let outcome = wait(
+            &d.env,
+            leak(),
+            "Pixel_9_API_36",
+            Duration::from_secs(10),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+        assert!(matches!(outcome, WaitOutcome::Failed(_)), "{outcome:?}");
+    }
+
+    #[test]
+    fn how_a_child_ended_is_told_though_discovery_had_cleared_its_row_before() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut d = dirs(1, true);
+        let quick = d.env.logs.parent().unwrap().join("quick");
+        std::fs::write(&quick, "#!/bin/sh\nsleep 0.4\necho 'it went'\nexit 5\n").unwrap();
+        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d.env.binary = Some(quick);
+        let launches = leak();
+        launch(&d.env, launches, "Tablet_API_35").unwrap();
+        // A look at discovery that finds the AVD running clears the row.
+        launches.clear_running(&["Tablet_API_35".to_string()]);
+        assert!(!launches.view("Tablet_API_35").busy);
+        let until = Instant::now() + Duration::from_secs(10);
+        while launches.ended_text("Tablet_API_35").is_none() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let why = launches.ended_text("Tablet_API_35").unwrap();
+        assert!(why.contains("status 5") && why.contains("it went"), "{why}");
     }
 }

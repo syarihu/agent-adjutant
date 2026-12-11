@@ -31,7 +31,7 @@ pub(super) fn definition() -> Value {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": MAX_WAIT_SECONDS,
-                    "description": "For launch and wait: how long to block, in seconds (default 50, at most 300). An answer of `booting` means call wait again."
+                    "description": "For launch and wait: how long to block, in seconds (default 50, at most 300; 0 only looks at what is listed and does not ask the emulator). An answer of `booting` means call wait again."
                 },
                 "cwd": cwd_property(),
             },

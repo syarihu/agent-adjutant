@@ -280,7 +280,13 @@ enum Launch {
         hidden: bool,
     },
     /// The child ended before the emulator was seen.
-    Failed { attempt: u64, why: String },
+    /// `claim` is the start time of the claim file that was written for this attempt, if one was: the failure is
+    /// shown only while that file is still the one of this attempt.
+    Failed {
+        attempt: u64,
+        why: String,
+        claim: Option<u64>,
+    },
 }
 
 /// What a page is told of an AVD's start.
@@ -423,10 +429,22 @@ impl Launches {
 
     /// The child of `attempt` ended before the emulator was seen. Nothing is noted for another attempt
     /// than the one the table holds, or for one that is not under way any more.
+    #[cfg(test)]
     fn fail(&self, name: &str, attempt: u64, why: String) {
+        self.fail_claimed(name, attempt, why, None);
+    }
+
+    fn fail_claimed(&self, name: &str, attempt: u64, why: String, claim: Option<u64>) {
         let mut table = self.lock();
         if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
-            table.insert(name.to_string(), Launch::Failed { attempt, why });
+            table.insert(
+                name.to_string(),
+                Launch::Failed {
+                    attempt,
+                    why,
+                    claim,
+                },
+            );
         }
     }
 
@@ -583,10 +601,23 @@ pub fn launch_in(
     claim.child = Some(child.id());
     if let Some(dir) = claims {
         // The claim is the launcher's until the child's pid is in it, and a launcher that lives for long (the board)
-        // would hold the AVD for as long. So where it cannot be written the claim is taken back: this process still
-        // knows of the start, and the emulator refuses a second instance of an AVD that runs.
-        if write_claim(dir, name, &claim).is_err() {
-            remove_claim_of(dir, name, &claim);
+        // would hold the AVD for as long. So a start whose child's pid cannot be written is not made: the child, which
+        // is this process's and has only just been started, is ended, and the claim goes back as it was.
+        if amend_claim(
+            dir,
+            name,
+            &claim,
+            &[("child", serde_json::json!(child.id()))],
+        )
+        .is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            launches.undo(name, attempt, previous);
+            if let Some(held) = prior {
+                restore_claim(dir, name, &claim, held);
+            }
+            return Err(Refusal::Spawn("claim".to_string()));
         }
     }
     remove_old_logs(log_dir, name, &log);
@@ -596,7 +627,16 @@ pub fn launch_in(
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    launches.fail(&name, attempt, failure_text(&status, &log_tail(&log)));
+                    // However the table has been kept (a look at discovery may have cleared the row), the end is
+                    // recorded against the attempt, for a wait of this process to say how it ended.
+                    let why = failure_text(&status, &log_tail(&log));
+                    launches.record_end(&name, attempt, why.clone());
+                    launches.fail_claimed(
+                        &name,
+                        attempt,
+                        why,
+                        claims.as_ref().map(|_| claim.started_at),
+                    );
                     return;
                 }
                 Ok(None) => {
@@ -718,6 +758,12 @@ pub fn read_claim(dir: &Path, name: &str) -> Option<Claim> {
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(test)]
+thread_local! {
+    /// A test makes the rewrite of a claim fail, for the thread that sets it.
+    static FAIL_AMEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A name of its own for a file that is written first and then made the claim, so that no two writers share one.
 fn temp_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!(
@@ -795,9 +841,31 @@ fn restore_claim(dir: &Path, name: &str, claim: &Claim, held: Option<Vec<u8>>) {
     }
 }
 
-/// Replace the claim of `name` as one step, so that a reader never sees half of it.
-fn write_claim(dir: &Path, name: &str, claim: &Claim) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec(claim).map_err(std::io::Error::other)?;
+/// Change the named fields of the claim file of `claim`'s start, as one step so that a reader never sees half of
+/// it, and keep every other field of the file as it is: a claim is also read by other versions of this program,
+/// and what they wrote is not for this one to drop. A file of another start is left alone.
+fn amend_claim(
+    dir: &Path,
+    name: &str,
+    claim: &Claim,
+    changes: &[(&str, serde_json::Value)],
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_AMEND.with(|f| f.get()) {
+        return Err(std::io::Error::other("a test says so"));
+    }
+    let bytes = std::fs::read(claim_path(dir, name))?;
+    let mut object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+    let theirs: Claim = serde_json::from_value(serde_json::Value::Object(object.clone()))
+        .map_err(std::io::Error::other)?;
+    if !theirs.same_start(claim) {
+        return Ok(());
+    }
+    for (key, value) in changes {
+        object.insert((*key).to_string(), value.clone());
+    }
+    let bytes = serde_json::to_vec(&object).map_err(std::io::Error::other)?;
     let tmp = write_temp(dir, name, &bytes)?;
     std::fs::rename(&tmp, claim_path(dir, name)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
@@ -813,12 +881,8 @@ fn remove_claim_of(dir: &Path, name: &str, claim: &Claim) {
 
 /// Mark the claim of `claim`'s start as the record of one that came up.
 fn mark_up_of(dir: &Path, name: &str, claim: &Claim) {
-    if let Some(mut c) = read_claim(dir, name)
-        && c.same_start(claim)
-        && !c.up
-    {
-        c.up = true;
-        let _ = write_claim(dir, name, &c);
+    if read_claim(dir, name).is_some_and(|c| c.same_start(claim) && !c.up) {
+        let _ = amend_claim(dir, name, claim, &[("up", serde_json::json!(true))]);
     }
 }
 
@@ -933,10 +997,11 @@ impl Launches {
     }
 
     fn record_end(&self, name: &str, attempt: u64, text: String) {
-        self.ended
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(name.to_string(), (attempt, text));
+        let mut ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        // The end of an older child is not put over a newer one's.
+        if ended.get(name).is_none_or(|(a, _)| *a <= attempt) {
+            ended.insert(name.to_string(), (attempt, text));
+        }
     }
 
     /// How the child of this process's last start of `name` ended, once the emulator had come up.
@@ -971,11 +1036,28 @@ impl Launches {
         }
     }
 
+    /// `view`, but a failure of this process is dropped once the claim file that was written for it is gone or is
+    /// another start's: it was dismissed elsewhere or replaced, and is not shown again from here.
+    pub fn own_view(&self, name: &str, claims: &Path) -> LaunchView {
+        {
+            let mut table = self.lock();
+            if let Some(Launch::Failed { claim: Some(t), .. }) = table.get(name) {
+                let started = *t;
+                let current = read_claim(claims, name)
+                    .is_some_and(|c| c.is_ours() && c.started_at == started);
+                if !current {
+                    table.remove(name);
+                }
+            }
+        }
+        self.view(name)
+    }
+
     /// `view`, with the starts of other processes (`claims`) taken in: a start of this process that is under way
     /// is shown as it is; else one that another process has under way; else the end of one of another process (which
     /// is newer than a failure of this one, as a start replaces the claim file); else a failure of this process.
     pub fn view_shared(&self, name: &str, claims: &Path, running: &[String]) -> LaunchView {
-        let own = self.view(name);
+        let own = self.own_view(name, claims);
         if own.busy {
             return own;
         }
@@ -1003,11 +1085,17 @@ impl Launches {
     /// `dismiss`, for what `view_shared` shows: the failure of another process's start, or a file that cannot be
     /// read, goes with its claim; a start of another process shown as failed for taking long is hidden here; one of
     /// this process's own goes from the table and from the claims.
-    pub fn dismiss_shared(&self, name: &str, claims: &Path, running: &[String]) {
-        let remove = || {
-            let _ = std::fs::remove_file(claim_path(claims, name));
+    pub fn dismiss_shared(
+        &self,
+        name: &str,
+        claims: &Path,
+        running: &[String],
+    ) -> std::io::Result<()> {
+        let remove = || match std::fs::remove_file(claim_path(claims, name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         };
-        match holding(claims, name, running, self) {
+        let done = match holding(claims, name, running, self) {
             Holding::Unreadable => remove(),
             Holding::Dead(c) if !c.is_ours() => remove(),
             Holding::Live(c)
@@ -1017,17 +1105,26 @@ impl Launches {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(name.to_string(), c.started_at);
+                Ok(())
             }
             Holding::Dead(_) => {
-                self.dismiss(name);
-                remove();
+                // The claim first: where it cannot be removed the failure stays, and is said not to be forgotten.
+                let removed = remove();
+                if removed.is_ok() {
+                    self.dismiss(name);
+                }
+                removed
             }
-            _ => self.dismiss(name),
-        }
+            _ => {
+                self.dismiss(name);
+                Ok(())
+            }
+        };
         self.ended
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(name);
+        done
     }
 }
 
@@ -1829,7 +1926,7 @@ mod tests {
             launches.view_shared("A", &claims, &names(&["A"])),
             LaunchView::default()
         );
-        launches.dismiss_shared("A", &claims, &[]);
+        launches.dismiss_shared("A", &claims, &[]).unwrap();
         assert_eq!(
             launches.view_shared("A", &claims, &[]),
             LaunchView::default()
@@ -1977,7 +2074,7 @@ mod tests {
         assert_eq!(go(&claims), Err(Refusal::Launching));
         let view = launches.view_shared("A", &claims, &[]);
         assert!(view.busy && view.failed.is_some_and(|w| w.contains("cannot be read")));
-        launches.dismiss_shared("A", &claims, &[]);
+        launches.dismiss_shared("A", &claims, &[]).unwrap();
         assert_eq!(
             launches.view_shared("A", &claims, &[]),
             LaunchView::default()
@@ -2020,12 +2117,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let claims = dir.path().join("claims");
         let log = dir.path().join("a.log");
-        put(&claims, "A", &claim(other_pid(), None, &log));
+        let first = claim(other_pid(), None, &log);
+        put(&claims, "A", &first);
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
                     for _ in 0..50 {
-                        write_claim(&claims, "A", &claim(other_pid(), None, &log)).unwrap();
+                        amend_claim(&claims, "A", &first, &[("up", serde_json::json!(false))])
+                            .unwrap();
                         assert!(read_claim(&claims, "A").is_some());
                     }
                 });
@@ -2052,7 +2151,7 @@ mod tests {
         let launches = Launches::new();
         let view = launches.view_shared("A", &claims, &[]);
         assert!(view.busy && view.failed.as_deref() == Some(TOO_LONG));
-        launches.dismiss_shared("A", &claims, &[]);
+        launches.dismiss_shared("A", &claims, &[]).unwrap();
         assert_eq!(
             launches.view_shared("A", &claims, &[]),
             LaunchView {
@@ -2081,7 +2180,107 @@ mod tests {
         let why = launches.view_shared("A", &claims, &[]).failed.unwrap();
         assert!(why.contains("theirs broke"), "{why}");
         // Dismissing what is shown takes away that claim, and the older failure of this process is what is left.
-        launches.dismiss_shared("A", &claims, &[]);
+        launches.dismiss_shared("A", &claims, &[]).unwrap();
         assert!(read_claim(&claims, "A").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewriting_a_claim_keeps_the_fields_this_version_does_not_know() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let c = claim(other_pid(), None, &dir.path().join("a.log"));
+        std::fs::create_dir_all(&claims).unwrap();
+        let mut object = serde_json::to_value(&c).unwrap();
+        object["from_a_later_version"] = serde_json::json!({ "x": [1, 2] });
+        std::fs::write(
+            claim_path(&claims, "A"),
+            serde_json::to_vec(&object).unwrap(),
+        )
+        .unwrap();
+        mark_up_of(&claims, "A", &c);
+        amend_claim(&claims, "A", &c, &[("child", serde_json::json!(7))]).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(claim_path(&claims, "A")).unwrap()).unwrap();
+        assert_eq!(
+            after["from_a_later_version"],
+            serde_json::json!({ "x": [1, 2] })
+        );
+        assert_eq!(
+            (after["up"].clone(), after["child"].clone()),
+            (true.into(), 7.into())
+        );
+        // Another start's file is left as it is.
+        let mut other = c.clone();
+        other.started_at += 1;
+        amend_claim(&claims, "A", &other, &[("child", serde_json::json!(9))]).unwrap();
+        assert_eq!(read_claim(&claims, "A").unwrap().child, Some(7));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_is_shown_only_while_the_claim_of_its_attempt_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "exit 4");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        wait_until("the failure", || {
+            launches.view_shared("A", &claims, &[]).failed.is_some()
+        });
+        // Dismissed in another process: its claim is gone, and the failure does not come back from here.
+        std::fs::remove_file(claim_path(&claims, "A")).unwrap();
+        assert_eq!(
+            launches.view_shared("A", &claims, &[]),
+            LaunchView::default()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_whose_child_pid_cannot_be_written_is_refused_and_its_child_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let before = claim(other_pid(), Some(dead_pid()), &dir.path().join("a.log"));
+        put(&claims, "A", &before);
+        let bytes = std::fs::read(claim_path(&claims, "A")).unwrap();
+        let marker = dir.path().join("alive");
+        let bin = fake_emulator(
+            dir.path(),
+            &format!("echo $$ > {}\nsleep 30", marker.display()),
+        );
+        let launches = leak();
+        FAIL_AMEND.with(|f| f.set(true));
+        let r = launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        );
+        FAIL_AMEND.with(|f| f.set(false));
+        assert!(matches!(r, Err(Refusal::Spawn(_))), "{r:?}");
+        assert_eq!(std::fs::read(claim_path(&claims, "A")).unwrap(), bytes);
+        assert!(!launches.is_launching("A"));
+        // The child was ended: nothing of it is left running.
+        std::thread::sleep(Duration::from_millis(200));
+        let left = Command::new("pgrep")
+            .args(["-f", &bin.display().to_string()])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&left.stdout).trim().is_empty());
     }
 }
