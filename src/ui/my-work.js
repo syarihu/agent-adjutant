@@ -373,7 +373,8 @@ function workListedView(repos, rows, turns, chipsByRepo, keep = null) {
 /* The list as a tree: repository → hub → task, with the rows that belong to no parent issue under the repository's own hub. A
    row is here wherever its state puts it, new or not, as is a task with nothing running (a turn row). A hub is the head of its
    group, a row drawn above the tasks it runs: the repository's own heads the group of the rows with no parent issue (that group goes
-   first), and a parent task's heads the group of that parent; a parent-task hub no parent group takes is a row of the own group. A
+   first), and a parent task's heads the group of that parent; a parent-task hub no parent group takes is a row of the own group. A parent whose parent-task hub is not running has no group: its
+   children are rows of the own group, each carrying `of` (the parent) so the row can say whose it is, and the group is back when the hub runs. A
    node is `{ key, kind, label…, rows }` where `rows` are all the task rows below it (a hub is not one), `items` what it holds in
    order (rows and nodes), `head` the hub row that heads it (none: the heading says what it is) and `hubs` the chips on its heading,
    shown while it is folded. With `headings: false` (one repository chosen) the repository's nodes are returned without it. */
@@ -405,18 +406,33 @@ function workTreeByParent(rows, chipsByRepo = new Map(), repos = workRepos(), { 
       list.sort(workRowOrder);
       parentNodes.push({ key: `parent:${repo.nwo}/${key}`, kind: 'parent', parent: { ...parent, repo }, rows: list, items: list.map(row => ({ row, place: 'tree' })), hubs: [], head: null });
     }
-    const rest = workPlaceHubChips(chips, parentNodes);
+    const left = new Set(workPlaceHubChips(chips, parentNodes));
+    // A parent run by a parent-task hub that is not running has no group: nobody can act on its row. Its children are listed with
+    // the rows of the repository's hub, each marked with the parent, and a chip it took (the hub still waits on the person, or has
+    // unread requests) goes back to the pool to be a named row of that group.
+    // The hub is judged by its slug, whatever the chip's key: that slug names the hub that runs the parent's children.
+    const running = node => chips.some(c => c.hub.parent && c.hub.slug === node.parent.hub && workHubRunning(c));
+    const dissolved = n => !n.parent.missing && (repo.hubs || []).some(h => h.slug === n.parent.hub && h.parent) && !running(n);
+    const marks = new Map();
+    // Judged once per parent: a restart that runs out between two reads of the clock must not leave a parent's rows in neither place.
+    const kept = [];
+    for (const node of parentNodes) {
+      if (!dissolved(node)) { kept.push(node); continue; }
+      for (const c of node.hubs) left.add(c);
+      for (const row of node.rows) { loose.push(row); marks.set(row, node.parent); }
+    }
     // The hub that runs a parent heads its group, ahead of the tasks however they sort.
-    for (const node of parentNodes) node.head = node.hubs[0] || null;
+    for (const node of kept) node.head = node.hubs[0] || null;
     const own = chips.find(c => !c.hub.parent) || null;
-    const others = rest.filter(c => c !== own);
+    // In the order of `chips` (the own hub, then the parent-task hubs by key), whichever way a chip came to be left over.
+    const others = chips.filter(c => left.has(c) && c !== own);
     loose.sort(workRowOrder);
     // The group of the rows with no parent: the repository's hub heads it, then the parent-task hubs no parent group took, then the rows.
     if (loose.length || own || others.length) {
       items.push({ key: `none:${repo.nwo}`, kind: 'hub', hub: own, head: own, hubs: own ? [own] : [], rows: loose,
-        items: [...others.map(row => ({ row, place: 'tree', named: true })), ...loose.map(row => ({ row, place: 'tree' }))] });
+        items: [...others.map(row => ({ row, place: 'tree', named: true })), ...loose.map(row => ({ row, place: 'tree', ...(marks.has(row) ? { of: marks.get(row) } : {}) }))] });
     }
-    items.push(...parentNodes);
+    items.push(...kept);
     repoNodes.push({ key: `repo:${repo.nwo}`, kind: 'repo', nwo: repo.nwo, rows: mine, items, hubs: own ? [own] : [] });
   }
   return headings ? repoNodes : repoNodes.flatMap(n => n.items);
@@ -510,6 +526,9 @@ const workHubOfSlug = slug => workRepos().flatMap(r => r.hubs || []).find(h => h
 
 /* Where a hub's own board answers: its route, or null when this server does not have that board. */
 const workHubBase = slug => boards.some(b => b.slug === slug) ? `/b/${slug}` : null;
+
+/* Whether a hub's chip stands for a running hub: its session is present, or the page restarted it and the new process has not shown yet. */
+const workHubRunning = c => c.s.present || restartPending(hubRestarting.get(c.hub.id), c.s);
 
 /* The hubs of a repository: its own first, then the parent-task hubs by key. Each has the shape of a row, and is the one object
    that stands for the hub in the list (as a row, and as the chip on a folded heading), so pressing it selects the hub as pressing
@@ -734,7 +753,7 @@ const workIdleLabel = mins => `idle ${mins < 60 ? `${mins}m` : mins < 1440 ? `${
    with what its inbox holds in place of a branch; `named` says which parent task's hub it is, where that is not the group's. A hub
    that heads a parent's group is that parent's row: `parent` puts the parent's number and title where the hub's would be, and how far its
    children have got in the meta. */
-function workRowHtml(r, cell = '', band = false, named = false, parent = null) {
+function workRowHtml(r, cell = '', band = false, named = false, parent = null, of = null) {
   const { s, st, data, task } = r;
   const a = s.present ? s.agentSession || {} : {};
   const ctx = a.contextPercent != null ? workPercent(a.contextPercent) : null;
@@ -759,11 +778,12 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null) {
   const meta = [
     workAwayChip(r.away),
     ...(parent ? workParentMeta(parent) : []),
+    of ? workOfMark(of) : '',
     s.branch && !r.isHub ? { html: esc(s.branch), cls: 'wk-branch' } : '',
     ...inbox,
     idle ? esc(idle) : '',
     r.isHub ? esc(r.word || workHubWord(st)) : '',
-  ].filter(Boolean).map(x => typeof x === 'string' ? `<span>${x}</span>` : `<span class="${x.cls}">${x.html}</span>`).join('') + (merged ? workMergedEnd(prNumber) : diff ? `<span class="wk-end">${diff}</span>` : '');
+  ].filter(Boolean).map(workMetaSpan).join('') + (merged ? workMergedEnd(prNumber) : diff ? `<span class="wk-end">${diff}</span>` : '');
   // The gate is first unless the worker went on past it; its line is drawn either way, for it can still be answered.
   const first = gateFirst(s, data);
   const askText = a.request ? requestText(s) : (s.prompt ? workPromptText(s.prompt, s) : '');
@@ -791,6 +811,13 @@ const workMergedEnd = number => `<span class="wk-end">${number ? `#${esc(number)
 
 /* A parent's name as its heading says it: `#number title`, or its key. */
 const workParentName = p => `${p.number ? `#${p.number}` : p.key}${p.title ? ` ${p.title}` : ''}`;
+
+/* One span of a row's meta: a string is the html of a plain span, an object brings its class and a tooltip. */
+const workMetaSpan = x => typeof x === 'string' ? `<span>${x}</span>` : `<span class="${x.cls}"${x.title ? ` title="${esc(x.title)}"` : ''}>${x.html}</span>`;
+
+/* The mark on a row listed outside its parent's group, because the hub that runs the parent is not running: the parent's title (its key
+   when it has none), cut by the stylesheet, with the same in its title: no number is shown before a merge (#751). */
+const workOfMark = p => ({ html: esc(`親: ${p.title || p.key}`), cls: 'wk-of', title: `親タスク: ${p.title || p.key}` });
 
 /* How far a parent's children have got, as the spans of the meta of the row that heads its group: the bar, the count and whether it is a stack. */
 function workParentMeta(p) {
@@ -851,13 +878,13 @@ const workGateWho = (kind, task, passed = false) => parkOf(task) ? `置いてい
 
 /* A row for something that waits on the person and has no session row of its own: a task whose PR is theirs, or whose gate
    opened with nothing running, or a session the list does not show. */
-function workTurnRowHtml(r, cell = '', band = false) {
+function workTurnRowHtml(r, cell = '', band = false, of = null) {
   const e = r.entry;
   const title = r.task?.title || (e.session ? sessionLabel(e.session, false, r.data).text : e.gateTitle || r.ref);
   const prNumber = workMerged(r) && r.task ? prRefNumber(r.task.pr) : null;
   const newest = workNewest(r);
   const idle = newest && r.data.now != null ? workIdleLabel(minutesSince(newest, r.data.now)) : '';
-  const meta = [workAwayChip(r.away), idle ? esc(idle) : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('') + (workMerged(r) ? workMergedEnd(prNumber) : '');
+  const meta = [workAwayChip(r.away), of ? workOfMark(of) : '', idle ? esc(idle) : ''].filter(Boolean).map(workMetaSpan).join('') + (workMerged(r) ? workMergedEnd(prNumber) : '');
   const gate = r.live.find(i => i.kind === 'gate');
   const pr = r.live.find(i => i.kind === 'pr');
   const lines = (gate ? workChipHtml('wk-gate', workGateWho(gate.gate, r.task)) : '')
@@ -874,17 +901,17 @@ function workTurnRowHtml(r, cell = '', band = false) {
 /* A row as the list draws it in `place`: a new row has its 既読 button beside it, wherever it sits, and the row itself stays one
    button, so selecting is the same everywhere. A hub's row has its wake button there too, and its start button in the box of unread requests under it, siblings of the row (they are
    buttons, and one button is not put inside another). */
-function workItemHtml(r, place, named = false, parent = null) {
+function workItemHtml(r, place, named = false, parent = null, of = null) {
   const band = r.cls === 'new';
   const cellKey = `${place}/${r.key}`;
   const cell = ` data-wk-cell="${esc(cellKey)}"`;
   const hub = r.isHub && !r.turn;
   // A merged row has the line of 「片付ける」 under it, with its button: a sibling of the row button, so the row is wrapped.
   const clean = workCleanable(r);
-  if (!band && !hub && !clean) return r.turn ? workTurnRowHtml(r, cell) : workRowHtml(r, cell);
+  if (!band && !hub && !clean) return r.turn ? workTurnRowHtml(r, cell, false, of) : workRowHtml(r, cell, false, false, null, of);
   const act = (attr, icon, label) => `<button type="button" class="wk-act" ${attr}="${esc(r.id)}" title="${esc(label)}" aria-label="${esc(label)}"><span class="material-symbols-outlined" aria-hidden="true">${icon}</span></button>`;
   const acts = (band ? act('data-wk-read', 'done', '既読にする') : '') + (hub ? workHubWakeButtonHtml(r) + hubTitleReadButtonHtml(r.hub, r.wakeBase) : '');
-  const row = r.turn ? workTurnRowHtml(r, '', true) : workRowHtml(r, '', band, named, parent);
+  const row = r.turn ? workTurnRowHtml(r, '', true, of) : workRowHtml(r, '', band, named, parent, of);
   return `<div class="wk-band-row${hub ? ' wk-hub-row' : ''}${clean ? ' wk-clean-row' : ''}"${cell}>${row}${acts ? `<span class="wk-acts">${acts}</span>` : ''}${clean ? workCleanRowHtml(r) : ''}${hub ? workRequestsHtml(r) + workHubWhyHtml(r) + hubTitleWhyHtml(r.hub, 'wk-hub-why') : ''}</div>`;
 }
 
@@ -1006,7 +1033,7 @@ function workTreeHtml(items, cells, rowsByKey, folded) {
     if (it.row) {
       // A row can be in the list twice (a band and the tree): the cell is the row in its place.
       const cell = `row:${it.place}/${it.row.key}`;
-      cells.set(cell, workItemHtml(it.row, it.place, !!it.named));
+      cells.set(cell, workItemHtml(it.row, it.place, !!it.named, null, it.of || null));
       rowsByKey.set(it.row.key, it.row);
       return cells.get(cell);
     }
