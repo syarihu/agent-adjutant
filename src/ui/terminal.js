@@ -185,22 +185,23 @@ function terminalMarkdownPaths(text) {
    that cell is the second half of a wide character, or (b) its last cell is empty, the cell before it holds a printed character (a space too), and
    the next row starts with a wide character: the empty cell a wide character leaves when it did not fit. A short row is not that, however
    the next one starts, and links as any line. tmux repaints a long line with explicit cursor positions, so the rows it split are not marked
-   wrapped. `next` is the row that follows. */
-function terminalRowFull(line, next) {
-  const last = line.getCell(line.length - 1);
+   wrapped. `next` is the row that follows and `cols` the width the terminal is now: a row kept from before it was made narrower is longer than
+   what is on screen, and its cells past `cols` are not there. */
+function terminalRowFull(line, next, cols) {
+  const last = line.getCell(cols - 1);
   if (!last) return false;
   if (last.getWidth() === 0 || last.getChars() !== '') return true;
-  const before = line.length > 1 ? line.getCell(line.length - 2) : null;
+  const before = cols > 1 ? line.getCell(cols - 2) : null;
   return !!before && (before.getWidth() === 0 || before.getChars() !== '') && next?.getCell(0)?.getWidth() === 2;
 }
 
 /* Whether the row ends in the one empty cell that a wide character left when it did not fit and went to `next` (the row after, wrapped or not):
    the last cell is empty, the one before it holds something (a row of blanks is not a row that something was cut from), and `next` starts with
    a wide character. */
-function terminalPadded(line, next) {
-  if (!next || line.length < 2) return false;
-  const end = line.getCell(line.length - 1);
-  const before = line.getCell(line.length - 2);
+function terminalPadded(line, next, cols) {
+  if (!next || cols < 2) return false;
+  const end = line.getCell(cols - 1);
+  const before = line.getCell(cols - 2);
   const head = next.getCell(0);
   if (!end || !before || !head || end.getWidth() !== 1 || end.getChars() !== '' || head.getWidth() !== 2) return false;
   return before.getWidth() === 0 || (before.getChars() !== '' && before.getChars() !== ' ');
@@ -210,10 +211,11 @@ function terminalPadded(line, next) {
    character (Japanese text) takes two cells, so an offset into the text is not a column. An empty cell reads as a space (a printed space is
    a character of its own, and a tab leaves empty cells that are blanks between words), except for the one cell left empty at the end of a row
    when a wide character did not fit and went to the next row (`next` is that row, wrapped or not, as tmux's repaint does not mark it): the text
-   goes on from there as if the cell were not there. Every other empty cell is a space: when in doubt the words stay apart. */
-function terminalLineCells(line, next = null) {
-  let last = line.length;
-  if (terminalPadded(line, next)) last--;
+   goes on from there as if the cell were not there. Every other empty cell is a space: when in doubt the words stay apart. Only the `cols`
+   cells on screen are read. */
+function terminalLineCells(line, next, cols) {
+  let last = cols;
+  if (terminalPadded(line, next, cols)) last--;
   let text = '';
   const from = [];
   const to = [];
@@ -252,29 +254,30 @@ function terminalMarkdownProvider(term, onPath) {
   return {
     provideLinks(y, callback) {
       const rowAt = i => term.buffer.active.getLine(i);
+      const cols = term.cols;
       if (!rowAt(y - 1)) return callback(undefined);
       const { rows, clippedTop, clippedBottom } = terminalLogicalRows(rowAt, y - 1);
       // Only 20 rows either side are read. Where the line goes on past them, what is read may begin or end inside a quote or a word, and what lies
       // beyond (an apostrophe, a closing quote) changes how the rest reads: such a line gives no link at all.
       if (clippedTop || clippedBottom) return callback(undefined);
-      // The first row of the buffer may go on from a row that has scrolled away: tmux does not mark its repaints as wrapped, so nothing says it
-      // does not. A line that starts there gives no link.
-      if (rows[0] === 0) return callback(undefined);
       // Rows that tmux split are not marked as wrapped, so a line whose first row follows a full row, or whose last row is full and is followed
       // by a row, may be a part of a longer line: what is read of it may begin or end inside a word or a quote. It gives no link at all.
       const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
       const below = rowAt(rows[rows.length - 1] + 1);
-      if (!clippedTop && above && terminalRowFull(above, rowAt(rows[0]))) return callback(undefined);
-      if (below && terminalRowFull(rowAt(rows[rows.length - 1]), below)) return callback(undefined);
+      if (!clippedTop && above && terminalRowFull(above, rowAt(rows[0]), cols)) return callback(undefined);
+      if (below && terminalRowFull(rowAt(rows[rows.length - 1]), below, cols)) return callback(undefined);
       // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
       let text = '';
       const unit = [];
       for (const i of rows) {
-        const cells = terminalLineCells(rowAt(i), rowAt(i + 1));
+        const cells = terminalLineCells(rowAt(i), rowAt(i + 1), cols);
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
       }
-      const links = terminalMarkdownPaths(text).map(({ start, end, path }) => ({
+      // A path that starts in the first cell of its row may be the rest of one whose start is not there: scrolled away inside a scroll region, or
+      // cut by a repaint of tmux's, or by a resize. Nothing on the screen says which, so such a path is not a link. (Agent output nearly always puts
+      // something before a path: a bullet, an indent, a command.)
+      const links = terminalMarkdownPaths(text).filter(({ start }) => unit[start].from > 1).map(({ start, end, path }) => ({
         range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
         text: path,
         activate: event => { if (terminalLinkModifier(event)) onPath(path); },

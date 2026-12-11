@@ -155,7 +155,7 @@ const linksOf = (line, onPath = () => {}) => {
   // The one row the test means, with a blank row above it and nothing below.
   const lines = [fakeLine('', line.length), line];
   let got;
-  load(true).provider({ buffer: { active: { getLine: y => lines[y] } } }, onPath).provideLinks(2, l => { got = l; });
+  load(true).provider({ cols: line.length, buffer: { active: { getLine: y => lines[y] } } }, onPath).provideLinks(2, l => { got = l; });
   return shifted(got);
 };
 
@@ -178,7 +178,7 @@ test('a wide character takes two cells, so a path after Japanese text is found i
 
 test('a link opens only on a click with the platform modifier, and then says the path', () => {
   const said = [];
-  const [link] = linksOf(fakeLine('docs/a.md'), p => said.push(p));
+  const [link] = linksOf(fakeLine('x docs/a.md'), p => said.push(p));
   link.activate(plain, 'docs/a.md');
   link.activate(ctrl, 'docs/a.md');
   assert.deepStrictEqual(said, []);
@@ -187,7 +187,7 @@ test('a link opens only on a click with the platform modifier, and then says the
   // Off macOS it is Ctrl.
   const off = [];
   let got;
-  load(false).provider({ buffer: { active: { getLine: () => fakeLine('docs/a.md') } } }, p => off.push(p)).provideLinks(2, l => { got = l; });
+  load(false).provider({ cols: 40, buffer: { active: { getLine: () => fakeLine('x docs/a.md') } } }, p => off.push(p)).provideLinks(2, l => { got = l; });
   got[0].activate(cmd, 'docs/a.md');
   got[0].activate(ctrl, 'docs/a.md');
   assert.deepStrictEqual(off, ['docs/a.md']);
@@ -195,7 +195,7 @@ test('a link opens only on a click with the platform modifier, and then says the
 
 test('a line xterm has not got gives no links', () => {
   let called = 'no';
-  load(true).provider({ buffer: { active: { getLine: () => undefined } } }, () => {}).provideLinks(9, l => { called = l; });
+  load(true).provider({ cols: 40, buffer: { active: { getLine: () => undefined } } }, () => {}).provideLinks(9, l => { called = l; });
   assert.strictEqual(called, undefined);
 });
 
@@ -235,7 +235,7 @@ test('the terminal registers the Markdown link provider only when it is given wh
 const linksIn = (rows, y) => {
   const lines = [fakeLine('', 20), ...rows.map(([text, wrapped]) => fakeLine(text, 20, !!wrapped))];
   let got;
-  load(true).provider({ buffer: { active: { getLine: i => lines[i] } } }, () => {}).provideLinks(y + 1, l => { got = l; });
+  load(true).provider({ cols: 20, buffer: { active: { getLine: i => lines[i] } } }, () => {}).provideLinks(y + 1, l => { got = l; });
   return shifted(got);
 };
 const rangeOf = link => JSON.parse(JSON.stringify(link.range));
@@ -251,12 +251,15 @@ test('a path the terminal wrapped is one link whose range runs over both rows, o
   }
 });
 
-test('a row that ends in a space, then a path at the first cell of a wrapped row, is a link of its own', () => {
-  const links = linksIn([['some words here    ', false], ['README.md', true]], 2);
+test('a path at the first cell of a row is no link, and the same path after something on the row is', () => {
+  // It may be the rest of a path whose start has gone from the screen (scrolled away inside a scroll region, repainted by tmux, cut by a resize).
+  assert.strictEqual(linksIn([['some words here    ', false], ['README.md', true]], 2), undefined);
+  assert.strictEqual(linksIn([['README.md', false]], 1), undefined);
+  const links = linksIn([['some words here    ', false], ['- README.md', true]], 2);
   assert.strictEqual(links.length, 1);
   assert.strictEqual(links[0].text, 'README.md');
-  assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 1, y: 2 }, end: { x: 9, y: 2 } });
-  assert.strictEqual(linksIn([['some words here    ', false], ['README.md', true]], 1), undefined);
+  assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 3, y: 2 }, end: { x: 11, y: 2 } });
+  assert.strictEqual(linksIn([['some words here    ', false], ['- README.md', true]], 1), undefined);
 });
 
 test('Japanese text before a wrapped path does not move it: the cells are counted, not the characters', () => {
@@ -268,7 +271,7 @@ test('Japanese text before a wrapped path does not move it: the cells are counte
 });
 
 test('rows that are not wrapped are separate lines, and a link is given for the row it is on only', () => {
-  const rows = [['docs/a', false], ['b.md', false]];
+  const rows = [['docs/a', false], ['x b.md', false]];
   assert.strictEqual(linksIn(rows, 1), undefined);
   assert.strictEqual(linksIn(rows, 2)[0].text, 'b.md');
   assert.strictEqual(linksIn([['x', false]], 5), undefined);
@@ -304,11 +307,12 @@ test('the wrap cases, as the real terminal builds them', async () => {
   assert.strictEqual(links.length, 1);
   assert.strictEqual(links[0].text, 'docs/design/plan.md');
   assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 5, y: 1 }, end: { x: 3, y: 2 } });
-  // A row that is full of words and spaces, then a path that starts the next row.
-  links = await realLinks(20, 'some words here     README.md', 2);
+  // A row that is full of words and spaces, then a path that starts the next row: in its first cell, so no link; with something before it, a link.
+  for (const y of [1, 2]) assert.strictEqual(await realLinks(20, 'some words here     README.md', y), undefined);
+  links = await realLinks(20, 'some words here    - README.md', 2);
   assert.deepStrictEqual(Array.from(links, l => l.text), ['README.md']);
-  assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 1, y: 2 }, end: { x: 9, y: 2 } });
-  assert.strictEqual(await realLinks(20, 'some words here     README.md', 1), undefined);
+  assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 2, y: 2 }, end: { x: 10, y: 2 } });
+  assert.strictEqual(await realLinks(20, 'some words here    - README.md', 1), undefined);
   // A quoted path with a space is two words: no link, wrapped or not.
   for (const y of [1, 2]) assert.strictEqual(await realLinks(20, 'open "docs/release notes.md" now', y), undefined);
   // Japanese text before a wrapped path.
@@ -320,11 +324,12 @@ test('the wrap cases, as the real terminal builds them', async () => {
 });
 
 test('a tab leaves blanks that are spaces: only the one cell a wide character left empty is dropped', async () => {
-  // 9 columns: `docs/`, a tab to cell 8, and 設計.md that does not fit the one cell left, so it goes to the next row.
-  for (const y of [1, 2]) {
-    const links = await realLinks(9, 'docs/\t設計.md', y);
-    assert.deepStrictEqual(Array.from(links ?? [], l => l.text), y === 2 ? ['設計.md'] : [], `row ${y}`);
-  }
+  // 9 columns: `docs/`, a tab to cell 8, and `設 a.md` that does not fit the one cell left, so it goes to the next row. The tab is not padding: the
+  // row above is not possibly split (the cell before its last one is empty), and `docs/設` is not joined.
+  const above = await realLinks(9, 'docs/\t設 a.md', 1);
+  assert.strictEqual(above, undefined);
+  const below = await realLinks(9, 'docs/\t設 a.md', 2);
+  assert.deepStrictEqual(Array.from(below ?? [], l => l.text), ['a.md']);
   // The padding case still joins, which the tab case must not be mistaken for.
   assert.strictEqual((await realLinks(10, 'see docs/設計.md', 2))[0].text, 'docs/設計.md');
 });
@@ -421,7 +426,7 @@ test('a line that goes on past the 20 rows read, above or below, gives no link a
   const far = `cat pre'fix notes.md ${'f '.repeat(260)} suffix'post.md`;
   assert.strictEqual(await realLinks(24, far, 1), undefined);
   // A line that fits in the rows read links as ever: 15 rows, with `in.md` on row 8.
-  const fits = await realLinks(10, `${'x '.repeat(35)}in.md ${'x '.repeat(35)}`, 8);
+  const fits = await realLinks(10, `${'x '.repeat(35)}- in.md ${'x '.repeat(35)}`, 8);
   assert.deepStrictEqual(Array.from(fits ?? [], l => l.text), ['in.md']);
 });
 
@@ -472,75 +477,90 @@ test('a line with a backslash in it gives no link at all, wherever the backslash
 
 /* tmux paints a long line with explicit cursor positions (CSI row;col H), so the rows it splits are not marked wrapped. */
 const at = (row, text) => `\x1b[${row + 1};1H${text}`;
+/* The texts of the links `realLinks` gives for a row. */
+const textsOf = async (cols, text, y, options) => Array.from(await realLinks(cols, text, y, options) ?? [], l => l.text);
 
-test('rows tmux split without a wrap mark: a line that may be a part of a longer one gives no link at all', async () => {
-  // The URL fills the 20 columns of row 1, and `README.md` is at column 1 of row 2: it may be the rest of the URL.
-  const url = `${at(1, 'https://example.org/')}${at(2, 'README.md')}`;
-  assert.strictEqual(await realLinks(20, url, 2), undefined);
-  assert.strictEqual(await realLinks(20, url, 1), undefined);
-  // A plain path split the same way: the first word of the row below and the last word of the full row above give nothing.
-  const split = `${at(1, 'cat ' + 'a/'.repeat(8))}${at(2, 'README.md')}`;
-  assert.strictEqual(await realLinks(20, split, 2), undefined);
-  assert.strictEqual(await realLinks(20, split, 1), undefined);
-  // The whole line is given up, not just its word at the edge: a full row may be the middle of a longer line.
-  assert.strictEqual(await realLinks(20, `${at(1, 'x docs/a.md and then')}${at(2, 'y')}`, 1), undefined);
-  // A row that does not reach the last column is a line of its own.
-  const short = await realLinks(20, `${at(1, 'see docs/a.md')}${at(2, 'README.md')}`, 1);
-  assert.deepStrictEqual(Array.from(short ?? [], l => l.text), ['docs/a.md']);
-  const below = await realLinks(20, `${at(1, 'see docs/a.md')}${at(2, 'README.md')}`, 2);
-  assert.deepStrictEqual(Array.from(below ?? [], l => l.text), ['README.md']);
-  // The row above ends in blanks (a full row two rows up does not matter): the first word of the row is its own.
-  const apart = await realLinks(20, `${at(1, 'full row, 12345678')}${at(2, 'x')}${at(3, 'README.md')}`, 3);
-  assert.deepStrictEqual(Array.from(apart ?? [], l => l.text), ['README.md']);
+// The fixtures below have nothing at the first cell of the row they test (a path there is no link whatever the rows around it are), and no quote
+// (a quote makes the line give nothing whatever the rows are): what suppresses the link in each, and only that, is that the row above or below is
+// possibly split (`terminalRowFull`). With that function made to answer `() => false` every assertion of "no link" below fails.
+
+test('a row that is full to its last cell may go on in the next: the line on either side of it gives no link', async () => {
+  // The last cell holds a printed character.
+  const url = `${at(1, 'https://example.org/')}${at(2, 'x README.md')}`;
+  assert.deepStrictEqual([await textsOf(20, url, 1), await textsOf(20, url, 2)], [[], []]);
+  const path = `${at(1, 'cat ' + 'a/'.repeat(8))}${at(2, 'x README.md')}`;
+  assert.deepStrictEqual([await textsOf(20, path, 1), await textsOf(20, path, 2)], [[], []]);
+  // A word in the middle of a full row is no exception: the row may go on.
+  const middle = `${at(1, 'x docs/a.md and then')}${at(2, 'y')}`;
+  assert.deepStrictEqual(await textsOf(20, middle, 1), []);
+  // A printed space in the last cell is a printed character: 12 columns, the row ends in two of them.
+  const space = `${at(1, 'cat d/a.md  ')}${at(2, 'x draft.md')}`;
+  assert.deepStrictEqual([await textsOf(12, space, 1), await textsOf(12, space, 2)], [[], []]);
+  // The last cell is the second half of a wide character.
+  const second = `${at(1, 'c 設設設設設')}${at(2, 'x draft.md')}`;
+  assert.deepStrictEqual([await textsOf(12, second, 1), await textsOf(12, second, 2)], [[], []]);
 });
 
-test('a row that ends in the empty cell a wide character left counts as full', async () => {
-  // 10 columns: `see docs/` and one empty cell, then 設計.md placed at the next row by hand: it may be the rest of `docs/`.
-  const text = `${at(1, 'see docs/')}${at(2, '設計.md')}`;
-  assert.strictEqual(await realLinks(10, text, 2), undefined);
+test('a row that ends in an empty cell after a printed character, before a row that starts wide, may go on in it', async () => {
+  // 10 columns: `cp q/r.md` leaves the tenth cell empty, and the next row starts with a wide character, which is what a row cut before one looks like.
+  const wide = `${at(1, 'cp q/r.md')}${at(2, '設計 x/y.md')}`;
+  assert.deepStrictEqual([await textsOf(10, wide, 1), await textsOf(10, wide, 2)], [[], []]);
+  // The printed character before the empty cell may be a space: 15 columns, a printed space at column 14.
+  const spaced = `${at(1, 'ls  docs/a.md ')}${at(2, '設 x/y.md')}`;
+  assert.deepStrictEqual([await textsOf(15, spaced, 1), await textsOf(15, spaced, 2)], [[], []]);
 });
 
-test('a line that tmux may have split gives no link on either row: a half before a wide character, and a quote carried from above', async () => {
-  // 10 columns: `report.md` leaves the tenth cell empty and 設計.md starts the next row, so it may be `report.md設計.md`.
-  const wide = `${at(1, 'report.md')}${at(2, '設計.md')}`;
-  assert.strictEqual(await realLinks(10, wide, 1), undefined);
-  assert.strictEqual(await realLinks(10, wide, 2), undefined);
-  // 12 columns: the quote opened at the end of row 1 is still open in row 2, where `draft.md` is the middle of one thing.
-  const quote = `${at(1, 'cat "1234567')}${at(2, 'x draft.md z')}`;
-  assert.strictEqual(await realLinks(12, quote, 1), undefined);
-  assert.strictEqual(await realLinks(12, quote, 2), undefined);
-  // Rows that are not full link as before, whatever is on the rows around them.
-  const apart = `${at(1, 'cat "1234')}${at(2, 'x draft.md')}${at(3, 'docs/a.md')}`;
-  assert.deepStrictEqual(Array.from(await realLinks(12, apart, 2) ?? [], l => l.text), ['draft.md']);
-  assert.deepStrictEqual(Array.from(await realLinks(12, apart, 3) ?? [], l => l.text), ['docs/a.md']);
+test('rows that are not full link as before, whatever the rows around them hold', async () => {
+  // A short row, then a row with a prefix.
+  assert.deepStrictEqual(await textsOf(20, `${at(1, 'see docs/a.md')}${at(2, 'x README.md')}`, 1), ['docs/a.md']);
+  assert.deepStrictEqual(await textsOf(20, `${at(1, 'see docs/a.md')}${at(2, 'x README.md')}`, 2), ['README.md']);
+  // A row that ends in an empty cell with nothing before it (a tab's blanks, or no text), above a row that starts wide, is not cut before it.
+  assert.deepStrictEqual(await textsOf(20, `${at(1, 'x')}${at(2, '設計 x/y.md')}`, 2), ['x/y.md']);
+  assert.deepStrictEqual(await textsOf(10, `${at(1, 'cp q/r.md')}${at(2, 'x y/z.md')}`, 1), ['q/r.md']);
+  assert.deepStrictEqual(await textsOf(10, `${at(1, 'cp q/r.md')}${at(2, 'x y/z.md')}`, 2), ['y/z.md']);
+  // The row above ends in blanks (a full row two rows up does not matter).
+  assert.deepStrictEqual(await textsOf(20, `${at(1, 'full row, 12345678')}${at(2, 'x')}${at(3, 'x README.md')}`, 3), ['README.md']);
+  assert.deepStrictEqual(await textsOf(12, 'see docs/a.md\r\nx draft.md', 1), ['docs/a.md']);
 });
 
-test('a printed space in the last column is a full row: the quote may go on in the next', async () => {
-  // 12 columns: `cat "docs/a ` ends in a printed space and `draft.md z"` is the rest of the quoted name.
-  const text = `${at(1, 'cat "docs/a ')}${at(2, 'draft.md z"')}`;
-  assert.strictEqual(await realLinks(12, text, 1), undefined);
-  assert.strictEqual(await realLinks(12, text, 2), undefined);
-  // Short lines have empty cells past their text, which are not printed: they link.
-  const short = await realLinks(12, `${at(1, 'see a/b.md')}${at(2, 'draft.md')}`, 2);
-  assert.deepStrictEqual(Array.from(short ?? [], l => l.text), ['draft.md']);
-  const lines = await realLinks(12, 'see docs/a.md\r\nx draft.md', 1);
-  assert.deepStrictEqual(Array.from(lines ?? [], l => l.text), ['docs/a.md']);
+test('a path that starts in the first cell of its row is no link, whether its start scrolled away, was repainted by tmux or was cut by a resize', async () => {
+  // The alternate screen has no scrollback; 10 columns. `docs/deep/` fills row 1 and `README.md` is on row 2, which tmux did not mark as wrapped.
+  const screen = '\x1b[?1049h\x1b[1;1Hdocs/deep/\x1b[2;1HREADME.md';
+  assert.strictEqual(await realLinks(10, screen, 2, { raw: true }), undefined);
+  // Row 1 scrolls away (a line feed at the bottom row), and `README.md` is the first row of the buffer: still in its first cell, so still nothing.
+  assert.strictEqual(await realLinks(10, `${screen}\x1b[12;1H\n`, 1, { raw: true }), undefined);
+  // A scroll region under a header row: `docs/deep/` scrolls out of it, and `README.md` comes up under the header, in its first cell.
+  const region = '\x1b[?1049h\x1b[1;1Hheader\x1b[2;1Hdocs/deep/\x1b[3;1HREADME.md\x1b[2;12r\x1b[12;1H\n';
+  assert.strictEqual(await realLinks(10, region, 2, { raw: true }), undefined);
+  // The same path with something before it is a link, at the first row of the buffer or under a header.
+  const prefixed = await realLinks(10, '\x1b[?1049h\x1b[1;1H- README.md', 1, { raw: true });
+  assert.deepStrictEqual(Array.from(prefixed ?? [], l => l.text), ['README.md']);
+  const under = await realLinks(10, '\x1b[?1049h\x1b[1;1Hheader\x1b[2;1H- README.md', 2, { raw: true });
+  assert.deepStrictEqual(Array.from(under ?? [], l => l.text), ['README.md']);
 });
 
-test('a row that ends in an empty cell after a printed character, before a wide character, is possibly split: a printed space too', async () => {
-  // 15 columns: `cat "docs/old ` ends in a printed space at column 14, and `設.md z"` is on row 2, which tmux did not mark as wrapped.
-  const text = `${at(1, 'cat "docs/old ')}${at(2, '設.md z"')}`;
-  assert.strictEqual(await realLinks(15, text, 1), undefined);
-  assert.strictEqual(await realLinks(15, text, 2), undefined);
-  // A short row above a row that starts wide is not possibly split: the Japanese row links, and so does the short one.
-  const short = `${at(1, 'see a/b.md')}${at(2, '設計.md')}`;
-  assert.deepStrictEqual(Array.from(await realLinks(20, short, 1) ?? [], l => l.text), ['a/b.md']);
-  assert.deepStrictEqual(Array.from(await realLinks(20, short, 2) ?? [], l => l.text), ['設計.md']);
-  const blank = `${at(1, 'x')}${at(2, '設計.md')}`;
-  assert.deepStrictEqual(Array.from(await realLinks(20, blank, 2) ?? [], l => l.text), ['設計.md']);
-  // Rows that no wide character follows, and that are not full, link.
-  const plain = await realLinks(20, `${at(1, 'x')}${at(2, 'a/b.md')}`, 2);
-  assert.deepStrictEqual(Array.from(plain ?? [], l => l.text), ['a/b.md']);
+test('the rows are read at the width the terminal has now: what a row kept from before a resize holds past it is not there', async () => {
+  // Painted at 30 columns, then made 10 wide (the alternate screen does not reflow). Row 1 is `docs/deep/`, which now fills the row, and holds
+  // `hidden.md` past the tenth cell; row 2 is `x draft.md`.
+  const term = new RealTerminal({ cols: 30, rows: 12, allowProposedApi: true });
+  const ask = async (text, y) => {
+    await new Promise(resolve => term.write(text, resolve));
+    term.resize(10, 12);
+    let got;
+    load(true).provider(term, () => {}).provideLinks(y, l => { got = l; });
+    return Array.from(got ?? [], l => l.text);
+  };
+  // The hidden text is not read as a link, and row 1 (full at the width now) makes the line below it give none.
+  assert.deepStrictEqual(await ask('\x1b[?1049h\x1b[1;1Hdocs/deep/ hidden.md\x1b[2;1Hx draft.md', 2), []);
+  term.dispose();
+  // Not full at the width now, the visible rows link and the hidden cells are still not read: `z/hidden.md` starts at column 20, past the tenth.
+  const term2 = new RealTerminal({ cols: 30, rows: 12, allowProposedApi: true });
+  await new Promise(resolve => term2.write('\x1b[?1049h\x1b[1;1Hcp q/r.md\x1b[1;20Hz/hidden.md\x1b[2;1Hx y/z.md', resolve));
+  term2.resize(10, 12);
+  let got;
+  load(true).provider(term2, () => {}).provideLinks(1, l => { got = l; });
+  assert.deepStrictEqual(Array.from(got ?? [], l => l.text), ['q/r.md']);
+  term2.dispose();
 });
 
 test('words are split at a space or a tab only: a word with any other white space in it gives no link', async () => {
@@ -567,18 +587,3 @@ test('more than one apostrophe inside words gives the line no link: one shell ar
   assert.deepStrictEqual(found("'docs/team's-notes.md'"), ["docs/team's-notes.md"]);
 });
 
-test('a line that starts at the first row of the buffer gives no link: it may go on from a row that has scrolled away', async () => {
-  // The alternate screen (no scrollback), 10 columns: `docs/deep/` fills row 1 and `README.md` is on row 2, which tmux did not mark as wrapped.
-  const screen = `\x1b[?1049h\x1b[1;1Hdocs/deep/\x1b[2;1HREADME.md`;
-  const before = await realLinks(10, screen, 2, { raw: true });
-  // Row 2 follows a full row.
-  assert.strictEqual(before, undefined);
-  // Row 1 scrolls away (a line feed at the bottom row), and `README.md` is the first row of the buffer: it gives nothing.
-  const away = `${screen}\x1b[12;1H\n`;
-  assert.strictEqual(await realLinks(10, away, 1, { raw: true }), undefined);
-  // The same row, with something above it that did not scroll, links.
-  const apart = await realLinks(10, `\x1b[?1049h\x1b[1;1Hx\x1b[2;1HREADME.md`, 2, { raw: true });
-  assert.deepStrictEqual(Array.from(apart ?? [], l => l.text), ['README.md']);
-  const first = await realLinks(10, `\x1b[?1049h\x1b[1;1HREADME.md`, 1, { raw: true });
-  assert.strictEqual(first, undefined);
-});
