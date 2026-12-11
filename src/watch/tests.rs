@@ -2376,20 +2376,24 @@ fn a_task_an_earlier_run_made_is_adopted_and_no_second_one_is_made() {
     assert_eq!(requests_for(&ctx, &existing), 1);
 }
 
-/// How many requests for the task are in the hub's inbox or its archive.
+/// How many requests for the task are in the hub's inbox or its archive, counting one an ack
+/// is holding. A request is for the task its body's first line names.
 fn requests_for(ctx: &Context, task_id: &str) -> usize {
     let inbox = ctx.state.join("inbox").join(&ctx.repo.slug);
     [inbox.clone(), inbox.join("read")]
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .flat_map(|read| read.flatten())
-        .filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with('.'))
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            e.path().is_file() && (!name.starts_with('.') || name.starts_with(".acking-"))
+        })
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter(|text| {
-            text.lines().any(|l| {
-                l.strip_prefix("## task")
-                    .is_some_and(|id| id.trim() == task_id)
-            })
+            text.split_once("\n---\n\n")
+                .and_then(|(_, body)| body.lines().next())
+                .and_then(|l| l.strip_prefix("## task"))
+                .is_some_and(|id| id.trim() == task_id)
         })
         .count()
 }
@@ -2413,12 +2417,19 @@ fn stopped_after_saving(ctx: &Context, fake: &Fake) -> String {
 
 /// A request for `task_id` as the hub's inbox holds one, put straight into `dir`.
 fn put_request(dir: &std::path::Path, task_id: &str) {
+    put_message(
+        dir,
+        "20260101T000000Z-request.md",
+        &format!("## task          {task_id}\n"),
+    );
+}
+
+/// A request with `body` written the way `adj send` writes one, under `file_name` in `dir`.
+fn put_message(dir: &std::path::Path, file_name: &str, body: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(
-        dir.join("20260101T000000Z-request.md"),
-        format!(
-            "---\nfrom: dashboard\nkind: request\nsubject: x\n---\n## task          {task_id}\n"
-        ),
+        dir.join(file_name),
+        format!("---\nfrom: dashboard\nkind: request\nsubject: x\nat: t\n---\n\n{body}"),
     )
     .unwrap();
 }
@@ -2451,6 +2462,61 @@ fn adopting_a_queued_task_whose_request_the_hub_already_acked_sends_no_second_on
 }
 
 #[test]
+fn a_request_an_interrupted_ack_is_holding_still_counts_as_handed_over() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    // The hub took the message and stopped before filing it: it exists under the holding name.
+    put_message(
+        &ctx.state.join("inbox").join(&ctx.repo.slug),
+        ".acking-1-0-20260101T000000Z-request.md",
+        &format!("## task          {existing}\n"),
+    );
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 1);
+    assert_eq!(
+        std::fs::read_dir(ctx.state.join("inbox").join(&ctx.repo.slug))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_request_for_another_task_that_quotes_this_ones_line_does_not_count() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    put_message(
+        &ctx.state.join("inbox").join(&ctx.repo.slug),
+        "20260101T000000Z-request.md",
+        &format!("## task          other-task\n\nsee also\n## task          {existing}\n"),
+    );
+    let task = picked_up_tasks(&ctx).remove(0);
+    assert!(!task::handed_over(&ctx, &task).unwrap());
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 1);
+}
+
+#[test]
+fn an_inbox_that_cannot_be_read_is_an_error_not_an_absent_request() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    stopped_after_saving(&ctx, &fake);
+    // A file where the inbox directory should be: reading it as a directory fails with
+    // something other than "not found".
+    let inbox = ctx.state.join("inbox").join(&ctx.repo.slug);
+    std::fs::create_dir_all(inbox.parent().unwrap()).unwrap();
+    std::fs::write(&inbox, "in the way").unwrap();
+    let task = picked_up_tasks(&ctx).remove(0);
+    assert!(task::handed_over(&ctx, &task).is_err());
+}
+
+#[test]
 fn a_request_for_another_task_that_shares_a_prefix_does_not_count_as_handed_over() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
@@ -2460,12 +2526,12 @@ fn a_request_for_another_task_that_shares_a_prefix_does_not_count_as_handed_over
         &format!("{existing}-2"),
     );
     let task = picked_up_tasks(&ctx).remove(0);
-    assert!(!task::handed_over(&ctx, &task));
+    assert!(!task::handed_over(&ctx, &task).unwrap());
     let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
     assert_eq!(requests_for(&ctx, &existing), 1);
-    assert!(task::handed_over(&ctx, &task));
+    assert!(task::handed_over(&ctx, &task).unwrap());
 }
 
 #[test]
