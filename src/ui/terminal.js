@@ -90,33 +90,34 @@ function terminalEndText(code, reason) {
 // `(` before it in the URL, as in `(see https://…)`, still ends it.
 const TERMINAL_URL = /(https?|HTTPS?):\/\/(?:[^\s"'!*(){}|\\^<>`]|\([^\s"'!*(){}|\\^<>`]*\))*(?:[^\s"':,.!?{}|\\^~\[\]`()<>]|\([^\s"'!*(){}|\\^<>`]*\))/;
 /* A path to a Markdown file in what the terminal shows, for `onMarkdownPath` (the work view's middle terminal opens it in the viewer panel).
-   The rule is that a whole word is a path, or there is no link: the text is split on whitespace, and a word is a candidate only once one
-   layer of punctuation around it is taken off (an opening `(`, `[`, `<`, quote or backtick with its closer, and at the end `,` `.` `;` `:` `)` and
-   `:line[:col]`, as a compiler or a grep prints it). What is left must end in `.md`, be at most 1024 characters, hold no `://` (a URL is the
-   web-links addon's, so one click does not open two things), no quote or backtick (an apostrophe inside, as in `team's-notes.md`, is part of a
-   name), and not start with `~` (which is not expanded) or with a bracket that was not closed. A word that is not all that gives no link,
-   never a part of it: a link to a different file than the one printed is worse than none. So a path in quotes with a space in it has none.
+   The rule is that a whole word is a path, or there is no link: the text is split on whitespace, and a word is a candidate only once the
+   punctuation around it is taken off, in this order and each once: (a) a sentence's `,` `.` `;` `:` `)` at the end, outside any enclosure;
+   (b) an enclosure, an opening `(`, `[`, `<`, quote or backtick with its matching closer, which is taken off whole and nothing more is taken
+   off its inside (`"docs/a.md,"` is not a path: the comma is part of the name); (c) at most one `:line` or `:line:col`, which is stripped
+   inside an enclosure too (`(docs/a.md:12).` is `docs/a.md`). What is left must end in `.md`, be at most 1024 characters, hold no `://` (a URL
+   is the web-links addon's, so one click does not open two things), no quote, backtick or backslash (an apostrophe inside, as in
+   `team's-notes.md`, is part of a name), and not start with `~` (which is not expanded) or with a bracket that was not closed. A word that is
+   not all that gives no link, never a part of it: a link to a different file than the one printed is worse than none. So a path in quotes
+   with a space in it has none, nor has a word after a backslash (`docs/release\ notes.md`: the space belongs to the name).
    Whether it is a file in the session's worktree is the server's to say. */
 const TERMINAL_PATH_MAX = 1024;
 const TERMINAL_CLOSERS = { '(': ')', '[': ']', '<': '>', '"': '"', "'": "'", '`': '`' };
 
 /* The part of `word` that is the path, as `[from, to)`, or null. */
 function terminalPathOf(word) {
-  if (word.length > TERMINAL_PATH_MAX) return null;
+  if (word.length > TERMINAL_PATH_MAX || word.includes('\\')) return null;
   const closer = TERMINAL_CLOSERS[word[0]];
   let from = 0;
   let to = word.length;
-  let paired = false;
-  for (;;) {
-    const tail = word.slice(from, to);
-    const position = /:\d+(?::\d+)?$/.exec(tail);
-    if (position) to -= position[0].length;
-    else if (closer && !paired && word[to - 1] === closer && to - 1 > from) { to--; from = 1; paired = true; }
-    else if (to > from && /[,.;:)]/.test(word[to - 1])) to--;
-    else break;
-  }
+  // (a) What ends a sentence, but not the closer of the enclosure the word starts with.
+  while (to > 1 && /[,.;:)]/.test(word[to - 1]) && !(closer && word[to - 1] === closer)) to--;
+  // (b) The enclosure, with its closer, if it is closed.
+  if (closer && to > 1 && word[to - 1] === closer) { from = 1; to--; }
+  // (c) One position.
+  const position = /:\d+(?::\d+)?$/.exec(word.slice(Math.max(from, to - 64), to));
+  if (position) to -= position[0].length;
   const path = word.slice(from, to);
-  if (!/\.md$/i.test(path) || path.split('/').pop().length <= 3 || path.length > TERMINAL_PATH_MAX) return null;
+  if (!/\.md$/i.test(path) || path.split('/').pop().length <= 3) return null;
   if (path.includes('://') || /["`]/.test(path) || path[0] === "'" || path.endsWith("'") || /^[~(\[<]/.test(path)) return null;
   return [from, to];
 }
@@ -139,13 +140,17 @@ function terminalWordEnd(word) {
    never closed. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
    start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
    at the end may be inside a word, so the last word gives nothing. */
-function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
+function terminalMarkdownPaths(text, { top = false, bottom = false, joinedAbove = false } = {}) {
   const source = String(text);
   const found = [];
   if (top) return found;
   let quote = '';
+  // Whether the word before ended in a backslash: it escaped the space, so this word is the rest of one name.
+  let escaped = false;
   for (const m of source.matchAll(/\S+/g)) {
     const word = m[0];
+    const continued = escaped;
+    escaped = word.endsWith('\\');
     const end = terminalWordEnd(word);
     if (quote) {
       if (end > 0 && word[end - 1] === quote) quote = '';
@@ -155,11 +160,24 @@ function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
       quote = word[0];
       continue;
     }
-    if (bottom && m.index + word.length === source.length) continue;
+    if (continued || (joinedAbove && m.index === 0) || (bottom && m.index + word.length === source.length)) continue;
     const span = terminalPathOf(word);
     if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
   }
   return found;
+}
+
+/* Whether a buffer row is full to its last cell, as far as can be told: something that is not a blank is in it, or it ends in the one empty cell
+   a wide character left when it did not fit (`next` is the row that follows). tmux repaints a long line with explicit cursor positions, so
+   rows it split are not marked wrapped, and a full row may go on in the next. */
+function terminalRowFull(line, next) {
+  const last = line.getCell(line.length - 1);
+  if (!last) return false;
+  // The second half of a wide character: the character is there.
+  if (last.getWidth() === 0) return true;
+  const chars = last.getChars();
+  if (chars !== '' && chars !== ' ') return true;
+  return chars === '' && next?.getCell(0)?.getWidth() === 2;
 }
 
 /* A buffer row as text, and for each UTF-16 unit of it the first and last cell it covers (1-based, as xterm's link ranges are). A wide
@@ -224,7 +242,17 @@ function terminalMarkdownProvider(term, onPath) {
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
       }
-      const links = terminalMarkdownPaths(text, { top: clippedTop, bottom: clippedBottom }).map(({ start, end, path }) => ({
+      // Rows that tmux split are not marked as wrapped: a full row above the line, or the line's last row full with a row after it, may be
+      // the same line, and the word touching that edge may be the middle of a longer one.
+      const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
+      const below = rowAt(rows[rows.length - 1] + 1);
+      const last = rowAt(rows[rows.length - 1]);
+      const edges = {
+        top: clippedTop,
+        bottom: clippedBottom || (!!below && terminalRowFull(last, below)),
+        joinedAbove: !!above && !clippedTop && terminalRowFull(above, rowAt(rows[0])),
+      };
+      const links = terminalMarkdownPaths(text, edges).map(({ start, end, path }) => ({
         range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
         text: path,
         activate: event => { if (terminalLinkModifier(event)) onPath(path); },

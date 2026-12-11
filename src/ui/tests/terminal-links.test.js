@@ -437,3 +437,61 @@ test('the real-terminal cases of the round-5 review: an apostrophe in a URL word
   assert.deepStrictEqual(rangeOf(named[0]), { start: { x: 5, y: 1 }, end: { x: 24, y: 1 } });
   assert.strictEqual(await realLinks(80, 'https://x/README.md', 1), undefined);
 });
+
+test('the punctuation is taken off in a fixed order, each once: sentence marks, then the enclosure, then one position', () => {
+  for (const text of ['docs/a.md,', 'docs/a.md.', 'docs/a.md;', 'docs/a.md)', 'docs/a.md:', '(docs/a.md)', '(docs/a.md).', '(docs/a.md),', '"docs/a.md",', '"docs/a.md".',
+    '`docs/a.md`', '`docs/a.md`.', "'docs/a.md'", '[docs/a.md]', '<docs/a.md>', '(docs/a.md:12).', 'docs/a.md:12', 'docs/a.md:12:3', 'docs/a.md:12:3.', 'docs/a.md:12:', '"docs/a.md:12"']) {
+    assert.deepStrictEqual(found(text), ['docs/a.md'], text);
+  }
+  // Inside an enclosure only a position comes off: the comma is part of the name there.
+  for (const text of ['"docs/a.md,"', '(docs/a.md.)', '"docs/a.md;"', '`docs/a.md)`']) assert.deepStrictEqual(found(text), [], text);
+  // One position, of one or two numbers: not three.
+  assert.deepStrictEqual(found('spec.md:12:3'), ['spec.md']);
+  assert.deepStrictEqual(found('spec.md:12'), ['spec.md']);
+  for (const text of ['spec.md:12:3:4', 'spec.md:1:2:3:4', 'spec.md:x', 'spec.md:12:x']) assert.deepStrictEqual(found(text), [], text);
+  // A closer with no opener is a sentence mark; an opener with no closer is no path.
+  assert.deepStrictEqual(found('docs/a.md)'), ['docs/a.md']);
+  assert.deepStrictEqual(found('(docs/a.md'), []);
+  const [m] = load(true).paths('x "docs/a.md:12",');
+  assert.deepStrictEqual({ start: m.start, end: m.end }, { start: 3, end: 12 });
+});
+
+test('a space that a backslash escapes belongs to the name: that word and the ones chained to it give no link', () => {
+  assert.deepStrictEqual(found('cat docs/release\\ notes.md'), []);
+  assert.deepStrictEqual(found('cat docs/a\\ b\\ c.md'), []);
+  assert.deepStrictEqual(found('cat docs/a\\ b\\ c.md d/e.md'), ['d/e.md']);
+  assert.deepStrictEqual(found('cat dir\\ with\\ spaces/notes.md'), []);
+  assert.deepStrictEqual(found('C:\\docs\\a.md'), []);
+  assert.deepStrictEqual(found('echo a\\ b.md; cat x/y.md'), ['x/y.md']);
+  assert.deepStrictEqual(found('docs/a.md docs/b.md'), ['docs/a.md', 'docs/b.md']);
+});
+
+/* tmux paints a long line with explicit cursor positions (CSI row;col H), so the rows it splits are not marked wrapped. */
+const at = (row, text) => `\x1b[${row};1H${text}`;
+
+test('rows tmux split without a wrap mark are treated as if they might be one line at a full row\'s edge', async () => {
+  // The URL fills the 20 columns of row 1, and `README.md` is at column 1 of row 2: it may be the rest of the URL.
+  const url = `${at(1, 'https://example.org/')}${at(2, 'README.md')}`;
+  assert.strictEqual(await realLinks(20, url, 2), undefined);
+  assert.strictEqual(await realLinks(20, url, 1), undefined);
+  // A plain path split the same way: the first word of the row below and the last word of the full row above give nothing.
+  const split = `${at(1, 'cat ' + 'a/'.repeat(8))}${at(2, 'README.md')}`;
+  assert.strictEqual(await realLinks(20, split, 2), undefined);
+  assert.strictEqual(await realLinks(20, split, 1), undefined);
+  // A word in the middle of a full row is whole, and a row that does not reach the last column is a line of its own.
+  const middle = await realLinks(20, `${at(1, 'x docs/a.md  and then')}${at(2, 'y')}`, 1);
+  assert.deepStrictEqual(Array.from(middle ?? [], l => l.text), ['docs/a.md']);
+  const short = await realLinks(20, `${at(1, 'see docs/a.md')}${at(2, 'README.md')}`, 1);
+  assert.deepStrictEqual(Array.from(short ?? [], l => l.text), ['docs/a.md']);
+  const below = await realLinks(20, `${at(1, 'see docs/a.md')}${at(2, 'README.md')}`, 2);
+  assert.deepStrictEqual(Array.from(below ?? [], l => l.text), ['README.md']);
+  // The row above ends in blanks (a full row two rows up does not matter): the first word of the row is its own.
+  const apart = await realLinks(20, `${at(1, 'full row, 12345678')}${at(2, 'x')}${at(3, 'README.md')}`, 3);
+  assert.deepStrictEqual(Array.from(apart ?? [], l => l.text), ['README.md']);
+});
+
+test('a row that ends in the empty cell a wide character left counts as full', async () => {
+  // 10 columns: `see docs/` and one empty cell, then 設計.md placed at the next row by hand: it may be the rest of `docs/`.
+  const text = `${at(1, 'see docs/')}${at(2, '設計.md')}`;
+  assert.strictEqual(await realLinks(10, text, 2), undefined);
+});
