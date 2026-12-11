@@ -61,9 +61,9 @@ is one example. The solid chain shows the order, not who calls whom: `lifecycle`
 `jules` or `gate`, for instance. Inside `transport` the arrows drawn are the only ones that exist:
 `mcp` never names `cli`, and `board_http` names only `wording` (convention, no check).
 
-`board` has six public submodules: `board::hub` and `board::session` (what a person runs from the
+`board` has nine public submodules on unix and eight elsewhere (`board::emulator` is unix only): `board::hub` and `board::session` (what a person runs from the
 page), `board::worktree` (adding, listing and removing linked worktrees), `board::review` (asking for a read of a PR, closing its reader, the sync that closes finished readers, and starting the code-review hub), `board::view`
-(the read model) and `board::jobs` (background work). The rest of `board`
+(the read model), `board::jobs` (background work), `board::watch_actions` (what a person does to a watch from the page: add one or change its condition, and have the hub asked to make a query for it), `board::watch_signal` (telling the hub that a watch has something for it, as a message in its inbox) and `board::emulator` (the emulator panel's operations: the overview, starting, stopping and dismissing a start; `Env` says where to look and `LAUNCHES` holds the starts of the process). The rest of `board`
 (`daemon`, `resident`, `server`, `dedicated`, `check_machine`, `token`, `url`, `last_lines`, `model`) is private and
 re-exported from `src/board.rs`.
 
@@ -304,7 +304,7 @@ sent until it closes, since closing with that unread resets the connection and t
 at `/api/emulators/screen?id=<id>` (`board_http/emulator.rs`, unix only) sends the screen of one as PNG frames and takes touches and the keys back, home and recents. Both are the resident's alone
 (`Route::Emulators` is `resident_only`). The server speaks gRPC to the emulator's loopback port with the token from its file (`infra::grpc` over `infra::h2`, `hpack` and `protobuf`, none of it with a dependency), and
 the page sees neither. The id is checked for its shape and looked up in a fresh listing before the handshake (400, 404). After it the close codes are 4404 (gone from the list), 4401 (the token was refused), 4503 (not
-reachable, or the file offers no control) and 4410 (it was there and has gone or failed while the view ran: its stream ended, an input call failed, or the connection broke); at most 4 views are open at once, apart from the terminals' 8. `GET /api/emulators` (`board_http/emulator_ctl.rs`) answers `{emulators, avds, sdk}`: the emulators that run (id, name, the AVD, whether they can be shown), each AVD with whether it runs, is being started or failed (the exit status and the end of its log), and whether an emulator program was found. `POST /api/emulators/launch {avd}` starts an AVD from that list (202; 404 unknown, 409 running or being started, 503 no SDK or 4 starts under way) and `POST /api/emulators/stop {id}` asks the emulator of a fresh discovery to shut down (gRPC `setVmState` SHUTDOWN); both need the token as a header and our Origin, as every POST does. The `others` routes are in [PRs others asked you to review](#prs-others-asked-you-to-review);
+reachable, or the file offers no control) and 4410 (it was there and has gone or failed while the view ran: its stream ended, an input call failed, or the connection broke); at most 4 views are open at once, apart from the terminals' 8. `GET /api/emulators` (`board::emulator::overview`, worded by `board_http/emulator_ctl.rs`, which also maps the other operations' outcomes to the statuses below) answers `{emulators, avds, sdk}`: the emulators that run (id, name, the AVD, whether they can be shown), each AVD with whether it runs, is being started or failed (the exit status and the end of its log), and whether an emulator program was found. `POST /api/emulators/launch {avd}` starts an AVD from that list (202; 404 unknown, 409 running or being started, 503 no SDK or 4 starts under way) and `POST /api/emulators/stop {id}` asks the emulator of a fresh discovery to shut down (gRPC `setVmState` SHUTDOWN); both need the token as a header and our Origin, as every POST does. The `others` routes are in [PRs others asked you to review](#prs-others-asked-you-to-review);
 the sync runs on the connection's own thread, as the resident gives each connection one. `GET /api/work` is the work
 under way in every repository as one document (`board/view/work.rs`): it reads one carrier board per
 repository (the repository's own board, which lists its parent-task hubs' sessions and tasks too,
@@ -447,7 +447,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `boards/<slug>.json`, `server.json` | the resident's address book and record | registry (`store.rs`) |
 | `agent-sessions/<session id>.json` (+ `.lock`, `.json.broken`) | what one agent session's hooks last said | registry (`store.rs`) |
 | `agent-sessions/messages/<session id>.json` | the whole last message of a session, when the row had to cut it | registry (`store.rs`) |
-| `emulator-logs/<AVD>-<pid>-<attempt>.log` | the output of an emulator the board started (the last attempt of each AVD is kept) | board_http (`emulator_ctl.rs`, `infra::avd`) |
+| `emulator-logs/<AVD>-<pid>-<attempt>.log` | the output of an emulator the board started (the last attempt of each AVD is kept) | `board::emulator` (`infra::avd`) |
 | `agent-hooks/claude-<digest>.json` | the hook settings passed with `--settings`, one per `adj` binary | lifecycle (`write_agent_hooks.rs`) |
 | `inbox/<slug>/`, `inbox/<slug>/read/` | messages to the hub, read ones archived | mail (`store.rs`) |
 | `tasks/<slug>/<id>.json` (+ `<id>.lock`) | task records | task (`store.rs`) |
