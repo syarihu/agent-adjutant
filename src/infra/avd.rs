@@ -738,7 +738,7 @@ const UNREADABLE: &str = "the start's record cannot be read";
 impl Claim {
     /// The start is under way. Of this process's own it is the table that knows; of another's, whether its child
     /// (before there is one, its launcher) is alive.
-    fn is_live(&self, name: &str, own: &Launches) -> bool {
+    pub fn is_live(&self, name: &str, own: &Launches) -> bool {
         if self.launcher == std::process::id() {
             own.is_launching(name)
         } else {
@@ -781,8 +781,11 @@ pub enum ChildState {
 
 /// What the claim file of an AVD amounts to.
 pub enum Holding {
-    /// No claim, one that says the emulator came up, or the AVD runs.
+    /// No claim, or the AVD runs.
     Nothing,
+    /// A claim that says the emulator came up (and the AVD is not in the list now): whether that emulator is still
+    /// there is for the list to say.
+    Up(Claim),
     /// A start under way.
     Live(Claim),
     /// A start whose child is gone and whose emulator was not seen.
@@ -803,7 +806,7 @@ pub fn holding(dir: &Path, name: &str, running: &[String], own: &Launches) -> Ho
         // Whatever the file is, an AVD that runs is not being started.
         _ if runs => Holding::Nothing,
         None => Holding::Unreadable,
-        Some(c) if c.up => Holding::Nothing,
+        Some(c) if c.up => Holding::Up(c),
         Some(c) if c.is_live(name, own) => Holding::Live(c),
         Some(c) => Holding::Dead(c),
     }
@@ -1063,6 +1066,15 @@ impl Launches {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(name.to_string(), (attempt, text));
         }
+    }
+
+    /// The attempt of this process's latest start of `name`.
+    pub fn latest_attempt(&self, name: &str) -> Option<u64> {
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .copied()
     }
 
     /// Where the child of this process's latest start of `name` stands, read as one: the end that was recorded for it,

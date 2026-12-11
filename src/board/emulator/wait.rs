@@ -158,6 +158,12 @@ fn look(
     {
         return Ok(Some(WaitOutcome::Failed(Failure::Exited(text))));
     }
+    #[cfg(test)]
+    BETWEEN_THE_READS.with(|hook| {
+        if let Some(run) = hook.borrow_mut().take() {
+            run();
+        }
+    });
     let found = env.running().map_err(|_| WaitError::Discovery)?;
     avd::check_claims(&env.claims).map_err(|_| WaitError::Discovery)?;
     let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
@@ -173,15 +179,27 @@ fn look(
                     id: e.id.clone(),
                     serial: e.adb_serial().unwrap_or_default(),
                 };
-                match booted(e, deadline, probe) {
-                    Some(true) => return Ok(Some(WaitOutcome::Booted(up))),
-                    None => return Ok(Some(WaitOutcome::Running(up))),
-                    Some(false) => {}
+                let outcome = match booted(e, deadline, probe) {
+                    Some(true) => Some(WaitOutcome::Booted(up)),
+                    None => Some(WaitOutcome::Running(up)),
+                    Some(false) => None,
+                };
+                if let Some(outcome) = outcome {
+                    // The end of the followed start's child may have been recorded since it was last asked, and the
+                    // emulator found be a later start's: it is asked again before an emulator is handed out.
+                    if let Some(attempt) = progress.own
+                        && let Some(text) = launches.ended_text_of(avd, attempt)
+                    {
+                        return Ok(Some(WaitOutcome::Failed(Failure::Exited(text))));
+                    }
+                    return Ok(Some(outcome));
                 }
             }
             Ok(None)
         }
-        None if progress.seen => Ok(vanished(env, launches, avd).map(WaitOutcome::Failed)),
+        None if progress.seen => {
+            Ok(vanished(env, launches, avd, progress).map(WaitOutcome::Failed))
+        }
         None => ended(env, launches, avd, &running_avds, progress),
     }
 }
@@ -213,9 +231,8 @@ fn booted(e: &Emulator, deadline: Instant, probe: bool) -> Option<bool> {
 /// where that is this process's and is known, else what its start's log ends with. The end of a child is recorded a
 /// moment after its emulator has gone, so for a child of this process the wait goes on (`None`) until it is, for as
 /// long as the time given lasts: its own child is never told as another's.
-fn vanished(env: &Env, launches: &Launches, avd: &str) -> Option<Failure> {
-    let ours = avd::read_claim(&env.claims, avd).is_some_and(|c| c.is_ours());
-    if ours {
+fn vanished(env: &Env, launches: &Launches, avd: &str, progress: &Progress) -> Option<Failure> {
+    if local_child(env, launches, avd, progress) {
         // One read of where the child stands, so that its end is not missed between two.
         return match launches.child_state(avd) {
             ChildState::Ended(text) => Some(Failure::Exited(text)),
@@ -228,6 +245,32 @@ fn vanished(env: &Env, launches: &Launches, avd: &str) -> Option<Failure> {
     Some(Failure::NotOurChild {
         tail: avd::start_log(&env.claims, avd).and_then(|d| d.tail),
     })
+}
+
+/// Whether what this process knows of its own child is what the wait is about: a wait that follows a start of this
+/// process always, any other only while the current claim is the one of this process's latest start (another
+/// process's start of the AVD, which replaced it, has a child that this process knows nothing of).
+fn local_child(env: &Env, launches: &Launches, avd: &str, progress: &Progress) -> bool {
+    if progress.own.is_some() {
+        return true;
+    }
+    let Some(claim) = avd::read_claim(&env.claims, avd) else {
+        return false;
+    };
+    claim.is_ours()
+        && launches.latest_attempt(avd).is_some_and(|attempt| {
+            claim.log == avd::log_path(&env.logs, avd, attempt).display().to_string()
+        })
+}
+
+/// The child of the start of `claim` is still there: of this process's own start, what the table holds; of another
+/// process's, whether its pid is alive.
+fn child_there(launches: &Launches, avd: &str, claim: &Claim) -> bool {
+    if claim.is_ours() {
+        launches.child_state(avd) == ChildState::Held
+    } else {
+        claim.is_live(avd, launches)
+    }
 }
 
 /// What a wait for an AVD that does not run yet is told when there is nothing more to wait for: `None` while a
@@ -245,12 +288,14 @@ fn ended(
     }
     // The child of this process's start ended while this wait ran, whatever became of the table's row (a look at
     // discovery may have cleared it): the end that was recorded for that attempt is the answer.
-    match launches.child_state(avd) {
-        ChildState::Ended(text) if !progress.ended_before => {
-            return Ok(Some(WaitOutcome::Failed(Failure::Exited(text))));
+    if local_child(env, launches, avd, progress) {
+        match launches.child_state(avd) {
+            ChildState::Ended(text) if !progress.ended_before => {
+                return Ok(Some(WaitOutcome::Failed(Failure::Exited(text))));
+            }
+            ChildState::Held => return Ok(None),
+            _ => {}
         }
-        ChildState::Held => return Ok(None),
-        _ => {}
     }
     // The end of another process's start is newer than a failure of this one's: a start replaces the claim.
     let failed = |tail| Ok(Some(WaitOutcome::Failed(Failure::NotOurChild { tail })));
@@ -260,6 +305,17 @@ fn ended(
         Holding::Live(c) => {
             progress.observed = Some(c);
             return Ok(None);
+        }
+        // The emulator of this start came up, and was not in the list read a moment ago: it may have come up since
+        // (the claim is marked by whoever finds it running), so the list is read again. Where it is still not there
+        // and the start's child is, it is looked for until the time is up and the start is not said to have been none.
+        // (A start whose child is gone is the record of an emulator that has come and gone.)
+        Holding::Up(c) => {
+            let again = env.running().map_err(|_| WaitError::Discovery)?;
+            if again.iter().any(|e| e.avd.as_deref() == Some(avd)) || child_there(launches, avd, &c)
+            {
+                return Ok(None);
+            }
         }
         _ => {}
     }
@@ -277,6 +333,13 @@ fn ended(
         Some(why) => WaitOutcome::Failed(Failure::Exited(why)),
         None => WaitOutcome::NotStarted,
     }))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test runs something between a look's first check of the followed start and its read of the lists.
+    static BETWEEN_THE_READS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -743,7 +806,12 @@ mod tests {
     #[test]
     fn a_start_of_another_process_seen_under_way_that_is_gone_when_next_looked_at_is_a_failure() {
         let d = dirs(1, true);
-        let other = std::os::unix::process::parent_id();
+        // Another process's child, which goes after its claim has been marked and before the emulator shows.
+        let mut theirs = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let other = theirs.id();
         let log = d.env.logs.parent().unwrap().join("theirs.log");
         std::fs::write(&log, "it went\n").unwrap();
         let mut claim = Claim {
@@ -764,6 +832,9 @@ mod tests {
             let tmp = file.with_extension("tmp");
             std::fs::write(&tmp, serde_json::to_vec(&claim).unwrap()).unwrap();
             std::fs::rename(&tmp, &file).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = theirs.kill();
+            let _ = theirs.wait();
         });
         let outcome = wait(
             &d.env,
@@ -892,5 +963,153 @@ mod tests {
             wait(&d.env, launches, "Tablet_API_35", soon, FAST).unwrap(),
             WaitOutcome::Booted(_)
         ));
+    }
+
+    #[test]
+    fn the_end_of_the_followed_child_recorded_between_the_two_reads_is_not_missed() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut d = dirs(serve_status(booted_message(true)), true);
+        let slow = d.env.logs.parent().unwrap().join("slow");
+        std::fs::write(&slow, "#!/bin/sh\nsleep 0.6\necho 'it went'\nexit 3\n").unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d.env.binary = Some(slow);
+        let launches = leak();
+        let started = launch(&d.env, launches, "Tablet_API_35").unwrap();
+        let port = std::fs::read_to_string(
+            d.env
+                .emulators
+                .as_ref()
+                .unwrap()
+                .join(format!("pid_{}.ini", std::process::id())),
+        )
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("grpc.port=").map(str::to_string))
+        .unwrap();
+        let other = std::os::unix::process::parent_id();
+        let ini = d
+            .env
+            .emulators
+            .as_ref()
+            .unwrap()
+            .join(format!("pid_{other}.ini"));
+        // After the check of the followed start and before the lists are read: the child ends and is recorded, and
+        // somebody else's start of the AVD announces an emulator that has booted.
+        BETWEEN_THE_READS.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                let until = Instant::now() + Duration::from_secs(10);
+                while launches.ended_text("Tablet_API_35").is_none() {
+                    assert!(Instant::now() < until);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::fs::write(
+                    ini,
+                    format!(
+                        "avd.id=Tablet_API_35\nport.serial=5556\ngrpc.port={port}\ngrpc.token=sEcReT\n"
+                    ),
+                )
+                .unwrap();
+            }));
+        });
+        match wait_for_start(
+            &d.env,
+            launches,
+            "Tablet_API_35",
+            started,
+            Duration::from_secs(5),
+            FAST,
+        )
+        .unwrap()
+        {
+            WaitOutcome::Failed(Failure::Exited(why)) => {
+                assert!(why.contains("status 3") && why.contains("it went"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_claim_marked_up_whose_child_is_there_is_looked_for_and_not_said_to_be_no_start() {
+        let d = dirs(1, true);
+        let other = std::os::unix::process::parent_id();
+        std::fs::create_dir_all(&d.env.claims).unwrap();
+        let mut claim = Claim {
+            launcher: other,
+            child: Some(other),
+            started_at: 1,
+            log: "x.log".to_string(),
+            up: true,
+        };
+        std::fs::write(
+            d.env.claims.join("Tablet_API_35.json"),
+            serde_json::to_vec(&claim).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            wait(
+                &d.env,
+                leak(),
+                "Tablet_API_35",
+                Duration::from_millis(200),
+                FAST
+            )
+            .unwrap(),
+            WaitOutcome::Booting
+        );
+        // The record of an emulator that has come and gone: its child is not there.
+        let gone = {
+            let mut c = std::process::Command::new("true").spawn().unwrap();
+            let pid = c.id();
+            c.wait().unwrap();
+            pid
+        };
+        claim.launcher = gone;
+        claim.child = Some(gone);
+        std::fs::write(
+            d.env.claims.join("Tablet_API_35.json"),
+            serde_json::to_vec(&claim).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            wait(&d.env, leak(), "Tablet_API_35", NOW, FAST).unwrap(),
+            WaitOutcome::NotStarted
+        );
+    }
+
+    #[test]
+    fn a_plain_wait_judges_by_the_current_claim_when_that_is_another_processes_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut d = dirs(1, true);
+        let quick = d.env.logs.parent().unwrap().join("quick");
+        std::fs::write(&quick, "#!/bin/sh\nsleep 0.4\nexit 3\n").unwrap();
+        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d.env.binary = Some(quick);
+        let launches = leak();
+        launch(&d.env, launches, "Tablet_API_35").unwrap();
+        // Another process has started the same AVD since: its claim is the file, and its child is there.
+        let other = std::os::unix::process::parent_id();
+        let theirs = Claim {
+            launcher: other,
+            child: Some(other),
+            started_at: 5,
+            log: "theirs.log".to_string(),
+            up: false,
+        };
+        let file = d.env.claims.join("Tablet_API_35.json");
+        let tmp = file.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_vec(&theirs).unwrap()).unwrap();
+        std::fs::rename(&tmp, &file).unwrap();
+        // This process's old child ends during the wait, which says nothing of the other start.
+        assert_eq!(
+            wait(
+                &d.env,
+                launches,
+                "Tablet_API_35",
+                Duration::from_millis(900),
+                FAST
+            )
+            .unwrap(),
+            WaitOutcome::Booting
+        );
     }
 }
