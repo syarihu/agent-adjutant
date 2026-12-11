@@ -60,6 +60,7 @@ const MV_REASONS = {
   'not-regular': '通常のファイルではないため開けません',
   'too-large': 'ファイルが 1 MiB を超えているため開けません',
   'not-utf8': 'UTF-8 のテキストではないため開けません',
+  'bad-path': 'パスが文字として正しくないため開けません',
 };
 
 /* What the person is told when the server refuses. `answer` is its JSON, `{ error, reason }`. The words come from `reason`, which only the

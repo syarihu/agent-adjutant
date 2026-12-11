@@ -168,7 +168,9 @@ function md(src, opts = {}) {
       .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
       .replace(/\*([^*]+)\*/g, '<i>$1</i>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      // The link's text holds no `[` and both parts are bounded, so a line of unmatched `[` (or of `[a](https://` with no end) costs each `[` a
+      // bounded look, not a scan to the end of the line: the time is linear in the line, not in its square.
+      .replace(/\[([^\[\]]{1,1000})\]\((https?:\/\/[^\s)]{1,2048})\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   }
 
   let nonBlank = -1;

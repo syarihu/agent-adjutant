@@ -91,6 +91,7 @@ test('each refusal of the file is worded by its reason, and the one outside the 
   assert.match(words(400, 'not-utf8'), /UTF-8/);
   assert.match(words(400, 'not-regular'), /通常のファイル/);
   assert.match(words(400, 'not-markdown'), /\.md/);
+  assert.match(words(400, 'bad-path'), /パス/);
 });
 
 test('an answer with no reason known (a refused token, a server of another version) is shown as the server said it, never as a refusal of the file', () => {

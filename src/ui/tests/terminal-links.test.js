@@ -469,7 +469,7 @@ test('a space that a backslash escapes belongs to the name: that word and the on
 /* tmux paints a long line with explicit cursor positions (CSI row;col H), so the rows it splits are not marked wrapped. */
 const at = (row, text) => `\x1b[${row};1H${text}`;
 
-test('rows tmux split without a wrap mark are treated as if they might be one line at a full row\'s edge', async () => {
+test('rows tmux split without a wrap mark: a line that may be a part of a longer one gives no link at all', async () => {
   // The URL fills the 20 columns of row 1, and `README.md` is at column 1 of row 2: it may be the rest of the URL.
   const url = `${at(1, 'https://example.org/')}${at(2, 'README.md')}`;
   assert.strictEqual(await realLinks(20, url, 2), undefined);
@@ -478,9 +478,9 @@ test('rows tmux split without a wrap mark are treated as if they might be one li
   const split = `${at(1, 'cat ' + 'a/'.repeat(8))}${at(2, 'README.md')}`;
   assert.strictEqual(await realLinks(20, split, 2), undefined);
   assert.strictEqual(await realLinks(20, split, 1), undefined);
-  // A word in the middle of a full row is whole, and a row that does not reach the last column is a line of its own.
-  const middle = await realLinks(20, `${at(1, 'x docs/a.md  and then')}${at(2, 'y')}`, 1);
-  assert.deepStrictEqual(Array.from(middle ?? [], l => l.text), ['docs/a.md']);
+  // The whole line is given up, not just its word at the edge: a full row may be the middle of a longer line.
+  assert.strictEqual(await realLinks(20, `${at(1, 'x docs/a.md and then')}${at(2, 'y')}`, 1), undefined);
+  // A row that does not reach the last column is a line of its own.
   const short = await realLinks(20, `${at(1, 'see docs/a.md')}${at(2, 'README.md')}`, 1);
   assert.deepStrictEqual(Array.from(short ?? [], l => l.text), ['docs/a.md']);
   const below = await realLinks(20, `${at(1, 'see docs/a.md')}${at(2, 'README.md')}`, 2);
@@ -494,4 +494,19 @@ test('a row that ends in the empty cell a wide character left counts as full', a
   // 10 columns: `see docs/` and one empty cell, then 設計.md placed at the next row by hand: it may be the rest of `docs/`.
   const text = `${at(1, 'see docs/')}${at(2, '設計.md')}`;
   assert.strictEqual(await realLinks(10, text, 2), undefined);
+});
+
+test('a line that tmux may have split gives no link on either row: a half before a wide character, and a quote carried from above', async () => {
+  // 10 columns: `report.md` leaves the tenth cell empty and 設計.md starts the next row, so it may be `report.md設計.md`.
+  const wide = `${at(1, 'report.md')}${at(2, '設計.md')}`;
+  assert.strictEqual(await realLinks(10, wide, 1), undefined);
+  assert.strictEqual(await realLinks(10, wide, 2), undefined);
+  // 12 columns: the quote opened at the end of row 1 is still open in row 2, where `draft.md` is the middle of one thing.
+  const quote = `${at(1, 'cat "1234567')}${at(2, 'x draft.md z')}`;
+  assert.strictEqual(await realLinks(12, quote, 1), undefined);
+  assert.strictEqual(await realLinks(12, quote, 2), undefined);
+  // Rows that are not full link as before, whatever is on the rows around them.
+  const apart = `${at(1, 'cat "1234')}${at(2, 'x draft.md')}${at(3, 'docs/a.md')}`;
+  assert.deepStrictEqual(Array.from(await realLinks(12, apart, 2) ?? [], l => l.text), ['draft.md']);
+  assert.deepStrictEqual(Array.from(await realLinks(12, apart, 3) ?? [], l => l.text), ['docs/a.md']);
 });

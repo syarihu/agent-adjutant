@@ -123,3 +123,22 @@ test('md is linear in the size of the text: a 1 MiB list with a blank line betwe
   assert.strictEqual(md('- a\n\n- b'), '<ul><li>a</li><li>b</li></ul>');
   assert.strictEqual(md('- a\n\n\n\ntext'), '<ul><li>a</li></ul><p>text</p>');
 });
+
+test('md draws a link as before, and a long line of unmatched brackets takes no longer than any other line', () => {
+  assert.strictEqual(md('[a](https://x.example/p?q=1)'), '<p><a href="https://x.example/p?q=1" target="_blank" rel="noopener noreferrer">a</a></p>');
+  assert.ok(md('see [docs](https://a.example) and [more](http://b.example/c)').includes('>docs</a>'));
+  // Relative links and images stay text.
+  assert.ok(!md('[a](docs/a.md)').includes('<a '));
+  assert.ok(md('![alt](https://x.example/i.png)').includes('!<a '));
+  for (const [name, line] of [['[', '['.repeat(1 << 20)], ['[a](', '[a]('.repeat(1 << 18)], ['[a](https://', '[a](https://'.repeat(90000)], ['[a [b', '[a [b'.repeat(200000)]]) {
+    const started = Date.now();
+    md(line);
+    assert.ok(Date.now() - started < 1500, `${name}: ${Date.now() - started} ms`);
+  }
+  // The other inline marks over a long line.
+  for (const mark of ['**a', '*a', '~~a', '`a', '**', '`']) {
+    const started = Date.now();
+    md(mark.repeat(1 << 19));
+    assert.ok(Date.now() - started < 1500, `${mark}: ${Date.now() - started} ms`);
+  }
+});

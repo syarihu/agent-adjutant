@@ -122,6 +122,16 @@ pub(super) fn serve_session_markdown(
             403,
             json!({ "error": "a file is read through the board page" }),
         )
+    } else if req
+        .param("path")
+        .is_some_and(|path| path.contains('\u{FFFD}'))
+    {
+        // Before any lookup. The query is decoded lossily, so a byte that is not UTF-8 arrives as U+FFFD, which is also what a file name
+        // may hold; the two cannot be told apart here, and a name with that character is too rare to be worth a guess.
+        (
+            400,
+            json!({ "error": "path is not valid UTF-8", "reason": "bad-path" }),
+        )
     } else if let Some(path) = req.param("path") {
         match session_markdown(server, id, path) {
             Ok(read) => (

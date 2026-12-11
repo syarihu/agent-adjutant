@@ -2750,6 +2750,36 @@ mod session_markdown {
         }
     }
 
+    /// The request as the socket reader parses it, so that the query is decoded as it is for a browser's.
+    fn read_raw(raw: &str) -> Request {
+        crate::infra::http::read_request(&mut std::io::BufReader::new(raw.as_bytes()))
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_path_with_a_replacement_character_is_refused_before_any_lookup() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, main, _dir) = board_with_worker(&sandbox, true);
+        // A file really named with U+FFFD, which `%FF` decodes to (the decoding is lossy): it is refused too, as the two cannot be told apart.
+        std::fs::write(main.join("\u{FFFD}.md"), "x").unwrap();
+        std::fs::write(main.join("設計.md"), "y").unwrap();
+        let get = |path: &str| {
+            let raw = format!(
+                "GET /api/sessions/worker-main/markdown?path={path} HTTP/1.1\r\nX-Adjutant-Token: secret\r\n\r\n"
+            );
+            answered(&server, &read_raw(&raw))
+        };
+        for bad in ["%FF.md", "a%C3.md", "%EF%BF%BD.md"] {
+            let (status, _, body) = get(bad);
+            assert_eq!(status, "HTTP/1.1 400 Bad Request", "{bad}: {body}");
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(json["reason"], "bad-path", "{bad}");
+        }
+        // A name in UTF-8 is read.
+        assert_eq!(get("%E8%A8%AD%E8%A8%88.md").0, "HTTP/1.1 200 OK");
+    }
+
     #[test]
     fn a_refused_token_has_no_reason_so_the_page_cannot_word_it_as_a_file_refusal() {
         let sandbox = crate::testing::Sandbox::empty();

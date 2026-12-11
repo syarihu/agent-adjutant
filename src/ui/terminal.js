@@ -140,7 +140,7 @@ function terminalWordEnd(word) {
    never closed. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
    start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
    at the end may be inside a word, so the last word gives nothing. */
-function terminalMarkdownPaths(text, { top = false, bottom = false, joinedAbove = false } = {}) {
+function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   const source = String(text);
   const found = [];
   if (top) return found;
@@ -160,7 +160,7 @@ function terminalMarkdownPaths(text, { top = false, bottom = false, joinedAbove 
       quote = word[0];
       continue;
     }
-    if (continued || (joinedAbove && m.index === 0) || (bottom && m.index + word.length === source.length)) continue;
+    if (continued || (bottom && m.index + word.length === source.length)) continue;
     const span = terminalPathOf(word);
     if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
   }
@@ -177,21 +177,29 @@ function terminalRowFull(line, next) {
   if (last.getWidth() === 0) return true;
   const chars = last.getChars();
   if (chars !== '' && chars !== ' ') return true;
-  return chars === '' && next?.getCell(0)?.getWidth() === 2;
+  return terminalPadded(line, next);
+}
+
+/* Whether the row ends in the one empty cell that a wide character left when it did not fit and went to `next` (the row after, wrapped or not):
+   the last cell is empty, the one before it holds something (a row of blanks is not a row that something was cut from), and `next` starts with
+   a wide character. */
+function terminalPadded(line, next) {
+  if (!next || line.length < 2) return false;
+  const end = line.getCell(line.length - 1);
+  const before = line.getCell(line.length - 2);
+  const head = next.getCell(0);
+  if (!end || !before || !head || end.getWidth() !== 1 || end.getChars() !== '' || head.getWidth() !== 2) return false;
+  return before.getWidth() === 0 || (before.getChars() !== '' && before.getChars() !== ' ');
 }
 
 /* A buffer row as text, and for each UTF-16 unit of it the first and last cell it covers (1-based, as xterm's link ranges are). A wide
    character (Japanese text) takes two cells, so an offset into the text is not a column. An empty cell reads as a space (a printed space is
-   a character of its own, and a tab leaves empty cells that are blanks between words), except for the one cell xterm leaves empty at the end of
-   a row when a wide character did not fit and went to the next row (`next` is that row): the text goes on from there as if the cell were
-   not there. Every other empty cell is a space: when in doubt the words stay apart. */
+   a character of its own, and a tab leaves empty cells that are blanks between words), except for the one cell left empty at the end of a row
+   when a wide character did not fit and went to the next row (`next` is that row, wrapped or not, as tmux's repaint does not mark it): the text
+   goes on from there as if the cell were not there. Every other empty cell is a space: when in doubt the words stay apart. */
 function terminalLineCells(line, next = null) {
   let last = line.length;
-  if (next && last > 0) {
-    const end = line.getCell(last - 1);
-    const head = next.getCell(0);
-    if (end && head && end.getWidth() === 1 && end.getChars() === '' && head.getWidth() === 2) last--;
-  }
+  if (terminalPadded(line, next)) last--;
   let text = '';
   const from = [];
   const to = [];
@@ -232,26 +240,21 @@ function terminalMarkdownProvider(term, onPath) {
       const rowAt = i => term.buffer.active.getLine(i);
       if (!rowAt(y - 1)) return callback(undefined);
       const { rows, clippedTop, clippedBottom } = terminalLogicalRows(rowAt, y - 1);
+      // Rows that tmux split are not marked as wrapped, so a line whose first row follows a full row, or whose last row is full and is followed
+      // by a row, may be a part of a longer line: what is read of it may begin or end inside a word or a quote. It gives no link at all.
+      const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
+      const below = rowAt(rows[rows.length - 1] + 1);
+      if (!clippedTop && above && terminalRowFull(above, rowAt(rows[0]))) return callback(undefined);
+      if (below && terminalRowFull(rowAt(rows[rows.length - 1]), below)) return callback(undefined);
       // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
       let text = '';
       const unit = [];
       for (const i of rows) {
-        // The next row is the real one, also past the rows read: a wide character that went to it left a padding cell here, whatever the window.
-        const following = rowAt(i + 1);
-        const cells = terminalLineCells(rowAt(i), following?.isWrapped ? following : null);
+        const cells = terminalLineCells(rowAt(i), rowAt(i + 1));
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
       }
-      // Rows that tmux split are not marked as wrapped: a full row above the line, or the line's last row full with a row after it, may be
-      // the same line, and the word touching that edge may be the middle of a longer one.
-      const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
-      const below = rowAt(rows[rows.length - 1] + 1);
-      const last = rowAt(rows[rows.length - 1]);
-      const edges = {
-        top: clippedTop,
-        bottom: clippedBottom || (!!below && terminalRowFull(last, below)),
-        joinedAbove: !!above && !clippedTop && terminalRowFull(above, rowAt(rows[0])),
-      };
+      const edges = { top: clippedTop, bottom: clippedBottom };
       const links = terminalMarkdownPaths(text, edges).map(({ start, end, path }) => ({
         range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
         text: path,
