@@ -2372,6 +2372,158 @@ fn a_task_an_earlier_run_made_is_adopted_and_no_second_one_is_made() {
         matches!(record(&ctx, 1).decision, Decision::Started { ref task_id, .. } if task_id == &existing)
     );
     assert_eq!(fake.count("comment"), 0);
+    // It was saved without being handed over, so the adoption hands it over, once.
+    assert_eq!(requests_for(&ctx, &existing), 1);
+}
+
+/// How many requests for the task are in the hub's inbox or its archive.
+fn requests_for(ctx: &Context, task_id: &str) -> usize {
+    let inbox = ctx.state.join("inbox").join(&ctx.repo.slug);
+    [inbox.clone(), inbox.join("read")]
+        .iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|read| read.flatten())
+        .filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter(|text| {
+            text.lines().any(|l| {
+                l.strip_prefix("## task")
+                    .is_some_and(|id| id.trim() == task_id)
+            })
+        })
+        .count()
+}
+
+/// A run that stopped after `task::create` saved the task: a queued task for issue 1, the
+/// issue marked starting, and nothing in the hub's inbox.
+fn stopped_after_saving(ctx: &Context, fake: &Fake) -> String {
+    watching(ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(ctx, fake).unwrap();
+    take(ctx, 1);
+    store::with_issue(ctx, REPO, 1, |old| {
+        let mut r = old.unwrap();
+        r.decision = Decision::Starting { at: stamp() };
+        Ok(Some(r))
+    })
+    .unwrap();
+    picked_up_at(ctx, 1, Status::Queued);
+    picked_up_tasks(ctx)[0].id.clone()
+}
+
+/// A request for `task_id` as the hub's inbox holds one, put straight into `dir`.
+fn put_request(dir: &std::path::Path, task_id: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join("20260101T000000Z-request.md"),
+        format!(
+            "---\nfrom: dashboard\nkind: request\nsubject: x\n---\n## task          {task_id}\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn adopting_a_queued_task_whose_request_is_in_the_inbox_sends_no_second_one() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    put_request(&ctx.state.join("inbox").join(&ctx.repo.slug), &existing);
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 1);
+}
+
+#[test]
+fn adopting_a_queued_task_whose_request_the_hub_already_acked_sends_no_second_one() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    put_request(
+        &ctx.state.join("inbox").join(&ctx.repo.slug).join("read"),
+        &existing,
+    );
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 1);
+}
+
+#[test]
+fn a_request_for_another_task_that_shares_a_prefix_does_not_count_as_handed_over() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    put_request(
+        &ctx.state.join("inbox").join(&ctx.repo.slug),
+        &format!("{existing}-2"),
+    );
+    let task = picked_up_tasks(&ctx).remove(0);
+    assert!(!task::handed_over(&ctx, &task));
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 1);
+    assert!(task::handed_over(&ctx, &task));
+}
+
+#[test]
+fn an_adoption_that_cannot_hand_the_task_over_fails_and_is_retried_by_the_next_advance() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let existing = stopped_after_saving(&ctx, &fake);
+    // A file where the inbox directory should be: nothing can be written into it.
+    let inbox = ctx.state.join("inbox").join(&ctx.repo.slug);
+    std::fs::create_dir_all(inbox.parent().unwrap()).unwrap();
+    std::fs::write(&inbox, "in the way").unwrap();
+    let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(!matches!(
+        record(&ctx, 1).decision,
+        Decision::Started { .. }
+    ));
+
+    std::fs::remove_file(&inbox).unwrap();
+    let [
+        (
+            1,
+            Move::Started {
+                task_id,
+                adopted: true,
+                ..
+            },
+        ),
+    ] = &moves(advance_it(&ctx, &fake))[..]
+    else {
+        panic!()
+    };
+    assert_eq!(task_id, &existing);
+    assert_eq!(requests_for(&ctx, &existing), 1);
+    assert!(matches!(record(&ctx, 1).decision, Decision::Started { .. }));
+}
+
+#[test]
+fn adopting_a_task_the_hub_has_already_moved_on_sends_no_request() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    store::with_issue(&ctx, REPO, 1, |old| {
+        let mut r = old.unwrap();
+        r.decision = Decision::Starting { at: stamp() };
+        Ok(Some(r))
+    })
+    .unwrap();
+    picked_up_at(&ctx, 1, Status::Dispatched);
+    let existing = picked_up_tasks(&ctx)[0].id.clone();
+    let [(1, Move::Started { adopted: true, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(requests_for(&ctx, &existing), 0);
 }
 
 #[test]

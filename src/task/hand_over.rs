@@ -20,3 +20,18 @@ pub fn hand_over(ctx: &Context, task: &Task) -> Result<DeliveryOutcome, String> 
     };
     crate::mail::deliver_to_hub(ctx, &message)
 }
+
+/// Whether the hub already has a request for this task, waiting in its inbox or acked into the
+/// archive. A saved task whose hand-over failed has none, and one handed over twice would be
+/// started twice, so a caller that is unsure asks before sending.
+///
+/// The task is found by the id on the request's `## task` line, compared whole: ids share
+/// prefixes, and a request for `abc-12` is not one for `abc-1`.
+pub fn handed_over(ctx: &Context, task: &Task) -> bool {
+    crate::mail::received(&ctx.state, &ctx.repo.slug, "request", |text| {
+        text.lines().any(|line| {
+            line.strip_prefix("## task")
+                .is_some_and(|id| id.trim() == task.id)
+        })
+    })
+}

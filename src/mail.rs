@@ -32,6 +32,7 @@ mod pending;
 mod read;
 mod read_outbox;
 mod read_screen;
+mod received;
 mod send;
 mod store;
 mod tell;
@@ -45,6 +46,7 @@ pub use pending::*;
 pub use read::*;
 pub use read_outbox::*;
 pub use read_screen::*;
+pub use received::*;
 pub use send::*;
 pub use tell::*;
 
