@@ -171,6 +171,7 @@ function md(src, opts = {}) {
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   }
 
+  let nonBlank = -1;
   for (let idx = 0; idx < lines.length; idx++) {
     const raw = lines[idx];
 
@@ -257,7 +258,13 @@ function md(src, opts = {}) {
 
     // Blank line terminates paragraphs/blocks, but not a list whose next item follows it.
     if (!raw.trim()) {
-      const next = listStack.length ? lines.slice(idx + 1).find(l => l.trim()) : undefined;
+      // The next line with something on it, found by index (no copy of the rest of the lines), and remembered while the blank lines go by, so
+      // a long run of them is scanned once.
+      if (listStack.length && nonBlank <= idx) {
+        nonBlank = idx + 1;
+        while (nonBlank < lines.length && !lines[nonBlank].trim()) nonBlank++;
+      }
+      const next = listStack.length && nonBlank < lines.length ? lines[nonBlank] : undefined;
       if (next && LIST_ITEM.test(next)) closePara();
       else closeAll();
       continue;

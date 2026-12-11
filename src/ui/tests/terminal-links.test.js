@@ -378,28 +378,54 @@ test('the matcher is linear: a 64k line with no path, long runs of colons, quote
   assert.ok(Date.now() - started < 400, `many: ${Date.now() - started} ms`);
 });
 
-test('a window cut at the top gives nothing for its first word, at the bottom for its last, and a whole word inside is still a link', () => {
+test('a window cut at the top gives nothing at all, and one cut at the bottom gives nothing for its last word', () => {
   const { paths } = load(true);
   const list = (text, edges) => Array.from(paths(text, edges), m => m.path);
   assert.deepStrictEqual(list('b/c.md x/y.md z/w.md'), ['b/c.md', 'x/y.md', 'z/w.md']);
-  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { top: true }), ['x/y.md', 'z/w.md']);
+  // Cut above, the text may start inside a quote, and there is no knowing: no link in it.
+  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { top: true }), []);
   assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { bottom: true }), ['b/c.md', 'x/y.md']);
-  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { top: true, bottom: true }), ['x/y.md']);
-  // A cut that fell on a space cuts no word.
-  assert.deepStrictEqual(list(' b/c.md ', { top: true, bottom: true }), ['b/c.md']);
+  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { top: true, bottom: true }), []);
+  // A cut at the bottom that fell on a space cuts no word.
+  assert.deepStrictEqual(list(' b/c.md ', { bottom: true }), ['b/c.md']);
 });
 
-test('where the rows read are not the whole line, the word at the cut gives no link and a whole word inside does', async () => {
+test('the words inside a quoted run are not paths, whatever their ends', () => {
+  assert.deepStrictEqual(found('cat "docs/old draft.md notes.md"'), []);
+  assert.deepStrictEqual(found("cat 'docs/old draft.md notes.md'"), []);
+  assert.deepStrictEqual(found('cat `docs/old draft.md notes.md`'), []);
+  assert.deepStrictEqual(found('cat "a b.md c" then d/e.md'), ['d/e.md']);
+  // After the closing word the line is plain again.
+  assert.deepStrictEqual(found('"x y.md" docs/a.md'), ['docs/a.md']);
+  assert.deepStrictEqual(found('"x y.md", docs/a.md'), ['docs/a.md']);
+  // A word that holds its own quotes is still a candidate, and an apostrophe inside a word opens nothing.
+  assert.deepStrictEqual(found('"docs/a.md" and team\'s docs/b.md'), ['docs/a.md', 'docs/b.md']);
+  assert.deepStrictEqual(found("see docs/team's-notes.md and c/d.md"), ["docs/team's-notes.md", 'c/d.md']);
+  // A quote never closed covers the rest of the line.
+  assert.deepStrictEqual(found('open "docs/a.md then b/c.md and d/e.md'), []);
+  assert.deepStrictEqual(found("it's fine: a/b.md"), ['a/b.md']);
+  assert.deepStrictEqual(found('"'), []);
+});
+
+test('where the rows read are not the whole line, a line cut above gives no link, and a word cut below is not offered', async () => {
   // 10 columns: `prefixdir/` then 100 `d/` then `README.md` is one word of 219 cells over 22 rows: row 22 is read with the top of it cut off.
   assert.strictEqual(await realLinks(10, `prefixdir/${'d/'.repeat(100)}README.md`, 22), undefined);
+  // A whole word on a row in such a window is no link either: the text above may have opened a quote.
+  assert.strictEqual(await realLinks(10, `${'x '.repeat(150)}in.md ${'x '.repeat(150)}`, 31), undefined);
   // Cut at the bottom: row 1 reads 21 rows and the word ends exactly at the cut and goes on.
   assert.strictEqual(await realLinks(10, `${'d/'.repeat(100)}/README.md/more`, 1), undefined);
   // A word that is whole inside the window is still a link, though the line goes on below it: `in.md` is on row 21, and 150 more words follow.
   const inside = await realLinks(10, `${'x '.repeat(100)}in.md ${'x '.repeat(150)}`, 21);
   assert.deepStrictEqual(Array.from(inside ?? [], l => l.text), ['in.md']);
-  // And with the line cut above it as well: `in.md` is on row 31, so row 31 reads rows 11 to 51 of a line that began at row 1.
-  const middle = await realLinks(10, `${'x '.repeat(150)}in.md ${'x '.repeat(150)}`, 31);
-  assert.deepStrictEqual(Array.from(middle ?? [], l => l.text), ['in.md']);
+});
+
+test('wide-character wrap padding at the cut bottom is not a space: the word is cut there, not whole', async () => {
+  // 10 columns: 100 `d/` and `README.md` fill 209 cells, the 210th is the padding left because 設 did not fit and went to row 22, outside the
+  // window. The word goes on there (`README.md設計.md`), so what is read is a part of it.
+  assert.strictEqual(await realLinks(10, `${'d/'.repeat(100)}README.md設計.md`, 1), undefined);
+  // With a real space after it the same word is whole.
+  const whole = await realLinks(10, `${'d/'.repeat(100)}README.md 設計.md`, 1);
+  assert.deepStrictEqual(Array.from(whole ?? [], l => l.text), [`${'d/'.repeat(100)}README.md`]);
 });
 
 test('the real-terminal cases of the round-5 review: an apostrophe in a URL word, a quote with a space, an apostrophe in a name', async () => {

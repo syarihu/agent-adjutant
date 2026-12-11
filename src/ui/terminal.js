@@ -121,15 +121,43 @@ function terminalPathOf(word) {
   return [from, to];
 }
 
+/* Where the word's own text ends: what follows the quote or the path in `word`, `,` `.` `;` `:` `)` and `:line[:col]`, left out. */
+function terminalWordEnd(word) {
+  let to = word.length;
+  for (;;) {
+    // Only the end of the word is looked at, so a very long word is not copied again for every position taken off it.
+    const position = /:\d+(?::\d+)?$/.exec(word.slice(Math.max(0, to - 64), to));
+    if (position) to -= position[0].length;
+    else if (to > 0 && /[,.;:)]/.test(word[to - 1])) to--;
+    else return to;
+  }
+}
+
 /* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
-   `edges` says that the text is cut at its start or its end (`{ top, bottom }`): the word there may be the middle of a longer one, and gives nothing. */
+   A word that starts with a quote or a backtick and does not end with it opens a quoted run: the words up to the one that ends with that
+   character are the inside of one quoted thing (`"docs/old draft.md notes.md"`), and give nothing, nor does everything after a quote that is
+   never closed. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
+   start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
+   at the end may be inside a word, so the last word gives nothing. */
 function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   const source = String(text);
   const found = [];
+  if (top) return found;
+  let quote = '';
   for (const m of source.matchAll(/\S+/g)) {
-    if ((top && m.index === 0) || (bottom && m.index + m[0].length === source.length)) continue;
-    const span = terminalPathOf(m[0]);
-    if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: m[0].slice(span[0], span[1]) });
+    const word = m[0];
+    const end = terminalWordEnd(word);
+    if (quote) {
+      if (end > 0 && word[end - 1] === quote) quote = '';
+      continue;
+    }
+    if ('"\'`'.includes(word[0]) && !(end > 1 && word[end - 1] === word[0])) {
+      quote = word[0];
+      continue;
+    }
+    if (bottom && m.index + word.length === source.length) continue;
+    const span = terminalPathOf(word);
+    if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
   }
   return found;
 }
@@ -189,8 +217,10 @@ function terminalMarkdownProvider(term, onPath) {
       // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
       let text = '';
       const unit = [];
-      for (const [n, i] of rows.entries()) {
-        const cells = terminalLineCells(rowAt(i), n < rows.length - 1 ? rowAt(rows[n + 1]) : null);
+      for (const i of rows) {
+        // The next row is the real one, also past the rows read: a wide character that went to it left a padding cell here, whatever the window.
+        const following = rowAt(i + 1);
+        const cells = terminalLineCells(rowAt(i), following?.isWrapped ? following : null);
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
       }

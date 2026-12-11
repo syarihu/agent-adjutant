@@ -107,3 +107,19 @@ test('md with labelItems escapes the label and the description', () => {
   assert.ok(html.includes('qc-li-label') && html.includes('&lt;img') && html.includes('&lt;script&gt;'), html);
   assert.ok(!/<img|<script/.test(html), html);
 });
+
+test('md is linear in the size of the text: a 1 MiB list with a blank line between its items, and a long run of blank lines', () => {
+  const list = `${'- item of the list\n\n'.repeat(55000)}`;
+  assert.ok(list.length > 1000000, String(list.length));
+  let started = Date.now();
+  const html = md(list);
+  assert.ok(Date.now() - started < 1500, `list: ${Date.now() - started} ms`);
+  assert.strictEqual(html.split('<li>').length - 1, 55000);
+  assert.strictEqual(html.split('<ul>').length - 1, 1, 'one list: a blank line between items does not end it');
+  started = Date.now();
+  md(`- a\n${'\n'.repeat(300000)}- b\n${'\n'.repeat(300000)}tail`);
+  assert.ok(Date.now() - started < 1500, `blank lines: ${Date.now() - started} ms`);
+  // The look-ahead still decides as it did: a list goes on past a blank line only when an item follows.
+  assert.strictEqual(md('- a\n\n- b'), '<ul><li>a</li><li>b</li></ul>');
+  assert.strictEqual(md('- a\n\n\n\ntext'), '<ul><li>a</li></ul><p>text</p>');
+});
