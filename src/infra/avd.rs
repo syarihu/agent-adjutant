@@ -736,11 +736,13 @@ pub struct Claim {
 const UNREADABLE: &str = "the start's record cannot be read";
 
 impl Claim {
-    /// The start is under way. Of this process's own it is the table that knows; of another's, whether its child
-    /// (before there is one, its launcher) is alive.
+    /// The start is under way. Of this process's own it is the table that knows, or that the child is held; of
+    /// another's, whether its child (before there is one, its launcher) is alive.
     pub fn is_live(&self, name: &str, own: &Launches) -> bool {
         if self.launcher == std::process::id() {
-            own.is_launching(name)
+            // The table's row says so, or the child has not been reaped: a look at discovery clears the row before
+            // the claim is marked, and a mark that failed leaves the claim as it was while the program is still there.
+            own.is_launching(name) || own.child_state(name) == ChildState::Held
         } else {
             alive(self.child.unwrap_or(self.launcher))
         }
@@ -2716,6 +2718,34 @@ mod tests {
             launches.view_shared("A", &claims, &[]),
             LaunchView::default()
         );
+        let _ = Command::new("pkill")
+            .args(["-f", &bin.display().to_string()])
+            .status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_of_this_process_stays_live_while_its_child_is_held_though_the_row_was_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "sleep 30");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        // A look at discovery clears the row, and the mark on the claim did not follow (it failed, say).
+        launches.clear_running(&names(&["A"]));
+        assert!(!launches.is_launching("A"));
+        assert_eq!(live_claims(&claims, &[], launches).unwrap(), ["A"]);
+        assert!(launches.view_shared("A", &claims, &[]).busy);
         let _ = Command::new("pkill")
             .args(["-f", &bin.display().to_string()])
             .status();

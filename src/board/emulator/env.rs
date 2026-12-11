@@ -129,14 +129,11 @@ mod tests {
         // or from below it, and from nothing else: not from a hub, a worker or a remote. (The state directory itself
         // is the environment's, which other tests change, so only what it is anchored at is compared.)
         let repo = tempfile::tempdir().unwrap();
+        // Through the git wrapper, which drops the variables that could point git at another repository.
         assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(repo.path())
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .status()
+            crate::infra::git::git(&["init", "-q"], Some(repo.path()))
                 .unwrap()
+                .status
                 .success()
         );
         let below = repo.path().join("a/b");
