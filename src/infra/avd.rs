@@ -280,12 +280,12 @@ enum Launch {
         hidden: bool,
     },
     /// The child ended before the emulator was seen.
-    /// `claim` is the start time of the claim file that was written for this attempt, if one was: the failure is
-    /// shown only while that file is still the one of this attempt.
+    /// `claim` is the log path of the claim file that was written for this attempt, if one was (it names the attempt):
+    /// the failure is shown only while that file is still the one of this attempt.
     Failed {
         attempt: u64,
         why: String,
-        claim: Option<u64>,
+        claim: Option<String>,
     },
 }
 
@@ -306,7 +306,10 @@ pub struct Launches {
     next: AtomicU64,
     /// The starts of other processes that were shown as failed for taking long and dismissed here: by AVD, the
     /// start time of the claim that was dismissed.
-    hidden_claims: Mutex<BTreeMap<String, u64>>,
+    hidden_claims: Mutex<BTreeMap<String, String>>,
+    /// The AVDs whose latest start of this process has a child that this process has not yet seen end: by AVD, the
+    /// attempt.
+    children: Mutex<BTreeMap<String, u64>>,
     /// How the child of a start ended, for one that had come up: by AVD, the attempt and the words.
     ended: Mutex<BTreeMap<String, (u64, String)>>,
     /// The attempt of this process's latest start of each AVD, which is the only one whose end is told of.
@@ -350,6 +353,7 @@ impl Launches {
             table: Mutex::new(BTreeMap::new()),
             next: AtomicU64::new(1),
             hidden_claims: Mutex::new(BTreeMap::new()),
+            children: Mutex::new(BTreeMap::new()),
             ended: Mutex::new(BTreeMap::new()),
             latest: Mutex::new(BTreeMap::new()),
         }
@@ -418,10 +422,8 @@ impl Launches {
             return Err(Refusal::TooMany);
         }
         let attempt = self.next.fetch_add(1, Ordering::SeqCst);
-        self.ended
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(name);
+        // The end of an earlier attempt stays where it is: it is told of only while that attempt is the latest, which
+        // it is again if this start is not made.
         self.latest
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -444,7 +446,7 @@ impl Launches {
         self.fail_claimed(name, attempt, why, None);
     }
 
-    fn fail_claimed(&self, name: &str, attempt: u64, why: String, claim: Option<u64>) {
+    fn fail_claimed(&self, name: &str, attempt: u64, why: String, claim: Option<String>) {
         let mut table = self.lock();
         if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
             table.insert(
@@ -640,63 +642,73 @@ pub fn launch_in(
     remove_old_logs(log_dir, name, &log);
     let name = name.to_string();
     let claims = claims.map(Path::to_path_buf);
+    launches.child_started(&name, attempt);
     std::thread::spawn(move || {
-        // The child is looked at often, so that its end is known soon; discovery at the interval it was given.
-        let mut asked: Option<Instant> = None;
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    // Another process may have seen the emulator come up and marked the claim, and stopped it since,
-                    // between two looks of this thread: that is not a start that failed.
-                    let came_up = claims.as_ref().is_some_and(|dir| {
-                        read_claim(dir, &name).is_some_and(|c| c.same_start(&claim) && c.up)
-                    });
-                    if came_up {
-                        launches.came_up(&name, attempt);
-                        launches.record_end(&name, attempt, failure_text(&status, &log_tail(&log)));
-                        return;
-                    }
-                    // However the table has been kept (a look at discovery may have cleared the row), the end is
-                    // recorded against the attempt, for a wait of this process to say how it ended.
-                    let why = failure_text(&status, &log_tail(&log));
-                    launches.record_end(&name, attempt, why.clone());
-                    launches.fail_claimed(
-                        &name,
-                        attempt,
-                        why,
-                        claims.as_ref().map(|_| claim.started_at),
-                    );
-                    return;
-                }
-                Ok(None) => {
-                    if asked.is_some_and(|at| at.elapsed() < watch.every) {
-                        std::thread::sleep(CHILD_EVERY.min(watch.every));
-                        continue;
-                    }
-                    asked = Some(Instant::now());
-                    // A discovery that cannot be read is not "it is up": the waiter looks again.
-                    if (watch.seen)().unwrap_or(false) {
-                        // It is up: what it does from here is its own, and the process is only waited for. The claim
-                        // stays, marked, for the log it names; how the child ends is kept for a wait that finds the
-                        // emulator gone before it has booted.
-                        launches.came_up(&name, attempt);
-                        if let Some(dir) = &claims {
-                            mark_up_of(dir, &name, &claim);
-                        }
-                        if let Ok(status) = child.wait() {
+        let gone = name.clone();
+        let mut watch_child = move || {
+            // The child is looked at often, so that its end is known soon; discovery at the interval it was given.
+            let mut asked: Option<Instant> = None;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        // Another process may have seen the emulator come up and marked the claim, and stopped it since,
+                        // between two looks of this thread: that is not a start that failed.
+                        let came_up = claims.as_ref().is_some_and(|dir| {
+                            read_claim(dir, &name).is_some_and(|c| c.same_start(&claim) && c.up)
+                        });
+                        if came_up {
+                            launches.came_up(&name, attempt);
                             launches.record_end(
                                 &name,
                                 attempt,
                                 failure_text(&status, &log_tail(&log)),
                             );
+                            return;
                         }
+                        // However the table has been kept (a look at discovery may have cleared the row), the end is
+                        // recorded against the attempt, for a wait of this process to say how it ended.
+                        let why = failure_text(&status, &log_tail(&log));
+                        launches.record_end(&name, attempt, why.clone());
+                        launches.fail_claimed(
+                            &name,
+                            attempt,
+                            why,
+                            claims.as_ref().map(|_| claim.log.clone()),
+                        );
                         return;
                     }
-                    std::thread::sleep(CHILD_EVERY.min(watch.every));
+                    Ok(None) => {
+                        if asked.is_some_and(|at| at.elapsed() < watch.every) {
+                            std::thread::sleep(CHILD_EVERY.min(watch.every));
+                            continue;
+                        }
+                        asked = Some(Instant::now());
+                        // A discovery that cannot be read is not "it is up": the waiter looks again.
+                        if (watch.seen)().unwrap_or(false) {
+                            // It is up: what it does from here is its own, and the process is only waited for. The claim
+                            // stays, marked, for the log it names; how the child ends is kept for a wait that finds the
+                            // emulator gone before it has booted.
+                            launches.came_up(&name, attempt);
+                            if let Some(dir) = &claims {
+                                mark_up_of(dir, &name, &claim);
+                            }
+                            if let Ok(status) = child.wait() {
+                                launches.record_end(
+                                    &name,
+                                    attempt,
+                                    failure_text(&status, &log_tail(&log)),
+                                );
+                            }
+                            return;
+                        }
+                        std::thread::sleep(CHILD_EVERY.min(watch.every));
+                    }
+                    Err(_) => return,
                 }
-                Err(_) => return,
             }
-        }
+        };
+        watch_child();
+        launches.child_gone(&gone, attempt);
     });
     Ok(())
 }
@@ -733,12 +745,14 @@ impl Claim {
         }
     }
 
-    fn is_ours(&self) -> bool {
+    pub fn is_ours(&self) -> bool {
         self.launcher == std::process::id()
     }
 
     fn same_start(&self, other: &Claim) -> bool {
-        self.launcher == other.launcher && self.started_at == other.started_at
+        // The log is named after the attempt (and the process's id), so it is what tells two starts apart, which the
+        // second the launcher began them in does not.
+        self.launcher == other.launcher && self.log == other.log
     }
 }
 
@@ -754,7 +768,7 @@ fn claim_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// What the claim file of an AVD amounts to.
-enum Holding {
+pub enum Holding {
     /// No claim, one that says the emulator came up, or the AVD runs.
     Nothing,
     /// A start under way.
@@ -765,7 +779,8 @@ enum Holding {
     Unreadable,
 }
 
-fn holding(dir: &Path, name: &str, running: &[String], own: &Launches) -> Holding {
+/// Read the claim of `name` once and decide what it amounts to.
+pub fn holding(dir: &Path, name: &str, running: &[String], own: &Launches) -> Holding {
     let runs = running.iter().any(|r| r == name);
     let claim = match std::fs::read(claim_path(dir, name)) {
         Ok(bytes) => serde_json::from_slice::<Claim>(&bytes).ok(),
@@ -1008,24 +1023,11 @@ impl DeadStart {
     }
 }
 
-fn dead_of(claim: &Claim) -> DeadStart {
+pub fn dead_of(claim: &Claim) -> DeadStart {
     let log = Path::new(&claim.log);
     DeadStart {
         tail: log.exists().then(|| log_tail(log)),
         unreadable: false,
-    }
-}
-
-/// The start of `name` by another process that ended without the emulator showing up, from its claim. One of this
-/// process's own is for its table to say: it knows how the child ended.
-pub fn dead_start(dir: &Path, name: &str, running: &[String], own: &Launches) -> Option<DeadStart> {
-    match holding(dir, name, running, own) {
-        Holding::Dead(c) if !c.is_ours() => Some(dead_of(&c)),
-        Holding::Unreadable => Some(DeadStart {
-            tail: None,
-            unreadable: true,
-        }),
-        _ => None,
     }
 }
 
@@ -1051,15 +1053,27 @@ impl Launches {
         }
     }
 
-    /// This process's latest start of `name` has a child that has not ended, though the table keeps no row of it (a
-    /// look at discovery found the emulator and cleared it).
+    /// This process's latest start of `name` has a child that this process holds and has not yet seen end, whatever
+    /// the table's row says of it (a look at discovery that finds the emulator clears the row).
     pub fn child_pending(&self, name: &str) -> bool {
         let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(attempt) = latest.get(name) else {
-            return false;
-        };
-        let ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
-        !self.lock().contains_key(name) && ended.get(name).is_none_or(|(a, _)| a != attempt)
+        let children = self.children.lock().unwrap_or_else(|e| e.into_inner());
+        latest.get(name).is_some() && children.get(name) == latest.get(name)
+    }
+
+    fn child_started(&self, name: &str, attempt: u64) {
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.to_string(), attempt);
+    }
+
+    /// The child of `attempt` has been seen to end, or is not waited for any more.
+    fn child_gone(&self, name: &str, attempt: u64) {
+        let mut children = self.children.lock().unwrap_or_else(|e| e.into_inner());
+        if children.get(name) == Some(&attempt) {
+            children.remove(name);
+        }
     }
 
     /// How the child of this process's latest start of `name` ended, if it has.
@@ -1088,7 +1102,7 @@ impl Launches {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
-            == Some(&claim.started_at);
+            .is_some_and(|log| *log == claim.log);
         LaunchView {
             launching: false,
             failed: (!hidden).then(|| TOO_LONG.to_string()),
@@ -1102,12 +1116,12 @@ impl Launches {
         {
             let mut table = self.lock();
             if let Some(Launch::Failed { claim: Some(t), .. }) = table.get(name) {
-                let started = *t;
+                let started = t.clone();
                 // Gone or another start's, and nothing less: a file that cannot be read now may be read next time.
                 let superseded = match std::fs::read(claim_path(claims, name)) {
                     Err(e) => e.kind() == std::io::ErrorKind::NotFound,
                     Ok(bytes) => serde_json::from_slice::<Claim>(&bytes)
-                        .is_ok_and(|c| !(c.is_ours() && c.started_at == started)),
+                        .is_ok_and(|c| !(c.is_ours() && c.log == started)),
                 };
                 if superseded {
                     table.remove(name);
@@ -1176,7 +1190,7 @@ impl Launches {
                 self.hidden_claims
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(name.to_string(), c.started_at);
+                    .insert(name.to_string(), c.log.clone());
                 Ok(())
             }
             Holding::Dead(c) => {
@@ -2234,6 +2248,7 @@ mod tests {
         assert_eq!(live_claims(&claims, &[], &launches).unwrap(), ["A"]);
         // A newer start of the same AVD is a different one, and is not hidden.
         old.started_at = now_secs() - 399;
+        old.log = dir.path().join("b.log").display().to_string();
         put(&claims, "A", &old);
         assert!(launches.view_shared("A", &claims, &[]).failed.is_some());
     }
@@ -2285,6 +2300,7 @@ mod tests {
         // Another start's file is left as it is.
         let mut other = c.clone();
         other.started_at += 1;
+        other.log.push('2');
         amend_claim(&claims, "A", &other, &[("child", serde_json::json!(9))]).unwrap();
         assert_eq!(read_claim(&claims, "A").unwrap().child, Some(7));
     }
@@ -2481,5 +2497,45 @@ mod tests {
         let _ = Command::new("pkill")
             .args(["-f", &bin.display().to_string()])
             .status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_starts_in_the_same_second_are_told_apart_and_a_rollback_leaves_the_other_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let first = claim(std::process::id(), None, &dir.path().join("A-1-1.log"));
+        let mut second = first.clone();
+        second.log = dir.path().join("A-1-2.log").display().to_string();
+        assert_eq!(first.started_at, second.started_at);
+        assert!(!first.same_start(&second));
+        // The second start's claim is the file; the rollback of the first one's leaves it.
+        put(&claims, "A", &second);
+        remove_claim_of(&claims, "A", &first);
+        assert_eq!(read_claim(&claims, "A").unwrap(), second);
+        remove_claim_of(&claims, "A", &second);
+        assert!(read_claim(&claims, "A").is_none());
+    }
+
+    #[test]
+    fn a_refused_retry_gives_back_the_end_of_the_attempt_it_would_have_replaced() {
+        let launches = Launches::new();
+        let first = launches.begin("A").unwrap();
+        launches.child_started("A", first);
+        launches.record_end("A", first, "the first one's".to_string());
+        launches.child_gone("A", first);
+        launches.fail("A", first, "first".to_string());
+        let (second, previous) = launches.begin_keeping("A").unwrap();
+        assert_eq!(launches.ended_text("A"), None);
+        launches.undo("A", second, previous);
+        assert_eq!(launches.ended_text("A").as_deref(), Some("the first one's"));
+        // No child is held, so none is said to be there.
+        assert!(!launches.child_pending("A"));
+        let third = launches.begin("B").unwrap();
+        assert!(!launches.child_pending("B"), "{third}");
+        launches.child_started("B", third);
+        assert!(launches.child_pending("B"));
+        launches.child_gone("B", third);
+        assert!(!launches.child_pending("B"));
     }
 }

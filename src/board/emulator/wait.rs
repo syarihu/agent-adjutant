@@ -1,7 +1,7 @@
 //! Waiting for an AVD's emulator to come up and to finish booting.
 
 use super::env::Env;
-use crate::infra::avd::{self, Launches};
+use crate::infra::avd::{self, Claim, Holding, Launches};
 use crate::infra::emulator::{self, Emulator};
 use std::time::{Duration, Instant};
 
@@ -12,8 +12,16 @@ pub const POLL_EVERY: Duration = Duration::from_secs(2);
 /// less than `MIN_PROBE` of the time given left is not made: the lists are looked at, and the emulator is not asked.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const MIN_PROBE: Duration = Duration::from_millis(100);
-/// How long to wait for the end of a child to be recorded, once its emulator has gone from the list (within the time given).
-const END_GRACE: Duration = Duration::from_secs(1);
+/// What a wait has found out so far, from one look to the next.
+struct Progress {
+    /// The emulator has been in the list in this wait, even half announced.
+    seen: bool,
+    /// An end that was recorded before this wait began is not news of this wait: the emulator may have been stopped.
+    ended_before: bool,
+    /// A start of another process that was under way when last looked at: if it is gone from the lists without
+    /// its emulator having been seen booted, it failed.
+    observed: Option<Claim>,
+}
 
 /// An emulator that runs: the id the board names it by and what `adb -s` takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,13 +85,15 @@ pub fn wait(
     let deadline = begun
         .checked_add(timeout)
         .unwrap_or_else(|| begun + Duration::from_secs(24 * 3600));
-    let mut seen = false;
-    // An end that was recorded before this wait began is not news of this wait: the emulator may have been stopped.
-    let ended_before = launches.ended_text(avd).is_some();
+    let mut progress = Progress {
+        seen: false,
+        ended_before: launches.ended_text(avd).is_some(),
+        observed: None,
+    };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         let probe = left >= MIN_PROBE;
-        if let Some(outcome) = look(env, launches, avd, deadline, probe, &mut seen, ended_before)? {
+        if let Some(outcome) = look(env, launches, avd, deadline, probe, &mut progress)? {
             return Ok(outcome);
         }
         // What is left now, after the look, which may have taken some of it.
@@ -92,8 +102,7 @@ pub fn wait(
             // A look that asked the emulator may have used up the time: the lists are looked at once more, without
             // asking, so that a failure that is already there is told.
             if probe
-                && let Some(outcome) =
-                    look(env, launches, avd, deadline, false, &mut seen, ended_before)?
+                && let Some(outcome) = look(env, launches, avd, deadline, false, &mut progress)?
             {
                 return Ok(outcome);
             }
@@ -110,8 +119,7 @@ fn look(
     avd: &str,
     deadline: Instant,
     probe: bool,
-    seen: &mut bool,
-    ended_before: bool,
+    progress: &mut Progress,
 ) -> Result<Option<WaitOutcome>, WaitError> {
     let found = env.running().map_err(|_| WaitError::Discovery)?;
     avd::check_claims(&env.claims).map_err(|_| WaitError::Discovery)?;
@@ -121,7 +129,7 @@ fn look(
     match found.iter().find(|e| e.avd.as_deref() == Some(avd)) {
         Some(e) => {
             // Seen at all, even by an announcement that is half written: if it goes before it has booted, that is a failure.
-            *seen = true;
+            progress.seen = true;
             // An announcement that has no serial yet is half written: its emulator is not named yet.
             if e.port.is_some() {
                 let up = Up {
@@ -136,10 +144,8 @@ fn look(
             }
             Ok(None)
         }
-        None if *seen => Ok(Some(WaitOutcome::Failed(vanished(
-            env, launches, avd, deadline,
-        )))),
-        None => ended(env, launches, avd, &running_avds, ended_before),
+        None if progress.seen => Ok(vanished(env, launches, avd).map(WaitOutcome::Failed)),
+        None => ended(env, launches, avd, &running_avds, progress),
     }
 }
 
@@ -168,35 +174,32 @@ fn booted(e: &Emulator, deadline: Instant, probe: bool) -> Option<bool> {
 
 /// What a wait is told of an emulator that was in the list and has gone before it had booted: how its child ended
 /// where that is this process's and is known, else what its start's log ends with. The end of a child is recorded a
-/// moment after its emulator has gone, so it is waited for, within the time given.
-fn vanished(env: &Env, launches: &Launches, avd: &str, deadline: Instant) -> Failure {
-    let ours = avd::read_claim(&env.claims, avd).is_some_and(|c| c.launcher == std::process::id());
+/// moment after its emulator has gone, so for a child of this process the wait goes on (`None`) until it is, for as
+/// long as the time given lasts: its own child is never told as another's.
+fn vanished(env: &Env, launches: &Launches, avd: &str) -> Option<Failure> {
+    let ours = avd::read_claim(&env.claims, avd).is_some_and(|c| c.is_ours());
     if ours {
-        let until = (Instant::now() + END_GRACE).min(deadline);
-        loop {
-            if let Some(text) = launches.ended_text(avd) {
-                return Failure::Exited(text);
-            }
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            std::thread::sleep(left.min(Duration::from_millis(25)));
-        }
+        return match launches.ended_text(avd) {
+            Some(text) => Some(Failure::Exited(text)),
+            None if launches.child_pending(avd) => None,
+            None => Some(Failure::NotOurChild {
+                tail: avd::start_log(&env.claims, avd).and_then(|d| d.tail),
+            }),
+        };
     }
-    Failure::NotOurChild {
+    Some(Failure::NotOurChild {
         tail: avd::start_log(&env.claims, avd).and_then(|d| d.tail),
-    }
+    })
 }
 
 /// What a wait for an AVD that does not run yet is told when there is nothing more to wait for: `None` while a
-/// start is under way.
+/// start is under way. The claim of the AVD is read and judged once, so that one look has one answer to it.
 fn ended(
     env: &Env,
     launches: &Launches,
     avd: &str,
     running_avds: &[String],
-    ended_before: bool,
+    progress: &mut Progress,
 ) -> Result<Option<WaitOutcome>, WaitError> {
     let own = launches.own_view(avd, &env.claims);
     if own.busy {
@@ -204,24 +207,28 @@ fn ended(
     }
     // The child of this process's start ended while this wait ran, whatever became of the table's row (a look at
     // discovery may have cleared it): the end that was recorded for that attempt is the answer.
-    if !ended_before && let Some(text) = launches.ended_text(avd) {
+    if !progress.ended_before
+        && let Some(text) = launches.ended_text(avd)
+    {
         return Ok(Some(WaitOutcome::Failed(Failure::Exited(text))));
     }
     if launches.child_pending(avd) {
         return Ok(None);
     }
     // The end of another process's start is newer than a failure of this one's: a start replaces the claim.
-    if let Some(dead) = avd::dead_start(&env.claims, avd, running_avds, launches) {
-        return Ok(Some(WaitOutcome::Failed(if dead.unreadable {
-            Failure::RecordUnreadable
-        } else {
-            Failure::NotOurChild { tail: dead.tail }
-        })));
+    let failed = |tail| Ok(Some(WaitOutcome::Failed(Failure::NotOurChild { tail })));
+    match avd::holding(&env.claims, avd, running_avds, launches) {
+        Holding::Unreadable => return Ok(Some(WaitOutcome::Failed(Failure::RecordUnreadable))),
+        Holding::Dead(c) if !c.is_ours() => return failed(avd::dead_of(&c).tail),
+        Holding::Live(c) => {
+            progress.observed = Some(c);
+            return Ok(None);
+        }
+        _ => {}
     }
-    let held =
-        avd::live_claims(&env.claims, running_avds, launches).map_err(|_| WaitError::Discovery)?;
-    if held.iter().any(|n| n == avd) {
-        return Ok(None);
+    // A start that was under way when last looked at, and is not now, with no emulator of it that was seen booted.
+    if let Some(c) = &progress.observed {
+        return failed(avd::dead_of(c).tail);
     }
     Ok(Some(match own.failed {
         Some(why) => WaitOutcome::Failed(Failure::Exited(why)),
@@ -688,5 +695,103 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(outcome, WaitOutcome::Failed(_)), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_start_of_another_process_seen_under_way_that_is_gone_when_next_looked_at_is_a_failure() {
+        let d = dirs(1, true);
+        let other = std::os::unix::process::parent_id();
+        let log = d.env.logs.parent().unwrap().join("theirs.log");
+        std::fs::write(&log, "it went\n").unwrap();
+        let mut claim = Claim {
+            launcher: other,
+            child: Some(other),
+            started_at: 1,
+            log: log.display().to_string(),
+            up: false,
+        };
+        std::fs::create_dir_all(&d.env.claims).unwrap();
+        let file = d.env.claims.join("Tablet_API_35.json");
+        std::fs::write(&file, serde_json::to_vec(&claim).unwrap()).unwrap();
+        // While the wait goes on, someone marks the claim, and the emulator never shows.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            claim.up = true;
+            std::fs::write(&file, serde_json::to_vec(&claim).unwrap()).unwrap();
+        });
+        let outcome = wait(
+            &d.env,
+            leak(),
+            "Tablet_API_35",
+            Duration::from_secs(10),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            WaitOutcome::Failed(Failure::NotOurChild {
+                tail: Some("it went".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn an_emulator_of_our_own_child_that_goes_before_the_child_does_is_waited_for_not_called_another_s()
+     {
+        use std::os::unix::fs::PermissionsExt;
+        let mut d = dirs(serve_status(booted_message(false)), true);
+        let slow = d.env.logs.parent().unwrap().join("slow");
+        std::fs::write(&slow, "#!/bin/sh\nsleep 2\necho 'it went'\nexit 7\n").unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d.env.binary = Some(slow);
+        let launches = leak();
+        launch(&d.env, launches, "Tablet_API_35").unwrap();
+        // Its announcement is there for a moment, with a service that says it has not booted, and then it is gone.
+        let other = std::os::unix::process::parent_id();
+        let ini = d
+            .env
+            .emulators
+            .as_ref()
+            .unwrap()
+            .join(format!("pid_{other}.ini"));
+        let port = {
+            let text = std::fs::read_to_string(
+                d.env
+                    .emulators
+                    .as_ref()
+                    .unwrap()
+                    .join(format!("pid_{}.ini", std::process::id())),
+            )
+            .unwrap();
+            text.lines()
+                .find_map(|l| l.strip_prefix("grpc.port=").map(str::to_string))
+                .unwrap()
+        };
+        std::fs::write(
+            &ini,
+            format!(
+                "avd.id=Tablet_API_35\nport.serial=5556\ngrpc.port={port}\ngrpc.token=sEcReT\n"
+            ),
+        )
+        .unwrap();
+        let gone = ini.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = std::fs::remove_file(gone);
+        });
+        let outcome = wait(
+            &d.env,
+            launches,
+            "Tablet_API_35",
+            Duration::from_secs(10),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+        match outcome {
+            WaitOutcome::Failed(Failure::Exited(why)) => {
+                assert!(why.contains("status 7") && why.contains("it went"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
