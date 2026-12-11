@@ -2538,6 +2538,12 @@ fn an_adoption_whose_lookup_works_but_whose_send_fails_is_retried_by_the_next_ad
     std::fs::create_dir_all(&inbox).unwrap();
     let _restore = Restore(inbox.clone());
     std::fs::set_permissions(&inbox, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // A harness that runs as root writes there anyway: there is nothing to test then.
+    let probe = inbox.join("probe");
+    if std::fs::write(&probe, "").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        return;
+    }
     let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
