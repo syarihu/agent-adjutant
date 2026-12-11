@@ -1,6 +1,7 @@
 //! Asking a running emulator to shut down.
 
 use super::env::Env;
+use crate::infra::avd;
 use crate::infra::emulator;
 use std::time::Duration;
 
@@ -40,6 +41,11 @@ pub fn stop(env: &Env, id: &str) -> StopOutcome {
     let Some(control) = found.control else {
         return StopOutcome::NoControl;
     };
+    // An emulator that is stopped on purpose is not a start that failed: its claim says it came up, if it was seen
+    // to, before it goes.
+    if let Some(name) = &found.avd {
+        avd::note_up(&env.claims, std::slice::from_ref(name));
+    }
     let result = emulator::connect(&control).and_then(|mut client| {
         client.set_read_timeout(Some(STOP_TIMEOUT)).ok();
         client.set_call_timeout(Some(STOP_TIMEOUT));

@@ -310,6 +310,14 @@ pub fn connect(control: &Control) -> Result<Client, grpc::Error> {
     Client::connect(control.addr(), Some(&control.token))
 }
 
+/// `connect`, giving up after `timeout`.
+pub fn connect_within(
+    control: &Control,
+    timeout: std::time::Duration,
+) -> Result<Client, grpc::Error> {
+    Client::connect_within(control.addr(), Some(&control.token), timeout)
+}
+
 /// What the page needs to know of the device itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Device {

@@ -179,8 +179,8 @@ mod tests {
     fn a_start_another_process_has_under_way_is_shown_and_refuses_the_same_avd() {
         use crate::infra::avd::Claim;
         let d = dirs(1, true);
-        // Another process (this one stands in: it is alive) that is starting the tablet.
-        let me = std::process::id();
+        // Another process (this test's parent stands in: it is alive) that is starting the tablet.
+        let me = std::os::unix::process::parent_id();
         let claim = Claim {
             launcher: me,
             child: Some(me),

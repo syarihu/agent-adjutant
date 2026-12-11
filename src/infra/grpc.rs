@@ -269,8 +269,17 @@ pub struct Client {
 impl Client {
     /// Connect to `addr`, sending `token` as a bearer token with every call.
     pub fn connect(addr: SocketAddr, token: Option<&str>) -> Result<Client, Error> {
+        Self::connect_within(addr, token, CONNECT_TIMEOUT)
+    }
+
+    /// `connect`, giving up after `timeout` (at most the usual time).
+    pub fn connect_within(
+        addr: SocketAddr,
+        token: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Client, Error> {
         Ok(Client {
-            conn: Connection::connect(addr, CONNECT_TIMEOUT)?,
+            conn: Connection::connect(addr, timeout.min(CONNECT_TIMEOUT))?,
             authority: addr.to_string(),
             bearer: token.map(|t| format!("Bearer {t}")),
             call_timeout: None,

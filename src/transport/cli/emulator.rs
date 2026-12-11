@@ -30,28 +30,39 @@ pub fn launch(args: &EmulatorLaunchArgs) -> Result<i32, String> {
         println!("started {}", args.avd);
         return Ok(0);
     }
-    let (text, code) = imp::waited(
+    finish(imp::waited(
         &env,
         &args.avd,
         std::time::Duration::from_secs(args.timeout),
         emulator::POLL_EVERY,
         false,
-    );
-    println!("{text}");
-    Ok(code)
+    ))
 }
 
 #[cfg(unix)]
 pub fn wait(args: &EmulatorWaitArgs) -> Result<i32, String> {
-    let (text, code) = imp::waited(
+    finish(imp::waited(
         &imp::env(),
         &args.avd,
         std::time::Duration::from_secs(args.timeout),
         crate::board::emulator::POLL_EVERY,
         args.json,
-    );
-    println!("{text}");
-    Ok(code)
+    ))
+}
+
+/// What is printed and the exit code: a wait that could not be made is an error on stderr, exit 1.
+#[cfg(unix)]
+fn finish(waited: Result<(String, i32), String>) -> Result<i32, String> {
+    match waited {
+        Ok((text, code)) => {
+            println!("{text}");
+            Ok(code)
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            Ok(1)
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -102,8 +113,9 @@ mod imp {
         timeout: Duration,
         poll: Duration,
         json: bool,
-    ) -> (String, i32) {
-        let outcome = emulator::wait(env, &emulator::LAUNCHES, avd, timeout, poll);
+    ) -> Result<(String, i32), String> {
+        let outcome = emulator::wait(env, &emulator::LAUNCHES, avd, timeout, poll)
+            .map_err(|e| wording::emulator_wait_error(&e).to_string())?;
         let code = match outcome {
             WaitOutcome::Booted(_) | WaitOutcome::Running(_) => 0,
             WaitOutcome::Booting => 3,
@@ -115,7 +127,7 @@ mod imp {
         } else {
             wording::emulator_wait_text(avd, &outcome)
         };
-        (text, code)
+        Ok((text, code))
     }
 
     #[cfg(test)]
@@ -141,6 +153,18 @@ mod imp {
         }
 
         #[test]
+        fn the_timeout_is_bounded_before_anything_is_started() {
+            use crate::transport::cli::args::Cli;
+            use clap::Parser;
+            let parse =
+                |t: &str| Cli::try_parse_from(["adj", "emulator", "wait", "A", "--timeout", t]);
+            assert!(parse("1").is_ok() && parse("3600").is_ok());
+            for bad in ["0", "3601", "18446744073709551615", "-1", "x"] {
+                assert!(parse(bad).is_err(), "{bad}");
+            }
+        }
+
+        #[test]
         fn an_unreadable_directory_is_an_error() {
             let mut d = dirs(1, true);
             let file = d.env.logs.parent().unwrap().join("a-file");
@@ -159,7 +183,8 @@ mod imp {
                 Duration::ZERO,
                 Duration::from_millis(10),
                 false,
-            );
+            )
+            .unwrap();
             assert_eq!(code, 1, "{text}");
             assert!(text.starts_with("not-started"), "{text}");
             let (text, code) = waited(
@@ -168,7 +193,8 @@ mod imp {
                 Duration::ZERO,
                 Duration::from_millis(10),
                 true,
-            );
+            )
+            .unwrap();
             assert_eq!(code, 1);
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&text).unwrap()["state"],

@@ -141,14 +141,14 @@ pub(crate) enum WorktreeAction {
     Rm(WorktreeRmArgs),
 }
 
-/// Exit codes of `launch` and `wait`: 0 booted (or running, where the emulator has no control channel to ask),
+/// Exit codes of `launch` and `wait`: 0 booted (or running, where the emulator has no control channel to ask: the printed state says which),
 /// 1 refused or failed, 3 still booting when --timeout ran out (the emulator is left running; wait again).
 /// 2 is clap's own, for a usage error.
 #[derive(Subcommand)]
 pub(crate) enum EmulatorAction {
     /// List the emulators that run (id, adb serial, AVD) and the AVDs, with those being started or failed
     Ls(EmulatorLsArgs),
-    /// Start an AVD (no window) and wait until Android has booted. Exit 0 booted (or running, when the emulator has no control channel to ask), 1 refused or failed, 3 still booting at --timeout
+    /// Start an AVD (no window) and wait until Android has booted. Exit 0 booted (or running, when the emulator has no control channel to ask: read the printed state; with --no-wait, 0 once started), 1 refused or failed, 3 still booting at --timeout
     Launch(EmulatorLaunchArgs),
     /// Wait for an AVD that is being started, here or by another process. Exit codes as launch
     Wait(EmulatorWaitArgs),
@@ -170,8 +170,8 @@ pub(crate) struct EmulatorLaunchArgs {
     /// Return once the emulator program has been started, without waiting for it to boot
     #[arg(long)]
     pub(crate) no_wait: bool,
-    /// How long to wait, in seconds
-    #[arg(long, default_value_t = 90)]
+    /// How long to wait, in seconds (1 to 3600)
+    #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub(crate) timeout: u64,
 }
 
@@ -179,8 +179,8 @@ pub(crate) struct EmulatorLaunchArgs {
 pub(crate) struct EmulatorWaitArgs {
     /// The AVD to wait for, as `ls` names it
     pub(crate) avd: String,
-    /// How long to wait, in seconds
-    #[arg(long, default_value_t = 90)]
+    /// How long to wait, in seconds (1 to 3600)
+    #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub(crate) timeout: u64,
     /// Print the answer as JSON
     #[arg(long)]

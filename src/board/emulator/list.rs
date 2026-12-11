@@ -40,6 +40,8 @@ pub fn overview(env: &Env, launches: &Launches) -> std::io::Result<Overview> {
     let found = env.running()?;
     let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
     launches.clear_running(&running_avds);
+    // What other processes have under way is part of the answer: where it cannot be listed there is none to give.
+    avd::check_claims(&env.claims)?;
     avd::note_up(&env.claims, &running_avds);
     let avds = env
         .avd_names()?

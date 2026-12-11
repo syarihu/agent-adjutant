@@ -107,9 +107,9 @@ fn run(
         "launch" => {
             emulator::launch(env, &LAUNCHES, avd)
                 .map_err(|refused| wording::emulator_refused(&refused).to_string())?;
-            Ok(waited(env, avd, timeout))
+            waited(env, avd, timeout)
         }
-        "wait" => Ok(waited(env, avd, timeout)),
+        "wait" => waited(env, avd, timeout),
         _ => {
             let outcome = emulator::stop(env, text_param(args, "id").unwrap_or_default());
             wording::emulator_stopped(&outcome)
@@ -120,10 +120,15 @@ fn run(
 }
 
 #[cfg(unix)]
-fn waited(env: &crate::board::emulator::Env, avd: &str, timeout: std::time::Duration) -> Value {
+fn waited(
+    env: &crate::board::emulator::Env,
+    avd: &str,
+    timeout: std::time::Duration,
+) -> Result<Value, String> {
     use crate::board::emulator::{self, LAUNCHES};
-    let outcome = emulator::wait(env, &LAUNCHES, avd, timeout, emulator::POLL_EVERY);
-    wording::emulator_wait_json(avd, &outcome)
+    emulator::wait(env, &LAUNCHES, avd, timeout, emulator::POLL_EVERY)
+        .map(|outcome| wording::emulator_wait_json(avd, &outcome))
+        .map_err(|e| wording::emulator_wait_error(&e).to_string())
 }
 
 #[cfg(not(unix))]

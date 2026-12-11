@@ -137,6 +137,7 @@ mod imp {
         match emulator::dismiss(env, launches, &text_of(body, "avd")) {
             DismissOutcome::Dismissed => (200, json!({ "ok": true })),
             DismissOutcome::BadName => error(400, "an AVD name is required"),
+            DismissOutcome::Discovery => error(500, "cannot read the emulators' directory"),
         }
     }
 

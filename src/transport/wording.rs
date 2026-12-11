@@ -643,6 +643,9 @@ pub const EMULATOR_BOOT_NOT_CONFIRMED: &str =
 pub const EMULATOR_NOT_OUR_CHILD: &str =
     "this start is not ours: exit status unknown, log tail only";
 
+/// Said of a start whose record in the state directory cannot be read.
+pub const EMULATOR_RECORD_UNREADABLE: &str = "the start's record cannot be read";
+
 /// Said of a start that is still under way when the time given runs out. The emulator is left running.
 pub const EMULATOR_STILL_BOOTING: &str =
     "still booting: the emulator is left running, so wait again";
@@ -653,7 +656,9 @@ pub use emulator::*;
 #[cfg(unix)]
 mod emulator {
     use super::*;
-    use crate::board::emulator::{Failure, Overview, Refused, StopOutcome, Up, WaitOutcome};
+    use crate::board::emulator::{
+        Failure, Overview, Refused, StopOutcome, Up, WaitError, WaitOutcome,
+    };
 
     /// What `adj emulator` and `adjutant_emulator` say of a start that was refused.
     pub fn emulator_refused(refused: &Refused) -> &'static str {
@@ -665,7 +670,7 @@ mod emulator {
             Refused::TooMany => "too many emulators are being started",
             Refused::NoSdk => "no emulator program was found (set ANDROID_HOME)",
             Refused::Spawn => "the emulator could not be started",
-            Refused::Discovery => "cannot read the emulators' directory",
+            Refused::Discovery => "cannot read the emulators' directory or the starts' records",
             Refused::Avds => "cannot read the AVDs",
         }
     }
@@ -715,18 +720,11 @@ mod emulator {
                 object.insert("reason".into(), json!(tail));
                 EMULATOR_FAILED
             }
+            WaitOutcome::Failed(Failure::RecordUnreadable) => {
+                object.insert("reason".into(), json!(EMULATOR_RECORD_UNREADABLE));
+                EMULATOR_FAILED
+            }
             WaitOutcome::NotStarted => EMULATOR_NOT_STARTED,
-            WaitOutcome::BadName => {
-                object.insert("error".into(), json!("an AVD name is required"));
-                EMULATOR_NOT_STARTED
-            }
-            WaitOutcome::Discovery => {
-                object.insert(
-                    "error".into(),
-                    json!("cannot read the emulators' directory"),
-                );
-                EMULATOR_NOT_STARTED
-            }
         };
         object.insert("state".into(), json!(state));
         Value::Object(object)
@@ -734,10 +732,7 @@ mod emulator {
 
     /// The lines of `adj emulator wait` and `launch`, for a person.
     pub fn emulator_wait_text(avd: &str, outcome: &WaitOutcome) -> String {
-        let up = |up: &Up| {
-            let serial = up.serial.as_deref().unwrap_or("-");
-            format!("{avd}: id {} adb serial {serial}", up.id)
-        };
+        let up = |up: &Up| format!("{avd}: id {} adb serial {}", up.id, up.serial);
         match outcome {
             WaitOutcome::Booted(u) => format!("booted\n{}", up(u)),
             WaitOutcome::Running(u) => {
@@ -749,9 +744,18 @@ mod emulator {
                 let tail = tail.as_deref().unwrap_or("its log is gone");
                 format!("failed\n{avd}: {EMULATOR_NOT_OUR_CHILD}\n{tail}")
             }
+            WaitOutcome::Failed(Failure::RecordUnreadable) => {
+                format!("failed\n{avd}: {EMULATOR_RECORD_UNREADABLE}")
+            }
             WaitOutcome::NotStarted => format!("not-started\n{avd}: no start of it is known"),
-            WaitOutcome::BadName => "an AVD name is required".to_string(),
-            WaitOutcome::Discovery => "cannot read the emulators' directory".to_string(),
+        }
+    }
+
+    /// Why a wait could not give an answer: an error of the call, not a state of the emulator.
+    pub fn emulator_wait_error(error: &WaitError) -> &'static str {
+        match error {
+            WaitError::BadName => "an AVD name is required",
+            WaitError::Discovery => "cannot read the emulators' directory or the starts' records",
         }
     }
 
