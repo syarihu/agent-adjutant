@@ -39,7 +39,7 @@ function mvRender() {
     html = () => '<p class="tp-muted wk-mv-err" role="alert"></p>';
   } else if (state.loaded) {
     sig = `text:${state.text}`;
-    html = () => (state.text ? `<div class="body wk-mv-body">${md(state.text)}</div>` : '<p class="tp-muted">空のファイルです</p>');
+    html = () => (state.text ? `<div class="body wk-mv-body">${md(state.text.replace(/\r\n?/g, '\n'))}</div>` : '<p class="tp-muted">空のファイルです</p>');
   } else {
     sig = 'loading';
     html = () => '<p class="tp-muted" role="status">読み込み中…</p>';

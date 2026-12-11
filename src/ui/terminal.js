@@ -137,7 +137,7 @@ function terminalWordEnd(word) {
 /* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
    A word that starts with a quote or a backtick and does not end with it opens a quoted run: the words up to the one that ends with that
    character are the inside of one quoted thing (`"docs/old draft.md notes.md"`), and give nothing, nor does everything after a quote that is
-   never closed. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
+   never closed. A backslash in a quoted run may escape its closing quote, so such a run is not trusted and nothing after it is a link. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
    start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
    at the end may be inside a word, so the last word gives nothing. */
 function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
@@ -153,10 +153,14 @@ function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
     escaped = word.endsWith('\\');
     const end = terminalWordEnd(word);
     if (quote) {
+      // A backslash in a quoted run may escape the quote that would close it, so the run cannot be trusted to close where it seems to: nothing
+      // after it on the line is a link.
+      if (word.includes('\\')) break;
       if (end > 0 && word[end - 1] === quote) quote = '';
       continue;
     }
     if ('"\'`'.includes(word[0]) && !(end > 1 && word[end - 1] === word[0])) {
+      if (word.includes('\\')) break;
       quote = word[0];
       continue;
     }
@@ -167,7 +171,7 @@ function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   return found;
 }
 
-/* Whether a buffer row is full to its last cell, as far as can be told: something that is not a blank is in it, or it ends in the one empty cell
+/* Whether a buffer row is full to its last cell, as far as can be told: something was printed in it (a space too), or it ends in the one empty cell
    a wide character left when it did not fit (`next` is the row that follows). tmux repaints a long line with explicit cursor positions, so
    rows it split are not marked wrapped, and a full row may go on in the next. */
 function terminalRowFull(line, next) {
@@ -175,8 +179,8 @@ function terminalRowFull(line, next) {
   if (!last) return false;
   // The second half of a wide character: the character is there.
   if (last.getWidth() === 0) return true;
-  const chars = last.getChars();
-  if (chars !== '' && chars !== ' ') return true;
+  // A printed space counts: tmux may have written it as part of a name that goes on in the next row. Only an empty cell is blank.
+  if (last.getChars() !== '') return true;
   return terminalPadded(line, next);
 }
 
@@ -245,7 +249,8 @@ function terminalMarkdownProvider(term, onPath) {
       const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
       const below = rowAt(rows[rows.length - 1] + 1);
       if (!clippedTop && above && terminalRowFull(above, rowAt(rows[0]))) return callback(undefined);
-      if (below && terminalRowFull(rowAt(rows[rows.length - 1]), below)) return callback(undefined);
+      // (A window cut at the bottom ends in a row that is full because xterm wrapped it: that is the cut, which is dealt with below.)
+      if (!clippedBottom && below && terminalRowFull(rowAt(rows[rows.length - 1]), below)) return callback(undefined);
       // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
       let text = '';
       const unit = [];

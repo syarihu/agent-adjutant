@@ -142,3 +142,19 @@ test('md draws a link as before, and a long line of unmatched brackets takes no 
     assert.ok(Date.now() - started < 1500, `${mark}: ${Date.now() - started} ms`);
   }
 });
+
+test('a link of any length is a link: a 4096-character address, and a query with many ampersands', () => {
+  const long = `https://x.example/${'a'.repeat(4096)}`;
+  assert.ok(md(`[long](${long})`).includes(`href="${long}"`));
+  const query = `https://x.example/p?${Array.from({ length: 500 }, (_, i) => `k${i}=v`).join('&')}`;
+  assert.ok(md(`[q](${query})`).includes('>q</a>'));
+  assert.ok(md(`[${'t'.repeat(5000)}](https://x.example/)`).includes('</a>'));
+  // The same output as the matcher the board had before the length limits, for ordinary and long links alike.
+  const before = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  for (const text of ['[a](https://x.example/p)', `[b](${long}) and [c](http://y.example/?a=1&amp;b=2)`, 'no link here', '[a](docs/a.md) [b](https://z.example)']) {
+    const href = t => [...t.matchAll(before)].map(m => m[2]);
+    const got = [...md(text).matchAll(/href="([^"]+)"/g)].map(m => m[1]);
+    // md escapes before it matches, so the old matcher is run over the escaped text.
+    assert.deepStrictEqual(got, href(vm.runInContext('esc', ctx)(text)), text);
+  }
+});

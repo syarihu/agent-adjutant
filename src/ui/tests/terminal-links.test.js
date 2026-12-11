@@ -510,3 +510,25 @@ test('a line that tmux may have split gives no link on either row: a half before
   assert.deepStrictEqual(Array.from(await realLinks(12, apart, 2) ?? [], l => l.text), ['draft.md']);
   assert.deepStrictEqual(Array.from(await realLinks(12, apart, 3) ?? [], l => l.text), ['docs/a.md']);
 });
+
+test('a backslash in a quoted run means it cannot be trusted to close: nothing after it on the line is a link', () => {
+  assert.deepStrictEqual(found('cat "docs/old a\\" draft.md final.md"'), []);
+  assert.deepStrictEqual(found('cat "docs/old a\\" draft.md" final.md'), []);
+  assert.deepStrictEqual(found("cat 'docs/old a\\' draft.md final.md'"), []);
+  assert.deepStrictEqual(found('cat "a\\ b.md" x/y.md'), []);
+  // Before it, a whole word is still a link; a run without a backslash closes as before.
+  assert.deepStrictEqual(found('p/q.md cat "docs/old a\\" draft.md'), ['p/q.md']);
+  assert.deepStrictEqual(found('cat "docs/old a" draft.md'), ['draft.md']);
+});
+
+test('a printed space in the last column is a full row: the quote may go on in the next', async () => {
+  // 12 columns: `cat "docs/a ` ends in a printed space and `draft.md z"` is the rest of the quoted name.
+  const text = `${at(1, 'cat "docs/a ')}${at(2, 'draft.md z"')}`;
+  assert.strictEqual(await realLinks(12, text, 1), undefined);
+  assert.strictEqual(await realLinks(12, text, 2), undefined);
+  // Short lines have empty cells past their text, which are not printed: they link.
+  const short = await realLinks(12, `${at(1, 'see a/b.md')}${at(2, 'draft.md')}`, 2);
+  assert.deepStrictEqual(Array.from(short ?? [], l => l.text), ['draft.md']);
+  const lines = await realLinks(12, 'see docs/a.md\r\nx draft.md', 1);
+  assert.deepStrictEqual(Array.from(lines ?? [], l => l.text), ['docs/a.md']);
+});

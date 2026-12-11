@@ -371,3 +371,14 @@ test('a read has a time limit where the browser has one, so a read that never an
   p.run("mvOpenFile({ base: '', sessionId: 'w1', path: 'a.md' })");
   assert.deepStrictEqual(plain(p.requests[0].opts.signal), { after: 30000 });
 });
+
+test('a file with CRLF or lone CR line ends is drawn as a heading and a list', async () => {
+  for (const text of ['# Title\r\n- item\r\n', '# Title\r- item\r', '# Title\n- item\n']) {
+    const p = viewPage();
+    p.run("mvOpenFile({ base: '', sessionId: 'w1', path: 'a.md' })");
+    p.answer(0, 200, { path: 'a.md', text });
+    await p.settle();
+    assert.match(p.body._html, /<h3>Title<\/h3>/, JSON.stringify(text));
+    assert.match(p.body._html, /<ul><li>item<\/li><\/ul>/, JSON.stringify(text));
+  }
+});
