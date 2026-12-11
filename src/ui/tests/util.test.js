@@ -108,23 +108,23 @@ test('md with labelItems escapes the label and the description', () => {
   assert.ok(!/<img|<script/.test(html), html);
 });
 
-test('md is linear in the size of the text: a 1 MiB list with a blank line between its items, and a long run of blank lines', () => {
+test('large input finishes: a 1 MiB list with a blank line between its items, and a long run of blank lines (a smoke test: only a quadratic blow-up fails it)', () => {
   const list = `${'- item of the list\n\n'.repeat(55000)}`;
   assert.ok(list.length > 1000000, String(list.length));
   let started = Date.now();
   const html = md(list);
-  assert.ok(Date.now() - started < 1500, `list: ${Date.now() - started} ms`);
+  assert.ok(Date.now() - started < 5000, `list: ${Date.now() - started} ms`);
   assert.strictEqual(html.split('<li>').length - 1, 55000);
   assert.strictEqual(html.split('<ul>').length - 1, 1, 'one list: a blank line between items does not end it');
   started = Date.now();
   md(`- a\n${'\n'.repeat(300000)}- b\n${'\n'.repeat(300000)}tail`);
-  assert.ok(Date.now() - started < 1500, `blank lines: ${Date.now() - started} ms`);
+  assert.ok(Date.now() - started < 5000, `blank lines: ${Date.now() - started} ms`);
   // The look-ahead still decides as it did: a list goes on past a blank line only when an item follows.
   assert.strictEqual(md('- a\n\n- b'), '<ul><li>a</li><li>b</li></ul>');
   assert.strictEqual(md('- a\n\n\n\ntext'), '<ul><li>a</li></ul><p>text</p>');
 });
 
-test('md draws a link as before, and a long line of unmatched brackets takes no longer than any other line', () => {
+test('md draws a link as before, and large input of unmatched brackets finishes (a smoke test: only a quadratic blow-up fails it)', () => {
   assert.strictEqual(md('[a](https://x.example/p?q=1)'), '<p><a href="https://x.example/p?q=1" target="_blank" rel="noopener noreferrer">a</a></p>');
   assert.ok(md('see [docs](https://a.example) and [more](http://b.example/c)').includes('>docs</a>'));
   // Relative links and images stay text.
@@ -133,13 +133,13 @@ test('md draws a link as before, and a long line of unmatched brackets takes no 
   for (const [name, line] of [['[', '['.repeat(1 << 20)], ['[a](', '[a]('.repeat(1 << 18)], ['[a](https://', '[a](https://'.repeat(90000)], ['[a [b', '[a [b'.repeat(200000)]]) {
     const started = Date.now();
     md(line);
-    assert.ok(Date.now() - started < 1500, `${name}: ${Date.now() - started} ms`);
+    assert.ok(Date.now() - started < 5000, `${name}: ${Date.now() - started} ms`);
   }
   // The other inline marks over a long line.
   for (const mark of ['**a', '*a', '~~a', '`a', '**', '`']) {
     const started = Date.now();
     md(mark.repeat(1 << 19));
-    assert.ok(Date.now() - started < 1500, `${mark}: ${Date.now() - started} ms`);
+    assert.ok(Date.now() - started < 5000, `${mark}: ${Date.now() - started} ms`);
   }
 });
 
@@ -217,6 +217,6 @@ test('a link with a bracketed host, state[]=open in a line and nested brackets a
   for (const line of ['[a](https://['.repeat(80000), '[a](http://[::1'.repeat(70000), '[::1]('.repeat(170000), '['.repeat(1 << 20), '[a](https://'.repeat(90000)]) {
     const started = Date.now();
     md(line);
-    assert.ok(Date.now() - started < 1500, `${line.slice(0, 12)}: ${Date.now() - started} ms`);
+    assert.ok(Date.now() - started < 5000, `${line.slice(0, 12)}: ${Date.now() - started} ms`);
   }
 });

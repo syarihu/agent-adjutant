@@ -159,12 +159,11 @@ function terminalQuotes(word) {
    backslash anywhere (it escapes a space or a quote); a quote that is not the exact pair around one word (`terminalQuotes`): `"docs/old
    draft.md"`, `--output="x y.md"`, `cat "a b.md"` and `` `cat docs/a.md` `` give nothing, while `` `docs/a.md` と `docs/b.md` `` does; and more
    than one apostrophe inside words (`pre'fix notes.md suffix'post.md` is one argument to a shell), though one (`team's`, `don't`) is fine.
-   `edges` says that the text is cut at its start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be
-   known, so the text gives nothing at all; a cut at the end may be inside a word, so the last word gives nothing. */
-function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
+   The text is a whole logical line: the provider does not read a line it has had to cut (`terminalMarkdownProvider`). */
+function terminalMarkdownPaths(text) {
   const source = String(text);
   const found = [];
-  if (top || source.includes('\\')) return found;
+  if (source.includes('\\')) return found;
   const words = [...source.matchAll(/[^ \t]+/g)];
   let apostrophes = 0;
   for (const m of words) {
@@ -175,7 +174,7 @@ function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   if (apostrophes > 1) return found;
   for (const m of words) {
     const word = m[0];
-    if ((bottom && m.index + word.length === source.length) || /\s/.test(word)) continue;
+    if (/\s/.test(word)) continue;
     const span = terminalPathOf(word);
     if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
   }
@@ -255,13 +254,15 @@ function terminalMarkdownProvider(term, onPath) {
       const rowAt = i => term.buffer.active.getLine(i);
       if (!rowAt(y - 1)) return callback(undefined);
       const { rows, clippedTop, clippedBottom } = terminalLogicalRows(rowAt, y - 1);
+      // Only 20 rows either side are read. Where the line goes on past them, what is read may begin or end inside a quote or a word, and what lies
+      // beyond (an apostrophe, a closing quote) changes how the rest reads: such a line gives no link at all.
+      if (clippedTop || clippedBottom) return callback(undefined);
       // Rows that tmux split are not marked as wrapped, so a line whose first row follows a full row, or whose last row is full and is followed
       // by a row, may be a part of a longer line: what is read of it may begin or end inside a word or a quote. It gives no link at all.
       const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
       const below = rowAt(rows[rows.length - 1] + 1);
       if (!clippedTop && above && terminalRowFull(above, rowAt(rows[0]))) return callback(undefined);
-      // (A window cut at the bottom ends in a row that is full because xterm wrapped it: that is the cut, which is dealt with below.)
-      if (!clippedBottom && below && terminalRowFull(rowAt(rows[rows.length - 1]), below)) return callback(undefined);
+      if (below && terminalRowFull(rowAt(rows[rows.length - 1]), below)) return callback(undefined);
       // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
       let text = '';
       const unit = [];
@@ -270,8 +271,7 @@ function terminalMarkdownProvider(term, onPath) {
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
       }
-      const edges = { top: clippedTop, bottom: clippedBottom };
-      const links = terminalMarkdownPaths(text, edges).map(({ start, end, path }) => ({
+      const links = terminalMarkdownPaths(text).map(({ start, end, path }) => ({
         range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
         text: path,
         activate: event => { if (terminalLinkModifier(event)) onPath(path); },
