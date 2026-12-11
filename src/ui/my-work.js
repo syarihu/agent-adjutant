@@ -66,7 +66,13 @@ const workTerm = { host: () => wk('wk-term-host'), redraw: () => renderWorkTerm(
   // the keyboard (shortcuts.js) that came from this terminal, and a row chosen with a click or Enter (workChooseRow).
   focus: false, focusFor: null,
   // Asked just before that focus is given: not over a dialog, nor from a text field or a menu the person moved to meanwhile.
-  mayFocus: () => workTermMayTakeFocus() };
+  mayFocus: () => workTermMayTakeFocus(),
+  // A Markdown path clicked in this terminal (with the platform's modifier) opens in the viewer panel of the strip. Where the strip is not there (a
+  // narrow window, the terminal beside the board) there is nowhere to open it, and the person is told so rather than left with a click that did nothing.
+  onMarkdownPath: file => {
+    if (sideToolsOn()) return mvOpenFile(file);
+    note('Markdown を開けません', true, '右端のツール列が出ていません。ウィンドウを広げるか、「いまの仕事」の一覧から開いてください');
+  } };
 
 /* Whether the middle terminal may take the keyboard now: nothing holds it (the terminal that had it was disposed), or the list's row
    that was chosen, or a terminal. A dialog open over the page, a menu or a text field (the questions' comment box) keep it. */

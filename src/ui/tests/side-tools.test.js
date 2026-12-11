@@ -12,7 +12,7 @@ vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
 vm.runInContext(read('side-tools.js'), ctx, { filename: 'side-tools.js' });
 const S = vm.runInContext(`({ SIDE_TOOLS, SIDE_ORDER, SIDE_LAYOUTS, sideRegistrationProblem, sideOrdered, sideLayout, sideBounds, sideMaxWidth, sideClampWidth,
   sideOverlays, sideDragMax, sideEffectiveWidth, sideWideUseful, sideCleanWidthOf, sideWidthOf, sideWithWidth, sideSel, sideIdAt, sideKeyText, sideKeyAria,
-  sideBadgeText, sideButtonLabel, sideButtonTitle, sideStripHtml, sideCssVars })`, ctx);
+  sideBadgeText, sideButtonLabel, sideButtonTitle, sideStripHtml, sideCssVars, sidePresent })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
 
@@ -23,10 +23,11 @@ const emu = (over = {}) => ({
   mount: fn, show: fn, hide: fn, resize: fn, select: fn, ...over,
 });
 
-test('the order is fixed and 「質問と回答」 is the first of it, 「エミュレータ」 the second, 「レポート」 the third', () => {
+test('the order is fixed and 「質問と回答」 is the first of it, 「エミュレータ」 the second, 「レポート」 the third, the viewer the fourth', () => {
   assert.strictEqual(S.SIDE_ORDER[0], 'qa');
   assert.strictEqual(S.SIDE_ORDER[1], 'emulator');
   assert.strictEqual(S.SIDE_ORDER[2], 'reports');
+  assert.strictEqual(S.SIDE_ORDER[3], 'markdown');
   assert.ok(S.SIDE_ORDER.length <= 9, 'a panel has a digit for its key');
   assert.strictEqual(new Set(S.SIDE_ORDER).size, S.SIDE_ORDER.length);
 });
@@ -37,6 +38,8 @@ test('a registration needs a known id, a name, an icon, the five calls and a val
   assert.match(S.sideRegistrationProblem(qa({ id: 'nope' })), /unknown id/);
   assert.match(S.sideRegistrationProblem(qa({ label: ' ' })), /label/);
   assert.match(S.sideRegistrationProblem(qa({ icon: '' })), /icon/);
+  assert.strictEqual(S.sideRegistrationProblem(qa({ optional: true })), null);
+  assert.match(S.sideRegistrationProblem(qa({ optional: 'yes' })), /optional/);
   for (const call of ['mount', 'show', 'hide', 'resize', 'select']) assert.match(S.sideRegistrationProblem(qa({ [call]: undefined })), new RegExp(call));
   for (const width of [undefined, { min: 500, def: 400, max: 900 }, { min: 320, def: 420, max: 400 }, { min: 0, def: 420, max: 900 }, { min: 'a', def: 420, max: 900 }, { min: NaN, def: 1, max: 2 }]) {
     assert.ok(S.sideRegistrationProblem(qa({ width })), JSON.stringify(width));
@@ -61,7 +64,7 @@ test('the registrations are put in the strip\'s order, and a malformed or repeat
 test('the strip\'s order is that of the fixed list, whichever registered first', () => {
   const c = vm.createContext({});
   vm.runInContext(read('util.js'), c);
-  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator', 'reports'];", "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'term', 'emu'];"), c);
+  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown'];", "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'term', 'emu'];"), c);
   const regs = ['emu', 'qa', 'term'].map(id => ({ ...qa(), id, label: id }));
   assert.deepStrictEqual(plain(vm.runInContext('sideOrdered', c)(regs).map(r => r.id)), ['qa', 'term', 'emu']);
   assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 3), 'emu');
@@ -296,4 +299,21 @@ test('the animations of the width are the ones the sidebar had', () => {
   const v = read('side-tools-view.js');
   assert.ok(v.includes("const SIDE_OPEN = { duration: 300, easing: 'cubic-bezier(.05, .7, .1, 1)' };"));
   assert.ok(v.includes("const SIDE_CLOSE = { duration: 200, easing: 'cubic-bezier(.3, 0, .8, .15)' };"));
+});
+
+test('a panel that is absent has no button and no digit, and the digits of the others do not move', () => {
+  const regs = [qa(), emu(), qa({ id: 'reports', label: 'レポート', icon: 'description' }), qa({ id: 'markdown', label: 'Markdown', icon: 'article', optional: true })];
+  const absent = new Set(['markdown']);
+  assert.deepStrictEqual(plain(S.sidePresent(regs, absent).map(r => r.id)), ['qa', 'emulator', 'reports']);
+  assert.strictEqual(S.sideIdAt(regs, 4, absent), null);
+  assert.strictEqual(S.sideIdAt(regs, 4), 'markdown');
+  assert.strictEqual(S.sideIdAt(regs, 3, absent), 'reports');
+  const html = S.sideStripHtml(regs, { mac: true, absent });
+  assert.ok(!html.includes('data-side-btn="markdown"'));
+  assert.strictEqual(html.split('<button').length - 1, 3);
+  assert.ok(S.sideStripHtml(regs, { mac: true }).includes('data-side-btn="markdown"'));
+  // An absent panel in the middle leaves the ones after it one digit closer, never a gap.
+  const mid = new Set(['emulator']);
+  assert.strictEqual(S.sideIdAt(regs, 2, mid), 'reports');
+  assert.ok(S.sideStripHtml(regs, { mac: true, absent: mid }).includes('Alt+Meta+2'));
 });

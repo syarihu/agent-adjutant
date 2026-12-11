@@ -13,18 +13,20 @@
    has settled (an animation ended) and while the handle drags it (`area` is the work area's width, which a panel that folds its own layout
    to fit reads), and `select(sel)` on every drawing of the middle terminal, for a panel that
    is hidden too, so it can keep a count current: it does nothing heavier than that until `show`. The panel is given back what it tells the
-   strip with (`close`, `setBadge(n)`, `requestWide(bool)`, `relayout()`) by `sideToolsRegister`. A panel that opens
+   strip with (`close`, `setBadge(n)`, `requestWide(bool)`, `relayout()`, `setPresent(bool)`) by `sideToolsRegister`. A panel that opens
    several of one kind (an emulator's screens) declares `multi: true` and `widths: { tabs, split }`, a range for each of its two layouts,
    and keeps its own `layout` ('tabs' or 'split') on the registered object, calling `relayout()` after it changes it; the strip only remembers one
-   width per layout. */
+   width per layout. A panel that is there only while it holds something (a file's viewer) declares `optional: true`: it starts absent, with
+   no button, no digit and no shortcut, and `setPresent(bool)` (also given back) puts its button on the strip or takes it off, which closes
+   the panel if it was open. */
 
 /* The strip's own width in px, the room the terminal always keeps beside a panel (`rest`), and the room it keeps while a panel is widened
    (`wideRest`). side-tools.css reads all three as variables (`sideCssVars`), so no number is written twice. */
 const SIDE_TOOLS = { strip: 40, rest: 240, wideRest: 360 };
 
 /* The strip's panels from the top, and so the digit of their shortcut. The order is fixed: a panel added later goes at the end (「質問と回答」, 「エミュレータ」, 「レポート」), and 「質問と回答」
-   stays the first. There are at most nine, the digits there are. */
-const SIDE_ORDER = ['qa', 'emulator', 'reports'];
+   stays the first. There are at most nine, the digits there are. 「Markdown」 is an optional panel (it has a button only while a file is open). */
+const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown'];
 
 /* The two layouts of a panel that opens several of one kind. A panel that does not has the first. */
 const SIDE_LAYOUTS = ['tabs', 'split'];
@@ -40,6 +42,7 @@ function sideRegistrationProblem(reg) {
   if (typeof reg.label !== 'string' || !reg.label.trim()) return 'no label';
   if (typeof reg.icon !== 'string' || !reg.icon.trim()) return 'no icon';
   for (const fn of ['mount', 'show', 'hide', 'resize', 'select']) if (typeof reg[fn] !== 'function') return `no ${fn}()`;
+  if (reg.optional !== undefined && typeof reg.optional !== 'boolean') return 'optional is true or false';
   if (reg.multi === true) return SIDE_LAYOUTS.every(l => sideBoundsOk(reg.widths?.[l])) ? null : 'widths needs a valid range for each layout';
   return sideBoundsOk(reg.width) ? null : 'width needs a valid { min, def, max }';
 }
@@ -107,8 +110,12 @@ function sideWithWidth(saved, reg, w, layout = sideLayout(reg)) {
 const sideText = v => (typeof v === 'string' && v.trim() ? v : null);
 const sideSel = (sel = {}) => ({ board: sideText(sel?.board), slug: typeof sel?.slug === 'string' ? sel.slug : '', task: sideText(sel?.task), session: sideText(sel?.session) });
 
-/* The id of the panel the Nth strip button (1 is the first) is, or null. */
-const sideIdAt = (regs, n) => (Number.isInteger(n) && n >= 1 ? regs[n - 1]?.id ?? null : null);
+/* The panels that have a button: `absent` (a Set of ids) are optional panels that are not there now. What is numbered, drawn and offered to
+   a shortcut is this list; the registry itself keeps them all. */
+const sidePresent = (regs, absent = new Set()) => regs.filter(r => !absent.has(r.id));
+
+/* The id of the panel the Nth strip button (1 is the first) is, or null. A panel that is absent has no button and no digit, so the digits of the others do not move. */
+const sideIdAt = (regs, n, absent = new Set()) => (Number.isInteger(n) && n >= 1 ? sidePresent(regs, absent)[n - 1]?.id ?? null : null);
 
 /* How a panel's key is named: what a person reads (macOS only: the keys are not there elsewhere), and aria-keyshortcuts. */
 const sideKeyText = (n, mac) => (mac && n >= 1 && n <= 9 ? `⌥⌘${n}` : '');
@@ -124,8 +131,8 @@ const sideButtonTitle = (reg, n, mac) => { const k = sideKeyText(n, mac); return
 /* The strip's buttons, one for each panel in the order given (`sideOrdered`'s). `openId` is the panel that is open, `badges` the count of
    each by id, `mac` whether the keys are named. `aria-expanded` and the count are kept up to date on the buttons by the page, not by
    drawing this again, so a press does not move the keyboard off the button. */
-function sideStripHtml(regs, { openId = null, badges = new Map(), mac = false } = {}) {
-  return regs.map((reg, i) => {
+function sideStripHtml(regs, { openId = null, badges = new Map(), mac = false, absent = new Set() } = {}) {
+  return sidePresent(regs, absent).map((reg, i) => {
     const badge = sideBadgeText(badges.get(reg.id));
     const aria = sideKeyAria(i + 1, mac);
     return `<button type="button" class="side-btn" data-side-btn="${esc(reg.id)}" aria-controls="side-host-${esc(reg.id)}" aria-expanded="${openId === reg.id ? 'true' : 'false'}"`

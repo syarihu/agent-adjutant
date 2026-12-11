@@ -239,6 +239,24 @@ test('the one-shot terminal focus expires when the keyboard goes outside a termi
   assert.match(source, /addEventListener\('focusin'[\s\S]*?closest\?\.\('\.adj-terminal'\)\) workTerm\.focusFor = null/);
 });
 
+test('a slot that has a Markdown path handler gives its terminal one bound to the session and board it was mounted for, and another slot gives none', () => {
+  const fn = read('task-panel.js').match(/^function syncTermSlot[\s\S]*?^}/m)[0];
+  const mounts = [];
+  const c = vm.createContext({
+    boardTerminalReady: () => true,
+    mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
+    disposeTermSlot: () => {},
+  });
+  vm.runInContext(fn, c);
+  const got = [];
+  const slot = extra => ({ host: () => ({}), base: () => '/b/acme', redraw: () => {}, taskId: null, term: null, focus: false, focusFor: null, ...extra });
+  c.syncTermSlot(slot({ onMarkdownPath: f => got.push(f) }), 'b/s1', { id: 's1' }, 'term');
+  mounts[0].onMarkdownPath('docs/a.md');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(got)), [{ sessionId: 's1', base: '/b/acme', path: 'docs/a.md' }]);
+  c.syncTermSlot(slot(), 'b/s1', { id: 's1' }, 'term');
+  assert.strictEqual(mounts[1].onMarkdownPath, null);
+});
+
 test('the keyboard move asks for the terminal focus when xterm is ready, and a focus moved elsewhere meanwhile cancels it', () => {
   const fn = read('task-panel.js').match(/^function syncTermSlot[\s\S]*?^}/m)[0];
   const mounts = [];

@@ -1,0 +1,15 @@
+/* ── A Markdown file beside the middle terminal (markdown-side.js, markdown-side-view.js) ──
+   The fourth panel of the strip. It fills its host (`.wk-qa`, the first panel's class: the layer's head and body are styled in qa-side.css,
+   which this is loaded after); this is only the path in the head and the text. */
+
+/* A long path is cut with an ellipsis and its whole is the tooltip. */
+.wk-mv .wk-mv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.wk-mv .qd-head-main { min-width: 0; }
+.wk-mv .qd-x:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+
+/* The text: long lines wrap, and what cannot (a table, a code block) scrolls inside itself rather than widening the column. */
+.wk-mv-body { overflow-wrap: anywhere; font-size: 13px; }
+.wk-mv-body pre { overflow-x: auto; max-width: 100%; }
+.wk-mv-body table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
+.wk-mv-body img { max-width: 100%; }
+.wk-mv-err { margin: 0; color: var(--md-sys-color-error); overflow-wrap: anywhere; }

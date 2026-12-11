@@ -167,13 +167,16 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     assert!(!UI_HTML.contains("data-wk-term-act=\"qa\""));
     assert!(!UI_HTML.contains("if (act === 'qa')"));
     // The panels are registered once each, in the strip's order, and 「質問と回答」 is the first.
-    // (「質問と回答」 and 「レポート」 register an object literal; 「エミュレータ」 registers its object by name.)
-    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 2);
+    // (「質問と回答」, 「レポート」 and the Markdown viewer register an object literal; 「エミュレータ」 registers its object by name.)
+    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 3);
     assert!(UI_HTML.contains("id: 'qa', icon: 'forum'"));
     assert!(UI_HTML.contains("id: 'reports', icon: 'description'"));
     assert!(at("const emuSide = ") < at("const rpSide = "));
     assert!(at(".wk-qa-layers {") < at(".wk-rp-list {"));
-    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator', 'reports'];"));
+    assert!(UI_HTML.contains("id: 'markdown', icon: 'article'"));
+    assert!(at("const rpSide = ") < at("const mvSide = "));
+    assert!(at(".wk-rp-list {") < at(".wk-mv-body {"));
+    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown'];"));
     // 「エミュレータ」 is the second: it registers its object by name after the first's, with the tabs frame loaded before it.
     assert_eq!(
         UI_HTML
@@ -1188,7 +1191,7 @@ fn a_terminal_route_names_a_session_id() {
 #[test]
 fn a_session_route_names_a_session_id_and_an_action() {
     fn method(action: &str) -> &'static str {
-        if matches!(action, "git" | "message") {
+        if matches!(action, "git" | "message" | "markdown") {
             "GET"
         } else {
             "POST"
@@ -1199,6 +1202,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
             "link" => Route::LinkSession(id),
             "git" => Route::SessionGit(id),
             "message" => Route::SessionMessage(id),
+            "markdown" => Route::SessionMarkdown(id),
             "resume" => Route::Session(id, SessionAction::Resume),
             "restart" => Route::Session(id, SessionAction::Restart),
             "open" => Route::Session(id, SessionAction::Open),
@@ -1208,7 +1212,8 @@ fn a_session_route_names_a_session_id_and_an_action() {
         }
     }
     for action in [
-        "link", "git", "message", "resume", "restart", "open", "cleanup", "keep", "prompt",
+        "link", "git", "message", "markdown", "resume", "restart", "open", "cleanup", "keep",
+        "prompt",
     ] {
         let method = method(action);
         assert_eq!(
@@ -1251,6 +1256,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
     // An action is not another's route, and the terminal is not one of these.
     assert_eq!(parsed("POST", "/api/sessions/worker-x/git"), Ok(None));
     assert_eq!(parsed("POST", "/api/sessions/worker-x/message"), Ok(None));
+    assert_eq!(parsed("POST", "/api/sessions/worker-x/markdown"), Ok(None));
     assert_eq!(
         parsed("POST", "/api/sessions/worker-x/terminal"),
         Ok(Some(Route::Terminal("worker-x".into())))
@@ -2556,6 +2562,204 @@ fn the_page_shows_a_report_in_a_sandbox_that_cannot_reach_it() {
     assert!(UI_HTML.contains("sandbox=\"allow-scripts\""));
     assert!(UI_HTML.contains("referrerpolicy=\"no-referrer\""));
     assert!(!UI_HTML.contains("allow-same-origin"));
+}
+
+// ── a Markdown file in a session's worktree ──
+
+#[cfg(unix)]
+mod session_markdown {
+    use super::*;
+
+    /// A board whose one worker session, `worker-main`, runs in the repository's own checkout:
+    /// the worktree the file requests are read under, which is returned with it.
+    fn board_with_worker(
+        sandbox: &crate::testing::Sandbox,
+        resident: bool,
+    ) -> (crate::board::Server, std::path::PathBuf, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().canonicalize().unwrap().join("repo");
+        std::fs::create_dir_all(&main).unwrap();
+        crate::testing::init_repo(&main, "main");
+        let record = crate::registry::worker_record_path(&main);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(
+            &record,
+            serde_json::json!({"pid": std::process::id()}).to_string(),
+        )
+        .unwrap();
+        let repo = crate::kernel::identity::RepoInfo {
+            main: main.to_string_lossy().to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        };
+        let server = crate::board::Server {
+            ctx: crate::registry::context_at(repo, sandbox.state()).unwrap(),
+            token: "secret".to_string(),
+            port: 0,
+            resident,
+            jules: Default::default(),
+            hub_titles: Default::default(),
+            last_lines: Default::default(),
+            prompts: Default::default(),
+            diffs: Default::default(),
+            machine: Default::default(),
+            terminals: Default::default(),
+            pr_poll: None,
+            waits: Default::default(),
+        };
+        (server, main, dir)
+    }
+
+    fn markdown_request(id: &str, path: Option<&str>, headers: &[(&str, &str)]) -> Request {
+        let mut req = request("GET", &format!("/api/sessions/{id}/markdown"), headers);
+        req.query = path
+            .map(|p| vec![("path".to_string(), p.to_string())])
+            .unwrap_or_default();
+        req
+    }
+
+    #[test]
+    fn the_markdown_route_is_the_residents_and_names_a_session() {
+        assert_eq!(
+            parsed("GET", "/api/sessions/worker-a%2Fb/markdown"),
+            Ok(Some(Route::SessionMarkdown("worker-a/b".to_string())))
+        );
+        assert!(Route::<String>::SessionMarkdown("w".to_string()).resident_only());
+    }
+
+    #[test]
+    fn a_board_that_is_not_the_resident_has_no_such_route() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, main, _dir) = board_with_worker(&sandbox, false);
+        std::fs::write(main.join("a.md"), "# a").unwrap();
+        let (status, _, body) = answered(
+            &server,
+            &markdown_request("worker-main", Some("a.md"), &TOKEN_HEADER),
+        );
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert!(body.contains("no such route"), "{body}");
+    }
+
+    #[test]
+    fn a_file_is_read_only_when_the_token_is_a_header() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, main, _dir) = board_with_worker(&sandbox, true);
+        std::fs::create_dir_all(main.join("docs")).unwrap();
+        std::fs::write(main.join("docs/a.md"), "# a").unwrap();
+        let mut by_query = markdown_request("worker-main", Some("docs/a.md"), &[]);
+        by_query
+            .query
+            .push(("token".to_string(), "secret".to_string()));
+        let (status, _, body) = answered(&server, &by_query);
+        assert_eq!(status, "HTTP/1.1 403 Forbidden");
+        assert!(body.contains("through the board page"), "{body}");
+        let (status, _, body) = answered(
+            &server,
+            &markdown_request("worker-main", Some("docs/a.md"), &TOKEN_HEADER),
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let got: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(got["path"], "docs/a.md");
+        assert_eq!(got["text"], "# a");
+        assert!(got["modified"].is_number(), "{body}");
+    }
+
+    #[test]
+    fn each_refusal_has_its_own_status_and_words() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, main, dir) = board_with_worker(&sandbox, true);
+        std::fs::write(main.join("big.md"), vec![b'a'; (1 << 20) + 1]).unwrap();
+        std::fs::write(main.join("bad.md"), [0xff, 0xfe]).unwrap();
+        std::fs::write(main.join("note.txt"), "x").unwrap();
+        std::fs::create_dir_all(main.join("dir.md")).unwrap();
+        std::fs::write(dir.path().join("out.md"), "x").unwrap();
+        let out = dir.path().join("out.md");
+        let out = out.to_str().unwrap();
+        // (session, path, status, words in `error`, `reason`)
+        let cases = [
+            (
+                "worker-nope",
+                Some("a.md"),
+                "404 Not Found",
+                "no such session",
+                Some("no-session"),
+            ),
+            (
+                "worker-main",
+                Some("none.md"),
+                "404 Not Found",
+                "no such file",
+                Some("not-found"),
+            ),
+            (
+                "worker-main",
+                None,
+                "400 Bad Request",
+                "path is required",
+                None,
+            ),
+            (
+                "worker-main",
+                Some("note.txt"),
+                "400 Bad Request",
+                "only .md",
+                Some("not-markdown"),
+            ),
+            (
+                "worker-main",
+                Some(out),
+                "403 Forbidden",
+                "outside this session's worktree",
+                Some("outside"),
+            ),
+            (
+                "worker-main",
+                Some("dir.md"),
+                "400 Bad Request",
+                "not a regular file",
+                Some("not-regular"),
+            ),
+            (
+                "worker-main",
+                Some("big.md"),
+                "413 Payload Too Large",
+                "larger than 1 MiB",
+                Some("too-large"),
+            ),
+            (
+                "worker-main",
+                Some("bad.md"),
+                "400 Bad Request",
+                "not UTF-8",
+                Some("not-utf8"),
+            ),
+        ];
+        for (id, path, status, words, reason) in cases {
+            let (got, _, body) = answered(&server, &markdown_request(id, path, &TOKEN_HEADER));
+            assert_eq!(got, format!("HTTP/1.1 {status}"), "{id} {path:?}: {body}");
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert!(
+                json["error"].as_str().unwrap().contains(words),
+                "{id} {path:?}: {body}"
+            );
+            assert_eq!(json["reason"].as_str(), reason, "{id} {path:?}: {body}");
+        }
+    }
+
+    #[test]
+    fn a_refused_token_has_no_reason_so_the_page_cannot_word_it_as_a_file_refusal() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, _main, _dir) = board_with_worker(&sandbox, true);
+        let (status, _, body) =
+            answered(&server, &markdown_request("worker-main", Some("a.md"), &[]));
+        assert_eq!(status, "HTTP/1.1 403 Forbidden");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(json.get("reason").is_none(), "{body}");
+    }
 }
 
 // ── the emulators ──

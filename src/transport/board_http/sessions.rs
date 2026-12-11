@@ -1,7 +1,9 @@
 //! The session routes whose operations answer a value rather than JSON: reopening, restarting
 //! and opening a session, starting one with no task, linking one to a task, removing its
-//! worktree, and its worktree's git state. Each reads the request, calls the board, and words
+//! worktree, its worktree's git state and a Markdown file in it. Each reads the request, calls the board, and words
 //! the answer. It also holds the body readers `input_of` and `text`, which `handlers` borrows.
+
+use std::io::Write;
 
 use serde_json::{Value, json};
 
@@ -12,6 +14,7 @@ use crate::board::session::{
 };
 use crate::board::view::{find_session, session_git, session_last_message};
 use crate::board::{Server, settings_now};
+use crate::infra::http::{self, Request};
 use crate::lifecycle::worker::LinkTo;
 use crate::mail::Handed;
 use crate::task::NewTask;
@@ -97,6 +100,75 @@ pub(super) fn last_message_of_session(server: &Server, id: &str) -> Result<Value
         "text": read.text,
         "whole": read.whole,
     }))
+}
+
+/// `GET /api/sessions/<id>/markdown?path=...`, as `{path, text, modified}`. The token has to
+/// come as a header, as `serve_report` asks: the page reads the file with `fetch`, and a path
+/// the agent printed must never lead a tab to an address that holds the token. Each refusal has
+/// its own status and a `reason` the page words itself; an answer with no `reason` (a refused token, a missing path) is shown as the
+/// server said it.
+#[cfg(unix)]
+pub(super) fn serve_session_markdown(
+    server: &Server,
+    id: &str,
+    req: &Request,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    use crate::board::view::{MarkdownRefusal, session_markdown};
+
+    let (status, answer) = if req.header("X-Adjutant-Token").is_none() {
+        // No `reason`: a refused token is not one of the file's refusals, and the page must not word it as one.
+        (
+            403,
+            json!({ "error": "a file is read through the board page" }),
+        )
+    } else if let Some(path) = req.param("path") {
+        match session_markdown(server, id, path) {
+            Ok(read) => (
+                200,
+                json!({ "path": read.path, "text": read.text, "modified": read.modified }),
+            ),
+            Err(refusal) => {
+                let (status, reason, why) = match refusal {
+                    MarkdownRefusal::NoSession(why) => (404, "no-session", why),
+                    MarkdownRefusal::NotFound => (404, "not-found", "no such file".to_string()),
+                    MarkdownRefusal::NotMarkdown => {
+                        (400, "not-markdown", "only .md files are shown".to_string())
+                    }
+                    MarkdownRefusal::Outside => (
+                        403,
+                        "outside",
+                        "that file is outside this session's worktree, or inside a .git directory or another checkout".to_string(),
+                    ),
+                    MarkdownRefusal::NotRegular => {
+                        (400, "not-regular", "that is not a regular file".to_string())
+                    }
+                    MarkdownRefusal::TooLarge => {
+                        (413, "too-large", "that file is larger than 1 MiB".to_string())
+                    }
+                    MarkdownRefusal::NotUtf8 => {
+                        (400, "not-utf8", "that file is not UTF-8 text".to_string())
+                    }
+                };
+                (status, json!({ "error": why, "reason": reason }))
+            }
+        }
+    } else {
+        (400, json!({ "error": "path is required" }))
+    };
+    http::json(out, status, &answer.to_string())
+}
+
+/// Reading a file this way is for unix only (the open is without waiting and without
+/// following a link), so elsewhere the route is not there.
+#[cfg(not(unix))]
+pub(super) fn serve_session_markdown(
+    _server: &Server,
+    _id: &str,
+    _req: &Request,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    super::routes::no_such_route(out)
 }
 
 /// Ask a hub to start a session with no task. The body is read before the board is asked, so a

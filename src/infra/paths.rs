@@ -130,6 +130,78 @@ pub fn same_path(a: &str, b: &str) -> bool {
     resolved(a) == resolved(b)
 }
 
+/// A file a request named inside a root, as it really is on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contained {
+    /// The root with every symlink followed: what `relative` is below.
+    pub root: PathBuf,
+    /// The file with every symlink followed: the path to open.
+    pub file: PathBuf,
+    /// `file` below the root, which is what to show a person (the root is theirs, not the page's).
+    pub relative: PathBuf,
+}
+
+/// Why `resolve_inside` did not name a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsideRefusal {
+    /// Nothing was asked for, or the path cannot be one (a NUL byte).
+    Empty,
+    /// There is no such file, or it could not be looked at: a failure is not an answer, so
+    /// anything that cannot be resolved ends here instead of being let through.
+    NotFound,
+    /// It resolves somewhere other than under the root.
+    Outside,
+    /// It is in a `.git` directory, or in another checkout that sits inside the root.
+    Git,
+}
+
+/// The file `requested` names under `root`, for a caller that reads what a request points at.
+///
+/// A relative path is taken from `root`; an absolute one is accepted only when it resolves to
+/// somewhere inside. Both the root and the file are canonicalised, so a symlink that leads out
+/// (or a `..` that climbs out) is `Outside` whatever it was written as, and a symlink that
+/// leads to another place inside is fine. `~` is not expanded: the path is the request's, and
+/// the home directory is not the request's to name.
+///
+/// `.git` is refused wherever it appears below the root, as is a directory that holds a `.git`
+/// entry of its own (a nested checkout: a hub's main checkout holds its workers' worktrees,
+/// and those are other sessions' files, not this one's). The root itself is not looked at,
+/// as it is a worktree and has its own `.git`.
+pub fn resolve_inside(root: &Path, requested: &str) -> Result<Contained, InsideRefusal> {
+    if requested.is_empty() || requested.contains('\0') {
+        return Err(InsideRefusal::Empty);
+    }
+    let root = std::fs::canonicalize(root).map_err(|_| InsideRefusal::NotFound)?;
+    let file = std::fs::canonicalize(root.join(requested)).map_err(|_| InsideRefusal::NotFound)?;
+    // A component-wise prefix, so `/work/a-b` is not inside `/work/a`.
+    let relative = file
+        .strip_prefix(&root)
+        .map_err(|_| InsideRefusal::Outside)?
+        .to_path_buf();
+    if relative
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"))
+    {
+        return Err(InsideRefusal::Git);
+    }
+    // The directories from the file's parent up to, not including, the root.
+    for dir in file.ancestors().skip(1) {
+        if dir == root {
+            break;
+        }
+        match std::fs::symlink_metadata(dir.join(".git")) {
+            Ok(_) => return Err(InsideRefusal::Git),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(InsideRefusal::Git),
+        }
+    }
+    Ok(Contained {
+        root,
+        file,
+        relative,
+    })
+}
+
 /// This binary, for commands that have to name themselves in a command line handed to a
 /// terminal. The absolute path rather than `adjutant`, so a new tab whose PATH is not yet
 /// loaded still finds it.

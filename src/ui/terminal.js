@@ -89,15 +89,159 @@ function terminalEndText(code, reason) {
 // as a Wikipedia title (`/wiki/Rust_(programming_language)`) is not cut at its `(`. A `)` with no
 // `(` before it in the URL, as in `(see https://…)`, still ends it.
 const TERMINAL_URL = /(https?|HTTPS?):\/\/(?:[^\s"'!*(){}|\\^<>`]|\([^\s"'!*(){}|\\^<>`]*\))*(?:[^\s"':,.!?{}|\\^~\[\]`()<>]|\([^\s"'!*(){}|\\^<>`]*\))/;
+/* A path to a Markdown file in what the terminal shows, for `onMarkdownPath` (the work view's middle terminal opens it in the viewer panel).
+   It is found by shape alone, in one buffer line: a run of characters that no space, quote, backtick, bracket or paren (nor a Japanese
+   punctuation mark or a full-width space) breaks, ending in `.md` once what a sentence puts after it is taken off (`:12` and `:12:3`, as a
+   compiler or a grep prints them, and `.`, `,`, `;`, `:`, `)`, `!`, `?`). Whether the path is a file in the session's worktree is the server's
+   to say. A path in quotes may hold spaces. A URL is the web-links addon's: a run holding `://` is skipped, so one click does not open two things. */
+const TERMINAL_PATH_TOKEN = /[^\s"'`()\[\]{}<>\u3000、。「」『』（）【】]+/g;
+
+/* `token` without what follows the path: positions and punctuation, taken off until nothing more comes off. */
+function terminalTrimPath(token) {
+  let path = token;
+  for (;;) {
+    const next = path.replace(/:\d+(?::\d+)?$/, '').replace(/[.,;:)!?]+$/, '');
+    if (next === path) return path;
+    path = next;
+  }
+}
+
+/* A quoted run that is a Markdown path with spaces in it (`"docs/release notes.md"`): double, single or backtick quotes, on one line, with
+   no space just inside them. Taken before the bare tokens, as a token cut at the space would be `notes.md`. A quote left open, or a run that
+   does not end in `.md`, matches nothing here and the words in it are looked at as tokens. */
+const TERMINAL_QUOTED_PATH = /"([^"\n]*?\.md)"|'([^'\n]*?\.md)'|`([^`\n]*?\.md)`/gi;
+
+const terminalIsMarkdownName = path => /\.md$/i.test(path) && path.split('/').pop().length > 3;
+
+/* The longest path looked at. A longer run is no path (the longest the system takes is 4096 bytes; 1024 characters is far past any a person
+   reads in a terminal), and trimming and testing it is the one thing here that could grow faster than the line. */
+const TERMINAL_PATH_MAX = 1024;
+
+/* Marks, for each offset of `text`, whether it is in a whitespace-delimited word that holds `://`. A URL that the web-links addon stops inside
+   (`https://x/it's/a.md` ends at the apostrophe) leaves a tail that looks like a path: it is in such a word, so it is not offered. One pass
+   over the text, whatever the number of paths asked about. */
+function terminalUrlWords(text) {
+  const marks = new Uint8Array(text.length);
+  for (const word of text.matchAll(/\S+/g)) {
+    if (word[0].includes('://')) marks.fill(1, word.index, word.index + word[0].length);
+  }
+  return marks;
+}
+
+/* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). Linear in the length of
+   `text`: the lookups are by offset into marks made once, and nothing is searched for twice. */
+function terminalMarkdownPaths(text) {
+  const source = String(text);
+  const found = [];
+  const inUrl = terminalUrlWords(source);
+  // The quoted ones, with the range each takes up (its quotes too), which no token inside is offered again.
+  const taken = new Uint8Array(source.length);
+  for (const m of source.matchAll(TERMINAL_QUOTED_PATH)) {
+    const path = m[1] ?? m[2] ?? m[3];
+    if (/^\s|\s$/.test(path) || !terminalIsMarkdownName(path)) continue;
+    const last = m.index + m[0].length - 1;
+    taken.fill(1, m.index, last + 1);
+    // A quoted run that is too long to be a path, or in a URL's word, or holding one, is offered as nothing, and its words are not paths
+    // either (the last of them would be a different file from the one quoted).
+    if (path.length > TERMINAL_PATH_MAX || path.includes('://') || inUrl[m.index] || inUrl[last]) continue;
+    const start = m.index + 1;
+    found.push({ start, end: start + path.length, path });
+  }
+  for (const m of source.matchAll(TERMINAL_PATH_TOKEN)) {
+    if (taken[m.index] || inUrl[m.index] || m[0].length > TERMINAL_PATH_MAX) continue;
+    const path = terminalTrimPath(m[0]);
+    // `.md` alone is no file's name.
+    if (!terminalIsMarkdownName(path)) continue;
+    found.push({ start: m.index, end: m.index + path.length, path });
+  }
+  return found.sort((x, y) => x.start - y.start);
+}
+
+/* A buffer row as text, and for each UTF-16 unit of it the first and last cell it covers (1-based, as xterm's link ranges are). A wide
+   character (Japanese text) takes two cells, so an offset into the text is not a column. An empty cell reads as a space (a printed space is
+   a character of its own, and a tab leaves empty cells that are blanks between words), except for the one cell xterm leaves empty at the end of
+   a row when a wide character did not fit and went to the next row (`next` is that row): the text goes on from there as if the cell were
+   not there. Every other empty cell is a space: when in doubt the words stay apart. */
+function terminalLineCells(line, next = null) {
+  let last = line.length;
+  if (next && last > 0) {
+    const end = line.getCell(last - 1);
+    const head = next.getCell(0);
+    if (end && head && end.getWidth() === 1 && end.getChars() === '' && head.getWidth() === 2) last--;
+  }
+  let text = '';
+  const from = [];
+  const to = [];
+  for (let x = 0; x < last; x++) {
+    const cell = line.getCell(x);
+    if (!cell) continue;
+    const width = cell.getWidth();
+    // The second half of a wide character: the character before it already covers it.
+    if (width === 0) continue;
+    const chars = cell.getChars() || ' ';
+    for (let k = 0; k < chars.length; k++) { from.push(x + 1); to.push(x + width); }
+    text += chars;
+  }
+  return { text, from, to };
+}
+
+/* How many rows either way from the row asked for are read: a path is not wrapped over more, and a line wrapped over thousands of rows must
+   not be read whole on every hover. */
+const TERMINAL_WRAP_ROWS = 20;
+
+/* The rows of the logical line that row `index` (0-based) is part of: back to the first row, then on through every row that is wrapped
+   from the one before (at most `reach` either way; `clippedTop` and `clippedBottom` say whether the line goes on past them). `rowAt(i)` is the buffer's row `i`, or nothing past its ends. */
+function terminalLogicalRows(rowAt, index, reach = TERMINAL_WRAP_ROWS) {
+  let first = index;
+  while (first > 0 && index - first < reach && rowAt(first)?.isWrapped) first--;
+  const rows = [];
+  for (let i = first; rowAt(i) && (i === first || rowAt(i).isWrapped) && i - index <= reach; i++) rows.push(i);
+  // Whether the line goes on beyond the rows read, above or below: what is at that edge is the middle of something.
+  return { rows, clippedTop: !!rowAt(first)?.isWrapped, clippedBottom: !!rowAt(rows[rows.length - 1] + 1)?.isWrapped };
+}
+
+/* The link provider xterm is given for Markdown paths: `onPath(path)` is called on a click with the platform's modifier. It reads the whole
+   logical line the row belongs to (xterm wraps a long line over several rows), so a path the wrap cut is found whole, and both halves of it
+   are the link; a link's range may then start and end on different rows. Only the links that touch the row asked for are given. */
+function terminalMarkdownProvider(term, onPath) {
+  return {
+    provideLinks(y, callback) {
+      const rowAt = i => term.buffer.active.getLine(i);
+      if (!rowAt(y - 1)) return callback(undefined);
+      const { rows, clippedTop, clippedBottom } = terminalLogicalRows(rowAt, y - 1);
+      // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
+      let text = '';
+      const unit = [];
+      for (const [n, i] of rows.entries()) {
+        const cells = terminalLineCells(rowAt(i), n < rows.length - 1 ? rowAt(rows[n + 1]) : null);
+        text += cells.text;
+        for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
+      }
+      // Where the rows read are not the whole line, what is within a path's length of the cut edge may be the middle of a longer word or quote,
+      // and a path read from it may be another file's: it is not offered. Nothing is better than a link to the wrong file.
+      const near = ({ start, end }) => (clippedTop && start <= TERMINAL_PATH_MAX) || (clippedBottom && end >= text.length - TERMINAL_PATH_MAX);
+      const links = terminalMarkdownPaths(text).filter(m => !near(m)).map(({ start, end, path }) => ({
+        range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
+        text: path,
+        activate: event => { if (terminalLinkModifier(event)) onPath(path); },
+      })).filter(link => link.range.start.y <= y && y <= link.range.end.y);
+      callback(links.length ? links : undefined);
+    },
+  };
+}
+
 function terminalLinkOpens(event, uri, mac = IS_MAC) {
-  const modifier = mac ? !!event?.metaKey : !!event?.ctrlKey;
-  if (!modifier || !uri) return false;
+  if (!terminalLinkModifier(event, mac) || !uri) return false;
   try {
     const u = new URL(uri);
     return u.protocol === 'http:' || u.protocol === 'https:';
   } catch {
     return false;
   }
+}
+// What a click has to hold to open a link of any kind: Cmd on macOS, Ctrl elsewhere.
+function terminalLinkModifier(event, mac = IS_MAC) {
+  return mac ? !!event?.metaKey : !!event?.ctrlKey;
 }
 // Takes the event and the URI alone: whatever else a caller passes (xterm's range) is not a platform.
 function openTerminalLink(event, uri) {
@@ -118,8 +262,9 @@ function shiftEnterKey(e) {
 }
 
 /* `base` is the board's path; a view across boards, where `BASE` is empty, names the board of
-   the session. `path` is the socket's path when it is not a board session's (a PR's reader: it may carry a query). */
-function mountSessionTerminal(container, { sessionId, path = null, onEnd, base = BASE, focus = true } = {}) {
+   the session. `path` is the socket's path when it is not a board session's (a PR's reader: it may carry a query). `onMarkdownPath(path)`,
+   when given, is called for a Markdown path clicked with the platform's modifier (`terminalMarkdownProvider`); without it the terminal has no such links. */
+function mountSessionTerminal(container, { sessionId, path = null, onEnd, base = BASE, focus = true, onMarkdownPath = null } = {}) {
   container.classList.add('adj-terminal');
   let term = null;
   let fit = null;
@@ -162,6 +307,7 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
     term.loadAddon(fit);
     term.loadAddon(new Unicode11Addon.Unicode11Addon());
     term.loadAddon(new WebLinksAddon.WebLinksAddon(openTerminalLink, { urlRegex: TERMINAL_URL }));
+    if (onMarkdownPath) term.registerLinkProvider(terminalMarkdownProvider(term, onMarkdownPath));
     term.unicode.activeVersion = '11';
     term.open(container);
     // On macOS the board's shortcuts work even here (Cmd+K opens the session search; Cmd+1…9 and Option(+Shift)+↑/↓ move between organisations and sessions, and Option+Cmd+1…9 open the panels of the strip at the right edge of 「いまの仕事」, which xterm would only send as escape sequences nobody binds); Shift+Enter sends a newline for the agent (see shiftEnterKey); every other key, Ctrl+K (readline's kill-line) included, is the agent's.

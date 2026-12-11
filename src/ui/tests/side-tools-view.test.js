@@ -221,3 +221,160 @@ test('every panel is told the work area\'s width with its size', () => {
   p.run('sideOnArea()');
   assert.strictEqual(p.c.emuHooks.resizes.at(-1).area, 860);
 });
+
+/* An optional panel (the Markdown viewer) beside the first: it has no button until it says it is present. */
+function optionalPage() {
+  const p = page();
+  const mdHooks = { shown: 0, hidden: 0 };
+  p.c.mdHooks = mdHooks;
+  const api = p.run(`sideToolsRegister({ id: 'markdown', icon: 'article', label: 'M', optional: true, width: { min: 320, def: 480, max: 900 },
+    mount() {}, show() { mdHooks.shown++; }, hide() { mdHooks.hidden++; }, resize() {}, select() {} })`);
+  return { ...p, api, mdHooks };
+}
+
+test('an optional panel starts absent: no button, no digit, and it cannot be opened or toggled', () => {
+  const p = optionalPage();
+  p.run('sideToolsSync()');
+  assert.ok(!p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
+  assert.ok(p.wk('side-strip').innerHTML.includes('data-side-btn="qa"'));
+  assert.strictEqual(p.run('sideToolsIdAt(2)'), null);
+  assert.strictEqual(p.run("sideToolsOpen('markdown', { animate: false })"), false);
+  assert.strictEqual(p.run("sideToolsToggle('markdown')"), false);
+  assert.strictEqual(p.run('sideTools.shownId'), null);
+  // The lookup of registrations still has it, for the panel's own calls.
+  assert.strictEqual(p.run("sideRegOf('markdown') !== null"), true);
+});
+
+test('present, the panel has a button and a digit; opening it does not replace the panel that is remembered', () => {
+  const p = optionalPage();
+  p.c.prefs.sidePanel = 'qa';
+  p.run('sideToolsSync()');
+  p.api.setPresent(true);
+  assert.ok(p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
+  assert.strictEqual(p.run('sideToolsIdAt(2)'), 'markdown');
+  assert.strictEqual(p.run("sideToolsOpen('markdown', { animate: false })"), true);
+  assert.strictEqual(p.run('sideTools.shownId'), 'markdown');
+  assert.strictEqual(p.mdHooks.shown, 1);
+  assert.strictEqual(p.c.prefs.sidePanel, 'qa');
+});
+
+test('the viewer hidden by the person is not followed by the remembered panel coming back unasked', () => {
+  for (const how of ["sideToolsToggle('markdown')", "sideToolsClose({ focus: true })"]) {
+    const p = optionalPage();
+    p.c.prefs.sidePanel = 'qa';
+    p.run('sideToolsSync()');
+    assert.strictEqual(p.run('sideTools.shownId'), 'qa');
+    p.api.setPresent(true);
+    p.run("sideToolsOpen('markdown', { animate: false })");
+    assert.strictEqual(p.c.prefs.sidePanel, 'qa');
+    p.run(how);
+    p.anims.at(-1).finish();
+    assert.strictEqual(p.c.prefs.sidePanel, '', how);
+    p.run('sideToolsSync()');
+    assert.strictEqual(p.run('sideTools.shownId'), null, how);
+    assert.strictEqual(p.run('sideTools.open'), null, how);
+  }
+});
+
+test('the viewer made absent while it is open leaves nothing open, and nothing remembered to come back', () => {
+  const p = optionalPage();
+  p.c.prefs.sidePanel = 'qa';
+  p.run('sideToolsSync()');
+  p.api.setPresent(true);
+  p.run("sideToolsOpen('markdown', { animate: false })");
+  p.api.setPresent(false);
+  assert.strictEqual(p.c.prefs.sidePanel, '');
+  p.run('sideToolsSync()');
+  assert.strictEqual(p.run('sideTools.shownId'), null);
+  assert.strictEqual(p.run("sideTools.back"), '');
+});
+
+test('the viewer made absent while another panel is open leaves that panel and what is remembered', () => {
+  const p = optionalPage();
+  p.c.prefs.sidePanel = 'qa';
+  p.run('sideToolsSync()');
+  p.api.setPresent(true);
+  p.api.setPresent(false);
+  assert.strictEqual(p.run('sideTools.shownId'), 'qa');
+  assert.strictEqual(p.c.prefs.sidePanel, 'qa');
+});
+
+test('made absent while open, the panel is shut at once: hidden once, nothing shown, the column gone, the keyboard sent to the terminal', () => {
+  const p = optionalPage();
+  p.run('sideToolsSync()');
+  p.api.setPresent(true);
+  p.run("sideToolsOpen('markdown', { animate: false })");
+  let focused = 0;
+  p.c.workTerm.term = { focus: () => { focused++; } };
+  p.c.document.activeElement = { dataset: {} };
+  p.wk('side-col').contains = el => el === p.c.document.activeElement;
+  p.api.setPresent(false);
+  assert.strictEqual(p.mdHooks.hidden, 1);
+  assert.strictEqual(p.run('sideTools.shownId'), null);
+  assert.strictEqual(p.run('sideTools.open'), null);
+  assert.strictEqual(p.wk('side-col').hidden, true);
+  assert.strictEqual(focused, 1);
+  assert.ok(!p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
+  assert.strictEqual(p.run('sideToolsIdAt(2)'), null);
+});
+
+test('made absent after its close animation has finished, and in the middle of it, the panel is hidden exactly once', () => {
+  for (const finished of [true, false]) {
+    const p = optionalPage();
+    p.run('sideToolsSync()');
+    p.api.setPresent(true);
+    p.run("sideToolsOpen('markdown', { animate: false })");
+    p.run('sideToolsClose()');
+    const closing = p.anims.at(-1);
+    if (finished) closing.finish();
+    assert.strictEqual(p.mdHooks.hidden, finished ? 1 : 0, `before: ${finished}`);
+    p.api.setPresent(false);
+    assert.strictEqual(p.mdHooks.hidden, 1, `after: ${finished}`);
+    assert.strictEqual(p.run('sideTools.shownId'), null);
+    assert.strictEqual(p.wk('side-col').hidden, true);
+    // The animation that was left is not allowed to hide it a second time.
+    closing.finish?.();
+    assert.strictEqual(p.mdHooks.hidden, 1, `late: ${finished}`);
+  }
+});
+
+test('made absent, what is remembered is forgotten if it names the panel, open or not, and not otherwise', () => {
+  const p = optionalPage();
+  p.run('sideToolsSync()');
+  p.api.setPresent(true);
+  p.c.prefs.sidePanel = 'markdown';
+  p.api.setPresent(false);
+  assert.strictEqual(p.c.prefs.sidePanel, '');
+  p.api.setPresent(true);
+  p.c.prefs.sidePanel = 'qa';
+  p.api.setPresent(false);
+  assert.strictEqual(p.c.prefs.sidePanel, 'qa');
+});
+
+test('the strip is drawn again with the button when it was not shown while the panel became present', () => {
+  const p = optionalPage();
+  p.run('sideToolsSync()');
+  assert.strictEqual(p.run('sideTools.drawn'), true);
+  p.media.matches = true;
+  p.media.listeners.forEach(fn => fn());
+  p.api.setPresent(true);
+  assert.strictEqual(p.run('sideTools.drawn'), false);
+  p.media.matches = false;
+  p.media.listeners.forEach(fn => fn());
+  assert.ok(p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
+});
+
+test('an optional panel that was open when the strip went away is the one that comes back with it', () => {
+  const p = optionalPage();
+  p.c.prefs.sidePanel = 'qa';
+  p.run('sideToolsSync()');
+  p.api.setPresent(true);
+  p.run("sideToolsOpen('markdown', { animate: false })");
+  p.media.matches = true;
+  p.media.listeners.forEach(fn => fn());
+  assert.strictEqual(p.run('sideTools.shownId'), null);
+  p.media.matches = false;
+  p.media.listeners.forEach(fn => fn());
+  assert.strictEqual(p.run('sideTools.shownId'), 'markdown');
+  assert.strictEqual(p.c.prefs.sidePanel, 'qa');
+});

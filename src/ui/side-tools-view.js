@@ -21,12 +21,18 @@ const SIDE_NARROW = '(max-width: 720px)';
    person asked for: it is not `shownId`, the panel whose `show` has been called and `hide` has not, which lasts until a closing animation
    has ended. `sel` is the selection last given, `wide` whether a panel has asked for the room, `token` which animation is the current
    one, `drawn` whether the buttons are in the page (they need `IS_MAC`, which is read later than this file) and `checked` whether the
-   saved panel has been checked against the registry. */
-const sideTools = { regs: [], hosts: new Map(), badges: new Map(), open: null, shownId: null, sel: sideSel(), wide: false, anim: null, token: 0, drawn: false, checked: false, shown: false, openSeq: 0 };
+   saved panel has been checked against the registry. `absent` is the optional panels that have no button now (`setPresent`), and `back` the
+   optional panel that was open when the strip went away, which comes back with it: an optional panel is never `prefs.sidePanel`, so nothing
+   else would bring it back. */
+const sideTools = { regs: [], hosts: new Map(), badges: new Map(), absent: new Set(), back: '', open: null, shownId: null, sel: sideSel(), wide: false, anim: null, token: 0, drawn: false, checked: false, shown: false, openSeq: 0 };
 
 const sideColEl = () => wk('side-col');
 const sideStripEl = () => wk('side-strip');
+/* Every registration, absent or not: what a panel's own calls (`hide`, `select`, a close in flight) are looked up by. */
 const sideRegOf = id => sideTools.regs.find(r => r.id === id) || null;
+/* Whether the panel has a button now: all of them do but an optional one that has not been made present. What opens, is numbered and is
+   remembered goes through this, not through `sideRegOf`. */
+const sideIsPresent = id => !sideTools.absent.has(id);
 const sideButtonOf = id => sideStripEl().querySelector(`[data-side-btn="${CSS.escape(id)}"]`);
 
 /* Whether the strip is there now: in 「いまの仕事」's own list, not beside the board, not in a window 720px or narrower, and with the work view
@@ -62,7 +68,7 @@ function sideNotifyResize() {
 
 /* The buttons are drawn when the strip is first shown, and from then on only their state changes (a press would otherwise lose the keyboard). */
 function sideDrawStrip() {
-  sideStripEl().innerHTML = sideStripHtml(sideTools.regs, { openId: sideTools.open, badges: sideTools.badges, mac: IS_MAC });
+  sideStripEl().innerHTML = sideStripHtml(sideTools.regs, { openId: sideTools.open, badges: sideTools.badges, mac: IS_MAC, absent: sideTools.absent });
   sideTools.drawn = true;
 }
 
@@ -157,7 +163,7 @@ function sideHide() {
    puts the keyboard into the panel, for what the person asked for with a press or a key. Returns whether it is open. */
 function sideToolsOpen(id, { animate = true, focus = false } = {}) {
   const reg = sideRegOf(id);
-  if (!reg || !sideToolsOn()) return false;
+  if (!reg || !sideIsPresent(id) || !sideToolsOn()) return false;
   const col = sideColEl();
   if (sideTools.open === id && sideTools.shownId === id) return true;
   // Opened again while it was closing, or another panel is open: that one goes before this comes. The width starts from where it is.
@@ -167,7 +173,9 @@ function sideToolsOpen(id, { animate = true, focus = false } = {}) {
   const mine = ++sideTools.openSeq;
   sideTools.open = id;
   sideTools.shownId = id;
-  if (prefs.sidePanel !== id) { prefs.sidePanel = id; savePrefs(); }
+  sideTools.back = '';
+  // An optional panel is not what is remembered: the one the person had stays, for the next load. Hiding or closing it clears that, as any close does.
+  if (!reg.optional && prefs.sidePanel !== id) { prefs.sidePanel = id; savePrefs(); }
   for (const [hid, host] of sideTools.hosts) host.hidden = hid !== id;
   sideSyncLayout();
   // Shown again at once, whatever was closing: `hidden` is only set when a closing animation has ended with nobody having reopened it.
@@ -192,6 +200,9 @@ function sideToolsClose({ focus = false } = {}) {
   const col = sideColEl();
   const inside = focus || col.contains(document.activeElement);
   sideTools.open = null;
+  sideTools.back = '';
+  // Whatever panel it was: nothing is open now, so nothing is remembered as open (the panel that was remembered while an optional one was
+  // shown would otherwise come back, unasked, on the next `sideToolsSync`).
   if (prefs.sidePanel) { prefs.sidePanel = ''; savePrefs(); }
   if (inside) sideButtonOf(id)?.focus({ preventScroll: true });
   // Nothing in it can be pressed while it goes.
@@ -212,6 +223,7 @@ function sideToolsShut() {
   if (!col || (col.hidden && !sideTools.shownId)) return;
   const inside = col.contains(document.activeElement);
   sideStopAnim();
+  if (sideRegOf(sideTools.open)?.optional) sideTools.back = sideTools.open;
   sideTools.open = null;
   col.hidden = true;
   col.inert = false;
@@ -223,14 +235,45 @@ function sideToolsShut() {
 
 /* A press of a button or of a key: opens the panel, or closes it when it is the one open. Inert where the strip is not there. */
 function sideToolsToggle(id, { focus = false } = {}) {
-  if (!sideToolsOn() || !sideRegOf(id)) return false;
+  if (!sideToolsOn() || !sideRegOf(id) || !sideIsPresent(id)) return false;
   if (sideTools.open === id) sideToolsClose({ focus });
   else sideToolsOpen(id, { focus });
   return true;
 }
 
 /* The id of the panel the Nth button (1 is the first) is, or null. */
-const sideToolsIdAt = n => sideIdAt(sideTools.regs, n);
+const sideToolsIdAt = n => sideIdAt(sideTools.regs, n, sideTools.absent);
+
+/* An optional panel gets its button, or loses it. Gone, it is shut at once if it is open or still closing (no animation, `hide` called, the
+   keyboard to the middle terminal if it was in the column), what is remembered is forgotten if it was open or names the panel, and the buttons are
+   drawn again without it, the keyboard staying on the strip where it was there: on the same button, or the one nearest it. */
+function sideSetPresent(id, on) {
+  if (!sideRegOf(id) || sideIsPresent(id) === on) return;
+  if (on) {
+    sideTools.absent.delete(id);
+    // Not drawn yet (the strip is not shown): the next `sideToolsSync` draws it, with the button.
+    if (sideTools.shown) sideDrawStrip();
+    else sideTools.drawn = false;
+    return;
+  }
+  const wasOpen = sideTools.open === id || sideTools.shownId === id;
+  if (wasOpen) sideToolsShut();
+  sideTools.absent.add(id);
+  if (sideTools.back === id) sideTools.back = '';
+  // Shut by this, nothing is open, as when the person closes a panel; and what is remembered is forgotten if it names the panel.
+  if (prefs.sidePanel && (wasOpen || prefs.sidePanel === id)) { prefs.sidePanel = ''; savePrefs(); }
+  if (!sideTools.drawn) return;
+  const strip = sideStripEl();
+  const held = strip.contains(document.activeElement) ? document.activeElement.dataset?.sideBtn : null;
+  const order = sideTools.regs.map(r => r.id);
+  sideDrawStrip();
+  if (!held) return;
+  // The button that had the keyboard is gone with the panel: the one before it, else the one after, else the terminal.
+  const near = [...order.slice(0, order.indexOf(held)).reverse(), ...order.slice(order.indexOf(held) + 1)].find(sideIsPresent);
+  const target = sideIsPresent(held) ? held : near;
+  if (target) sideButtonOf(target)?.focus({ preventScroll: true });
+  else if (workTermOn()) workTerm.term?.focus?.();
+}
 
 /* A panel asks for the room (a report is wide): the column is as wide as the window allows, or as the person set it. Returns whether it is
    wide now: it is not where widening would not make it wider. */
@@ -313,12 +356,14 @@ function sideToolsSync(sel) {
   // What was saved is trusted no further than the registry: an id that is no panel is none.
   if (!sideTools.checked) {
     sideTools.checked = true;
-    if (typeof prefs.sidePanel !== 'string' || !sideRegOf(prefs.sidePanel)) prefs.sidePanel = '';
+    if (typeof prefs.sidePanel !== 'string' || !sideRegOf(prefs.sidePanel) || !sideIsPresent(prefs.sidePanel)) prefs.sidePanel = '';
   }
-  if (!sideTools.open && prefs.sidePanel) {
+  const back = sideTools.back && sideIsPresent(sideTools.back) ? sideTools.back : '';
+  sideTools.back = '';
+  if (!sideTools.open && (back || prefs.sidePanel)) {
     // Coming back before the view has drawn: the selection kept is the one from before, so the panel is shown the one there is now.
     if (!sel) sideTools.sel = sideSelNow();
-    sideToolsOpen(prefs.sidePanel, { animate: false });
+    sideToolsOpen(back || prefs.sidePanel, { animate: false });
   }
   else if (sideTools.shownId) { sideSyncLayout(); sideSyncHandle(); }
   // Back after being away: what was selected meanwhile was stored but not delivered, so a hidden panel's count is the new selection's.
@@ -327,7 +372,7 @@ function sideToolsSync(sel) {
 }
 
 /* Registers panel `reg` (side-tools.js says what it is): it gets its host here and is told `mount` at once. Returns what the panel tells the
-   strip with (`{ close({ focus }), setBadge(n), requestWide(on, { animate }), relayout({ animate }) }`, `requestWide` saying whether the panel is wide now), or null when the registration is not taken (the reason is on the console). */
+   strip with (`{ close({ focus }), setBadge(n), requestWide(on, { animate }), relayout({ animate }), setPresent(on) }`, `requestWide` saying whether the panel is wide now), or null when the registration is not taken (the reason is on the console). */
 function sideToolsRegister(reg) {
   const why = sideRegistrationProblem(reg) || (sideRegOf(reg?.id) ? 'already registered' : null);
   if (why) {
@@ -350,6 +395,7 @@ function sideToolsRegister(reg) {
     return null;
   }
   sideTools.hosts.set(reg.id, host);
+  if (reg.optional === true) sideTools.absent.add(reg.id);
   sideTools.regs = sideOrdered([...sideTools.regs, reg]);
   // What was saved for it is made to fit its range here, so a width that is too wide or too narrow is not carried.
   prefs.sidePanelWidths = { ...prefs.sidePanelWidths, [reg.id]: sideCleanWidthOf(reg, prefs.sidePanelWidths?.[reg.id]) };
@@ -362,6 +408,7 @@ function sideToolsRegister(reg) {
     },
     requestWide: (on, opts) => (sideTools.shownId === reg.id ? sideSetWide(!!on, opts?.animate !== false) : false),
     relayout: opts => (sideTools.shownId === reg.id ? sideRelayout(opts?.animate !== false) : undefined),
+    setPresent: on => sideSetPresent(reg.id, !!on),
   };
 }
 
