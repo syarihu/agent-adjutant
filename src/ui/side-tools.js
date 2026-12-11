@@ -22,9 +22,9 @@
    (`wideRest`). side-tools.css reads all three as variables (`sideCssVars`), so no number is written twice. */
 const SIDE_TOOLS = { strip: 40, rest: 240, wideRest: 360 };
 
-/* The strip's panels from the top, and so the digit of their shortcut. The order is fixed: a panel added later goes at the end, and 「質問と回答」
+/* The strip's panels from the top, and so the digit of their shortcut. The order is fixed: a panel added later goes at the end (「質問と回答」, 「エミュレータ」, 「レポート」), and 「質問と回答」
    stays the first. There are at most nine, the digits there are. */
-const SIDE_ORDER = ['qa', 'emulator'];
+const SIDE_ORDER = ['qa', 'emulator', 'reports'];
 
 /* The two layouts of a panel that opens several of one kind. A panel that does not has the first. */
 const SIDE_LAYOUTS = ['tabs', 'split'];
