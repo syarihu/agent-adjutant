@@ -114,8 +114,18 @@ const sideSel = (sel = {}) => ({ board: sideText(sel?.board), slug: typeof sel?.
    a shortcut is this list; the registry itself keeps them all. */
 const sidePresent = (regs, absent = new Set()) => regs.filter(r => !absent.has(r.id));
 
-/* The id of the panel the Nth strip button (1 is the first) is, or null. A panel that is absent has no button and no digit, so the digits of the others do not move. */
-const sideIdAt = (regs, n, absent = new Set()) => (Number.isInteger(n) && n >= 1 ? sidePresent(regs, absent)[n - 1]?.id ?? null : null);
+/* The digit of a panel's shortcut: its place in `SIDE_ORDER`, 1 for the first. It is fixed: a panel that is absent or not registered leaves its
+   digit unused and does not move the digits of the others, so 「Markdown」 is always 4 and a panel added after it is always 5. 0 for an id that
+   is not in the order. */
+const sideDigit = id => SIDE_ORDER.indexOf(id) + 1;
+
+/* The id of the panel that digit `n` (1 is the first of `SIDE_ORDER`) names, or null: none, a panel that is not registered, or one that is
+   absent, for which the digit does nothing. */
+function sideIdAt(regs, n, absent = new Set()) {
+  if (!Number.isInteger(n) || n < 1) return null;
+  const id = SIDE_ORDER[n - 1];
+  return id && regs.some(r => r.id === id) && !absent.has(id) ? id : null;
+}
 
 /* How a panel's key is named: what a person reads (macOS only: the keys are not there elsewhere), and aria-keyshortcuts. */
 const sideKeyText = (n, mac) => (mac && n >= 1 && n <= 9 ? `⌥⌘${n}` : '');
@@ -132,11 +142,12 @@ const sideButtonTitle = (reg, n, mac) => { const k = sideKeyText(n, mac); return
    each by id, `mac` whether the keys are named. `aria-expanded` and the count are kept up to date on the buttons by the page, not by
    drawing this again, so a press does not move the keyboard off the button. */
 function sideStripHtml(regs, { openId = null, badges = new Map(), mac = false, absent = new Set() } = {}) {
-  return sidePresent(regs, absent).map((reg, i) => {
+  return sidePresent(regs, absent).map(reg => {
     const badge = sideBadgeText(badges.get(reg.id));
-    const aria = sideKeyAria(i + 1, mac);
+    const n = sideDigit(reg.id);
+    const aria = sideKeyAria(n, mac);
     return `<button type="button" class="side-btn" data-side-btn="${esc(reg.id)}" aria-controls="side-host-${esc(reg.id)}" aria-expanded="${openId === reg.id ? 'true' : 'false'}"`
-      + ` aria-label="${esc(sideButtonLabel(reg, badges.get(reg.id)))}" title="${esc(sideButtonTitle(reg, i + 1, mac))}"${aria ? ` aria-keyshortcuts="${aria}"` : ''}>`
+      + ` aria-label="${esc(sideButtonLabel(reg, badges.get(reg.id)))}" title="${esc(sideButtonTitle(reg, n, mac))}"${aria ? ` aria-keyshortcuts="${aria}"` : ''}>`
       + `<span class="material-symbols-outlined" aria-hidden="true">${esc(reg.icon)}</span>`
       + `<span class="side-badge" aria-hidden="true"${badge ? '' : ' hidden'}>${esc(badge)}</span></button>`;
   }).join('');

@@ -257,6 +257,9 @@ function terminalMarkdownProvider(term, onPath) {
       // Only 20 rows either side are read. Where the line goes on past them, what is read may begin or end inside a quote or a word, and what lies
       // beyond (an apostrophe, a closing quote) changes how the rest reads: such a line gives no link at all.
       if (clippedTop || clippedBottom) return callback(undefined);
+      // The first row of the buffer may go on from a row that has scrolled away: tmux does not mark its repaints as wrapped, so nothing says it
+      // does not. A line that starts there gives no link.
+      if (rows[0] === 0) return callback(undefined);
       // Rows that tmux split are not marked as wrapped, so a line whose first row follows a full row, or whose last row is full and is followed
       // by a row, may be a part of a longer line: what is read of it may begin or end inside a word or a quote. It gives no link at all.
       const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;

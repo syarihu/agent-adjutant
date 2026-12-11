@@ -237,7 +237,7 @@ test('an optional panel starts absent: no button, no digit, and it cannot be ope
   p.run('sideToolsSync()');
   assert.ok(!p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
   assert.ok(p.wk('side-strip').innerHTML.includes('data-side-btn="qa"'));
-  assert.strictEqual(p.run('sideToolsIdAt(2)'), null);
+  assert.strictEqual(p.run('sideToolsIdAt(4)'), null);
   assert.strictEqual(p.run("sideToolsOpen('markdown', { animate: false })"), false);
   assert.strictEqual(p.run("sideToolsToggle('markdown')"), false);
   assert.strictEqual(p.run('sideTools.shownId'), null);
@@ -251,7 +251,8 @@ test('present, the panel has a button and a digit; opening it does not replace t
   p.run('sideToolsSync()');
   p.api.setPresent(true);
   assert.ok(p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
-  assert.strictEqual(p.run('sideToolsIdAt(2)'), 'markdown');
+  assert.strictEqual(p.run('sideToolsIdAt(4)'), 'markdown');
+  assert.strictEqual(p.run('sideToolsIdAt(2)'), null, 'the digit of a panel that is not registered does nothing');
   assert.strictEqual(p.run("sideToolsOpen('markdown', { animate: false })"), true);
   assert.strictEqual(p.run('sideTools.shownId'), 'markdown');
   assert.strictEqual(p.mdHooks.shown, 1);
@@ -315,7 +316,7 @@ test('made absent while open, the panel is shut at once: hidden once, nothing sh
   assert.strictEqual(p.wk('side-col').hidden, true);
   assert.strictEqual(focused, 1);
   assert.ok(!p.wk('side-strip').innerHTML.includes('data-side-btn="markdown"'));
-  assert.strictEqual(p.run('sideToolsIdAt(2)'), null);
+  assert.strictEqual(p.run('sideToolsIdAt(4)'), null);
 });
 
 test('made absent after its close animation has finished, and in the middle of it, the panel is hidden exactly once', () => {

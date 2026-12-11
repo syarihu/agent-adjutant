@@ -147,12 +147,16 @@ function fakeLine(text, cols = 40, isWrapped = false) {
   while (cells.length < cols) cells.push({ getChars: () => '', getWidth: () => 1 });
   return { length: cols, isWrapped, getCell: x => cells[x] };
 }
+/* The first row of the buffer gives no link (it may continue a row that has scrolled away), so the rows the tests mean to read are the second
+   and the ones after it, below a blank row. `down` is what the provider is asked for, and `shifted` gives the links back in the test's own
+   numbering, the blank row not counted. */
+const shifted = links => links && links.map(l => ({ ...l, range: { start: { ...l.range.start, y: l.range.start.y - 1 }, end: { ...l.range.end, y: l.range.end.y - 1 } } }));
 const linksOf = (line, onPath = () => {}) => {
-  // The one row of the buffer, which has nothing above or below it to be a part of.
-  const lines = [line];
+  // The one row the test means, with a blank row above it and nothing below.
+  const lines = [fakeLine('', line.length), line];
   let got;
-  load(true).provider({ buffer: { active: { getLine: y => lines[y] } } }, onPath).provideLinks(1, l => { got = l; });
-  return got;
+  load(true).provider({ buffer: { active: { getLine: y => lines[y] } } }, onPath).provideLinks(2, l => { got = l; });
+  return shifted(got);
 };
 
 test('a link covers the cells of its path, 1-based and end included', () => {
@@ -183,7 +187,7 @@ test('a link opens only on a click with the platform modifier, and then says the
   // Off macOS it is Ctrl.
   const off = [];
   let got;
-  load(false).provider({ buffer: { active: { getLine: () => fakeLine('docs/a.md') } } }, p => off.push(p)).provideLinks(1, l => { got = l; });
+  load(false).provider({ buffer: { active: { getLine: () => fakeLine('docs/a.md') } } }, p => off.push(p)).provideLinks(2, l => { got = l; });
   got[0].activate(cmd, 'docs/a.md');
   got[0].activate(ctrl, 'docs/a.md');
   assert.deepStrictEqual(off, ['docs/a.md']);
@@ -229,10 +233,10 @@ test('the terminal registers the Markdown link provider only when it is given wh
 
 /* Buffer rows for the provider: `rows` are `[text, wrapped]`, each 20 cells wide. Returns the links given for 1-based row `y`. */
 const linksIn = (rows, y) => {
-  const lines = rows.map(([text, wrapped]) => fakeLine(text, 20, !!wrapped));
+  const lines = [fakeLine('', 20), ...rows.map(([text, wrapped]) => fakeLine(text, 20, !!wrapped))];
   let got;
-  load(true).provider({ buffer: { active: { getLine: i => lines[i] } } }, () => {}).provideLinks(y, l => { got = l; });
-  return got;
+  load(true).provider({ buffer: { active: { getLine: i => lines[i] } } }, () => {}).provideLinks(y + 1, l => { got = l; });
+  return shifted(got);
 };
 const rangeOf = link => JSON.parse(JSON.stringify(link.range));
 
@@ -272,13 +276,14 @@ test('rows that are not wrapped are separate lines, and a link is given for the 
 
 /* ── the real xterm: the bundled one runs in Node, so the provider is checked against the buffer it really builds ── */
 const { Terminal: RealTerminal } = require('../vendor/xterm/xterm.js');
-async function realLinks(cols, text, y) {
+async function realLinks(cols, text, y, { raw = false } = {}) {
   const term = new RealTerminal({ cols, rows: 12, allowProposedApi: true });
-  await new Promise(resolve => term.write(text, resolve));
+  // The text starts on the second row of the buffer (`at` counts from there too), below a blank one: see `shifted`. `raw` writes as it is.
+  await new Promise(resolve => term.write(raw ? text : `\r\n${text}`, resolve));
   let got;
-  load(true).provider(term, () => {}).provideLinks(y, l => { got = l; });
+  load(true).provider(term, () => {}).provideLinks(raw ? y : y + 1, l => { got = l; });
   term.dispose();
-  return got;
+  return raw ? got : shifted(got);
 }
 
 test('a wide character that did not fit leaves an empty cell at the row\'s end, which is not a space in the path', async () => {
@@ -466,7 +471,7 @@ test('a line with a backslash in it gives no link at all, wherever the backslash
 });
 
 /* tmux paints a long line with explicit cursor positions (CSI row;col H), so the rows it splits are not marked wrapped. */
-const at = (row, text) => `\x1b[${row};1H${text}`;
+const at = (row, text) => `\x1b[${row + 1};1H${text}`;
 
 test('rows tmux split without a wrap mark: a line that may be a part of a longer one gives no link at all', async () => {
   // The URL fills the 20 columns of row 1, and `README.md` is at column 1 of row 2: it may be the rest of the URL.
@@ -560,4 +565,20 @@ test('more than one apostrophe inside words gives the line no link: one shell ar
   assert.deepStrictEqual(found("see docs/team's-notes.md"), ["docs/team's-notes.md"]);
   assert.deepStrictEqual(found("'docs/a.md' and team's docs/b.md"), ['docs/a.md', 'docs/b.md']);
   assert.deepStrictEqual(found("'docs/team's-notes.md'"), ["docs/team's-notes.md"]);
+});
+
+test('a line that starts at the first row of the buffer gives no link: it may go on from a row that has scrolled away', async () => {
+  // The alternate screen (no scrollback), 10 columns: `docs/deep/` fills row 1 and `README.md` is on row 2, which tmux did not mark as wrapped.
+  const screen = `\x1b[?1049h\x1b[1;1Hdocs/deep/\x1b[2;1HREADME.md`;
+  const before = await realLinks(10, screen, 2, { raw: true });
+  // Row 2 follows a full row.
+  assert.strictEqual(before, undefined);
+  // Row 1 scrolls away (a line feed at the bottom row), and `README.md` is the first row of the buffer: it gives nothing.
+  const away = `${screen}\x1b[12;1H\n`;
+  assert.strictEqual(await realLinks(10, away, 1, { raw: true }), undefined);
+  // The same row, with something above it that did not scroll, links.
+  const apart = await realLinks(10, `\x1b[?1049h\x1b[1;1Hx\x1b[2;1HREADME.md`, 2, { raw: true });
+  assert.deepStrictEqual(Array.from(apart ?? [], l => l.text), ['README.md']);
+  const first = await realLinks(10, `\x1b[?1049h\x1b[1;1HREADME.md`, 1, { raw: true });
+  assert.strictEqual(first, undefined);
 });

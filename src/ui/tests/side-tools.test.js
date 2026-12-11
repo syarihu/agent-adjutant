@@ -12,7 +12,7 @@ vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
 vm.runInContext(read('side-tools.js'), ctx, { filename: 'side-tools.js' });
 const S = vm.runInContext(`({ SIDE_TOOLS, SIDE_ORDER, SIDE_LAYOUTS, sideRegistrationProblem, sideOrdered, sideLayout, sideBounds, sideMaxWidth, sideClampWidth,
   sideOverlays, sideDragMax, sideEffectiveWidth, sideWideUseful, sideCleanWidthOf, sideWidthOf, sideWithWidth, sideSel, sideIdAt, sideKeyText, sideKeyAria,
-  sideBadgeText, sideButtonLabel, sideButtonTitle, sideStripHtml, sideCssVars, sidePresent })`, ctx);
+  sideBadgeText, sideButtonLabel, sideButtonTitle, sideStripHtml, sideCssVars, sidePresent, sideDigit })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
 
@@ -67,7 +67,10 @@ test('the strip\'s order is that of the fixed list, whichever registered first',
   vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown'];", "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'term', 'emu'];"), c);
   const regs = ['emu', 'qa', 'term'].map(id => ({ ...qa(), id, label: id }));
   assert.deepStrictEqual(plain(vm.runInContext('sideOrdered', c)(regs).map(r => r.id)), ['qa', 'term', 'emu']);
-  assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 3), 'emu');
+  // The digit is the place in the fixed order, not in the buttons there are: `term` is 5th and `emu` 6th, whichever are registered.
+  assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 6), 'emu');
+  assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 5), 'term');
+  assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 2), null);
 });
 
 test('the layout is the second only for a panel that has two and says so', () => {
@@ -177,15 +180,18 @@ test('what a panel is told is selected has no blanks, and may have no task', () 
   assert.deepStrictEqual(plain(S.sideSel(null)), { board: null, slug: '', task: null, session: null });
 });
 
-test('a shortcut digit names the Nth button, and no digit past the buttons names one', () => {
-  const regs = [{ id: 'qa' }, { id: 'b' }];
+test('a shortcut digit names the panel at that place in the fixed order, and no digit past the order or of a panel that is not there names one', () => {
+  const regs = [{ id: 'qa' }, { id: 'emulator' }];
   assert.strictEqual(S.sideIdAt(regs, 1), 'qa');
-  assert.strictEqual(S.sideIdAt(regs, 2), 'b');
+  assert.strictEqual(S.sideIdAt(regs, 2), 'emulator');
+  // `reports` is the third of the order, and is not registered.
   assert.strictEqual(S.sideIdAt(regs, 3), null);
   assert.strictEqual(S.sideIdAt(regs, 0), null);
   assert.strictEqual(S.sideIdAt(regs, -1), null);
   assert.strictEqual(S.sideIdAt(regs, 1.5), null);
+  assert.strictEqual(S.sideIdAt(regs, 99), null);
   assert.strictEqual(S.sideIdAt([], 1), null);
+  assert.deepStrictEqual(['qa', 'emulator', 'reports', 'markdown', 'nope'].map(S.sideDigit), [1, 2, 3, 4, 0]);
 });
 
 test('the keys are named on macOS only', () => {
@@ -301,7 +307,7 @@ test('the animations of the width are the ones the sidebar had', () => {
   assert.ok(v.includes("const SIDE_CLOSE = { duration: 200, easing: 'cubic-bezier(.3, 0, .8, .15)' };"));
 });
 
-test('a panel that is absent has no button and no digit, and the digits of the others do not move', () => {
+test('a panel that is absent has no button, and its digit does nothing; the digits of the others never move', () => {
   const regs = [qa(), emu(), qa({ id: 'reports', label: 'レポート', icon: 'description' }), qa({ id: 'markdown', label: 'Markdown', icon: 'article', optional: true })];
   const absent = new Set(['markdown']);
   assert.deepStrictEqual(plain(S.sidePresent(regs, absent).map(r => r.id)), ['qa', 'emulator', 'reports']);
@@ -311,9 +317,17 @@ test('a panel that is absent has no button and no digit, and the digits of the o
   const html = S.sideStripHtml(regs, { mac: true, absent });
   assert.ok(!html.includes('data-side-btn="markdown"'));
   assert.strictEqual(html.split('<button').length - 1, 3);
-  assert.ok(S.sideStripHtml(regs, { mac: true }).includes('data-side-btn="markdown"'));
-  // An absent panel in the middle leaves the ones after it one digit closer, never a gap.
+  const withIt = S.sideStripHtml(regs, { mac: true });
+  assert.ok(withIt.includes('data-side-btn="markdown"'));
+  // The shown key of Markdown is 4, and of the others as ever.
+  assert.ok(withIt.includes('Alt+Meta+4'));
+  for (const n of [1, 2, 3]) assert.ok(html.includes(`Alt+Meta+${n}`), String(n));
+  assert.ok(!html.includes('Alt+Meta+4'));
+  // An absent panel in the middle leaves no gap to close: the ones after it keep their digits.
   const mid = new Set(['emulator']);
-  assert.strictEqual(S.sideIdAt(regs, 2, mid), 'reports');
-  assert.ok(S.sideStripHtml(regs, { mac: true, absent: mid }).includes('Alt+Meta+2'));
+  assert.strictEqual(S.sideIdAt(regs, 2, mid), null);
+  assert.strictEqual(S.sideIdAt(regs, 3, mid), 'reports');
+  const midHtml = S.sideStripHtml(regs, { mac: true, absent: mid });
+  assert.ok(midHtml.includes('Alt+Meta+3') && !midHtml.includes('Alt+Meta+2'));
+  assert.ok(midHtml.includes('⌥⌘3'));
 });
