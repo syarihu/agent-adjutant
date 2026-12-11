@@ -4633,3 +4633,41 @@ fn a_watch_lost_after_an_earlier_removal_does_not_repeat_the_generation_it_had()
     let third = add(&ctx, REPO, "crashes", false).unwrap();
     assert!(third.generation > second.generation, "{}", third.generation);
 }
+
+#[test]
+fn a_watch_record_restored_from_an_older_copy_cannot_publish_a_generation_already_given_out() {
+    let (_sandbox, ctx) = hub_plain();
+    add(&ctx, REPO, "crashes", false).unwrap();
+    std::fs::write(
+        watch_dir(&ctx).join("generation.json"),
+        r#"{"generation": 10, "updatedAt": "t"}"#,
+    )
+    .unwrap();
+    // The record is an older copy: generation 7, below the mark.
+    let path = watch_dir(&ctx).join("watch.json");
+    let mut old: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    old["generation"] = json!(7);
+    std::fs::write(&path, old.to_string()).unwrap();
+    let edited = edit(
+        &ctx,
+        REPO,
+        &EditRequest {
+            condition: Some("something else".to_string()),
+            write_access_check: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(edited.generation, 11);
+}
+
+#[test]
+fn a_removal_that_names_a_watch_that_is_gone_gets_the_way_to_finish_the_cleanup() {
+    let (_sandbox, ctx) = hub_plain();
+    let watch = add(&ctx, REPO, "crashes", false).unwrap();
+    // Half done: the record is gone and records are left.
+    std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
+    std::fs::create_dir_all(watch_dir(&ctx).join("issues")).unwrap();
+    std::fs::write(watch_dir(&ctx).join("issues").join("3.json"), "{}").unwrap();
+    let error = super::remove::remove_shown(&ctx, REPO, &watch.nonce).unwrap_err();
+    assert!(error.contains("adj watch remove"), "{error}");
+}

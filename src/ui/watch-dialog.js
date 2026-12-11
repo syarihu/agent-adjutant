@@ -312,7 +312,9 @@ function openWatchRemoveDialog(w) {
 /* The selection goes with the watch: the address and what the page remembers of it. */
 function watchForget(slug, repo, nonce) {
   // A watch added again in the meantime (another nonce) is not the one that was removed: its selection stays.
-  const now = watchRowOf(slug, repo);
+  // Compared with the watch the page shows (the detail, which is read after the list), else the list's row.
+  const shown = watchSelected();
+  const now = shown && shown.slug === slug && shown.repo === repo ? shown : watchRowOf(slug, repo);
   if (nonce && now?.nonce && now.nonce !== nonce) return;
   if (watchUi.last && watchUi.last.slug === slug && watchUi.last.repo === repo) watchUi.last = null;
   watchItemClose();

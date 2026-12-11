@@ -118,6 +118,11 @@ pub(super) fn remove_with(
         }
         std::thread::sleep(RETRY);
     };
+    // A page's removal needs the watch it showed to be there before anything is collected: one that is
+    // gone gets the way to finish the cleanup. The identity is checked again under the lock at the end.
+    if let Some(nonce) = nonce {
+        store::check_shown(ctx, &repo, nonce)?;
+    }
     let (records, unreadable_records) = store::list_issues_lenient(state, slug, &repo)?;
     // The tasks are looked at only when a record can name one: a task record that cannot be read is no
     // reason to keep a watch that picked nothing up.

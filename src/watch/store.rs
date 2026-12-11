@@ -301,9 +301,7 @@ pub(super) fn remove_watch(ctx: &Context, repo: &str, nonce: Option<&str>) -> Re
         Ok(None) => {
             // A watch the caller named is not here to be removed, and what is left of one is not theirs to clear.
             if nonce.is_some() {
-                return Err(format!(
-                    "{repo} is not watched. If an earlier removal stopped half way, finish the cleanup with `adj watch remove {repo}`"
-                ));
+                return Err(not_watched_hint(repo));
             }
             // Leftovers of a removal that did not finish are cleared; with none, there is nothing here.
             if !has_leftovers(&dir, true)? {
@@ -325,6 +323,24 @@ pub(super) fn remove_watch(ctx: &Context, repo: &str, nonce: Option<&str>) -> Re
         .map_err(|e| format!("cannot delete {}: {e}", watch_path(&dir).display()))?;
     sweep(&dir, true)?;
     Ok(())
+}
+
+/// What a removal that names a watch (a page's) answers when the watch is gone: it cannot finish what an
+/// earlier, half-done removal left, which only the command line (no nonce) does.
+fn not_watched_hint(repo: &str) -> String {
+    format!(
+        "{repo} is not watched. If an earlier removal stopped half way, finish the cleanup with `adj watch remove {repo}`"
+    )
+}
+
+/// For a removal that names the watch it means: the watch is there, can be read and is that one. Said
+/// before anything is collected for the report.
+pub(super) fn check_shown(ctx: &Context, repo: &str, nonce: &str) -> Result<(), String> {
+    match load_watch(&ctx.state, &ctx.repo.slug, repo) {
+        Ok(Some(watch)) => check_nonce(repo, Some(nonce), Some(&watch.nonce)),
+        Ok(None) => Err(not_watched_hint(repo)),
+        Err(_) => check_nonce(repo, Some(nonce), None),
+    }
 }
 
 /// Refuse a removal meant for another watch than the one that is there. With no nonce asked for,
@@ -424,6 +440,10 @@ pub(super) fn update_watch(
         watch.updated_at = stamp();
         // A generation is published only after the mark is above it: a record lost later cannot take it back.
         if watch.generation != before {
+            // Above the mark too: a record restored from an older copy cannot publish a generation already given out.
+            if let Some(mark) = read_mark(&dir)? {
+                watch.generation = watch.generation.max(mark.saturating_add(1));
+            }
             raise_mark(&dir, watch.generation, false)?;
         }
         crate::infra::fs::write_json(&watch_path(&dir), &watch)?;
