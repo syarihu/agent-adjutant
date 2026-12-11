@@ -134,36 +134,48 @@ function terminalWordEnd(word) {
   }
 }
 
-/* Whether the quotes in `word` leave it a word that can be read as a whole. A `"` or a backtick may only be the exact pair around the word (a
-   closing one may be followed by a sentence's punctuation), and an apostrophe only that or one between two letters or digits (`team's`);
-   anything else is a quote that may open or close something that spans words, or part of a word (`--output="x y.md"`), and where it ends is
-   not what it seems. */
-function terminalQuotesOk(word) {
+/* What the quotes in `word` leave of it: -1 when it cannot be read as a whole word, else how many apostrophes are inside it. A `"` or a backtick may
+   only be the exact pair around the word (a closing one may be followed by a sentence's punctuation), and an apostrophe only that or one between
+   two letters or digits (`team's`); anything else is a quote that may open or close something that spans words, or part of a word
+   (`--output="x y.md"`), and where it ends is not what it seems. The apostrophes that are counted are the inner ones, not the pair. */
+function terminalQuotes(word) {
   const core = word.slice(0, terminalWordEnd(word));
   const inside = core.length >= 2 && '"\'`'.includes(core[0]) && core.endsWith(core[0]) ? core.slice(1, -1) : word;
+  let apostrophes = 0;
   for (let i = 0; i < inside.length; i++) {
     const c = inside[i];
-    if (c === '"' || c === '`') return false;
-    if (c === "'" && !(i > 0 && i < inside.length - 1 && /[\p{L}\p{N}]/u.test(inside[i - 1]) && /[\p{L}\p{N}]/u.test(inside[i + 1]))) return false;
+    if (c === '"' || c === '`') return -1;
+    if (c === "'") {
+      if (!(i > 0 && i < inside.length - 1 && /[\p{L}\p{N}]/u.test(inside[i - 1]) && /[\p{L}\p{N}]/u.test(inside[i + 1]))) return -1;
+      apostrophes++;
+    }
   }
-  return true;
+  return apostrophes;
 }
 
 /* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
-   Two things make the whole text give no link, since where a word ends is then not what it seems: a backslash anywhere (it escapes a space or
-   a quote), and a quote that is not the exact pair around one word (`terminalQuotesOk`): `"docs/old draft.md"`, `--output="x y.md"`, `cat
-   "a b.md"` and `` `cat docs/a.md` `` give nothing, while `` `docs/a.md` と `docs/b.md` `` and `don't` do. `edges` says that the text is cut at its
-   start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
-   at the end may be inside a word, so the last word gives nothing. */
+   Words are split at a space or a tab only: any other white space (U+3000, a no-break space) is part of a name for all that can be told, so a
+   word that holds one gives no link. Three things make the whole text give no link, since where a word ends is then not what it seems: a
+   backslash anywhere (it escapes a space or a quote); a quote that is not the exact pair around one word (`terminalQuotes`): `"docs/old
+   draft.md"`, `--output="x y.md"`, `cat "a b.md"` and `` `cat docs/a.md` `` give nothing, while `` `docs/a.md` と `docs/b.md` `` does; and more
+   than one apostrophe inside words (`pre'fix notes.md suffix'post.md` is one argument to a shell), though one (`team's`, `don't`) is fine.
+   `edges` says that the text is cut at its start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be
+   known, so the text gives nothing at all; a cut at the end may be inside a word, so the last word gives nothing. */
 function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   const source = String(text);
   const found = [];
   if (top || source.includes('\\')) return found;
-  const words = [...source.matchAll(/\S+/g)];
-  if (!words.every(m => terminalQuotesOk(m[0]))) return found;
+  const words = [...source.matchAll(/[^ \t]+/g)];
+  let apostrophes = 0;
+  for (const m of words) {
+    const quotes = terminalQuotes(m[0]);
+    if (quotes < 0) return found;
+    apostrophes += quotes;
+  }
+  if (apostrophes > 1) return found;
   for (const m of words) {
     const word = m[0];
-    if (bottom && m.index + word.length === source.length) continue;
+    if ((bottom && m.index + word.length === source.length) || /\s/.test(word)) continue;
     const span = terminalPathOf(word);
     if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
   }

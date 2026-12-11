@@ -547,3 +547,27 @@ test('a row that ends in an empty cell after a printed character, before a wide 
   const plain = await realLinks(20, `${at(1, 'x')}${at(2, 'a/b.md')}`, 2);
   assert.deepStrictEqual(Array.from(plain ?? [], l => l.text), ['a/b.md']);
 });
+
+test('words are split at a space or a tab only: a word with any other white space in it gives no link', async () => {
+  assert.deepStrictEqual(found('cat docs/設計\u3000メモ.md'), []);
+  assert.deepStrictEqual(found('cat docs/a\u00a0b.md'), []);
+  assert.deepStrictEqual(found('cat docs/a\u2003b.md x/y.md'), ['x/y.md']);
+  assert.deepStrictEqual(found('cat docs/a.md\tx/y.md'), ['docs/a.md', 'x/y.md']);
+  // As the real terminal holds it: the ideographic space is a printed (wide) character, and an empty cell is an ASCII space.
+  for (const text of ['cat docs/設計\u3000メモ.md', 'cat docs/a\u00a0b.md']) {
+    assert.strictEqual(await realLinks(40, text, 1), undefined, JSON.stringify(text));
+  }
+  const apart = await realLinks(40, 'cat docs/a.md  and docs/b.md', 1);
+  assert.deepStrictEqual(Array.from(apart, l => l.text), ['docs/a.md', 'docs/b.md']);
+});
+
+test('more than one apostrophe inside words gives the line no link: one shell argument can hold both', () => {
+  assert.deepStrictEqual(found("cat docs/pre'fix notes.md suffix'post.md"), []);
+  assert.deepStrictEqual(found("don't and can't see docs/a.md"), []);
+  assert.deepStrictEqual(found("it's team's docs/a.md"), []);
+  // One is fine, and so is the exact pair around a word, which is not counted.
+  assert.deepStrictEqual(found("don't see docs/a.md"), ['docs/a.md']);
+  assert.deepStrictEqual(found("see docs/team's-notes.md"), ["docs/team's-notes.md"]);
+  assert.deepStrictEqual(found("'docs/a.md' and team's docs/b.md"), ['docs/a.md', 'docs/b.md']);
+  assert.deepStrictEqual(found("'docs/team's-notes.md'"), ["docs/team's-notes.md"]);
+});

@@ -171,15 +171,40 @@ test('mdLinks does what the original link matcher did, for fixed tricky cases an
     'no brackets', '', '[', ']', '[]', '[](', '[a](https:/x)', '[a](http:///x)']) {
     assert.strictEqual(mdLinks(text), originalLinks(text), JSON.stringify(text.slice(0, 80)));
   }
-  // A small deterministic generator over the characters that matter.
+  // A small deterministic generator: noise over the characters that matter, and pieces that are links (or nearly) built from valid parts.
   const alphabet = ['[', ']', '(', ')', 'h', 't', 'p', 's', ':', '/', 'a', ' ', '&', '[', ']', '(', ')', 'http://', 'https://', '\n', '\u00a0'];
+  const labels = ['a', 'docs', 'a b', 'x[y', 'a [b', '日本語', '&amp;', 'q?'];
+  const urls = ['x.example', 'x.example/p?q=1&amp;r=2', '[::1]:8080/readme.md', 'a/b(c', 'x.example/a b', 'y.example/#f', ''];
+  // mulberry32: a generator whose low bits are as good as its high ones (the one it replaces cycled through a few hundred strings).
   let seed = 12345;
-  const next = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const next = n => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+  };
+  const piece = () => {
+    if (next(3) > 0) return alphabet[next(alphabet.length)];
+    const link = `[${labels[next(labels.length)]}](${['http://', 'https://', 'ftp://', ''][next(4)]}${urls[next(urls.length)]})`;
+    // Cut or broken sometimes, so that a near miss is as likely as a match.
+    return next(4) === 0 ? link.slice(0, 1 + next(link.length)) : link;
+  };
+  const seen = new Set();
+  let linked = 0;
+  let plain = 0;
   for (let round = 0; round < 6000; round++) {
     let text = '';
-    for (let k = next(40); k > 0; k--) text += alphabet[next(alphabet.length)];
-    assert.strictEqual(mdLinks(text), originalLinks(text), JSON.stringify(text));
+    for (let k = next(14); k > 0; k--) text += piece();
+    const want = originalLinks(text);
+    assert.strictEqual(mdLinks(text), want, JSON.stringify(text));
+    seen.add(text);
+    if (want !== text) linked++;
+    else plain++;
   }
+  // The corpus is varied, and both outcomes (a link, and no link) are well represented, so the equality above means something.
+  assert.ok(seen.size > 4000, `${seen.size} distinct strings`);
+  assert.ok(linked > 1000, `${linked} strings with a link`);
+  assert.ok(plain > 1000, `${plain} strings without one`);
 });
 
 test('a link with a bracketed host, state[]=open in a line and nested brackets are drawn as they always were', () => {
