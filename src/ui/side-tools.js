@@ -7,14 +7,16 @@
    escaped here.
 
    A panel is registered with `sideToolsRegister` (side-tools-view.js) as
-     { id, icon, label, width: { min, def, max }, mount(host), show(sel), hide(), resize({ width, height }), select(sel) }
+     { id, icon, label, width: { min, def, max }, mount(host), show(sel), hide(), resize({ width, height, area }), select(sel) }
    where `id` is one of `SIDE_ORDER`, `icon` the name of a Material Symbol and `sel` the selection `sideSel` returns. `show(sel, { focus })`
    is called when the panel opens (`focus`: put the keyboard in it), `hide()` whenever it goes, for whatever reason, `resize` when its width
-   has settled (an animation ended) and while the handle drags it, and `select(sel)` on every drawing of the middle terminal, for a panel that
+   has settled (an animation ended) and while the handle drags it (`area` is the work area's width, which a panel that folds its own layout
+   to fit reads), and `select(sel)` on every drawing of the middle terminal, for a panel that
    is hidden too, so it can keep a count current: it does nothing heavier than that until `show`. The panel is given back what it tells the
-   strip with (`close`, `setBadge(n)`, `requestWide(bool)`) by `sideToolsRegister`. A panel that opens
+   strip with (`close`, `setBadge(n)`, `requestWide(bool)`, `relayout()`) by `sideToolsRegister`. A panel that opens
    several of one kind (an emulator's screens) declares `multi: true` and `widths: { tabs, split }`, a range for each of its two layouts,
-   and keeps its own `layout` ('tabs' or 'split'); the strip only remembers one width per layout. */
+   and keeps its own `layout` ('tabs' or 'split') on the registered object, calling `relayout()` after it changes it; the strip only remembers one
+   width per layout. */
 
 /* The strip's own width in px, the room the terminal always keeps beside a panel (`rest`), and the room it keeps while a panel is widened
    (`wideRest`). side-tools.css reads all three as variables (`sideCssVars`), so no number is written twice. */
@@ -22,7 +24,7 @@ const SIDE_TOOLS = { strip: 40, rest: 240, wideRest: 360 };
 
 /* The strip's panels from the top, and so the digit of their shortcut. The order is fixed: a panel added later goes at the end, and 「質問と回答」
    stays the first. There are at most nine, the digits there are. */
-const SIDE_ORDER = ['qa'];
+const SIDE_ORDER = ['qa', 'emulator'];
 
 /* The two layouts of a panel that opens several of one kind. A panel that does not has the first. */
 const SIDE_LAYOUTS = ['tabs', 'split'];

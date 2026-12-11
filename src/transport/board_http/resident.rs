@@ -85,7 +85,7 @@ pub fn handle_resident(resident: &Resident, mut stream: TcpStream) -> std::io::R
 }
 
 /// A WebSocket handshake: it may ask for the terminal of a session on a board this server serves,
-/// or for the terminal of a PR's reader. Anything else is a 404, and so is that on a board a hub
+/// for the terminal of a PR's reader, or for the screen of an emulator. Anything else is a 404, and so is that on a board a hub
 /// or a dedicated `adj serve` serves, which never reach here.
 pub(super) fn upgrade_resident(
     resident: &Resident,
@@ -103,6 +103,10 @@ pub(super) fn upgrade_resident(
             );
         };
         return super::terminal::serve_reader(resident, &pr, req, stream, reader);
+    }
+    // An emulator is the machine's, not a board's: named by an id from `GET /api/emulators`.
+    if req.path == "/api/emulators/screen" {
+        return super::emulator::serve(req, stream, reader);
     }
     let found = split_board_path(&req.path).and_then(|(slug, rest)| {
         let inner = Request {
@@ -170,6 +174,12 @@ pub(super) fn route_resident(
         }
         // What the resident last found on the machine, for the banner and `adj server status`.
         ("GET", "/api/server") => http::json(out, 200, &machine_json(resident.machine.latest())),
+        // The emulators on this machine: the machine's, so not under a board.
+        ("GET", "/api/emulators") => super::emulator_ctl::list(&resident.root, out),
+        // Starting, ending and forgetting a start: the token as a header and our Origin, as for every POST.
+        ("POST", "/api/emulators/launch" | "/api/emulators/stop" | "/api/emulators/dismiss") => {
+            super::emulator_ctl::post(&resident.root, req, out)
+        }
         // Runs on this connection's own thread, as a sync does: `gh auth status` can take a
         // while. A run that finished a moment ago, or one in flight, is not repeated.
         ("POST", "/api/server/check") => {

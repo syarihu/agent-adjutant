@@ -163,3 +163,61 @@ test('the session of a worktree with no process reaches the panels', () => {
   assert.ok(my.includes('sideToolsSync(sideSelOf(task, ds || free));'));
   assert.match(read('side-tools-view.js'), /isSessRef\(nav\.task\) \? sessOfRef\(nav\.task\) : null/);
 });
+
+/* A panel with two layouts, registered beside the first: the column takes the width of whichever it says it is in. */
+function multiPage() {
+  const p = page();
+  const props = {};
+  p.c.document.body.style.setProperty = (k, v) => { props[k] = v; if (k === '--side-w') p.wk('side-col').offsetWidth = parseInt(v, 10); };
+  p.c.emuHooks = { resizes: [] };
+  const api = p.run(`globalThis.emuReg = { id: 'emulator', icon: 'smartphone', label: 'E', multi: true,
+    widths: { tabs: { min: 280, def: 360, max: 600 }, split: { min: 560, def: 700, max: 1000 } },
+    mount() {}, show() {}, hide() {}, resize(r) { emuHooks.resizes.push(r); }, select() {} };
+    sideToolsRegister(emuReg)`);
+  return { ...p, api, props };
+}
+
+test('relayout applies the width of the layout the panel is in now, from where the column is, and tells it the area', () => {
+  const p = multiPage();
+  p.run('sideToolsSync()');
+  p.run("sideToolsOpen('emulator', { animate: false })");
+  assert.strictEqual(p.props['--side-w'], '360px');
+  const animations = p.anims.length;
+  p.run("emuReg.layout = 'split'");
+  p.api.relayout();
+  assert.strictEqual(p.props['--side-w'], '700px');
+  assert.strictEqual(p.anims.length, animations + 1, 'the width moves rather than jumps');
+  p.anims.at(-1).finish();
+  assert.deepStrictEqual(plain(p.c.emuHooks.resizes.at(-1)), { width: 700, height: 0, area: 1400 });
+  // Without motion, the width is the new one at once and the panel hears of it.
+  p.run("emuReg.layout = 'tabs'");
+  p.api.relayout({ animate: false });
+  assert.strictEqual(p.props['--side-w'], '360px');
+  assert.strictEqual(p.c.emuHooks.resizes.at(-1).width, 360);
+});
+
+test('relayout is for the panel that is shown, and does nothing for a column that is closing', () => {
+  const p = multiPage();
+  p.run('sideToolsSync()');
+  const before = p.anims.length;
+  p.api.relayout();
+  assert.strictEqual(p.anims.length, before, 'nothing is shown');
+  p.run("sideToolsOpen('qa', { animate: false })");
+  p.api.relayout();
+  assert.strictEqual(p.anims.length, before, 'another panel is shown');
+  p.run("sideToolsOpen('emulator', { animate: false })");
+  p.run('sideToolsClose()');
+  const closing = p.anims.at(-1);
+  p.run("emuReg.layout = 'split'");
+  p.api.relayout();
+  assert.ok(!closing.cancelled, 'the close was cut short');
+});
+
+test('every panel is told the work area\'s width with its size', () => {
+  const p = multiPage();
+  p.run('sideToolsSync()');
+  p.run("sideToolsOpen('emulator', { animate: false })");
+  p.wk('work-view').clientWidth = 900;
+  p.run('sideOnArea()');
+  assert.strictEqual(p.c.emuHooks.resizes.at(-1).area, 860);
+});

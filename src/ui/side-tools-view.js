@@ -55,7 +55,7 @@ function sideNotifyResize() {
   const reg = sideRegOf(sideTools.shownId);
   const col = sideColEl();
   if (!reg || col.hidden) return;
-  try { reg.resize({ width: col.offsetWidth, height: col.clientHeight }); } catch (e) { console.error(`side panel ${reg.id}: resize failed`, e); }
+  try { reg.resize({ width: col.offsetWidth, height: col.clientHeight, area: sideToolsAreaWidth() }); } catch (e) { console.error(`side panel ${reg.id}: resize failed`, e); }
 }
 
 /* ── the strip ── */
@@ -252,6 +252,20 @@ function sideSetWide(on, animate = true) {
   return on;
 }
 
+/* A panel has changed its layout (a `multi` panel's `layout`): the width of the new layout is applied, moving from where the column is. */
+function sideRelayout(animate = true) {
+  const col = sideColEl();
+  // A close in flight is not interrupted, as for `sideSetWide`.
+  if (!sideTools.shownId || sideTools.open !== sideTools.shownId) return;
+  const from = col.hidden ? 0 : col.offsetWidth;
+  sideStopAnim();
+  sideSyncLayout();
+  sideSyncHandle();
+  const to = col.offsetWidth;
+  if (animate && !col.hidden && from !== to) sideAnimate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 250, easing: SIDE_OPEN.easing });
+  else { sideRefit(); sideNotifyResize(); }
+}
+
 /* ── the selection and the page ── */
 
 /* What each panel is told is selected: given to every registered panel, shown or not, on every drawing of the middle terminal, so a hidden
@@ -313,7 +327,7 @@ function sideToolsSync(sel) {
 }
 
 /* Registers panel `reg` (side-tools.js says what it is): it gets its host here and is told `mount` at once. Returns what the panel tells the
-   strip with (`{ close({ focus }), setBadge(n), requestWide(on, { animate }) }`, the last saying whether the panel is wide now), or null when the registration is not taken (the reason is on the console). */
+   strip with (`{ close({ focus }), setBadge(n), requestWide(on, { animate }), relayout({ animate }) }`, `requestWide` saying whether the panel is wide now), or null when the registration is not taken (the reason is on the console). */
 function sideToolsRegister(reg) {
   const why = sideRegistrationProblem(reg) || (sideRegOf(reg?.id) ? 'already registered' : null);
   if (why) {
@@ -347,6 +361,7 @@ function sideToolsRegister(reg) {
       sideSyncStrip();
     },
     requestWide: (on, opts) => (sideTools.shownId === reg.id ? sideSetWide(!!on, opts?.animate !== false) : false),
+    relayout: opts => (sideTools.shownId === reg.id ? sideRelayout(opts?.animate !== false) : undefined),
   };
 }
 

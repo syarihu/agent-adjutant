@@ -19,12 +19,13 @@ const evil = '<img src=x onerror=alert(1)>';
 const fn = () => {};
 const qa = (over = {}) => ({ id: 'qa', icon: 'forum', label: '質問と回答', width: { min: 320, def: 420, max: 900 }, mount: fn, show: fn, hide: fn, resize: fn, select: fn, ...over });
 const emu = (over = {}) => ({
-  id: 'qa', icon: 'smartphone', label: 'エミュレータ', multi: true, widths: { tabs: { min: 280, def: 360, max: 600 }, split: { min: 560, def: 700, max: 1000 } },
+  id: 'emulator', icon: 'smartphone', label: 'エミュレータ', multi: true, widths: { tabs: { min: 280, def: 360, max: 600 }, split: { min: 560, def: 700, max: 1000 } },
   mount: fn, show: fn, hide: fn, resize: fn, select: fn, ...over,
 });
 
-test('the order is fixed and 「質問と回答」 is the first of it', () => {
+test('the order is fixed and 「質問と回答」 is the first of it, 「エミュレータ」 the second', () => {
   assert.strictEqual(S.SIDE_ORDER[0], 'qa');
+  assert.strictEqual(S.SIDE_ORDER[1], 'emulator');
   assert.ok(S.SIDE_ORDER.length <= 9, 'a panel has a digit for its key');
   assert.strictEqual(new Set(S.SIDE_ORDER).size, S.SIDE_ORDER.length);
 });
@@ -59,7 +60,7 @@ test('the registrations are put in the strip\'s order, and a malformed or repeat
 test('the strip\'s order is that of the fixed list, whichever registered first', () => {
   const c = vm.createContext({});
   vm.runInContext(read('util.js'), c);
-  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa'];", "const SIDE_ORDER = ['qa', 'term', 'emu'];"), c);
+  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator'];", "const SIDE_ORDER = ['qa', 'emulator', 'term', 'emu'];"), c);
   const regs = ['emu', 'qa', 'term'].map(id => ({ ...qa(), id, label: id }));
   assert.deepStrictEqual(plain(vm.runInContext('sideOrdered', c)(regs).map(r => r.id)), ['qa', 'term', 'emu']);
   assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 3), 'emu');
@@ -145,12 +146,12 @@ test('the width of a panel is read per panel, and per layout for a panel with tw
   assert.strictEqual(S.sideWidthOf(qa(), {}), 420);
   assert.strictEqual(S.sideWidthOf(qa(), null), 420);
   assert.strictEqual(S.sideWidthOf(qa(), { other: 800 }), 420);
-  const saved = { qa: { tabs: 400, split: 800 } };
+  const saved = { emulator: { tabs: 400, split: 800 } };
   assert.strictEqual(S.sideWidthOf(emu(), saved), 400);
   assert.strictEqual(S.sideWidthOf(emu({ layout: 'split' }), saved), 800);
   assert.strictEqual(S.sideWidthOf(emu(), saved, 'split'), 800);
   // A width saved for the other layout is not this layout's.
-  assert.strictEqual(S.sideWidthOf(emu({ layout: 'split' }), { qa: { tabs: 400 } }), 700);
+  assert.strictEqual(S.sideWidthOf(emu({ layout: 'split' }), { emulator: { tabs: 400 } }), 700);
 });
 
 test('setting a width keeps the others, clamps it, and does not change what it was given', () => {
@@ -159,9 +160,9 @@ test('setting a width keeps the others, clamps it, and does not change what it w
   assert.deepStrictEqual(plain(S.sideWithWidth(saved, qa(), 5)), { other: 123, qa: 320 });
   assert.deepStrictEqual(plain(S.sideWithWidth(undefined, qa(), 600)), { qa: 600 });
   assert.deepStrictEqual(plain(S.sideWithWidth([], qa(), 600)), { qa: 600 });
-  const two = S.sideWithWidth({ qa: { tabs: 400, split: 800 } }, emu({ layout: 'split' }), 5000);
-  assert.deepStrictEqual(plain(two), { qa: { tabs: 400, split: 1000 } });
-  assert.deepStrictEqual(plain(S.sideWithWidth({ qa: 'junk' }, emu(), 300)), { qa: { tabs: 300 } });
+  const two = S.sideWithWidth({ emulator: { tabs: 400, split: 800 } }, emu({ layout: 'split' }), 5000);
+  assert.deepStrictEqual(plain(two), { emulator: { tabs: 400, split: 1000 } });
+  assert.deepStrictEqual(plain(S.sideWithWidth({ emulator: 'junk' }, emu(), 300)), { emulator: { tabs: 300 } });
 });
 
 test('what a panel is told is selected has no blanks, and may have no task', () => {
