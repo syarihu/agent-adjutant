@@ -182,6 +182,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | `adj worktree add [--repo …] [--name …] [--branch …]` | Make a worktree and its branch on the resolved base, whenever a worktree is made instead of `git worktree` |
 | `adj worktree ls [--repo …] [--json]` | List linked worktrees (leaving out the main checkout) with their tasks and removable state |
 | `adj worktree rm --path <p> [--branch <b>]` | Safely remove a worktree and close any running session; refuses if uncommitted, untracked, or unpushed work would be lost |
+| `adj emulator ls [--json]`, `launch <avd> [--no-wait] [--timeout <s>]`, `wait <avd> [--timeout <s>] [--json]`, `stop <id>` | List the emulators that run (id, adb serial, AVD) and the AVDs; start an AVD and wait until it has booted (exit 0 booted, 1 refused or failed, 3 still booting at the timeout, default 90 s); wait for one being started; ask one to shut down. Shares its starts with the board |
 | `adj jules prepare --issue <n> \| --id <task>` | Before a Jules task is planned: assign its issue, cut a detached worktree, write the record and print what the planning agent needs (several in one call) |
 | `adj jules hand-over --id <task> [--discard]` | Once its plan is approved: check the planning worktree is clean and detached, start the Jules session, remove the worktree (`--discard`: remove it without a session) |
 | `adj collect [--parent <key>] [--repo <owner/name>] [--json]` | Collect the Dashboard's rows (or a parent task's) from the github and github-project task sources; jira and linear sources are returned for the collection agent |
@@ -197,7 +198,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 When running inside an agent session (`adjutant mcp`), adjutant exposes tools and prompts:
 
 - **Prompts**: `adj-hub` (hub orchestration), `adj-worker` (task execution), `adj-report` (bug reporting to hub), `adj-review-hub`, `adj-reviewer`.
-- **Tools**: `adjutant_config`, `adjutant_hub_status`, `adjutant_send`, `adjutant_pending`, `adjutant_tell`, `adjutant_outbox`, `adjutant_gate_open`, `adjutant_gate_close`, `adjutant_refresh`, `adjutant_skill`, `adjutant_work`, `adjutant_gate_read`, `adjutant_reviews`, `adjutant_request`, `adjutant_gate_answer`, `adjutant_pr_check_base`, `adjutant_collect`, `adjutant_jules_prepare`, `adjutant_jules_hand_over`, `adjutant_worktree`.
+- **Tools**: `adjutant_config`, `adjutant_hub_status`, `adjutant_send`, `adjutant_pending`, `adjutant_tell`, `adjutant_outbox`, `adjutant_gate_open`, `adjutant_gate_close`, `adjutant_refresh`, `adjutant_skill`, `adjutant_work`, `adjutant_gate_read`, `adjutant_reviews`, `adjutant_request`, `adjutant_gate_answer`, `adjutant_pr_check_base`, `adjutant_collect`, `adjutant_jules_prepare`, `adjutant_jules_hand_over`, `adjutant_worktree`, `adjutant_emulator`.
 
 ---
 

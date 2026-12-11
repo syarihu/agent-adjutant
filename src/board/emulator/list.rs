@@ -1,7 +1,7 @@
 //! The overview the panel shows: the emulators that run and the AVDs there are.
 
 use super::env::Env;
-use crate::infra::avd::Launches;
+use crate::infra::avd::{self, Launches};
 use serde::Serialize;
 
 /// What the panel is told. Nothing that says how to reach an emulator is in it.
@@ -13,12 +13,14 @@ pub struct Overview {
     pub sdk: bool,
 }
 
-/// An emulator that runs: the id to name it by, its name, the AVD it runs and whether it can be shown.
+/// An emulator that runs: the id to name it by, its name, the AVD it runs, its adb serial and whether it can be shown.
 #[derive(Debug, Serialize)]
 pub struct EmulatorRow {
     pub id: String,
     pub name: String,
     pub avd: Option<String>,
+    /// What `adb -s` takes to name it.
+    pub serial: Option<String>,
     pub controllable: bool,
 }
 
@@ -38,11 +40,12 @@ pub fn overview(env: &Env, launches: &Launches) -> std::io::Result<Overview> {
     let found = env.running()?;
     let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
     launches.clear_running(&running_avds);
+    avd::note_up(&env.claims, &running_avds);
     let avds = env
         .avd_names()?
         .into_iter()
         .map(|name| {
-            let view = launches.view(&name);
+            let view = launches.view_shared(&name, &env.claims, &running_avds);
             AvdRow {
                 running: running_avds.contains(&name),
                 launching: view.launching,
@@ -58,6 +61,7 @@ pub fn overview(env: &Env, launches: &Launches) -> std::io::Result<Overview> {
             id: e.id.clone(),
             name: e.name.clone(),
             avd: e.avd.clone(),
+            serial: e.adb_serial(),
             controllable: e.controllable(),
         })
         .collect();
@@ -84,7 +88,7 @@ mod tests {
         assert_eq!(body["sdk"], true);
         assert_eq!(
             body["emulators"],
-            json!([{ "id": "5554-Pixel_9_API_36", "name": "Pixel 9 API 36", "avd": "Pixel_9_API_36", "controllable": true }])
+            json!([{ "id": "5554-Pixel_9_API_36", "name": "Pixel 9 API 36", "avd": "Pixel_9_API_36", "serial": "emulator-5554", "controllable": true }])
         );
         assert_eq!(
             body["avds"],

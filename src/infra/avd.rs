@@ -10,16 +10,31 @@
 //! An emulator is started the way Android Studio starts one: without a window, in a session of its
 //! own (`setsid`), so that it is not taken down with the process that started it, with its output
 //! in a log file. The child is waited for in a thread. One that ends before it has shown up as
-//! running is a failed start, and says how it ended and what it last wrote. What is known of the
-//! starts that are under way or have failed is `Launches`, which is memory only: a start is not
-//! something to keep across a restart of the server (the emulator itself is, and discovery finds it).
+//! running is a failed start, and says how it ended and what it last wrote.
+//!
+//! What is known of the starts that are under way or have failed is in two places. `Launches` is
+//! memory only and holds this process's own: its failures (with the child's exit status) and the
+//! starts it is waiting for. A start is also written down as a claim, `<claims dir>/<avd>.json`
+//! (who started it, the child's pid once there is one, when, and where its log is), so that the
+//! board, `adj emulator` and the MCP server, which are three processes, see each other's starts:
+//! an AVD is not started twice, the starts under way count towards `MAX_IN_FLIGHT` together, and a
+//! start of another process shows as launching, or as failed when its child is gone and the AVD is
+//! not running (what its log ends with, but not how it exited: that is the parent's to know).
+//! A claim is live while its child (before there is one, its launcher) is alive and the AVD is not
+//! seen running. The place it holds does not depend on how long it has taken; that only changes
+//! what is shown. Readers never delete a claim. It is replaced by the next start of that AVD,
+//! removed when the failure it stands for is dismissed or by the waiter that saw the emulator come
+//! up, and marked `up` by whoever finds the AVD running (the waiter of a process that has gone is
+//! no more). This is best effort between processes, without a lock: two starts at the same moment
+//! can both get through, and a claim in another state directory is not seen.
 //!
 //! The AVD name reaches `Command` as an argument and nowhere else (no shell), and only a name that
 //! is in the AVD list is ever started.
 //!
-//! A leaf: standard library, `libc` and the leaf `emulator`.
+//! A leaf: standard library, `libc`, `serde_json` and the leaf `emulator`.
 
-use crate::infra::emulator::valid_id;
+use crate::infra::emulator::{alive, valid_id};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
@@ -27,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Starts that may be under way at once: each is a process that uses a good part of a machine.
 pub const MAX_IN_FLIGHT: usize = 4;
@@ -353,17 +368,30 @@ impl Launches {
         self.begin_keeping(name).map(|(attempt, _)| attempt)
     }
 
-    /// `begin`, and the failure it replaced, for `undo` to put back if the start does not come to be.
+    #[cfg(test)]
     fn begin_keeping(&self, name: &str) -> Result<(u64, Option<Launch>), Refusal> {
+        self.begin_counting(name, &[])
+    }
+
+    /// `begin`, and the failure it replaced, for `undo` to put back if the start does not come to be.
+    /// `foreign` are the AVDs of the starts under way that other processes noted: they count with this table's own,
+    /// by name, so that one AVD is counted once.
+    fn begin_counting(
+        &self,
+        name: &str,
+        foreign: &[String],
+    ) -> Result<(u64, Option<Launch>), Refusal> {
         let mut table = self.lock();
         if matches!(table.get(name), Some(Launch::Launching { .. })) {
             return Err(Refusal::Launching);
         }
-        let in_flight = table
-            .values()
-            .filter(|l| matches!(l, Launch::Launching { .. }))
-            .count();
-        if in_flight >= MAX_IN_FLIGHT {
+        let mut in_flight: std::collections::BTreeSet<&str> = table
+            .iter()
+            .filter(|(_, l)| matches!(l, Launch::Launching { .. }))
+            .map(|(n, _)| n.as_str())
+            .collect();
+        in_flight.extend(foreign.iter().map(String::as_str));
+        if in_flight.len() >= MAX_IN_FLIGHT {
             return Err(Refusal::TooMany);
         }
         let attempt = self.next.fetch_add(1, Ordering::SeqCst);
@@ -443,8 +471,25 @@ pub fn log_path(dir: &Path, name: &str, attempt: u64) -> PathBuf {
 /// the AVDs there are, `running` the AVDs that run. The child is waited for in a thread that also asks `watch`
 /// whether the emulator has shown up: from then on its end is no failed start. One that ends before that is noted
 /// as failed, with the end of its log. The logs of the attempts before are removed.
+#[cfg(test)]
 pub fn launch(
     launches: &'static Launches,
+    binary: Option<&Path>,
+    name: &str,
+    known: &[String],
+    running: &[String],
+    log_dir: &Path,
+    watch: Watch,
+) -> Result<(), Refusal> {
+    launch_in(launches, None, binary, name, known, running, log_dir, watch)
+}
+
+/// `launch`, and the start is written down as a claim in `claims` (when given), so that other processes see it:
+/// one that is live there refuses this start, and counts with this table's own towards the starts under way.
+#[allow(clippy::too_many_arguments)]
+pub fn launch_in(
+    launches: &'static Launches,
+    claims: Option<&Path>,
     binary: Option<&Path>,
     name: &str,
     known: &[String],
@@ -461,7 +506,16 @@ pub fn launch(
     let Some(binary) = binary else {
         return Err(Refusal::NoSdk);
     };
-    let (attempt, previous) = launches.begin_keeping(name)?;
+    let foreign = match claims {
+        Some(dir) => {
+            if read_claim(dir, name).is_some_and(|c| c.is_live(name, running)) {
+                return Err(Refusal::Launching);
+            }
+            live_claims(dir, running)
+        }
+        None => Vec::new(),
+    };
+    let (attempt, previous) = launches.begin_counting(name, &foreign)?;
     // The place is held now. The list of what runs was read before: an emulator of an earlier start may have come up
     // since, and its waiter (which clears the place) with it, so it is asked again, with the place held.
     match (watch.seen)() {
@@ -477,15 +531,44 @@ pub fn launch(
         }
     }
     let log = log_path(log_dir, name, attempt);
+    let mut claim = Claim {
+        launcher: std::process::id(),
+        child: None,
+        started_at: now_secs(),
+        log: log.display().to_string(),
+        up: false,
+    };
+    if let Some(dir) = claims {
+        match write_new_claim(dir, name, &claim) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                launches.undo(name, attempt, previous);
+                return Err(Refusal::Launching);
+            }
+            Err(e) => {
+                launches.undo(name, attempt, previous);
+                return Err(Refusal::Spawn(e.kind().to_string()));
+            }
+        }
+    }
     let mut child = match spawn(binary, name, &log) {
         Ok(child) => child,
         Err(e) => {
             launches.undo(name, attempt, previous);
+            if let Some(dir) = claims {
+                remove_claim_of(dir, name, &claim);
+            }
             return Err(Refusal::Spawn(e.kind().to_string()));
         }
     };
+    claim.child = Some(child.id());
+    if let Some(dir) = claims {
+        // Best effort: until it is written the claim is the launcher's, which is alive as long as this process is.
+        let _ = write_claim(dir, name, &claim);
+    }
     remove_old_logs(log_dir, name, &log);
     let name = name.to_string();
+    let claims = claims.map(Path::to_path_buf);
     std::thread::spawn(move || {
         loop {
             match child.try_wait() {
@@ -498,6 +581,9 @@ pub fn launch(
                     if (watch.seen)().unwrap_or(false) {
                         // It is up: what it does from here is its own, and the process is only waited for.
                         launches.came_up(&name, attempt);
+                        if let Some(dir) = &claims {
+                            remove_claim_of(dir, &name, &claim);
+                        }
                         let _ = child.wait();
                         return;
                     }
@@ -508,6 +594,236 @@ pub fn launch(
         }
     });
     Ok(())
+}
+
+// ── claims ───────────────────────────────────────────────────────────
+
+/// One start, written down for the other processes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    /// The process that started it.
+    pub launcher: u32,
+    /// The emulator program's process, once it has been started.
+    #[serde(default)]
+    pub child: Option<u32>,
+    /// Seconds since the epoch.
+    pub started_at: u64,
+    /// Where the child's output goes.
+    pub log: String,
+    /// The emulator was seen running: the claim is only the record of a start that worked.
+    #[serde(default)]
+    pub up: bool,
+}
+
+impl Claim {
+    /// The start is under way: its child (before there is one, its launcher) is alive, and the AVD is not running.
+    pub fn is_live(&self, name: &str, running: &[String]) -> bool {
+        !self.up && !running.iter().any(|r| r == name) && alive(self.child.unwrap_or(self.launcher))
+    }
+
+    fn is_dead(&self, name: &str, running: &[String]) -> bool {
+        !self.up && !running.iter().any(|r| r == name) && !self.is_live(name, running)
+    }
+
+    fn same_start(&self, other: &Claim) -> bool {
+        self.launcher == other.launcher && self.started_at == other.started_at
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn claim_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.json"))
+}
+
+/// The claim of `name`; a file that is not there or cannot be read as one is none.
+pub fn read_claim(dir: &Path, name: &str) -> Option<Claim> {
+    if !valid_id(name) {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(claim_path(dir, name)).ok()?).ok()
+}
+
+/// Write the claim of a start that is made now: the file of an earlier start (a claim that is not live is
+/// replaced here and nowhere else) is removed, and the new one is made new, so that of two starts at once
+/// one finds the other's.
+fn write_new_claim(dir: &Path, name: &str, claim: &Claim) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = claim_path(dir, name);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    std::io::Write::write_all(
+        &mut file,
+        &serde_json::to_vec(claim).map_err(std::io::Error::other)?,
+    )
+}
+
+/// Replace the claim of `name` as one step, so that a reader never sees half of it.
+fn write_claim(dir: &Path, name: &str, claim: &Claim) -> std::io::Result<()> {
+    let path = claim_path(dir, name);
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec(claim).map_err(std::io::Error::other)?,
+    )?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Remove the claim of `name` if it is still the one of `claim`'s start (a newer start's is left).
+fn remove_claim_of(dir: &Path, name: &str, claim: &Claim) {
+    if read_claim(dir, name).is_some_and(|c| c.same_start(claim)) {
+        let _ = std::fs::remove_file(claim_path(dir, name));
+    }
+}
+
+/// The AVDs with a claim that is live.
+pub fn live_claims(dir: &Path, running: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = claimed(dir)
+        .into_iter()
+        .filter(|(name, claim)| claim.is_live(name, running))
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    names
+}
+
+fn claimed(dir: &Path) -> Vec<(String, Claim)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let file = e.file_name();
+            let name = file.to_str()?.strip_suffix(".json")?.to_string();
+            let claim = read_claim(dir, &name)?;
+            Some((name, claim))
+        })
+        .collect()
+}
+
+/// Whoever finds an AVD running marks its claim, so that the end of that emulator is not read as a failed start
+/// later, whether or not the process that started it is still there to say it came up.
+pub fn note_up(dir: &Path, running: &[String]) {
+    for name in running {
+        if let Some(mut claim) = read_claim(dir, name)
+            && !claim.up
+        {
+            claim.up = true;
+            let _ = write_claim(dir, name, &claim);
+        }
+    }
+}
+
+/// A start of another process (or an earlier run of this one) whose child is gone and whose AVD does not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeadStart {
+    /// The end of its log: `None` where the log is gone (a newer start removed it).
+    pub tail: Option<String>,
+}
+
+impl DeadStart {
+    /// What the page says of it. How it exited is not known: that is the parent's to see.
+    pub fn text(&self) -> String {
+        match &self.tail {
+            None => "the emulator ended before it showed up (its log is gone)".to_string(),
+            Some(tail) if tail.is_empty() => {
+                "the emulator ended before it showed up (started elsewhere: exit status unknown)"
+                    .to_string()
+            }
+            Some(tail) => format!(
+                "the emulator ended before it showed up (started elsewhere: exit status unknown)\n{tail}"
+            ),
+        }
+    }
+}
+
+/// The start of `name` that ended without the emulator showing up, from its claim.
+pub fn dead_start(dir: &Path, name: &str, running: &[String]) -> Option<DeadStart> {
+    let claim = read_claim(dir, name)?;
+    if !claim.is_dead(name, running) {
+        return None;
+    }
+    let log = Path::new(&claim.log);
+    Some(DeadStart {
+        tail: log.exists().then(|| log_tail(log)),
+    })
+}
+
+/// A start of `name` that another process has under way: how it is shown, and whether it is.
+fn live_start_view(dir: &Path, name: &str, running: &[String]) -> Option<LaunchView> {
+    let claim = read_claim(dir, name)?;
+    if !claim.is_live(name, running) {
+        return None;
+    }
+    // Over the time it may take it is shown as failed, as an own start is; it still holds its place.
+    Some(
+        if now_secs().saturating_sub(claim.started_at) > GIVE_UP.as_secs() {
+            LaunchView {
+                launching: false,
+                failed: Some(TOO_LONG.to_string()),
+                busy: true,
+            }
+        } else {
+            LaunchView {
+                launching: true,
+                failed: None,
+                busy: true,
+            }
+        },
+    )
+}
+
+impl Launches {
+    /// `view`, with the starts of other processes (`claims`) taken in: a start of this process that is under way
+    /// is shown as it is; else one that another process has under way; else a failure of this process; else
+    /// a start of another that ended without the emulator showing up.
+    pub fn view_shared(&self, name: &str, claims: &Path, running: &[String]) -> LaunchView {
+        let own = self.view(name);
+        if own.busy {
+            return own;
+        }
+        if let Some(theirs) = live_start_view(claims, name, running) {
+            return theirs;
+        }
+        if own.failed.is_some() {
+            return own;
+        }
+        match dead_start(claims, name, running) {
+            Some(dead) => LaunchView {
+                launching: false,
+                failed: Some(dead.text()),
+                busy: false,
+            },
+            None => own,
+        }
+    }
+
+    /// `dismiss`, and the claim of a start that ended is removed: the failure it stood for has been read.
+    pub fn dismiss_shared(&self, name: &str, claims: &Path, running: &[String]) {
+        self.dismiss(name);
+        if dead_start(claims, name, running).is_some() {
+            let _ = std::fs::remove_file(claim_path(claims, name));
+        }
+    }
 }
 
 /// The logs of this AVD's earlier attempts (`<name>-<pid>-<n>.log` but `keep`), best effort.
@@ -1182,5 +1498,216 @@ mod tests {
                 .failed
                 .is_some_and(|w| w.contains("status 4"))
         );
+    }
+
+    /// A pid that is not alive: a child that has been waited for.
+    #[cfg(unix)]
+    fn dead_pid() -> u32 {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    }
+
+    fn claim(launcher: u32, child: Option<u32>, log: &Path) -> Claim {
+        Claim {
+            launcher,
+            child,
+            started_at: now_secs(),
+            log: log.display().to_string(),
+            up: false,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_live_claim_of_another_process_refuses_the_same_avd() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        // Another process (this one stands in: it is alive) that has started A and has a child.
+        write_new_claim(
+            &claims,
+            "A",
+            &claim(
+                std::process::id(),
+                Some(std::process::id()),
+                &dir.path().join("a.log"),
+            ),
+        )
+        .unwrap();
+        let bin = fake_emulator(dir.path(), "sleep 30");
+        let r = launch_in(
+            leak(),
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        );
+        assert_eq!(r, Err(Refusal::Launching));
+        // Once the AVD runs the claim holds nothing: the refusal is the usual one.
+        assert!(live_claims(&claims, &names(&["A"])).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_starts_of_both_count_by_avd_name_towards_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let me = std::process::id();
+        for name in ["A", "B", "C"] {
+            write_new_claim(
+                &claims,
+                name,
+                &claim(me, Some(me), &dir.path().join("x.log")),
+            )
+            .unwrap();
+        }
+        let launches = Launches::new();
+        // This process's own start of B, which another process has a claim of too (the claim of this process's
+        // own start is in the directory as well): three AVDs, not four.
+        launches.begin("B").unwrap();
+        let foreign = live_claims(&claims, &[]);
+        assert_eq!(foreign, ["A", "B", "C"]);
+        assert!(launches.begin_counting("D", &foreign).is_ok());
+        let launches = Launches::new();
+        launches.begin("B").unwrap();
+        write_new_claim(&claims, "E", &claim(me, None, &dir.path().join("x.log"))).unwrap();
+        let foreign = live_claims(&claims, &[]);
+        assert_eq!(
+            launches.begin_counting("D", &foreign).err(),
+            Some(Refusal::TooMany)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_claim_is_a_failed_start_until_it_is_dismissed_and_never_removed_by_a_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let log = dir.path().join("a.log");
+        std::fs::write(&log, "booting\nFATAL | no such thing\n").unwrap();
+        write_new_claim(
+            &claims,
+            "A",
+            &claim(std::process::id(), Some(dead_pid()), &log),
+        )
+        .unwrap();
+        let launches = Launches::new();
+        for _ in 0..2 {
+            let view = launches.view_shared("A", &claims, &[]);
+            let why = view.failed.expect("a failed start");
+            assert!(
+                why.contains("exit status unknown") && why.contains("FATAL"),
+                "{why}"
+            );
+            assert!(!view.busy && !view.launching);
+        }
+        assert!(live_claims(&claims, &[]).is_empty());
+        // The log removed by a newer start is said to be gone.
+        std::fs::remove_file(&log).unwrap();
+        assert!(
+            launches
+                .view_shared("A", &claims, &[])
+                .failed
+                .is_some_and(|w| w.contains("log is gone"))
+        );
+        // Not a failure when the AVD runs.
+        assert_eq!(
+            launches.view_shared("A", &claims, &names(&["A"])),
+            LaunchView::default()
+        );
+        launches.dismiss_shared("A", &claims, &[]);
+        assert_eq!(
+            launches.view_shared("A", &claims, &[]),
+            LaunchView::default()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_whose_launcher_is_gone_before_a_child_is_not_live_and_the_next_start_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        write_new_claim(
+            &claims,
+            "A",
+            &claim(dead_pid(), None, &dir.path().join("a.log")),
+        )
+        .unwrap();
+        assert!(live_claims(&claims, &[]).is_empty());
+        let bin = fake_emulator(dir.path(), "sleep 30");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        let now = read_claim(&claims, "A").unwrap();
+        assert_eq!(now.launcher, std::process::id());
+        assert!(live_claims(&claims, &[]).contains(&"A".to_string()));
+        wait_until("the child's pid in the claim", || {
+            read_claim(&claims, "A").is_some_and(|c| c.child.is_some())
+        });
+        // Another process sees it as launching, and this one's own table does as well.
+        let view = Launches::new().view_shared("A", &claims, &[]);
+        assert!(view.launching && view.busy);
+        let _ = Command::new("pkill")
+            .args(["-f", &bin.display().to_string()])
+            .status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_waiter_removes_its_own_claim_when_the_emulator_comes_up_and_a_finder_marks_one_it_did_not_start()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "sleep 30");
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&up);
+        let watch = Watch {
+            seen: Box::new(move || Ok(flag.load(Ordering::SeqCst))),
+            every: Duration::from_millis(20),
+        };
+        launch_in(
+            leak(),
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            watch,
+        )
+        .unwrap();
+        assert!(read_claim(&claims, "A").is_some());
+        up.store(true, Ordering::SeqCst);
+        wait_until("the claim to go", || read_claim(&claims, "A").is_none());
+        // A claim of a process that is not there to say it came up is marked by whoever finds the AVD running.
+        write_new_claim(
+            &claims,
+            "B",
+            &claim(dead_pid(), Some(dead_pid()), &dir.path().join("b.log")),
+        )
+        .unwrap();
+        note_up(&claims, &names(&["B"]));
+        assert!(read_claim(&claims, "B").unwrap().up);
+        // Its end is no failed start.
+        assert_eq!(
+            Launches::new().view_shared("B", &claims, &[]),
+            LaunchView::default()
+        );
+        let _ = Command::new("pkill")
+            .args(["-f", &bin.display().to_string()])
+            .status();
     }
 }

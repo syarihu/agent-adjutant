@@ -20,6 +20,7 @@ mod close;
 mod collect;
 mod config;
 mod delivery;
+mod emulator;
 mod gate;
 mod hook;
 mod hub;

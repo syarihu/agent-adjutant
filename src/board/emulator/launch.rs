@@ -40,6 +40,7 @@ pub fn launch(env: &Env, launches: &'static Launches, avd: &str) -> Result<(), R
     let found = env.running().map_err(|_| Refused::Discovery)?;
     let running_avds: Vec<String> = found.iter().filter_map(|e| e.avd.clone()).collect();
     launches.clear_running(&running_avds);
+    avd::note_up(&env.claims, &running_avds);
     let known = env.avd_names().map_err(|_| Refused::Avds)?;
     // Does the AVD show up as a running emulator? The child's waiter asks, so that an emulator that came up while
     // nobody was polling is not taken for a failed start when it ends.
@@ -55,8 +56,9 @@ pub fn launch(env: &Env, launches: &'static Launches, avd: &str) -> Result<(), R
         }),
         every: WATCH_EVERY,
     };
-    avd::launch(
+    avd::launch_in(
         launches,
+        Some(&env.claims),
         env.binary.as_deref(),
         avd,
         &known,
@@ -153,7 +155,7 @@ mod tests {
             "{failed}"
         );
         assert_eq!(
-            dismiss(launches, "Tablet_API_35"),
+            dismiss(&d.env, launches, "Tablet_API_35"),
             DismissOutcome::Dismissed
         );
         assert_eq!(overview(&d.env, launches).unwrap().avds[1].failed, None);
@@ -170,6 +172,37 @@ mod tests {
         assert_eq!(
             launch(&d.env, leak(), "Tablet_API_35"),
             Err(Refused::Discovery)
+        );
+    }
+
+    #[test]
+    fn a_start_another_process_has_under_way_is_shown_and_refuses_the_same_avd() {
+        use crate::infra::avd::Claim;
+        let d = dirs(1, true);
+        // Another process (this one stands in: it is alive) that is starting the tablet.
+        let me = std::process::id();
+        let claim = Claim {
+            launcher: me,
+            child: Some(me),
+            started_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            log: "x.log".to_string(),
+            up: false,
+        };
+        std::fs::create_dir_all(&d.env.claims).unwrap();
+        std::fs::write(
+            d.env.claims.join("Tablet_API_35.json"),
+            serde_json::to_vec(&claim).unwrap(),
+        )
+        .unwrap();
+        let launches = leak();
+        let body = overview(&d.env, launches).unwrap();
+        assert!(body.avds[1].launching && body.avds[1].busy);
+        assert_eq!(
+            launch(&d.env, launches, "Tablet_API_35"),
+            Err(Refused::Launching)
         );
     }
 }

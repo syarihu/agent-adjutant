@@ -327,6 +327,14 @@ be fixed still waits (`stoppedBy: ["verify-failed"]`; see "When Stop at is `none
 - Put in `manual` **what only a person can check** (a change on screen, operating a real device, an
   exchange with an external service and the like), one per line. Leave out what a command checked.
   Leave it empty if there is nothing.
+- To check an Android change on an emulator, `adj emulator ls` (or `adjutant_emulator`) lists the
+  emulators that run (id, adb serial, AVD) and the AVDs. Use one that runs; if none fits,
+  `adj emulator launch <avd>` starts one and waits up to 90 s (`--timeout`): exit 0 is booted, exit 3 is
+  still booting, so run `adj emulator wait <avd>` again while it says so, and exit 1 is a refusal or a
+  failure, whose reason is printed. `adjutant_emulator` blocks this session's adjutant calls for up to
+  its `timeoutSeconds` and answers with a `state`; call `wait` again on `booting`. Run adb with the
+  serial it gives (`adb -s emulator-5554 ...`). When done, stop only the emulators you launched
+  yourself (`adj emulator stop <id>`), never one that was already running.
 - Put **how to run it** (the actual command) in `run`. The `postCreate` the hub ran when it created
   the worktree has already prepared the gitignored files and build state, so the build works in this
   worktree alone.

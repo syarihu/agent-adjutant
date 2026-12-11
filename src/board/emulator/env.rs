@@ -13,10 +13,13 @@ pub struct Env {
     pub avds: Option<PathBuf>,
     pub binary: Option<PathBuf>,
     pub logs: PathBuf,
+    /// The claims of the starts, which every process that starts an emulator on this machine writes and reads.
+    pub claims: PathBuf,
 }
 
 impl Env {
-    /// `root` is the state directory the resident runs with (not a fresh look at the environment, which a
+    /// `root` is the state directory the resident runs with, which the commands and the MCP server take the same way
+    /// (`board::resident_root`), so that all of them share the logs and the claims (not a fresh look at the environment, which a
     /// relative `ADJUTANT_STATE_DIR` could resolve to another place).
     pub fn from_root(root: &Path) -> Env {
         Env {
@@ -24,6 +27,7 @@ impl Env {
             avds: avd::avd_dir_from_env(),
             binary: avd::emulator_from_env(),
             logs: root.join("emulator-logs"),
+            claims: root.join("emulator-launches"),
         }
     }
 
@@ -87,6 +91,7 @@ pub(crate) mod fixture {
                 avds: Some(avds),
                 binary: sdk.then_some(binary),
                 logs: root.path().join("logs"),
+                claims: root.path().join("claims"),
             },
             _root: root,
         }
@@ -103,8 +108,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_logs_are_under_the_state_root_the_resident_was_given() {
+    fn the_logs_and_claims_are_under_the_state_root_the_resident_was_given() {
         let root = Path::new("some/relative/state");
         assert_eq!(Env::from_root(root).logs, root.join("emulator-logs"));
+        assert_eq!(Env::from_root(root).claims, root.join("emulator-launches"));
     }
 }

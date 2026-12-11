@@ -1,0 +1,199 @@
+//! `adj emulator` — list the emulators and AVDs, start an AVD and wait for it, stop an emulator.
+//!
+//! No resident server is needed: the operations are the board's own (`board::emulator`), run in this
+//! process against the state directory the resident would use, so that this command, the board and the
+//! MCP server see each other's starts through the claims in it. `launch` waits in this process, which is
+//! the emulator program's parent, so that a start that ends early can say how it ended.
+
+use super::args::{EmulatorLaunchArgs, EmulatorLsArgs, EmulatorStopArgs, EmulatorWaitArgs};
+use crate::transport::wording;
+
+#[cfg(unix)]
+pub fn ls(args: &EmulatorLsArgs) -> Result<i32, String> {
+    let env = imp::env();
+    println!(
+        "{}",
+        imp::render_ls(&env, &crate::board::emulator::LAUNCHES, args.json)?
+    );
+    Ok(0)
+}
+
+#[cfg(unix)]
+pub fn launch(args: &EmulatorLaunchArgs) -> Result<i32, String> {
+    use crate::board::emulator::{self, LAUNCHES};
+    let env = imp::env();
+    if let Err(refused) = emulator::launch(&env, &LAUNCHES, &args.avd) {
+        eprintln!("{}", wording::emulator_refused(&refused));
+        return Ok(1);
+    }
+    if args.no_wait {
+        println!("started {}", args.avd);
+        return Ok(0);
+    }
+    let (text, code) = imp::waited(
+        &env,
+        &args.avd,
+        std::time::Duration::from_secs(args.timeout),
+        emulator::POLL_EVERY,
+        false,
+    );
+    println!("{text}");
+    Ok(code)
+}
+
+#[cfg(unix)]
+pub fn wait(args: &EmulatorWaitArgs) -> Result<i32, String> {
+    let (text, code) = imp::waited(
+        &imp::env(),
+        &args.avd,
+        std::time::Duration::from_secs(args.timeout),
+        crate::board::emulator::POLL_EVERY,
+        args.json,
+    );
+    println!("{text}");
+    Ok(code)
+}
+
+#[cfg(unix)]
+pub fn stop(args: &EmulatorStopArgs) -> Result<i32, String> {
+    let outcome = crate::board::emulator::stop(&imp::env(), &args.id);
+    match wording::emulator_stopped(&outcome) {
+        Ok(said) => {
+            println!("{said}");
+            Ok(0)
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            Ok(1)
+        }
+    }
+}
+
+#[cfg(unix)]
+mod imp {
+    use crate::board::emulator::{self, Env, WaitOutcome};
+    use crate::infra::avd::Launches;
+    use crate::transport::wording;
+    use std::time::Duration;
+
+    /// Where this process looks and keeps its claims: the resident's state directory, or the working
+    /// directory's outside a repository.
+    pub(super) fn env() -> Env {
+        Env::from_root(&crate::board::resident_root(
+            crate::board::checkout_here().as_ref(),
+        ))
+    }
+
+    /// `adj emulator ls`: what is printed.
+    pub(super) fn render_ls(env: &Env, launches: &Launches, json: bool) -> Result<String, String> {
+        let overview = emulator::overview(env, launches)
+            .map_err(|_| "cannot read the emulators or the AVDs".to_string())?;
+        if json {
+            serde_json::to_string_pretty(&overview).map_err(|e| format!("cannot serialize: {e}"))
+        } else {
+            Ok(wording::emulator_ls_text(&overview).trim_end().to_string())
+        }
+    }
+
+    /// The wait, what is printed and the exit code: 0 booted or running, 3 still booting, 1 any other.
+    pub(super) fn waited(
+        env: &Env,
+        avd: &str,
+        timeout: Duration,
+        poll: Duration,
+        json: bool,
+    ) -> (String, i32) {
+        let outcome = emulator::wait(env, &emulator::LAUNCHES, avd, timeout, poll);
+        let code = match outcome {
+            WaitOutcome::Booted(_) | WaitOutcome::Running(_) => 0,
+            WaitOutcome::Booting => 3,
+            _ => 1,
+        };
+        let text = if json {
+            serde_json::to_string_pretty(&wording::emulator_wait_json(avd, &outcome))
+                .unwrap_or_default()
+        } else {
+            wording::emulator_wait_text(avd, &outcome)
+        };
+        (text, code)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::board::emulator::fixture::{dirs, leak};
+
+        #[test]
+        fn the_list_names_what_runs_and_the_avds_and_nothing_of_how_to_reach_an_emulator() {
+            let d = dirs(8554, true);
+            for json in [false, true] {
+                let out = render_ls(&d.env, leak(), json).unwrap();
+                assert!(!out.contains("sEcReT") && !out.contains("8554"), "{out}");
+                assert!(
+                    out.contains("emulator-5554") && out.contains("Pixel_9_API_36"),
+                    "{out}"
+                );
+                assert!(out.contains("Tablet_API_35"), "{out}");
+            }
+            let value: serde_json::Value =
+                serde_json::from_str(&render_ls(&d.env, leak(), true).unwrap()).unwrap();
+            assert_eq!(value["emulators"][0]["serial"], "emulator-5554");
+        }
+
+        #[test]
+        fn an_unreadable_directory_is_an_error() {
+            let mut d = dirs(1, true);
+            let file = d.env.logs.parent().unwrap().join("a-file");
+            std::fs::write(&file, "x").unwrap();
+            d.env.emulators = Some(file);
+            assert!(render_ls(&d.env, leak(), false).is_err());
+        }
+
+        #[test]
+        fn the_exit_code_says_booted_failed_or_still_booting() {
+            let d = dirs(1, true);
+            // Nothing was started: not booted, and not still booting either.
+            let (text, code) = waited(
+                &d.env,
+                "Tablet_API_35",
+                Duration::ZERO,
+                Duration::from_millis(10),
+                false,
+            );
+            assert_eq!(code, 1, "{text}");
+            assert!(text.starts_with("not-started"), "{text}");
+            let (text, code) = waited(
+                &d.env,
+                "Tablet_API_35",
+                Duration::ZERO,
+                Duration::from_millis(10),
+                true,
+            );
+            assert_eq!(code, 1);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&text).unwrap()["state"],
+                "not-started"
+            );
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn ls(_args: &EmulatorLsArgs) -> Result<i32, String> {
+    Err(wording::EMULATOR_UNSUPPORTED.to_string())
+}
+
+#[cfg(not(unix))]
+pub fn launch(_args: &EmulatorLaunchArgs) -> Result<i32, String> {
+    Err(wording::EMULATOR_UNSUPPORTED.to_string())
+}
+
+#[cfg(not(unix))]
+pub fn wait(_args: &EmulatorWaitArgs) -> Result<i32, String> {
+    Err(wording::EMULATOR_UNSUPPORTED.to_string())
+}
+
+#[cfg(not(unix))]
+pub fn stop(_args: &EmulatorStopArgs) -> Result<i32, String> {
+    Err(wording::EMULATOR_UNSUPPORTED.to_string())
+}

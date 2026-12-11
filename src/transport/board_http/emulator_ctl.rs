@@ -95,7 +95,7 @@ mod imp {
         match path {
             "/api/emulators/launch" => launch(env, launches, body),
             "/api/emulators/stop" => stop(env, body),
-            "/api/emulators/dismiss" => dismiss(launches, body),
+            "/api/emulators/dismiss" => dismiss(env, launches, body),
             _ => error(404, "no such route"),
         }
     }
@@ -133,8 +133,8 @@ mod imp {
         }
     }
 
-    fn dismiss(launches: &Launches, body: &[u8]) -> (u16, Value) {
-        match emulator::dismiss(launches, &text_of(body, "avd")) {
+    fn dismiss(env: &Env, launches: &Launches, body: &[u8]) -> (u16, Value) {
+        match emulator::dismiss(env, launches, &text_of(body, "avd")) {
             DismissOutcome::Dismissed => (200, json!({ "ok": true })),
             DismissOutcome::BadName => error(400, "an AVD name is required"),
         }
@@ -169,7 +169,7 @@ mod imp {
                 body,
                 json!({
                     "sdk": true,
-                    "emulators": [{ "id": "5554-Pixel_9_API_36", "name": "Pixel 9 API 36", "avd": "Pixel_9_API_36", "controllable": true }],
+                    "emulators": [{ "id": "5554-Pixel_9_API_36", "name": "Pixel 9 API 36", "avd": "Pixel_9_API_36", "serial": "emulator-5554", "controllable": true }],
                     "avds": [
                         { "name": "Pixel_9_API_36", "running": true, "launching": false, "busy": false, "failed": null },
                         { "name": "Tablet_API_35", "running": false, "launching": false, "busy": false, "failed": null },

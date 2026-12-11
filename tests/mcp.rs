@@ -65,7 +65,7 @@ fn the_server_handshakes_serves_the_procedures_and_answers_about_the_repo() {
         !procedure.starts_with("---"),
         "frontmatter leaked into the procedure"
     );
-    assert_eq!(replies[3]["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(replies[3]["result"]["tools"].as_array().unwrap().len(), 21);
     let tool_names: Vec<&str> = replies[3]["result"]["tools"]
         .as_array()
         .unwrap()
@@ -75,6 +75,7 @@ fn the_server_handshakes_serves_the_procedures_and_answers_about_the_repo() {
     assert!(tool_names.contains(&"adjutant_jules_prepare"));
     assert!(tool_names.contains(&"adjutant_jules_hand_over"));
     assert!(tool_names.contains(&"adjutant_worktree"));
+    assert!(tool_names.contains(&"adjutant_emulator"));
 
     let hub = tool_result(&replies[4]);
     assert_eq!(hub["hubName"], HUB);
