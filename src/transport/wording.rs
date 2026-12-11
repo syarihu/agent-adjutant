@@ -781,15 +781,19 @@ mod emulator {
         out.push_str("AVDs:\n");
         for a in &overview.avds {
             let state = if a.running {
-                "running".to_string()
+                "running"
             } else if a.launching {
-                "launching".to_string()
-            } else if let Some(why) = &a.failed {
-                format!("failed: {}", why.lines().next().unwrap_or(""))
+                "launching"
+            } else if a.failed.is_some() {
+                "failed"
             } else {
-                "-".to_string()
+                "-"
             };
             out.push_str(&format!("  {}  {state}\n", a.name));
+            // The whole reason, as the board and `--json` give it: its last lines say why.
+            for line in a.failed.iter().flat_map(|why| why.lines()) {
+                out.push_str(&format!("      {line}\n"));
+            }
         }
         if !overview.sdk {
             out.push_str("no emulator program was found (set ANDROID_HOME)\n");

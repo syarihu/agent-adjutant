@@ -78,11 +78,16 @@ pub fn wait(
         .checked_add(timeout)
         .unwrap_or_else(|| begun + Duration::from_secs(24 * 3600));
     let mut seen = false;
+    // An end that was recorded before this wait began is not news of this wait: the emulator may have been stopped.
+    let ended_before = launches.ended_text(avd).is_some();
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if let Some(outcome) = look(env, launches, avd, deadline, left >= MIN_PROBE, &mut seen)? {
+        let probe = left >= MIN_PROBE;
+        if let Some(outcome) = look(env, launches, avd, deadline, probe, &mut seen, ended_before)? {
             return Ok(outcome);
         }
+        // What is left now, after the look, which may have taken some of it.
+        let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Ok(WaitOutcome::Booting);
         }
@@ -98,6 +103,7 @@ fn look(
     deadline: Instant,
     probe: bool,
     seen: &mut bool,
+    ended_before: bool,
 ) -> Result<Option<WaitOutcome>, WaitError> {
     let found = env.running().map_err(|_| WaitError::Discovery)?;
     avd::check_claims(&env.claims).map_err(|_| WaitError::Discovery)?;
@@ -125,7 +131,7 @@ fn look(
         None if *seen => Ok(Some(WaitOutcome::Failed(vanished(
             env, launches, avd, deadline,
         )))),
-        None => ended(env, launches, avd, &running_avds),
+        None => ended(env, launches, avd, &running_avds, ended_before),
     }
 }
 
@@ -182,9 +188,18 @@ fn ended(
     launches: &Launches,
     avd: &str,
     running_avds: &[String],
+    ended_before: bool,
 ) -> Result<Option<WaitOutcome>, WaitError> {
     let own = launches.own_view(avd, &env.claims);
     if own.busy {
+        return Ok(None);
+    }
+    // The child of this process's start ended while this wait ran, whatever became of the table's row (a look at
+    // discovery may have cleared it): the end that was recorded for that attempt is the answer.
+    if !ended_before && let Some(text) = launches.ended_text(avd) {
+        return Ok(Some(WaitOutcome::Failed(Failure::Exited(text))));
+    }
+    if launches.child_pending(avd) {
         return Ok(None);
     }
     // The end of another process's start is newer than a failure of this one's: a start replaces the claim.
@@ -592,5 +607,46 @@ mod tests {
         }
         let why = launches.ended_text("Tablet_API_35").unwrap();
         assert!(why.contains("status 5") && why.contains("it went"), "{why}");
+    }
+
+    #[test]
+    fn a_child_that_ends_during_the_wait_is_a_failure_though_the_row_was_cleared_meanwhile() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut d = dirs(1, true);
+        let quick = d.env.logs.parent().unwrap().join("quick");
+        std::fs::write(&quick, "#!/bin/sh\nsleep 0.5\necho 'it went'\nexit 5\n").unwrap();
+        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d.env.binary = Some(quick);
+        let launches = leak();
+        launch(&d.env, launches, "Tablet_API_35").unwrap();
+        // The row goes (as when something else looks at discovery and finds the AVD), the child is still there.
+        launches.clear_running(&["Tablet_API_35".to_string()]);
+        let outcome = wait(
+            &d.env,
+            launches,
+            "Tablet_API_35",
+            Duration::from_secs(10),
+            FAST,
+        )
+        .unwrap();
+        match outcome {
+            WaitOutcome::Failed(Failure::Exited(why)) => {
+                assert!(why.contains("status 5") && why.contains("it went"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_wait_does_not_overrun_its_time_by_the_length_of_its_look() {
+        let d = dirs(serve_status(booted_message(false)), true);
+        let started = Instant::now();
+        let t = Duration::from_millis(300);
+        let _ = wait(&d.env, leak(), "Pixel_9_API_36", t, Duration::from_secs(5)).unwrap();
+        assert!(
+            started.elapsed() < t + Duration::from_millis(400),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }

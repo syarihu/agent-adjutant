@@ -153,6 +153,36 @@ mod imp {
         }
 
         #[test]
+        fn a_failed_start_is_listed_with_the_whole_of_its_reason() {
+            let d = dirs(1, true);
+            let log = d.env.logs.parent().unwrap().join("theirs.log");
+            std::fs::write(&log, "line one\nFATAL | no such thing\n").unwrap();
+            let gone = {
+                let mut c = std::process::Command::new("true").spawn().unwrap();
+                let pid = c.id();
+                c.wait().unwrap();
+                pid
+            };
+            std::fs::create_dir_all(&d.env.claims).unwrap();
+            std::fs::write(
+                d.env.claims.join("Tablet_API_35.json"),
+                serde_json::json!({
+                    "launcher": gone, "child": gone, "started_at": 1,
+                    "log": log.display().to_string(), "up": false,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let out = render_ls(&d.env, leak(), false).unwrap();
+            assert!(
+                out.contains("failed")
+                    && out.contains("line one")
+                    && out.contains("FATAL | no such thing"),
+                "{out}"
+            );
+        }
+
+        #[test]
         fn the_timeout_is_bounded_before_anything_is_started() {
             use crate::transport::cli::args::Cli;
             use clap::Parser;

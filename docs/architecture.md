@@ -300,7 +300,7 @@ reader's process is gone, is closed with a code the page reads: 4410 when the re
 reader-window errors (no record, no window recorded, no tmux, an unreadable record), 4500 for a tmux failure. The page says 「終わっています」 only for 4410 and 1000
 (detached); any other end is shown as a failed attach with its reason. A refusing close frame is followed by shutting the sending side and reading what the page
 sent until it closes, since closing with that unread resets the connection and takes the frame with it.
-`GET /api/emulators` lists the Android emulators on the machine (`infra::emulator`, from the `pid_*.ini` files an emulator writes) as `{id, name, avd, controllable}` and nothing of how to reach them; the WebSocket
+`GET /api/emulators` lists the Android emulators on the machine (`infra::emulator`, from the `pid_*.ini` files an emulator writes) as `{id, name, avd, serial, controllable}` (`serial` is the name `adb -s` takes) and nothing of how to reach them; the WebSocket
 at `/api/emulators/screen?id=<id>` (`board_http/emulator.rs`, unix only) sends the screen of one as PNG frames and takes touches and the keys back, home and recents. Both are the resident's alone
 (`Route::Emulators` is `resident_only`). The server speaks gRPC to the emulator's loopback port with the token from its file (`infra::grpc` over `infra::h2`, `hpack` and `protobuf`, none of it with a dependency), and
 the page sees neither. The id is checked for its shape and looked up in a fresh listing before the handshake (400, 404). After it the close codes are 4404 (gone from the list), 4401 (the token was refused), 4503 (not

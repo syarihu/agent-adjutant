@@ -309,6 +309,8 @@ pub struct Launches {
     hidden_claims: Mutex<BTreeMap<String, u64>>,
     /// How the child of a start ended, for one that had come up: by AVD, the attempt and the words.
     ended: Mutex<BTreeMap<String, (u64, String)>>,
+    /// The attempt of this process's latest start of each AVD, which is the only one whose end is told of.
+    latest: Mutex<BTreeMap<String, u64>>,
 }
 
 /// Why a start is not made.
@@ -337,6 +339,9 @@ pub struct Watch {
     pub every: Duration,
 }
 
+/// How often the child of a start is looked at to see whether it has ended.
+const CHILD_EVERY: Duration = Duration::from_millis(100);
+
 const TOO_LONG: &str = "the emulator did not show up in 5 minutes";
 
 impl Launches {
@@ -346,6 +351,7 @@ impl Launches {
             next: AtomicU64::new(1),
             hidden_claims: Mutex::new(BTreeMap::new()),
             ended: Mutex::new(BTreeMap::new()),
+            latest: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -416,6 +422,10 @@ impl Launches {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(name);
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.to_string(), attempt);
         let previous = table.insert(
             name.to_string(),
             Launch::Launching {
@@ -481,6 +491,13 @@ impl Launches {
     fn undo(&self, name: &str, attempt: u64, previous: Option<Launch>) {
         let mut table = self.lock();
         if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
+            let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+            match &previous {
+                Some(Launch::Failed { attempt, .. } | Launch::Launching { attempt, .. }) => {
+                    latest.insert(name.to_string(), *attempt)
+                }
+                None => latest.remove(name),
+            };
             match previous {
                 Some(previous) => table.insert(name.to_string(), previous),
                 None => table.remove(name),
@@ -624,6 +641,8 @@ pub fn launch_in(
     let name = name.to_string();
     let claims = claims.map(Path::to_path_buf);
     std::thread::spawn(move || {
+        // The child is looked at often, so that its end is known soon; discovery at the interval it was given.
+        let mut asked: Option<Instant> = None;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -640,6 +659,11 @@ pub fn launch_in(
                     return;
                 }
                 Ok(None) => {
+                    if asked.is_some_and(|at| at.elapsed() < watch.every) {
+                        std::thread::sleep(CHILD_EVERY.min(watch.every));
+                        continue;
+                    }
+                    asked = Some(Instant::now());
                     // A discovery that cannot be read is not "it is up": the waiter looks again.
                     if (watch.seen)().unwrap_or(false) {
                         // It is up: what it does from here is its own, and the process is only waited for. The claim
@@ -658,7 +682,7 @@ pub fn launch_in(
                         }
                         return;
                     }
-                    std::thread::sleep(watch.every);
+                    std::thread::sleep(CHILD_EVERY.min(watch.every));
                 }
                 Err(_) => return,
             }
@@ -854,6 +878,10 @@ fn amend_claim(
     if FAIL_AMEND.with(|f| f.get()) {
         return Err(std::io::Error::other("a test says so"));
     }
+    // The read and the rewrite are one step among this process's threads (the one that has started the child and the
+    // one that waits for it), so that neither undoes the other's change. Other processes are not held off.
+    static AMEND: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = AMEND.lock().unwrap_or_else(|e| e.into_inner());
     let bytes = std::fs::read(claim_path(dir, name))?;
     let mut object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
@@ -997,19 +1025,35 @@ impl Launches {
     }
 
     fn record_end(&self, name: &str, attempt: u64, text: String) {
-        let mut ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
-        // The end of an older child is not put over a newer one's.
-        if ended.get(name).is_none_or(|(a, _)| *a <= attempt) {
-            ended.insert(name.to_string(), (attempt, text));
+        // Only the latest start's end is kept: an older child that ends after a retry began says nothing of it.
+        let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if latest.get(name) == Some(&attempt) {
+            self.ended
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(name.to_string(), (attempt, text));
         }
     }
 
-    /// How the child of this process's last start of `name` ended, once the emulator had come up.
+    /// This process's latest start of `name` has a child that has not ended, though the table keeps no row of it (a
+    /// look at discovery found the emulator and cleared it).
+    pub fn child_pending(&self, name: &str) -> bool {
+        let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(attempt) = latest.get(name) else {
+            return false;
+        };
+        let ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        !self.lock().contains_key(name) && ended.get(name).is_none_or(|(a, _)| a != attempt)
+    }
+
+    /// How the child of this process's latest start of `name` ended, if it has.
     pub fn ended_text(&self, name: &str) -> Option<String> {
+        let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         self.ended
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
+            .filter(|(attempt, _)| latest.get(name) == Some(attempt))
             .map(|(_, text)| text.clone())
     }
 
@@ -1043,9 +1087,13 @@ impl Launches {
             let mut table = self.lock();
             if let Some(Launch::Failed { claim: Some(t), .. }) = table.get(name) {
                 let started = *t;
-                let current = read_claim(claims, name)
-                    .is_some_and(|c| c.is_ours() && c.started_at == started);
-                if !current {
+                // Gone or another start's, and nothing less: a file that cannot be read now may be read next time.
+                let superseded = match std::fs::read(claim_path(claims, name)) {
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                    Ok(bytes) => serde_json::from_slice::<Claim>(&bytes)
+                        .is_ok_and(|c| !(c.is_ours() && c.started_at == started)),
+                };
+                if superseded {
                     table.remove(name);
                 }
             }
@@ -2282,5 +2330,77 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&left.stdout).trim().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_is_kept_when_its_claim_cannot_be_read_now_and_dropped_when_it_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "exit 4");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        wait_until("the failure", || launches.view("A").failed.is_some());
+        let file = claim_path(&claims, "A");
+        let good = std::fs::read(&file).unwrap();
+        // Half written, as a reader may find it: not a reason to forget the failure.
+        std::fs::write(&file, "{").unwrap();
+        assert!(launches.view_shared("A", &claims, &[]).failed.is_some());
+        std::fs::write(&file, good).unwrap();
+        assert!(launches.view_shared("A", &claims, &[]).failed.is_some());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            launches.view_shared("A", &claims, &[]),
+            LaunchView::default()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_latest_starts_end_is_told_and_an_older_childs_is_not() {
+        let launches = Launches::new();
+        let first = launches.begin("A").unwrap();
+        launches.fail("A", first, "first".to_string());
+        let second = launches.begin_counting("A", &[]).unwrap().0;
+        launches.record_end("A", first, "the first one's".to_string());
+        assert_eq!(launches.ended_text("A"), None);
+        launches.record_end("A", second, "the second one's".to_string());
+        assert_eq!(
+            launches.ended_text("A").as_deref(),
+            Some("the second one's")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn amends_from_two_threads_do_not_undo_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let c = claim(other_pid(), None, &dir.path().join("a.log"));
+        put(&claims, "A", &c);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..100 {
+                    amend_claim(&claims, "A", &c, &[("child", serde_json::json!(7))]).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for _ in 0..100 {
+                    amend_claim(&claims, "A", &c, &[("up", serde_json::json!(true))]).unwrap();
+                }
+            });
+        });
+        let after = read_claim(&claims, "A").unwrap();
+        assert!(after.up && after.child == Some(7), "{after:?}");
     }
 }
