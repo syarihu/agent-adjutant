@@ -519,7 +519,7 @@ test('rows that are not full link as before, whatever the rows around them hold'
   assert.deepStrictEqual(await textsOf(10, `${at(1, 'cp q/r.md')}${at(2, 'x y/z.md')}`, 1), ['q/r.md']);
   assert.deepStrictEqual(await textsOf(10, `${at(1, 'cp q/r.md')}${at(2, 'x y/z.md')}`, 2), ['y/z.md']);
   // The row above ends in blanks (a full row two rows up does not matter).
-  assert.deepStrictEqual(await textsOf(20, `${at(1, 'full row, 12345678')}${at(2, 'x')}${at(3, 'x README.md')}`, 3), ['README.md']);
+  assert.deepStrictEqual(await textsOf(20, `${at(1, 'full row, 1234567890')}${at(2, 'x')}${at(3, 'x README.md')}`, 3), ['README.md']);
   assert.deepStrictEqual(await textsOf(12, 'see docs/a.md\r\nx draft.md', 1), ['docs/a.md']);
 });
 

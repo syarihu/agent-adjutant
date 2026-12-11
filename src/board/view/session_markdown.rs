@@ -75,6 +75,15 @@ fn read_markdown(root: &Path, path: &str) -> Result<MarkdownRead, MarkdownRefusa
     // Opened from the root down, one component at a time and never through a link: `resolve_inside` looked at the path a moment ago, and a
     // directory swapped for a symlink since then would otherwise lead out (`O_NOFOLLOW` on a path only guards its last component).
     // Without waiting, and looked at once it is open: a FIFO named like Markdown would block a blocking open for ever.
+    // The name shown above the text must be the file's own: a name that is not UTF-8 would be shown with U+FFFD, which another
+    // file may really be called, so such a file is not read.
+    let shown = found
+        .relative
+        .components()
+        .map(|c| c.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+        .ok_or(MarkdownRefusal::NotUtf8)?
+        .join("/");
     let file = open_below(&found.root, &found.relative).map_err(|_| MarkdownRefusal::NotFound)?;
     let meta = file.metadata().map_err(|_| MarkdownRefusal::NotFound)?;
     if !meta.is_file() {
@@ -94,12 +103,7 @@ fn read_markdown(root: &Path, path: &str) -> Result<MarkdownRead, MarkdownRefusa
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs());
     Ok(MarkdownRead {
-        path: found
-            .relative
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
+        path: shown,
         text,
         modified,
     })
@@ -232,6 +236,22 @@ mod tests {
         assert_eq!(
             read_markdown(dir.path(), "l.md"),
             Err(MarkdownRefusal::NotMarkdown)
+        );
+    }
+
+    // Only where the file system takes a name that is not UTF-8 (APFS refuses one).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_name_is_not_utf8_is_refused_rather_than_shown_under_another_name() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = worktree();
+        let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"n\xff.md"));
+        std::fs::write(&odd, "x").unwrap();
+        std::fs::write(dir.path().join("n\u{FFFD}.md"), "y").unwrap();
+        std::os::unix::fs::symlink(&odd, dir.path().join("l.md")).unwrap();
+        assert_eq!(
+            read_markdown(dir.path(), "l.md"),
+            Err(MarkdownRefusal::NotUtf8)
         );
     }
 
