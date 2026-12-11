@@ -18,6 +18,7 @@ const watchUi = {
   failedOnce: false,
   acting: new Set(), // slug|repo of a start or stop in flight
   missing: 0,        // how many reads in a row did not hold the watch chosen (it was removed, from here or from another page)
+  missingFor: '',    // the slug|repo that count is of: choosing another watch starts it over
   seq: 0,            // numbers the refreshes as they start
   committed: 0,      // the number of the last one taken in
 };
@@ -86,6 +87,8 @@ async function watchPoll(force = false) {
       // The watch chosen is gone from the list (removed on another page, or by `adj watch remove`): the selection goes with it. Two
       // reads in a row, so a watch that was added a moment ago and is not in a read that began before is not taken for gone; and not
       // while the board's own watches could not be read, which is not the same as none.
+      const missingKey = at ? `${at.slug}|${at.repo}` : '';
+      if (watchUi.missingFor !== missingKey) { watchUi.missingFor = missingKey; watchUi.missing = 0; }
       const gone = at && !watchRowOf(at.slug, at.repo) && !watchErrorHides(doc.errors, at);
       watchUi.missing = gone ? watchUi.missing + 1 : 0;
       if (gone && watchUi.missing >= 2) {

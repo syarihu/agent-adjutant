@@ -4071,10 +4071,10 @@ fn removing_a_running_watch_stops_it_and_deletes_it_with_its_records() {
             .unwrap()
             .is_none()
     );
-    // Only the tombstone and the lock files are left.
+    // Only the mark and the lock files are left.
     for file in files_under(&watch_dir(&ctx)) {
         assert!(
-            file == "removed.json" || file.ends_with(".lock"),
+            file == "generation.json" || file.ends_with(".lock"),
             "left behind: {file}"
         );
     }
@@ -4117,13 +4117,25 @@ fn a_watch_whose_repository_is_no_longer_watchable_can_be_removed() {
 #[test]
 fn a_watch_record_that_cannot_be_read_can_be_removed_and_re_added_above_any_generation() {
     let (_sandbox, ctx) = hub_plain();
-    watching(&ctx);
+    let had = watching(&ctx).generation;
     std::fs::write(watch_dir(&ctx).join("watch.json"), "{ not json").unwrap();
     assert!(list(&ctx.state, &ctx.repo.slug).is_err());
     removed(remove(&ctx, REPO).unwrap());
     assert!(list(&ctx.state, &ctx.repo.slug).unwrap().is_empty());
     let again = add(&ctx, REPO, "crashes", false).unwrap();
-    // The generation that was lost cannot be repeated: the clock is above any count of edits.
+    // The generation that was lost cannot be repeated: the mark kept it.
+    assert!(again.generation > had, "{} vs {had}", again.generation);
+}
+
+#[test]
+fn a_directory_without_a_mark_falls_back_to_the_clock_for_a_watch_that_cannot_be_read() {
+    let (_sandbox, ctx) = hub_plain();
+    watching(&ctx);
+    // What an older binary left: no mark.
+    std::fs::remove_file(watch_dir(&ctx).join("generation.json")).unwrap();
+    std::fs::write(watch_dir(&ctx).join("watch.json"), "{ not json").unwrap();
+    removed(remove(&ctx, REPO).unwrap());
+    let again = add(&ctx, REPO, "crashes", false).unwrap();
     assert!(again.generation > 1_000_000_000, "{}", again.generation);
 }
 
@@ -4178,14 +4190,13 @@ fn open_picked_up_tasks_of_this_watch_stay_and_are_reported_and_no_others() {
 }
 
 #[test]
-fn a_removal_that_finds_no_watch_record_clears_leftovers_above_the_old_tombstone_and_not_for_a_page()
- {
+fn a_removal_that_finds_no_watch_record_clears_leftovers_above_the_old_mark_and_not_for_a_page() {
     let (_sandbox, ctx) = hub_plain();
     let watch = add(&ctx, REPO, "crashes", false).unwrap();
     removed(remove(&ctx, REPO).unwrap());
     let again = add(&ctx, REPO, "crashes", false).unwrap();
     assert!(again.generation > watch.generation);
-    // The watch's own record is lost, its records are left, and the tombstone is below the generation it had.
+    // The watch's own record is lost, its records are left, and the mark is below the generation it had.
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
     std::fs::create_dir_all(watch_dir(&ctx).join("issues")).unwrap();
     std::fs::write(watch_dir(&ctx).join("issues").join("3.json"), "{}").unwrap();
@@ -4259,8 +4270,8 @@ fn a_watch_added_again_has_none_of_the_old_records_and_a_higher_generation() {
             .unwrap()
             .is_none()
     );
-    // The tombstone stays: the next removal raises it.
-    assert!(watch_dir(&ctx).join("removed.json").exists());
+    // The mark stays: the next removal raises it.
+    assert!(watch_dir(&ctx).join("generation.json").exists());
 
     // The hub's answer for the old watch matches nothing of the new one.
     set_query(&ctx, REPO, "label:bug").unwrap();
@@ -4318,15 +4329,15 @@ fn an_interrupted_removal_is_finished_by_the_next_one() {
     // The state a removal that died after the watch's own record was deleted leaves.
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
     std::fs::write(
-        watch_dir(&ctx).join("removed.json"),
-        r#"{"generation": 5, "removedAt": "t"}"#,
+        watch_dir(&ctx).join("generation.json"),
+        r#"{"generation": 5, "updatedAt": "t"}"#,
     )
     .unwrap();
     removed(remove(&ctx, REPO).unwrap());
     assert!(
         files_under(&watch_dir(&ctx))
             .iter()
-            .all(|f| f == "removed.json" || f.ends_with(".lock"))
+            .all(|f| f == "generation.json" || f.ends_with(".lock"))
     );
     assert!(remove(&ctx, REPO).unwrap_err().contains("is not watched"));
     assert!(add(&ctx, REPO, "crashes", false).unwrap().generation >= 6);
@@ -4524,24 +4535,24 @@ fn a_watch_lost_before_it_was_ever_removed_is_re_added_above_generation_one() {
     assert!(remove(&ctx, REPO).unwrap_err().contains("is not watched"));
     // What hub asked under generation 1 must not match the next watch.
     let again = add(&ctx, REPO, "crashes", false).unwrap();
-    assert!(again.generation > 1_000_000_000, "{}", again.generation);
+    assert!(again.generation > first.generation, "{}", again.generation);
 }
 
 #[test]
-fn the_floor_is_kept_before_leftovers_are_swept_and_what_a_tombstone_holds_stays() {
+fn the_floor_is_kept_before_leftovers_are_swept_and_what_a_mark_holds_stays() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     removed(remove(&ctx, REPO).unwrap());
-    let tombstone = watch_dir(&ctx).join("removed.json");
+    let mark = watch_dir(&ctx).join("generation.json");
     std::fs::write(
-        &tombstone,
-        r#"{"generation": 3, "removedAt": "t", "futureKey": {"a": 1}}"#,
+        &mark,
+        r#"{"generation": 3, "updatedAt": "t", "futureKey": {"a": 1}}"#,
     )
     .unwrap();
-    // Records are left with the watch's own record gone: the tombstone is raised above them.
+    // Records are left with the watch's own record gone: the mark is raised above them.
     std::fs::create_dir_all(watch_dir(&ctx).join("issues")).unwrap();
     std::fs::write(
         watch_dir(&ctx).join("issues").join("3.json"),
@@ -4549,7 +4560,7 @@ fn the_floor_is_kept_before_leftovers_are_swept_and_what_a_tombstone_holds_stays
     )
     .unwrap();
     removed(remove(&ctx, REPO).unwrap());
-    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&tombstone).unwrap()).unwrap();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&mark).unwrap()).unwrap();
     assert!(kept["generation"].as_u64().unwrap() >= 99999999999999);
     assert_eq!(kept["futureKey"], json!({"a": 1}));
 }
@@ -4614,12 +4625,11 @@ fn a_watch_lost_after_an_earlier_removal_does_not_repeat_the_generation_it_had()
     let first = add(&ctx, REPO, "crashes", false).unwrap();
     assert_eq!(first.generation, 1);
     removed(remove(&ctx, REPO).unwrap());
-    // The tombstone says 1, so the next watch is 2; its record is lost before a fetch wrote anything.
+    // The mark says 1, so the next watch is 2; its record is lost before a fetch wrote anything.
     let second = add(&ctx, REPO, "crashes", false).unwrap();
     assert!(second.generation >= 2);
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
     assert!(remove(&ctx, REPO).unwrap_err().contains("is not watched"));
     let third = add(&ctx, REPO, "crashes", false).unwrap();
     assert!(third.generation > second.generation, "{}", third.generation);
-    assert!(third.generation > 1_000_000_000);
 }

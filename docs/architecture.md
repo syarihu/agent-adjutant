@@ -162,15 +162,19 @@ fixtures.
   10 seconds) for the `fetch` and `advance` of it to end by taking both of their locks, and deletes the watch: `watch.json`
   first, so it leaves every list in one step, then the issue records, their text and `poll.json`. It needs only the
   repository's name (a repository that is no longer watchable, or a `watch.json` that cannot be read, is no obstacle), and
-  it answers `Busy` when a pass is still running after the wait, leaving the watch stopped. It leaves the picked-up tasks (they are
+  it answers `Busy` when a pass is still running after the wait, saying whether the watch it stopped is still stopped (a `start` in the wait is not undone). It leaves the picked-up tasks (they are
   `task`'s) and reports the open ones of its own (the tasks its `Started` records name, and ones made from the issue of a record being started; not a task an earlier watch of the repository made), and the issues this watch claimed (or was about to) without a task for them: a claim comment
   may remain on GitHub (it is saved before it is posted), and a watch added again skips an issue it finds one on. An issue whose task
   exists is reported as that task only. Issue records are read one by one: one that cannot be read does not stop the removal, and
   their count is in the answer. The page sends the watch's `nonce` it showed, and a removal meant for another watch (one added again
   since) is refused, checked under the watch's lock before anything is stopped and again before anything is deleted. The sweep never follows a
-  symlink, and an `issues` directory that is a link is not read as this watch's records. The task records are read only when one of its records can name a task. What it leaves in the directory is the lock files and `removed.json`, the generation the removed watch had reached (for one that
-  cannot be read, the highest of its records' generations, the clock's milliseconds and one more than the tombstone before): `add` starts above it, and above the same millisecond floor whenever the directory already existed (a watch whose record was lost before it could be removed leaves nothing but the older tombstone, or none); only a new directory starts at 1, and
-  keeps the file, so a `decide` or `propose_query` the hub made under an old watch's generation never matches a later one.
+  symlink, and an `issues` directory that is a link is not read as this watch's records. The task records are read only when one of its records can name a task. What it leaves in the directory is the lock files and `generation.json`, the high-water mark of the generations the
+  repository's watch has been given. `add` and every change of a generation (`edit`, `set_query`, `confirm`) raise the mark under the watch's lock
+  before `watch.json` is written, so a record that is lost or cannot be read never takes a generation with it. `add` starts above the mark, and a
+  removal of a watch that cannot be read, or of leftovers, raises it to one more than itself (or to the highest generation its issue records show). A
+  directory with no mark (an older binary's) falls back to the clock's milliseconds; only a new directory starts at 1. So a `decide` or
+  `propose_query` the hub made under an old watch's generation never matches a later one. A repeated removal finishes one that stopped half way
+  only from the command line: a page's removal names a watch that is gone, and is told to use `adj watch remove`.
   `candidates` lists, from the records alone, the issues that passed, have no decision and still have
   the text they were checked as; `items`, `list_all` and `overview` say where each issue and watch stands for the
   board. `add` is refused on a parent task's hub. It reads and writes records of its own only; the tasks
@@ -443,7 +447,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `tasks/<slug>/<id>.json` (+ `<id>.lock`) | task records | task (`store.rs`) |
 | `tasks/<slug>/picked-up/<id>.json` | the issue a picked-up task was frozen from (title, body, comments); in a subdirectory so the listing of records never reads it | task (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/watch.json` (+ `watch.lock`, `fetch.lock`, `advance.lock`) | a hub's watch of one repository (`<owner>/<repo>` lowercased): condition, query, whether it runs, the write access check, the generation, the claim nonce; the lock is held across one read and write, `fetch.lock` while one `fetch` runs and `advance.lock` while one `advance` runs; `remove` takes both and leaves the lock files where they are | watch (`store.rs`) |
-| `watch/<slug>/<owner>/<repo>/removed.json` | what `remove` leaves in place of the watch: the `generation` it had reached and when it was removed; `add` starts above it, and the next `remove` raises it (the file is never deleted) | watch (`store.rs`) |
+| `watch/<slug>/<owner>/<repo>/generation.json` | the highest `generation` the repository's watch has been given, and when it was raised; written before any watch record that carries a new generation, never lowered and never deleted (`remove` keeps it, `add` starts above it) | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/poll.json` (+ `poll.lock`) | what the polling last found, kept apart from `watch.json` because the machine writes it and the person's settings do not change with it: the watch's `generation` it was made under (a pass of an older one never replaces a newer snapshot, and `candidates` and the board's waiting issues ignore one that is not the watch's current), `checkedAt`, the repository's `visibility`, the last `error` (never what `gh` printed: a failed read or lookup is a fixed sentence), the `found` issues (`number`, `updatedAt`: a record counts only if made from that version) and the `signalled` candidates the hub was told about (`number`, `updatedAt`, `generation`); one that cannot be read is started over, since no decision depends on it | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/<n>.json` (+ `<n>.lock`) | what the checks said of one issue and what was decided about it (`none`, `take`, `skip`, `starting`, `started`, `lost`) | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/text/<n>.json` | the issue as it was checked (title, body, comments), only for one that passed; in a subdirectory so listing the records never reads it | watch (`store.rs`) |

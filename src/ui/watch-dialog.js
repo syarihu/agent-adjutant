@@ -310,7 +310,10 @@ function openWatchRemoveDialog(w) {
 }
 
 /* The selection goes with the watch: the address and what the page remembers of it. */
-function watchForget(slug, repo) {
+function watchForget(slug, repo, nonce) {
+  // A watch added again in the meantime (another nonce) is not the one that was removed: its selection stays.
+  const now = watchRowOf(slug, repo);
+  if (nonce && now?.nonce && now.nonce !== nonce) return;
   if (watchUi.last && watchUi.last.slug === slug && watchUi.last.repo === repo) watchUi.last = null;
   watchItemClose();
   if (watchOn() && nav.board === slug && nav.watch === repo) {
@@ -338,7 +341,7 @@ async function watchRemoveCommit() {
       note(line, false, watchRemovedText(answer?.removed));
       const dialog = watchRemoveEl('watch-remove-dialog');
       if (dialog.open) dialog.close();
-      watchForget(slug, repo);
+      watchForget(slug, repo, nonce);
     }
   } catch (e) {
     watchRemoveError(e.why ? `${e.message}（${e.why}）` : e.message);

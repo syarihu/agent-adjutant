@@ -142,21 +142,54 @@ pub(super) fn list_watches(state: &Path, slug: &str) -> Result<Vec<Watch>, Strin
         .collect()
 }
 
-/// What a removal leaves where the watch was: the generation the removed watch had reached. A watch
-/// added again there starts above it, so a generation the hub saw before the removal (in a
-/// `decide` or a `propose-query`) can never match the new watch.
+/// The highest generation this repository's watch has been given, kept in `generation.json` beside
+/// the watch and raised before any generation is published (when a watch is added, and when one is
+/// changed). It survives the watch: a record that is lost or cannot be read, or a removal, cannot
+/// take the generation with it, so a watch added again starts above it and a generation the hub saw
+/// (in a `decide` or a `propose-query`) can never match a later watch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Tombstone {
+struct Mark {
     generation: u64,
-    removed_at: String,
+    updated_at: String,
     /// Keys this binary does not know, kept like the other records'.
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
-fn tombstone_path(dir: &Path) -> PathBuf {
-    dir.join("removed.json")
+fn mark_path(dir: &Path) -> PathBuf {
+    dir.join("generation.json")
+}
+
+/// The mark, or `None` for a directory that has none (made by an older binary). An error when it cannot be read.
+fn read_mark(dir: &Path) -> Result<Option<u64>, String> {
+    Ok(read::<Mark>(&mark_path(dir))?.map(|m| m.generation))
+}
+
+/// Raise the mark to `generation`; it never goes down. Written before the watch record that carries the
+/// generation, so a crash in between leaves a mark above what was published, never below. An
+/// unreadable mark is an error, except when `replace_unreadable` (a removal, which is the way out of it).
+fn raise_mark(dir: &Path, generation: u64, replace_unreadable: bool) -> Result<(), String> {
+    let existing = match read::<Mark>(&mark_path(dir)) {
+        Ok(existing) => existing,
+        Err(_) if replace_unreadable => None,
+        Err(e) => return Err(e),
+    };
+    if existing
+        .as_ref()
+        .is_some_and(|m| m.generation >= generation)
+    {
+        return Ok(());
+    }
+    crate::infra::fs::write_json(
+        &mark_path(dir),
+        &Mark {
+            generation,
+            updated_at: stamp(),
+            // What another version wrote in it stays.
+            extra: existing.map(|m| m.extra).unwrap_or_default(),
+        },
+    )
 }
 
 /// Whether a file is one of the lock files, which a removal leaves in place: another process may be
@@ -165,9 +198,9 @@ fn is_lock(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "lock")
 }
 
-/// Delete everything below `dir` that is not a lock file, and the tombstone when `keep_tombstone` is
+/// Delete everything below `dir` that is not a lock file, and the mark when `keep_mark` is
 /// false. Directories left empty go too. Answers how many files were deleted.
-fn sweep(dir: &Path, keep_tombstone: bool) -> Result<usize, String> {
+fn sweep(dir: &Path, keep_mark: bool) -> Result<usize, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -189,7 +222,7 @@ fn sweep(dir: &Path, keep_tombstone: bool) -> Result<usize, String> {
             deleted += sweep(&path, false)?;
             // Not empty when a lock file is in it: that one stays.
             let _ = std::fs::remove_dir(&path);
-        } else if is_lock(&path) || (keep_tombstone && path == tombstone_path(dir)) {
+        } else if is_lock(&path) || (keep_mark && path == mark_path(dir)) {
             continue;
         } else {
             match std::fs::remove_file(&path) {
@@ -210,8 +243,8 @@ pub(super) fn has_dir(state: &Path, slug: &str, repo: &str) -> Result<bool, Stri
 }
 
 /// Write a watch that is not there yet; refused when the repository already has one. Anything an
-/// earlier removal left is cleared first, and the generation starts above the removed watch's.
-/// Answers the watch as written.
+/// earlier removal left is cleared first, and the generation starts above the highest the repository
+/// has had. Answers the watch as written.
 pub(super) fn create_watch(ctx: &Context, watch: &Watch) -> Result<Watch, String> {
     let dir = dir(&ctx.state, &ctx.repo.slug, &watch.repo)?;
     // Before the lock file makes it: a directory that was there is a watch that was.
@@ -224,75 +257,70 @@ pub(super) fn create_watch(ctx: &Context, watch: &Watch) -> Result<Watch, String
         ));
     }
     let mut watch = watch.clone();
-    // A tombstone that cannot be read stops the add: starting at 1 could match what the hub judged
-    // under the removed watch.
-    if let Some(tombstone) = read::<Tombstone>(&tombstone_path(&dir))? {
-        watch.generation = watch.generation.max(tombstone.generation.saturating_add(1));
-    }
-    if existed {
-        // Something was here (a removed watch, or one whose record was lost before it was removed, which
-        // leaves the tombstone behind what it had reached): only a directory that is new starts at 1.
-        // The floor is the unreadable watch's, above anything the old one can have had.
-        watch.generation = watch
-            .generation
-            .max(unreadable_generation(&dir).saturating_add(1));
+    // A mark that cannot be read stops the add: starting at 1 could match what the hub judged under
+    // an earlier watch.
+    match read_mark(&dir)? {
+        Some(mark) => watch.generation = watch.generation.max(mark.saturating_add(1)),
+        // A directory from before the mark, or one whose watch was lost before it was ever marked: only
+        // a directory that is new starts at 1. The floor is the unreadable watch's.
+        None if existed => {
+            watch.generation = watch
+                .generation
+                .max(lost_generation(&dir, None).saturating_add(1));
+        }
+        None => {}
     }
     // What a removal that was interrupted left, and what a write that ran outside its lock (a
     // decision, a poll record) put back while it ran: none of it is this watch's.
     sweep(&dir, true)?;
-    // The tombstone stays: the next removal raises it, and it is what keeps a generation from repeating.
+    raise_mark(&dir, watch.generation, false)?;
     crate::infra::fs::write_json(&watch_path(&dir), &watch)?;
     Ok(watch)
 }
 
-/// Delete a watch and what it recorded, leaving the lock files and a tombstone. The caller holds
-/// the fetch and advance locks. `nonce`, when given, is the identity of the watch the caller
+/// Delete a watch and what it recorded, leaving the lock files and the generation mark. The caller
+/// holds the fetch and advance locks. `nonce`, when given, is the identity of the watch the caller
 /// meant: a watch that has another one (it was removed and added again meanwhile) is refused,
 /// nothing deleted.
 ///
-/// The tombstone is written while the watch is still there, then `watch.json` goes, then the
-/// rest: the watch leaves every list in one step, a removal that fails part way never leaves a
-/// watch that can be started with half its records, and a repeated removal finishes the job. A
-/// watch whose record cannot be read has lost its generation: the tombstone takes the highest of
-/// what its issue records show, the time in milliseconds (above any count of edits) and one more than
-/// the tombstone before it, so it is above what the watch can have had, even when two such
-/// removals fall in the same moment.
+/// The mark is raised while the watch is still there, then `watch.json` goes, then the rest: the
+/// watch leaves every list in one step and a removal that fails part way never leaves a watch that can be
+/// started with half its records. Repeating a removal without a nonce (the command line) finishes the job;
+/// with one it cannot, since the watch it names is gone. A watch whose record cannot be read has lost its
+/// generation, but the mark has not: the mark takes the highest of its issue records' generations and
+/// one more than itself (the clock's milliseconds stand in for a directory that has no mark).
 pub(super) fn remove_watch(ctx: &Context, repo: &str, nonce: Option<&str>) -> Result<(), String> {
     let dir = dir(&ctx.state, &ctx.repo.slug, repo)?;
     let _lock = crate::infra::fs::lock(&dir.join("watch.lock"))?;
-    let earlier = read::<Tombstone>(&tombstone_path(&dir))
-        .ok()
-        .flatten()
-        .map(|t| t.generation);
+    let mark = read_mark(&dir).ok().flatten();
     let generation = match read::<Watch>(&watch_path(&dir)) {
         Ok(Some(watch)) => {
             check_nonce(repo, nonce, Some(&watch.nonce))?;
-            watch.generation.max(earlier.unwrap_or(0))
+            watch.generation.max(mark.unwrap_or(0))
         }
         Ok(None) => {
             // A watch the caller named is not here to be removed, and what is left of one is not theirs to clear.
             if nonce.is_some() {
-                return Err(format!("{repo} is not watched"));
+                return Err(format!(
+                    "{repo} is not watched. If an earlier removal stopped half way, finish the cleanup with `adj watch remove {repo}`"
+                ));
             }
             // Leftovers of a removal that did not finish are cleared; with none, there is nothing here.
-            // The watch may have been added again since the tombstone and have gone above it: the
-            // floor is the unreadable watch's, taken before the records that show it are deleted.
             if !has_leftovers(&dir, true)? {
                 return Err(format!("{repo} is not watched"));
             }
-            let floor = unreadable_generation(&dir).max(earlier.map_or(0, |g| g.saturating_add(1)));
-            // The floor is kept before anything is deleted: an interruption in between leaves it.
-            write_tombstone(&dir, floor)?;
+            // Taken before the records that show it are deleted, and kept before anything is.
+            raise_mark(&dir, lost_generation(&dir, mark), true)?;
             sweep(&dir, true)?;
             return Ok(());
         }
         Err(_) => {
             // Unreadable, so not confirmable as the watch that was shown: refused before anything is swept.
             check_nonce(repo, nonce, None)?;
-            unreadable_generation(&dir).max(earlier.map_or(0, |g| g.saturating_add(1)))
+            lost_generation(&dir, mark)
         }
     };
-    write_tombstone(&dir, generation)?;
+    raise_mark(&dir, generation, true)?;
     std::fs::remove_file(watch_path(&dir))
         .map_err(|e| format!("cannot delete {}: {e}", watch_path(&dir).display()))?;
     sweep(&dir, true)?;
@@ -315,23 +343,6 @@ pub(super) fn check_nonce(
     }
 }
 
-fn write_tombstone(dir: &Path, generation: u64) -> Result<(), String> {
-    // What another version wrote in it stays.
-    let extra = read::<Tombstone>(&tombstone_path(dir))
-        .ok()
-        .flatten()
-        .map(|t| t.extra)
-        .unwrap_or_default();
-    crate::infra::fs::write_json(
-        &tombstone_path(dir),
-        &Tombstone {
-            generation,
-            removed_at: stamp(),
-            extra,
-        },
-    )
-}
-
 /// Whether `path` is a regular file itself, not a link to one: what is read as a record of this
 /// watch must be in its own directory.
 fn is_plain_file(path: &Path) -> bool {
@@ -344,7 +355,7 @@ fn issues_is_link(dir: &Path) -> bool {
 }
 
 /// Whether anything of a watch is left below `dir` that `sweep` would delete.
-fn has_leftovers(dir: &Path, keep_tombstone: bool) -> Result<bool, String> {
+fn has_leftovers(dir: &Path, keep_mark: bool) -> Result<bool, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -358,19 +369,23 @@ fn has_leftovers(dir: &Path, keep_tombstone: bool) -> Result<bool, String> {
             if has_leftovers(&path, false)? {
                 return Ok(true);
             }
-        } else if !(is_lock(&path) || keep_tombstone && path == tombstone_path(dir)) {
+        } else if !(is_lock(&path) || keep_mark && path == mark_path(dir)) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// A generation above any the watch can have had, for a watch whose record is gone: the highest of
-/// its issue records' and the clock's milliseconds. Edits are a person's, so they cannot count
-/// faster than the clock does in milliseconds; seconds could be outpaced by an add and an edit
-/// in one. Records are read as plain JSON, so one the binary cannot parse as a whole still shows its number.
-fn unreadable_generation(dir: &Path) -> u64 {
-    let mut highest = crate::infra::clock::now_millis();
+/// A generation above any the watch can have had, for a watch whose record is gone: one more than the
+/// mark, which every generation given out was raised into first, or the highest of its issue records'. For a
+/// directory with no mark (an older binary's) the clock's milliseconds stand in: edits are a person's, so they
+/// cannot count faster than that. Records are read as plain JSON, so one the binary cannot parse as a whole
+/// still shows its number.
+fn lost_generation(dir: &Path, mark: Option<u64>) -> u64 {
+    let mut highest = match mark {
+        Some(mark) => mark.saturating_add(1),
+        None => crate::infra::clock::now_millis(),
+    };
     let entries = if issues_is_link(dir) {
         None
     } else {
@@ -404,8 +419,13 @@ pub(super) fn update_watch(
     let _lock = crate::infra::fs::lock(&dir.join("watch.lock"))?;
     let mut watch: Watch =
         read(&watch_path(&dir))?.ok_or_else(|| format!("{repo} is not watched"))?;
+    let before = watch.generation;
     if change(&mut watch)? {
         watch.updated_at = stamp();
+        // A generation is published only after the mark is above it: a record lost later cannot take it back.
+        if watch.generation != before {
+            raise_mark(&dir, watch.generation, false)?;
+        }
         crate::infra::fs::write_json(&watch_path(&dir), &watch)?;
     }
     Ok(watch)

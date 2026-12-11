@@ -46,7 +46,7 @@ pub struct Removed {
 pub enum RemoveOutcome {
     Removed(Removed),
     /// A pass of this watch was still running after the wait, so nothing was deleted. `stopped` says
-    /// whether this call stopped the watch; it stays stopped, and removing it again finishes the job.
+    /// whether this call stopped the watch and it is still stopped; removing it again finishes the job.
     Busy {
         stopped: bool,
     },
@@ -80,11 +80,16 @@ pub(super) fn remove_with(
         return Err(format!("{repo} is not watched"));
     }
     let mut stopped = false;
+    // The identity of the watch this call stopped: what `Busy` says is checked against it.
+    let mut stopped_nonce: Option<String> = None;
     match store::load_watch(state, slug, &repo) {
         Ok(Some(_)) => {
             store::update_watch(ctx, &repo, |watch| {
                 store::check_nonce(&repo, nonce, Some(&watch.nonce))?;
                 stopped = watch.running;
+                if stopped {
+                    stopped_nonce = Some(watch.nonce.clone());
+                }
                 watch.running = false;
                 Ok(stopped)
             })?;
@@ -104,6 +109,11 @@ pub(super) fn remove_with(
             drop(fetch);
         }
         if Instant::now() >= deadline {
+            // What is true now, not what this call did: a `start` during the wait runs the watch again,
+            // and it is not stopped again here.
+            let stopped = stopped_nonce.is_some_and(|ours| {
+                matches!(store::load_watch(state, slug, &repo), Ok(Some(w)) if !w.running && w.nonce == ours)
+            });
             return Ok(RemoveOutcome::Busy { stopped });
         }
         std::thread::sleep(RETRY);
