@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OPEN: usize = 10;
 /// How many of those may be active at once: queued, or holding a worker slot.
 pub const MAX_ACTIVE: usize = 2;
-/// The start of the comment that says which watch claimed an issue; the watch's nonce follows.
+/// The start of the comment an earlier version of a watch posted to claim an issue; the watch's
+/// nonce follows. A watch no longer posts one, but still reads them: an issue claimed that way is
+/// not picked again, and this watch yields to an older one that is still running.
 pub(super) const CLAIM_MARKER: &str = "<!-- adjutant-watch-claim:";
-/// An issue with more comments than this is not read: a claim comment (ours or another watch's)
-/// must always fit in the 100 comments one read holds.
+/// An issue with more comments than this is not read. It was set so that a claim comment (ours or
+/// another watch's) always fit in the 100 comments one read holds; claim comments are only legacy
+/// now, and the value stays so that no issue that was readable stops being so.
 pub(super) const MAX_COMMENTS: u64 = 90;
 /// How many bytes of a stored reason or detail are kept: they come from people and from `gh`.
 pub(super) const TEXT_CAP: usize = 500;
@@ -41,8 +44,10 @@ pub struct Watch {
     /// under an older one no longer counts.
     #[serde(default)]
     pub generation: u64,
-    /// Made when the watch is added, and put in the claim comment: two machines of one person
-    /// share a login, so the login cannot say whose claim came first.
+    /// Made when the watch is added. It reads the legacy claim comments (an earlier version put it
+    /// in the comment it posted, because two machines of one person share a login and the login
+    /// cannot say whose claim came first), and it is the watch's identity when one is removed
+    /// (`store::check_nonce`, `remove.rs`).
     #[serde(default)]
     pub nonce: String,
     #[serde(default)]
@@ -212,7 +217,7 @@ pub enum Decision {
         reason: String,
         at: String,
     },
-    /// The claim is ours and the task is being made.
+    /// The claim is ours (the issue is assigned to this account) and the task is being made.
     Starting {
         at: String,
     },
@@ -220,7 +225,8 @@ pub enum Decision {
         task_id: String,
         at: String,
     },
-    /// Another watch claimed it first.
+    /// The issue is not ours to start: another watch claimed it first, someone is assigned to it,
+    /// or this account cannot assign it.
     Lost {
         reason: String,
     },
@@ -238,12 +244,30 @@ impl Decision {
     }
 }
 
-/// The claim comment this watch is about to post, saved before it is posted.
+/// The claim this watch is about to make, saved before the assignment is made: a run that dies
+/// after it finds the record pinned, and the next `advance` finds the assignment already there (or
+/// makes it) instead of reading the issue as someone else's. The name and the fields stay as an
+/// older version wrote them, when this was saved before a claim comment was posted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Claiming {
     pub nonce: String,
     pub at: String,
+    /// The login this watch assigned, saved right after the assignment succeeded. Only a record
+    /// that has it treats that account's assignment as its own and takes it off again: one that
+    /// was saved before the assignment (and a record an older version wrote) finding the account
+    /// assigned cannot tell whether it was this watch or another hub on the same login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_as: Option<String>,
+    /// The login this watch is about to assign, saved just before the call. If the call was
+    /// applied but its answer and the read after it were lost, a later run finds that login
+    /// assigned and `assigned_as` unset: another hub under the same login only assigns an issue
+    /// whose read showed no assignee, and one that reads our assignment records the issue as
+    /// lost, so an assignment of exactly this login is ours (bar the simultaneous race that is
+    /// accepted) and the run adopts it. A record without it (crashed before the call, or written
+    /// by an older version) finding the login assigned does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigning_as: Option<String>,
 }
 
 /// One issue of a watched repository: what the checks said and what was decided. The text that
@@ -297,6 +321,11 @@ pub(super) struct IssueData {
     /// How many comments the issue has; `comments` holds the first 100.
     pub total_comments: u64,
     pub comments: Vec<CommentData>,
+    /// The logins the issue is assigned to, bots included.
+    pub assignees: Vec<String>,
+    /// Whether the account `gh` is logged in as may assign the issue (`viewerCanAssign`): it
+    /// covers write access, triage and custom roles built on it.
+    pub viewer_can_assign: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

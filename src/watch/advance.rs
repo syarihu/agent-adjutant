@@ -1,5 +1,6 @@
-//! Starting the issues that were taken: claim each on GitHub, and make a picked-up task from the
-//! text that was checked.
+//! Starting the issues that were taken: claim each on GitHub by assigning it to this account, and
+//! make a picked-up task from the text that was checked. No comment is written on the issue. An
+//! issue that is given up after the assignment was made is taken off this account again.
 
 use super::*;
 
@@ -8,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::check::{Claim, Judgement, claim_body, claims, judge};
+use super::check::{Claim, Judgement, claims, judge, same_login};
 use super::github::Gh;
 use crate::registry::{Context, ProcessTable, holds_worker_slot_with};
 use crate::task::{self, NewTask, PickedUpNew, Status, StopAt};
@@ -25,10 +26,12 @@ pub enum Move {
     Started {
         task_id: String,
         adopted: bool,
-        /// What went wrong without stopping the start.
+        /// What went wrong without stopping the start. Empty today, and kept so the shape of the
+        /// answer stays the same.
         warnings: Vec<String>,
     },
-    /// Another watch claimed it first.
+    /// Not ours to start: someone else is assigned to it (another watch, say), an older version's
+    /// claim came first, or this account cannot assign it. Our own assignment was taken back.
     Lost { reason: String },
     /// The issue changed since it was checked: it is judged again.
     Reset { why: String },
@@ -155,6 +158,28 @@ struct Run<'a> {
     writers: HashMap<String, Result<bool, String>>,
 }
 
+/// Save the login this watch assigned. Not guarded by the watch running: a stop must not leave an
+/// assignment the record does not know of. A process that dies before this save is covered by
+/// `Claiming::assigning_as`, which the next run adopts.
+fn save_assigned_as(ctx: &Context, repo: &str, number: u64, login: &str) -> Result<(), String> {
+    change(ctx, repo, number, |r| {
+        if let Some(c) = r.claiming.as_mut() {
+            c.assigned_as = Some(login.to_string());
+        }
+    })
+}
+
+/// Why a read cannot be decided on: it holds fewer comments than the issue has.
+fn incomplete(data: &IssueData) -> Option<String> {
+    (data.total_comments > data.comments.len() as u64).then(|| {
+        format!(
+            "the issue has {} comments and only {} were read",
+            data.total_comments,
+            data.comments.len()
+        )
+    })
+}
+
 /// Who holds the first claim on an issue that counts.
 enum Holder {
     Ours,
@@ -186,10 +211,36 @@ impl Run<'_> {
                 warnings: Vec::new(),
             });
         }
+        // `held` is the login this watch assigned, as far as the record knows: every exit that
+        // gives the issue up takes exactly that account off first. A record whose claim was saved
+        // but not followed by a saved assignment holds nothing, unless it saved the login it was
+        // about to assign (`assigning_as`) and the issue shows it, which is adopted below. One
+        // that did not (it died before the call, or an older version wrote it) cannot tell its
+        // own assignment from another hub's on the same login. What is left is a simultaneous
+        // race between two hubs on one login, which ends with one assignment and no release.
+        let claiming = record.claiming.is_some();
+        let mut held: Option<String> = record.claiming.as_ref().and_then(|c| c.assigned_as.clone());
+        // A run that was about to assign and lost track of whether it did: when the issue shows
+        // that login assigned, that is ours (see `Claiming::assigning_as`) and is adopted before
+        // anything can give the issue up.
+        if held.is_none()
+            && let Some(assigning) = record
+                .claiming
+                .as_ref()
+                .and_then(|c| c.assigning_as.clone())
+        {
+            let seen = self.read(number)?;
+            if seen.assignees.iter().any(|a| same_login(a, &assigning))
+                && same_login(&assigning, &self.viewer()?)
+            {
+                save_assigned_as(ctx, repo, number, &assigning)?;
+                held = Some(assigning);
+            }
+        }
         // Claimed under a condition or query that has changed since, and no task made: not
         // started on the strength of a judgement that no longer stands.
         if record.generation != watch.generation {
-            return reset(ctx, repo, record);
+            return self.reset(record, held.as_deref());
         }
         let (table, now) = (self.slots)();
         let (open, active) = self.load(&tasks, repo, &table, now);
@@ -200,103 +251,174 @@ impl Run<'_> {
         let checked = store::load_text(&ctx.state, &ctx.repo.slug, repo, number)
             .and_then(|text| super::fetch::matching(record, text));
         let Ok(checked) = checked else {
-            return reset(ctx, repo, record);
+            return self.reset(record, held.as_deref());
         };
 
         let before = self.read(number)?;
+        if let Some(error) = incomplete(&before) {
+            // Who claimed first, and whether anything changed, cannot be told from part of the
+            // comments. A record that claimed is reset (and gives back what it holds, if
+            // anything): left pinned, it would fail the same way on every pass and a fetch would
+            // never look at it. One that never claimed just waits for the next run.
+            return if claiming {
+                self.reset(record, held.as_deref())
+            } else {
+                Err(error)
+            };
+        }
         if !before.open {
-            return closed(ctx, repo, record);
+            return self.closed(record, held.as_deref());
         }
         // Judged again as of now, whatever was true when it was fetched: the repository may have
-        // turned public and a commenter lost access since.
-        match self.judge_now(watch, &before)? {
+        // turned public and a commenter lost access since. The viewer's assignment is ours only
+        // when this record saved that it made it.
+        let viewer = self.viewer()?;
+        let ours_held = held.as_deref().is_some_and(|h| same_login(h, &viewer));
+        match self.judge_now(watch, &before, ours_held)? {
             Judgement::Passed(text) if text == checked.issue => {}
             Judgement::Failed {
                 reason: FailReason::ClaimedElsewhere,
                 detail,
-            } => return lost_because(ctx, repo, record, short(&detail)),
+            } => return self.lost_because(record, held.as_deref(), short(&detail)),
             Judgement::Failed {
                 reason: FailReason::PermissionLookup,
                 detail,
             } => return Err(detail),
-            _ => return reset(ctx, repo, record),
+            _ => return self.reset(record, held.as_deref()),
         }
         // Anything that touched the issue since the check (a label taken off, say) is something
-        // the text does not show. Only after our own claim was posted is a change that is not
-        // text expected: the claim comment itself moves it.
-        let viewer = self.viewer()?;
-        let ours_there = claims(&before.comments, &watch.nonce, &viewer)
-            .iter()
-            .any(|c| c.ours);
-        if !(record.claiming.is_some() && ours_there)
-            && before.updated_at.as_str() != record.updated_at.as_deref().unwrap_or("")
-        {
-            return reset(ctx, repo, record);
+        // the text does not show. Only after our own claim was made is a change that is not text
+        // expected: the assignment itself moves it.
+        let assigned = before.assignees.iter().any(|a| same_login(a, &viewer));
+        let ours_there = (ours_held && assigned)
+            || (claiming
+                && claims(&before.comments, &watch.nonce, &viewer)
+                    .iter()
+                    .any(|c| c.ours));
+        if !ours_there && before.updated_at.as_str() != record.updated_at.as_deref().unwrap_or("") {
+            return self.reset(record, held.as_deref());
         }
+        // An older version's claim comment that came first still counts.
         if let Some(Holder::Other(who)) = self.holder(watch, &before)? {
-            return lost(ctx, repo, record, &who);
+            return self.lost(record, held.as_deref(), &who);
         }
 
-        // A claim that would not count is not posted: it would only make others fail the issue.
-        // The same rule as for the commenters of this watch: when the write access check applies,
-        // the account that claims must have write access too.
-        if !ours_there && self.asked(watch) && !self.can_write(&viewer)? {
-            return lost_because(
-                ctx,
-                repo,
+        // An account that cannot assign must not claim: the assignment is the claim, and one that
+        // is refused would only be retried every pass. This is asked whatever the watch's write
+        // access setting says, since it is about this account, not the people on the issue.
+        if !assigned && !before.viewer_can_assign {
+            return self.lost_because(
                 record,
-                "this account has no write access, which this watch asks of anyone on the issue"
-                    .to_string(),
+                held.as_deref(),
+                "this account cannot assign the issue".to_string(),
             );
         }
 
-        // Saved before it is posted: a run that dies after the post finds its own comment.
+        // Saved before the assignment is made: a run that dies after it finds the issue assigned
+        // to us and the record pinned. The save checks that the watch still runs and the record is
+        // unchanged, so a stop after it can leave the issue assigned. A later `advance` cannot run
+        // for a stopped watch: the issue stays assigned until the watch runs again and an
+        // `advance` finishes or gives it back.
         let at = stamp();
+        let login = viewer.clone();
         change_if_running(ctx, repo, number, record, |r| {
-            r.claiming = Some(Claiming {
+            let claim = r.claiming.get_or_insert(Claiming {
                 nonce: watch.nonce.clone(),
                 at,
-            })
+                assigned_as: None,
+                assigning_as: None,
+            });
+            // Before the call, so that a run that dies around it can tell its assignment.
+            if !assigned {
+                claim.assigning_as = Some(login.clone());
+            }
         })?;
-        if !ours_there {
-            super::github::post_comment(self.gh, repo, number, &claim_body(&watch.nonce))?;
+        // The answer of the call lists the assignees it left: when ours is among them, that is
+        // saved at once, before the read, which can fail. Whatever the call answered, the issue
+        // is read in full before anything starts: a timeout may have applied the assignment, and
+        // an answer of success may have been ignored. A login is saved only after one of the two
+        // shows it on the issue.
+        let mut post_error: Option<String> = None;
+        if !assigned {
+            match super::github::assign(self.gh, repo, number, &viewer) {
+                Ok(listed) if listed.iter().any(|a| same_login(a, &viewer)) => {
+                    save_assigned_as(ctx, repo, number, &viewer)?;
+                    held = Some(viewer.clone());
+                }
+                Ok(_) => {}
+                Err(why) => post_error = Some(why),
+            }
         }
         let after = self.read(number)?;
+        let shown = after.assignees.iter().any(|a| same_login(a, &viewer));
+        if !assigned && held.is_none() && shown {
+            save_assigned_as(ctx, repo, number, &viewer)?;
+            held = Some(viewer.clone());
+        }
+        if incomplete(&after).is_some() {
+            // More comments came after our assignment: it is what holds the issue, so it goes.
+            return self.reset(record, held.as_deref());
+        }
         if !after.open {
-            return closed(ctx, repo, record);
+            return self.closed(record, held.as_deref());
         }
-        match self.holder(watch, &after)? {
-            Some(Holder::Other(who)) => return lost(ctx, repo, record, &who),
-            Some(Holder::Ours) => {}
-            // Not shown yet: the post is kept in the record and found next time, not repeated.
-            None => return Err("the claim comment is not on the issue yet".to_string()),
+        // Someone else is on the issue too: another watch (or a person) got there at the same
+        // moment. Both step back, and the issue is offered again on a later pass.
+        if let Some(who) = after.assignees.iter().find(|a| !same_login(a, &viewer)) {
+            return self.lost_because(
+                record,
+                held.as_deref(),
+                short(&format!("assigned to {who}")),
+            );
         }
-        // The same checks as before the claim, over what the issue is now: anything but claim
-        // comments that came after the check is not what was judged, and a last editor who
+        if let Some(Holder::Other(who)) = self.holder(watch, &after)? {
+            return self.lost(record, held.as_deref(), &who);
+        }
+        if !shown {
+            return match post_error {
+                // The call failed and nothing shows: it may be transient, the next run tries again.
+                // The read that just succeeded settles whether it was applied: it was not, so
+                // `assigning_as` is cleared, and a retry cannot take for ours an assignment that
+                // another hub on this login makes in between.
+                Some(why) if !assigned => {
+                    change(ctx, repo, number, |r| {
+                        if let Some(c) = r.claiming.as_mut() {
+                            c.assigning_as = None;
+                        }
+                    })?;
+                    Err(why)
+                }
+                // The call answered success and a full read shows nothing: GitHub ignored it, and
+                // trying again would only repeat that. Nothing is held, so nothing is given back.
+                None if !assigned => self.lost_because(
+                    record,
+                    held.as_deref(),
+                    "GitHub did not assign this account".to_string(),
+                ),
+                // It was on the issue a moment ago: the record keeps the claim and reads again.
+                _ => Err("the assignment is not on the issue yet".to_string()),
+            };
+        }
+        // The same checks as before the claim, over what the issue is now: anything but the
+        // assignment that came after the check is not what was judged, and a last editor who
         // became a bot, say, is not one to start from.
-        match self.judge_now(watch, &after)? {
+        match self.judge_now(watch, &after, true)? {
             Judgement::Passed(text) if text == checked.issue => {}
             Judgement::Failed {
                 reason: FailReason::ClaimedElsewhere,
                 detail,
-            } => return lost_because(ctx, repo, record, short(&detail)),
+            } => return self.lost_because(record, held.as_deref(), short(&detail)),
             Judgement::Failed {
                 reason: FailReason::PermissionLookup,
                 detail,
             } => return Err(detail),
-            _ => return reset(ctx, repo, record),
+            _ => return self.reset(record, held.as_deref()),
         }
 
         let at = stamp();
         change_if_running(ctx, repo, number, record, |r| {
             r.decision = Decision::Starting { at }
         })?;
-        // Only now: the save above checked that the watch still runs and the record is unchanged,
-        // so a stop between the claim and here leaves nothing assigned.
-        let mut warnings = Vec::new();
-        if let Err(why) = super::github::assign_me(self.gh, repo, number) {
-            warnings.push(format!("could not assign the issue to you: {why}"));
-        }
         let created = task::create(
             ctx,
             NewTask {
@@ -322,22 +444,51 @@ impl Run<'_> {
         Ok(Move::Started {
             task_id,
             adopted: false,
-            warnings,
+            warnings: Vec::new(),
         })
     }
 
-    /// One read of the issue. A read that holds fewer comments than the issue has is an error:
-    /// who claimed first, and whether anything changed, cannot be told from part of it.
+    /// Take our assignment back when the issue is given up. Without it the issue would stay
+    /// assigned to this account and no watch would pick it up again. When it cannot be taken
+    /// back the run stops with an error and the record is left as it is (taken, claiming): the
+    /// next `advance` tries again, and nothing is written that says the issue was given up.
+    fn release(&self, number: u64, held: Option<&str>) -> Result<(), String> {
+        let Some(login) = held else {
+            return Ok(());
+        };
+        super::github::unassign(self.gh, self.repo, number, login)
+            .map_err(|why| format!("could not take the assignment back: {why}"))
+    }
+
+    fn reset(&self, from: &IssueRecord, held: Option<&str>) -> Result<Move, String> {
+        self.release(from.number, held)?;
+        reset(self.ctx, self.repo, from)
+    }
+
+    fn lost(&self, from: &IssueRecord, held: Option<&str>, who: &str) -> Result<Move, String> {
+        self.release(from.number, held)?;
+        lost(self.ctx, self.repo, from, who)
+    }
+
+    fn lost_because(
+        &self,
+        from: &IssueRecord,
+        held: Option<&str>,
+        reason: String,
+    ) -> Result<Move, String> {
+        self.release(from.number, held)?;
+        lost_because(self.ctx, self.repo, from, reason)
+    }
+
+    fn closed(&self, from: &IssueRecord, held: Option<&str>) -> Result<Move, String> {
+        self.release(from.number, held)?;
+        closed(self.ctx, self.repo, from)
+    }
+
+    /// One read of the issue. One that holds fewer comments than the issue has is returned as it
+    /// is, so that the caller can give our assignment back (see `incomplete`).
     fn read(&self, number: u64) -> Result<IssueData, String> {
-        let data = super::github::read_issue(self.gh, self.repo, number)?;
-        if data.total_comments > data.comments.len() as u64 {
-            return Err(format!(
-                "#{number} has {} comments and only {} were read",
-                data.total_comments,
-                data.comments.len()
-            ));
-        }
-        Ok(data)
+        super::github::read_issue(self.gh, self.repo, number)
     }
 
     fn viewer(&mut self) -> Result<String, String> {
@@ -362,7 +513,12 @@ impl Run<'_> {
     }
 
     /// The checks of `fetch`, over what the issue is now and under today's visibility.
-    fn judge_now(&mut self, watch: &Watch, data: &IssueData) -> Result<Judgement, String> {
+    fn judge_now(
+        &mut self,
+        watch: &Watch,
+        data: &IssueData,
+        ours_allowed: bool,
+    ) -> Result<Judgement, String> {
         let asked = self.asked(watch);
         let viewer = self.viewer()?;
         let (gh, repo) = (self.gh, self.repo);
@@ -374,7 +530,7 @@ impl Run<'_> {
                 .clone()
         };
         let check: Option<super::check::WriteCheck> = if asked { Some(&mut lookup) } else { None };
-        Ok(judge(data, &watch.nonce, &viewer, check))
+        Ok(judge(data, &watch.nonce, &viewer, ours_allowed, check))
     }
 
     /// How many picked-up tasks of this repository are open, and how many of those are active.
@@ -406,14 +562,6 @@ impl Run<'_> {
             })
             .count();
         (open.len(), active)
-    }
-
-    /// Whether `login` may write, asked once a run.
-    fn can_write(&mut self, login: &str) -> Result<bool, String> {
-        self.writers
-            .entry(login.to_string())
-            .or_insert_with(|| super::github::can_write(self.gh, self.repo, login))
-            .clone()
     }
 
     /// Whether the repository is known to be private. Not knowing is public.
@@ -558,7 +706,9 @@ fn lost_because(
     change_from(ctx, repo, from, |r| {
         r.decision = Decision::Lost {
             reason: reason.clone(),
-        }
+        };
+        // Whatever was assigned has been taken off (or never was): nothing is left to report.
+        r.claiming = None;
     })?;
     Ok(Move::Lost { reason })
 }

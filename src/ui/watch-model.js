@@ -51,7 +51,7 @@ function watchHeadSub(w, nowSecs) {
 const WATCH_CHECK_REASON = {
   fetch: ['取得に失敗（次回再試行）', 'pill-err', 'warning'],
   'permission-lookup': ['取得に失敗（次回再試行）', 'pill-err', 'warning'],
-  'claimed-elsewhere': ['他のマシンが着手済み', 'pill-blue', 'terminal'],
+  'claimed-elsewhere': ['他で着手済み', 'pill-blue', 'terminal'],
   'no-write-access': ['書き込み権限のない人の書き込み', 'pill-warn', 'lock'],
   'bot-author': ['bot の書き込み', 'pill-warn', 'smart_toy'],
   'bot-editor': ['bot の書き込み', 'pill-warn', 'smart_toy'],
@@ -62,7 +62,7 @@ const WATCH_CHECK_REASON = {
 };
 function watchReasonOf(item) {
   if (item?.kind === 'skip') return ['条件に合わない', 'pill-neutral', 'block'];
-  if (item?.kind === 'lost') return ['他のマシンが着手済み', 'pill-blue', 'terminal'];
+  if (item?.kind === 'lost') return ['他で着手済み', 'pill-blue', 'terminal'];
   if (item?.kind === 'check') return WATCH_CHECK_REASON[item.reason] || [String(item.reason || '見送り'), 'pill-neutral', 'block'];
   return [String(item?.reason || '見送り'), 'pill-neutral', 'block'];
 }
@@ -254,7 +254,7 @@ const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /* How many picked-up tasks a watch has open: the ones a worker is on and the ones whose PR is out. */
 const watchOpenTasksOf = w => (Number(w?.counts?.working) || 0) + (Number(w?.counts?.pr) || 0);
 
-/* What the confirmation of a removal says, one paragraph a line. The tasks the watch picked up stay, and so does a claim comment on
+/* What the confirmation of a removal says, one paragraph a line. The tasks the watch picked up stay, and so does the assignee on
    GitHub: neither is the page's to remove, so each is said. */
 function watchRemoveLines(w) {
   const open = watchOpenTasksOf(w);
@@ -262,7 +262,7 @@ function watchRemoveLines(w) {
     `${w?.repo || ''} の見張りを削除します。動いている場合は先に止めます。`,
     'Issue ごとの確認結果・判定・見送りの理由は消えます。',
     open ? `この見張りが拾ったタスクは消えません（作業中・PR が ${open} 件）。` : 'この見張りが拾ったタスクは消えません。',
-    '着手を宣言して、まだタスクを作っていない Issue には、宣言コメントが GitHub に残っていることがあります。同じリポジトリをまた見張っても、コメントのある Issue は拾いません。',
+    '着手を宣言して、まだタスクを作っていない Issue は、GitHub であなたが担当者のままになっていることがあります。見張りは担当者のいる Issue を拾わないので、同じリポジトリをまた見張っても、その Issue は拾いません。',
   ];
 }
 
@@ -274,7 +274,7 @@ function watchRemovedText(removed) {
   const unreadable = Number(removed?.unreadableRecords) || 0;
   return ['見張りを削除しました',
     tasks.length ? `拾ったタスク ${tasks.length} 件は残っています（${tasks.join('、')}）` : '',
-    claimed.length ? `着手を宣言して未着手の Issue（${claimed.join('、')}）には、宣言コメントが GitHub に残っていることがあります` : '',
+    claimed.length ? `着手を宣言して未着手の Issue（${claimed.join('、')}）は、GitHub であなたが担当者のままになっていることがあります` : '',
     unreadable ? `読めなかった Issue の記録が ${unreadable} 件あり、着手を宣言していたかは分かりません` : '',
   ].filter(Boolean).join('。');
 }

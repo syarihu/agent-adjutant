@@ -78,9 +78,9 @@ test('the head says the visibility first, and leaves it out when it is not known
 test('every reason has its words, and one this page does not know falls back to what came', () => {
   const label = item => m.watchReasonOf(item)[0];
   assert.strictEqual(label({ kind: 'skip', reason: '1〜2ファイルでは収まらない' }), '条件に合わない');
-  assert.strictEqual(label({ kind: 'lost', reason: 'claimed by another watch' }), '他のマシンが着手済み');
+  assert.strictEqual(label({ kind: 'lost', reason: 'claimed by another watch' }), '他で着手済み');
   const checks = {
-    fetch: '取得に失敗（次回再試行）', 'permission-lookup': '取得に失敗（次回再試行）', 'claimed-elsewhere': '他のマシンが着手済み',
+    fetch: '取得に失敗（次回再試行）', 'permission-lookup': '取得に失敗（次回再試行）', 'claimed-elsewhere': '他で着手済み',
     'no-write-access': '書き込み権限のない人の書き込み', 'bot-author': 'bot の書き込み', 'bot-editor': 'bot の書き込み',
     'no-author': '書いた人が分からない', 'no-comment-author': '書いた人が分からない', 'too-many-comments': 'コメントが多すぎる', closed: '閉じられた',
   };
@@ -495,7 +495,7 @@ test('the confirmation of a removal names the repository and says what goes and 
   assert.ok(lines[0].includes('acme/widget') && lines[0].includes('止め'));
   assert.ok(lines.some(l => l.includes('確認結果') && l.includes('見送りの理由')));
   assert.ok(lines.some(l => l.includes('消えません') && l.includes('3 件')));
-  assert.ok(lines.some(l => l.includes('宣言コメント') && l.includes('GitHub に残っていることがあります')));
+  assert.ok(lines.some(l => l.includes('担当者のままになっていることがあります') && l.includes('拾いません')));
   // With nothing open, no count is claimed.
   const none = plain(m.watchRemoveLines({ repo: 'acme/widget', counts: {} }));
   assert.ok(!none.some(l => l.includes('0 件')));
@@ -506,7 +506,7 @@ test('the confirmation of a removal names the repository and says what goes and 
 test('the toast after a removal says what was left, and the busy answer says whether the watch was stopped', () => {
   assert.strictEqual(m.watchRemovedText({ repo: 'a/b', openTasks: [], claimedNotStarted: [] }), '見張りを削除しました');
   const text = m.watchRemovedText({ repo: 'a/b', openTasks: [{ number: 1, taskId: 't' }], claimedNotStarted: [4, 9] });
-  assert.ok(text.includes('1 件') && text.includes('（#1）') && text.includes('#4、#9') && text.includes('残っていることがあります'));
+  assert.ok(text.includes('1 件') && text.includes('（#1）') && text.includes('#4、#9') && text.includes('担当者のままになっていることがあります'));
   // A task whose issue number is not known is named by its id, and records that could not be read are counted.
   const odd = m.watchRemovedText({ repo: 'a/b', openTasks: [{ number: null, taskId: 'task-x' }], claimedNotStarted: [], unreadableRecords: 2 });
   assert.ok(odd.includes('task-x') && odd.includes('2 件') && !odd.includes('GitHub に残'));

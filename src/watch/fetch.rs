@@ -223,7 +223,9 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
                         .clone()
                 };
                 let asked: Option<WriteCheck> = write_access_checked.then_some(&mut lookup);
-                match judge(&data, &watch.nonce, &viewer, asked) {
+                // Nothing is being claimed here, so an assignee, the viewer included, takes the
+                // issue out.
+                match judge(&data, &watch.nonce, &viewer, false, asked) {
                     Judgement::Passed(text) => (Some(data.updated_at), Check::Passed, Some(text)),
                     // A lookup that failed says nothing of the issue: no time is kept, so the
                     // next pass asks again.
