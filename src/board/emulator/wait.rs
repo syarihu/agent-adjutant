@@ -89,6 +89,14 @@ pub fn wait(
         // What is left now, after the look, which may have taken some of it.
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
+            // A look that asked the emulator may have used up the time: the lists are looked at once more, without
+            // asking, so that a failure that is already there is told.
+            if probe
+                && let Some(outcome) =
+                    look(env, launches, avd, deadline, false, &mut seen, ended_before)?
+            {
+                return Ok(outcome);
+            }
             return Ok(WaitOutcome::Booting);
         }
         std::thread::sleep(poll.min(left));
@@ -648,5 +656,37 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn a_failure_that_shows_while_the_emulator_is_asked_is_told_when_the_time_is_up() {
+        // Accepts and says nothing, so the look at the emulator takes all the time there is.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let held: Vec<_> = silent.incoming().take(4).flatten().collect();
+            std::thread::sleep(Duration::from_secs(30));
+            drop(held);
+        });
+        let d = dirs(port, true);
+        let ini = d
+            .env
+            .emulators
+            .as_ref()
+            .unwrap()
+            .join(format!("pid_{}.ini", std::process::id()));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = std::fs::remove_file(ini);
+        });
+        let outcome = wait(
+            &d.env,
+            leak(),
+            "Pixel_9_API_36",
+            Duration::from_millis(500),
+            FAST,
+        )
+        .unwrap();
+        assert!(matches!(outcome, WaitOutcome::Failed(_)), "{outcome:?}");
     }
 }

@@ -646,6 +646,16 @@ pub fn launch_in(
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
+                    // Another process may have seen the emulator come up and marked the claim, and stopped it since,
+                    // between two looks of this thread: that is not a start that failed.
+                    let came_up = claims.as_ref().is_some_and(|dir| {
+                        read_claim(dir, &name).is_some_and(|c| c.same_start(&claim) && c.up)
+                    });
+                    if came_up {
+                        launches.came_up(&name, attempt);
+                        launches.record_end(&name, attempt, failure_text(&status, &log_tail(&log)));
+                        return;
+                    }
                     // However the table has been kept (a look at discovery may have cleared the row), the end is
                     // recorded against the attempt, for a wait of this process to say how it ended.
                     let why = failure_text(&status, &log_tail(&log));
@@ -780,6 +790,11 @@ pub fn read_claim(dir: &Path, name: &str) -> Option<Claim> {
     serde_json::from_slice(&std::fs::read(claim_path(dir, name)).ok()?).ok()
 }
 
+/// Held over every change of a claim file that reads it first and then writes (a rewrite, a replacement, a removal on
+/// a dismissal), so that this process's threads do not act on a file that another of them has changed in between.
+/// Other processes are not held off.
+static CLAIMS: Mutex<()> = Mutex::new(());
+
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
@@ -832,6 +847,7 @@ fn publish(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
 /// Make `claim` the claim of `name`, in place of the file of an earlier start (a claim that is not live is replaced
 /// here and nowhere else): what that held is returned, for `restore_claim`.
 fn replace_claim(dir: &Path, name: &str, claim: &Claim) -> std::io::Result<Option<Vec<u8>>> {
+    let _one_at_a_time = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
     let bytes = serde_json::to_vec(claim).map_err(std::io::Error::other)?;
     let path = claim_path(dir, name);
     let held = match std::fs::read(&path) {
@@ -859,6 +875,7 @@ fn replace_claim(dir: &Path, name: &str, claim: &Claim) -> std::io::Result<Optio
 /// The start of `claim` was not made: its file goes and what was there before comes back (best effort, and not
 /// over the claim of a start that has taken the place since).
 fn restore_claim(dir: &Path, name: &str, claim: &Claim, held: Option<Vec<u8>>) {
+    let _one_at_a_time = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
     remove_claim_of(dir, name, claim);
     if let Some(held) = held {
         let _ = publish(dir, name, &held);
@@ -880,8 +897,7 @@ fn amend_claim(
     }
     // The read and the rewrite are one step among this process's threads (the one that has started the child and the
     // one that waits for it), so that neither undoes the other's change. Other processes are not held off.
-    static AMEND: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = AMEND.lock().unwrap_or_else(|e| e.into_inner());
+    let _one_at_a_time = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
     let bytes = std::fs::read(claim_path(dir, name))?;
     let mut object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
@@ -900,7 +916,7 @@ fn amend_claim(
     })
 }
 
-/// Remove the claim of `name` if it is still the one of `claim`'s start (a newer start's is left).
+/// Remove the claim of `name` if it is still the one of `claim`'s start (a newer start's is left). The caller holds `CLAIMS`.
 fn remove_claim_of(dir: &Path, name: &str, claim: &Claim) {
     if read_claim(dir, name).is_some_and(|c| c.same_start(claim)) {
         let _ = std::fs::remove_file(claim_path(dir, name));
@@ -1139,13 +1155,21 @@ impl Launches {
         claims: &Path,
         running: &[String],
     ) -> std::io::Result<()> {
-        let remove = || match std::fs::remove_file(claim_path(claims, name)) {
+        // The check and the removal are one step among this process's threads: a start of this process that is
+        // published in between is not the one that was checked, and its claim is not removed.
+        let _one_at_a_time = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
+        let unlink = || match std::fs::remove_file(claim_path(claims, name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
+        // What was shown is removed if it is still there: the file of that start, or one that cannot be read.
+        let remove_of = |shown: &Claim| match read_claim(claims, name) {
+            Some(now) if !now.same_start(shown) => Ok(()),
+            _ => unlink(),
+        };
         let done = match holding(claims, name, running, self) {
-            Holding::Unreadable => remove(),
-            Holding::Dead(c) if !c.is_ours() => remove(),
+            Holding::Unreadable => unlink(),
+            Holding::Dead(c) if !c.is_ours() => remove_of(&c),
             Holding::Live(c)
                 if !c.is_ours() && now_secs().saturating_sub(c.started_at) > GIVE_UP.as_secs() =>
             {
@@ -1155,9 +1179,9 @@ impl Launches {
                     .insert(name.to_string(), c.started_at);
                 Ok(())
             }
-            Holding::Dead(_) => {
+            Holding::Dead(c) => {
                 // The claim first: where it cannot be removed the failure stays, and is said not to be forgotten.
-                let removed = remove();
+                let removed = remove_of(&c);
                 if removed.is_ok() {
                     self.dismiss(name);
                 }
@@ -2402,5 +2426,60 @@ mod tests {
         });
         let after = read_claim(&claims, "A").unwrap();
         assert!(after.up && after.child == Some(7), "{after:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_ends_after_another_process_saw_its_emulator_up_is_no_failed_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "sleep 0.6");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        // Another process finds the AVD running, and then it is stopped, between two looks of the waiter.
+        note_up(&claims, &names(&["A"]));
+        wait_until("the end of the child", || {
+            launches.ended_text("A").is_some()
+        });
+        assert_eq!(
+            launches.view_shared("A", &claims, &[]),
+            LaunchView::default()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dismissal_leaves_a_start_that_is_under_way_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "sleep 30");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        launches.dismiss_shared("A", &claims, &[]).unwrap();
+        assert!(read_claim(&claims, "A").is_some());
+        assert!(launches.view_shared("A", &claims, &[]).launching);
+        let _ = Command::new("pkill")
+            .args(["-f", &bin.display().to_string()])
+            .status();
     }
 }

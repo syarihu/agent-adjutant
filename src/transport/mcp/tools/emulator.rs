@@ -83,9 +83,7 @@ fn checked(args: &Value) -> Result<(&'static str, u64), String> {
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     let (action, seconds) = checked(args)?;
     // The resident's state directory, which the board and `adj emulator` share the claims of.
-    let here =
-        crate::kernel::identity::resolve_in(super::cwd_param(args).as_deref(), None, None).ok();
-    let env = crate::board::emulator::Env::from_root(&crate::board::resident_root(here.as_ref()));
+    let env = crate::board::emulator::Env::here(super::cwd_param(args).as_deref());
     run(&env, action, args, std::time::Duration::from_secs(seconds))
 }
 

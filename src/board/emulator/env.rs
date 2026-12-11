@@ -31,6 +31,15 @@ impl Env {
         }
     }
 
+    /// Where a command or tool run in `cwd` (the process's own directory when `None`) looks: the state directory the
+    /// resident takes for the repository whose main checkout that is, and outside a repository the default one. One
+    /// answer for `adj emulator` and the MCP tool, and not tied to any hub or worker, so that they always share the
+    /// claims and the logs of the board.
+    pub fn here(cwd: Option<&Path>) -> Env {
+        let main = crate::kernel::identity::main_worktree(cwd).ok();
+        Env::from_root(&crate::registry::state_root(main.as_deref().map(Path::new)))
+    }
+
     /// The emulators that run: none where there is no directory to look in or it is not there; an
     /// error where it cannot be read.
     pub(super) fn running(&self) -> std::io::Result<Vec<Emulator>> {
@@ -112,5 +121,37 @@ mod tests {
         let root = Path::new("some/relative/state");
         assert_eq!(Env::from_root(root).logs, root.join("emulator-logs"));
         assert_eq!(Env::from_root(root).claims, root.join("emulator-launches"));
+    }
+
+    #[test]
+    fn a_command_and_a_tool_in_the_same_place_use_the_same_claims() {
+        // The directory the claims are in comes from the main checkout of where it is asked, from the repository's root
+        // or from below it, and from nothing else: not from a hub, a worker or a remote. (The state directory itself
+        // is the environment's, which other tests change, so only what it is anchored at is compared.)
+        let repo = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(repo.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let below = repo.path().join("a/b");
+        std::fs::create_dir_all(&below).unwrap();
+        let main = crate::kernel::identity::main_worktree(Some(repo.path())).unwrap();
+        assert_eq!(
+            crate::kernel::identity::main_worktree(Some(&below)).unwrap(),
+            main
+        );
+        // Outside a repository it is not an error: the default directory is used.
+        let plain = tempfile::tempdir().unwrap();
+        assert!(
+            Env::here(Some(plain.path()))
+                .claims
+                .ends_with("emulator-launches")
+        );
     }
 }

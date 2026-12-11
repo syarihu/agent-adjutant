@@ -90,9 +90,7 @@ mod imp {
     /// Where this process looks and keeps its claims: the resident's state directory, or the working
     /// directory's outside a repository.
     pub(super) fn env() -> Env {
-        Env::from_root(&crate::board::resident_root(
-            crate::board::checkout_here().as_ref(),
-        ))
+        Env::here(None)
     }
 
     /// `adj emulator ls`: what is printed.
