@@ -16,6 +16,8 @@
 //! arrived. `/api/state` neither asks GitHub nor writes, since the page polls it every couple
 //! of seconds.
 
+#[cfg(unix)]
+pub mod emulator;
 pub mod hub;
 pub mod jobs;
 pub mod review;

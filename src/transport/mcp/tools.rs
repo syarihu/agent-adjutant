@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 pub(super) mod collect;
 pub(super) mod config;
+pub(super) mod emulator;
 pub(super) mod gate_answer;
 pub(super) mod gate_close;
 pub(super) mod gate_open;
@@ -181,6 +182,11 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "adjutant_worktree",
         definition: worktree::definition,
         call: worktree::call,
+    },
+    Tool {
+        name: "adjutant_emulator",
+        definition: emulator::definition,
+        call: emulator::call,
     },
 ];
 

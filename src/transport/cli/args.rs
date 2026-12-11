@@ -117,6 +117,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: WorktreeAction,
     },
+    /// Android emulators: list them and the AVDs, start one and wait for it, stop one
+    Emulator {
+        #[command(subcommand)]
+        action: EmulatorAction,
+    },
     /// Collect the Dashboard's rows, or a parent task's, from the github and github-project task sources
     Collect(CollectArgs),
     /// Watch a repository's issues: which ones may be picked up on their own, checked and started
@@ -134,6 +139,58 @@ pub(crate) enum WorktreeAction {
     Ls(WorktreeLsArgs),
     /// Safely remove a worktree and close any running session, whenever a worktree is cleaned up instead of `git worktree`
     Rm(WorktreeRmArgs),
+}
+
+/// Exit codes of `launch` and `wait`: 0 booted (or running, where the emulator has no control channel to ask: the printed state says which),
+/// 1 refused or failed, 3 still booting when --timeout ran out (the emulator is left running; wait again).
+/// 2 is clap's own, for a usage error.
+#[derive(Subcommand)]
+pub(crate) enum EmulatorAction {
+    /// List the emulators that run (id, adb serial, AVD) and the AVDs, with those being started or failed
+    Ls(EmulatorLsArgs),
+    /// Start an AVD (no window) and wait until Android has booted. Exit 0 booted (or running, when the emulator has no control channel to ask: read the printed state; with --no-wait, 0 once started), 1 refused or failed, 3 still booting at --timeout
+    Launch(EmulatorLaunchArgs),
+    /// Wait for an AVD that is being started, here or by another process. Exit codes as launch
+    Wait(EmulatorWaitArgs),
+    /// Ask a running emulator, named by its id from `ls`, to shut down
+    Stop(EmulatorStopArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct EmulatorLsArgs {
+    /// Print the list as JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct EmulatorLaunchArgs {
+    /// The AVD to start, as `ls` names it
+    pub(crate) avd: String,
+    /// Return once the emulator program has been started, without waiting for it to boot
+    #[arg(long)]
+    pub(crate) no_wait: bool,
+    /// How long to wait, in seconds (1 to 3600)
+    #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub(crate) timeout: u64,
+}
+
+#[derive(Args)]
+pub(crate) struct EmulatorWaitArgs {
+    /// The AVD to wait for, as `ls` names it
+    pub(crate) avd: String,
+    /// How long to wait, in seconds (1 to 3600)
+    #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub(crate) timeout: u64,
+    /// Print the answer as JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct EmulatorStopArgs {
+    /// The emulator's id from `ls`
+    pub(crate) id: String,
 }
 
 #[derive(Args)]

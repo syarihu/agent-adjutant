@@ -99,7 +99,8 @@ Procedures come as a core and sections: read the core, and fetch the section its
 After opening a PR from a worktree, before asking for a review: adj pr check-base --pr <n> (or adjutant_pr_check_base); if it fails, tell the user.
 For the hub's Dashboard or a parent task's listing: adj collect [--parent <key>] --json (or adjutant_collect) collects the github/github-project sources instead of a collection sub-agent.
 Handing tasks to Jules: adjutant_jules_prepare (adj jules prepare) assigns, cuts the worktree and writes the record before planning; adjutant_jules_hand_over (adj jules hand-over) once the plan is approved.
-Worktrees: make, list and clean them up with adj worktree add|ls|rm (or adjutant_worktree), not git worktree directly.";
+Worktrees: make, list and clean them up with adj worktree add|ls|rm (or adjutant_worktree), not git worktree directly.
+Emulators: to check a change on an Android emulator, adj emulator ls|launch|wait|stop (or adjutant_emulator): launch, wait again while it says booting, use adb with the serial it gives, stop only what you started.";
 
 pub fn find(name: &str) -> Option<&'static PromptDef> {
     PROMPTS.iter().find(|p| p.name == name)

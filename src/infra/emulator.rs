@@ -65,12 +65,20 @@ pub struct Emulator {
     /// the shape of one.
     pub avd: Option<String>,
     pub pid: u32,
+    /// The console port in the announcement's `port.serial`, which `adb` names the emulator by
+    /// (`emulator-<port>`); `None` where the file has no usable one.
+    pub port: Option<u16>,
     /// `None` when the file does not say how to reach it (no port or no token, an older
     /// emulator, or a file that is half written): it is listed, but cannot be shown.
     pub control: Option<Control>,
 }
 
 impl Emulator {
+    /// The name `adb -s` takes for this emulator.
+    pub fn adb_serial(&self) -> Option<String> {
+        self.port.map(|port| format!("emulator-{port}"))
+    }
+
     pub fn controllable(&self) -> bool {
         self.control.is_some()
     }
@@ -120,7 +128,7 @@ fn dir_for(
 }
 
 /// A process that is alive. Another user's process answers `EPERM`, and is alive.
-fn alive(pid: u32) -> bool {
+pub fn alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
         let Ok(pid) = i32::try_from(pid) else {
@@ -184,6 +192,7 @@ fn entry(pid: u32, ini: Option<&str>) -> Emulator {
     let fields = ini.map(parse_ini).unwrap_or_default();
     let get = |key: &str| fields.get(key).copied().filter(|v| !v.is_empty());
     let serial = get("port.serial").filter(|s| s.bytes().all(|b| b.is_ascii_digit()));
+    let port = serial.and_then(|s| s.parse::<u16>().ok());
     let avd = get("avd.id");
     // The serial and the AVD together: the serial is what tells two running ones of the same
     // AVD apart, and the AVD is what tells which it is when the serial is reused. Anything in
@@ -226,6 +235,7 @@ fn entry(pid: u32, ini: Option<&str>) -> Emulator {
         name,
         avd: avd.filter(|a| valid_id(a)).map(str::to_string),
         pid,
+        port,
         control,
     }
 }
@@ -300,6 +310,14 @@ pub fn connect(control: &Control) -> Result<Client, grpc::Error> {
     Client::connect(control.addr(), Some(&control.token))
 }
 
+/// `connect`, giving up after `timeout`.
+pub fn connect_within(
+    control: &Control,
+    timeout: std::time::Duration,
+) -> Result<Client, grpc::Error> {
+    Client::connect_within(control.addr(), Some(&control.token), timeout)
+}
+
 /// What the page needs to know of the device itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Device {
@@ -316,6 +334,19 @@ pub struct Device {
 pub fn status(client: &mut Client) -> Result<Device, grpc::Error> {
     let answer = client.unary(&format!("{SERVICE}getStatus"), &[])?;
     parse_status(&answer).ok_or(grpc::Error::Protocol("the status has no display size"))
+}
+
+/// `getStatus`'s `booted` (`bool booted = 3` of `EmulatorStatus`): whether Android has finished booting. A
+/// field that is absent is false, as proto3 leaves a false bool out.
+pub fn booted(client: &mut Client) -> Result<bool, grpc::Error> {
+    let answer = client.unary(&format!("{SERVICE}getStatus"), &[])?;
+    Ok(parse_booted(&answer))
+}
+
+fn parse_booted(message: &[u8]) -> bool {
+    pb::fields(message)
+        .filter_map(Result::ok)
+        .any(|f| f.number == 3 && f.as_uint().is_some_and(|v| v != 0))
 }
 
 /// The key and value of an `Entry` (or of a map entry, which has the same two fields).
@@ -561,6 +592,29 @@ mod tests {
 
     const INI: &str = "avd.id=Pixel_9_API_36\nport.serial=5554\nport.adb=5555\navd.name=Pixel 9 API 36\n\
                        emulator.version=37.2.13.0\ngrpc.token=sEcReT-tok_en\ngrpc.port=8554\n";
+
+    #[test]
+    fn booted_is_field_three_and_an_absent_field_is_not_booted() {
+        let mut yes = Vec::new();
+        pb::put_uint(&mut yes, 1, 5);
+        pb::put_uint(&mut yes, 3, 1);
+        assert!(parse_booted(&yes));
+        // proto3 leaves a false bool out, so what the emulator says before it has booted has no field 3.
+        let mut absent = Vec::new();
+        pb::put_uint(&mut absent, 1, 5);
+        assert!(!parse_booted(&absent));
+        assert!(!parse_booted(&[]));
+        let mut explicit_false = Vec::new();
+        pb::put_uint(&mut explicit_false, 3, 0);
+        assert!(!parse_booted(&explicit_false));
+    }
+
+    #[test]
+    fn the_adb_serial_is_made_of_the_console_port() {
+        let e = entry(me(), Some(INI));
+        assert_eq!(e.adb_serial().as_deref(), Some("emulator-5554"));
+        assert_eq!(entry(me(), Some("avd.id=A\n")).adb_serial(), None);
+    }
 
     /// This process's own pid, which is certainly alive.
     fn me() -> u32 {

@@ -3,8 +3,8 @@
 use clap::Parser;
 
 use super::args::{
-    Cli, Commands, GateAction, JulesAction, PrAction, ReviewAction, ServerAction, TaskAction,
-    TmuxAction, WatchAction, WorktreeAction,
+    Cli, Commands, EmulatorAction, GateAction, JulesAction, PrAction, ReviewAction, ServerAction,
+    TaskAction, TmuxAction, WatchAction, WorktreeAction,
 };
 use super::outbox;
 use crate::transport::cli;
@@ -60,6 +60,7 @@ pub fn run() -> ! {
         Commands::Tmux { action } => run_tmux(action).map(|_| 0),
         Commands::Pr { action } => run_pr(action).map(|_| 0),
         Commands::Worktree { action } => run_worktree(action),
+        Commands::Emulator { action } => run_emulator(action),
         Commands::Collect(args) => super::collect::run(args).map(|_| 0),
         Commands::Watch { action } => run_watch(action).map(|_| 0),
     };
@@ -149,6 +150,16 @@ fn run_worktree(action: &WorktreeAction) -> Result<i32, String> {
         WorktreeAction::Add(args) => super::worktree::add(args).map(|_| 0),
         WorktreeAction::Ls(args) => super::worktree::ls(args).map(|_| 0),
         WorktreeAction::Rm(args) => super::worktree::rm(args),
+    }
+}
+
+/// The `adj emulator` verbs.
+fn run_emulator(action: &EmulatorAction) -> Result<i32, String> {
+    match action {
+        EmulatorAction::Ls(args) => super::emulator::ls(args),
+        EmulatorAction::Launch(args) => super::emulator::launch(args),
+        EmulatorAction::Wait(args) => super::emulator::wait(args),
+        EmulatorAction::Stop(args) => super::emulator::stop(args),
     }
 }
 

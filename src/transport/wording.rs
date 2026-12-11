@@ -621,3 +621,186 @@ mod tests {
         assert_eq!(create_warnings_json(&[]), serde_json::json!([]));
     }
 }
+
+// ── emulators ────────────────────────────────────────────────────────
+
+/// What `adj emulator` and `adjutant_emulator` say on a platform where emulators are not managed.
+#[cfg(not(unix))]
+pub const EMULATOR_UNSUPPORTED: &str = "emulators are managed on unix only";
+
+/// The state a wait for an emulator ends in, as `adj emulator wait --json` and `adjutant_emulator` name it.
+pub const EMULATOR_BOOTED: &str = "booted";
+pub const EMULATOR_RUNNING: &str = "running";
+pub const EMULATOR_BOOTING: &str = "booting";
+pub const EMULATOR_FAILED: &str = "failed";
+pub const EMULATOR_NOT_STARTED: &str = "not-started";
+
+/// Said of an emulator that has no control channel to ask whether it has booted.
+pub const EMULATOR_BOOT_NOT_CONFIRMED: &str =
+    "the emulator runs and offers no remote control, so that Android has booted is not confirmed";
+
+/// Said of a start that another process made, whose child ended: how it exited is that process's to know.
+pub const EMULATOR_NOT_OUR_CHILD: &str =
+    "this start is not ours: exit status unknown, log tail only";
+
+/// Said of a start whose record in the state directory cannot be read.
+pub const EMULATOR_RECORD_UNREADABLE: &str = "the start's record cannot be read";
+
+/// Said of a start that is still under way when the time given runs out. The emulator is left running.
+pub const EMULATOR_STILL_BOOTING: &str =
+    "still booting: the emulator is left running, so wait again";
+
+#[cfg(unix)]
+pub use emulator::*;
+
+#[cfg(unix)]
+mod emulator {
+    use super::*;
+    use crate::board::emulator::{
+        Failure, Overview, Refused, StopOutcome, Up, WaitError, WaitOutcome,
+    };
+
+    /// What `adj emulator` and `adjutant_emulator` say of a start that was refused.
+    pub fn emulator_refused(refused: &Refused) -> &'static str {
+        match refused {
+            Refused::BadName => "an AVD name is required",
+            Refused::Unknown => "no such AVD (see `adj emulator ls`)",
+            Refused::Running => "that AVD is running",
+            Refused::Launching => "that AVD is being started",
+            Refused::TooMany => "too many emulators are being started",
+            Refused::NoSdk => "no emulator program was found (set ANDROID_HOME)",
+            Refused::Spawn => "the emulator could not be started",
+            Refused::Discovery => "cannot read the emulators' directory or the starts' records",
+            Refused::Avds => "cannot read the AVDs",
+        }
+    }
+
+    /// What they say of an emulator that was asked to stop, or why it was not.
+    pub fn emulator_stopped(outcome: &StopOutcome) -> Result<&'static str, &'static str> {
+        match outcome {
+            StopOutcome::Stopped => Ok("asked the emulator to shut down"),
+            StopOutcome::BadId => Err("an emulator id is required"),
+            StopOutcome::NotFound => Err("no such emulator (see `adj emulator ls`)"),
+            StopOutcome::Discovery => Err("cannot read the emulators' directory"),
+            StopOutcome::NoControl => Err("this emulator does not offer remote control"),
+            StopOutcome::Unreachable => Err("the emulator did not take the call"),
+        }
+    }
+
+    fn up_fields(object: &mut serde_json::Map<String, Value>, up: &Up) {
+        object.insert("id".into(), json!(up.id));
+        object.insert("serial".into(), json!(up.serial));
+    }
+
+    /// The answer of a wait, as `adj emulator wait --json` and `adjutant_emulator` give it: a `state`, and what
+    /// goes with it (the id and adb serial of an emulator that runs, the reason of a failure).
+    pub fn emulator_wait_json(avd: &str, outcome: &WaitOutcome) -> Value {
+        let mut object = serde_json::Map::new();
+        object.insert("avd".into(), json!(avd));
+        let state = match outcome {
+            WaitOutcome::Booted(up) => {
+                up_fields(&mut object, up);
+                EMULATOR_BOOTED
+            }
+            WaitOutcome::Running(up) => {
+                up_fields(&mut object, up);
+                object.insert("note".into(), json!(EMULATOR_BOOT_NOT_CONFIRMED));
+                EMULATOR_RUNNING
+            }
+            WaitOutcome::Booting => {
+                object.insert("note".into(), json!(EMULATOR_STILL_BOOTING));
+                EMULATOR_BOOTING
+            }
+            WaitOutcome::Failed(Failure::Exited(why)) => {
+                object.insert("reason".into(), json!(why));
+                EMULATOR_FAILED
+            }
+            WaitOutcome::Failed(Failure::NotOurChild { tail }) => {
+                object.insert("note".into(), json!(EMULATOR_NOT_OUR_CHILD));
+                object.insert("reason".into(), json!(tail));
+                EMULATOR_FAILED
+            }
+            WaitOutcome::Failed(Failure::RecordUnreadable) => {
+                object.insert("reason".into(), json!(EMULATOR_RECORD_UNREADABLE));
+                EMULATOR_FAILED
+            }
+            WaitOutcome::NotStarted => EMULATOR_NOT_STARTED,
+        };
+        object.insert("state".into(), json!(state));
+        Value::Object(object)
+    }
+
+    /// The lines of `adj emulator wait` and `launch`, for a person.
+    pub fn emulator_wait_text(avd: &str, outcome: &WaitOutcome) -> String {
+        let up = |up: &Up| format!("{avd}: id {} adb serial {}", up.id, up.serial);
+        match outcome {
+            WaitOutcome::Booted(u) => format!("booted\n{}", up(u)),
+            WaitOutcome::Running(u) => {
+                format!("running\n{}\n{EMULATOR_BOOT_NOT_CONFIRMED}", up(u))
+            }
+            WaitOutcome::Booting => format!("booting\n{avd}: {EMULATOR_STILL_BOOTING}"),
+            WaitOutcome::Failed(Failure::Exited(why)) => format!("failed\n{avd}: {why}"),
+            WaitOutcome::Failed(Failure::NotOurChild { tail }) => {
+                let tail = tail.as_deref().unwrap_or("its log is gone");
+                format!("failed\n{avd}: {EMULATOR_NOT_OUR_CHILD}\n{tail}")
+            }
+            WaitOutcome::Failed(Failure::RecordUnreadable) => {
+                format!("failed\n{avd}: {EMULATOR_RECORD_UNREADABLE}")
+            }
+            WaitOutcome::NotStarted => format!("not-started\n{avd}: no start of it is known"),
+        }
+    }
+
+    /// Why a wait could not give an answer: an error of the call, not a state of the emulator.
+    pub fn emulator_wait_error(error: &WaitError) -> &'static str {
+        match error {
+            WaitError::BadName => "an AVD name is required",
+            WaitError::Discovery => "cannot read the emulators' directory or the starts' records",
+        }
+    }
+
+    /// `adj emulator ls`, for a person: what runs (its id, adb serial and AVD), then the AVDs and where each stands.
+    pub fn emulator_ls_text(overview: &Overview) -> String {
+        let mut out = String::new();
+        if overview.emulators.is_empty() {
+            out.push_str("no emulator runs\n");
+        }
+        for e in &overview.emulators {
+            let control = if e.controllable {
+                ""
+            } else {
+                "  (no remote control)"
+            };
+            out.push_str(&format!(
+                "{}  {}  {}{control}\n",
+                e.id,
+                e.serial.as_deref().unwrap_or("-"),
+                e.avd.as_deref().unwrap_or("-"),
+            ));
+        }
+        out.push_str("AVDs:\n");
+        for a in &overview.avds {
+            let state = if a.running {
+                "running"
+            } else if a.launching {
+                "launching"
+            } else if a.failed.is_some() {
+                "failed"
+            } else if a.busy {
+                // Not starting, but its program is still there (shutting down, say): it is not to be started over.
+                "busy"
+            } else {
+                "-"
+            };
+            out.push_str(&format!("  {}  {state}\n", a.name));
+            // The whole reason, as the board and `--json` give it: its last lines say why.
+            for line in a.failed.iter().flat_map(|why| why.lines()) {
+                out.push_str(&format!("      {line}\n"));
+            }
+        }
+        if !overview.sdk {
+            out.push_str("no emulator program was found (set ANDROID_HOME)\n");
+        }
+        out
+    }
+}
