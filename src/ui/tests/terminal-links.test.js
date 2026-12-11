@@ -131,35 +131,6 @@ test('the terminal hands both plain URLs and OSC 8 links to the same opener', as
 
 const found = text => Array.from(load(true).paths(text), m => m.path);
 
-test('a Markdown path is found bare, with ./, absolute, with a position after it, and in quotes, backticks and brackets', () => {
-  assert.deepStrictEqual(found('see README.md for it'), ['README.md']);
-  assert.deepStrictEqual(found('docs/design/plan.md'), ['docs/design/plan.md']);
-  assert.deepStrictEqual(found('wrote ./docs/a.md now'), ['./docs/a.md']);
-  assert.deepStrictEqual(found('at /Users/x/repo/docs/a.md'), ['/Users/x/repo/docs/a.md']);
-  assert.deepStrictEqual(found('docs/a.md:12'), ['docs/a.md']);
-  assert.deepStrictEqual(found('docs/a.md:12:5: note'), ['docs/a.md']);
-  assert.deepStrictEqual(found('"docs/a.md" and \'b.md\' and `c.md`'), ['docs/a.md', 'b.md', 'c.md']);
-  assert.deepStrictEqual(found('[plan](docs/a.md) (see docs/b.md) <c.md> [d.md]'), ['docs/a.md', 'docs/b.md', 'c.md', 'd.md']);
-  assert.deepStrictEqual(found('日本語/設計.md を読んだ'), ['日本語/設計.md']);
-  assert.deepStrictEqual(found('「docs/a.md」と、docs/b.md。'), ['docs/a.md', 'docs/b.md']);
-  assert.deepStrictEqual(found('UP.MD'), ['UP.MD']);
-});
-
-test('what a sentence puts after a path is not part of it', () => {
-  assert.deepStrictEqual(found('Edit docs/a.md.'), ['docs/a.md']);
-  assert.deepStrictEqual(found('docs/a.md, docs/b.md; docs/c.md: done!'), ['docs/a.md', 'docs/b.md', 'docs/c.md']);
-  assert.deepStrictEqual(found('docs/a.md:12.'), ['docs/a.md']);
-  assert.deepStrictEqual(found('(docs/a.md)'), ['docs/a.md']);
-});
-
-test('what is not a Markdown path is left alone: other extensions, a bare .md, and URLs, which are the web-links addon\'s', () => {
-  assert.deepStrictEqual(found('a.markdown a.md.bak notes.mdx md .md dir/.md'), []);
-  assert.deepStrictEqual(found('https://example.com/docs/a.md'), []);
-  assert.deepStrictEqual(found('file:///tmp/a.md and ssh://h/a.md'), []);
-  assert.deepStrictEqual(found('https://example.com/a.md docs/b.md'), ['docs/b.md']);
-  assert.deepStrictEqual(found(''), []);
-});
-
 test('the offsets of a match are into the text, end excluded', () => {
   const [m] = load(true).paths('  see docs/a.md:3 now');
   assert.deepStrictEqual({ ...m }, { start: 6, end: 15, path: 'docs/a.md' });
@@ -255,25 +226,6 @@ test('the terminal registers the Markdown link provider only when it is given wh
   }
 });
 
-test('a quoted path may hold spaces, in double, single or backtick quotes', () => {
-  assert.deepStrictEqual(found('open "docs/release notes.md" now'), ['docs/release notes.md']);
-  assert.deepStrictEqual(found("open 'docs/release notes.md' now"), ['docs/release notes.md']);
-  assert.deepStrictEqual(found('open `docs/release notes.md` now'), ['docs/release notes.md']);
-  // The words inside are not offered again, and a plain one beside it still is.
-  assert.deepStrictEqual(found('"a b.md" and c.md'), ['a b.md', 'c.md']);
-  assert.deepStrictEqual(found('"x.md" "y z.md"'), ['x.md', 'y z.md']);
-  const [m] = load(true).paths('go "my notes.md"');
-  assert.deepStrictEqual({ start: m.start, end: m.end }, { start: 4, end: 15 });
-});
-
-test('a quote left open, or a quoted run that is not a Markdown path, falls back to the words in it', () => {
-  assert.deepStrictEqual(found('"docs/release notes.md'), ['notes.md']);
-  assert.deepStrictEqual(found('say "hello world" then docs/a.md'), ['docs/a.md']);
-  assert.deepStrictEqual(found("it's docs/a.md and 'b.md'"), ['docs/a.md', 'b.md']);
-  assert.deepStrictEqual(found('" a b.md"'), ['b.md']);
-  assert.deepStrictEqual(found('"https://example.com/a b.md"'), []);
-});
-
 /* Buffer rows for the provider: `rows` are `[text, wrapped]`, each 20 cells wide. Returns the links given for 1-based row `y`. */
 const linksIn = (rows, y) => {
   const lines = rows.map(([text, wrapped]) => fakeLine(text, 20, !!wrapped));
@@ -302,15 +254,6 @@ test('a row that ends in a space, then a path at the first cell of a wrapped row
   assert.strictEqual(linksIn([['some words here    ', false], ['README.md', true]], 1), undefined);
 });
 
-test('a quoted path with a space that the wrap cut in the middle of a word is the one whole path, and no fragment', () => {
-  const rows = [['open "docs/release n', false], ['otes.md" now', true]];
-  for (const y of [1, 2]) {
-    const links = linksIn(rows, y);
-    assert.strictEqual(links.length, 1, `row ${y}`);
-    assert.strictEqual(links[0].text, 'docs/release notes.md');
-  }
-});
-
 test('Japanese text before a wrapped path does not move it: the cells are counted, not the characters', () => {
   // 設計を is six cells and a space, the path then starts at cell 8 of 20 and wraps after its first letter of `plan`.
   const links = linksIn([['設計を docs/design/p', false], ['lan.md', true]], 2);
@@ -324,14 +267,6 @@ test('rows that are not wrapped are separate lines, and a link is given for the 
   assert.strictEqual(linksIn(rows, 1), undefined);
   assert.strictEqual(linksIn(rows, 2)[0].text, 'b.md');
   assert.strictEqual(linksIn([['x', false]], 5), undefined);
-});
-
-test('the tail of a URL the web-links addon stops inside is not offered as a path', () => {
-  assert.deepStrictEqual(found("https://example.org/it's/README.md"), []);
-  assert.deepStrictEqual(found("(see https://example.org/it's/README.md) and docs/a.md"), ['docs/a.md']);
-  assert.deepStrictEqual(found('https://example.org/a b/README.md'), ['b/README.md']);
-  // A URL in a wrapped logical line is a word with `://` all the same.
-  assert.strictEqual(linksIn([['https://ex.org/it_ab', false], ["'s/README.md", true]], 2), undefined);
 });
 
 /* ── the real xterm: the bundled one runs in Node, so the provider is checked against the buffer it really builds ── */
@@ -368,57 +303,14 @@ test('the wrap cases, as the real terminal builds them', async () => {
   assert.deepStrictEqual(Array.from(links, l => l.text), ['README.md']);
   assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 1, y: 2 }, end: { x: 9, y: 2 } });
   assert.strictEqual(await realLinks(20, 'some words here     README.md', 1), undefined);
-  // A quoted path with a space, cut in the middle of a word.
-  for (const y of [1, 2]) {
-    links = await realLinks(20, 'open "docs/release notes.md" now', y);
-    assert.deepStrictEqual(Array.from(links, l => l.text), ['docs/release notes.md']);
-  }
+  // A quoted path with a space is two words: no link, wrapped or not.
+  for (const y of [1, 2]) assert.strictEqual(await realLinks(20, 'open "docs/release notes.md" now', y), undefined);
   // Japanese text before a wrapped path.
   links = await realLinks(20, '設計を docs/design/plan.md', 2);
   assert.strictEqual(links[0].text, 'docs/design/plan.md');
   assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 8, y: 1 }, end: { x: 6, y: 2 } });
   // Rows that were not wrapped are separate lines.
   assert.strictEqual(await realLinks(20, 'docs/a\r\nb.md', 1), undefined);
-});
-
-test('a quoted run inside a URL is not offered either', () => {
-  assert.deepStrictEqual(found("https://example.org/'notes.md'/index"), []);
-  assert.deepStrictEqual(found('see https://example.org/"a b.md"/x and "c d.md"'), ['c d.md']);
-  assert.deepStrictEqual(found('https://example.org/`n.md`'), []);
-});
-
-test('the matcher is linear: a long line with no path, or with a long run of colons, takes no noticeable time', () => {
-  const json = `{${Array.from({ length: 4000 }, (_, i) => `"k${i}":[${i},"v"]`).join(',')}}`;
-  assert.ok(json.length > 64000, String(json.length));
-  const { paths } = load(true);
-  let started = Date.now();
-  assert.strictEqual(paths(json).length, 0);
-  assert.ok(Date.now() - started < 200, `json: ${Date.now() - started} ms`);
-  started = Date.now();
-  assert.strictEqual(paths(`a.md${':1'.repeat(40000)}`).length, 0);
-  assert.strictEqual(paths('"'.repeat(30000)).length, 0);
-  assert.strictEqual(paths("'x ".repeat(20000)).length, 0);
-  assert.strictEqual(paths('https://x/'.repeat(8000)).length, 0);
-  assert.ok(Date.now() - started < 400, `runs: ${Date.now() - started} ms`);
-  // Many paths are found in time, each once.
-  started = Date.now();
-  assert.strictEqual(paths('docs/a.md '.repeat(8000)).length, 8000);
-  assert.ok(Date.now() - started < 400, `many: ${Date.now() - started} ms`);
-});
-
-test('where the rows read are not the whole line, nothing near the cut edge is offered: no link is better than one to another file', async () => {
-  // 10 columns: `prefixdir/` then 100 `d/` then `README.md` is 219 cells over 22 rows, and row 22 is read with the top of the line cut off.
-  const long = `prefixdir/${'d/'.repeat(100)}README.md`;
-  assert.strictEqual(await realLinks(10, long, 22), undefined);
-  // The same line that fits the window is one path, and the link is the whole of it.
-  const fits = await realLinks(10, `prefixdir/${'d/'.repeat(10)}README.md`, 1);
-  assert.strictEqual(fits.length, 1);
-  assert.strictEqual(fits[0].text, `prefixdir/${'d/'.repeat(10)}README.md`);
-  // The bottom edge is the same: row 1 reads 21 rows, the last of them ends exactly at `README.md`, and the line goes on (`/more`).
-  const tail = `${'d/'.repeat(100)}/README.md/more`;
-  assert.strictEqual(await realLinks(10, tail, 1), undefined);
-  // Not clipped, the same run is the path it is (`README.md/more` is not one).
-  assert.strictEqual(await realLinks(10, `${'d/'.repeat(10)}/README.md`, 1).then(l => l.length), 1);
 });
 
 test('a tab leaves blanks that are spaces: only the one cell a wide character left empty is dropped', async () => {
@@ -431,15 +323,91 @@ test('a tab leaves blanks that are spaces: only the one cell a wide character le
   assert.strictEqual((await realLinks(10, 'see docs/設計.md', 2))[0].text, 'docs/設計.md');
 });
 
-test('a quoted path too long to be one offers nothing in it, and neither does a bare run that long', () => {
-  const long = `${'a/'.repeat(600)}notes.md`;
+
+test('a whole word is a path, or there is no link: one layer of punctuation around it is taken off', () => {
+  for (const text of ['docs/a.md', '(docs/a.md)', '[docs/a.md]', '<docs/a.md>', '`docs/a.md`', '"docs/a.md"', "'docs/a.md'", '"docs/a.md",', 'docs/a.md,',
+    'docs/a.md.', 'docs/a.md;', 'docs/a.md:', 'docs/a.md)', 'docs/a.md:12', 'docs/a.md:12:3', 'docs/a.md:12:3:', '(docs/a.md:12).', '(docs/a.md),']) {
+    assert.deepStrictEqual(found(text), ['docs/a.md'], text);
+  }
+  assert.deepStrictEqual(found('see ./docs/a.md and /Users/x/docs/b.md and README.md and UP.MD'), ['./docs/a.md', '/Users/x/docs/b.md', 'README.md', 'UP.MD']);
+  assert.deepStrictEqual(found('日本語/設計.md を読んだ'), ['日本語/設計.md']);
+  const [m] = load(true).paths('  see (docs/a.md:3), now');
+  assert.deepStrictEqual({ start: m.start, end: m.end }, { start: 7, end: 16 });
+});
+
+test('a name with an apostrophe inside is a path', () => {
+  assert.deepStrictEqual(found("see docs/team's-notes.md"), ["docs/team's-notes.md"]);
+  assert.deepStrictEqual(found("'docs/team's-notes.md'"), ["docs/team's-notes.md"]);
+});
+
+test('a word that is not all a path gives no link, and never a part of one', () => {
+  for (const text of [
+    'a.markdown', 'a.md.bak', 'notes.mdx', 'md', '.md', 'dir/.md', './.md',
+    'https://x/README.md', 'https://example.org/a.md', 'file:///tmp/a.md', 'ssh://h/a.md',
+    '~/docs/a.md', '"docs/a.md', 'docs/a.md"', '(docs/a.md', '[docs/a.md', "'docs/a.md", "docs/a.md'", '`docs/a.md', 'a"b.md', 'a`b.md',
+    '"docs/release notes.md"', 'cat "docs/archive.md notes.txt"', '「docs/a.md」と', 'docs/a.mdを',
+    "https://example.org/it's/README.md", "https://example.org/'notes.md'/index", "'notes.md",
+  ]) {
+    assert.deepStrictEqual(found(text), [], text);
+  }
+  assert.deepStrictEqual(found('see https://x/README.md and docs/a.md'), ['docs/a.md']);
+});
+
+test('a candidate is at most 1024 characters', () => {
+  assert.deepStrictEqual(found(`${'a'.repeat(1021)}.md`), [`${'a'.repeat(1021)}.md`]);
+  assert.deepStrictEqual(found(`${'a'.repeat(1022)}.md`), []);
+  assert.deepStrictEqual(found(`${'a/'.repeat(600)}notes.md`), []);
+});
+
+test('the matcher is linear: a 64k line with no path, long runs of colons, quotes and URLs take no noticeable time', () => {
+  const json = `{${Array.from({ length: 4000 }, (_, i) => `"k${i}":[${i},"v"]`).join(',')}}`;
+  assert.ok(json.length > 64000, String(json.length));
   const { paths } = load(true);
-  assert.deepStrictEqual(Array.from(paths(`"${long}"`), m => m.path), []);
-  assert.deepStrictEqual(Array.from(paths(`"${'word '.repeat(300)}notes.md"`), m => m.path), []);
-  assert.deepStrictEqual(Array.from(paths(`'${long}'`), m => m.path), []);
-  assert.deepStrictEqual(Array.from(paths(long), m => m.path), []);
-  assert.deepStrictEqual(Array.from(paths(`${'x'.repeat(2000)}.md`), m => m.path), []);
-  // Just inside the limit is still a path.
-  const fits = `${'a'.repeat(1000)}.md`;
-  assert.deepStrictEqual(Array.from(paths(fits), m => m.path), [fits]);
+  let started = Date.now();
+  assert.strictEqual(paths(json).length, 0);
+  assert.ok(Date.now() - started < 200, `json: ${Date.now() - started} ms`);
+  started = Date.now();
+  assert.strictEqual(paths(`a.md${':1'.repeat(40000)}`).length, 0);
+  assert.strictEqual(paths(`${'(a.md:1'.repeat(9000)} x`).length, 0);
+  assert.strictEqual(paths('"'.repeat(30000)).length, 0);
+  assert.strictEqual(paths('x:1 '.repeat(20000)).length, 0);
+  assert.strictEqual(paths('https://x/'.repeat(8000)).length, 0);
+  assert.ok(Date.now() - started < 400, `runs: ${Date.now() - started} ms`);
+  started = Date.now();
+  assert.strictEqual(paths('docs/a.md '.repeat(8000)).length, 8000);
+  assert.ok(Date.now() - started < 400, `many: ${Date.now() - started} ms`);
+});
+
+test('a window cut at the top gives nothing for its first word, at the bottom for its last, and a whole word inside is still a link', () => {
+  const { paths } = load(true);
+  const list = (text, edges) => Array.from(paths(text, edges), m => m.path);
+  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md'), ['b/c.md', 'x/y.md', 'z/w.md']);
+  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { top: true }), ['x/y.md', 'z/w.md']);
+  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { bottom: true }), ['b/c.md', 'x/y.md']);
+  assert.deepStrictEqual(list('b/c.md x/y.md z/w.md', { top: true, bottom: true }), ['x/y.md']);
+  // A cut that fell on a space cuts no word.
+  assert.deepStrictEqual(list(' b/c.md ', { top: true, bottom: true }), ['b/c.md']);
+});
+
+test('where the rows read are not the whole line, the word at the cut gives no link and a whole word inside does', async () => {
+  // 10 columns: `prefixdir/` then 100 `d/` then `README.md` is one word of 219 cells over 22 rows: row 22 is read with the top of it cut off.
+  assert.strictEqual(await realLinks(10, `prefixdir/${'d/'.repeat(100)}README.md`, 22), undefined);
+  // Cut at the bottom: row 1 reads 21 rows and the word ends exactly at the cut and goes on.
+  assert.strictEqual(await realLinks(10, `${'d/'.repeat(100)}/README.md/more`, 1), undefined);
+  // A word that is whole inside the window is still a link, though the line goes on below it: `in.md` is on row 21, and 150 more words follow.
+  const inside = await realLinks(10, `${'x '.repeat(100)}in.md ${'x '.repeat(150)}`, 21);
+  assert.deepStrictEqual(Array.from(inside ?? [], l => l.text), ['in.md']);
+  // And with the line cut above it as well: `in.md` is on row 31, so row 31 reads rows 11 to 51 of a line that began at row 1.
+  const middle = await realLinks(10, `${'x '.repeat(150)}in.md ${'x '.repeat(150)}`, 31);
+  assert.deepStrictEqual(Array.from(middle ?? [], l => l.text), ['in.md']);
+});
+
+test('the real-terminal cases of the round-5 review: an apostrophe in a URL word, a quote with a space, an apostrophe in a name', async () => {
+  // 80 columns: a URL of 2000 `a`, then `'notes.md`, is one word over 26 rows; hovering row 26 gives nothing (the web-links addon has the URL).
+  assert.strictEqual(await realLinks(80, `https://example.org/${'a'.repeat(2000)}'notes.md`, 26), undefined);
+  assert.strictEqual(await realLinks(80, 'cat "docs/archive.md notes.txt"', 1), undefined);
+  const named = await realLinks(80, "see docs/team's-notes.md", 1);
+  assert.deepStrictEqual(Array.from(named, l => l.text), ["docs/team's-notes.md"]);
+  assert.deepStrictEqual(rangeOf(named[0]), { start: { x: 5, y: 1 }, end: { x: 24, y: 1 } });
+  assert.strictEqual(await realLinks(80, 'https://x/README.md', 1), undefined);
 });

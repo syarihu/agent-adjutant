@@ -90,71 +90,48 @@ function terminalEndText(code, reason) {
 // `(` before it in the URL, as in `(see https://…)`, still ends it.
 const TERMINAL_URL = /(https?|HTTPS?):\/\/(?:[^\s"'!*(){}|\\^<>`]|\([^\s"'!*(){}|\\^<>`]*\))*(?:[^\s"':,.!?{}|\\^~\[\]`()<>]|\([^\s"'!*(){}|\\^<>`]*\))/;
 /* A path to a Markdown file in what the terminal shows, for `onMarkdownPath` (the work view's middle terminal opens it in the viewer panel).
-   It is found by shape alone, in one buffer line: a run of characters that no space, quote, backtick, bracket or paren (nor a Japanese
-   punctuation mark or a full-width space) breaks, ending in `.md` once what a sentence puts after it is taken off (`:12` and `:12:3`, as a
-   compiler or a grep prints them, and `.`, `,`, `;`, `:`, `)`, `!`, `?`). Whether the path is a file in the session's worktree is the server's
-   to say. A path in quotes may hold spaces. A URL is the web-links addon's: a run holding `://` is skipped, so one click does not open two things. */
-const TERMINAL_PATH_TOKEN = /[^\s"'`()\[\]{}<>\u3000、。「」『』（）【】]+/g;
-
-/* `token` without what follows the path: positions and punctuation, taken off until nothing more comes off. */
-function terminalTrimPath(token) {
-  let path = token;
-  for (;;) {
-    const next = path.replace(/:\d+(?::\d+)?$/, '').replace(/[.,;:)!?]+$/, '');
-    if (next === path) return path;
-    path = next;
-  }
-}
-
-/* A quoted run that is a Markdown path with spaces in it (`"docs/release notes.md"`): double, single or backtick quotes, on one line, with
-   no space just inside them. Taken before the bare tokens, as a token cut at the space would be `notes.md`. A quote left open, or a run that
-   does not end in `.md`, matches nothing here and the words in it are looked at as tokens. */
-const TERMINAL_QUOTED_PATH = /"([^"\n]*?\.md)"|'([^'\n]*?\.md)'|`([^`\n]*?\.md)`/gi;
-
-const terminalIsMarkdownName = path => /\.md$/i.test(path) && path.split('/').pop().length > 3;
-
-/* The longest path looked at. A longer run is no path (the longest the system takes is 4096 bytes; 1024 characters is far past any a person
-   reads in a terminal), and trimming and testing it is the one thing here that could grow faster than the line. */
+   The rule is that a whole word is a path, or there is no link: the text is split on whitespace, and a word is a candidate only once one
+   layer of punctuation around it is taken off (an opening `(`, `[`, `<`, quote or backtick with its closer, and at the end `,` `.` `;` `:` `)` and
+   `:line[:col]`, as a compiler or a grep prints it). What is left must end in `.md`, be at most 1024 characters, hold no `://` (a URL is the
+   web-links addon's, so one click does not open two things), no quote or backtick (an apostrophe inside, as in `team's-notes.md`, is part of a
+   name), and not start with `~` (which is not expanded) or with a bracket that was not closed. A word that is not all that gives no link,
+   never a part of it: a link to a different file than the one printed is worse than none. So a path in quotes with a space in it has none.
+   Whether it is a file in the session's worktree is the server's to say. */
 const TERMINAL_PATH_MAX = 1024;
+const TERMINAL_CLOSERS = { '(': ')', '[': ']', '<': '>', '"': '"', "'": "'", '`': '`' };
 
-/* Marks, for each offset of `text`, whether it is in a whitespace-delimited word that holds `://`. A URL that the web-links addon stops inside
-   (`https://x/it's/a.md` ends at the apostrophe) leaves a tail that looks like a path: it is in such a word, so it is not offered. One pass
-   over the text, whatever the number of paths asked about. */
-function terminalUrlWords(text) {
-  const marks = new Uint8Array(text.length);
-  for (const word of text.matchAll(/\S+/g)) {
-    if (word[0].includes('://')) marks.fill(1, word.index, word.index + word[0].length);
+/* The part of `word` that is the path, as `[from, to)`, or null. */
+function terminalPathOf(word) {
+  if (word.length > TERMINAL_PATH_MAX) return null;
+  const closer = TERMINAL_CLOSERS[word[0]];
+  let from = 0;
+  let to = word.length;
+  let paired = false;
+  for (;;) {
+    const tail = word.slice(from, to);
+    const position = /:\d+(?::\d+)?$/.exec(tail);
+    if (position) to -= position[0].length;
+    else if (closer && !paired && word[to - 1] === closer && to - 1 > from) { to--; from = 1; paired = true; }
+    else if (to > from && /[,.;:)]/.test(word[to - 1])) to--;
+    else break;
   }
-  return marks;
+  const path = word.slice(from, to);
+  if (!/\.md$/i.test(path) || path.split('/').pop().length <= 3 || path.length > TERMINAL_PATH_MAX) return null;
+  if (path.includes('://') || /["`]/.test(path) || path[0] === "'" || path.endsWith("'") || /^[~(\[<]/.test(path)) return null;
+  return [from, to];
 }
 
-/* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). Linear in the length of
-   `text`: the lookups are by offset into marks made once, and nothing is searched for twice. */
-function terminalMarkdownPaths(text) {
+/* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
+   `edges` says that the text is cut at its start or its end (`{ top, bottom }`): the word there may be the middle of a longer one, and gives nothing. */
+function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   const source = String(text);
   const found = [];
-  const inUrl = terminalUrlWords(source);
-  // The quoted ones, with the range each takes up (its quotes too), which no token inside is offered again.
-  const taken = new Uint8Array(source.length);
-  for (const m of source.matchAll(TERMINAL_QUOTED_PATH)) {
-    const path = m[1] ?? m[2] ?? m[3];
-    if (/^\s|\s$/.test(path) || !terminalIsMarkdownName(path)) continue;
-    const last = m.index + m[0].length - 1;
-    taken.fill(1, m.index, last + 1);
-    // A quoted run that is too long to be a path, or in a URL's word, or holding one, is offered as nothing, and its words are not paths
-    // either (the last of them would be a different file from the one quoted).
-    if (path.length > TERMINAL_PATH_MAX || path.includes('://') || inUrl[m.index] || inUrl[last]) continue;
-    const start = m.index + 1;
-    found.push({ start, end: start + path.length, path });
+  for (const m of source.matchAll(/\S+/g)) {
+    if ((top && m.index === 0) || (bottom && m.index + m[0].length === source.length)) continue;
+    const span = terminalPathOf(m[0]);
+    if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: m[0].slice(span[0], span[1]) });
   }
-  for (const m of source.matchAll(TERMINAL_PATH_TOKEN)) {
-    if (taken[m.index] || inUrl[m.index] || m[0].length > TERMINAL_PATH_MAX) continue;
-    const path = terminalTrimPath(m[0]);
-    // `.md` alone is no file's name.
-    if (!terminalIsMarkdownName(path)) continue;
-    found.push({ start: m.index, end: m.index + path.length, path });
-  }
-  return found.sort((x, y) => x.start - y.start);
+  return found;
 }
 
 /* A buffer row as text, and for each UTF-16 unit of it the first and last cell it covers (1-based, as xterm's link ranges are). A wide
@@ -217,10 +194,7 @@ function terminalMarkdownProvider(term, onPath) {
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
       }
-      // Where the rows read are not the whole line, what is within a path's length of the cut edge may be the middle of a longer word or quote,
-      // and a path read from it may be another file's: it is not offered. Nothing is better than a link to the wrong file.
-      const near = ({ start, end }) => (clippedTop && start <= TERMINAL_PATH_MAX) || (clippedBottom && end >= text.length - TERMINAL_PATH_MAX);
-      const links = terminalMarkdownPaths(text).filter(m => !near(m)).map(({ start, end, path }) => ({
+      const links = terminalMarkdownPaths(text, { top: clippedTop, bottom: clippedBottom }).map(({ start, end, path }) => ({
         range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
         text: path,
         activate: event => { if (terminalLinkModifier(event)) onPath(path); },
