@@ -27,6 +27,10 @@ struct Progress {
     /// end is another start's (a retry's), and is not taken for it. This is not told by the announcement's pid: the
     /// pid in `pid_<pid>.ini` is the emulator's own process, which need not be the program that was started.
     own: Option<u64>,
+    /// The log of the start that the wait has to do with, as first found out (the followed start's; or that of the
+    /// claim when an emulator was first seen, or a start first observed): what is told of an emulator that goes is that
+    /// log's end, and not the end of the log of the claim that is the file by then, which may be a retry's.
+    log: Option<String>,
 }
 
 /// An emulator that runs: the id the board names it by and what `adb -s` takes.
@@ -121,6 +125,7 @@ fn wait_following(
         ended_before: matches!(launches.child_state(avd), ChildState::Ended(_)),
         observed: None,
         own,
+        log: own.map(|a| avd::log_path(&env.logs, avd, a).display().to_string()),
     };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -173,6 +178,9 @@ fn look(
         Some(e) => {
             // Seen at all, even by an announcement that is half written: if it goes before it has booted, that is a failure.
             progress.seen = true;
+            if progress.log.is_none() {
+                progress.log = avd::read_claim(&env.claims, avd).map(|c| c.log);
+            }
             // An announcement that has no serial yet is half written: its emulator is not named yet.
             if e.port.is_some() {
                 let up = Up {
@@ -238,12 +246,12 @@ fn vanished(env: &Env, launches: &Launches, avd: &str, progress: &Progress) -> O
             ChildState::Ended(text) => Some(Failure::Exited(text)),
             ChildState::Held => None,
             ChildState::Unknown => Some(Failure::NotOurChild {
-                tail: avd::start_log(&env.claims, avd).and_then(|d| d.tail),
+                tail: progress.log.as_deref().and_then(avd::log_end),
             }),
         };
     }
     Some(Failure::NotOurChild {
-        tail: avd::start_log(&env.claims, avd).and_then(|d| d.tail),
+        tail: progress.log.as_deref().and_then(avd::log_end),
     })
 }
 
@@ -261,16 +269,6 @@ fn local_child(env: &Env, launches: &Launches, avd: &str, progress: &Progress) -
         && launches.latest_attempt(avd).is_some_and(|attempt| {
             claim.log == avd::log_path(&env.logs, avd, attempt).display().to_string()
         })
-}
-
-/// The child of the start of `claim` is still there: of this process's own start, what the table holds; of another
-/// process's, whether its pid is alive.
-fn child_there(launches: &Launches, avd: &str, claim: &Claim) -> bool {
-    if claim.is_ours() {
-        launches.child_state(avd) == ChildState::Held
-    } else {
-        claim.is_live(avd, launches)
-    }
 }
 
 /// What a wait for an AVD that does not run yet is told when there is nothing more to wait for: `None` while a
@@ -303,6 +301,7 @@ fn ended(
         Holding::Unreadable => return Ok(Some(WaitOutcome::Failed(Failure::RecordUnreadable))),
         Holding::Dead(c) if !c.is_ours() => return failed(avd::dead_of(&c).tail),
         Holding::Live(c) => {
+            progress.log.get_or_insert_with(|| c.log.clone());
             progress.observed = Some(c);
             return Ok(None);
         }
@@ -312,8 +311,13 @@ fn ended(
         // (A start whose child is gone is the record of an emulator that has come and gone.)
         Holding::Up(c) => {
             let again = env.running().map_err(|_| WaitError::Discovery)?;
-            if again.iter().any(|e| e.avd.as_deref() == Some(avd)) || child_there(launches, avd, &c)
-            {
+            if again.iter().any(|e| e.avd.as_deref() == Some(avd)) {
+                return Ok(None);
+            }
+            // Its program is there: the start is remembered, so that if it ends before the next look its log is told.
+            if c.child_there(avd, launches) {
+                progress.log.get_or_insert_with(|| c.log.clone());
+                progress.observed = Some(c);
                 return Ok(None);
             }
         }
@@ -1110,6 +1114,99 @@ mod tests {
             )
             .unwrap(),
             WaitOutcome::Booting
+        );
+    }
+
+    #[test]
+    fn an_up_claim_whose_program_goes_before_the_next_look_is_a_failure_with_its_log() {
+        let d = dirs(1, true);
+        let mut theirs = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = theirs.id();
+        let log = d.env.logs.parent().unwrap().join("theirs.log");
+        std::fs::write(&log, "it went\n").unwrap();
+        std::fs::create_dir_all(&d.env.claims).unwrap();
+        let claim = Claim {
+            launcher: pid,
+            child: Some(pid),
+            started_at: 1,
+            log: log.display().to_string(),
+            up: true,
+        };
+        std::fs::write(
+            d.env.claims.join("Tablet_API_35.json"),
+            serde_json::to_vec(&claim).unwrap(),
+        )
+        .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = theirs.kill();
+            let _ = theirs.wait();
+        });
+        let outcome = wait(
+            &d.env,
+            leak(),
+            "Tablet_API_35",
+            Duration::from_secs(10),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            WaitOutcome::Failed(Failure::NotOurChild {
+                tail: Some("it went".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn what_is_told_of_a_vanished_emulator_is_the_log_of_the_start_that_was_found_not_a_retrys() {
+        let d = dirs(serve_status(booted_message(false)), true);
+        let other = std::os::unix::process::parent_id();
+        let first = d.env.logs.parent().unwrap().join("first.log");
+        let second = d.env.logs.parent().unwrap().join("second.log");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&second, "second\n").unwrap();
+        let claim_of = move |log: &std::path::Path, started_at: u64| Claim {
+            launcher: other,
+            child: Some(other),
+            started_at,
+            log: log.display().to_string(),
+            up: false,
+        };
+        std::fs::create_dir_all(&d.env.claims).unwrap();
+        let file = d.env.claims.join("Pixel_9_API_36.json");
+        std::fs::write(&file, serde_json::to_vec(&claim_of(&first, 1)).unwrap()).unwrap();
+        let ini = d
+            .env
+            .emulators
+            .as_ref()
+            .unwrap()
+            .join(format!("pid_{}.ini", std::process::id()));
+        // A retry's claim becomes the file, and then the emulator that was found goes.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let tmp = file.with_extension("tmp");
+            std::fs::write(&tmp, serde_json::to_vec(&claim_of(&second, 2)).unwrap()).unwrap();
+            std::fs::rename(&tmp, &file).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = std::fs::remove_file(ini);
+        });
+        let outcome = wait(
+            &d.env,
+            leak(),
+            "Pixel_9_API_36",
+            Duration::from_secs(10),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            WaitOutcome::Failed(Failure::NotOurChild {
+                tail: Some("first".to_string())
+            })
         );
     }
 }

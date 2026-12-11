@@ -746,6 +746,17 @@ impl Claim {
         }
     }
 
+    /// The child of this start is still there: of this process's own start, what the table holds; of another's,
+    /// whether its pid is alive. (For a claim marked `up` this is an emulator that is not in the list, shutting down
+    /// perhaps: it still holds its AVD.)
+    pub fn child_there(&self, name: &str, own: &Launches) -> bool {
+        if self.is_ours() {
+            own.child_state(name) == ChildState::Held
+        } else {
+            self.is_live(name, own)
+        }
+    }
+
     pub fn is_ours(&self) -> bool {
         self.launcher == std::process::id()
     }
@@ -984,16 +995,18 @@ pub fn check_claims(dir: &Path) -> std::io::Result<()> {
     claimed(dir).map(|_| ())
 }
 
-/// The AVDs whose start holds its place in `dir`: a claim that is live, or a file that cannot be read (which is not
-/// known to be over). They count towards `MAX_IN_FLIGHT` with this process's own, by name.
+/// The AVDs whose start holds its place in `dir`: a claim that is live, one marked up whose program is still there, or a
+/// file that cannot be read (which is not known to be over). They count towards `MAX_IN_FLIGHT` with this process's own, by name.
 pub fn live_claims(dir: &Path, running: &[String], own: &Launches) -> std::io::Result<Vec<String>> {
     let mut held: Vec<String> = claimed(dir)?
         .into_iter()
         .filter(|name| {
-            matches!(
-                holding(dir, name, running, own),
-                Holding::Live(_) | Holding::Unreadable
-            )
+            match holding(dir, name, running, own) {
+                Holding::Live(_) | Holding::Unreadable => true,
+                // Came up, is not in the list, and its program is still there: it still holds its place.
+                Holding::Up(c) => c.child_there(name, own),
+                _ => false,
+            }
         })
         .collect();
     held.sort();
@@ -1046,10 +1059,10 @@ pub fn dead_of(claim: &Claim) -> DeadStart {
     }
 }
 
-/// What the claim of `name` says of how its start ended, whatever state it is in: for an emulator that was seen
-/// running and has gone, the log of the start that made it.
-pub fn start_log(dir: &Path, name: &str) -> Option<DeadStart> {
-    read_claim(dir, name).map(|c| dead_of(&c))
+/// The end of the log at `path`, `None` where the log is gone (a newer start removed it).
+pub fn log_end(path: &str) -> Option<String> {
+    let log = Path::new(path);
+    log.exists().then(|| log_tail(log))
 }
 
 impl Launches {
@@ -1203,6 +1216,14 @@ impl Launches {
                     launching: false,
                     failed: Some(dead_of(&claim).text()),
                     busy: false,
+                };
+            }
+            // Not starting any more, but its program is still there and the AVD is not to be started over it.
+            Holding::Up(claim) if claim.child_there(name, self) => {
+                return LaunchView {
+                    launching: false,
+                    failed: None,
+                    busy: true,
                 };
             }
             _ => {}
@@ -2634,5 +2655,69 @@ mod tests {
                 .failed
                 .is_some_and(|w| w.contains("status 4"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_marked_up_whose_program_is_still_there_holds_its_place_and_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let other = other_pid();
+        let mut up = claim(other, Some(other), &dir.path().join("a.log"));
+        up.up = true;
+        put(&claims, "A", &up);
+        let launches = leak();
+        assert_eq!(live_claims(&claims, &[], launches).unwrap(), ["A"]);
+        let bin = fake_emulator(dir.path(), "sleep 30");
+        let go = || {
+            launch_in(
+                launches,
+                Some(&claims),
+                Some(&bin),
+                "A",
+                &names(&["A"]),
+                &[],
+                dir.path(),
+                unseen(),
+            )
+        };
+        assert_eq!(go(), Err(Refusal::Launching));
+        // Not shown as starting, and not offered again.
+        assert_eq!(
+            launches.view_shared("A", &claims, &[]),
+            LaunchView {
+                busy: true,
+                ..LaunchView::default()
+            }
+        );
+        // It counts towards the limit with three others that are under way.
+        for name in ["B", "C", "D"] {
+            put(
+                &claims,
+                name,
+                &claim(other, Some(other), &dir.path().join("x.log")),
+            );
+        }
+        let foreign = live_claims(&claims, &[], launches).unwrap();
+        assert_eq!(
+            Launches::new().begin_counting("E", &foreign).err(),
+            Some(Refusal::TooMany)
+        );
+        // Once its program is gone it holds nothing.
+        up.child = Some(dead_pid());
+        up.launcher = dead_pid();
+        put(&claims, "A", &up);
+        assert!(
+            !live_claims(&claims, &[], launches)
+                .unwrap()
+                .contains(&"A".to_string())
+        );
+        assert_eq!(
+            launches.view_shared("A", &claims, &[]),
+            LaunchView::default()
+        );
+        let _ = Command::new("pkill")
+            .args(["-f", &bin.display().to_string()])
+            .status();
     }
 }
