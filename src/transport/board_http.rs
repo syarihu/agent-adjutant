@@ -13,6 +13,7 @@ mod resident;
 mod routes;
 mod sessions;
 mod terminal;
+mod watches;
 
 pub use resident::handle_resident;
 pub use routes::handle;

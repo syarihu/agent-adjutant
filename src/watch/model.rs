@@ -26,6 +26,11 @@ pub struct Watch {
     /// fetch adds the repository and `is:issue is:open` to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// A query the hub made from the condition and the person has not confirmed yet. Cleared
+    /// when the condition or the query changes: a proposal belongs to the condition it was made
+    /// from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_query: Option<String>,
     #[serde(default)]
     pub running: bool,
     /// Ask for write access of the author and every commenter even on a private repository.
@@ -45,6 +50,113 @@ pub struct Watch {
     #[serde(default)]
     pub updated_at: String,
     /// Keys this binary does not know, kept so a record another version wrote loses nothing.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Where a watch stands, derived from what it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WatchState {
+    Running,
+    /// It has a query and is not running.
+    Stopped,
+    /// It has no query yet: it waits for one to be made and confirmed.
+    Pending,
+}
+
+impl WatchState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WatchState::Running => "running",
+            WatchState::Stopped => "stopped",
+            WatchState::Pending => "pending",
+        }
+    }
+}
+
+impl Watch {
+    pub fn state(&self) -> WatchState {
+        match (self.running, self.query.is_some()) {
+            (true, _) => WatchState::Running,
+            (false, true) => WatchState::Stopped,
+            (false, false) => WatchState::Pending,
+        }
+    }
+}
+
+/// Whether a repository is private, as far as the last look could tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Visibility {
+    Private,
+    Public,
+    /// Could not be read: treated as public by the checks.
+    #[default]
+    Unknown,
+}
+
+impl Visibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Visibility::Private => "private",
+            Visibility::Public => "public",
+            Visibility::Unknown => "unknown",
+        }
+    }
+
+    pub(super) fn of(private: Option<bool>) -> Visibility {
+        match private {
+            Some(true) => Visibility::Private,
+            Some(false) => Visibility::Public,
+            None => Visibility::Unknown,
+        }
+    }
+}
+
+/// A candidate the hub was told about: what it was judged as, so the same one is not announced
+/// twice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signalled {
+    pub number: u64,
+    pub updated_at: String,
+    pub generation: u64,
+}
+
+/// One issue the last search found, at the time it said the issue was updated: a record made from
+/// another version of the issue is not what the search matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundIssue {
+    pub number: u64,
+    pub updated_at: String,
+}
+
+/// What the polling of one watch last found, in a file of its own beside `watch.json`: the
+/// settings are a person's to edit and this is the machine's, and the two change at different
+/// paces under different locks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poll {
+    /// When a fetch last got an answer from the search. `None` before the first.
+    #[serde(default)]
+    pub checked_at: Option<String>,
+    #[serde(default)]
+    pub visibility: Visibility,
+    /// Why the last pass failed; cleared by the next fetch that succeeds.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The watch's generation the search was made under. A snapshot of an older one is no answer for the
+    /// watch as it is now, and one that is older than what is there never replaces it.
+    #[serde(default)]
+    pub generation: u64,
+    /// What the last successful search found.
+    #[serde(default)]
+    pub found: Vec<FoundIssue>,
+    #[serde(default)]
+    pub signalled: Vec<Signalled>,
+    /// Keys this binary does not know, kept like `Watch.extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -273,6 +385,21 @@ pub(super) fn cut_chars(text: &str, cap: usize) -> String {
 pub(super) fn short(text: &str) -> String {
     let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     cut_bytes(&one_line, TEXT_CAP)
+}
+
+/// What is kept and shown of a failed check's detail. A failed read or permission lookup carries what
+/// `gh` said, which may hold text a stranger wrote; the other reasons are sentences the check composed
+/// itself.
+pub(super) fn safe_detail(reason: FailReason, detail: &str) -> String {
+    match reason {
+        FailReason::Fetch => {
+            "the issue could not be read from GitHub; it is read again on the next pass".to_string()
+        }
+        FailReason::PermissionLookup => {
+            "write access could not be looked up; it is asked again on the next pass".to_string()
+        }
+        _ => detail.to_string(),
+    }
 }
 
 /// The adj stamp for now.

@@ -126,6 +126,53 @@ pub(crate) mod testing {
         serde_json::Value::Object(map).to_string()
     }
 
+    /// The files of a watch written by hand: a watch of `repo` (running, with a query, at
+    /// generation 1, private) whose last search found `numbers`, each one an issue that passed
+    /// the checks and waits for a decision. For tests of what reads a watch from outside the
+    /// `watch` module, which cannot reach its fake GitHub.
+    pub fn seed_watch(state: &std::path::Path, slug: &str, repo: &str, numbers: &[u64]) {
+        let dir = state.join("watch").join(slug).join(repo);
+        let write = |rel: &str, value: serde_json::Value| {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, value.to_string()).unwrap();
+        };
+        write(
+            "watch.json",
+            serde_json::json!({
+                "repo": repo, "condition": "crashes", "query": "label:bug", "running": true,
+                "writeAccessCheck": false, "generation": 1, "nonce": "n",
+                "createdAt": "20260101T000000Z", "updatedAt": "20260101T000000Z",
+            }),
+        );
+        write(
+            "poll.json",
+            serde_json::json!({
+                "checkedAt": "20260101T000100Z", "visibility": "private", "error": null, "generation": 1,
+                "found": numbers.iter().map(|n| serde_json::json!({"number": n, "updatedAt": "20260101T000000Z"})).collect::<Vec<_>>(),
+                "signalled": [],
+            }),
+        );
+        for n in numbers {
+            write(
+                &format!("issues/{n}.json"),
+                serde_json::json!({
+                    "number": n, "url": format!("https://github.com/{repo}/issues/{n}"),
+                    "updatedAt": "20260101T000000Z", "checkedAt": "20260101T000100Z",
+                    "generation": 1, "check": {"state": "passed"},
+                    "decision": {"state": "none"}, "writeChecked": false,
+                }),
+            );
+            write(
+                &format!("issues/text/{n}.json"),
+                serde_json::json!({
+                    "updatedAt": "20260101T000000Z", "generation": 1,
+                    "issue": {"title": format!("Issue {n}"), "body": "It crashes."},
+                }),
+            );
+        }
+    }
+
     /// A repository at `dir` on `branch`, set up through `crate::infra::git::git` so that a variable a
     /// test has already exported cannot send the setup somewhere else.
     pub fn init_repo(dir: &std::path::Path, branch: &str) {

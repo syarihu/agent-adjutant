@@ -46,6 +46,27 @@ fn machine_json(checks: Option<crate::board::MachineChecks>) -> String {
     .to_string()
 }
 
+/// The repositories each repository hub may watch, board by board. A board that cannot be opened
+/// or read is named in `errors`, not left out.
+fn watchable_json(resident: &Resident) -> String {
+    let mut boards = Vec::new();
+    let mut errors = Vec::new();
+    for address in crate::registry::addresses(&resident.root)
+        .iter()
+        .filter(|a| a.hub.is_none())
+    {
+        let Some(server) = resident.board(&address.slug) else {
+            errors.push(json!({ "slug": address.slug, "error": "the board could not be opened" }));
+            continue;
+        };
+        match super::watches::watchable_of(&server) {
+            Ok(board) => boards.push(board),
+            Err(e) => errors.push(json!({ "slug": address.slug, "error": e })),
+        }
+    }
+    json!({ "boards": boards, "errors": errors }).to_string()
+}
+
 pub fn handle_resident(resident: &Resident, mut stream: TcpStream) -> std::io::Result<()> {
     // A connection that opens and says nothing must not hold a thread for ever: this process
     // is meant to run for days, and a browser opens speculative connections all the time.
@@ -172,6 +193,15 @@ pub(super) fn route_resident(
                 &json!({ "error": "could not build the work list" }).to_string(),
             ),
         },
+        // Records only: the same document until one changes.
+        ("GET", "/api/watches") => http::json(
+            out,
+            200,
+            &crate::board::view::all_watches(&resident.root).to_string(),
+        ),
+        // Asks `gh` for the visibility of a repository not asked about lately, so it runs on this
+        // connection's own thread.
+        ("GET", "/api/watches/repos") => http::json(out, 200, &watchable_json(resident)),
         ("GET", "/api/others") => http::json(
             out,
             200,

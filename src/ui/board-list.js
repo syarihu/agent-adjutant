@@ -66,7 +66,7 @@ function taskRowParts(task) {
     cells: `<span data-lc="wait">${dur}</span><span data-lc="stack">${stackChipHtml(task)}</span><span data-lc="key" class="list-key">${key}${originChip(task)}</span>`
       + `<span data-lc="title" class="title" title="${esc(task.title)}">${esc(task.title)}${titlePendingPill(task)}</span>`
       + `<span data-lc="parent" class="c-parent">${parentChipHtml(task)}</span><span data-lc="for" class="${tone} c-for">${esc(text)}</span>`
-      + `<span data-lc="state" class="list-state">${prTurnPill(task)}${pr}</span>`,
+      + `<span data-lc="state" class="list-state">${prTurnPill(task)}${pr}${pickedUpPillHtml(task)}</span>`,
   };
 }
 
@@ -149,7 +149,7 @@ function parentHeadHtml(g) {
 }
 
 /* One stage: its head (name, count, and the buttons its column has) over its rows. */
-function listStage({ def, tasks, bare, older, count }) {
+function listStage({ def, tasks, bare, extras = [], older, count }) {
   const sec = document.createElement('section');
   sec.className = 'stage';
   sec.dataset.col = def.id;
@@ -171,7 +171,8 @@ function listStage({ def, tasks, bare, older, count }) {
   } else {
     const box = rowsOf(tasks);
     for (const w of bare) box.appendChild(sessionRow(w));
-    if (!tasks.length && !bare.length) box.insertAdjacentHTML('beforeend', '<div class="list-empty">なし</div>');
+    for (const x of extras) box.appendChild(watchItemRow(x));
+    if (!tasks.length && !bare.length && !extras.length) box.insertAdjacentHTML('beforeend', '<div class="list-empty">なし</div>');
     sec.appendChild(box);
   }
   if (older && def.id === 'done') {

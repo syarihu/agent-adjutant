@@ -1,0 +1,251 @@
+/* ── 見張り: what the screen says, as pure functions ─────────────────────────────────────────────────────────────────────────────
+   The records come from /api/watches (the list) and /b/<slug>/api/watches/<owner>/<repo> (one watch with its issues); this file turns
+   them into words, stages and the steps a save takes. No DOM and no globals of the page but `AGENT_COLUMNS`, `stampSecs` and the
+   minute words of util.js, so it can be run on its own (src/ui/tests/watch-model.test.js). watch.js draws from it. */
+
+/* How often the job looks, in minutes (src/board/jobs/watch_poll.rs EVERY): the page words "next in about N minutes" from it. */
+const WATCH_EVERY_MIN = 5;
+
+/* The state the server derives from a watch, in the words and the pill the screen gives it. */
+const WATCH_STATUS = {
+  running: ['開始中', 'pill-good'],
+  stopped: ['停止中', 'pill-neutral'],
+  pending: ['検索条件の確認待ち', 'pill-warn'],
+};
+/* The server's word for a watch that only has the record's own fields (what an action answers with). */
+const watchStateOf = w => (w?.running ? 'running' : w?.query ? 'stopped' : 'pending');
+/* An unknown state is shown as it came, in the neutral pill: a newer server may have one this page does not. */
+const watchStatusOf = w => WATCH_STATUS[w?.state] || [String(w?.state || ''), 'pill-neutral'];
+
+/* `public`, `private`, or nothing for a repository whose visibility could not be read. */
+const watchVisWord = vis => (vis === 'public' || vis === 'private' ? vis : '');
+const watchVisOf = w => watchVisWord(w?.poll?.visibility);
+
+/* 「作業中 N · PR N · 見送り N」. A missing count is 0. */
+function watchCountsLine(counts) {
+  const n = k => Number(counts?.[k]) || 0;
+  return `作業中 ${n('working')} · PR ${n('pr')} · 見送り ${n('skipped')}`;
+}
+
+/* The line under the repository's name in the head. `nowSecs` is the reader's clock; the time of the last check is the server's
+   stamp, so what is said is how long ago it was, and when the next one is due while the watch runs. */
+function watchCheckedLine(w, nowSecs) {
+  const at = stampSecs(w?.poll?.checkedAt);
+  if (at == null) return 'まだ確認していない';
+  const mins = Math.max(0, Math.floor((nowSecs - at) / 60));
+  const ago = agoLabel(mins);
+  if (w.state === 'running') {
+    const next = WATCH_EVERY_MIN - mins;
+    return `${mins < 1 ? 'たった今' : `${minutesLabel(mins)}前`}に確認・${next > 0 ? `次は約${next}分後` : '次はまもなく'}`;
+  }
+  return `停止中・最後の確認は${ago}`;
+}
+
+/* The one-line "<public|private> · <checked line>" of the head. */
+function watchHeadSub(w, nowSecs) {
+  return [watchVisWord(w?.poll?.visibility), watchCheckedLine(w, nowSecs)].filter(Boolean).join(' · ');
+}
+
+/* Why an issue was left, in words, with the pill's tone and the icon: [label, pill class, icon]. A reason this page does not know is
+   shown as it came; one that is absent is a plain 「見送り」. */
+const WATCH_CHECK_REASON = {
+  fetch: ['取得に失敗（次回再試行）', 'pill-err', 'warning'],
+  'permission-lookup': ['取得に失敗（次回再試行）', 'pill-err', 'warning'],
+  'claimed-elsewhere': ['他のマシンが着手済み', 'pill-blue', 'terminal'],
+  'no-write-access': ['書き込み権限のない人の書き込み', 'pill-warn', 'lock'],
+  'bot-author': ['bot の書き込み', 'pill-warn', 'smart_toy'],
+  'bot-editor': ['bot の書き込み', 'pill-warn', 'smart_toy'],
+  'no-author': ['書いた人が分からない', 'pill-warn', 'help'],
+  'no-comment-author': ['書いた人が分からない', 'pill-warn', 'help'],
+  'too-many-comments': ['コメントが多すぎる', 'pill-warn', 'forum'],
+  closed: ['閉じられた', 'pill-neutral', 'check_circle'],
+};
+function watchReasonOf(item) {
+  if (item?.kind === 'skip') return ['条件に合わない', 'pill-neutral', 'block'];
+  if (item?.kind === 'lost') return ['他のマシンが着手済み', 'pill-blue', 'terminal'];
+  if (item?.kind === 'check') return WATCH_CHECK_REASON[item.reason] || [String(item.reason || '見送り'), 'pill-neutral', 'block'];
+  return [String(item?.reason || '見送り'), 'pill-neutral', 'block'];
+}
+
+/* What the hub or the check said about it: the judgement of a skip, the reason another machine's claim is given, the detail of a failed check. */
+function watchJudgeText(item) {
+  if (item?.kind === 'check') return String(item.detail || '');
+  return String(item?.reason || '');
+}
+
+/* A waiting issue's card: [pill label, tone]. */
+const WATCH_WAITING = {
+  undecided: ['判定待ち', 'pill-warn'],
+  unjudged: ['判定待ち', 'pill-warn'],
+  taken: ['着手待ち', 'pill-blue'],
+  starting: ['着手待ち', 'pill-blue'],
+};
+const watchWaitingOf = item => WATCH_WAITING[item?.state] || ['判定待ち', 'pill-neutral'];
+
+/* The stages of a watch: the board's, and 「見送り」 after them. */
+const WATCH_SKIP_STAGE = { id: 'skip', label: '見送り', icon: 'block' };
+const watchStageDefs = defs => [...defs, WATCH_SKIP_STAGE];
+
+/* What `boardStages` is given in a watch: the stages, the ids of the tasks the watch picked up (only those are the board's cards
+   here), and the issues that are not tasks, by the stage they sit in: waiting ones with 着手前, left ones in 見送り. */
+function watchScopeOf(detail, defs) {
+  const items = detail?.items || {};
+  return {
+    defs: watchStageDefs(defs),
+    taskIds: new Set((items.started || []).map(s => s.taskId)),
+    extras: {
+      before: (items.waiting || []).map(x => ({ ...x, extra: 'waiting' })),
+      skip: (items.skipped || []).map(x => ({ ...x, extra: 'skipped' })),
+    },
+  };
+}
+
+/* `owner/repo` as the address carries it: refused for anything else, so what is in `?watch=` never reaches a path as it came. */
+const watchRefOf = text => (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(text || '') && !/^\.\.?$/.test(String(text).split('/')[1]) ? String(text).toLowerCase() : null);
+
+/* The path of the watch's own record, under a board. */
+const watchPathOf = repo => `/api/watches/${repo}`;
+
+/* The tick on 「この検索条件で確認した」 is for one thing: the proposal as it was on screen, under the watch's generation then. It
+   stands only while the screen still shows exactly that pair, so a poll that replaces the proposal (or a change that moves the
+   generation) takes it off, and what is sent is the pair that was ticked, never whatever is shown at the moment of the press. */
+const watchConfirmOf = (watch, ticked) => (ticked && watch?.proposedQuery && ticked.query === watch.proposedQuery && ticked.generation === watch.generation ? ticked : null);
+
+/* What the dialog's controls say, from what is in it.
+   `watch` is the saved watch (null when adding), `condition` the textarea, `confirmedFor` the pair that was ticked ({ generation, query } or null),
+   `vis` the repository's visibility: 'public', 'private', '' when it could not be read, and null while it is still being read. `making` is
+   when the hub was asked and has not answered. */
+function watchFormView({ watch, condition, confirmedFor, vis, making }) {
+  const text = String(condition || '').trim();
+  const proposal = watch?.proposedQuery || null;
+  // A query the person can confirm: a proposal that is there, for the condition as saved (an edited condition has none until it is saved).
+  const changed = !!watch && text !== String(watch.condition || '').trim();
+  const queryShown = changed ? null : proposal || watch?.query || null;
+  const canConfirm = !!proposal && !changed;
+  const ticked = canConfirm && !!watchConfirmOf(watch, confirmedFor);
+  // Only a repository known to be public, or one that could not be read, is forced on; while it is being read the saved choice stands.
+  const loading = vis === null || vis === undefined;
+  const forced = !loading && vis !== 'private';
+  // A proposal that is there is shown ahead of the wait for one: the hub may have answered before the form says so, and what can be
+  // confirmed is only what is visible.
+  const query = !text ? 'empty' : changed || !watch ? 'unsaved' : proposal ? 'proposal' : making ? 'making' : watch.query ? 'query' : 'making';
+  return {
+    query, queryShown, proposal,
+    canConfirm,
+    confirmChecked: ticked,
+    // 開始 is for a proposal that was confirmed, or for a stopped watch that has its confirmed query; a changed condition is saved first.
+    startDisabled: !ticked && !(watch?.query && !changed && !proposal),
+    saveDisabled: !text,
+    // Said under the condition when saving it would make the watch start over: the query is made again and the watch waits for it.
+    conditionNote: changed ? (watch.state === 'running' ? '条件を変えて保存すると、いまの検索条件は外れ、見張りは止まります' : '条件を変えて保存すると、いまの検索条件は外れます') : '',
+    writeForced: forced,
+    writeNote: loading ? '公開かどうかを確かめています…'
+      : forced
+        ? (vis === 'public'
+          ? 'public リポジトリでは外せません。コメントは誰でも書けるので、書き込み権限のある人のコメントだけを指示として読みます。'
+          : 'リポジトリが public か分からないので、外せません。書き込み権限のある人のコメントだけを指示として読みます。')
+        : 'private リポジトリはメンバーしかコメントできないので、外してもかまいません。',
+  };
+}
+
+/* The calls a save or a start makes, in order, as [verb, body]. `add` for a new watch; for an existing one `edit` when the condition or the write
+   access check changed, `confirm` for the pair the person ticked (`confirmedFor`, sent as it was ticked: the server refuses it when the watch has
+   moved on), and `start` when 開始 was pressed. A proposal that was not ticked is never confirmed, 開始 or not. A save that changes nothing makes
+   no call. `watch` is null when adding.
+   A confirmation goes before an edit of the write access check, which moves the generation it was made under; the start goes last, so the watch
+   starts with the check as it was saved. */
+function watchSavePlan({ watch, repo, condition, writeAccessCheck, confirmedFor, start }) {
+  const text = String(condition || '').trim();
+  if (!watch) return [['add', { repo, condition: text, writeAccessCheck: !!writeAccessCheck }]];
+  const calls = [];
+  const condChanged = text !== String(watch.condition || '').trim();
+  // `writeAccessCheck` is left out (undefined) when the box is forced on: what is saved stays as it was, and an untouched save moves nothing.
+  const checkChanged = writeAccessCheck !== undefined && !!writeAccessCheck !== !!watch.writeAccessCheck;
+  const edit = () => ['edit', { action: 'edit', ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
+  // A changed condition drops the proposal on the server: nothing to confirm after it.
+  if (condChanged) return [edit()];
+  const confirm = watchConfirmOf(watch, confirmedFor);
+  if (confirm) {
+    calls.push(['confirm', { action: 'confirm', query: confirm.query, generation: confirm.generation, start: !!start && !checkChanged }]);
+    if (checkChanged) calls.push(edit());
+    if (start && checkChanged) calls.push(['start', { action: 'start' }]);
+    return calls;
+  }
+  if (checkChanged) calls.push(edit());
+  if (start && !watch.proposedQuery && watch.query && watch.state !== 'running') calls.push(['start', { action: 'start' }]);
+  return calls;
+}
+
+/* The tick for what is on screen now, or null when it is taken off. */
+const watchTickFrom = (checked, watch) => (checked && watch?.proposedQuery ? { generation: watch.generation, query: watch.proposedQuery } : null);
+
+/* What the dialog does with an event (`ev`: { type, field, checked }, `field` the control's `data-wf`): the tick that follows, and whether the
+   controls are drawn again. A checkbox fires `input` and then `change`, and drawing again at the `input` would put the box back from a tick
+   that is not made until the `change`: so typing in the condition is the only `input` that draws, and the tick is taken from the box at its
+   `change`. */
+function watchFormOnEvent(ticked, watch, ev) {
+  if (ev.type === 'change' && ev.field === 'confirm') ticked = watchTickFrom(ev.checked, watch);
+  return { ticked, rerender: ev.type === 'change' || ev.field === 'condition' };
+}
+
+/* Whether the saved watch moved under an open dialog in a way the dialog shows: the proposal, the query, the state, or the generation. */
+const watchFollowChanged = (old, row) => !!old && !!row && ((old.proposedQuery || null) !== (row.proposedQuery || null) || (old.query || null) !== (row.query || null)
+  || old.state !== row.state || old.generation !== row.generation || old.condition !== row.condition || !!old.writeAccessCheck !== !!row.writeAccessCheck);
+
+/* The condition and the write access box after the saved watch changed under the dialog: a field the person has not touched (it still holds
+   what was saved before) takes the new saved value; one they changed is their draft and stays. */
+function watchDraftAfter(oldSaved, newSaved, draft) {
+  const untouched = (draftValue, saved) => draftValue === saved;
+  return {
+    condition: untouched(String(draft.condition), String(oldSaved?.condition || '')) ? String(newSaved?.condition || '') : draft.condition,
+    write: untouched(!!draft.write, !!oldSaved?.writeAccessCheck) ? !!newSaved?.writeAccessCheck : draft.write,
+  };
+}
+
+/* The write access check as the head shows it: what is in force, not what was saved. A public repository, and one whose visibility is not
+   known, are always asked; only a private one follows the saved choice. */
+function watchWriteCheckView(w) {
+  const vis = watchVisWord(w?.poll?.visibility);
+  const forced = vis !== 'private';
+  const known = vis === 'public';
+  return {
+    on: forced || !!w?.writeAccessCheck,
+    note: !forced ? '' : known ? '（public のため固定）' : '（公開かどうか不明のため固定）',
+  };
+}
+
+/* A repository that two hubs can both watch (two code repositories that share one issue repository) is told apart by the hub's own repository.
+   `items` are { repo, hub }: the set of repositories that appear under more than one hub. */
+function watchSharedRepos(items) {
+  const hubs = new Map();
+  for (const { repo, hub } of items || []) {
+    if (!hubs.has(repo)) hubs.set(repo, new Set());
+    hubs.get(repo).add(hub || '');
+  }
+  return new Set([...hubs].filter(([, set]) => set.size > 1).map(([repo]) => repo));
+}
+
+/* The label of a repository in the dialog's select: `acme/tracker（private）`, and when another hub can watch it too, `· acme/android` after it. */
+const watchRepoLabel = (c, shared) => `${c.repo}（${watchVisWord(c.vis) || '不明'}）${shared && c.hub ? ` · ${c.hub}` : ''}`;
+
+/* Refreshes of the list and of the chosen watch are numbered as they start; one that started before the last that was taken in is dropped, so an
+   early answer that comes late cannot undo what a later one (after a stop or a start) showed. */
+const watchSeqAccept = (committed, mine) => mine >= committed;
+
+/* 見張り is split by organisation as the rest of the page is, and by the owner of the hub's repository (`hubRepo`, a board's `nwo`), not of
+   the repository watched: an issue repository may belong to another organisation. `org` is the login selected (`currentOrg()`); null, while
+   none is known, shows everything. `orgOf` is org.js's. */
+const watchRowsIn = (rows, org) => (rows || []).filter(r => org == null || orgOf(r.hubRepo) === org);
+
+/* The errors of the boards in that organisation: an error names the board by slug, and `nwoOfSlug` says its repository. An error of a board
+   that is not known is kept (it cannot be placed, and hiding it would hide a failure). */
+const watchErrorsIn = (errors, org, nwoOfSlug) => (errors || []).filter(e => org == null || !nwoOfSlug(e.slug) || orgOf(nwoOfSlug(e.slug)) === org);
+
+/* The dialog's choices ({ slug, hub, ... }) of the boards in that organisation. */
+const watchChoicesIn = (choices, org) => (choices || []).filter(c => org == null || orgOf(c.hub) === org);
+
+/* Whether the watch chosen (by its hub's repository) is outside the organisation just selected, so the choice is cleared. */
+const watchOutsideOrg = (row, org) => !!row && org != null && orgOf(row.hubRepo) !== org;
+
+/* Whether two lists of watches say the same, so a poll that found nothing new draws nothing. */
+const watchSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);

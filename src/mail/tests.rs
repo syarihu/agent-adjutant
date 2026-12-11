@@ -1451,3 +1451,103 @@ fn a_session_with_a_row_is_held_by_it_on_any_terminal_and_one_without_is_not() {
     assert!(!wake_holds_for_session(&off, worktree.path(), false));
     drop(sandbox);
 }
+
+#[test]
+fn a_tagged_message_carries_its_headers_and_lists_them_back() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    send_tagged(
+        &root,
+        "acme-widget",
+        "adjutant-acme-widget",
+        &Message {
+            kind: "watch".into(),
+            ..a_message("count only")
+        },
+        &[("watch-repo", "acme/widget"), ("watch-ask", "candidates")],
+    )
+    .unwrap();
+    send(
+        &root,
+        "acme-widget",
+        "adjutant-acme-widget",
+        &a_message("plain"),
+    )
+    .unwrap();
+    let entries = list(&root, "acme-widget");
+    let tagged = entries.iter().find(|e| e.kind == "watch").unwrap();
+    assert_eq!(
+        tagged.tags,
+        vec![
+            ("watch-repo".to_string(), "acme/widget".to_string()),
+            ("watch-ask".to_string(), "candidates".to_string()),
+        ]
+    );
+    // The core headers are read as they were, and a message without tags has none.
+    assert_eq!((tagged.from.as_str(), tagged.subject.as_str()), ("w", "s"));
+    assert!(
+        entries
+            .iter()
+            .find(|e| e.kind == "report")
+            .unwrap()
+            .tags
+            .is_empty()
+    );
+    // A message older than tags lists with none too.
+    let older = "---\nfrom: w\nkind: report\nsubject: s\nat: 20260908T041500Z\n---\n\nb\n";
+    assert!(tags_of(older).is_empty());
+}
+
+#[test]
+fn a_tag_cannot_take_a_core_header_or_forge_one_and_a_bad_key_writes_nothing() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    for key in [
+        "kind", "from", "subject", "at", "worktree", "", "Upper", "a b", "x:y", "a\nb",
+    ] {
+        let err = send_tagged(
+            &root,
+            "acme-widget",
+            "adjutant-acme-widget",
+            &a_message("b"),
+            &[(key, "v")],
+        )
+        .unwrap_err();
+        assert!(err.contains("not a header"), "{key}: {err}");
+    }
+    assert!(list(&root, "acme-widget").is_empty());
+
+    // A value cannot end the headers or start another.
+    let rendered = render_tagged(&a_message("b"), &[("tag", "v\n---\nkind: forged")]);
+    assert_eq!(header_value(&rendered, "kind").unwrap(), "report");
+    assert_eq!(
+        header_value(&rendered, "tag").unwrap(),
+        "v --- kind: forged"
+    );
+    assert_eq!(
+        tags_of(&rendered),
+        vec![("tag".to_string(), "v --- kind: forged".to_string())]
+    );
+    // Without tags the message is as it was written before they existed.
+    // Compared without the `at:` line, which is the clock's and may differ between two renders.
+    let without_at = |text: String| -> String {
+        text.lines()
+            .filter(|l| !l.starts_with("at:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        without_at(render_tagged(&a_message("b"), &[])),
+        without_at(render_message(&a_message("b")))
+    );
+}
+
+#[test]
+fn a_watch_message_wakes_the_hub_whatever_its_subject() {
+    assert!(should_wake_hub(
+        "dashboard",
+        "adjutant-acme-widget",
+        "watch",
+        "watch a/b: 1 issue(s)"
+    ));
+}

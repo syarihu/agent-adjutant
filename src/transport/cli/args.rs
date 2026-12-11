@@ -1461,6 +1461,10 @@ pub(crate) enum WatchAction {
     Edit(WatchEditArgs),
     /// Set the GitHub search query the watch runs. A query that differs stops the watch
     SetQuery(WatchSetQueryArgs),
+    /// Keep a query the hub made as the proposal for the person to confirm. Nothing runs
+    ProposeQuery(WatchProposeQueryArgs),
+    /// Put the proposed query to work, exactly as proposed, and start the watch with --start
+    Confirm(WatchConfirmArgs),
     /// Let the watch run. Refused without a query
     Start(WatchRepoArgs),
     /// Stop the watch; what it recorded stays
@@ -1472,6 +1476,9 @@ pub(crate) enum WatchAction {
     /// Read the open issues the query finds, check each new or changed one, and list the ones that
     /// passed and wait for a decision
     Fetch(WatchRepoArgs),
+    /// List the issues that passed the checks and wait for a decision, from the records of the
+    /// last fetch: GitHub is not asked
+    Candidates(WatchCandidatesArgs),
     /// Record the hub's decision about an issue that passed, then start what was taken
     Decide(WatchDecideArgs),
     /// Start the taken issues (claim each on GitHub, make a task from the checked text) while
@@ -1481,7 +1488,7 @@ pub(crate) enum WatchAction {
 
 #[derive(Args)]
 pub(crate) struct WatchAddArgs {
-    /// The repository to watch, `owner/repo`: this hub's own or the issueRepo of one of its github task sources
+    /// The repository to watch, `owner/repo`: this hub's own, the issueRepo of one of its github task sources, or an issueKeys repository of its github-project board
     pub(crate) watched: String,
     /// Which issues may be picked up, in the person's words (`-` reads stdin)
     #[arg(long)]
@@ -1525,6 +1532,60 @@ pub(crate) struct WatchSetQueryArgs {
     /// (`-` reads stdin)
     #[arg(long)]
     pub(crate) query: String,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchProposeQueryArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    /// The watch's `generation` as it was when the query was made: refused when it has moved on
+    #[arg(long)]
+    pub(crate) generation: u64,
+    /// The proposed search query (`-` reads stdin); the same rules as `set-query`
+    #[arg(long)]
+    pub(crate) query: String,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchConfirmArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    /// The query the person confirmed (`-` reads stdin): refused unless it is the proposal
+    #[arg(long)]
+    pub(crate) query: String,
+    /// The watch's `generation` as it was when the person saw the proposal: refused when it has moved on
+    #[arg(long)]
+    pub(crate) generation: u64,
+    /// Run the watch too
+    #[arg(long)]
+    pub(crate) start: bool,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct WatchCandidatesArgs {
+    /// The watched repository, `owner/repo`
+    pub(crate) watched: String,
+    /// How many to list, the oldest first (default 10); the answer says how many there are
+    #[arg(long)]
+    pub(crate) limit: Option<usize>,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]

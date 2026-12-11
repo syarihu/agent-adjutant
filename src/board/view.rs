@@ -1,5 +1,5 @@
 //! What the board reads: the state document, the session list, the gates a session waits on,
-//! the boards index, a task's history, the gates answered lately and the PRs asked of you.
+//! the boards index, a task's history, the gates answered lately, the PRs asked of you and the repositories' watches.
 
 mod answered;
 mod columns;
@@ -11,6 +11,7 @@ mod rate_limits;
 mod sessions;
 mod state;
 mod waiting;
+mod watches;
 mod work;
 
 pub use answered::*;
@@ -25,4 +26,5 @@ pub use sessions::*;
 pub use state::*;
 #[cfg(test)]
 pub use waiting::cut_chars;
+pub use watches::*;
 pub use work::*;

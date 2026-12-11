@@ -89,7 +89,10 @@ fixtures.
   for it (`notify_person` decides where a notification goes). It
   names no task or gate and holds none of their records.
 - `mail`: inbox (worker to hub), outbox (hub to worker), delivery and wake, `pending`, `ack`,
-  `list_hubs`, and `read_screen` (reading an agent's screen before typing into it). A message to a
+  `list_hubs`, and `read_screen` (reading an agent's screen before typing into it). A message may carry
+  extra headers a program reads back by name (`send_tagged`, `Entry::tags`); a key is lowercase words and
+  never one of the core headers, and a value is one line, so a body cannot forge one. The `watch` kind
+  uses `watch-repo` and `watch-ask` (`query` or `candidates`) and wakes the hub like any actionable kind. A message to a
   hub that is not running is not an error: it is `Reached::NotRunning`. It moves messages and wakes
   agents; it does not decide what a message means, so it holds no task or gate logic.
 - `task`: task records, one file per task, and their operations (`create`, `update`, `edit`,
@@ -131,8 +134,10 @@ fixtures.
   operations `request_read`, `claim_reads`, `note_reader`, `fail_read`, `reap_reads`, `submit_read`,
   `read_context` and `read_through`): the queue of readers is its records, and it starts no process. `open_reader` names the reader of a read that is open and `close_read` marks the read closed (a running one fails) once the caller has stopped the process.
 - `watch`: a per-repository watch on this machine, one per hub and watched repository: its settings
-  (`add`, `edit`, `set_query`, `start`, `stop`; the repository is this hub's own or the `issueRepo` of
-  one of its `github` task sources, because a worker works in this hub's checkout) and a record of
+  (`add`, `edit`, `set_query`, `start`, `stop`; the repository is this hub's own, the `issueRepo` of
+  one of its `github` task sources, or, when a `github-project` board can be told (the only one, or the only one with `projectFields`),
+  a repository of `issueKeys`, because a worker works in this hub's checkout; `fetch` reads the board from the config each time and adds
+  `project:<owner>/<number>` to the search of a repository watchable only through it, and refuses one that no longer is) and a record of
   every issue it read. `fetch` reads the open issues a GitHub search query finds (the query goes to
   GraphQL as a variable, never into the document) and checks each new or changed one with a pure
   function (`check`): a bot or missing author or last editor (an editor who is not the author is
@@ -147,8 +152,17 @@ fixtures.
   carrying the watch's nonce, lets the first claim comment decide, assigns `@me`, and makes the
   picked-up task through `task::create` from the frozen text; an issue that changed since the check
   goes back to unjudged. Every operation that runs `gh` has a `_with` variant that takes the runner.
-  It reads and writes records of its own only; the tasks it makes are `task`'s. Reads take a state
-  root and a hub's slug. Its records are under [Where state lives](#where-state-lives).
+  A person confirms what runs: the hub files a query with `propose_query` (refused when the watch's
+  generation moved on since the hub read it), and `confirm` puts exactly that query to work (refused when the generation it was shown under differs), optionally
+  starting the watch in the same step; `edit` of the condition and `set_query` clear the proposal.
+  `Watch::state()` derives `running`, `stopped` or `pending` (no query yet). `fetch` writes `poll.json`
+  (what the last search found, the repository's visibility, the last error) and judges at most
+  `JUDGE_PER_PASS` issues per pass, new and changed ones before those whose last read failed.
+  `candidates` lists, from the records alone, the issues that passed, have no decision and still have
+  the text they were checked as; `items`, `list_all` and `overview` say where each issue and watch stands for the
+  board. `add` is refused on a parent task's hub. It reads and writes records of its own only; the tasks
+  it makes are `task`'s. Reads take a state root and a hub's slug. Its records are under
+  [Where state lives](#where-state-lives).
 - `lifecycle`: `lifecycle::hub` and `lifecycle::worker`: start, resume, focus, stop and close
   hubs and workers; plan and exec a launch, claim slots, register launches and link workers to
   tasks. `lifecycle::review` starts the readers of the code-review hub: `request`, `dispatch` (reap
@@ -162,7 +176,7 @@ fixtures.
   `HubStart` and `TabOutcome` and prints nothing, and it changes other modules' records only
   through their operations.
 - `board`: the resident daemon and server, a hub's or `adj serve`'s own board (`dedicated`), the read model, the
-  background jobs, and the page's actions. `check_machine` looks at the machine (tmux, `gh` and its login, the MCP
+  background jobs, and the page's actions. The `watch_poll` job runs every 5 minutes in the resident server (each round starts 5 minutes after the one before started). For each repository hub it reads the watches one by one (`watch::list_each`: a record that cannot be read is said once on stderr and the others go on). A watch that runs and has a query gets `fetch` then `advance` (a failed fetch still advances; a busy `fetch` or `advance` is another run doing it; a start that failed is a failure of the pass), then `board::watch_signal::signal_candidates`, and only then is a failure written to `poll.error` as a fixed sentence (what `gh` said goes to the server's log, said once for each different text). `signal_candidates` is the one operation that tells the hub by a `watch` message, with a count and no issue text, when there are candidates it was not told about and no unread `watch` message for the same repository and ask (`candidates`) waits; `ask_for_query` does the same for `query`, per repository and generation (the `watch-generation` tag), when a person adds a watch or changes its condition, and the job calls it again for a watch with neither query nor proposal. A `fetch` takes a per-watch try-lock, so a second one answers busy. `board::view::watches` reads the watches for the page, each on its own (`list_each` and `overview`, so one broken record is an entry of `errors` and the others are listed): `GET /api/watches` and `GET /api/watches/repos` (the repositories a hub may watch, with `gh`-read visibility kept 10 minutes) on the resident server, and on a board `GET /api/watches/<owner>/<repo>` plus `POST /api/watches` and `POST /api/watches/<owner>/<repo>` with `{action: edit|confirm|start|stop}`; the path segments are validated as `owner/repo` and never decoded. `check_machine` looks at the machine (tmux, `gh` and its login, the MCP
   registration, the config) and `MachineState` keeps the resident's latest result; `transport::wording` words it for `adj server`
   and the board's banner. `board::review::hand_to_worker` reads the drafts of a task's PR (`others`) and hands them to the
   task's worker through `gate::send_back_read`; it writes nothing to `others`. It does not name `transport` or parse HTTP (see
@@ -422,6 +436,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `tasks/<slug>/<id>.json` (+ `<id>.lock`) | task records | task (`store.rs`) |
 | `tasks/<slug>/picked-up/<id>.json` | the issue a picked-up task was frozen from (title, body, comments); in a subdirectory so the listing of records never reads it | task (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/watch.json` (+ `watch.lock`, `advance.lock`) | a hub's watch of one repository (`<owner>/<repo>` lowercased): condition, query, whether it runs, the write access check, the generation, the claim nonce; the lock is held across one read and write, and `advance.lock` while one `advance` runs | watch (`store.rs`) |
+| `watch/<slug>/<owner>/<repo>/poll.json` (+ `poll.lock`) | what the polling last found, kept apart from `watch.json` because the machine writes it and the person's settings do not change with it: the watch's `generation` it was made under (a pass of an older one never replaces a newer snapshot, and `candidates` and the board's waiting issues ignore one that is not the watch's current), `checkedAt`, the repository's `visibility`, the last `error` (never what `gh` printed: a failed read or lookup is a fixed sentence), the `found` issues (`number`, `updatedAt`: a record counts only if made from that version) and the `signalled` candidates the hub was told about (`number`, `updatedAt`, `generation`); one that cannot be read is started over, since no decision depends on it | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/<n>.json` (+ `<n>.lock`) | what the checks said of one issue and what was decided about it (`none`, `take`, `skip`, `starting`, `started`, `lost`) | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/text/<n>.json` | the issue as it was checked (title, body, comments), only for one that passed; in a subdirectory so listing the records never reads it | watch (`store.rs`) |
 | `others/<owner>~<repo>~<number>.json` (+ `.lock`), `others/sync.json`, `others/sync.lock` | PRs that asked for your review (and PRs of your tasks that a read-through was asked for), and how the last sync went | others (`store.rs`) |
