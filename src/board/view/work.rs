@@ -4,11 +4,13 @@
 //! repository's own board, which lists the sessions and tasks of its parent-task hubs too, else
 //! each parent-task board. So a poll reads one board per repository, not one per hub.
 //!
-//! Read-only, and from what `state` already reads. The page asks for it every couple of seconds
+//! Read-only, and from what `state` already reads, plus the count of running emulators (the
+//! discovery files only, never the emulators themselves). The page asks for it every couple of seconds
 //! from several tabs at most, so the resident keeps the serialized document for a moment
 //! (`Resident::work_cache`).
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -35,6 +37,10 @@ pub struct WorkState {
     /// The owners of the repositories, with their GitHub icon once read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub owners: Vec<OwnerIcon>,
+    /// How many emulators are listed as running, for the badge of the page's emulator icon while
+    /// its panel is hidden. `null` when the directory they announce themselves in could not be
+    /// read: not known, which is not the same as none.
+    pub running_emulators: Option<usize>,
 }
 
 /// One repository: the sessions that are listed with the task each is on, and what the page
@@ -250,7 +256,20 @@ pub fn work(resident: &Resident) -> WorkState {
         rate_limits: rate_limits.unwrap_or_default(),
         repos,
         owners: resident.owner_icons.look(&owners),
+        running_emulators: running_emulators(resident.emulators_dir.as_deref()),
     }
+}
+
+/// The number of emulators `dir` lists, the same set the emulator panel shows (those the board
+/// cannot control included). No directory means none running; a directory that cannot be read is
+/// `None`, so that the page keeps the badge it has instead of showing none.
+pub(super) fn running_emulators(dir: Option<&Path>) -> Option<usize> {
+    let Some(dir) = dir else {
+        return Some(0);
+    };
+    crate::infra::emulator::list(dir)
+        .ok()
+        .map(|list| list.len())
 }
 
 /// The open gates of the parent-task hubs whose tasks the repository's own board lists, each with

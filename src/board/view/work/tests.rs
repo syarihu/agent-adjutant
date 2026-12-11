@@ -448,6 +448,7 @@ fn owners_are_left_out_of_the_document_until_there_is_one() {
         rate_limits: Default::default(),
         repos: Vec::new(),
         owners: Vec::new(),
+        running_emulators: Some(0),
     };
     assert!(
         serde_json::to_value(&state)
@@ -464,4 +465,48 @@ fn owners_are_left_out_of_the_document_until_there_is_one() {
         serde_json::to_value(&state).unwrap()["owners"],
         json!([{"login": "acme", "avatarUrl": "https://a/x"}])
     );
+}
+
+#[test]
+fn the_emulator_count_is_a_number_or_null_when_it_is_not_known() {
+    let mut state = WorkState {
+        now: 1,
+        rate_limits: Default::default(),
+        repos: Vec::new(),
+        owners: Vec::new(),
+        running_emulators: Some(2),
+    };
+    assert_eq!(
+        serde_json::to_value(&state).unwrap()["runningEmulators"],
+        json!(2)
+    );
+    state.running_emulators = None;
+    // Written out as `null`, not left out: a page reads a missing field as a server that does not count.
+    assert_eq!(
+        serde_json::to_value(&state)
+            .unwrap()
+            .get("runningEmulators"),
+        Some(&json!(null))
+    );
+}
+
+#[test]
+fn running_emulators_are_counted_from_the_directory_and_unknown_when_it_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(running_emulators(Some(dir.path())), Some(0));
+    assert_eq!(running_emulators(None), Some(0));
+    assert_eq!(running_emulators(Some(&dir.path().join("none"))), Some(0));
+
+    // A file of a live process is listed, even one that says too little to be controlled.
+    std::fs::write(
+        dir.path().join(format!("pid_{}.ini", std::process::id())),
+        "port.serial=5554\n",
+    )
+    .unwrap();
+    assert_eq!(running_emulators(Some(dir.path())), Some(1));
+
+    // A path that is a file cannot be read as a directory: unknown, not none.
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    assert_eq!(running_emulators(Some(&file)), None);
 }

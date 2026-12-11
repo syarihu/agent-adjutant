@@ -1,9 +1,9 @@
 /* ── The Android emulators beside the terminal: the page's half (emulator-side.js has the markup, the messages and the numbers) ──
    The second panel of the tool window strip (side-tools-view.js). It lists the emulators that run on this machine (`GET /api/emulators`, on
-   `show` and then every EM_POLL_MS while shown; selecting a task reads nothing), puts them in tabs (side-tabs-view.js, which also splits two
+   `show` and then every EM_POLL_MS while shown; selecting a task reads nothing; the icon's badge is the exception, below), puts them in tabs (side-tabs-view.js, which also splits two
    of them side by side and folds the split back to tabs where there is no room) and streams the screen of the ones that are on screen: one
    in tabs, two in a split. A screen is a WebSocket of its own to `/api/emulators/screen`, opened when its pane is visible and closed
-   when it is not and whenever the panel is hidden, so nothing runs for a panel nobody sees. Pictures are PNG in binary messages, decoded
+   when it is not and whenever the panel is hidden, so nothing runs for a panel nobody sees. The one thing read while it is hidden is the count on the icon's badge, which comes from the work document (`emuFollowWork`), not from the listing. Pictures are PNG in binary messages, decoded
    one at a time and drawn on a canvas with their proportions kept (the latest one waits while one is decoding, so the screen never ends on
    a picture that was dropped). A press, a drag and a release on the picture are sent as one finger (primary pointer, captured); a finger that
    is down when the pane goes (a tab switched, the panel hidden, the connection lost) is cancelled first. The bar under the screen sends
@@ -464,6 +464,14 @@ async function emuReadList() {
 }
 
 /* ── what the strip tells it ── */
+
+/* The icon's badge, from the work document (my-work.js calls this after each read of it): the number of emulators that run, also while the
+   panel is hidden and right after the page loads, when nothing else has read the list. Only the document writes it; the panel's own listing
+   does not, so the two cannot disagree for the length of a poll. A document that does not know the count leaves the badge as it was. */
+function emuFollowWork(doc) {
+  const n = emBadgeOf(doc);
+  if (n !== null) emuStrip?.setBadge(n);
+}
 
 function emuMount(host) {
   emuSide.host = host;

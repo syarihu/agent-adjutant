@@ -1768,6 +1768,7 @@ fn resident_over(root: &Path) -> Resident {
         waits: Default::default(),
         owner_icons: Default::default(),
         work_cache: Default::default(),
+        emulators_dir: None,
     }
 }
 

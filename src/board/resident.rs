@@ -58,6 +58,10 @@ pub struct Resident {
     /// The serialized `/api/work` document and when it was built, reused for 1500 ms so that
     /// several open pages polling every couple of seconds read the boards once between them.
     pub work_cache: Mutex<Option<(std::time::Instant, String)>>,
+    /// The directory the emulators announce themselves in, which the work document counts the
+    /// running ones from. `None` where there is no such directory (not on unix, or no home), and
+    /// in the tests, so that they never count the emulators of the machine they run on.
+    pub emulators_dir: Option<std::path::PathBuf>,
 }
 
 impl Resident {

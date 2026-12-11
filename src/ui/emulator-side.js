@@ -38,6 +38,14 @@ function emCanvasSize(boxW, boxH, dpr = 1) {
   return w >= 1 && h >= 1 ? { w, h } : null;
 }
 
+/* The count the work document (`GET /api/work`) gives for the icon's badge, whole, or null for "leave the badge as it is": the server sends
+   null when it could not read the directory the emulators announce themselves in, and a document without the field is one from a server
+   that does not count. Anything that is not a non-negative whole number is read as not knowing, never as none. */
+const emBadgeOf = doc => {
+  const n = doc?.runningEmulators;
+  return Number.isInteger(n) && n >= 0 ? n : null;
+};
+
 /* The listed emulators as the page keeps them: what is read from the list is trusted no further than its shape. */
 const emValidName = n => typeof n === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(n);
 function emCleanList(raw) {

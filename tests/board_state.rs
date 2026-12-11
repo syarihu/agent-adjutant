@@ -689,6 +689,7 @@ fn expected_work() -> Value {
       "rateLimits": {
         "accounts": []
       },
+      "runningEmulators": 0,
       "repos": [
         {
           "carrier": SLUG,

@@ -233,6 +233,10 @@ impl BoundResident {
             waits: Arc::default(),
             owner_icons: Arc::default(),
             work_cache: Mutex::default(),
+            #[cfg(unix)]
+            emulators_dir: crate::infra::emulator::default_dir(),
+            #[cfg(not(unix))]
+            emulators_dir: None,
         });
         {
             let resident = Arc::clone(&resident);
