@@ -335,7 +335,8 @@ be fixed still waits (`stoppedBy: ["verify-failed"]`; see "When Stop at is `none
   printed. With `--no-wait` it returns 0 once the program is started: then use `wait`. `adjutant_emulator` blocks this session's adjutant calls for up to
   its `timeoutSeconds` and answers with a `state`; call `wait` again on `booting`. Run adb with the
   serial it gives (`adb -s emulator-5554 ...`). When done, stop only the emulators you launched
-  yourself (`adj emulator stop <id>`), never one that was already running.
+  yourself (`adj emulator stop <id>`, with the id `launch` gave you: `adj emulator wait <avd>` answers for the
+  AVD's current start, which may be someone else's restart), never one that was already running.
 - Put **how to run it** (the actual command) in `run`. The `postCreate` the hub ran when it created
   the worktree has already prepared the gitignored files and build state, so the build works in this
   worktree alone.

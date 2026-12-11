@@ -88,7 +88,7 @@ pub(crate) mod fixture {
         std::fs::write(
             &binary,
             format!(
-                "#!/bin/sh\necho \"$@\" > {}/argv\nsleep 20\n",
+                "#!/bin/sh\necho \"$@\" > '{}/argv'\nsleep 20\n",
                 root.path().display()
             ),
         )

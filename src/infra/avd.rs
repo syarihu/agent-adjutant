@@ -314,6 +314,9 @@ pub struct Launches {
     ended: Mutex<BTreeMap<String, (u64, String)>>,
     /// The attempt of this process's latest start of each AVD, which is the only one whose end is told of.
     latest: Mutex<BTreeMap<String, u64>>,
+    /// What `latest` held before a start that is under way began, by AVD: the attempt of that start and the one it
+    /// replaced (none if there was none), for `undo` to put back exactly.
+    latest_before: Mutex<BTreeMap<String, (u64, Option<u64>)>>,
 }
 
 /// Why a start is not made.
@@ -356,6 +359,7 @@ impl Launches {
             children: Mutex::new(BTreeMap::new()),
             ended: Mutex::new(BTreeMap::new()),
             latest: Mutex::new(BTreeMap::new()),
+            latest_before: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -424,10 +428,15 @@ impl Launches {
         let attempt = self.next.fetch_add(1, Ordering::SeqCst);
         // The end of an earlier attempt stays where it is: it is told of only while that attempt is the latest, which
         // it is again if this start is not made.
-        self.latest
+        let before = self
+            .latest
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(name.to_string(), attempt);
+        self.latest_before
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.to_string(), (attempt, before));
         let previous = table.insert(
             name.to_string(),
             Launch::Launching {
@@ -493,11 +502,17 @@ impl Launches {
     fn undo(&self, name: &str, attempt: u64, previous: Option<Launch>) {
         let mut table = self.lock();
         if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
+            // `latest` goes back to what it was, whether or not the table kept a row of that attempt.
+            let before = self
+                .latest_before
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(name)
+                .filter(|(a, _)| *a == attempt)
+                .and_then(|(_, before)| before);
             let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
-            match &previous {
-                Some(Launch::Failed { attempt, .. } | Launch::Launching { attempt, .. }) => {
-                    latest.insert(name.to_string(), *attempt)
-                }
+            match before {
+                Some(before) => latest.insert(name.to_string(), before),
                 None => latest.remove(name),
             };
             match previous {
@@ -1254,7 +1269,7 @@ impl Launches {
             Some(now) if !now.same_start(shown) => Ok(()),
             _ => unlink(),
         };
-        let done = match holding(claims, name, running, self) {
+        match holding(claims, name, running, self) {
             Holding::Unreadable => unlink(),
             Holding::Dead(c) if !c.is_ours() => remove_of(&c),
             Holding::Live(c)
@@ -1271,19 +1286,28 @@ impl Launches {
                 let removed = remove_of(&c);
                 if removed.is_ok() {
                     self.dismiss(name);
+                    self.forget_end(name);
                 }
                 removed
             }
             _ => {
+                // This process's own failure, if that is what is shown.
+                let failed = matches!(self.lock().get(name), Some(Launch::Failed { .. }));
                 self.dismiss(name);
+                if failed {
+                    self.forget_end(name);
+                }
                 Ok(())
             }
-        };
+        }
+    }
+
+    /// The recorded end of this process's latest start goes with the failure that was dismissed.
+    fn forget_end(&self, name: &str) {
         self.ended
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(name);
-        done
     }
 }
 
@@ -2749,5 +2773,25 @@ mod tests {
         let _ = Command::new("pkill")
             .args(["-f", &bin.display().to_string()])
             .status();
+    }
+
+    #[test]
+    fn a_refused_retry_keeps_the_latest_attempt_though_its_row_was_cleared() {
+        let launches = Launches::new();
+        let first = launches.begin("A").unwrap();
+        launches.child_started("A", first);
+        // A look at discovery clears the row; then the child ends and is recorded.
+        launches.clear_running(&names(&["A"]));
+        launches.record_end("A", first, "the first one's".to_string());
+        launches.child_gone("A", first);
+        let (second, previous) = launches.begin_keeping("A").unwrap();
+        assert_eq!(launches.ended_text("A"), None);
+        launches.undo("A", second, previous);
+        assert_eq!(launches.latest_attempt("A"), Some(first));
+        assert_eq!(launches.ended_text("A").as_deref(), Some("the first one's"));
+        assert_eq!(
+            launches.ended_text_of("A", first).as_deref(),
+            Some("the first one's")
+        );
     }
 }
