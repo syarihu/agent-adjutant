@@ -159,12 +159,14 @@ struct Run<'a> {
 }
 
 /// Save the login this watch assigned. Not guarded by the watch running: a stop must not leave an
-/// assignment the record does not know of. A process that dies before this save is covered by
-/// `Claiming::assigning_as`, which the next run adopts.
+/// assignment the record does not know of. A process that dies before this save leaves an
+/// assignment that a later run cannot tell from another hub's on the same login: it finds the
+/// account assigned with nothing held and records the issue as lost, leaving the assignment for a
+/// person to check.
 fn save_assigned_as(ctx: &Context, repo: &str, number: u64, login: &str) -> Result<(), String> {
     change(ctx, repo, number, |r| {
-        if let Some(c) = r.claiming.as_mut() {
-            c.assigned_as = Some(login.to_string());
+        if r.claiming.is_some() {
+            r.assigned_as = Some(login.to_string());
         }
     })
 }
@@ -213,30 +215,16 @@ impl Run<'_> {
         }
         // `held` is the login this watch assigned, as far as the record knows: every exit that
         // gives the issue up takes exactly that account off first. A record whose claim was saved
-        // but not followed by a saved assignment holds nothing, unless it saved the login it was
-        // about to assign (`assigning_as`) and the issue shows it, which is adopted below. One
-        // that did not (it died before the call, or an older version wrote it) cannot tell its
-        // own assignment from another hub's on the same login. What is left is a simultaneous
-        // race between two hubs on one login, which ends with one assignment and no release.
+        // but not followed by a saved assignment holds nothing: it cannot tell its own assignment
+        // from another hub's on the same login, so finding the account assigned it records the
+        // issue as lost and leaves the assignment alone. The field is read only while `claiming`
+        // is set; an older binary's reset clears `claiming` and leaves a stale login behind.
         let claiming = record.claiming.is_some();
-        let mut held: Option<String> = record.claiming.as_ref().and_then(|c| c.assigned_as.clone());
-        // A run that was about to assign and lost track of whether it did: when the issue shows
-        // that login assigned, that is ours (see `Claiming::assigning_as`) and is adopted before
-        // anything can give the issue up.
-        if held.is_none()
-            && let Some(assigning) = record
-                .claiming
-                .as_ref()
-                .and_then(|c| c.assigning_as.clone())
-        {
-            let seen = self.read(number)?;
-            if seen.assignees.iter().any(|a| same_login(a, &assigning))
-                && same_login(&assigning, &self.viewer()?)
-            {
-                save_assigned_as(ctx, repo, number, &assigning)?;
-                held = Some(assigning);
-            }
-        }
+        let mut held: Option<String> = if claiming {
+            record.assigned_as.clone()
+        } else {
+            None
+        };
         // Claimed under a condition or query that has changed since, and no task made: not
         // started on the strength of a judgement that no longer stands.
         if record.generation != watch.generation {
@@ -279,7 +267,22 @@ impl Run<'_> {
             Judgement::Failed {
                 reason: FailReason::ClaimedElsewhere,
                 detail,
-            } => return self.lost_because(record, held.as_deref(), short(&detail)),
+            } => {
+                // Only this account is on the issue and the record never saved that it assigned
+                // it: it may be this watch's own assignment (a run that died) or another hub's
+                // on the same login, and the two cannot be told apart.
+                let reason = if claiming
+                    && !before.assignees.is_empty()
+                    && before.assignees.iter().all(|a| same_login(a, &viewer))
+                {
+                    "this account is assigned and the watch cannot tell whether it or another \
+                     hub assigned it; check the issue"
+                        .to_string()
+                } else {
+                    short(&detail)
+                };
+                return self.lost_because(record, held.as_deref(), reason);
+            }
             Judgement::Failed {
                 reason: FailReason::PermissionLookup,
                 detail,
@@ -320,18 +323,11 @@ impl Run<'_> {
         // for a stopped watch: the issue stays assigned until the watch runs again and an
         // `advance` finishes or gives it back.
         let at = stamp();
-        let login = viewer.clone();
         change_if_running(ctx, repo, number, record, |r| {
-            let claim = r.claiming.get_or_insert(Claiming {
+            r.claiming.get_or_insert(Claiming {
                 nonce: watch.nonce.clone(),
                 at,
-                assigned_as: None,
-                assigning_as: None,
             });
-            // Before the call, so that a run that dies around it can tell its assignment.
-            if !assigned {
-                claim.assigning_as = Some(login.clone());
-            }
         })?;
         // The answer of the call lists the assignees it left: when ours is among them, that is
         // saved at once, before the read, which can fail. Whatever the call answered, the issue
@@ -377,17 +373,7 @@ impl Run<'_> {
         if !shown {
             return match post_error {
                 // The call failed and nothing shows: it may be transient, the next run tries again.
-                // The read that just succeeded settles whether it was applied: it was not, so
-                // `assigning_as` is cleared, and a retry cannot take for ours an assignment that
-                // another hub on this login makes in between.
-                Some(why) if !assigned => {
-                    change(ctx, repo, number, |r| {
-                        if let Some(c) = r.claiming.as_mut() {
-                            c.assigning_as = None;
-                        }
-                    })?;
-                    Err(why)
-                }
+                Some(why) if !assigned => Err(why),
                 // The call answered success and a full read shows nothing: GitHub ignored it, and
                 // trying again would only repeat that. Nothing is held, so nothing is given back.
                 None if !assigned => self.lost_because(
@@ -682,6 +668,7 @@ pub(super) fn reset(ctx: &Context, repo: &str, from: &IssueRecord) -> Result<Mov
         r.updated_at = None;
         // The next fetch may take the record: it is no longer pinned by a claim.
         r.claiming = None;
+        r.assigned_as = None;
     })?;
     Ok(Move::Reset {
         why: "the issue changed after it was checked".to_string(),
@@ -709,6 +696,7 @@ fn lost_because(
         };
         // Whatever was assigned has been taken off (or never was): nothing is left to report.
         r.claiming = None;
+        r.assigned_as = None;
     })?;
     Ok(Move::Lost { reason })
 }

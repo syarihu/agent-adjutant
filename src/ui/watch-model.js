@@ -262,7 +262,7 @@ function watchRemoveLines(w) {
     `${w?.repo || ''} の見張りを削除します。動いている場合は先に止めます。`,
     'Issue ごとの確認結果・判定・見送りの理由は消えます。',
     open ? `この見張りが拾ったタスクは消えません（作業中・PR が ${open} 件）。` : 'この見張りが拾ったタスクは消えません。',
-    '着手を宣言して、まだタスクを作っていない Issue は、GitHub であなたが担当者のままになっていることがあります。見張りは担当者のいる Issue を拾わないので、同じリポジトリをまた見張っても、その Issue は拾いません。',
+    '着手を宣言して、まだタスクを作っていない Issue は、GitHub であなたが担当者のままになっているか、古い版の宣言コメントが残っていることがあります。見張りは担当者のいる Issue も、そのコメントのある Issue も拾わないので、同じリポジトリをまた見張っても、その Issue は拾いません。',
   ];
 }
 
@@ -274,7 +274,7 @@ function watchRemovedText(removed) {
   const unreadable = Number(removed?.unreadableRecords) || 0;
   return ['見張りを削除しました',
     tasks.length ? `拾ったタスク ${tasks.length} 件は残っています（${tasks.join('、')}）` : '',
-    claimed.length ? `着手を宣言して未着手の Issue（${claimed.join('、')}）は、GitHub であなたが担当者のままになっていることがあります` : '',
+    claimed.length ? `着手を宣言して未着手の Issue（${claimed.join('、')}）は、GitHub であなたが担当者のままになっているか、古い版の宣言コメントが残っていることがあります` : '',
     unreadable ? `読めなかった Issue の記録が ${unreadable} 件あり、着手を宣言していたかは分かりません` : '',
   ].filter(Boolean).join('。');
 }

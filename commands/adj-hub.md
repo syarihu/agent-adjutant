@@ -3249,8 +3249,9 @@ gone: do nothing for it, make no query and decide nothing, and ack the message.
 2. Turn the condition into a GitHub search query. Use only what search can express: labels,
    `no:assignee`, author, milestone, words in the text, dates. A watch never picks up an issue that
    has any assignee, so do not ask for assigned issues (`assignee:…`, `assignee:@me` included):
-   if the condition asks for issues assigned to someone, do not propose such a query. Tell the
-   person in your tab that a watch skips assigned issues. **Never**
+   if the condition asks for issues assigned to someone, drop only that part, propose a query for
+   the rest (`no:assignee` alone when nothing else is left), and tell the person in your tab that
+   a watch skips assigned issues. Still propose a query, so the ask is answered. **Never**
    `repo:`, `org:`, `user:`, `owner:`, `is:pr` or `type:pr`: the fetch pins the repository and
    `is:issue is:open` itself, and the command refuses these. For a repository watchable only
    through the board, do not add `project:`: the fetch pins the board. What search cannot say (how hard it is,

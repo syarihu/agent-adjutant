@@ -151,11 +151,18 @@ fixtures.
   (`MAX_OPEN` open and `MAX_ACTIVE` active picked-up tasks of the repository), checks that the
   account can assign the issue (`viewerCanAssign`), saves the claim, assigns `@me` and reads the
   issue again: the assignee is the claim, and the watch writes no comment. The login it assigned
-  is saved as soon as the answer of the assignment, or else a read of the issue, shows it there. A watch assigns only an issue nobody is assigned to,
-  so two watches on one login or on one machine cannot both start it (two accounts that assign at
-  about the same moment step back, both or the one that reads second). Any exit that gives a
-  claimed issue up takes that login off again first, and one that cannot (the answer must no
-  longer list it) is retried on the next `advance`. It then makes the
+  is saved (`IssueRecord::assigned_as`, read only while `claiming` is set) as soon as the answer of
+  the assignment, or else a read of the issue, shows it there. A watch assigns only an issue
+  nobody is assigned to, so two watches on one login or on one machine cannot both start it,
+  except when both assign at the same moment: the same login cannot be told apart, and both may
+  start it. Two accounts that assign at about the same moment step back, both or the one that
+  reads second. A claim that finds its account assigned without having saved that login (a run
+  that died around the call) cannot tell its own assignment from another hub's, so it records the
+  issue as lost and leaves the assignment for a person to check. Any exit that gives a claimed
+  issue up takes that login off again first. When the release fails the record stays claimed and
+  the next `advance` tries again, but only while the other assignee is still there: if they left
+  meanwhile, the next `advance` may start the issue with this account as the sole assignee. It
+  then makes the
   picked-up task through `task::create` from the frozen text; an issue that changed since the check
   goes back to unjudged. Claim comments an earlier version posted are still read, so an issue
   claimed that way is not picked again. Every operation that runs `gh` has a `_with` variant that takes the runner.
@@ -171,7 +178,7 @@ fixtures.
   repository's name (a repository that is no longer watchable, or a `watch.json` that cannot be read, is no obstacle), and
   it answers `Busy` when a pass is still running after the wait, saying whether the watch it stopped is still stopped (a `start` in the wait is not undone). It leaves the picked-up tasks (they are
   `task`'s) and reports the open ones of its own (the tasks its `Started` records name, and ones made from the issue of a record being started; not a task an earlier watch of the repository made), and the issues this watch claimed (or was about to) without a task for them: the issue
-  may stay assigned to the account (the claim is saved before the assignment is made), and a watch added again skips an issue that has an assignee. An issue whose task
+  may stay assigned to the account (the claim is saved before the assignment is made), or carry the claim comment of an older version, and a watch added again skips an issue that has an assignee or such a comment. An issue whose task
   exists is reported as that task only. Issue records are read one by one: one that cannot be read does not stop the removal, and
   their count is in the answer. The page sends the watch's `nonce` it showed, and a removal meant for another watch (one added again
   since) is refused, checked under the watch's lock before anything is stopped and again before anything is deleted. The sweep never follows a

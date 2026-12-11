@@ -642,8 +642,6 @@ fn claiming(ctx: &Context, number: u64) {
         record.claiming = Some(Claiming {
             nonce: the_watch(ctx).nonce,
             at: stamp(),
-            assigned_as: None,
-            assigning_as: None,
         });
         Ok(Some(record))
     })
@@ -655,7 +653,7 @@ fn claiming_assigned(ctx: &Context, number: u64, login: &str) {
     claiming(ctx, number);
     store::with_issue(ctx, REPO, number, |old| {
         let mut record = old.unwrap();
-        record.claiming.as_mut().unwrap().assigned_as = Some(login.to_string());
+        record.assigned_as = Some(login.to_string());
         Ok(Some(record))
     })
     .unwrap();
@@ -2110,7 +2108,7 @@ fn an_assignment_that_is_accepted_and_ignored_is_lost_once_and_not_repeated() {
 }
 
 #[test]
-fn an_assignment_applied_whose_answer_and_read_were_lost_is_adopted_by_the_next_run() {
+fn an_assignment_applied_whose_answer_and_read_were_lost_is_left_for_a_person_to_check() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -2124,18 +2122,23 @@ fn an_assignment_applied_whose_answer_and_read_were_lost_is_adopted_by_the_next_
         panic!()
     };
     let r = record(&ctx, 1);
-    let c = r.claiming.as_ref().unwrap();
-    assert!(c.assigned_as.is_none() && c.assigning_as.as_deref() == Some("me"));
+    assert!(r.claiming.is_some() && r.assigned_as.is_none());
     fake.world().assign_errs_but_applies = false;
-    let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+    // The same login on another hub looks the same, so the watch does not start from it and
+    // does not take it off.
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
+    assert!(reason.contains("cannot tell"), "{reason}");
+    assert_eq!(fake.count("unassign"), 0);
     assert_eq!(fake.count("assign 1"), 1);
     assert_eq!(fake.assignees(1), vec!["me".to_string()]);
+    assert!(picked_up_tasks(&ctx).is_empty());
+    assert!(record(&ctx, 1).claiming.is_none());
 }
 
 #[test]
-fn a_failed_assignment_the_read_shows_was_not_applied_cannot_be_adopted_later() {
+fn a_failed_assignment_the_read_shows_was_not_applied_is_not_taken_over_later() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -2147,8 +2150,7 @@ fn a_failed_assignment_the_read_shows_was_not_applied_cannot_be_adopted_later() 
         panic!()
     };
     let r = record(&ctx, 1);
-    let c = r.claiming.as_ref().unwrap();
-    assert!(c.assigning_as.is_none() && c.assigned_as.is_none());
+    assert!(r.claiming.is_some() && r.assigned_as.is_none());
     // Another hub on this login assigns in between: that is not ours.
     fake.world().assign_fails = false;
     fake.assign(1, "me");
@@ -2206,11 +2208,7 @@ fn an_assignment_the_answer_shows_is_saved_before_a_read_that_then_fails() {
         panic!()
     };
     let r = record(&ctx, 1);
-    assert!(
-        r.claiming
-            .as_ref()
-            .is_some_and(|c| c.assigned_as.as_deref() == Some("me"))
-    );
+    assert_eq!(r.assigned_as.as_deref(), Some("me"));
     assert!(picked_up_tasks(&ctx).is_empty());
     let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
@@ -2250,11 +2248,7 @@ fn a_release_the_answer_does_not_confirm_keeps_the_record_claiming() {
     assert!(error.contains("still assigned"), "{error}");
     let r = record(&ctx, 1);
     assert!(matches!(r.decision, Decision::Take { .. }));
-    assert!(
-        r.claiming
-            .as_ref()
-            .is_some_and(|c| c.assigned_as.as_deref() == Some("me"))
-    );
+    assert_eq!(r.assigned_as.as_deref(), Some("me"));
     // Once it works the issue is given up.
     fake.world().unassign_ignored = false;
     let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
@@ -2307,26 +2301,39 @@ fn comments_that_grow_past_what_is_read_after_the_assignment_give_it_back() {
 }
 
 #[test]
-fn a_claim_saved_before_the_assignment_has_no_login_and_an_old_record_still_loads() {
+fn the_assigned_login_is_a_top_level_key_read_only_while_the_record_is_claiming() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
+    // An old record with a claim and no login still loads, and is written without the key.
     let mut old = serde_json::to_value(record(&ctx, 1)).unwrap();
     old["claiming"] = json!({"nonce": "n", "at": "t"});
     let loaded: IssueRecord = serde_json::from_value(old).unwrap();
-    assert_eq!(loaded.claiming.as_ref().unwrap().assigned_as, None);
-    // And it is written without the key, as an older binary reads it.
+    assert!(loaded.assigned_as.is_none());
     let written = serde_json::to_value(&loaded).unwrap();
-    assert!(written["claiming"].get("assignedAs").is_none());
-    let with = Claiming {
-        nonce: "n".into(),
-        at: "t".into(),
-        assigned_as: Some("me".into()),
-        assigning_as: None,
-    };
+    assert!(written.get("assignedAs").is_none() && written["claiming"].get("assignedAs").is_none());
+    // The login travels at the top level, where an older binary keeps what it does not know.
+    let mut with = loaded.clone();
+    with.assigned_as = Some("me".into());
     assert_eq!(serde_json::to_value(&with).unwrap()["assignedAs"], "me");
+
+    // A stale login that an older binary's reset left behind (no `claiming`) is ignored: it
+    // is neither taken off nor believed, and it is cleared when the record is written.
+    take(&ctx, 1);
+    store::with_issue(&ctx, REPO, 1, |old| {
+        let mut r = old.unwrap();
+        r.assigned_as = Some("me".to_string());
+        Ok(Some(r))
+    })
+    .unwrap();
+    fake.assign(1, "me");
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("unassign"), 0);
+    assert!(record(&ctx, 1).assigned_as.is_none());
 }
 
 #[test]

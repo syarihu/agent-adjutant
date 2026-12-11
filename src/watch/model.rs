@@ -247,27 +247,14 @@ impl Decision {
 /// The claim this watch is about to make, saved before the assignment is made: a run that dies
 /// after it finds the record pinned, and the next `advance` finds the assignment already there (or
 /// makes it) instead of reading the issue as someone else's. The name and the fields stay as an
-/// older version wrote them, when this was saved before a claim comment was posted.
+/// older version wrote them, when this was saved before a claim comment was posted. The login the
+/// watch assigned is `IssueRecord::assigned_as`, not a field here: a record an older binary writes
+/// back keeps its unknown top-level keys, and would drop ones inside this struct.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Claiming {
     pub nonce: String,
     pub at: String,
-    /// The login this watch assigned, saved right after the assignment succeeded. Only a record
-    /// that has it treats that account's assignment as its own and takes it off again: one that
-    /// was saved before the assignment (and a record an older version wrote) finding the account
-    /// assigned cannot tell whether it was this watch or another hub on the same login.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub assigned_as: Option<String>,
-    /// The login this watch is about to assign, saved just before the call. If the call was
-    /// applied but its answer and the read after it were lost, a later run finds that login
-    /// assigned and `assigned_as` unset: another hub under the same login only assigns an issue
-    /// whose read showed no assignee, and one that reads our assignment records the issue as
-    /// lost, so an assignment of exactly this login is ours (bar the simultaneous race that is
-    /// accepted) and the run adopts it. A record without it (crashed before the call, or written
-    /// by an older version) finding the login assigned does not.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub assigning_as: Option<String>,
 }
 
 /// One issue of a watched repository: what the checks said and what was decided. The text that
@@ -289,6 +276,13 @@ pub struct IssueRecord {
     pub decision: Decision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claiming: Option<Claiming>,
+    /// The login this watch assigned for `claiming`, saved once the assignment shows on the issue.
+    /// Only this record's own run takes that account off again when it gives the issue up: a
+    /// claim without it finding the account assigned cannot tell its own assignment from another
+    /// hub's on the same login, and leaves it alone. Read only while `claiming` is set, and cleared
+    /// wherever `claiming` is (an older binary's reset clears `claiming` and leaves this behind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_as: Option<String>,
     /// Whether the write access check was applied when the issue was checked. A pass without it
     /// is checked again when the check becomes required (the repository turned public).
     #[serde(default)]

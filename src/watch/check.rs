@@ -210,9 +210,10 @@ pub(super) fn judge(
     }
     // The assignee is the claim, and it is looked at before the write access lookups: they can
     // fail for reasons of their own and must not hide that the issue is taken. A watch assigns only an issue nobody is assigned to, so the same
-    // GitHub login on two machines, or two hubs on one machine, cannot both start one issue (bar
-    // a truly simultaneous race, which the read after the assignment catches), and a person's own
-    // assignment is never taken off by a watch: only an issue that it claimed itself has the
+    // GitHub login on two machines, or two hubs on one machine, cannot both start one issue, bar
+    // the case where both assign at the same moment: the same login cannot be told apart, so the
+    // read after the assignment does not catch it. A person's own assignment is never taken off by
+    // a watch: only an issue that it claimed itself (it saved the login it assigned) has the
     // viewer's assignment counted as ours.
     if let Some(who) = data
         .assignees

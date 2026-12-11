@@ -495,7 +495,7 @@ test('the confirmation of a removal names the repository and says what goes and 
   assert.ok(lines[0].includes('acme/widget') && lines[0].includes('止め'));
   assert.ok(lines.some(l => l.includes('確認結果') && l.includes('見送りの理由')));
   assert.ok(lines.some(l => l.includes('消えません') && l.includes('3 件')));
-  assert.ok(lines.some(l => l.includes('担当者のままになっていることがあります') && l.includes('拾いません')));
+  assert.ok(lines.some(l => l.includes('担当者のままになっているか、古い版の宣言コメントが残っていることがあります') && l.includes('拾いません')));
   // With nothing open, no count is claimed.
   const none = plain(m.watchRemoveLines({ repo: 'acme/widget', counts: {} }));
   assert.ok(!none.some(l => l.includes('0 件')));
@@ -506,7 +506,7 @@ test('the confirmation of a removal names the repository and says what goes and 
 test('the toast after a removal says what was left, and the busy answer says whether the watch was stopped', () => {
   assert.strictEqual(m.watchRemovedText({ repo: 'a/b', openTasks: [], claimedNotStarted: [] }), '見張りを削除しました');
   const text = m.watchRemovedText({ repo: 'a/b', openTasks: [{ number: 1, taskId: 't' }], claimedNotStarted: [4, 9] });
-  assert.ok(text.includes('1 件') && text.includes('（#1）') && text.includes('#4、#9') && text.includes('担当者のままになっていることがあります'));
+  assert.ok(text.includes('1 件') && text.includes('（#1）') && text.includes('#4、#9') && text.includes('担当者のままになっているか、古い版の宣言コメントが残っていることがあります'));
   // A task whose issue number is not known is named by its id, and records that could not be read are counted.
   const odd = m.watchRemovedText({ repo: 'a/b', openTasks: [{ number: null, taskId: 'task-x' }], claimedNotStarted: [], unreadableRecords: 2 });
   assert.ok(odd.includes('task-x') && odd.includes('2 件') && !odd.includes('GitHub に残'));

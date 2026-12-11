@@ -246,6 +246,7 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
             check,
             decision: Decision::None,
             claiming: None,
+            assigned_as: None,
             write_checked: write_access_checked,
             extra: Default::default(),
         };
