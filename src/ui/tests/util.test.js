@@ -158,3 +158,17 @@ test('a link of any length is a link: a 4096-character address, and a query with
     assert.deepStrictEqual(got, href(vm.runInContext('esc', ctx)(text)), text);
   }
 });
+
+test('a link whose address has a bracketed host is a link, and https:// with nothing after it is not', () => {
+  assert.ok(md('[local](http://[::1]:8080/readme.md)').includes('href="http://[::1]:8080/readme.md"'));
+  assert.ok(md('[v6](https://[2001:db8::1]/)').includes('href="https://[2001:db8::1]/"'));
+  assert.ok(md('[bare](http://[::1])').includes('<a '));
+  for (const text of ['[x](https://)', '[x](http://)', '[x](https://[)', '[x](https://[])', '[x](https://[zz]/)']) assert.ok(!md(text).includes('<a '), text);
+  const long = `[a](https://[::1]/${'p'.repeat(5000)})`;
+  assert.ok(md(long).includes('<a '));
+  for (const line of ['[a](https://['.repeat(80000), '[a](http://[::1'.repeat(70000), '[::1]('.repeat(170000)]) {
+    const started = Date.now();
+    md(line);
+    assert.ok(Date.now() - started < 1500, `${line.slice(0, 12)}: ${Date.now() - started} ms`);
+  }
+});

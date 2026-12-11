@@ -95,17 +95,17 @@ const TERMINAL_URL = /(https?|HTTPS?):\/\/(?:[^\s"'!*(){}|\\^<>`]|\([^\s"'!*(){}
    (b) an enclosure, an opening `(`, `[`, `<`, quote or backtick with its matching closer, which is taken off whole and nothing more is taken
    off its inside (`"docs/a.md,"` is not a path: the comma is part of the name); (c) at most one `:line` or `:line:col`, which is stripped
    inside an enclosure too (`(docs/a.md:12).` is `docs/a.md`). What is left must end in `.md`, be at most 1024 characters, hold no `://` (a URL
-   is the web-links addon's, so one click does not open two things), no quote, backtick or backslash (an apostrophe inside, as in
+   is the web-links addon's, so one click does not open two things), no quote or backtick (an apostrophe inside, as in
    `team's-notes.md`, is part of a name), and not start with `~` (which is not expanded) or with a bracket that was not closed. A word that is
    not all that gives no link, never a part of it: a link to a different file than the one printed is worse than none. So a path in quotes
-   with a space in it has none, nor has a word after a backslash (`docs/release\ notes.md`: the space belongs to the name).
+   with a space in it has none, and a line with a backslash in it has none at all (`docs/release\ notes.md`: the space belongs to the name).
    Whether it is a file in the session's worktree is the server's to say. */
 const TERMINAL_PATH_MAX = 1024;
 const TERMINAL_CLOSERS = { '(': ')', '[': ']', '<': '>', '"': '"', "'": "'", '`': '`' };
 
 /* The part of `word` that is the path, as `[from, to)`, or null. */
 function terminalPathOf(word) {
-  if (word.length > TERMINAL_PATH_MAX || word.includes('\\')) return null;
+  if (word.length > TERMINAL_PATH_MAX) return null;
   const closer = TERMINAL_CLOSERS[word[0]];
   let from = 0;
   let to = word.length;
@@ -135,53 +135,46 @@ function terminalWordEnd(word) {
 }
 
 /* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
+   A backslash anywhere in the text means no link at all: it escapes a space or a quote, and where a word ends is then not what it seems.
    A word that starts with a quote or a backtick and does not end with it opens a quoted run: the words up to the one that ends with that
    character are the inside of one quoted thing (`"docs/old draft.md notes.md"`), and give nothing, nor does everything after a quote that is
-   never closed. A backslash in a quoted run may escape its closing quote, so such a run is not trusted and nothing after it is a link. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
+   never closed. Only a quote at the start of a word opens one (an apostrophe in `team's` does not). `edges` says that the text is cut at its
    start or its end (`{ top, bottom }`). A cut at the start may be inside a quote, which cannot be known, so the text gives nothing at all; a cut
    at the end may be inside a word, so the last word gives nothing. */
 function terminalMarkdownPaths(text, { top = false, bottom = false } = {}) {
   const source = String(text);
   const found = [];
-  if (top) return found;
+  if (top || source.includes('\\')) return found;
   let quote = '';
-  // Whether the word before ended in a backslash: it escaped the space, so this word is the rest of one name.
-  let escaped = false;
   for (const m of source.matchAll(/\S+/g)) {
     const word = m[0];
-    const continued = escaped;
-    escaped = word.endsWith('\\');
     const end = terminalWordEnd(word);
     if (quote) {
-      // A backslash in a quoted run may escape the quote that would close it, so the run cannot be trusted to close where it seems to: nothing
-      // after it on the line is a link.
-      if (word.includes('\\')) break;
       if (end > 0 && word[end - 1] === quote) quote = '';
       continue;
     }
     if ('"\'`'.includes(word[0]) && !(end > 1 && word[end - 1] === word[0])) {
-      if (word.includes('\\')) break;
       quote = word[0];
       continue;
     }
-    if (continued || (bottom && m.index + word.length === source.length)) continue;
+    if (bottom && m.index + word.length === source.length) continue;
     const span = terminalPathOf(word);
     if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
   }
   return found;
 }
 
-/* Whether a buffer row is full to its last cell, as far as can be told: something was printed in it (a space too), or it ends in the one empty cell
-   a wide character left when it did not fit (`next` is the row that follows). tmux repaints a long line with explicit cursor positions, so
-   rows it split are not marked wrapped, and a full row may go on in the next. */
+/* Whether a buffer row may go on in the next, as far as can be told. It does if (a) something was printed in its last cell (a space too) or
+   that cell is the second half of a wide character, or (b) its last cell is empty, the cell before it holds a printed character (a space too), and
+   the next row starts with a wide character: the empty cell a wide character leaves when it did not fit. A short row is not that, however
+   the next one starts, and links as any line. tmux repaints a long line with explicit cursor positions, so the rows it split are not marked
+   wrapped. `next` is the row that follows. */
 function terminalRowFull(line, next) {
   const last = line.getCell(line.length - 1);
   if (!last) return false;
-  // The second half of a wide character: the character is there.
-  if (last.getWidth() === 0) return true;
-  // A printed space counts: tmux may have written it as part of a name that goes on in the next row. Only an empty cell is blank.
-  if (last.getChars() !== '') return true;
-  return terminalPadded(line, next);
+  if (last.getWidth() === 0 || last.getChars() !== '') return true;
+  const before = line.length > 1 ? line.getCell(line.length - 2) : null;
+  return !!before && (before.getWidth() === 0 || before.getChars() !== '') && next?.getCell(0)?.getWidth() === 2;
 }
 
 /* Whether the row ends in the one empty cell that a wide character left when it did not fit and went to `next` (the row after, wrapped or not):

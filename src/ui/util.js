@@ -170,8 +170,8 @@ function md(src, opts = {}) {
       .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       // Neither part holds a bracket, so each `[` is looked at as far as the next bracket and each address as far as the next bracket, space or
       // `)`, and no further: a line of unmatched `[` (or of `[a](https://` with no end) costs time in proportion to its length, not its square. The
-      // length of a link is not limited.
-      .replace(/\[([^\[\]]+)\]\((https?:\/\/[^\s)\[\]]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      // length of a link is not limited. One bracketed host right after the scheme is allowed (`http://[::1]:8080/`), and something has to follow `//`.
+      .replace(/\[([^\[\]]+)\]\((https?:\/\/(?:\[[0-9A-Fa-f:.]+\][^\s)\[\]]*|[^\s)\[\]]+))\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   }
 
   let nonBlank = -1;

@@ -148,15 +148,16 @@ function fakeLine(text, cols = 40, isWrapped = false) {
   return { length: cols, isWrapped, getCell: x => cells[x] };
 }
 const linksOf = (line, onPath = () => {}) => {
-  const lines = [fakeLine('x'), line];
+  // The one row of the buffer, which has nothing above or below it to be a part of.
+  const lines = [line];
   let got;
-  load(true).provider({ buffer: { active: { getLine: y => lines[y] } } }, onPath).provideLinks(2, l => { got = l; });
+  load(true).provider({ buffer: { active: { getLine: y => lines[y] } } }, onPath).provideLinks(1, l => { got = l; });
   return got;
 };
 
 test('a link covers the cells of its path, 1-based and end included', () => {
   const [link] = linksOf(fakeLine('see docs/a.md now'));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(link.range)), { start: { x: 5, y: 2 }, end: { x: 13, y: 2 } });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(link.range)), { start: { x: 5, y: 1 }, end: { x: 13, y: 1 } });
   assert.strictEqual(link.text, 'docs/a.md');
   assert.strictEqual(linksOf(fakeLine('nothing here')), undefined);
 });
@@ -164,10 +165,10 @@ test('a link covers the cells of its path, 1-based and end included', () => {
 test('a wide character takes two cells, so a path after Japanese text is found in the cells where it is, and its own wide characters are covered whole', () => {
   // 「設計を」 is six cells, then a space: the path starts at the eighth cell.
   const [after] = linksOf(fakeLine('設計を docs/a.md'));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(after.range)), { start: { x: 8, y: 2 }, end: { x: 16, y: 2 } });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(after.range)), { start: { x: 8, y: 1 }, end: { x: 16, y: 1 } });
   // 設計.md: two wide characters (four cells) and `.md`: seven cells.
   const [own] = linksOf(fakeLine('x 設計.md'));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(own.range)), { start: { x: 3, y: 2 }, end: { x: 9, y: 2 } });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(own.range)), { start: { x: 3, y: 1 }, end: { x: 9, y: 1 } });
   assert.strictEqual(own.text, '設計.md');
 });
 
@@ -456,14 +457,15 @@ test('the punctuation is taken off in a fixed order, each once: sentence marks, 
   assert.deepStrictEqual({ start: m.start, end: m.end }, { start: 3, end: 12 });
 });
 
-test('a space that a backslash escapes belongs to the name: that word and the ones chained to it give no link', () => {
-  assert.deepStrictEqual(found('cat docs/release\\ notes.md'), []);
-  assert.deepStrictEqual(found('cat docs/a\\ b\\ c.md'), []);
-  assert.deepStrictEqual(found('cat docs/a\\ b\\ c.md d/e.md'), ['d/e.md']);
-  assert.deepStrictEqual(found('cat dir\\ with\\ spaces/notes.md'), []);
-  assert.deepStrictEqual(found('C:\\docs\\a.md'), []);
-  assert.deepStrictEqual(found('echo a\\ b.md; cat x/y.md'), ['x/y.md']);
+test('a line with a backslash in it gives no link at all, wherever the backslash is', () => {
+  for (const text of ['cat docs/release\\ notes.md', 'cat docs/a\\ b\\ c.md', 'cat docs/a\\ b\\ c.md d/e.md', 'cat dir\\ with\\ spaces/notes.md', 'C:\\docs\\a.md',
+    'echo a\\ b.md; cat x/y.md', 'x/y.md \\', '\\ x/y.md', 'cat "docs/a\\" draft.md final.md"', 'cat "docs/old a\\" draft.md final.md"',
+    'cat "docs/old a\\" draft.md" final.md', "cat 'docs/old a\\' draft.md final.md'", 'cat "a\\ b.md" x/y.md', 'p/q.md cat "docs/old a\\" draft.md']) {
+    assert.deepStrictEqual(found(text), [], text);
+  }
+  // Without one the same shapes link as before.
   assert.deepStrictEqual(found('docs/a.md docs/b.md'), ['docs/a.md', 'docs/b.md']);
+  assert.deepStrictEqual(found('cat "docs/old a" draft.md'), ['draft.md']);
 });
 
 /* tmux paints a long line with explicit cursor positions (CSI row;col H), so the rows it splits are not marked wrapped. */
@@ -511,16 +513,6 @@ test('a line that tmux may have split gives no link on either row: a half before
   assert.deepStrictEqual(Array.from(await realLinks(12, apart, 3) ?? [], l => l.text), ['docs/a.md']);
 });
 
-test('a backslash in a quoted run means it cannot be trusted to close: nothing after it on the line is a link', () => {
-  assert.deepStrictEqual(found('cat "docs/old a\\" draft.md final.md"'), []);
-  assert.deepStrictEqual(found('cat "docs/old a\\" draft.md" final.md'), []);
-  assert.deepStrictEqual(found("cat 'docs/old a\\' draft.md final.md'"), []);
-  assert.deepStrictEqual(found('cat "a\\ b.md" x/y.md'), []);
-  // Before it, a whole word is still a link; a run without a backslash closes as before.
-  assert.deepStrictEqual(found('p/q.md cat "docs/old a\\" draft.md'), ['p/q.md']);
-  assert.deepStrictEqual(found('cat "docs/old a" draft.md'), ['draft.md']);
-});
-
 test('a printed space in the last column is a full row: the quote may go on in the next', async () => {
   // 12 columns: `cat "docs/a ` ends in a printed space and `draft.md z"` is the rest of the quoted name.
   const text = `${at(1, 'cat "docs/a ')}${at(2, 'draft.md z"')}`;
@@ -531,4 +523,20 @@ test('a printed space in the last column is a full row: the quote may go on in t
   assert.deepStrictEqual(Array.from(short ?? [], l => l.text), ['draft.md']);
   const lines = await realLinks(12, 'see docs/a.md\r\nx draft.md', 1);
   assert.deepStrictEqual(Array.from(lines ?? [], l => l.text), ['docs/a.md']);
+});
+
+test('a row that ends in an empty cell after a printed character, before a wide character, is possibly split: a printed space too', async () => {
+  // 15 columns: `cat "docs/old ` ends in a printed space at column 14, and `設.md z"` is on row 2, which tmux did not mark as wrapped.
+  const text = `${at(1, 'cat "docs/old ')}${at(2, '設.md z"')}`;
+  assert.strictEqual(await realLinks(15, text, 1), undefined);
+  assert.strictEqual(await realLinks(15, text, 2), undefined);
+  // A short row above a row that starts wide is not possibly split: the Japanese row links, and so does the short one.
+  const short = `${at(1, 'see a/b.md')}${at(2, '設計.md')}`;
+  assert.deepStrictEqual(Array.from(await realLinks(20, short, 1) ?? [], l => l.text), ['a/b.md']);
+  assert.deepStrictEqual(Array.from(await realLinks(20, short, 2) ?? [], l => l.text), ['設計.md']);
+  const blank = `${at(1, 'x')}${at(2, '設計.md')}`;
+  assert.deepStrictEqual(Array.from(await realLinks(20, blank, 2) ?? [], l => l.text), ['設計.md']);
+  // Rows that no wide character follows, and that are not full, link.
+  const plain = await realLinks(20, `${at(1, 'x')}${at(2, 'a/b.md')}`, 2);
+  assert.deepStrictEqual(Array.from(plain ?? [], l => l.text), ['a/b.md']);
 });
