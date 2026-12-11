@@ -19,6 +19,13 @@ const cutActions = re => {
   assert.ok(m, `not found: ${re}`);
   return m[0];
 };
+// The page's own restart tracking, cut from sessions-start.js.
+const sessionsStart = fs.readFileSync(path.join(__dirname, '..', 'sessions-start.js'), 'utf8');
+const cutStart = re => {
+  const m = sessionsStart.match(re);
+  assert.ok(m, `not found: ${re}`);
+  return m[0];
+};
 const ctx = vm.createContext({
   boards: [],
   STATE_ORDER: { working: 0, waiting: 1, done: 2 }, stampSecs: () => 0,
@@ -32,6 +39,9 @@ const ctx = vm.createContext({
   httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null),
 });
 vm.runInContext([
+  cutStart(/^const RESTART_MS = [^\n]*;/m),
+  cutStart(/^const hubRestarting = [^\n]*;/m),
+  cutStart(/^function restartPending[\s\S]*?^}/m),
   cutActions(/^const hubWake = [^\n]*;/m),
   cutActions(/^const HUB_WAKE_TITLE = [^\n]*;/m),
   cutActions(/^function hubWakeBlocked[\s\S]*?^}/m),
@@ -81,6 +91,7 @@ vm.runInContext([
   cut(/^const WORK_HUB_WORD = [\s\S]*?\};/m),
   cut(/^const workHubWord = [^\n]*;/m),
   cut(/^function workRepoHubChips[\s\S]*?^}/m),
+  cut(/^const workHubRunning = [^\n]*;/m),
   cut(/^function workPlaceHubChips[\s\S]*?^}/m),
   cut(/^const WORK_GLYPH = \{[\s\S]*?^\};/m),
   cut(/^const workPercent = [^\n]*;/m),
@@ -99,6 +110,8 @@ vm.runInContext([
   cut(/^function reviewMiddleEmptyHtml[\s\S]*?^}/m),
   cut(/^const workInboxHtml = [\s\S]*?^\]\.filter\(Boolean\);/m),
   cut(/^const workMergedEnd = [^\n]*;/m),
+  cut(/^const workMetaSpan = [^\n]*;/m),
+  cut(/^const workOfMark = [^\n]*;/m),
   cut(/^function workTurnRowHtml[\s\S]*?^}/m),
   cut(/^function workRowHtml[\s\S]*?^}/m),
   cut(/^function workTermTitleHtml[\s\S]*?^}/m),
@@ -966,7 +979,9 @@ test('a task on a parent-task hub\'s board is grouped under the parent that hub 
   const named = { ...trow('named', '#2'), repo, hubSlug: 'b-own' };
   // A parent-task hub whose parent the document does not list leaves the task to what it names.
   const orphan = { ...trow('orphan'), repo, hubSlug: 'b-p9' };
-  const [repoNode] = plain(run('workTreeByParent(rows, new Map(), [repo])', { rows: [onHub, onOwn, named, orphan], repo }));
+  // The hub that runs the parent is running: a parent whose hub is not has no group (#1037).
+  const running = new Map([[repo, [chip('p1', true, '#2', 'b-p1')]]]);
+  const [repoNode] = plain(run('workTreeByParent(rows, running, [repo])', { rows: [onHub, onOwn, named, orphan], running, repo }));
   const keys = repoNode.items.map(n => [n.key, n.rows.map(r => r.key)]);
   assert.deepStrictEqual(keys, [['none:acme/a', ['orphan', 'plain']], ['parent:acme/a/#2', ['asked', 'named']]]);
 });
@@ -1575,4 +1590,92 @@ test('a state chip escapes its text in its title and its body', () => {
     const html = run('workChipHtml(cls, text)', { cls: 'wk-line ask', text: 'Bash: echo "<a & b>"', esc: realEsc });
     assert.strictEqual(html, '<span class="wk-line ask" title="Bash: echo &quot;&lt;a &amp; b&gt;&quot;">Bash: echo &quot;&lt;a &amp; b&gt;&quot;</span>');
   } finally { ctx.esc = was; }
+});
+
+/* ── a parent whose hub is not running has no group (#1037) ── */
+const hubsA = [hubInfo('own', false), hubInfo('p1', true, '#2')];
+const repoH = { nwo: 'acme/a', carrier: 'b-own', hubs: hubsA, parents: [{ key: '#2', hub: 'b-p1', number: 2, title: 'Parent <two>' }] };
+const trowH = (id, parent, repo = repoH) => ({ ...trow(id, parent), repo });
+const treeH = (rows, chips, repo = repoH) => plain(run('workTreeByParent(rows, byRepo, repos)', { rows, byRepo: new Map([[repo, chips]]), repos: [repo] }))[0].items;
+const stopped = (c, extra = {}) => ({ ...c, s: { present: false }, st: 'stopped', ...extra });
+
+test('a parent whose hub is running keeps its group, headed by the chip', () => {
+  const p1 = chip('p1', true, '#2', 'b-p1');
+  const [none, parent] = treeH([trowH('t1', '#2'), trowH('t2')], [chip('own', false), p1]);
+  assert.strictEqual(parent.kind, 'parent');
+  assert.strictEqual(parent.head.id, 'p1');
+  assert.deepStrictEqual(parent.items.map(i => [i.row.key, i.of]), [['t1', undefined]]);
+  assert.deepStrictEqual(none.items.map(i => i.row.key), ['t2']);
+  // A hub the page restarted counts as running until the new process shows, and for no longer than RESTART_MS.
+  const gone = { ...p1, s: { present: false } };
+  const restart = at => { run('hubRestarting.clear(); hubRestarting.set("p1", { pid: 1, at })', { at }); return treeH([trowH('t1', '#2')], [gone]).map(n => n.kind); };
+  try {
+    assert.deepStrictEqual(restart(Date.now()), ['parent']);
+    assert.deepStrictEqual(restart(Date.now() - run('RESTART_MS', {}) - 1), ['hub']);
+  } finally {
+    run('hubRestarting.clear()', {});
+  }
+});
+
+test('a parent whose hub is stopped has no group: its children join the own group, marked with the parent, and its chip is a named row', () => {
+  const p1 = stopped(chip('p1', true, '#2', 'b-p1', 1));
+  const items = treeH([trowH('t1', '#2'), trowH('t0'), trowH('t3', '#2')], [chip('own', false), p1]);
+  assert.deepStrictEqual(items.map(n => n.kind), ['hub']);
+  const [none] = items;
+  assert.strictEqual(none.key, 'none:acme/a');
+  assert.deepStrictEqual(none.items.map(i => [i.row.key, !!i.named, i.of?.key]), [['b-p1/hub:p1', true, undefined], ['t0', false, undefined], ['t1', false, '#2'], ['t3', false, '#2']]);
+  assert.strictEqual(none.items[2].of.repo.nwo, 'acme/a');
+  assert.deepStrictEqual(none.rows.map(r => r.key), ['t0', 't1', 't3']);
+  // With no chip, the children are alone in the group; with no loose rows either, the group still exists for them.
+  const alone = treeH([trowH('t1', '#2')], []);
+  assert.deepStrictEqual(alone.map(n => [n.kind, n.items.map(i => i.of?.key)]), [['hub', ['#2']]]);
+});
+
+test('two parents sharing one running hub slug both stay groups; with it stopped both dissolve', () => {
+  const repo = { ...repoH, parents: [{ key: '#2', hub: 'b-p1', number: 2 }, { key: '#5', hub: 'b-p1', number: 5 }] };
+  const rows = [trowH('t1', '#2', repo), trowH('t5', '#5', repo)];
+  const running = chip('p1', true, '#2', 'b-p1');
+  // Only one of the two gets the chip; the other is kept all the same, as the hub is running.
+  const keyless = { ...running, hub: { ...running.hub, key: null } };
+  assert.deepStrictEqual(treeH(rows, [keyless], repo).map(n => n.kind), ['parent', 'parent']);
+  // A chip keyed for one of them judges the hub the same way: #2 is headed by it, #5 by nothing.
+  const keyed = treeH(rows, [running], repo);
+  assert.deepStrictEqual(keyed.map(n => [n.kind, n.head?.id ?? null]), [['parent', 'p1'], ['parent', null]]);
+  assert.deepStrictEqual(treeH(rows, [stopped(running)], repo).map(n => n.kind), ['hub']);
+});
+
+test('a parent run by the own hub and a missing parent are not dissolved', () => {
+  const repo = { ...repoH, parents: [{ key: '#2', hub: 'b-own', number: 2 }] };
+  assert.deepStrictEqual(treeH([trowH('t1', '#2', repo)], [stopped(chip('own', false))], repo).map(n => n.kind), ['hub', 'parent']);
+  const missing = treeH([trowH('t9', '#9')], [stopped(chip('p1', true, '#2', 'b-p1'))]);
+  assert.deepStrictEqual(missing.map(n => [n.kind, n.parent?.missing]), [['hub', undefined], ['parent', true]]);
+  // A parent with no hub chip at all is not running either.
+  assert.deepStrictEqual(treeH([trowH('t1', '#2')], [chip('own', false)]).map(n => n.kind), ['hub']);
+});
+
+test('a row listed away from its parent says whose it is: the title cut by the stylesheet, the same in the tooltip (no number)', () => {
+  const plainEsc = ctx.esc;
+  ctx.esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  try {
+    const parent = { key: '#2', number: 2, title: 'Parent <two>' };
+    const html = run('workItemHtml(r, "tree", false, null, p)', { r: plainRow(), p: parent });
+    assert.ok(html.includes('<span class="wk-of" title="親タスク: Parent &lt;two&gt;">親: Parent &lt;two&gt;</span>'));
+    assert.ok(!itemHtml(plainRow()).includes('wk-of'));
+    const keyOnly = run('workItemHtml(r, "tree", false, null, p)', { r: plainRow(), p: { key: '#7' } });
+    assert.ok(keyOnly.includes('title="親タスク: #7">親: #7</span>'));
+    // A row that is new (wrapped, with its read button) and a turn row carry it too.
+    assert.ok(run('workItemHtml(r, "tree", false, null, p)', { r: plainRow({ cls: 'new' }), p: parent }).includes('wk-of'));
+    const turn = { entry: {}, task: { pr: 'x', title: 'T' }, live: [], data: { now: 1 }, key: 'k', st: 'waiting', turn: true };
+    assert.ok(run('workItemHtml(r, "tree", false, null, p)', { r: turn, p: parent }).includes('>親: Parent &lt;two&gt;</span>'));
+    assert.ok(!run('workItemHtml(r, "tree")', { r: turn }).includes('wk-of'));
+  } finally {
+    ctx.esc = plainEsc;
+  }
+});
+
+test('the chips of dissolved parents stay in the order of the repository chips', () => {
+  const p2 = stopped(chip('p2', true, '#2', 'b-p2')), p5 = stopped(chip('p5', true, '#5', 'b-p5'));
+  const repo = { ...repoH, hubs: [hubInfo('own', false), hubInfo('p2', true, '#2'), hubInfo('p5', true, '#5')], parents: [{ key: '#2', hub: 'b-p2' }, { key: '#5', hub: 'b-p5' }] };
+  const [none] = treeH([trowH('t1', '#2', repo)], [chip('own', false), p2, p5], repo);
+  assert.deepStrictEqual(none.items.map(i => [i.row.id, !!i.named]), [['p2', true], ['p5', true], ['t1', false]]);
 });
