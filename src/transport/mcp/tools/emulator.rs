@@ -103,11 +103,11 @@ fn run(
             serde_json::to_value(&overview).map_err(|e| format!("cannot serialize: {e}"))
         }
         "launch" => {
-            emulator::launch(env, &LAUNCHES, avd)
+            let started = emulator::launch(env, &LAUNCHES, avd)
                 .map_err(|refused| wording::emulator_refused(&refused).to_string())?;
-            waited(env, avd, timeout)
+            waited(env, avd, timeout, Some(started))
         }
-        "wait" => waited(env, avd, timeout),
+        "wait" => waited(env, avd, timeout, None),
         _ => {
             let outcome = emulator::stop(env, text_param(args, "id").unwrap_or_default());
             wording::emulator_stopped(&outcome)
@@ -122,11 +122,18 @@ fn waited(
     env: &crate::board::emulator::Env,
     avd: &str,
     timeout: std::time::Duration,
+    started: Option<crate::board::emulator::Started>,
 ) -> Result<Value, String> {
     use crate::board::emulator::{self, LAUNCHES};
-    emulator::wait(env, &LAUNCHES, avd, timeout, emulator::POLL_EVERY)
-        .map(|outcome| wording::emulator_wait_json(avd, &outcome))
-        .map_err(|e| wording::emulator_wait_error(&e).to_string())
+    // After a launch the wait follows that start; otherwise it takes the AVD's emulator, whoever started it.
+    match started {
+        Some(started) => {
+            emulator::wait_for_start(env, &LAUNCHES, avd, started, timeout, emulator::POLL_EVERY)
+        }
+        None => emulator::wait(env, &LAUNCHES, avd, timeout, emulator::POLL_EVERY),
+    }
+    .map(|outcome| wording::emulator_wait_json(avd, &outcome))
+    .map_err(|e| wording::emulator_wait_error(&e).to_string())
 }
 
 #[cfg(not(unix))]

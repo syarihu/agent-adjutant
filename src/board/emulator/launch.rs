@@ -8,6 +8,12 @@ use std::time::Duration;
 /// How often a started emulator's waiter looks for it in discovery.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 
+/// A start that was made: its attempt, which names it for the wait that follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Started {
+    pub attempt: u64,
+}
+
 /// Why an AVD was not started.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -33,7 +39,7 @@ pub enum Refused {
 
 /// Start the AVD `avd` and note it in `launches`. The start is under way when this returns `Ok`:
 /// whether the emulator came up is for the overview to say.
-pub fn launch(env: &Env, launches: &'static Launches, avd: &str) -> Result<(), Refused> {
+pub fn launch(env: &Env, launches: &'static Launches, avd: &str) -> Result<Started, Refused> {
     if !emulator::valid_id(avd) {
         return Err(Refused::BadName);
     }
@@ -66,6 +72,7 @@ pub fn launch(env: &Env, launches: &'static Launches, avd: &str) -> Result<(), R
         &env.logs,
         watch,
     )
+    .map(|attempt| Started { attempt })
     .map_err(|r| match r {
         avd::Refusal::Unknown => Refused::Unknown,
         avd::Refusal::Running => Refused::Running,
@@ -88,7 +95,7 @@ mod tests {
     fn launching_answers_by_what_came_of_it() {
         let d = dirs(1, true);
         let launches = leak();
-        assert_eq!(launch(&d.env, launches, "Tablet_API_35"), Ok(()));
+        assert!(launch(&d.env, launches, "Tablet_API_35").is_ok());
         assert_eq!(
             launch(&d.env, launches, "Tablet_API_35"),
             Err(Refused::Launching)
@@ -140,7 +147,7 @@ mod tests {
         std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
         d.env.binary = Some(bad);
         let launches = leak();
-        assert_eq!(launch(&d.env, launches, "Tablet_API_35"), Ok(()));
+        assert!(launch(&d.env, launches, "Tablet_API_35").is_ok());
         let until = std::time::Instant::now() + Duration::from_secs(10);
         let failed = loop {
             let body = overview(&d.env, launches).unwrap();

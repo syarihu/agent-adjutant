@@ -22,10 +22,13 @@ pub fn ls(args: &EmulatorLsArgs) -> Result<i32, String> {
 pub fn launch(args: &EmulatorLaunchArgs) -> Result<i32, String> {
     use crate::board::emulator::{self, LAUNCHES};
     let env = imp::env();
-    if let Err(refused) = emulator::launch(&env, &LAUNCHES, &args.avd) {
-        eprintln!("{}", wording::emulator_refused(&refused));
-        return Ok(1);
-    }
+    let started = match emulator::launch(&env, &LAUNCHES, &args.avd) {
+        Ok(started) => started,
+        Err(refused) => {
+            eprintln!("{}", wording::emulator_refused(&refused));
+            return Ok(1);
+        }
+    };
     if args.no_wait {
         println!("started {}", args.avd);
         return Ok(0);
@@ -36,6 +39,7 @@ pub fn launch(args: &EmulatorLaunchArgs) -> Result<i32, String> {
         std::time::Duration::from_secs(args.timeout),
         emulator::POLL_EVERY,
         false,
+        Some(started),
     ))
 }
 
@@ -47,6 +51,7 @@ pub fn wait(args: &EmulatorWaitArgs) -> Result<i32, String> {
         std::time::Duration::from_secs(args.timeout),
         crate::board::emulator::POLL_EVERY,
         args.json,
+        None,
     ))
 }
 
@@ -111,9 +116,16 @@ mod imp {
         timeout: Duration,
         poll: Duration,
         json: bool,
+        started: Option<emulator::Started>,
     ) -> Result<(String, i32), String> {
-        let outcome = emulator::wait(env, &emulator::LAUNCHES, avd, timeout, poll)
-            .map_err(|e| wording::emulator_wait_error(&e).to_string())?;
+        // After a launch the wait follows that start; otherwise it takes the AVD's emulator, whoever started it.
+        let outcome = match started {
+            Some(started) => {
+                emulator::wait_for_start(env, &emulator::LAUNCHES, avd, started, timeout, poll)
+            }
+            None => emulator::wait(env, &emulator::LAUNCHES, avd, timeout, poll),
+        }
+        .map_err(|e| wording::emulator_wait_error(&e).to_string())?;
         let code = match outcome {
             WaitOutcome::Booted(_) | WaitOutcome::Running(_) => 0,
             WaitOutcome::Booting => 3,
@@ -211,6 +223,7 @@ mod imp {
                 Duration::ZERO,
                 Duration::from_millis(10),
                 false,
+                None,
             )
             .unwrap();
             assert_eq!(code, 1, "{text}");
@@ -221,6 +234,7 @@ mod imp {
                 Duration::ZERO,
                 Duration::from_millis(10),
                 true,
+                None,
             )
             .unwrap();
             assert_eq!(code, 1);

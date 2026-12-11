@@ -533,12 +533,13 @@ pub fn launch(
     log_dir: &Path,
     watch: Watch,
 ) -> Result<(), Refusal> {
-    launch_in(launches, None, binary, name, known, running, log_dir, watch)
+    launch_in(launches, None, binary, name, known, running, log_dir, watch).map(|_| ())
 }
 
 /// `launch`, and the start is written down as a claim in `claims` (when given), so that other processes see it:
 /// one that holds the AVD there refuses this start, and counts with this table's own towards the starts under way.
 /// A claims directory that cannot be listed is `Discovery`: what the other processes have under way is not known.
+/// The attempt's number is returned: it names this start for the wait that follows it.
 #[allow(clippy::too_many_arguments)]
 pub fn launch_in(
     launches: &'static Launches,
@@ -549,7 +550,7 @@ pub fn launch_in(
     running: &[String],
     log_dir: &Path,
     watch: Watch,
-) -> Result<(), Refusal> {
+) -> Result<u64, Refusal> {
     if !known.iter().any(|k| k == name) {
         return Err(Refusal::Unknown);
     }
@@ -710,7 +711,7 @@ pub fn launch_in(
         watch_child();
         launches.child_gone(&gone, attempt);
     });
-    Ok(())
+    Ok(attempt)
 }
 
 // ── claims ───────────────────────────────────────────────────────────
@@ -765,6 +766,17 @@ fn now_secs() -> u64 {
 
 fn claim_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.json"))
+}
+
+/// Where the child of this process's latest start of an AVD stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChildState {
+    /// It has ended, and this is how.
+    Ended(String),
+    /// This process holds it and has not seen it end.
+    Held,
+    /// There is none of this process's, or it is not known to be held.
+    Unknown,
 }
 
 /// What the claim file of an AVD amounts to.
@@ -1053,12 +1065,33 @@ impl Launches {
         }
     }
 
-    /// This process's latest start of `name` has a child that this process holds and has not yet seen end, whatever
-    /// the table's row says of it (a look at discovery that finds the emulator clears the row).
-    pub fn child_pending(&self, name: &str) -> bool {
+    /// Where the child of this process's latest start of `name` stands, read as one: the end that was recorded for it,
+    /// or that this process holds it and has not seen it end. (The waiter records the end before it lets go of the
+    /// child, so one read never sees neither.)
+    pub fn child_state(&self, name: &str) -> ChildState {
         let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         let children = self.children.lock().unwrap_or_else(|e| e.into_inner());
-        latest.get(name).is_some() && children.get(name) == latest.get(name)
+        let ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        let attempt = latest.get(name);
+        match (attempt, ended.get(name)) {
+            (Some(a), Some((e, text))) if a == e => ChildState::Ended(text.clone()),
+            (Some(a), _) if children.get(name) == Some(a) => ChildState::Held,
+            _ => ChildState::Unknown,
+        }
+    }
+
+    /// The end of the child of start `attempt` of `name`, if that is the latest start and it has ended.
+    pub fn ended_text_of(&self, name: &str, attempt: u64) -> Option<String> {
+        let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if latest.get(name) != Some(&attempt) {
+            return None;
+        }
+        self.ended
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .filter(|(a, _)| *a == attempt)
+            .map(|(_, text)| text.clone())
     }
 
     fn child_started(&self, name: &str, attempt: u64) {
@@ -1077,6 +1110,7 @@ impl Launches {
     }
 
     /// How the child of this process's latest start of `name` ended, if it has.
+    #[cfg(test)]
     pub fn ended_text(&self, name: &str) -> Option<String> {
         let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         self.ended
@@ -1110,22 +1144,26 @@ impl Launches {
         }
     }
 
-    /// `view`, but a failure of this process is dropped once the claim file that was written for it is gone or is
-    /// another start's: it was dismissed elsewhere or replaced, and is not shown again from here.
+    /// `view`, but a failure of this process is not shown while the claim file that was written for it is gone or is
+    /// another start's: it was dismissed elsewhere or has been replaced.
     pub fn own_view(&self, name: &str, claims: &Path) -> LaunchView {
-        {
-            let mut table = self.lock();
-            if let Some(Launch::Failed { claim: Some(t), .. }) = table.get(name) {
-                let started = t.clone();
-                // Gone or another start's, and nothing less: a file that cannot be read now may be read next time.
-                let superseded = match std::fs::read(claim_path(claims, name)) {
-                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-                    Ok(bytes) => serde_json::from_slice::<Claim>(&bytes)
-                        .is_ok_and(|c| !(c.is_ours() && c.log == started)),
-                };
-                if superseded {
-                    table.remove(name);
-                }
+        let attempt_claim = match self.lock().get(name) {
+            Some(Launch::Failed {
+                claim: Some(log), ..
+            }) => Some(log.clone()),
+            _ => None,
+        };
+        if let Some(log) = attempt_claim {
+            // Hidden while the file is gone or is another start's, and only hidden: if the claim of this attempt is the
+            // file again (a refused retry puts it back), the failure is shown again. A file that cannot be read now
+            // may be read next time, and does not hide it.
+            let hidden = match std::fs::read(claim_path(claims, name)) {
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                Ok(bytes) => serde_json::from_slice::<Claim>(&bytes)
+                    .is_ok_and(|c| !(c.is_ours() && c.log == log)),
+            };
+            if hidden {
+                return LaunchView::default();
             }
         }
         self.view(name)
@@ -2530,12 +2568,59 @@ mod tests {
         launches.undo("A", second, previous);
         assert_eq!(launches.ended_text("A").as_deref(), Some("the first one's"));
         // No child is held, so none is said to be there.
-        assert!(!launches.child_pending("A"));
+        assert_eq!(
+            launches.child_state("A"),
+            ChildState::Ended("the first one's".to_string())
+        );
         let third = launches.begin("B").unwrap();
-        assert!(!launches.child_pending("B"), "{third}");
+        assert_eq!(launches.child_state("B"), ChildState::Unknown, "{third}");
         launches.child_started("B", third);
-        assert!(launches.child_pending("B"));
+        assert_eq!(launches.child_state("B"), ChildState::Held);
         launches.child_gone("B", third);
-        assert!(!launches.child_pending("B"));
+        assert_eq!(launches.child_state("B"), ChildState::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_hidden_by_a_retrys_claim_is_shown_again_when_that_claim_is_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = dir.path().join("claims");
+        let bin = fake_emulator(dir.path(), "exit 4");
+        let launches = leak();
+        launch_in(
+            launches,
+            Some(&claims),
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        wait_until("the failure", || launches.view("A").failed.is_some());
+        let file = claim_path(&claims, "A");
+        let ours = std::fs::read(&file).unwrap();
+        // Another process starts it (its claim is the file), and then is refused and puts ours back.
+        let other = other_pid();
+        put(
+            &claims,
+            "A",
+            &claim(other, Some(dead_pid()), &dir.path().join("b.log")),
+        );
+        assert!(
+            launches
+                .view_shared("A", &claims, &[])
+                .failed
+                .is_some_and(|w| w.contains("ended before it showed up"))
+        );
+        assert_eq!(launches.own_view("A", &claims), LaunchView::default());
+        std::fs::write(&file, ours).unwrap();
+        assert!(
+            launches
+                .view_shared("A", &claims, &[])
+                .failed
+                .is_some_and(|w| w.contains("status 4"))
+        );
     }
 }

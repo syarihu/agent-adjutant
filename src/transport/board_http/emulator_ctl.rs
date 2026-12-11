@@ -103,7 +103,7 @@ mod imp {
     fn launch(env: &Env, launches: &'static Launches, body: &[u8]) -> (u16, Value) {
         let name = text_of(body, "avd");
         match emulator::launch(env, launches, &name) {
-            Ok(()) => (
+            Ok(_) => (
                 202,
                 json!({ "avd": { "name": name, "running": false, "launching": true, "failed": null } }),
             ),
