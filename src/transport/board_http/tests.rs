@@ -167,9 +167,13 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     assert!(!UI_HTML.contains("data-wk-term-act=\"qa\""));
     assert!(!UI_HTML.contains("if (act === 'qa')"));
     // The panels are registered once each, in the strip's order, and 「質問と回答」 is the first.
-    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 1);
+    // (「質問と回答」 and 「レポート」 register an object literal; 「エミュレータ」 registers its object by name.)
+    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 2);
     assert!(UI_HTML.contains("id: 'qa', icon: 'forum'"));
-    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator'];"));
+    assert!(UI_HTML.contains("id: 'reports', icon: 'description'"));
+    assert!(at("const emuSide = ") < at("const rpSide = "));
+    assert!(at(".wk-qa-layers {") < at(".wk-rp-list {"));
+    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator', 'reports'];"));
     // 「エミュレータ」 is the second: it registers its object by name after the first's, with the tabs frame loaded before it.
     assert_eq!(
         UI_HTML
