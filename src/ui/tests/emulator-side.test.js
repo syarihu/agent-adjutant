@@ -151,7 +151,7 @@ test('a name from the list is escaped', () => {
 
 test('the page\'s half keeps to the rules: streams only for visible panes, every connection closed on hide, a finger cancelled first', () => {
   const view = read('emulator-side-view.js');
-  assert.match(view, /const run = emuSide\.shown && !document\.hidden && visible\.has\(v\.id\) && v\.entry\.controllable;/);
+  assert.match(view, /const run = emuSide\.shown && emuSide\.loaded && !document\.hidden && visible\.has\(v\.id\) && v\.entry\.controllable;/);
   assert.match(view, /function emuHide\(\) \{[\s\S]*?for \(const v of emuSide\.views\.values\(\)\) \{\s*emuDisconnect\(v\);/);
   assert.match(view, /function emuDisconnect\(v\) \{\s*emuEndPress\(v, 'cancel'\);/);
   assert.match(view, /id: 'emulator'/);
@@ -175,7 +175,7 @@ test('a size is recorded only when it was sent, and a socket that has just opene
 
 test('a tab of the browser that is in the background holds no screen, and the visible ones come back with it', () => {
   const view = read('emulator-side-view.js');
-  assert.match(view, /const run = emuSide\.shown && !document\.hidden && visible\.has\(v\.id\)/);
+  assert.match(view, /const run = emuSide\.shown && emuSide\.loaded && !document\.hidden && visible\.has\(v\.id\)/);
   assert.match(view, /document\.addEventListener\('visibilitychange', \(\) => \{\s*if \(!emuSide\.shown\) return;\s*emuSync\(\);\s*if \(!document\.hidden\) emuReadList\(\);/);
 });
 
@@ -331,7 +331,7 @@ test('a list asked before a change is not applied, and the new tab is selected a
   assert.match(view, /finally \{\s*emuSide\.mutations\+\+;/);
   assert.match(view, /const asked = emuSide\.mutations;/);
   assert.match(view, /if \(asked !== emuSide\.mutations\) stale = true;\s*else if/);
-  assert.match(view, /if \(stale && gen === emuSide\.gen && emuSide\.shown\) return emuReadList\(\);/);
+  assert.match(view, /if \(\(stale \|\| emuSide\.again\) && gen === emuSide\.gen && emuSide\.shown\) \{\s*emuSide\.again = false;\s*return emuReadList\(\);/);
   assert.match(view, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*if \(mine\) emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
   assert.match(view, /emuSide\.frame\.setIds\(emIds\(list\), emuSide\.frame\.addedOn\(\)\)/);
   const dismiss = view.slice(view.indexOf('function emuDismiss'), view.indexOf('async function emuReadList'));
@@ -385,4 +385,22 @@ test('a launch that is answered after the person has gone elsewhere selects the 
   assert.match(launch, /emuSide\.frame\.place\(emPlaceholderId\(name\)\);\s*if \(mine\) emuSide\.frame\.focusTab\(emPlaceholderId\(name\)\);/);
   // `place` itself takes no focus: it only selects.
   assert.ok(!/place:[^\n]*focus/.test(read('side-tabs-view.js')));
+});
+
+test('a display that comes back is not touchable until a picture that came after is drawn, and a screen is not opened from what was kept', () => {
+  const view = read('emulator-side-view.js');
+  const note = view.slice(view.indexOf('function emuOnNote'), view.indexOf('/* The finger is lifted'));
+  // Off or on, the old picture is let go of and a decode under way is dropped; the cover says it is loading until a new picture is drawn.
+  assert.match(note, /v\.token\+\+;\s*v\.queued = null;\s*v\.bitmap\?\.close\?\.\(\);\s*v\.bitmap = null;/);
+  assert.match(note, /v\.off \? EM_DISPLAY_OFF : '画面を読み込み中…'/);
+  assert.match(view, /const run = emuSide\.shown && emuSide\.loaded && !document\.hidden && visible\.has\(v\.id\)/);
+});
+
+test('focus on a control outside the panel is not lost, and a refused launch has the list read again after it settles', () => {
+  const view = read('emulator-side-view.js');
+  const lost = view.slice(view.indexOf('function emuFocusLost'), view.indexOf('/* The keyboard goes to what is there now'));
+  assert.ok(!lost.includes('emuEl().contains'), 'an outside control counts as lost');
+  assert.match(lost, /!at \|\| at === document\.body \|\| !at\.isConnected \|\| !!at\.closest\('\[hidden\]'\)/);
+  assert.match(view, /emuSide\.again = true;\s*emuReadList\(\)\.then\(emuSchedule\);\s*return;/);
+  assert.match(view, /if \(\(stale \|\| emuSide\.again\) && gen === emuSide\.gen && emuSide\.shown\) \{\s*emuSide\.again = false;/);
 });

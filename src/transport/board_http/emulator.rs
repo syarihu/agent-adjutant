@@ -508,11 +508,13 @@ mod imp {
             let stopper = client.stopper();
             let stop = Arc::new(AtomicBool::new(false));
             let (width, height) = stream_size(device, size);
+            // Fallible: a thread that cannot be made is an error of opening the screen (which ends the view by its normal way),
+            // not a panic that leaves the writer and the page's socket behind.
             let thread = {
                 let (stop, shared) = (Arc::clone(&stop), Arc::clone(shared));
-                std::thread::spawn(move || {
-                    read_screen(client, device, (width, height), &stop, &shared)
-                })
+                std::thread::Builder::new()
+                    .spawn(move || read_screen(client, device, (width, height), &stop, &shared))
+                    .map_err(|e| grpc::Error::Transport(crate::infra::h2::Error::Io(e)))?
             };
             Ok(Screen {
                 stop,

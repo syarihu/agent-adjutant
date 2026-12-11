@@ -12,7 +12,7 @@
 /* What the panel keeps. `views` are the emulators by id (each with its pane, its connection and what the finger is doing), `list` the
    listing last read, `gen` which show it is (an answer that comes after the panel was hidden is dropped), `fetching` the show a read is
    under way for, `loaded` whether a listing has come in this show, and `wantFocus` that the keyboard is to go in when it has. */
-const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false, focusWas: null, avds: [], sdk: true, fastUntil: 0, running: [], mutations: 0 };
+const emuSide = { host: null, frame: null, views: new Map(), list: [], labels: new Map(), shown: false, gen: 0, fetching: -1, loaded: false, failed: false, timer: 0, wantFocus: false, focusWas: null, avds: [], sdk: true, fastUntil: 0, running: [], mutations: 0, again: false };
 
 /* What the panel tells the strip with ({ close, setBadge, requestWide, relayout }), once it is registered (the bottom of this file). */
 let emuStrip = null;
@@ -101,7 +101,14 @@ function emuOnNote(v, text) {
   const note = emParseNote(text);
   if (note?.type === 'display') {
     v.off = !note.on;
-    emuCover(v, v.off ? EM_DISPLAY_OFF : '');
+    // The picture of before is not the screen now, off or coming back: it is let go of (and a decode of it that is under way is
+    // dropped), so that nothing can be touched until a picture that came after is drawn, which takes the cover away.
+    v.token++;
+    v.queued = null;
+    v.bitmap?.close?.();
+    v.bitmap = null;
+    emuDraw(v);
+    emuCover(v, v.off ? EM_DISPLAY_OFF : '画面を読み込み中…');
   }
 }
 
@@ -228,7 +235,8 @@ function emuSync() {
   const visible = new Set(emuSide.frame?.info().visible || []);
   for (const v of emuSide.views.values()) {
     // A tab of the browser that is in the background holds none: the server has a few screens to give.
-    const run = emuSide.shown && !document.hidden && visible.has(v.id) && v.entry.controllable;
+    // Not before a list of this show has come in: a screen opened from what was kept may be of an emulator that has gone.
+    const run = emuSide.shown && emuSide.loaded && !document.hidden && visible.has(v.id) && v.entry.controllable;
     if (run && v.state === 'idle') emuConnect(v);
     else if (!run && v.ws) emuDisconnect(v);
   }
@@ -255,7 +263,8 @@ function emuStatus(text) {
    last emulator leaves the list). */
 function emuFocusLost() {
   const at = document.activeElement;
-  return !at || at === document.body || !emuEl().contains(at) || !at.isConnected || !!at.closest('[hidden]');
+  // Nowhere, or on an element that is gone or hidden. A control outside the panel (the terminal, where the person went meanwhile) is not lost.
+  return !at || at === document.body || !at.isConnected || !!at.closest('[hidden]');
 }
 
 /* The keyboard goes to what is there now: the first 「起動」 of the empty state, else the selected tab, else the way to hide the panel. */
@@ -356,7 +365,13 @@ async function emuLaunch(name) {
     emuStatus(`${name} を起動しています…`);
     try {
       const { status, body } = await emuPost('/api/emulators/launch', { avd: name });
-      if (status !== 202) return emuStatus(emLaunchError(status, body));
+      if (status !== 202) {
+        emuStatus(emLaunchError(status, body));
+        // A list read while the request was held may say it is starting: it is read again once this has settled.
+        emuSide.again = true;
+        emuReadList().then(emuSchedule);
+        return;
+      }
       started = true;
       emuStatus('');
       // The keyboard goes to the new tab only if it is still in the panel (or nowhere): the answer can come after the person has gone on to the terminal.
@@ -442,7 +457,10 @@ async function emuReadList() {
   } finally {
     if (emuSide.fetching === gen) emuSide.fetching = -1;
   }
-  if (stale && gen === emuSide.gen && emuSide.shown) return emuReadList();
+  if ((stale || emuSide.again) && gen === emuSide.gen && emuSide.shown) {
+    emuSide.again = false;
+    return emuReadList();
+  }
 }
 
 /* ── what the strip tells it ── */

@@ -179,6 +179,14 @@ pub fn spawn(binary: &Path, name: &str, log: &Path) -> std::io::Result<Child> {
         options.mode(0o600);
     }
     let out = options.open(log)?;
+    // From here the file is ours: whatever fails before there is a child, it is removed (an `open` that refused an existing file
+    // returned above, and never reaches this).
+    spawn_into(binary, name, out).inspect_err(|_| {
+        let _ = std::fs::remove_file(log);
+    })
+}
+
+fn spawn_into(binary: &Path, name: &str, out: std::fs::File) -> std::io::Result<Child> {
     let err = out.try_clone()?;
     let mut command = Command::new(binary);
     command
@@ -199,10 +207,7 @@ pub fn spawn(binary: &Path, name: &str, log: &Path) -> std::io::Result<Child> {
             });
         }
     }
-    command.spawn().inspect_err(|_| {
-        // The file was made for this child: with no child, it is an empty file left behind for nothing.
-        let _ = std::fs::remove_file(log);
-    })
+    command.spawn()
 }
 
 /// The end of a log: the last few lines, each cut, with no empty ones.
@@ -343,7 +348,13 @@ impl Launches {
     }
 
     /// Note a start, unless one of the refusals that depend on the table holds. The attempt's number is given.
+    #[cfg(test)]
     fn begin(&self, name: &str) -> Result<u64, Refusal> {
+        self.begin_keeping(name).map(|(attempt, _)| attempt)
+    }
+
+    /// `begin`, and the failure it replaced, for `undo` to put back if the start does not come to be.
+    fn begin_keeping(&self, name: &str) -> Result<(u64, Option<Launch>), Refusal> {
         let mut table = self.lock();
         if matches!(table.get(name), Some(Launch::Launching { .. })) {
             return Err(Refusal::Launching);
@@ -356,7 +367,7 @@ impl Launches {
             return Err(Refusal::TooMany);
         }
         let attempt = self.next.fetch_add(1, Ordering::SeqCst);
-        table.insert(
+        let previous = table.insert(
             name.to_string(),
             Launch::Launching {
                 attempt,
@@ -364,7 +375,7 @@ impl Launches {
                 hidden: false,
             },
         );
-        Ok(attempt)
+        Ok((attempt, previous))
     }
 
     /// The child of `attempt` ended before the emulator was seen. Nothing is noted for another attempt
@@ -404,8 +415,16 @@ impl Launches {
         }
     }
 
-    fn forget(&self, name: &str, attempt: u64) {
-        self.came_up(name, attempt);
+    /// The start of `attempt` was refused after it was noted: what was noted before it (a failure that has not been read)
+    /// comes back, unless a newer attempt has taken the place.
+    fn undo(&self, name: &str, attempt: u64, previous: Option<Launch>) {
+        let mut table = self.lock();
+        if matches!(table.get(name), Some(Launch::Launching { attempt: a, .. }) if *a == attempt) {
+            match previous {
+                Some(previous) => table.insert(name.to_string(), previous),
+                None => table.remove(name),
+            };
+        }
     }
 }
 
@@ -442,18 +461,18 @@ pub fn launch(
     let Some(binary) = binary else {
         return Err(Refusal::NoSdk);
     };
-    let attempt = launches.begin(name)?;
+    let (attempt, previous) = launches.begin_keeping(name)?;
     // The place is held now. The list of what runs was read before: an emulator of an earlier start may have come up
     // since, and its waiter (which clears the place) with it, so it is asked again, with the place held.
     match (watch.seen)() {
         Ok(false) => {}
         Ok(true) => {
-            launches.forget(name, attempt);
+            launches.undo(name, attempt, previous);
             return Err(Refusal::Running);
         }
         // Whether it runs is not known: not started on a guess.
         Err(_) => {
-            launches.forget(name, attempt);
+            launches.undo(name, attempt, previous);
             return Err(Refusal::Discovery);
         }
     }
@@ -461,7 +480,7 @@ pub fn launch(
     let mut child = match spawn(binary, name, &log) {
         Ok(child) => child,
         Err(e) => {
-            launches.forget(name, attempt);
+            launches.undo(name, attempt, previous);
             return Err(Refusal::Spawn(e.kind().to_string()));
         }
     };
@@ -1101,5 +1120,67 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(!argv.exists(), "started without knowing whether it runs");
         assert_eq!(launches.view("A"), LaunchView::default());
+    }
+
+    #[test]
+    fn a_retry_that_is_refused_leaves_the_failure_that_was_there() {
+        let launches = Launches::new();
+        let first = launches.begin("A").unwrap();
+        launches.fail("A", first, "it broke".to_string());
+        let (second, previous) = launches.begin_keeping("A").unwrap();
+        assert!(
+            launches.view("A").launching,
+            "while the retry is being made, it is the retry that is shown"
+        );
+        launches.undo("A", second, previous);
+        assert_eq!(launches.view("A").failed.as_deref(), Some("it broke"));
+        // Never over a newer attempt.
+        let (third, previous) = launches.begin_keeping("A").unwrap();
+        launches.fail("A", third, "third broke".to_string());
+        let (fourth, _) = launches.begin_keeping("A").unwrap();
+        launches.undo("A", third, previous);
+        assert!(
+            launches.view("A").launching,
+            "{fourth}: the newer attempt stays"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_start_after_a_failure_keeps_the_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_emulator(dir.path(), "exit 4");
+        let launches = leak();
+        launch(
+            launches,
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            unseen(),
+        )
+        .unwrap();
+        wait_until("the failure", || launches.view("A").failed.is_some());
+        let broken = Watch {
+            seen: Box::new(|| Err(std::io::Error::other("x"))),
+            every: Duration::from_millis(20),
+        };
+        let r = launch(
+            launches,
+            Some(&bin),
+            "A",
+            &names(&["A"]),
+            &[],
+            dir.path(),
+            broken,
+        );
+        assert_eq!(r, Err(Refusal::Discovery));
+        assert!(
+            launches
+                .view("A")
+                .failed
+                .is_some_and(|w| w.contains("status 4"))
+        );
     }
 }
