@@ -299,7 +299,12 @@ fn ended(
     let failed = |tail| Ok(Some(WaitOutcome::Failed(Failure::NotOurChild { tail })));
     match avd::holding(&env.claims, avd, running_avds, launches) {
         Holding::Unreadable => return Ok(Some(WaitOutcome::Failed(Failure::RecordUnreadable))),
-        Holding::Dead(c) if !c.is_ours() => return failed(avd::dead_of(&c).tail),
+        Holding::Dead(c) if !c.is_ours() => {
+            // If this wait has already to do with another start (an earlier one that was found or observed), it is that
+            // start's end that is told, and not the end of the log of the start that is the file now.
+            let log = progress.log.get_or_insert_with(|| c.log.clone());
+            return failed(avd::log_end(log));
+        }
         Holding::Live(c) => {
             progress.log.get_or_insert_with(|| c.log.clone());
             progress.observed = Some(c);
@@ -312,6 +317,10 @@ fn ended(
         Holding::Up(c) => {
             let again = env.running().map_err(|_| WaitError::Discovery)?;
             if again.iter().any(|e| e.avd.as_deref() == Some(avd)) {
+                // It came up in between: that is seen, and if it goes before it has booted that is a failure, with the
+                // log of this start.
+                progress.seen = true;
+                progress.log.get_or_insert_with(|| c.log.clone());
                 return Ok(None);
             }
             // Its program is there: the start is remembered, so that if it ends before the next look its log is told.
@@ -1198,6 +1207,67 @@ mod tests {
             &d.env,
             leak(),
             "Pixel_9_API_36",
+            Duration::from_secs(10),
+            Duration::from_millis(30),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            WaitOutcome::Failed(Failure::NotOurChild {
+                tail: Some("first".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn the_end_told_of_a_dead_start_is_that_of_the_start_the_wait_observed_not_a_later_ones() {
+        let d = dirs(1, true);
+        let mut theirs = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = theirs.id();
+        let gone = {
+            let mut c = std::process::Command::new("true").spawn().unwrap();
+            let p = c.id();
+            c.wait().unwrap();
+            p
+        };
+        let first = d.env.logs.parent().unwrap().join("first.log");
+        let second = d.env.logs.parent().unwrap().join("second.log");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&second, "second\n").unwrap();
+        std::fs::create_dir_all(&d.env.claims).unwrap();
+        let file = d.env.claims.join("Tablet_API_35.json");
+        let a = Claim {
+            launcher: pid,
+            child: Some(pid),
+            started_at: 1,
+            log: first.display().to_string(),
+            up: false,
+        };
+        std::fs::write(&file, serde_json::to_vec(&a).unwrap()).unwrap();
+        // While the first start's program is there, a later start of the AVD has made its claim the file, and ended.
+        let b = Claim {
+            launcher: gone,
+            child: Some(gone),
+            started_at: 2,
+            log: second.display().to_string(),
+            up: false,
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let tmp = file.with_extension("tmp");
+            std::fs::write(&tmp, serde_json::to_vec(&b).unwrap()).unwrap();
+            std::fs::rename(&tmp, &file).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = theirs.kill();
+            let _ = theirs.wait();
+        });
+        let outcome = wait(
+            &d.env,
+            leak(),
+            "Tablet_API_35",
             Duration::from_secs(10),
             Duration::from_millis(30),
         )

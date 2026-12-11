@@ -786,6 +786,9 @@ mod emulator {
                 "launching"
             } else if a.failed.is_some() {
                 "failed"
+            } else if a.busy {
+                // Not starting, but its program is still there (shutting down, say): it is not to be started over.
+                "busy"
             } else {
                 "-"
             };

@@ -193,6 +193,24 @@ mod imp {
         }
 
         #[test]
+        fn an_avd_that_is_not_starting_but_whose_program_is_still_there_is_listed_as_busy() {
+            let d = dirs(1, true);
+            let other = std::os::unix::process::parent_id();
+            std::fs::create_dir_all(&d.env.claims).unwrap();
+            std::fs::write(
+                d.env.claims.join("Tablet_API_35.json"),
+                serde_json::json!({
+                    "launcher": other, "child": other, "started_at": 1,
+                    "log": "x.log", "up": true,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let out = render_ls(&d.env, leak(), false).unwrap();
+            assert!(out.contains("Tablet_API_35  busy"), "{out}");
+        }
+
+        #[test]
         fn the_timeout_is_bounded_before_anything_is_started() {
             use crate::transport::cli::args::Cli;
             use clap::Parser;
