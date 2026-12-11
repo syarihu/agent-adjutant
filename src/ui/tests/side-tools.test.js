@@ -23,9 +23,10 @@ const emu = (over = {}) => ({
   mount: fn, show: fn, hide: fn, resize: fn, select: fn, ...over,
 });
 
-test('the order is fixed and 「質問と回答」 is the first of it, 「エミュレータ」 the second', () => {
+test('the order is fixed and 「質問と回答」 is the first of it, 「エミュレータ」 the second, 「レポート」 the third', () => {
   assert.strictEqual(S.SIDE_ORDER[0], 'qa');
   assert.strictEqual(S.SIDE_ORDER[1], 'emulator');
+  assert.strictEqual(S.SIDE_ORDER[2], 'reports');
   assert.ok(S.SIDE_ORDER.length <= 9, 'a panel has a digit for its key');
   assert.strictEqual(new Set(S.SIDE_ORDER).size, S.SIDE_ORDER.length);
 });
@@ -60,7 +61,7 @@ test('the registrations are put in the strip\'s order, and a malformed or repeat
 test('the strip\'s order is that of the fixed list, whichever registered first', () => {
   const c = vm.createContext({});
   vm.runInContext(read('util.js'), c);
-  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator'];", "const SIDE_ORDER = ['qa', 'emulator', 'term', 'emu'];"), c);
+  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator', 'reports'];", "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'term', 'emu'];"), c);
   const regs = ['emu', 'qa', 'term'].map(id => ({ ...qa(), id, label: id }));
   assert.deepStrictEqual(plain(vm.runInContext('sideOrdered', c)(regs).map(r => r.id)), ['qa', 'term', 'emu']);
   assert.strictEqual(vm.runInContext('sideIdAt', c)(vm.runInContext('sideOrdered', c)(regs), 3), 'emu');

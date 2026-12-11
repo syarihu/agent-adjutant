@@ -57,6 +57,8 @@ struct Issue {
     /// Reading this one fails.
     unreadable: bool,
     closed: bool,
+    /// Who the issue is assigned to; a bot's login is in `bot_assignees` too.
+    assignees: Vec<String>,
 }
 
 struct World {
@@ -66,6 +68,17 @@ struct World {
     foreign: Vec<(u64, String)>,
     /// What `collaborators/<login>/permission` answers; a login not here has `write`.
     permissions: HashMap<String, Result<String, String>>,
+    /// What `viewerCanAssign` answers.
+    viewer_can_assign: bool,
+    /// An assignment that fails although it was applied.
+    assign_errs_but_applies: bool,
+    /// The first read after we assign ourselves fails (once).
+    fail_read_after_assign: bool,
+    fail_next_read: bool,
+    /// A release that answers success and changes nothing.
+    unassign_ignored: bool,
+    /// Who `gh` is logged in as.
+    viewer: String,
     search_fails: bool,
     /// `gh` exits non-zero although it printed data.
     exit_fails: bool,
@@ -73,25 +86,38 @@ struct World {
     no_total: bool,
     /// A key left out of every issue answer, wherever it is.
     strip: Option<&'static str>,
-    /// What happens to the issue when our comment is posted.
-    close_on_post: bool,
-    bot_edit_on_post: bool,
+    /// What happens to the issue when we assign ourselves.
+    close_on_assign: bool,
+    bot_edit_on_assign: bool,
+    /// Logins that GitHub reports as bots when they are assigned.
+    bot_assignees: Vec<String>,
+    /// How many assignees GitHub says there are, when it is not the number it lists.
+    assignee_total: Option<u64>,
     /// The count a search reports, instead of the number of issues.
     issue_count: Option<u64>,
     /// The time the search reports for every issue, instead of the issue's own.
     search_time: Option<String>,
-    /// Run after a comment was posted.
-    after_post: Option<Box<dyn Fn() + Send>>,
+    /// Run after we assigned ourselves.
+    after_assign: Option<Box<dyn Fn() + Send>>,
     /// Run after an issue was read.
     after_read: Option<Box<dyn Fn() + Send>>,
     assign_fails: bool,
-    /// Comments that land just before / after ours when it is posted.
+    /// The assignment is accepted and does not show on the issue.
+    assign_does_not_stick: bool,
+    unassign_fails: bool,
+    /// After we assign ourselves the issue claims to have this many comments.
+    total_after_assign: Option<u64>,
+    /// Every login a call took off an issue.
+    unassigned: Vec<String>,
+    /// Other accounts that get assigned at the moment we assign ourselves.
+    race_assignees: Vec<String>,
+    /// Comments that land just before / after our assignment (an older version's claim comment,
+    /// or a stranger's).
     race_before: Vec<(Option<Person>, String)>,
     race_after: Vec<(Option<Person>, String)>,
     calls: Vec<String>,
     /// Every `gh` call as it was made.
     raw: Vec<String>,
-    posted: Vec<String>,
     clock: u64,
     next_id: u64,
 }
@@ -105,22 +131,34 @@ impl Fake {
             issues: BTreeMap::new(),
             foreign: Vec::new(),
             permissions: HashMap::new(),
+            viewer_can_assign: true,
+            assign_errs_but_applies: false,
+            unassign_ignored: false,
+            fail_read_after_assign: false,
+            fail_next_read: false,
+            viewer: "me".to_string(),
             search_fails: false,
             exit_fails: false,
             no_total: false,
             strip: None,
-            close_on_post: false,
-            bot_edit_on_post: false,
+            close_on_assign: false,
+            bot_edit_on_assign: false,
+            bot_assignees: Vec::new(),
+            assignee_total: None,
             issue_count: None,
             search_time: None,
-            after_post: None,
+            after_assign: None,
             after_read: None,
             assign_fails: false,
+            assign_does_not_stick: false,
+            unassign_fails: false,
+            total_after_assign: None,
+            unassigned: Vec::new(),
+            race_assignees: Vec::new(),
             race_before: Vec::new(),
             race_after: Vec::new(),
             calls: Vec::new(),
             raw: Vec::new(),
-            posted: Vec::new(),
             clock: 0,
             next_id: 1000,
         }))
@@ -145,8 +183,22 @@ impl Fake {
                 total: None,
                 unreadable: false,
                 closed: false,
+                assignees: Vec::new(),
             },
         );
+    }
+
+    /// Somebody (a person, or another watch) is assigned to the issue.
+    fn assign(&self, number: u64, login: &str) {
+        let mut w = self.world();
+        let at = tick(&mut w);
+        let issue = w.issues.get_mut(&number).unwrap();
+        issue.assignees.push(login.to_string());
+        issue.updated_at = at;
+    }
+
+    fn assignees(&self, number: u64) -> Vec<String> {
+        self.world().issues[&number].assignees.clone()
     }
 
     fn comment(&self, number: u64, author: Option<Person>, body: &str) {
@@ -236,6 +288,7 @@ impl Fake {
                         stdout: issue_reply(
                             &w.issues[&body["variables"]["number"].as_u64().unwrap()],
                             false,
+                            &w,
                         )
                         .to_string(),
                         stderr: "partial".to_string(),
@@ -243,10 +296,13 @@ impl Fake {
                 } else {
                     let number = body["variables"]["number"].as_u64().unwrap();
                     w.calls.push(format!("issue {number}"));
+                    if std::mem::take(&mut w.fail_next_read) {
+                        return err("HTTP 500");
+                    }
                     match w.issues.get(&number) {
                         Some(issue) if !issue.unreadable => {
                             let reply =
-                                strip_key(issue_reply(issue, w.no_total), w.strip).to_string();
+                                strip_key(issue_reply(issue, w.no_total, &w), w.strip).to_string();
                             if let Some(hook) = &w.after_read {
                                 hook();
                             }
@@ -259,7 +315,8 @@ impl Fake {
             }
             ["api", "--hostname", "github.com", "user", "--jq", ".login"] => {
                 w.calls.push("viewer".to_string());
-                ok("me\n".to_string())
+                let viewer = w.viewer.clone();
+                ok(format!("{viewer}\n"))
             }
             ["api", "--hostname", "github.com", path] if path.ends_with("/permission") => {
                 let login = path.split('/').nth(4).unwrap().to_string();
@@ -271,56 +328,118 @@ impl Fake {
                 }
             }
             [
-                "issue",
-                "comment",
-                number,
-                "-R",
-                "github.com/acme/widget",
-                "--body-file",
+                "api",
+                "--hostname",
+                "github.com",
+                "-X",
+                "POST",
+                path,
+                "--input",
                 "-",
-            ] => {
-                let number: u64 = number.parse().unwrap();
-                w.calls.push(format!("comment {number}"));
-                let body =
-                    String::from_utf8(input.expect("a comment goes on stdin").to_vec()).unwrap();
-                w.posted.push(body.clone());
+            ] if path.ends_with("/assignees") => {
+                let number: u64 = path.split('/').nth(4).unwrap().parse().unwrap();
+                assert!(path.starts_with("repos/acme/widget/issues/"), "{path}");
+                w.calls.push(format!("assign {number}"));
+                if w.assign_fails {
+                    return err("cannot assign");
+                }
+                let body: Value = serde_json::from_slice(input.expect("a body")).unwrap();
+                let logins: Vec<String> = body["assignees"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_string())
+                    .collect();
                 for (author, text) in w.race_before.clone() {
                     push_comment(&mut w, number, author, &text);
                 }
-                push_comment(&mut w, number, user("me"), &body);
+                for login in w.race_assignees.clone() {
+                    let issue = w.issues.get_mut(&number).unwrap();
+                    if !issue.assignees.contains(&login) {
+                        issue.assignees.push(login);
+                    }
+                }
+                if !w.assign_does_not_stick {
+                    // Only the accounts named are added: nobody else is touched.
+                    let issue = w.issues.get_mut(&number).unwrap();
+                    for login in logins {
+                        if !issue.assignees.contains(&login) {
+                            issue.assignees.push(login);
+                        }
+                    }
+                }
                 for (author, text) in w.race_after.clone() {
                     push_comment(&mut w, number, author, &text);
                 }
-                if w.close_on_post {
+                let at = tick(&mut w);
+                w.issues.get_mut(&number).unwrap().updated_at = at;
+                if let Some(total) = w.total_after_assign {
+                    w.issues.get_mut(&number).unwrap().total = Some(total);
+                }
+                if w.close_on_assign {
                     w.issues.get_mut(&number).unwrap().closed = true;
                 }
-                if w.bot_edit_on_post {
+                if w.bot_edit_on_assign {
                     w.issues.get_mut(&number).unwrap().editor = bot("ci");
                 }
-                if let Some(hook) = &w.after_post {
+                if let Some(hook) = &w.after_assign {
                     hook();
                 }
-                ok(String::new())
+                if std::mem::take(&mut w.fail_read_after_assign) {
+                    w.fail_next_read = true;
+                }
+                if w.assign_errs_but_applies {
+                    return err("timed out");
+                }
+                ok(assignees_reply(&w, number))
             }
             [
-                "issue",
-                "edit",
-                number,
-                "-R",
-                "github.com/acme/widget",
-                "--add-assignee",
-                "@me",
-            ] => {
-                w.calls.push(format!("assign {number}"));
-                if w.assign_fails {
-                    err("cannot assign")
-                } else {
-                    ok(String::new())
+                "api",
+                "--hostname",
+                "github.com",
+                "-X",
+                "DELETE",
+                path,
+                "--input",
+                "-",
+            ] if path.ends_with("/assignees") => {
+                let number: u64 = path.split('/').nth(4).unwrap().parse().unwrap();
+                w.calls.push(format!("unassign {number}"));
+                if w.unassign_fails {
+                    return err("cannot unassign");
                 }
+                let body: Value = serde_json::from_slice(input.expect("a body")).unwrap();
+                let logins: Vec<String> = body["assignees"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_string())
+                    .collect();
+                w.unassigned.extend(logins.iter().cloned());
+                if !w.unassign_ignored {
+                    w.issues
+                        .get_mut(&number)
+                        .unwrap()
+                        .assignees
+                        .retain(|a| !logins.contains(a));
+                    let at = tick(&mut w);
+                    w.issues.get_mut(&number).unwrap().updated_at = at;
+                }
+                ok(assignees_reply(&w, number))
             }
             other => panic!("unexpected gh call: {other:?}"),
         }
     }
+}
+
+/// What the assignee endpoints answer: the issue, with the assignees it has now.
+fn assignees_reply(w: &World, number: u64) -> String {
+    let assignees: Vec<Value> = w.issues[&number]
+        .assignees
+        .iter()
+        .map(|login| json!({ "login": login }))
+        .collect();
+    json!({ "number": number, "assignees": assignees }).to_string()
 }
 
 fn tick(w: &mut World) -> String {
@@ -380,7 +499,7 @@ fn edited(editor: &Option<Person>) -> Value {
     }
 }
 
-fn issue_reply(issue: &Issue, no_total: bool) -> Value {
+fn issue_reply(issue: &Issue, no_total: bool, w: &World) -> Value {
     let nodes: Vec<Value> = issue
         .comments
         .iter()
@@ -395,7 +514,15 @@ fn issue_reply(issue: &Issue, no_total: bool) -> Value {
     if !no_total {
         comments["totalCount"] = json!(issue.total.unwrap_or(nodes.len() as u64));
     }
+    let actors: Vec<Value> = issue
+        .assignees
+        .iter()
+        .map(|login| json!({ "__typename": if w.bot_assignees.contains(login) { "Bot" } else { "User" }, "login": login }))
+        .collect();
+    let assigned =
+        json!({ "totalCount": w.assignee_total.unwrap_or(actors.len() as u64), "nodes": actors });
     json!({"data": {"repository": {"issue": {
+        "assignedActors": assigned, "viewerCanAssign": w.viewer_can_assign,
         "title": issue.title, "state": if issue.closed { "CLOSED" } else { "OPEN" },
         "body": issue.body, "updatedAt": issue.updated_at,
         "author": person_json(&issue.author), "editor": person_json(&issue.editor),
@@ -516,6 +643,17 @@ fn claiming(ctx: &Context, number: u64) {
             nonce: the_watch(ctx).nonce,
             at: stamp(),
         });
+        Ok(Some(record))
+    })
+    .unwrap();
+}
+
+/// `claiming`, and the assignment was made and saved as `login`.
+fn claiming_assigned(ctx: &Context, number: u64, login: &str) {
+    claiming(ctx, number);
+    store::with_issue(ctx, REPO, number, |old| {
+        let mut record = old.unwrap();
+        record.assigned_as = Some(login.to_string());
         Ok(Some(record))
     })
     .unwrap();
@@ -892,6 +1030,7 @@ fn the_search_reads_every_page_up_to_githubs_limit_and_says_when_it_was_cut() {
                 total: None,
                 unreadable: false,
                 closed: false,
+                assignees: Vec::new(),
             },
         );
     }
@@ -1301,14 +1440,16 @@ fn judge_is_pure_over_what_it_is_given() {
         }),
         total_comments: 0,
         comments: vec![],
+        assignees: vec![],
+        viewer_can_assign: true,
     };
     assert!(matches!(
-        judge(&data, "n", "me", None),
+        judge(&data, "n", "me", false, None),
         Judgement::Passed(_)
     ));
     let mut no = |_: &str| Ok(false);
     assert!(matches!(
-        judge(&data, "n", "me", Some(&mut no)),
+        judge(&data, "n", "me", false, Some(&mut no)),
         Judgement::Failed {
             reason: FailReason::NoWriteAccess,
             ..
@@ -1411,14 +1552,12 @@ fn a_taken_issue_is_claimed_assigned_and_started_as_a_picked_up_task() {
     };
     assert!(warnings.is_empty());
 
-    // Claimed with our nonce, once, then assigned.
-    let w = fake.world();
-    assert_eq!(w.posted.len(), 1);
-    assert!(w.posted[0].starts_with(&format!("<!-- adjutant-watch-claim:{} -->", watch.nonce)));
-    let calls = w.calls.clone();
-    drop(w);
-    let at = |prefix: &str| calls.iter().rposition(|c| c.starts_with(prefix)).unwrap();
-    assert!(at("comment 7") < at("assign 7"));
+    // Claimed by assigning the account, once, and nothing is written to the issue but that.
+    assert_eq!(fake.count("assign 7"), 1);
+    assert_eq!(fake.assignees(7), vec!["me".to_string()]);
+    assert!(fake.world().raw.iter().all(|c| !c.contains("comment")));
+    assert!(fake.world().issues[&7].comments.len() == 1, "only bob's");
+    assert!(matches!(record(&ctx, 7).claiming, Some(ref c) if c.nonce == watch.nonce));
 
     let [task] = &picked_up_tasks(&ctx)[..] else {
         panic!()
@@ -1433,7 +1572,7 @@ fn a_taken_issue_is_claimed_assigned_and_started_as_a_picked_up_task() {
     assert_eq!(task.stop_at, task::StopAt::Nothing);
     assert_eq!(task.done_when, task::DoneWhen::Pr);
     assert!(task.auto_start);
-    // The marker holds the time read after the claim, which our comment moved.
+    // The marker holds the time read after the claim, which our assignment moved.
     let after = fake.world().issues[&7].updated_at.clone();
     assert_eq!(task.picked_up.as_ref().unwrap().issue_updated_at, after);
     let text = task::get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
@@ -1447,7 +1586,7 @@ fn a_taken_issue_is_claimed_assigned_and_started_as_a_picked_up_task() {
 }
 
 #[test]
-fn a_failed_assignment_is_a_warning_and_the_task_is_still_started() {
+fn a_failed_assignment_is_an_error_and_the_next_advance_tries_again() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -1455,33 +1594,71 @@ fn a_failed_assignment_is_a_warning_and_the_task_is_still_started() {
     fake.world().assign_fails = true;
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    let [(_, Move::Started { warnings, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+    let [(1, Move::Failed { error })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert_eq!(warnings.len(), 1);
+    assert!(error.contains("cannot assign"), "{error}");
+    assert!(picked_up_tasks(&ctx).is_empty());
+    // The claim was saved first, so the record stays pinned against a fetch.
+    let r = record(&ctx, 1);
+    assert!(matches!(r.decision, Decision::Take { .. }) && r.claiming.is_some());
+    fake.world().assign_fails = false;
+    let [(1, Move::Started { warnings, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(warnings.is_empty());
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
     assert_eq!(picked_up_tasks(&ctx).len(), 1);
 }
 
 #[test]
-fn losing_the_race_for_the_claim_starts_nothing_and_does_not_assign() {
+fn losing_the_race_for_the_assignment_starts_nothing_and_takes_ours_back() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    // Another machine's claim lands just before ours.
+    // Another watch under another account is assigned just as we are.
+    fake.world().race_assignees = vec!["carol".to_string()];
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(reason.contains("carol"), "{reason}");
+    assert!(picked_up_tasks(&ctx).is_empty());
+    assert!(matches!(record(&ctx, 1).decision, Decision::Lost { .. }));
+    // Ours is taken off, and only ours: the other account's stays.
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert_eq!(fake.assignees(1), vec!["carol".to_string()]);
+    assert_eq!(fake.world().unassigned, vec!["me".to_string()]);
+    // Nothing is left that says it was claimed, so a removal does not report it.
+    assert!(record(&ctx, 1).claiming.is_none());
+    assert!(
+        removed(remove(&ctx, REPO).unwrap())
+            .claimed_not_started
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_older_versions_claim_comment_that_lands_just_before_our_assignment_wins() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
     fake.world().race_before = vec![(user("carol"), check::claim_body("ffffffffffffffffffffffff"))];
     let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
     assert!(picked_up_tasks(&ctx).is_empty());
-    assert!(matches!(record(&ctx, 1).decision, Decision::Lost { .. }));
-    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert!(fake.assignees(1).is_empty());
 }
 
 #[test]
-fn a_claim_already_there_before_we_post_is_lost_without_posting() {
+fn a_claim_comment_of_an_older_version_already_there_is_lost_without_assigning() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -1498,11 +1675,13 @@ fn a_claim_already_there_before_we_post_is_lost_without_posting() {
     let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert_eq!(fake.count("comment"), 0);
+    assert_eq!(fake.count("assign"), 0);
+    // Nothing of ours was on the issue, so nothing is taken off it.
+    assert_eq!(fake.count("unassign"), 0);
 }
 
 #[test]
-fn our_own_claim_comment_is_not_posted_again() {
+fn our_own_legacy_claim_comment_still_counts_and_the_assignment_is_made_over_it() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     let watch = watching(&ctx);
@@ -1515,12 +1694,12 @@ fn our_own_claim_comment_is_not_posted_again() {
     let [(1, Move::Started { adopted: false, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert_eq!(fake.count("comment"), 0);
+    assert_eq!(fake.count("assign"), 1);
     assert_eq!(picked_up_tasks(&ctx).len(), 1);
 }
 
 #[test]
-fn a_change_between_the_check_and_the_start_resets_the_issue_before_anything_is_posted() {
+fn a_change_between_the_check_and_the_start_resets_the_issue_before_anything_is_assigned() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -1536,7 +1715,8 @@ fn a_change_between_the_check_and_the_start_resets_the_issue_before_anything_is_
         &result[..],
         [(1, Move::Reset { .. }), (2, Move::Reset { .. })]
     ));
-    assert_eq!(fake.count("comment"), 0);
+    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.count("unassign"), 0);
     assert!(picked_up_tasks(&ctx).is_empty());
     for n in [1, 2] {
         assert_eq!(record(&ctx, n).check, Check::Unjudged);
@@ -1564,10 +1744,13 @@ fn a_comment_that_lands_after_the_claim_blocks_the_start() {
         panic!()
     };
     assert!(picked_up_tasks(&ctx).is_empty());
-    assert_eq!(fake.count("assign"), 0);
-    // The claim stays on the issue; the stranger's comment is now part of what is judged, and
-    // once it is taken the claim is found there, not posted a second time.
-    let posts = fake.count("comment");
+    // The assignment is taken off again, so the next fetch may judge the issue.
+    assert_eq!(fake.count("assign"), 1);
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert!(fake.assignees(1).is_empty());
+    assert!(record(&ctx, 1).claiming.is_none());
+    // The stranger's comment is now part of what is judged, and once it is taken the issue is
+    // assigned again.
     fake.world().race_after.clear();
     let again = fetch_it(&ctx, &fake).unwrap();
     assert_eq!(again.candidates[0].issue.comments[0].author, "mallory");
@@ -1575,8 +1758,582 @@ fn a_comment_that_lands_after_the_claim_blocks_the_start() {
     let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert_eq!(fake.count("comment"), posts);
+    assert_eq!(fake.count("assign"), 2);
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
     let _ = watch;
+}
+
+#[test]
+fn an_issue_assigned_to_anyone_is_skipped_by_a_fetch_the_viewer_and_a_bot_included() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    for n in 1..=4 {
+        fake.add_issue(n, user("alice"));
+    }
+    fake.assign(1, "carol");
+    // Our own account: a watch only assigns what nobody is on, so this is somebody's own.
+    fake.assign(2, "me");
+    fake.assign(3, "copilot-swe-agent");
+    fake.world().bot_assignees = vec!["copilot-swe-agent".to_string()];
+    let fetched = fetch_it(&ctx, &fake).unwrap();
+    for n in 1..=3 {
+        assert_eq!(failed_reason(&ctx, n), FailReason::ClaimedElsewhere);
+    }
+    assert!(matches!(
+        record(&ctx, 1).check,
+        Check::Failed { ref detail, .. } if detail.contains("carol")
+    ));
+    assert_eq!(
+        fetched
+            .candidates
+            .iter()
+            .map(|c| c.number)
+            .collect::<Vec<_>>(),
+        vec![4]
+    );
+    // Nobody is touched by a fetch.
+    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.count("unassign"), 0);
+}
+
+#[test]
+fn an_assignee_list_that_is_cut_short_is_not_a_read() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fake.world().assignee_total = Some(21);
+    fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(failed_reason(&ctx, 1), FailReason::Fetch);
+    let run = |a: &[&str], i: Option<&[u8]>, d: Instant| fake.run(a, i, d);
+    assert!(
+        github::read_issue(&run, REPO, 1)
+            .unwrap_err()
+            .contains("assignees")
+    );
+}
+
+#[test]
+fn an_assignee_added_after_the_fetch_is_lost_and_none_of_it_is_taken_off() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    for n in 1..=2 {
+        fake.add_issue(n, user("alice"));
+    }
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    take(&ctx, 2);
+    fake.assign(1, "carol");
+    // A person took it themselves with the account this watch uses: theirs to keep.
+    fake.assign(2, "me");
+    let result = moves(advance_it(&ctx, &fake));
+    assert!(
+        matches!(
+            &result[..],
+            [(1, Move::Lost { .. }), (2, Move::Lost { .. })]
+        ),
+        "{result:?}"
+    );
+    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.count("unassign"), 0);
+    assert_eq!(fake.assignees(2), vec!["me".to_string()]);
+}
+
+#[test]
+fn an_account_that_cannot_assign_does_not_claim_even_on_a_private_repository() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().viewer_can_assign = false;
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(reason.contains("cannot assign"), "{reason}");
+    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.count("unassign"), 0);
+}
+
+#[test]
+fn a_run_that_died_after_the_assignment_starts_without_assigning_again() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    // The claim was saved, the assignment made (which moved the issue's time), no task yet.
+    claiming_assigned(&ctx, 1, "me");
+    fake.assign(1, "me");
+    let [(1, Move::Started { adopted: false, .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
+    assert_eq!(picked_up_tasks(&ctx).len(), 1);
+}
+
+#[test]
+fn a_claim_under_an_older_generation_is_taken_off_before_the_record_is_reset() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    claiming_assigned(&ctx, 1, "me");
+    fake.assign(1, "me");
+    set_query(&ctx, REPO, "label:docs").unwrap();
+    start(&ctx, REPO).unwrap();
+    let [(1, Move::Reset { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert!(fake.assignees(1).is_empty());
+    let r = record(&ctx, 1);
+    assert_eq!(
+        (r.check, r.decision, r.claiming),
+        (Check::Unjudged, Decision::None, None)
+    );
+}
+
+#[test]
+fn every_exit_that_gives_a_claimed_issue_up_takes_the_assignment_back_first() {
+    // The text of the record and the file disagree.
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    claiming_assigned(&ctx, 1, "me");
+    fake.assign(1, "me");
+    let path = ctx
+        .state
+        .join("watch/acme-widget/acme/widget/issues/text/1.json");
+    std::fs::remove_file(&path).unwrap();
+    let [(1, Move::Reset { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(fake.assignees(1).is_empty());
+
+    // Closed before the read.
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    claiming_assigned(&ctx, 1, "me");
+    fake.assign(1, "me");
+    fake.world().issues.get_mut(&1).unwrap().closed = true;
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(fake.assignees(1).is_empty());
+
+    // Changed in a way the text does not show, with a claim saved but our assignment not on it.
+    fake.world().issues.get_mut(&1).unwrap().closed = false;
+    fake.touch(1);
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    claiming(&ctx, 1);
+    fake.touch(1);
+    let [(1, Move::Reset { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    // The last one saved its claim but not an assignment: nothing of ours to take off.
+    assert_eq!(fake.count("unassign"), 2);
+}
+
+#[test]
+fn when_the_assignment_cannot_be_taken_back_the_record_stays_claimed_and_is_tried_again() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().race_assignees = vec!["carol".to_string()];
+    fake.world().unassign_fails = true;
+    let [(1, Move::Failed { error })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(error.contains("cannot unassign"), "{error}");
+    // Not recorded as lost: the claim is still ours to give back.
+    let r = record(&ctx, 1);
+    assert!(matches!(r.decision, Decision::Take { .. }) && r.claiming.is_some());
+    assert_eq!(
+        fake.assignees(1),
+        vec!["carol".to_string(), "me".to_string()]
+    );
+    fake.world().unassign_fails = false;
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.assignees(1), vec!["carol".to_string()]);
+}
+
+#[test]
+fn judge_counts_the_viewers_own_assignment_as_ours_only_when_it_is_allowed() {
+    let data = IssueData {
+        title: "t".into(),
+        body: "b".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        open: true,
+        editor: None,
+        author: Some(Author {
+            login: "alice".into(),
+            bot: false,
+        }),
+        total_comments: 0,
+        comments: vec![],
+        assignees: vec!["Me".into()],
+        viewer_can_assign: true,
+    };
+    assert!(matches!(
+        judge(&data, "n", "me", true, None),
+        Judgement::Passed(_)
+    ));
+    assert!(matches!(
+        judge(&data, "n", "me", false, None),
+        Judgement::Failed {
+            reason: FailReason::ClaimedElsewhere,
+            ..
+        }
+    ));
+    let mut both = data.clone();
+    both.assignees.push("carol".into());
+    assert!(matches!(
+        judge(&both, "n", "me", true, None),
+        Judgement::Failed {
+            reason: FailReason::ClaimedElsewhere,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_claim_saved_without_its_assignment_does_not_take_the_same_login_of_another_hub_as_its_own() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    // This hub saved its claim and stopped before it assigned; another hub under the same login
+    // assigned and is starting the issue.
+    claiming(&ctx, 1);
+    fake.assign(1, "me");
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("unassign"), 0);
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
+    assert!(picked_up_tasks(&ctx).is_empty());
+    assert!(record(&ctx, 1).claiming.is_none());
+}
+
+#[test]
+fn the_assignment_adds_only_our_account_and_the_release_takes_only_that_off() {
+    let fake = Fake::new();
+    fake.add_issue(1, user("alice"));
+    fake.assign(1, "dave");
+    let run = |a: &[&str], i: Option<&[u8]>, d: Instant| fake.run(a, i, d);
+    github::assign(&run, REPO, 1, "me").unwrap();
+    assert_eq!(
+        fake.assignees(1),
+        vec!["dave".to_string(), "me".to_string()]
+    );
+    github::unassign(&run, REPO, 1, "me").unwrap();
+    assert_eq!(fake.assignees(1), vec!["dave".to_string()]);
+    assert!(github::assign(&run, REPO, 1, "bad login").is_err());
+    assert!(github::unassign(&run, REPO, 1, "../x").is_err());
+}
+
+#[test]
+fn the_release_takes_off_the_account_that_assigned_not_the_one_gh_is_now() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    claiming_assigned(&ctx, 1, "me");
+    fake.assign(1, "me");
+    fake.world().viewer = "other".to_string();
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.world().unassigned, vec!["me".to_string()]);
+    assert!(fake.assignees(1).is_empty());
+}
+
+#[test]
+fn an_account_the_issue_says_can_assign_claims_whatever_its_permission_reads_as() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    // A triage role reads as `read` in the permission answer; the issue's own answer decides.
+    fake.world()
+        .permissions
+        .insert("me".into(), Ok("read".into()));
+    let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+}
+
+#[test]
+fn an_assignment_that_is_accepted_and_ignored_is_lost_once_and_not_repeated() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().assign_does_not_stick = true;
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(reason.contains("did not assign"), "{reason}");
+    let r = record(&ctx, 1);
+    assert!(matches!(r.decision, Decision::Lost { .. }) && r.claiming.is_none());
+    assert!(picked_up_tasks(&ctx).is_empty());
+    assert_eq!(fake.count("unassign"), 0);
+    assert!(moves(advance_it(&ctx, &fake)).is_empty());
+    assert_eq!(fake.count("assign 1"), 1);
+}
+
+#[test]
+fn an_assignment_applied_whose_answer_and_read_were_lost_is_left_for_a_person_to_check() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    // The call is applied and answers with an error; the read after it fails too.
+    fake.world().assign_errs_but_applies = true;
+    fake.world().fail_read_after_assign = true;
+    let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    let r = record(&ctx, 1);
+    assert!(r.claiming.is_some() && r.assigned_as.is_none());
+    fake.world().assign_errs_but_applies = false;
+    // The same login on another hub looks the same, so the watch does not start from it and
+    // does not take it off.
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(reason.contains("cannot tell"), "{reason}");
+    assert_eq!(fake.count("unassign"), 0);
+    assert_eq!(fake.count("assign 1"), 1);
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
+    assert!(picked_up_tasks(&ctx).is_empty());
+    assert!(record(&ctx, 1).claiming.is_none());
+}
+
+#[test]
+fn a_failed_assignment_the_read_shows_was_not_applied_is_not_taken_over_later() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().assign_fails = true;
+    let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    let r = record(&ctx, 1);
+    assert!(r.claiming.is_some() && r.assigned_as.is_none());
+    // Another hub on this login assigns in between: that is not ours.
+    fake.world().assign_fails = false;
+    fake.assign(1, "me");
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("unassign"), 0);
+    assert!(picked_up_tasks(&ctx).is_empty());
+}
+
+#[test]
+fn a_read_after_the_assignment_that_shows_only_someone_else_is_lost_not_an_error() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().assign_does_not_stick = true;
+    fake.world().race_assignees = vec!["carol".to_string()];
+    let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(reason.contains("carol"), "{reason}");
+    assert_eq!(fake.count("unassign"), 0);
+    assert_eq!(fake.assignees(1), vec!["carol".to_string()]);
+}
+
+#[test]
+fn an_assignee_hides_behind_no_failing_write_access_lookup_at_fetch() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    fake.world().private = Some(false);
+    fake.world()
+        .permissions
+        .insert("alice".into(), Err("HTTP 500".into()));
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fake.assign(1, "carol");
+    fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(failed_reason(&ctx, 1), FailReason::ClaimedElsewhere);
+}
+
+#[test]
+fn an_assignment_the_answer_shows_is_saved_before_a_read_that_then_fails() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    // The read after the assignment times out once.
+    fake.world().fail_read_after_assign = true;
+    let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    let r = record(&ctx, 1);
+    assert_eq!(r.assigned_as.as_deref(), Some("me"));
+    assert!(picked_up_tasks(&ctx).is_empty());
+    let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("assign 1"), 1);
+}
+
+#[test]
+fn an_assignment_that_errors_after_it_was_applied_is_found_by_the_read_and_goes_on() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().assign_errs_but_applies = true;
+    let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("assign 1"), 1);
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
+}
+
+#[test]
+fn a_release_the_answer_does_not_confirm_keeps_the_record_claiming() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().race_assignees = vec!["carol".to_string()];
+    fake.world().unassign_ignored = true;
+    let [(1, Move::Failed { error })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert!(error.contains("still assigned"), "{error}");
+    let r = record(&ctx, 1);
+    assert!(matches!(r.decision, Decision::Take { .. }));
+    assert_eq!(r.assigned_as.as_deref(), Some("me"));
+    // Once it works the issue is given up.
+    fake.world().unassign_ignored = false;
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.assignees(1), vec!["carol".to_string()]);
+}
+
+#[test]
+fn a_partial_read_resets_a_claim_that_holds_nothing_and_only_waits_without_a_claim() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fake.add_issue(2, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    take(&ctx, 2);
+    claiming(&ctx, 1);
+    fake.world().issues.get_mut(&1).unwrap().total = Some(200);
+    fake.world().issues.get_mut(&2).unwrap().total = Some(200);
+    let result = moves(advance_it(&ctx, &fake));
+    assert!(
+        matches!(
+            &result[..],
+            [(1, Move::Reset { .. }), (2, Move::Failed { .. })]
+        ),
+        "{result:?}"
+    );
+    assert_eq!(fake.count("unassign"), 0);
+    assert!(record(&ctx, 1).claiming.is_none());
+}
+
+#[test]
+fn comments_that_grow_past_what_is_read_after_the_assignment_give_it_back() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    fake.world().total_after_assign = Some(150);
+    let [(1, Move::Reset { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert!(fake.assignees(1).is_empty());
+    assert!(record(&ctx, 1).claiming.is_none());
+    assert!(picked_up_tasks(&ctx).is_empty());
+}
+
+#[test]
+fn the_assigned_login_is_a_top_level_key_read_only_while_the_record_is_claiming() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    // An old record with a claim and no login still loads, and is written without the key.
+    let mut old = serde_json::to_value(record(&ctx, 1)).unwrap();
+    old["claiming"] = json!({"nonce": "n", "at": "t"});
+    let loaded: IssueRecord = serde_json::from_value(old).unwrap();
+    assert!(loaded.assigned_as.is_none());
+    let written = serde_json::to_value(&loaded).unwrap();
+    assert!(written.get("assignedAs").is_none() && written["claiming"].get("assignedAs").is_none());
+    // The login travels at the top level, where an older binary keeps what it does not know.
+    let mut with = loaded.clone();
+    with.assigned_as = Some("me".into());
+    assert_eq!(serde_json::to_value(&with).unwrap()["assignedAs"], "me");
+
+    // A stale login that an older binary's reset left behind (no `claiming`) is ignored: it
+    // is neither taken off nor believed, and it is cleared when the record is written.
+    take(&ctx, 1);
+    store::with_issue(&ctx, REPO, 1, |old| {
+        let mut r = old.unwrap();
+        r.assigned_as = Some("me".to_string());
+        Ok(Some(r))
+    })
+    .unwrap();
+    fake.assign(1, "me");
+    let [(1, Move::Lost { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("unassign"), 0);
+    assert!(record(&ctx, 1).assigned_as.is_none());
 }
 
 #[test]
@@ -1816,15 +2573,16 @@ fn an_issue_closed_between_the_claim_and_the_start_is_not_started() {
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    // It closes just as our claim is posted, so only the read after the claim can see it.
-    fake.world().close_on_post = true;
+    // It closes just as we are assigned, so only the read after the claim can see it.
+    fake.world().close_on_assign = true;
     let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
     assert!(reason.contains("closed"), "{reason}");
-    assert_eq!(fake.count("comment"), 1);
+    assert_eq!(fake.count("assign"), 1);
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert!(fake.assignees(1).is_empty());
     assert!(picked_up_tasks(&ctx).is_empty());
-    assert_eq!(fake.count("assign"), 0);
 }
 
 // ── regressions of the first self-review ─────────────────────────────────────
@@ -1939,7 +2697,7 @@ fn a_stop_during_the_claim_leaves_the_issue_unstarted() {
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
     let stopper = ctx.clone();
-    fake.world().after_post = Some(Box::new(move || {
+    fake.world().after_assign = Some(Box::new(move || {
         stop(&stopper, REPO).unwrap();
     }));
     let [(1, Move::Failed { error })] = &moves(advance_it(&ctx, &fake))[..] else {
@@ -2088,7 +2846,7 @@ fn an_issue_with_more_than_ninety_comments_fails_and_an_incomplete_read_never_de
         panic!()
     };
     assert!(error.contains("only"), "{error}");
-    assert_eq!(fake.count("comment"), 0);
+    assert_eq!(fake.count("assign"), 0);
 }
 
 #[test]
@@ -2439,14 +3197,12 @@ fn our_own_claim_is_not_posted_when_it_would_not_count_on_a_public_repository() 
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    // The account `gh` is logged in as cannot write: its claim would not count.
-    fake.world()
-        .permissions
-        .insert("me".into(), Ok("read".into()));
+    // The account `gh` is logged in as cannot assign: it must not claim.
+    fake.world().viewer_can_assign = false;
     let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert!(reason.contains("no write access"), "{reason}");
+    assert!(reason.contains("cannot assign"), "{reason}");
     assert_eq!(fake.count("comment"), 0);
     assert!(picked_up_tasks(&ctx).is_empty());
     assert_eq!(fake.count("assign"), 0);
@@ -2556,7 +3312,7 @@ fn every_gh_call_names_github_com() {
             "{call}"
         );
     }
-    assert_eq!(fake.count("comment 1"), 1);
+    assert_eq!(fake.count("assign 1"), 1);
 }
 
 fn decide_it_at(ctx: &Context, fake: &Fake, number: u64, _at: &str) {
@@ -2724,7 +3480,7 @@ fn a_lookup_failure_does_not_replace_a_record_newer_than_the_reported_time() {
 }
 
 #[test]
-fn the_account_that_claims_needs_write_access_whenever_this_watch_asks_for_it() {
+fn the_account_that_claims_must_be_able_to_assign_whatever_the_watch_asks_of_others() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -2741,14 +3497,12 @@ fn the_account_that_claims_needs_write_access_whenever_this_watch_asks_for_it() 
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    // A private repository, but the watch asks: the claiming account must be able to write.
-    fake.world()
-        .permissions
-        .insert("me".into(), Ok("read".into()));
+    // Whatever the watch asks of the people on the issue, the claiming account must be able to assign.
+    fake.world().viewer_can_assign = false;
     let [(1, Move::Lost { reason })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert!(reason.contains("no write access"), "{reason}");
+    assert!(reason.contains("cannot assign"), "{reason}");
     assert_eq!(fake.count("comment"), 0);
 }
 
@@ -2800,13 +3554,14 @@ fn the_checks_run_again_on_the_read_after_the_claim() {
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
-    // The issue's last editor becomes a bot just as our claim is posted.
-    fake.world().bot_edit_on_post = true;
+    // The issue's last editor becomes a bot just as we are assigned.
+    fake.world().bot_edit_on_assign = true;
     let [(1, Move::Reset { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
     assert!(picked_up_tasks(&ctx).is_empty());
-    assert_eq!(fake.count("assign"), 0);
+    assert_eq!(fake.count("unassign 1"), 1);
+    assert!(fake.assignees(1).is_empty());
 }
 
 #[test]
@@ -2844,7 +3599,7 @@ fn a_passed_record_whose_text_is_missing_or_belongs_to_another_read_is_judged_ag
 }
 
 #[test]
-fn nothing_is_assigned_when_the_watch_is_stopped_between_the_claim_and_the_start() {
+fn a_stop_after_the_assignment_leaves_the_issue_assigned_until_the_watch_runs_again() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
@@ -2852,14 +3607,25 @@ fn nothing_is_assigned_when_the_watch_is_stopped_between_the_claim_and_the_start
     fetch_it(&ctx, &fake).unwrap();
     take(&ctx, 1);
     let stopper = ctx.clone();
-    fake.world().after_post = Some(Box::new(move || {
+    fake.world().after_assign = Some(Box::new(move || {
         stop(&stopper, REPO).unwrap();
     }));
     let [(1, Move::Failed { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
-    assert_eq!(fake.count("assign"), 0);
+    fake.world().after_assign = None;
+    // The assignment was made before the stop; no advance can run for a stopped watch.
+    assert_eq!(fake.assignees(1), vec!["me".to_string()]);
     assert!(picked_up_tasks(&ctx).is_empty());
+    let r = record(&ctx, 1);
+    assert!(matches!(r.decision, Decision::Take { .. }) && r.claiming.is_some());
+    assert!(moves(advance_it(&ctx, &fake)).is_empty());
+    // Started again, the next advance finds its own assignment and makes no second one.
+    start(&ctx, REPO).unwrap();
+    let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+    assert_eq!(fake.count("assign"), 1);
 }
 
 // ── the proposal, the poll record, candidates, items ─────────────────────────

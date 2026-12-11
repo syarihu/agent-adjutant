@@ -3224,8 +3224,8 @@ jobs: make the search query, and judge what the search found.
 
 The watched repository may be one in `issueKeys` that only the hub's `github-project` board makes
 watchable (the fetch then pins the search to that board itself), or an issue repository that several code repositories take their issues
-from, each with its own hub and its own watch. The claim comment keeps two hubs from starting one
-issue, not the wrong one from winning it, so the condition has to say which issues are this
+from, each with its own hub and its own watch. An assignee keeps two hubs from starting one
+issue (the watch assigns the issue to its account and skips one that has an assignee), but it does not decide which hub should have it, so the condition has to say which issues are this
 repository's (a label, a milestone). If it does not, still propose the query, and tell the person in
 your tab that the condition should name which issues belong here.
 
@@ -3246,8 +3246,12 @@ gone: do nothing for it, make no query and decide nothing, and ack the message.
    or a `proposedQuery` for the current generation, the ask is answered. In both cases just ack it:
    do not make a query and do not retry.
 1. `adj watch show R --json`. Read `watch.condition` and `watch.generation`.
-2. Turn the condition into a GitHub search query. Use only what search can express: labels, assignee
-   (including `assignee:@me` and `no:assignee`), author, milestone, words in the text, dates. **Never**
+2. Turn the condition into a GitHub search query. Use only what search can express: labels,
+   `no:assignee`, author, milestone, words in the text, dates. A watch never picks up an issue that
+   has any assignee, so do not ask for assigned issues (`assignee:…`, `assignee:@me` included):
+   if the condition asks for issues assigned to someone, drop only that part, propose a query for
+   the rest (`no:assignee` alone when nothing else is left), and tell the person in your tab that
+   a watch skips assigned issues. Still propose a query, so the ask is answered. **Never**
    `repo:`, `org:`, `user:`, `owner:`, `is:pr` or `type:pr`: the fetch pins the repository and
    `is:issue is:open` itself, and the command refuses these. For a repository watchable only
    through the board, do not add `project:`: the fetch pins the board. What search cannot say (how hard it is,

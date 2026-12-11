@@ -308,6 +308,8 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-meta .add { color: var(--md-sys-color-success); }
 .wk-meta .del { color: var(--md-sys-color-error); }
 .wk-branch { font-family: var(--font-mono); }
+/* The parent a row was listed away from: one line, cut with an ellipsis (the whole name is its title). */
+.wk-of { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wk-line { font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
 .wk-row[aria-current="true"] .wk-line { color: inherit; }
 /* What the row waits on is a tonal chip: the warning tone for a decision, the error tone for a permission its agent asks in the terminal.
