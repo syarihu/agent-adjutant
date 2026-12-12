@@ -54,7 +54,19 @@ pub fn session_markdown(
 ) -> Result<MarkdownRead, MarkdownRefusal> {
     let settings = settings_now(server);
     let session = find_session(server, &settings, id).map_err(MarkdownRefusal::NoSession)?;
-    read_markdown(Path::new(&session.worktree), path)
+    read_markdown_in(&session.worktree, path)
+}
+
+/// `read_markdown` for the worktree as the board records it. That record is text made lossily from what git listed, so a path that was not UTF-8
+/// has U+FFFD in it where it did, and it may then name a different directory from the worktree (one really called that). Such a worktree is not
+/// opened at all: the answer is the session's own refusal, as for a session with no usable worktree.
+fn read_markdown_in(worktree: &str, path: &str) -> Result<MarkdownRead, MarkdownRefusal> {
+    if worktree.contains('\u{FFFD}') {
+        return Err(MarkdownRefusal::NoSession(
+            "the session's worktree path is not valid UTF-8".to_string(),
+        ));
+    }
+    read_markdown(Path::new(worktree), path)
 }
 
 fn read_markdown(root: &Path, path: &str) -> Result<MarkdownRead, MarkdownRefusal> {
@@ -305,5 +317,32 @@ mod tests {
         std::fs::write(dir.path().join("p.md"), "x").unwrap();
         assert!(open_below(dir.path(), Path::new("p.md")).is_ok());
         assert!(open_below(dir.path(), Path::new("../p.md")).is_err());
+    }
+
+    #[test]
+    fn a_worktree_path_with_a_replacement_character_is_refused_before_the_disk_is_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory really called that, holding a file that would be read if the worktree were opened.
+        let odd = dir.path().join("a\u{FFFD}b");
+        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::write(odd.join("a.md"), "x").unwrap();
+        let odd = odd.to_str().unwrap();
+        for path in ["a.md", "none.md", "", "x.txt"] {
+            assert_eq!(
+                read_markdown_in(odd, path),
+                Err(MarkdownRefusal::NoSession(
+                    "the session's worktree path is not valid UTF-8".to_string()
+                )),
+                "{path:?}"
+            );
+        }
+        // An ordinary worktree is read as before.
+        let ok = dir.path().join("wt");
+        std::fs::create_dir_all(&ok).unwrap();
+        std::fs::write(ok.join("a.md"), "y").unwrap();
+        assert_eq!(
+            read_markdown_in(ok.to_str().unwrap(), "a.md").unwrap().text,
+            "y"
+        );
     }
 }

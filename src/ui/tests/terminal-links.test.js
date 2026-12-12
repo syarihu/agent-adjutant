@@ -289,17 +289,18 @@ async function realLinks(cols, text, y, { raw = false } = {}) {
   return raw ? got : shifted(got);
 }
 
-test('a wide character that did not fit leaves an empty cell at the row\'s end, which is not a space in the path', async () => {
-  // 10 columns: `see docs/` fills 9 cells and 設 (two cells) does not fit, so the row ends in one empty cell and 設計.md goes to the next row.
-  for (const y of [1, 2]) {
-    const links = await realLinks(10, 'see docs/設計.md', y);
-    assert.strictEqual(links.length, 1, `row ${y}`);
-    assert.strictEqual(links[0].text, 'docs/設計.md');
-    assert.deepStrictEqual(rangeOf(links[0]), { start: { x: 5, y: 1 }, end: { x: 7, y: 2 } });
+test('a path that spans a padding cell a wide character left gives no link: a tab or a space may have stood in that cell', async () => {
+  // 10 columns: `see docs/` fills 9 cells and 設 (two cells) does not fit, so the row ends in one empty cell and 設計.md goes to the next row. A tab
+  // at the last cell leaves the very same cells (it cannot move on), as a space does, so `docs/設計.md` cannot be told from `docs/ 設計.md`.
+  for (const text of ['see docs/設計.md', 'see docs/\t設計.md', 'see docs/ 設計.md']) {
+    for (const y of [1, 2]) assert.strictEqual(await realLinks(10, text, y), undefined, `${JSON.stringify(text)} row ${y}`);
   }
-  // A real space at the end of a row is a space: the path does not run on through it.
-  const spaced = await realLinks(10, 'see docs/  設計.md', 2);
-  assert.ok(!spaced || spaced.every(l => l.text !== 'docs/設計.md'));
+  // A path that is whole on one side of the join is still a link.
+  const links = await realLinks(10, 'see a/b.md 設計.md', 1);
+  assert.deepStrictEqual(Array.from(links ?? [], l => l.text), ['a/b.md']);
+  // An ASCII path wrapped over a full row, with no padding, still joins.
+  const wrapped = await realLinks(10, 'see docs/a/b.md', 2);
+  assert.deepStrictEqual(Array.from(wrapped, l => l.text), ['docs/a/b.md']);
 });
 
 test('the wrap cases, as the real terminal builds them', async () => {
@@ -330,8 +331,6 @@ test('a tab leaves blanks that are spaces: only the one cell a wide character le
   assert.strictEqual(above, undefined);
   const below = await realLinks(9, 'docs/\t設 a.md', 2);
   assert.deepStrictEqual(Array.from(below ?? [], l => l.text), ['a.md']);
-  // The padding case still joins, which the tab case must not be mistaken for.
-  assert.strictEqual((await realLinks(10, 'see docs/設計.md', 2))[0].text, 'docs/設計.md');
 });
 
 

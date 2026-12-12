@@ -211,8 +211,9 @@ function terminalPadded(line, next, cols) {
    character (Japanese text) takes two cells, so an offset into the text is not a column. An empty cell reads as a space (a printed space is
    a character of its own, and a tab leaves empty cells that are blanks between words), except for the one cell left empty at the end of a row
    when a wide character did not fit and went to the next row (`next` is that row, wrapped or not, as tmux's repaint does not mark it): the text
-   goes on from there as if the cell were not there. Every other empty cell is a space: when in doubt the words stay apart. Only the `cols`
-   cells on screen are read. */
+   goes on from there as if the cell were not there (`padded` says that it was dropped: a tab or a space may have been there instead, and there is no
+   telling, so the provider gives no link to a path that spans the join). Every other empty cell is a space: when in doubt the words stay apart.
+   Only the `cols` cells on screen are read. */
 function terminalLineCells(line, next, cols) {
   let last = cols;
   if (terminalPadded(line, next, cols)) last--;
@@ -229,7 +230,7 @@ function terminalLineCells(line, next, cols) {
     for (let k = 0; k < chars.length; k++) { from.push(x + 1); to.push(x + width); }
     text += chars;
   }
-  return { text, from, to };
+  return { text, from, to, padded: last < cols };
 }
 
 /* How many rows either way from the row asked for are read: a path is not wrapped over more, and a line wrapped over thousands of rows must
@@ -269,15 +270,20 @@ function terminalMarkdownProvider(term, onPath) {
       // Every row at its full width, trailing spaces too: a row's cells are what a wrapped path continues from.
       let text = '';
       const unit = [];
+      // The offsets in `text` where a padding cell was dropped between two rows.
+      const joins = [];
       for (const i of rows) {
         const cells = terminalLineCells(rowAt(i), rowAt(i + 1), cols);
         text += cells.text;
         for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
+        if (cells.padded) joins.push(text.length);
       }
       // A path that starts in the first cell of its row may be the rest of one whose start is not there: scrolled away inside a scroll region, or
       // cut by a repaint of tmux's, or by a resize. Nothing on the screen says which, so such a path is not a link. (Agent output nearly always puts
       // something before a path: a bullet, an indent, a command.)
-      const links = terminalMarkdownPaths(text).filter(({ start }) => unit[start].from > 1).map(({ start, end, path }) => ({
+      // A path that spans a join where a padding cell was dropped is not a link: a tab or a space may have stood in that cell, which would make it
+      // two words, and the screen does not keep which. (A path wrapped without padding is joined as ever.)
+      const links = terminalMarkdownPaths(text).filter(({ start, end }) => unit[start].from > 1 && !joins.some(at => start < at && end > at)).map(({ start, end, path }) => ({
         range: { start: { x: unit[start].from, y: unit[start].row }, end: { x: unit[end - 1].to, y: unit[end - 1].row } },
         text: path,
         activate: event => { if (terminalLinkModifier(event)) onPath(path); },
