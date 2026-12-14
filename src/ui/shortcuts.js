@@ -63,9 +63,10 @@ const orgShortcutAria = n => `Meta+${n}`;
 /* ── drawing and keys ── */
 
 /* The text fields, where Option+↑/↓ move the caret and Cmd+digit may be typed into: not ours there. A checkbox or a button has no caret.
-   The terminal's own text area (xterm's helper) is the terminal, which has its own rule. */
+   The terminal's own text area (xterm's helper) is the terminal, which has its own rule, and so has the emulator's (`.emu-input`, which
+   only receives what is typed at the screen and has no caret to move), so ⌥⌘1–9 and ⌥↑/↓ work while the screen has the keyboard. */
 function boardInTextField(el) {
-  if (!el || el.closest?.('.adj-terminal')) return false;
+  if (!el || el.closest?.('.adj-terminal, .emu-input')) return false;
   if (el.isContentEditable) return true;
   const tag = String(el.tagName || '').toLowerCase();
   if (tag === 'textarea' || tag === 'select') return true;
