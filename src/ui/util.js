@@ -100,6 +100,28 @@ function mdLinks(text) {
 /* The line that closes a fenced code block: three or more backticks and nothing else, so a fence opened with four closes too. */
 const MD_FENCE_END = /^\s*`{3,}\s*$/;
 
+/* The line that opens a fenced code block, as `[line, indent, language]` (the shape of a match), or null: three or more backticks, then a language and anything
+   else but another backtick (```x``` at the start of a line is an inline code span). Matched in steps, so a long line is scanned once. */
+function mdFenceOpen(raw) {
+  const m = /^([ \t]*)`{3,}/.exec(raw);
+  if (!m) return null;
+  const rest = raw.slice(m[0].length);
+  if (rest.includes('`')) return null;
+  return [raw, m[1], /^\w*/.exec(rest)[0]];
+}
+
+/* A code line with the fence's indent (`cols` columns, a tab counting as four, as for lists) taken off its start. Only what the indent
+   takes changes: the rest of the line, its tabs included, is kept as written, and a tab cut in two leaves its other columns as spaces. */
+function mdUnindent(raw, cols) {
+  let i = 0;
+  let taken = 0;
+  while (taken < cols && i < raw.length && (raw[i] === ' ' || raw[i] === '\t')) {
+    taken += raw[i] === '\t' ? 4 : 1;
+    i++;
+  }
+  return ' '.repeat(Math.max(0, taken - cols)) + raw.slice(i);
+}
+
 /* The cells of a table row without its outer pipes, as GitHub reads them: `\|` is a pipe inside a cell (written back as `|`, also inside a
    code span), and every other pipe ends the cell. */
 function mdCells(inner) {
@@ -229,9 +251,8 @@ function md(src, opts = {}) {
     // Fenced code blocks
     // A fence may be indented, as one inside a list item is: an indented one stays in the open list (its item holds the block), and
     // its lines lose the fence's indent.
-    // A run of backticks later on the line is an inline code span (```x```), not a fence.
-    const codeMatch = raw.match(/^(\s*)```(\w*)[^`]*$/);
-    if (codeMatch && !inCode) {
+    const codeMatch = inCode ? null : mdFenceOpen(raw);
+    if (codeMatch) {
       codeIndent = indentOf(codeMatch[1]);
       if (codeIndent > 0 && listStack.length) { closePara(); closeTable(); }
       else closeAll();
@@ -245,9 +266,7 @@ function md(src, opts = {}) {
       continue;
     }
     if (inCode) {
-      // The fence's indent comes off by columns (a tab is four, as for lists), and what is left of the line's indent stays as spaces.
-      const lead = raw.match(/^[ \t]*/)[0];
-      codeContent.push(' '.repeat(Math.max(0, indentOf(lead) - codeIndent)) + raw.slice(lead.length));
+      codeContent.push(mdUnindent(raw, codeIndent));
       continue;
     }
 
@@ -343,7 +362,7 @@ function md(src, opts = {}) {
 function mdPlain(src) {
   let inCode = false;
   return String(src ?? '').split('\n').map(raw => {
-    if (inCode ? MD_FENCE_END.test(raw) : /^\s*```\w*[^`]*$/.test(raw)) { inCode = !inCode; return ''; }
+    if (inCode ? MD_FENCE_END.test(raw) : mdFenceOpen(raw)) { inCode = !inCode; return ''; }
     if (inCode) return raw;
     const t = raw.trim();
     if (/^(\*\*\*|---|___)$/.test(t)) return '';

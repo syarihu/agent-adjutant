@@ -41,6 +41,11 @@ test('an indented fence is a code block inside its list item, and a numbered lis
   // An inline code span at the start of an indented line is not a fence.
   assert.ok(md('- Example\n  ```foo```\n# Next').includes('<h3>Next</h3>'));
   assert.ok(mdPlain('  ```foo```').includes('foo'));
+  // Four-backtick fences hold their text as code.
+  assert.ok(md('````\n**x**\n````').includes('<pre><code class="">**x**</code></pre>'), md('````\n**x**\n````'));
+  assert.strictEqual(mdPlain('````\n**x**\n````'), '\n**x**\n');
+  // A tab inside a flush-left fence stays a tab.
+  assert.ok(md('```make\nall:\n\t@echo ok\n```').includes('all:\n\t@echo ok'));
   // Tabs and spaces in code lines are counted as columns.
   assert.ok(md('\t```py\n    first()\n\tsecond()\n\t```').includes('first()\nsecond()'));
   assert.ok(md('````\nx\n````\n# After').includes('<h3>After</h3>'));
