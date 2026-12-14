@@ -32,9 +32,15 @@ test('an indented fence is a code block inside its list item, and a numbered lis
   assert.ok(t.includes('<li><b>one</b>:<pre><code class="bash">adj server start\n  indented</code></pre>'), t);
   assert.ok(!t.includes('```'), t);
   assert.ok(t.includes('<ol start="2"><li>two'), t);
-  assert.ok(md('1. a\n2. b').startsWith('<ol><li>a'), md('1. a\n2. b'));
+  assert.strictEqual(md('1. a\n2. b'), '<ol><li>a</li><li>b</li></ol>');
   assert.ok(md('  ```\n  x\n  ```').includes('<pre><code class="">x</code></pre>'));
-  assert.strictEqual(mdPlain('- a\n  ```\n  code\n  ```').split('\n')[1], '');
+  assert.ok(md('\t```\n\tx\n\t```').includes('<pre><code class="">x</code></pre>'));
+  assert.ok(md('1000000000000000000000. big').startsWith('<ol><li>big'));
+  // A fence opened with four backticks closes on four, and what follows is drawn again.
+  assert.ok(md('````\nx\n````\n# After').includes('<h3>After</h3>'));
+  // A fence left open at the end is drawn inside its item.
+  assert.strictEqual(md('1. Run\n   ```sh\n   go'), '<ol><li>Run<pre><code class="sh">go</code></pre></li></ol>');
+  assert.deepStrictEqual(mdPlain('- a\n  ```md\n  ```js\n  **literal**\n  ```\n**after**').split('\n'), ['a', '', '  ```js', '  **literal**', '', 'after']);
 });
 
 test('md draws the markers it reads', () => {

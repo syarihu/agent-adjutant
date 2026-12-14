@@ -97,6 +97,9 @@ function mdLinks(text) {
   return out + text.slice(from);
 }
 
+/* The line that closes a fenced code block: three or more backticks and nothing else, so a fence opened with four closes too. */
+const MD_FENCE_END = /^\s*`{3,}\s*$/;
+
 /* The cells of a table row without its outer pipes, as GitHub reads them: `\|` is a pipe inside a cell (written back as `|`, also inside a
    code span), and every other pipe ends the cell. */
 function mdCells(inner) {
@@ -235,13 +238,13 @@ function md(src, opts = {}) {
       codeLang = codeMatch[2] || '';
       codeContent = [];
       continue;
-    } else if (/^\s*```\s*$/.test(raw) && inCode) {
+    } else if (MD_FENCE_END.test(raw) && inCode) {
       inCode = false;
       html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
       continue;
     }
     if (inCode) {
-      const lead = raw.match(/^ */)[0].length;
+      const lead = raw.match(/^[ \t]*/)[0].length;
       codeContent.push(raw.slice(Math.min(lead, codeIndent)));
       continue;
     }
@@ -305,7 +308,7 @@ function md(src, opts = {}) {
 
     // Numbered list
     if ((m = raw.match(/^(\s*)(\d+)\.\s+(.*)$/))) {
-      listItem(indentOf(m[1]), 'ol', m[3], Number(m[2]));
+      listItem(indentOf(m[1]), 'ol', m[3], m[2].length <= 9 ? Number(m[2]) : 1);
       continue;
     }
 
@@ -327,10 +330,9 @@ function md(src, opts = {}) {
     currentPara.push(inlineMd(raw));
   }
 
+  // A fence left open (a message cut short) is drawn where it began, inside its list item when it is in one.
+  if (inCode) html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
   closeAll();
-  if (inCode) {
-    html += `<pre><code>${codeContent.join('\n')}</code></pre>`;
-  }
   return html;
 }
 
@@ -339,7 +341,7 @@ function md(src, opts = {}) {
 function mdPlain(src) {
   let inCode = false;
   return String(src ?? '').split('\n').map(raw => {
-    if (/^\s*```/.test(raw)) { inCode = !inCode; return ''; }
+    if (inCode ? MD_FENCE_END.test(raw) : /^\s*```/.test(raw)) { inCode = !inCode; return ''; }
     if (inCode) return raw;
     const t = raw.trim();
     if (/^(\*\*\*|---|___)$/.test(t)) return '';
