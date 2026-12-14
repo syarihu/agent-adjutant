@@ -114,6 +114,7 @@ function md(src, opts = {}) {
   let html = '';
   let inCode = false;
   let codeLang = '';
+  let codeIndent = 0;
   let codeContent = [];
   let inTable = false;
   let tableRows = [];
@@ -157,7 +158,7 @@ function md(src, opts = {}) {
 
   // An item `indent` columns in: an item two or more columns deeper than the open one starts a list inside it, a shallower one closes
   // the lists it is not nested in, and one at the open list's depth is its sibling (a list of the other kind there takes its place).
-  function listItem(indent, tag, text) {
+  function listItem(indent, tag, text, start = 1) {
     closePara();
     closeTable();
     // A shallower item closes the deeper lists, down to the one it is still nested in (or the outermost).
@@ -170,7 +171,8 @@ function md(src, opts = {}) {
     } else {
       if (top && indent < top.indent + 2) closeList();
       listStack.push({ tag, indent });
-      html += `<${tag}>`;
+      // A numbered list that starts again after a paragraph keeps its numbers (`2.` after a break is the second item, not a first).
+      html += tag === 'ol' && start !== 1 ? `<ol start="${start}">` : `<${tag}>`;
     }
     const parts = opts.labelItems ? splitLabel(text) : null;
     html += parts
@@ -222,20 +224,25 @@ function md(src, opts = {}) {
     const raw = lines[idx];
 
     // Fenced code blocks
-    const codeMatch = raw.match(/^```(\w*)/);
+    // A fence may be indented, as one inside a list item is: an indented one stays in the open list (its item holds the block), and
+    // its lines lose the fence's indent.
+    const codeMatch = raw.match(/^(\s*)```(\w*)/);
     if (codeMatch && !inCode) {
-      closeAll();
+      codeIndent = codeMatch[1].length;
+      if (codeIndent > 0 && listStack.length) { closePara(); closeTable(); }
+      else closeAll();
       inCode = true;
-      codeLang = codeMatch[1] || '';
+      codeLang = codeMatch[2] || '';
       codeContent = [];
       continue;
-    } else if (raw.startsWith('```') && inCode) {
+    } else if (/^\s*```\s*$/.test(raw) && inCode) {
       inCode = false;
       html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
       continue;
     }
     if (inCode) {
-      codeContent.push(raw);
+      const lead = raw.match(/^ */)[0].length;
+      codeContent.push(raw.slice(Math.min(lead, codeIndent)));
       continue;
     }
 
@@ -298,7 +305,7 @@ function md(src, opts = {}) {
 
     // Numbered list
     if ((m = raw.match(/^(\s*)(\d+)\.\s+(.*)$/))) {
-      listItem(indentOf(m[1]), 'ol', m[3]);
+      listItem(indentOf(m[1]), 'ol', m[3], Number(m[2]));
       continue;
     }
 
@@ -332,7 +339,7 @@ function md(src, opts = {}) {
 function mdPlain(src) {
   let inCode = false;
   return String(src ?? '').split('\n').map(raw => {
-    if (/^```/.test(raw)) { inCode = !inCode; return ''; }
+    if (/^\s*```/.test(raw)) { inCode = !inCode; return ''; }
     if (inCode) return raw;
     const t = raw.trim();
     if (/^(\*\*\*|---|___)$/.test(t)) return '';

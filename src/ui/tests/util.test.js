@@ -27,6 +27,16 @@ test('a table cell keeps an escaped pipe, in a code span too, as GitHub does', (
   assert.strictEqual(mdPlain('| x \\| y | z |'), 'x | y · z');
 });
 
+test('an indented fence is a code block inside its list item, and a numbered list started again keeps its number', () => {
+  const t = md('1. **one**:\n   ```bash\n   adj server start\n     indented\n   ```\n   after\n\npara\n\n2. two');
+  assert.ok(t.includes('<li><b>one</b>:<pre><code class="bash">adj server start\n  indented</code></pre>'), t);
+  assert.ok(!t.includes('```'), t);
+  assert.ok(t.includes('<ol start="2"><li>two'), t);
+  assert.ok(md('1. a\n2. b').startsWith('<ol><li>a'), md('1. a\n2. b'));
+  assert.ok(md('  ```\n  x\n  ```').includes('<pre><code class="">x</code></pre>'));
+  assert.strictEqual(mdPlain('- a\n  ```\n  code\n  ```').split('\n')[1], '');
+});
+
 test('md draws the markers it reads', () => {
   assert.ok(md('**x**').includes('<b>x</b>'));
   assert.ok(md('`c`').includes('<code>c</code>'));
