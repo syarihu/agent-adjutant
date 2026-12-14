@@ -1,13 +1,25 @@
 /* ── The Android emulators beside the middle terminal, in the second panel of the tool window strip: the pure half (emulator-side-view.js draws and wires it) ──
    「エミュレータ」 shows the screen of each emulator that runs on this machine and passes clicks and drags on it to the emulator as taps, with
    a bar of 戻る / ホーム / 最近のアプリ under it. The server does the talking to the emulator (`GET /api/emulators` lists them, and a
-   WebSocket at `/api/emulators/screen` carries the screen as PNG pictures and takes touches and keys back); the page never sees a port or a
-   token. These functions take what the page read and return markup, messages or numbers, touching neither the page, `state`, `nav` nor the
+   WebSocket at `/api/emulators/screen` carries the screen as PNG pictures and takes touches, keys, typed text and pastes back); the page never
+   sees a port or a token. While the screen has focus, what is typed goes to the emulator: the keys of `EM_TYPED_KEYS` as keys, a character
+   as a text, a paste as a paste, and a Japanese input as the text that was confirmed. These functions take what the page read and return markup, messages or numbers, touching neither the page, `state`, `nav` nor the
    network, so `src/ui/tests/emulator-side.test.js` runs them under `node --test`. Loaded after side-tools.js and util.js (`esc`); they are
    called, not read, when the page loads. Everything that comes from the list is escaped here. */
 
 /* The one finger the server takes, and the keys it has (a fixed list: the server ignores any other word). */
 const EM_KEYS = { back: '戻る', home: 'ホーム', recents: '最近のアプリ' };
+/* The keys that are typed at the screen while it has focus: KeyboardEvent.key to the word the server takes. */
+const EM_TYPED_KEYS = {
+  Enter: 'enter', Backspace: 'backspace', Delete: 'delete', Tab: 'tab',
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+};
+/* The longest a text and a paste may be, in UTF-8 bytes: the server's own numbers, which it ignores a longer message by. */
+const EM_TEXT_MAX_BYTES = 1024;
+const EM_PASTE_MAX_BYTES = 64 * 1024;
+const EM_PASTE_TOO_LONG = '貼り付ける文字が長すぎます（64 KiB まで）';
+const EM_KEY_HINT = 'キー入力はエミュレータに送られます。Shift+Tab で抜ける・Escape でパネルを隠す';
+const EM_KEY_HINT_OFFLINE = '接続していないので送られません';
 const EM_KEY_ICONS = { back: 'arrow_back', home: 'circle', recents: 'crop_square' };
 
 /* What the panel says where there is nothing to show. */
@@ -188,7 +200,26 @@ function emTouchMsg(phase, x, y) {
   const unit = v => Math.round(Math.min(1, Math.max(0, v)) * 1e5) / 1e5;
   return JSON.stringify({ type: 'touch', phase, x: unit(x), y: unit(y) });
 }
-const emKeyMsg = key => (Object.hasOwn(EM_KEYS, key) ? JSON.stringify({ type: 'key', key }) : null);
+const emKeyMsg = key => (Object.hasOwn(EM_KEYS, key) || Object.values(EM_TYPED_KEYS).includes(key) ? JSON.stringify({ type: 'key', key }) : null);
+
+/* The word for a keydown on the screen, or null when the page is to keep it: one that is part of an input method's composition, one with ctrl, meta
+   or alt (the page's own and the browser's shortcuts), and one with shift (Shift+Tab is the way out of the screen, and Shift with an arrow or Enter
+   has no meaning to send). */
+function emKeyWordOf(e) {
+  if (!e || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
+  return Object.hasOwn(EM_TYPED_KEYS, e.key) ? EM_TYPED_KEYS[e.key] : null;
+}
+
+const emByteLength = text => new TextEncoder().encode(text).length;
+/* A text or a paste as a message, or null when it is not a string, is empty, or is over the cap in UTF-8 bytes (the server counts bytes). */
+function emTextOrPasteMsg(type, text, max) {
+  if (typeof text !== 'string' || text === '' || emByteLength(text) > max) return null;
+  return JSON.stringify({ type, text });
+}
+const emTextMsg = text => emTextOrPasteMsg('text', text, EM_TEXT_MAX_BYTES);
+const emPasteMsg = text => emTextOrPasteMsg('paste', text, EM_PASTE_MAX_BYTES);
+/* What to send for a text typed: a text, or a paste where it is over the text cap (a text that is long but within the paste cap still goes). */
+const emTypedMsg = text => emTextMsg(text) || emPasteMsg(text);
 
 /* The address of the screen of emulator `id`: the same host the page came from, over `ws:` or `wss:` as it was. The token is the page's. */
 function emStreamUrl({ protocol, host }, id, size, token) {
@@ -240,6 +271,8 @@ function emPaneHtml(entry) {
   }
   if (!entry.controllable) return `<p class="emu-note" role="status">${esc(EM_NOT_CONTROLLABLE)}</p>`;
   return `<div class="emu-screen"><canvas class="emu-canvas" aria-label="${esc(entry.name)}の画面"></canvas>`
+    + `<textarea class="emu-input" rows="1" aria-label="${esc(entry.name)}へのキーボード入力" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>`
+    + `<p class="emu-key-hint" aria-live="polite" data-emu-hint="${esc(EM_KEY_HINT)}">${esc(EM_KEY_HINT)}</p>`
     + '<div class="emu-cover" role="status" hidden><p class="emu-cover-text"></p><button type="button" class="emu-retry" data-emu-retry hidden>再接続</button></div></div>'
     + `<div class="emu-bar" role="toolbar" aria-label="${esc(entry.name)}の操作">${emKeyButtonsHtml()}</div>`;
 }

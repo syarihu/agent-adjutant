@@ -12,8 +12,8 @@
 //! ids of a fresh `list`: it is never made into a path, a host or a port.
 //!
 //! The control service is the `EmulatorController` of the emulator's own
-//! `emulator_controller.proto`. Only the four calls this crate makes are here, with the fields of
-//! each message it fills or reads and no more; field numbers are written beside the code that
+//! `emulator_controller.proto`. Only the calls this crate makes are here (`getStatus`, `streamScreenshot`, `setVmState`,
+//! `sendTouch`, `sendKey` and `setClipboard`), with the fields of each message it fills or reads and no more; field numbers are written beside the code that
 //! uses them.
 //!
 //! A leaf: standard library, `libc` and the leaves `grpc` and `protobuf`.
@@ -546,6 +546,17 @@ pub enum Key {
     Back,
     Home,
     Recents,
+    Enter,
+    Backspace,
+    Delete,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    /// Pastes the clipboard into the focused field. Only the server presses it, after it has set
+    /// the clipboard: `parse` never gives it, so a page cannot ask for it.
+    Paste,
 }
 
 impl Key {
@@ -555,6 +566,14 @@ impl Key {
             "back" => Key::Back,
             "home" => Key::Home,
             "recents" => Key::Recents,
+            "enter" => Key::Enter,
+            "backspace" => Key::Backspace,
+            "delete" => Key::Delete,
+            "tab" => Key::Tab,
+            "left" => Key::Left,
+            "right" => Key::Right,
+            "up" => Key::Up,
+            "down" => Key::Down,
             _ => return None,
         })
     }
@@ -565,6 +584,15 @@ impl Key {
             Key::Back => "GoBack",
             Key::Home => "GoHome",
             Key::Recents => "AppSwitch",
+            Key::Enter => "Enter",
+            Key::Backspace => "Backspace",
+            Key::Delete => "Delete",
+            Key::Tab => "Tab",
+            Key::Left => "ArrowLeft",
+            Key::Right => "ArrowRight",
+            Key::Up => "ArrowUp",
+            Key::Down => "ArrowDown",
+            Key::Paste => "Paste",
         }
     }
 }
@@ -583,6 +611,37 @@ fn key_event(key: Key) -> Vec<u8> {
 pub fn send_key(client: &mut Client, key: Key) -> Result<(), grpc::Error> {
     client
         .unary(&format!("{SERVICE}sendKey"), &key_event(key))
+        .map(|_| ())
+}
+
+/// A `KeyboardEvent` that types `text`, which is `text = 5`. The emulator types printable ASCII
+/// this way and drops anything else, so the caller sends the rest through the clipboard.
+fn text_event(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    pb::put_uint(&mut out, 1, 0);
+    pb::put_uint(&mut out, 2, 2);
+    pb::put_string(&mut out, 5, text);
+    out
+}
+
+/// `sendKey` with a text to type.
+pub fn send_text(client: &mut Client, text: &str) -> Result<(), grpc::Error> {
+    client
+        .unary(&format!("{SERVICE}sendKey"), &text_event(text))
+        .map(|_| ())
+}
+
+/// A `ClipData`, which has `text = 1`.
+fn clip_data(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    pb::put_string(&mut out, 1, text);
+    out
+}
+
+/// `setClipboard`: the emulator's clipboard becomes `text`.
+pub fn set_clipboard(client: &mut Client, text: &str) -> Result<(), grpc::Error> {
+    client
+        .unary(&format!("{SERVICE}setClipboard"), &clip_data(text))
         .map(|_| ())
 }
 
@@ -879,14 +938,53 @@ mod tests {
         assert_eq!(fields[2].as_str(), Some("GoHome"));
         assert_eq!(Key::Back.name(), "GoBack");
         assert_eq!(Key::Recents.name(), "AppSwitch");
+        // A text to type: KeyboardEvent.text, with no key.
+        let typed = text_event("abc");
+        let fields: Vec<_> = pb::fields(&typed).map(Result::unwrap).collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[1].as_uint(), Some(2), "keypress");
+        assert_eq!(fields[2].number, 5);
+        assert_eq!(fields[2].as_str(), Some("abc"));
+        // The clipboard: ClipData.text.
+        let clip = clip_data("日本");
+        let fields: Vec<_> = pb::fields(&clip).map(Result::unwrap).collect();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].number, 1);
+        assert_eq!(fields[0].as_str(), Some("日本"));
     }
 
     #[test]
-    fn only_the_three_keys_of_the_fixed_table_are_known() {
-        assert_eq!(Key::parse("back"), Some(Key::Back));
-        assert_eq!(Key::parse("home"), Some(Key::Home));
-        assert_eq!(Key::parse("recents"), Some(Key::Recents));
-        for other in ["", "Back", "GoHome", "power", "menu", "back ", "a"] {
+    fn only_the_keys_of_the_fixed_table_are_known_and_paste_is_not_one_of_them() {
+        for (word, key, name) in [
+            ("back", Key::Back, "GoBack"),
+            ("home", Key::Home, "GoHome"),
+            ("recents", Key::Recents, "AppSwitch"),
+            ("enter", Key::Enter, "Enter"),
+            ("backspace", Key::Backspace, "Backspace"),
+            ("delete", Key::Delete, "Delete"),
+            ("tab", Key::Tab, "Tab"),
+            ("left", Key::Left, "ArrowLeft"),
+            ("right", Key::Right, "ArrowRight"),
+            ("up", Key::Up, "ArrowUp"),
+            ("down", Key::Down, "ArrowDown"),
+        ] {
+            assert_eq!(Key::parse(word), Some(key), "{word:?}");
+            assert_eq!(key.name(), name);
+        }
+        assert_eq!(Key::Paste.name(), "Paste");
+        for other in [
+            "",
+            "Back",
+            "GoHome",
+            "power",
+            "menu",
+            "back ",
+            "a",
+            "paste",
+            "Paste",
+            "Enter",
+            "ArrowLeft",
+        ] {
             assert_eq!(Key::parse(other), None, "{other:?}");
         }
     }

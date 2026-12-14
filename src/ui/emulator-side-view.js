@@ -7,7 +7,10 @@
    one at a time and drawn on a canvas with their proportions kept (the latest one waits while one is decoding, so the screen never ends on
    a picture that was dropped). A press, a drag and a release on the picture are sent as one finger (primary pointer, captured); a finger that
    is down when the pane goes (a tab switched, the panel hidden, the connection lost) is cancelled first. The bar under the screen sends
-   戻る, ホーム and 最近のアプリ. Loaded after side-tools-view.js (which it registers with) and side-tabs-view.js. */
+   戻る, ホーム and 最近のアプリ. A press on the picture also gives the keyboard to a text area that is not seen (`.emu-input`): while it has
+   it, keys (`EM_TYPED_KEYS`), typed characters and a paste go to the emulator, an input method's confirmed text goes as one text, and a frame
+   shows that the keys are the emulator's. Tab goes to the emulator, Shift+Tab leaves, Escape hides the panel, and the page's own shortcuts and
+   ctrl / meta / alt combinations are left alone. Loaded after side-tools-view.js (which it registers with) and side-tabs-view.js. */
 
 /* What the panel keeps. `views` are the emulators by id (each with its pane, its connection and what the finger is doing), `list` the
    listing last read, `gen` which show it is (an answer that comes after the panel was hidden is dropped), `fetching` the show a read is
@@ -101,6 +104,7 @@ function emuOnNote(v, text) {
   const note = emParseNote(text);
   if (note?.type === 'display') {
     v.off = !note.on;
+    v.hintRefresh?.();
     // The picture of before is not the screen now, off or coming back: it is let go of (and a decode of it that is under way is
     // dropped), so that nothing can be touched until a picture that came after is drawn, which takes the cover away.
     v.token++;
@@ -127,6 +131,7 @@ function emuConnect(v) {
   v.state = 'connecting';
   v.opened = false;
   v.off = false;
+  v.hintRefresh?.();
   emuCover(v, '接続中…');
   const size = emuSizeOf(v);
   const ws = new WebSocket(emStreamUrl(location, v.id, size, TOKEN));
@@ -137,6 +142,7 @@ function emuConnect(v) {
     if (v.ws !== ws) return;
     v.opened = true;
     v.state = 'live';
+    v.hintRefresh?.();
     emuCover(v, '画面を読み込み中…');
     // The box may have changed while it connected, and a size sent then was dropped: the stream is asked for the size it has now.
     emuSendSize(v);
@@ -152,6 +158,7 @@ function emuConnect(v) {
     emuEndPress(v, null);
     v.state = 'closed';
     v.code = e.code;
+    v.hintRefresh?.();
     v.token++;
     v.queued = null;
     emuCover(v, emCloseText(e.code, e.reason, v.opened), emCanReconnect(e.code));
@@ -170,6 +177,7 @@ function emuDisconnect(v) {
   v.bitmap?.close?.();
   v.bitmap = null;
   v.state = 'idle';
+  v.hintRefresh?.();
   emuDraw(v);
 }
 
@@ -183,11 +191,44 @@ function emuDestroy(v) {
 function emuWireView(v) {
   const canvas = emuCanvasOf(v);
   const point = (e, clamp) => (v.bitmap ? emPointToUnit(canvas.getBoundingClientRect(), v.bitmap.width, v.bitmap.height, e.clientX, e.clientY, { clamp }) : null);
+  const input = v.pane.querySelector('.emu-input');
+  const hint = v.pane.querySelector('.emu-key-hint');
+  const live = () => v.state === 'live' && !v.off;
+  // What the hint says: the text being composed while an input method has one open, else where the keys go.
+  let preview = '';
+  const renderHint = () => {
+    if (hint) hint.textContent = preview || (live() ? hint.dataset.emuHint : EM_KEY_HINT_OFFLINE);
+  };
+  const showHint = composing => { preview = composing; renderHint(); };
+  // Called whenever the connection or the display changes, so that the hint does not say what was true before; a preview in progress stays.
+  v.hintRefresh = renderHint;
+  // A text typed: over the text cap it goes as a paste, which has a larger one.
+  const sendTyped = text => {
+    if (!live()) return;
+    const msg = emTypedMsg(text);
+    // Over the paste's cap too: said as a refused paste is, not dropped unseen.
+    if (msg) emuSend(v, msg); else emuStatus(EM_PASTE_TOO_LONG);
+  };
+  // The text area only receives; whatever it ends up holding is not wanted, and it is emptied after the event that put it there is over.
+  const clearInput = () => { if (input) input.value = ''; };
+  // The text an input method confirmed in this turn of the event loop, which WebKit may report once more as an `insertText`.
+  let committed = null;
+  // The pending emptying of the text area after a confirmation: a composition that starts before it runs must not lose its marked text.
+  let cleanup = 0;
+  // Whether an input method has a composition open in the text area.
+  let composing = false;
   canvas.addEventListener('pointerdown', e => {
+    // Focus goes to the text area even for a press that is not sent (beside the picture, or before it is live): the keys follow where the
+    // pointer was last put. The press's own default would take the focus off it again (to the body), so that is cancelled for every press.
+    e.preventDefault();
+    // A conversion that is open is confirmed first, so that its text goes to the field it was typed for and not to the one this press may
+    // move Android's focus to: leaving the text area ends the composition (`compositionend` sends it) before the touch below is sent.
+    if (composing) input?.blur();
+    input?.focus({ preventScroll: true });
+    showHint('');
     if (!e.isPrimary || e.button !== 0 || v.pressed || v.state !== 'live' || v.off) return;
     const pt = point(e, false);
     if (!pt) return;
-    e.preventDefault();
     canvas.setPointerCapture?.(e.pointerId);
     v.pressed = true;
     v.pointerId = e.pointerId;
@@ -209,6 +250,55 @@ function emuWireView(v) {
   canvas.addEventListener('pointercancel', e => { if (e.pointerId === v.pointerId) emuEndPress(v, 'cancel'); });
   canvas.addEventListener('lostpointercapture', e => { if (e.pointerId === v.pointerId) emuEndPress(v, 'cancel'); });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+  if (input) {
+    input.addEventListener('focus', () => {
+      showHint('');
+      // The screen the keyboard is on is the selected tab of its side, and its side the one in use, as a click on its tab makes it: a split
+      // that folds keeps that side, so the screen being typed into is not the one hidden.
+      const st = emuSide.frame?.state();
+      const side = st && stSideOf(st, v.id);
+      if (side && (st.focus !== side || st[side].sel !== v.id)) emuSide.frame.select(v.id);
+    });
+    input.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229 || e.key === 'Escape') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || (typeof boardShortcut === 'function' && boardShortcut(e))) return;
+      const word = emKeyWordOf(e);
+      // Not live: nothing is sent, so the key is the page's own (Tab moves on to 「再接続」).
+      if (!word || !live()) return;
+      e.preventDefault();
+      emuSend(v, emKeyMsg(word));
+    });
+    input.addEventListener('beforeinput', e => {
+      // An input method's own steps are its business until it confirms (`compositionend`), and cannot be cancelled anyway.
+      if (e.isComposing || /^(insertCompositionText|deleteCompositionText|insertFromComposition)$/.test(e.inputType)) return;
+      e.preventDefault();
+      if (e.inputType !== 'insertText' || typeof e.data !== 'string' || e.data === '') return;
+      if (committed !== null && e.data === committed) return;
+      sendTyped(e.data);
+    });
+    input.addEventListener('compositionstart', () => { composing = true; clearTimeout(cleanup); cleanup = 0; });
+    input.addEventListener('compositionupdate', e => showHint(e.data || ''));
+    input.addEventListener('compositionend', e => {
+      composing = false;
+      showHint('');
+      if (e.data) {
+        sendTyped(e.data);
+        committed = e.data;
+      }
+      // Not at once: the input method is still writing to the text area, and WebKit reports the confirmed text as an insertText right after.
+      clearTimeout(cleanup);
+      cleanup = setTimeout(() => { cleanup = 0; committed = null; clearInput(); }, 0);
+    });
+    input.addEventListener('input', e => { if (!e.isComposing) clearInput(); });
+    input.addEventListener('paste', e => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData('text/plain') || '';
+      if (!text) return;
+      const msg = emPasteMsg(text);
+      if (!msg) emuStatus(EM_PASTE_TOO_LONG);
+      else if (live()) emuSend(v, msg);
+    });
+  }
   if (typeof ResizeObserver === 'function') {
     v.ro = new ResizeObserver(() => {
       emuFitCanvas(v);

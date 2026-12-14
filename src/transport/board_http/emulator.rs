@@ -33,7 +33,9 @@
 //!   the connection broke).
 //!
 //! Everything the page can send is a short JSON text message (WebSocket messages are capped
-//! by `ws::MAX_MESSAGE`): `size`, `touch` and `key`; anything else is ignored.
+//! by `ws::MAX_MESSAGE`): `size`, `touch`, `key` (a word of the fixed table in `emulator::Key`),
+//! `text` (typed) and `paste` (put on the emulator's clipboard and pasted); anything else is
+//! ignored, as is a text or a paste that is empty or longer than its cap.
 
 use crate::infra::http::Request;
 use std::io::{BufReader, Write};
@@ -65,7 +67,7 @@ mod imp {
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread::JoinHandle;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// Views open at once, over every board: each is three threads and two connections to an
     /// emulator, and a stream of pictures that costs the emulator to encode.
@@ -91,6 +93,19 @@ mod imp {
     /// is checked as each frame is read (a frame that trickles in a little at a time can outlast it). It is on this
     /// machine: an answer that takes this long is not coming.
     const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// The most a `text` may be, in UTF-8 bytes: a typed key or a word of an input method.
+    const MAX_TEXT_BYTES: usize = 1024;
+    /// The most a `paste` may be, in UTF-8 bytes. It travels in one WebSocket message, which is
+    /// capped at 1 MiB, with room to spare for the JSON escaping.
+    const MAX_PASTE_BYTES: usize = 64 * 1024;
+
+    /// The least time between one clipboard paste's `Paste` key and the next `setClipboard`.
+    /// Measured on an emulator: `setClipboard` followed at once by `Paste`, repeated, made six
+    /// in a row all paste the last text, as the emulator reads the clipboard after the key has
+    /// been answered; with 150 ms after each `Paste` they came in order, with 50 ms they did not.
+    /// `getClipboard` answers at once and does not tell when it is safe. This is twice what worked.
+    const PASTE_GAP: Duration = Duration::from_millis(300);
 
     /// Silence this long is answered with a ping, and three in a row end the connection (as the
     /// terminal's does): a page that is looking at a still screen sends nothing.
@@ -236,13 +251,17 @@ mod imp {
         Cancel,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq)]
+    #[derive(Debug, Clone, PartialEq)]
     enum Input {
         /// The size the page's canvas is drawn at, in pixels.
         Size(u32, u32),
         /// One finger, at a point of the picture as a fraction of its width and height.
         Touch(Phase, f64, f64),
         Key(Key),
+        /// Characters to type.
+        Text(String),
+        /// Characters to put on the clipboard and paste.
+        Paste(String),
     }
 
     /// A control message from the page, or `None` for any other.
@@ -272,7 +291,30 @@ mod imp {
                 ))
             }
             "key" => Some(Input::Key(Key::parse(value.get("key")?.as_str()?)?)),
+            "text" => Some(Input::Text(text_of(&value, MAX_TEXT_BYTES)?)),
+            "paste" => Some(Input::Paste(text_of(&value, MAX_PASTE_BYTES)?)),
             _ => None,
+        }
+    }
+
+    /// The `text` of a message: a string that is not empty and has at most `max` bytes.
+    fn text_of(value: &serde_json::Value, max: usize) -> Option<String> {
+        let text = value.get("text")?.as_str()?;
+        (!text.is_empty() && text.len() <= max).then(|| text.to_string())
+    }
+
+    /// Whether `sendKey` can type this text: only printable ASCII gets through it, and the
+    /// emulator drops the rest without an error, so anything else goes by the clipboard.
+    fn types_directly(text: &str) -> bool {
+        text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+    }
+
+    /// How much longer to wait before the next clipboard paste, given when the last one's
+    /// `Paste` key was sent: nothing for the first.
+    fn paste_wait(last: Option<Instant>, now: Instant) -> Duration {
+        match last {
+            Some(at) => PASTE_GAP.saturating_sub(now.saturating_duration_since(at)),
+            None => Duration::ZERO,
         }
     }
 
@@ -606,6 +648,8 @@ mod imp {
         screen: Option<Screen>,
         size: (u32, u32),
         pointer: Pointer,
+        /// When this view last pressed `Paste`: see `PASTE_GAP`.
+        last_paste: Option<Instant>,
         /// The number of this view's finger.
         finger: i32,
         writer: Option<JoinHandle<()>>,
@@ -663,6 +707,7 @@ mod imp {
                 screen: Some(screen),
                 size,
                 pointer: Pointer::default(),
+                last_paste: None,
                 finger: NEXT_FINGER.fetch_add(1, Ordering::SeqCst) & i32::MAX,
                 writer: Some(writer),
             })
@@ -703,6 +748,20 @@ mod imp {
             }
         }
 
+        /// Put `text` on the emulator's clipboard and paste it. Waits first until `PASTE_GAP` has
+        /// passed since the last paste, so that this one's text is not read in place of an
+        /// earlier one's.
+        fn paste(&mut self, text: &str) -> Result<(), grpc::Error> {
+            let wait = paste_wait(self.last_paste, Instant::now());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+            emulator::set_clipboard(&mut self.input, text)?;
+            emulator::send_key(&mut self.input, Key::Paste)?;
+            self.last_paste = Some(Instant::now());
+            Ok(())
+        }
+
         /// Do what the page said. A move is held back so that only the latest of a run of them
         /// is sent (`flush_move`, before whatever comes next that is not one); a finger going
         /// down or up is always sent.
@@ -734,6 +793,18 @@ mod imp {
                 Input::Key(key) => {
                     self.flush_move()?;
                     emulator::send_key(&mut self.input, key)?;
+                }
+                Input::Text(text) => {
+                    self.flush_move()?;
+                    if types_directly(&text) {
+                        emulator::send_text(&mut self.input, &text)?;
+                    } else {
+                        self.paste(&text)?;
+                    }
+                }
+                Input::Paste(text) => {
+                    self.flush_move()?;
+                    self.paste(&text)?;
                 }
                 // Applied once the whole batch has been read: see `restart`.
                 Input::Size(..) => {}
@@ -939,7 +1010,50 @@ mod imp {
                 parse_control(r#"{"type":"key","key":"recents"}"#),
                 Some(Input::Key(Key::Recents))
             );
+            assert_eq!(
+                parse_control(r#"{"type":"key","key":"enter"}"#),
+                Some(Input::Key(Key::Enter))
+            );
+            assert_eq!(
+                parse_control(r#"{"type":"text","text":"a日"}"#),
+                Some(Input::Text("a日".into()))
+            );
+            assert_eq!(
+                parse_control(r#"{"type":"paste","text":"a\nb"}"#),
+                Some(Input::Paste("a\nb".into()))
+            );
+            // At the cap, counted in bytes: 341 three-byte characters and one ASCII make 1024.
+            let at_text = format!("{}a", "日".repeat(341));
+            assert_eq!(at_text.len(), MAX_TEXT_BYTES);
+            assert_eq!(
+                parse_control(&format!(r#"{{"type":"text","text":"{at_text}"}}"#)),
+                Some(Input::Text(at_text))
+            );
+            let over_text = "日".repeat(342);
+            assert!(over_text.len() > MAX_TEXT_BYTES && over_text.chars().count() < MAX_TEXT_BYTES);
+            assert_eq!(
+                parse_control(&format!(r#"{{"type":"text","text":"{over_text}"}}"#)),
+                None
+            );
+            let at_paste = format!("{}a", "日".repeat(21845));
+            assert_eq!(at_paste.len(), MAX_PASTE_BYTES);
+            assert_eq!(
+                parse_control(&format!(r#"{{"type":"paste","text":"{at_paste}"}}"#)),
+                Some(Input::Paste(at_paste))
+            );
+            let over_paste = "日".repeat(21846);
+            assert_eq!(
+                parse_control(&format!(r#"{{"type":"paste","text":"{over_paste}"}}"#)),
+                None
+            );
             for other in [
+                r#"{"type":"text","text":""}"#,
+                r#"{"type":"text","text":5}"#,
+                r#"{"type":"text"}"#,
+                r#"{"type":"paste","text":""}"#,
+                r#"{"type":"paste","text":null}"#,
+                r#"{"type":"paste"}"#,
+                r#"{"type":"key","key":"paste"}"#,
                 r#"{"type":"key","key":"power"}"#,
                 r#"{"type":"key","key":"GoHome"}"#,
                 r#"{"type":"key"}"#,
@@ -955,6 +1069,29 @@ mod imp {
             ] {
                 assert_eq!(parse_control(other), None, "{other:?}");
             }
+        }
+
+        #[test]
+        fn only_printable_ascii_is_typed_and_the_rest_goes_by_the_clipboard() {
+            for text in ["a", "hello, World ~!", " ", "{\"x\": 1}"] {
+                assert!(types_directly(text), "{text:?}");
+            }
+            for text in ["日本", "é", "a\nb", "a\tb", "a\u{7f}", "a\u{1f600}"] {
+                assert!(!types_directly(text), "{text:?}");
+            }
+        }
+
+        #[test]
+        fn a_paste_waits_only_for_what_is_left_of_the_gap_since_the_last() {
+            let now = Instant::now();
+            assert_eq!(paste_wait(None, now), Duration::ZERO);
+            assert_eq!(paste_wait(Some(now), now), PASTE_GAP);
+            assert_eq!(
+                paste_wait(Some(now), now + Duration::from_millis(100)),
+                PASTE_GAP - Duration::from_millis(100)
+            );
+            assert_eq!(paste_wait(Some(now), now + PASTE_GAP), Duration::ZERO);
+            assert_eq!(paste_wait(Some(now), now + PASTE_GAP * 3), Duration::ZERO);
         }
 
         #[test]

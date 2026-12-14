@@ -200,6 +200,14 @@ impl Run<'_> {
                     .as_deref()
                     .is_some_and(|u| u.eq_ignore_ascii_case(&record.url))
         }) {
+            // `task::create` saves the task and then hands it over, so a run that stopped or
+            // failed between the two left a queued task the hub was never told about, and
+            // adopting it as it is would leave it there for good. Hand it over now unless the
+            // request is already there; a failure leaves the record as it was, so the next
+            // advance tries again. A task that is no longer queued has been taken by the hub.
+            if existing.status == Status::Queued && !task::handed_over(ctx, existing)? {
+                task::hand_over(ctx, existing)?;
+            }
             let (task_id, at) = (existing.id.clone(), stamp());
             change(ctx, repo, number, |r| {
                 r.decision = Decision::Started {
