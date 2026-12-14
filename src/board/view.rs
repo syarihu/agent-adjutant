@@ -8,6 +8,8 @@ mod index;
 mod others;
 mod parents;
 mod rate_limits;
+#[cfg(unix)]
+mod session_markdown;
 mod sessions;
 mod state;
 mod waiting;
@@ -22,6 +24,8 @@ pub use index::*;
 pub use others::*;
 #[cfg(test)]
 pub use parents::Progress;
+#[cfg(unix)]
+pub use session_markdown::*;
 pub use sessions::*;
 pub use state::*;
 #[cfg(test)]

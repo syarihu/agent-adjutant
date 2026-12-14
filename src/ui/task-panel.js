@@ -934,7 +934,8 @@ function syncPanelTerminal(subject, s, pane) { syncTermSlot(panelTerm, subject, 
 function disposePanelTerminal() { disposeTermSlot(panelTerm); }
 
 /* A slot is one terminal's place: where it mounts (`host`), what to draw again when it ends
-   (`redraw`) and which board's path it connects through (`base`). The task panel has one and the
+   (`redraw`), which board's path it connects through (`base`) and, for a slot whose terminal opens a clicked Markdown path, what does that
+   (`onMarkdownPath({ sessionId, base, path })`). The task panel has one and the
    work view's middle another, and both keep the socket across a redraw the same way. */
 function syncTermSlot(slot, subject, s, pane) {
   // Another task's (or hub's) socket is not carried over; a fresh one is asked for after
@@ -958,10 +959,13 @@ function syncTermSlot(slot, subject, s, pane) {
     if (slot.focusFor === subject) slot.focusFor = null;
     return still;
   };
+  const base = slot.base();
   const handle = mountSessionTerminal(slot.host(), {
     sessionId: s.id,
-    base: slot.base(),
+    base,
     focus,
+    // Only the slot that asks for it (the work view's middle terminal) has Markdown paths as links: they are bound to the session and board it was mounted for.
+    onMarkdownPath: slot.onMarkdownPath ? path => slot.onMarkdownPath({ sessionId: s.id, base, path }) : null,
     onEnd: code => {
       if (slot.term !== handle) return;
       slot.ended = code;

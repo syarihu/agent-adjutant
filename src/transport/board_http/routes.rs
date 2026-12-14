@@ -20,7 +20,7 @@ use super::report::serve_report;
 use super::sessions::{
     answer_prompt_answer, clean_up_session, git_of_session, keep_session_answer,
     last_message_of_session, link_session, open_session, restart_session, resume_session,
-    start_session,
+    serve_session_markdown, start_session,
 };
 use super::watches::{act_on_watch, create_watch, show_watch};
 use crate::board::Server;
@@ -72,6 +72,8 @@ pub(super) enum Route<Id = String> {
     SessionGit(Id),
     /// `GET <id>/message`: the whole last message, read when the expanded view opens.
     SessionMessage(Id),
+    /// `GET <id>/markdown?path=...`: a Markdown file in the session's worktree, for the viewer.
+    SessionMarkdown(Id),
     Session(Id, SessionAction),
     /// `POST <id>/keep`: keep a finished session instead of cleaning it up. Answers with its
     /// own statuses.
@@ -132,6 +134,7 @@ impl<Id> Route<Id> {
         matches!(
             self,
             Route::Session(..)
+                | Route::SessionMarkdown(_)
                 | Route::KeepSession(_)
                 | Route::AnswerPrompt(_)
                 | Route::TaskRead(_)
@@ -259,6 +262,7 @@ impl<'a> Route<&'a str> {
         Some(match (method, action) {
             ("GET", "git") => Route::SessionGit(raw),
             ("GET", "message") => Route::SessionMessage(raw),
+            ("GET", "markdown") => Route::SessionMarkdown(raw),
             ("POST", "link") => Route::LinkSession(raw),
             ("POST", "resume") => Route::Session(raw, SessionAction::Resume),
             ("POST", "restart") => Route::Session(raw, SessionAction::Restart),
@@ -312,6 +316,7 @@ impl<'a> Route<&'a str> {
             Route::LinkSession(raw) => Route::LinkSession(decode_segment(raw)?),
             Route::SessionGit(raw) => Route::SessionGit(decode_segment(raw)?),
             Route::SessionMessage(raw) => Route::SessionMessage(decode_segment(raw)?),
+            Route::SessionMarkdown(raw) => Route::SessionMarkdown(decode_segment(raw)?),
             Route::Session(raw, action) => Route::Session(decode_segment(raw)?, action),
             Route::KeepSession(raw) => Route::KeepSession(decode_segment(raw)?),
             Route::AnswerPrompt(raw) => Route::AnswerPrompt(decode_segment(raw)?),
@@ -414,6 +419,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::LinkSession(id) => reply(out, link_session(server, &id, &req.body)),
         Route::SessionGit(id) => reply(out, git_of_session(server, &id)),
         Route::SessionMessage(id) => reply(out, last_message_of_session(server, &id)),
+        Route::SessionMarkdown(id) => serve_session_markdown(server, &id, req, out),
         Route::KeepSession(id) => {
             let (status, answer) = keep_session_answer(server, &id);
             http::json(out, status, &answer.to_string())

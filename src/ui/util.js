@@ -56,6 +56,81 @@ const parkOf = t => t?.parked?.reason && t.status !== 'done' && t.status !== 'ca
 /* 「PdM の確認待ち（資料を待つ）」 */
 const parkText = p => `${parkLabel(p)}${p?.text ? `（${p.text}）` : ''}`;
 
+/* `[text](https://address)` as a link, exactly as `text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener
+   noreferrer">$1</a>')` does it, without a regular expression: that one looks for the `]` and the end of the address again from every `[`, so a line
+   of unmatched `[` takes time in proportion to its square. Here the next `]` and the next white space or `)` are found for every position in one
+   pass backwards, and the line is read once from the left. At a `[` the text runs to the next `]` (it may hold a `[`) and is not empty, `(` and
+   `http://` or `https://` follow, then an address that is not empty and runs to the next white space or `)`, which has to be a `)`. A link
+   goes on being looked for after it, and a `[` that is no link is left as it is. */
+function mdLinks(text) {
+  if (!text.includes('[')) return text;
+  const n = text.length;
+  const closeAt = new Int32Array(n + 1);
+  const stopAt = new Int32Array(n + 1);
+  closeAt[n] = n;
+  stopAt[n] = n;
+  for (let i = n - 1; i >= 0; i--) {
+    const c = text[i];
+    closeAt[i] = c === ']' ? i : closeAt[i + 1];
+    stopAt[i] = c === ')' || /\s/.test(c) ? i : stopAt[i + 1];
+  }
+  let out = '';
+  let from = 0;
+  let i = 0;
+  while (i < n) {
+    if (text[i] !== '[') { i++; continue; }
+    const close = closeAt[i + 1];
+    let end = -1;
+    if (close < n && close > i + 1 && text[close + 1] === '(') {
+      const start = close + 2;
+      const rest = text.startsWith('https://', start) ? start + 8 : text.startsWith('http://', start) ? start + 7 : -1;
+      if (rest >= 0) {
+        const stop = stopAt[rest];
+        if (stop < n && stop > rest && text[stop] === ')') end = stop;
+      }
+    }
+    if (end < 0) { i++; continue; }
+    out += `${text.slice(from, i)}<a href="${text.slice(close + 2, end)}" target="_blank" rel="noopener noreferrer">${text.slice(i + 1, close)}</a>`;
+    i = end + 1;
+    from = i;
+  }
+  return out + text.slice(from);
+}
+
+/* Whether `raw` closes a fenced code block opened with `n` backticks: a run of at least as many and nothing else, as CommonMark has it. */
+function mdFenceCloses(raw, n) {
+  const m = /^[ \t]*(`{3,})[ \t]*$/.exec(raw);
+  return !!m && m[1].length >= n;
+}
+
+/* The line that opens a fenced code block, as `[line, indent, language, backticks]`, or null: three or more backticks, then a language and anything
+   else but another backtick (```x``` at the start of a line is an inline code span). Matched in steps, so a long line is scanned once. */
+function mdFenceOpen(raw) {
+  const m = /^([ \t]*)(`{3,})/.exec(raw);
+  if (!m) return null;
+  const rest = raw.slice(m[0].length);
+  if (rest.includes('`')) return null;
+  return [raw, m[1], /^\w*/.exec(rest)[0], m[2].length];
+}
+
+/* A code line with the fence's indent (`cols` columns, a tab counting as four, as for lists) taken off its start. Only what the indent
+   takes changes: the rest of the line, its tabs included, is kept as written, and a tab cut in two leaves its other columns as spaces. */
+function mdUnindent(raw, cols) {
+  let i = 0;
+  let taken = 0;
+  while (taken < cols && i < raw.length && (raw[i] === ' ' || raw[i] === '\t')) {
+    taken += raw[i] === '\t' ? 4 : 1;
+    i++;
+  }
+  return ' '.repeat(Math.max(0, taken - cols)) + raw.slice(i);
+}
+
+/* The cells of a table row without its outer pipes, as GitHub reads them: `\|` is a pipe inside a cell (written back as `|`, also inside a
+   code span), and every other pipe ends the cell. */
+function mdCells(inner) {
+  return inner.split(/(?<!\\)\|/).map(cell => cell.replace(/\\\|/g, '|'));
+}
+
 /* Render markdown into safe HTML: headings (H1-H5), code blocks, tables, lists, blockquotes,
    horizontal rules, links, and inline decorations (bold, italic, strikethrough, inline code).
    Escaping happens before parsing so untrusted HTML is never executed.
@@ -67,6 +142,8 @@ function md(src, opts = {}) {
   let html = '';
   let inCode = false;
   let codeLang = '';
+  let codeIndent = 0;
+  let codeTicks = 3;
   let codeContent = [];
   let inTable = false;
   let tableRows = [];
@@ -110,7 +187,7 @@ function md(src, opts = {}) {
 
   // An item `indent` columns in: an item two or more columns deeper than the open one starts a list inside it, a shallower one closes
   // the lists it is not nested in, and one at the open list's depth is its sibling (a list of the other kind there takes its place).
-  function listItem(indent, tag, text) {
+  function listItem(indent, tag, text, start = 1) {
     closePara();
     closeTable();
     // A shallower item closes the deeper lists, down to the one it is still nested in (or the outermost).
@@ -123,7 +200,8 @@ function md(src, opts = {}) {
     } else {
       if (top && indent < top.indent + 2) closeList();
       listStack.push({ tag, indent });
-      html += `<${tag}>`;
+      // A numbered list that starts again after a paragraph keeps its numbers (`2.` after a break is the second item, not a first).
+      html += tag === 'ol' && start !== 1 ? `<ol start="${start}">` : `<${tag}>`;
     }
     const parts = opts.labelItems ? splitLabel(text) : null;
     html += parts
@@ -163,32 +241,37 @@ function md(src, opts = {}) {
   }
 
   function inlineMd(text) {
-    return text
+    return mdLinks(text
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
       .replace(/\*([^*]+)\*/g, '<i>$1</i>')
-      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>'));
   }
 
+  let nonBlank = -1;
   for (let idx = 0; idx < lines.length; idx++) {
     const raw = lines[idx];
 
     // Fenced code blocks
-    const codeMatch = raw.match(/^```(\w*)/);
-    if (codeMatch && !inCode) {
-      closeAll();
+    // A fence may be indented, as one inside a list item is: an indented one stays in the open list (its item holds the block), and
+    // its lines lose the fence's indent.
+    const codeMatch = inCode ? null : mdFenceOpen(raw);
+    if (codeMatch) {
+      codeIndent = indentOf(codeMatch[1]);
+      codeTicks = codeMatch[3];
+      if (codeIndent > 0 && listStack.length) { closePara(); closeTable(); }
+      else closeAll();
       inCode = true;
-      codeLang = codeMatch[1] || '';
+      codeLang = codeMatch[2] || '';
       codeContent = [];
       continue;
-    } else if (raw.startsWith('```') && inCode) {
+    } else if (inCode && mdFenceCloses(raw, codeTicks)) {
       inCode = false;
       html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
       continue;
     }
     if (inCode) {
-      codeContent.push(raw);
+      codeContent.push(mdUnindent(raw, codeIndent));
       continue;
     }
 
@@ -199,7 +282,7 @@ function md(src, opts = {}) {
         closeAll();
         inTable = true;
       }
-      const cells = raw.trim().slice(1, -1).split('|');
+      const cells = mdCells(raw.trim().slice(1, -1));
       tableRows.push(cells);
       continue;
     } else if (inTable) {
@@ -251,13 +334,19 @@ function md(src, opts = {}) {
 
     // Numbered list
     if ((m = raw.match(/^(\s*)(\d+)\.\s+(.*)$/))) {
-      listItem(indentOf(m[1]), 'ol', m[3]);
+      listItem(indentOf(m[1]), 'ol', m[3], m[2].length <= 9 ? Number(m[2]) : 1);
       continue;
     }
 
     // Blank line terminates paragraphs/blocks, but not a list whose next item follows it.
     if (!raw.trim()) {
-      const next = listStack.length ? lines.slice(idx + 1).find(l => l.trim()) : undefined;
+      // The next line with something on it, found by index (no copy of the rest of the lines), and remembered while the blank lines go by, so
+      // a long run of them is scanned once.
+      if (listStack.length && nonBlank <= idx) {
+        nonBlank = idx + 1;
+        while (nonBlank < lines.length && !lines[nonBlank].trim()) nonBlank++;
+      }
+      const next = listStack.length && nonBlank < lines.length ? lines[nonBlank] : undefined;
       if (next && LIST_ITEM.test(next)) closePara();
       else closeAll();
       continue;
@@ -267,10 +356,9 @@ function md(src, opts = {}) {
     currentPara.push(inlineMd(raw));
   }
 
+  // A fence left open (a message cut short) is drawn where it began, inside its list item when it is in one.
+  if (inCode) html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
   closeAll();
-  if (inCode) {
-    html += `<pre><code>${codeContent.join('\n')}</code></pre>`;
-  }
   return html;
 }
 
@@ -278,14 +366,17 @@ function md(src, opts = {}) {
    frame something (fences, table separators, rules) become blank. Not HTML: escape where drawn. */
 function mdPlain(src) {
   let inCode = false;
+  let ticks = 3;
   return String(src ?? '').split('\n').map(raw => {
-    if (/^```/.test(raw)) { inCode = !inCode; return ''; }
+    if (inCode && mdFenceCloses(raw, ticks)) { inCode = false; return ''; }
+    const open = inCode ? null : mdFenceOpen(raw);
+    if (open) { inCode = true; ticks = open[3]; return ''; }
     if (inCode) return raw;
     const t = raw.trim();
     if (/^(\*\*\*|---|___)$/.test(t)) return '';
     let line = raw;
     if (t.startsWith('|') && t.endsWith('|')) {
-      const cells = t.slice(1, -1).split('|').map(c => c.trim());
+      const cells = mdCells(t.slice(1, -1)).map(c => c.trim());
       if (cells.every(c => /^:?-+:?$/.test(c))) return '';
       line = cells.join(' · ');
     } else {

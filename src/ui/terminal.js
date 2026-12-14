@@ -89,15 +89,222 @@ function terminalEndText(code, reason) {
 // as a Wikipedia title (`/wiki/Rust_(programming_language)`) is not cut at its `(`. A `)` with no
 // `(` before it in the URL, as in `(see https://…)`, still ends it.
 const TERMINAL_URL = /(https?|HTTPS?):\/\/(?:[^\s"'!*(){}|\\^<>`]|\([^\s"'!*(){}|\\^<>`]*\))*(?:[^\s"':,.!?{}|\\^~\[\]`()<>]|\([^\s"'!*(){}|\\^<>`]*\))/;
+/* A path to a Markdown file in what the terminal shows, for `onMarkdownPath` (the work view's middle terminal opens it in the viewer panel).
+   The rule is that a whole word is a path, or there is no link: the text is split on whitespace, and a word is a candidate only once the
+   punctuation around it is taken off, in this order and each once: (a) a sentence's `,` `.` `;` `:` `)` at the end, outside any enclosure;
+   (b) an enclosure, an opening `(`, `[`, `<`, quote or backtick with its matching closer, which is taken off whole and nothing more is taken
+   off its inside (`"docs/a.md,"` is not a path: the comma is part of the name); (c) at most one `:line` or `:line:col`, which is stripped
+   inside an enclosure too (`(docs/a.md:12).` is `docs/a.md`). What is left must end in `.md`, be at most 1024 characters, hold no `://` (a URL
+   is the web-links addon's, so one click does not open two things), no quote or backtick (an apostrophe inside, as in
+   `team's-notes.md`, is part of a name), and not start with `~` (which is not expanded) or with a bracket that was not closed. A word that is
+   not all that gives no link, never a part of it: a link to a different file than the one printed is worse than none. So a path in quotes
+   with a space in it has none, and a line with a backslash in it has none at all (`docs/release\ notes.md`: the space belongs to the name).
+   Whether it is a file in the session's worktree is the server's to say. */
+const TERMINAL_PATH_MAX = 1024;
+const TERMINAL_CLOSERS = { '(': ')', '[': ']', '<': '>', '"': '"', "'": "'", '`': '`' };
+
+/* The part of `word` that is the path, as `[from, to)`, or null. */
+function terminalPathOf(word) {
+  // The limit is the path's; the word around it may hold an enclosure and a position too. A word far longer is not read at all.
+  if (word.length > TERMINAL_PATH_MAX + 64) return null;
+  const closer = TERMINAL_CLOSERS[word[0]];
+  let from = 0;
+  let to = word.length;
+  // (a) What ends a sentence, but not the closer of the enclosure the word starts with.
+  while (to > 1 && /[,.;:)]/.test(word[to - 1]) && !(closer && word[to - 1] === closer)) to--;
+  // (b) The enclosure, with its closer, if it is closed.
+  if (closer && to > 1 && word[to - 1] === closer) { from = 1; to--; }
+  // (c) One position.
+  const position = /:\d+(?::\d+)?$/.exec(word.slice(Math.max(from, to - 64), to));
+  if (position) to -= position[0].length;
+  const path = word.slice(from, to);
+  if (path.length > TERMINAL_PATH_MAX) return null;
+  if (!/\.md$/i.test(path) || path.split('/').pop().length <= 3) return null;
+  if (path.includes('://') || /["`]/.test(path) || path[0] === "'" || path.endsWith("'") || /^[~(\[<]/.test(path)) return null;
+  return [from, to];
+}
+
+/* Where the word's own text ends: what follows the quote or the path in `word`, `,` `.` `;` `:` `)` and `:line[:col]`, left out. */
+function terminalWordEnd(word) {
+  let to = word.length;
+  for (;;) {
+    // Only the end of the word is looked at, so a very long word is not copied again for every position taken off it.
+    const position = /:\d+(?::\d+)?$/.exec(word.slice(Math.max(0, to - 64), to));
+    if (position) to -= position[0].length;
+    else if (to > 0 && /[,.;:)]/.test(word[to - 1])) to--;
+    else return to;
+  }
+}
+
+/* What the quotes in `word` leave of it: -1 when it cannot be read as a whole word, else how many apostrophes are inside it. A `"` or a backtick may
+   only be the exact pair around the word (a closing one may be followed by a sentence's punctuation), and an apostrophe only that or one between
+   two letters or digits (`team's`); anything else is a quote that may open or close something that spans words, or part of a word
+   (`--output="x y.md"`), and where it ends is not what it seems. The apostrophes that are counted are the inner ones, not the pair. */
+function terminalQuotes(word) {
+  const core = word.slice(0, terminalWordEnd(word));
+  const inside = core.length >= 2 && '"\'`'.includes(core[0]) && core.endsWith(core[0]) ? core.slice(1, -1) : word;
+  let apostrophes = 0;
+  for (let i = 0; i < inside.length; i++) {
+    const c = inside[i];
+    if (c === '"' || c === '`') return -1;
+    if (c === "'") {
+      if (!(i > 0 && i < inside.length - 1 && /[\p{L}\p{N}]/u.test(inside[i - 1]) && /[\p{L}\p{N}]/u.test(inside[i + 1]))) return -1;
+      apostrophes++;
+    }
+  }
+  return apostrophes;
+}
+
+/* The Markdown paths in `text`: `[{ start, end, path }]`, `start` and `end` being offsets into `text` (end excluded). One pass over the words.
+   Words are split at a space or a tab only: any other white space (U+3000, a no-break space) is part of a name for all that can be told, so a
+   word that holds one gives no link. Three things make the whole text give no link, since where a word ends is then not what it seems: a
+   backslash anywhere (it escapes a space or a quote); a quote that is not the exact pair around one word (`terminalQuotes`): `"docs/old
+   draft.md"`, `--output="x y.md"`, `cat "a b.md"` and `` `cat docs/a.md` `` give nothing, while `` `docs/a.md` と `docs/b.md` `` does; and more
+   than one apostrophe inside words (`pre'fix notes.md suffix'post.md` is one argument to a shell), though one (`team's`, `don't`) is fine.
+   The text is a whole logical line: the provider does not read a line it has had to cut (`terminalMarkdownProvider`). */
+function terminalMarkdownPaths(text) {
+  const source = String(text);
+  const found = [];
+  if (source.includes('\\')) return found;
+  const words = [...source.matchAll(/[^ \t]+/g)];
+  let apostrophes = 0;
+  for (const m of words) {
+    const quotes = terminalQuotes(m[0]);
+    if (quotes < 0) return found;
+    apostrophes += quotes;
+  }
+  if (apostrophes > 1) return found;
+  for (const m of words) {
+    const word = m[0];
+    if (/\s/.test(word)) continue;
+    const span = terminalPathOf(word);
+    if (span) found.push({ start: m.index + span[0], end: m.index + span[1], path: word.slice(span[0], span[1]) });
+  }
+  return found;
+}
+
+/* Whether a buffer row may go on in the next, as far as can be told. It does if (a) something was printed in its last cell (a space too) or
+   that cell is the second half of a wide character, or (b) its last cell is empty, the cell before it holds a printed character (a space too), and
+   the next row starts with a wide character: the empty cell a wide character leaves when it did not fit. A short row is not that, however
+   the next one starts, and links as any line. tmux repaints a long line with explicit cursor positions, so the rows it split are not marked
+   wrapped. `next` is the row that follows and `cols` the width the terminal is now: a row kept from before it was made narrower is longer than
+   what is on screen, and its cells past `cols` are not there. */
+function terminalRowFull(line, next, cols) {
+  const last = line.getCell(cols - 1);
+  if (!last) return false;
+  if (last.getWidth() === 0 || last.getChars() !== '') return true;
+  const before = cols > 1 ? line.getCell(cols - 2) : null;
+  return !!before && (before.getWidth() === 0 || before.getChars() !== '') && next?.getCell(0)?.getWidth() === 2;
+}
+
+/* Whether the row ends in the one empty cell that a wide character left when it did not fit and went to `next` (the row after, wrapped or not):
+   the last cell is empty, the one before it holds something (a row of blanks is not a row that something was cut from), and `next` starts with
+   a wide character. */
+function terminalPadded(line, next, cols) {
+  if (!next || cols < 2) return false;
+  const end = line.getCell(cols - 1);
+  const before = line.getCell(cols - 2);
+  const head = next.getCell(0);
+  if (!end || !before || !head || end.getWidth() !== 1 || end.getChars() !== '' || head.getWidth() !== 2) return false;
+  return before.getWidth() === 0 || (before.getChars() !== '' && before.getChars() !== ' ');
+}
+
+/* A buffer row as text, and for each UTF-16 unit of it the first and last cell it covers (1-based, as xterm's link ranges are). A wide
+   character (Japanese text) takes two cells, so an offset into the text is not a column. An empty cell reads as a space (a printed space is
+   a character of its own, and a tab leaves empty cells that are blanks between words), except for the one cell left empty at the end of a row
+   when a wide character did not fit and went to the next row (`next` is that row, wrapped or not, as tmux's repaint does not mark it): the text
+   goes on from there as if the cell were not there, so that a word is not cut in two where it may not have been (a tab, a space or nothing may have
+   stood in that cell, and the screen does not keep which; the word that results spans two rows, and gives no link). Every other empty cell is a
+   space: when in doubt the words stay apart. Only the `cols` cells on screen are read. */
+function terminalLineCells(line, next, cols) {
+  let last = cols;
+  if (terminalPadded(line, next, cols)) last--;
+  let text = '';
+  const from = [];
+  const to = [];
+  for (let x = 0; x < last; x++) {
+    const cell = line.getCell(x);
+    if (!cell) continue;
+    const width = cell.getWidth();
+    // The second half of a wide character: the character before it already covers it.
+    if (width === 0) continue;
+    const chars = cell.getChars() || ' ';
+    for (let k = 0; k < chars.length; k++) { from.push(x + 1); to.push(x + width); }
+    text += chars;
+  }
+  return { text, from, to };
+}
+
+/* How many rows either way from the row asked for are read: a path is not wrapped over more, and a line wrapped over thousands of rows must
+   not be read whole on every hover. */
+const TERMINAL_WRAP_ROWS = 20;
+
+/* The rows of the logical line that row `index` (0-based) is part of: back to the first row, then on through every row that is wrapped
+   from the one before (at most `reach` either way; `clippedTop` and `clippedBottom` say whether the line goes on past them). `rowAt(i)` is the buffer's row `i`, or nothing past its ends. */
+function terminalLogicalRows(rowAt, index, reach = TERMINAL_WRAP_ROWS) {
+  let first = index;
+  while (first > 0 && index - first < reach && rowAt(first)?.isWrapped) first--;
+  const rows = [];
+  for (let i = first; rowAt(i) && (i === first || rowAt(i).isWrapped) && i - index <= reach; i++) rows.push(i);
+  // Whether the line goes on beyond the rows read, above or below: what is at that edge is the middle of something.
+  return { rows, clippedTop: !!rowAt(first)?.isWrapped, clippedBottom: !!rowAt(rows[rows.length - 1] + 1)?.isWrapped };
+}
+
+/* The link provider xterm is given for Markdown paths: `onPath(path)` is called on a click with the platform's modifier. It reads the whole
+   logical line the row belongs to (xterm wraps a long line over several rows) for the rules that are about the line: a quote, a backslash,
+   apostrophes, a row that may be split, a line that is cut. A path itself has to be on one row: where a word is broken across rows nothing says
+   whether a space, a tab or nothing was at the break (at the right margin they leave the same cells), so such a word is not a link. */
+function terminalMarkdownProvider(term, onPath) {
+  return {
+    provideLinks(y, callback) {
+      const rowAt = i => term.buffer.active.getLine(i);
+      const cols = term.cols;
+      if (!rowAt(y - 1)) return callback(undefined);
+      const { rows, clippedTop, clippedBottom } = terminalLogicalRows(rowAt, y - 1);
+      // Only 20 rows either side are read. Where the line goes on past them, what is read may begin or end inside a quote or a word, and what lies
+      // beyond (an apostrophe, a closing quote) changes how the rest reads: such a line gives no link at all.
+      if (clippedTop || clippedBottom) return callback(undefined);
+      // Rows that tmux split are not marked as wrapped, so a line whose first row follows a full row, or whose last row is full and is followed
+      // by a row, may be a part of a longer line: what is read of it may begin or end inside a word or a quote. It gives no link at all.
+      const above = rows[0] > 0 ? rowAt(rows[0] - 1) : null;
+      const below = rowAt(rows[rows.length - 1] + 1);
+      if (above && terminalRowFull(above, rowAt(rows[0]), cols)) return callback(undefined);
+      if (below && terminalRowFull(rowAt(rows[rows.length - 1]), below, cols)) return callback(undefined);
+      // Every row at its full width, trailing spaces too.
+      let text = '';
+      const unit = [];
+      for (const i of rows) {
+        const cells = terminalLineCells(rowAt(i), rowAt(i + 1), cols);
+        text += cells.text;
+        for (let k = 0; k < cells.text.length; k++) unit.push({ row: i + 1, from: cells.from[k], to: cells.to[k] });
+      }
+      // Of the paths the text holds, the ones on the row asked for, wholly: one that is broken across rows is not a link, and neither is one that
+      // starts in the first cell of its row, which may be the rest of one whose start is not there (scrolled away inside a scroll region, cut by a
+      // repaint of tmux's or by a resize). Agent output nearly always puts something before a path: a bullet, an indent, a command.
+      const links = terminalMarkdownPaths(text)
+        .filter(({ start, end }) => unit[start].row === y && unit[end - 1].row === y && unit[start].from > 1)
+        .map(({ start, end, path }) => ({
+          range: { start: { x: unit[start].from, y }, end: { x: unit[end - 1].to, y } },
+          text: path,
+          activate: event => { if (terminalLinkModifier(event)) onPath(path); },
+        }));
+      callback(links.length ? links : undefined);
+    },
+  };
+}
+
 function terminalLinkOpens(event, uri, mac = IS_MAC) {
-  const modifier = mac ? !!event?.metaKey : !!event?.ctrlKey;
-  if (!modifier || !uri) return false;
+  if (!terminalLinkModifier(event, mac) || !uri) return false;
   try {
     const u = new URL(uri);
     return u.protocol === 'http:' || u.protocol === 'https:';
   } catch {
     return false;
   }
+}
+// What a click has to hold to open a link of any kind: Cmd on macOS, Ctrl elsewhere.
+function terminalLinkModifier(event, mac = IS_MAC) {
+  return mac ? !!event?.metaKey : !!event?.ctrlKey;
 }
 // Takes the event and the URI alone: whatever else a caller passes (xterm's range) is not a platform.
 function openTerminalLink(event, uri) {
@@ -118,8 +325,9 @@ function shiftEnterKey(e) {
 }
 
 /* `base` is the board's path; a view across boards, where `BASE` is empty, names the board of
-   the session. `path` is the socket's path when it is not a board session's (a PR's reader: it may carry a query). */
-function mountSessionTerminal(container, { sessionId, path = null, onEnd, base = BASE, focus = true } = {}) {
+   the session. `path` is the socket's path when it is not a board session's (a PR's reader: it may carry a query). `onMarkdownPath(path)`,
+   when given, is called for a Markdown path clicked with the platform's modifier (`terminalMarkdownProvider`); without it the terminal has no such links. */
+function mountSessionTerminal(container, { sessionId, path = null, onEnd, base = BASE, focus = true, onMarkdownPath = null } = {}) {
   container.classList.add('adj-terminal');
   let term = null;
   let fit = null;
@@ -162,6 +370,7 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
     term.loadAddon(fit);
     term.loadAddon(new Unicode11Addon.Unicode11Addon());
     term.loadAddon(new WebLinksAddon.WebLinksAddon(openTerminalLink, { urlRegex: TERMINAL_URL }));
+    if (onMarkdownPath) term.registerLinkProvider(terminalMarkdownProvider(term, onMarkdownPath));
     term.unicode.activeVersion = '11';
     term.open(container);
     // On macOS the board's shortcuts work even here (Cmd+K opens the session search; Cmd+1…9 and Option(+Shift)+↑/↓ move between organisations and sessions, and Option+Cmd+1…9 open the panels of the strip at the right edge of 「いまの仕事」, which xterm would only send as escape sequences nobody binds); Shift+Enter sends a newline for the agent (see shiftEnterKey); every other key, Ctrl+K (readline's kill-line) included, is the agent's.
