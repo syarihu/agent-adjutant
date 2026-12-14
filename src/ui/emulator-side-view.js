@@ -104,6 +104,7 @@ function emuOnNote(v, text) {
   const note = emParseNote(text);
   if (note?.type === 'display') {
     v.off = !note.on;
+    v.hintRefresh?.();
     // The picture of before is not the screen now, off or coming back: it is let go of (and a decode of it that is under way is
     // dropped), so that nothing can be touched until a picture that came after is drawn, which takes the cover away.
     v.token++;
@@ -130,6 +131,7 @@ function emuConnect(v) {
   v.state = 'connecting';
   v.opened = false;
   v.off = false;
+  v.hintRefresh?.();
   emuCover(v, '接続中…');
   const size = emuSizeOf(v);
   const ws = new WebSocket(emStreamUrl(location, v.id, size, TOKEN));
@@ -140,6 +142,7 @@ function emuConnect(v) {
     if (v.ws !== ws) return;
     v.opened = true;
     v.state = 'live';
+    v.hintRefresh?.();
     emuCover(v, '画面を読み込み中…');
     // The box may have changed while it connected, and a size sent then was dropped: the stream is asked for the size it has now.
     emuSendSize(v);
@@ -155,6 +158,7 @@ function emuConnect(v) {
     emuEndPress(v, null);
     v.state = 'closed';
     v.code = e.code;
+    v.hintRefresh?.();
     v.token++;
     v.queued = null;
     emuCover(v, emCloseText(e.code, e.reason, v.opened), emCanReconnect(e.code));
@@ -173,6 +177,7 @@ function emuDisconnect(v) {
   v.bitmap?.close?.();
   v.bitmap = null;
   v.state = 'idle';
+  v.hintRefresh?.();
   emuDraw(v);
 }
 
@@ -190,15 +195,21 @@ function emuWireView(v) {
   const hint = v.pane.querySelector('.emu-key-hint');
   const live = () => v.state === 'live' && !v.off;
   // What the hint says: the text being composed while an input method has one open, else where the keys go.
-  const showHint = composing => {
-    if (hint) hint.textContent = composing || (live() ? hint.dataset.emuHint : EM_KEY_HINT_OFFLINE);
+  let preview = '';
+  const renderHint = () => {
+    if (hint) hint.textContent = preview || (live() ? hint.dataset.emuHint : EM_KEY_HINT_OFFLINE);
   };
+  const showHint = composing => { preview = composing; renderHint(); };
+  // Called whenever the connection or the display changes, so that the hint does not say what was true before; a preview in progress stays.
+  v.hintRefresh = renderHint;
   // A text typed: over the text cap it goes as a paste, which has a larger one.
   const sendTyped = text => { if (live()) emuSend(v, emTypedMsg(text)); };
   // The text area only receives; whatever it ends up holding is not wanted, and it is emptied after the event that put it there is over.
   const clearInput = () => { if (input) input.value = ''; };
   // The text an input method confirmed in this turn of the event loop, which WebKit may report once more as an `insertText`.
   let committed = null;
+  // The pending emptying of the text area after a confirmation: a composition that starts before it runs must not lose its marked text.
+  let cleanup = 0;
   canvas.addEventListener('pointerdown', e => {
     // Focus goes to the text area even for a press that is not sent: the keys follow where the pointer was last put. The default focus is
     // blocked by the preventDefault below, so it is given here.
@@ -235,9 +246,10 @@ function emuWireView(v) {
       if (e.isComposing || e.keyCode === 229 || e.key === 'Escape') return;
       if (e.metaKey || e.ctrlKey || e.altKey || (typeof boardShortcut === 'function' && boardShortcut(e))) return;
       const word = emKeyWordOf(e);
-      if (!word) return;
+      // Not live: nothing is sent, so the key is the page's own (Tab moves on to 「再接続」).
+      if (!word || !live()) return;
       e.preventDefault();
-      if (live()) emuSend(v, emKeyMsg(word));
+      emuSend(v, emKeyMsg(word));
     });
     input.addEventListener('beforeinput', e => {
       // An input method's own steps are its business until it confirms (`compositionend`), and cannot be cancelled anyway.
@@ -247,6 +259,7 @@ function emuWireView(v) {
       if (committed !== null && e.data === committed) return;
       sendTyped(e.data);
     });
+    input.addEventListener('compositionstart', () => { clearTimeout(cleanup); cleanup = 0; });
     input.addEventListener('compositionupdate', e => showHint(e.data || ''));
     input.addEventListener('compositionend', e => {
       showHint('');
@@ -255,7 +268,8 @@ function emuWireView(v) {
         committed = e.data;
       }
       // Not at once: the input method is still writing to the text area, and WebKit reports the confirmed text as an insertText right after.
-      setTimeout(() => { committed = null; clearInput(); }, 0);
+      clearTimeout(cleanup);
+      cleanup = setTimeout(() => { cleanup = 0; committed = null; clearInput(); }, 0);
     });
     input.addEventListener('input', e => { if (!e.isComposing) clearInput(); });
     input.addEventListener('paste', e => {
