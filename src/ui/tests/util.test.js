@@ -19,6 +19,14 @@ test('md escapes markup in text, code and tables', () => {
   }
 });
 
+test('a table cell keeps an escaped pipe, in a code span too, as GitHub does', () => {
+  const t = md('| Command | Description |\n|---|---|\n| `adj hub [--resume\\|--new]` | a \\| b |');
+  assert.ok(t.includes('<td><code>adj hub [--resume|--new]</code></td>'), t);
+  assert.ok(t.includes('<td>a | b</td>'), t);
+  assert.strictEqual((t.match(/<td>/g) || []).length, 2, t);
+  assert.strictEqual(mdPlain('| x \\| y | z |'), 'x | y · z');
+});
+
 test('md draws the markers it reads', () => {
   assert.ok(md('**x**').includes('<b>x</b>'));
   assert.ok(md('`c`').includes('<code>c</code>'));

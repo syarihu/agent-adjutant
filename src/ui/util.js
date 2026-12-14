@@ -97,6 +97,12 @@ function mdLinks(text) {
   return out + text.slice(from);
 }
 
+/* The cells of a table row without its outer pipes, as GitHub reads them: `\|` is a pipe inside a cell (written back as `|`, also inside a
+   code span), and every other pipe ends the cell. */
+function mdCells(inner) {
+  return inner.split(/(?<!\\)\|/).map(cell => cell.replace(/\\\|/g, '|'));
+}
+
 /* Render markdown into safe HTML: headings (H1-H5), code blocks, tables, lists, blockquotes,
    horizontal rules, links, and inline decorations (bold, italic, strikethrough, inline code).
    Escaping happens before parsing so untrusted HTML is never executed.
@@ -240,7 +246,7 @@ function md(src, opts = {}) {
         closeAll();
         inTable = true;
       }
-      const cells = raw.trim().slice(1, -1).split('|');
+      const cells = mdCells(raw.trim().slice(1, -1));
       tableRows.push(cells);
       continue;
     } else if (inTable) {
@@ -332,7 +338,7 @@ function mdPlain(src) {
     if (/^(\*\*\*|---|___)$/.test(t)) return '';
     let line = raw;
     if (t.startsWith('|') && t.endsWith('|')) {
-      const cells = t.slice(1, -1).split('|').map(c => c.trim());
+      const cells = mdCells(t.slice(1, -1)).map(c => c.trim());
       if (cells.every(c => /^:?-+:?$/.test(c))) return '';
       line = cells.join(' · ');
     } else {
