@@ -27,6 +27,13 @@
 .emu-retry[hidden] { display: none; }
 .emu-retry:hover { background: var(--wk-hover); }
 
+/* The screen has the keyboard (a press on the picture gives it to the text area, which is not seen): the frame says so, and the hint says
+   where the keys go. The outline is inside the box, which would cut one outside it. */
+.emu-screen:focus-within { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.emu-input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; margin: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; }
+.emu-key-hint { display: none; position: absolute; left: 6px; right: 6px; bottom: 6px; margin: 0; padding: 3px 8px; border-radius: var(--md-shape-corner-sm); background: color-mix(in srgb, var(--md-sys-color-surface) 88%, transparent); color: var(--md-sys-color-on-surface-variant); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; pointer-events: none; }
+.emu-screen:focus-within .emu-key-hint { display: block; }
+
 /* The bar of keys under the screen. */
 .emu-bar { flex: none; display: flex; justify-content: center; gap: 28px; padding: 6px 0 8px; border-top: 1px solid var(--md-sys-color-outline-variant); }
 .emu-key { width: 40px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--md-shape-corner-full); background: transparent; color: var(--md-sys-color-on-surface-variant); cursor: pointer; }

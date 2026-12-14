@@ -74,6 +74,9 @@ function sideTabsCreate(host, { prefix, labelOf, paneOf, splitBounds, tablistLab
       const own = sideEl(keep.menu);
       const target = (!own.hidden && own.querySelector('.st-menu-btn')) || host.querySelector('.st-side:not([hidden]) .st-menu-btn') || host.querySelector('.st-side:not([hidden]) .st-tab[tabindex="0"]');
       target?.focus({ preventScroll: true });
+    } else if (keep && active !== document.activeElement && active.isConnected && !active.closest('[hidden]')) {
+      // Something in a pane (an emulator screen's text area) that was moved to the other side, and is still on screen: moving it let go of the keyboard.
+      active.focus({ preventScroll: true });
     }
   }
 

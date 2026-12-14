@@ -6,9 +6,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-const ctx = vm.createContext({});
+const ctx = vm.createContext({ TextEncoder });
 for (const f of ['util.js', 'side-tools.js', 'emulator-side.js']) vm.runInContext(read(f), ctx, { filename: f });
-const E = vm.runInContext(`({ emCleanAvds, emParseOverview, emPlaceholderId, emTabs, emRenames, emAddItems, emExtras, emStopConfirm, emLaunchError, emEmptyHtml, EM_FAST_POLL_MS, EM_ADD_LABEL, EM_KEYS, EM_EMPTY, EM_POLL_MS, emCanvasSize, emCleanList, emIds, emSameList, emLabels, emFitRect, emBadgeOf, emPointToUnit, emSizeMsg, emTouchMsg, emKeyMsg,
+const E = vm.runInContext(`({ emCleanAvds, emParseOverview, emPlaceholderId, emTabs, emRenames, emAddItems, emExtras, emStopConfirm, emLaunchError, emEmptyHtml, EM_FAST_POLL_MS, EM_ADD_LABEL, EM_KEYS, EM_EMPTY, EM_POLL_MS, emCanvasSize, emCleanList, emIds, emSameList, emLabels, emFitRect, emBadgeOf, emPointToUnit, emSizeMsg, emTouchMsg, emKeyMsg, emKeyWordOf, emTextMsg, emPasteMsg, emTypedMsg, EM_TYPED_KEYS, EM_TEXT_MAX_BYTES, EM_PASTE_MAX_BYTES,
   emStreamUrl, emParseNote, emCloseText, emCanReconnect, emPaneHtml, emKeyButtonsHtml })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const evil = '<img src=x onerror=alert(1)>';
@@ -99,7 +99,44 @@ test('the messages are the ones the server reads, and a bad phase, key or point 
   assert.strictEqual(E.emTouchMsg('down', NaN, 0), null);
   assert.strictEqual(E.emTouchMsg('down', '0.5', 0), null);
   for (const key of ['back', 'home', 'recents']) assert.deepStrictEqual(plain(JSON.parse(E.emKeyMsg(key))), { type: 'key', key });
-  for (const key of ['power', 'GoHome', '', undefined, '__proto__', 'toString']) assert.strictEqual(E.emKeyMsg(key), null, String(key));
+  for (const key of ['enter', 'backspace', 'delete', 'tab', 'left', 'right', 'up', 'down']) assert.deepStrictEqual(plain(JSON.parse(E.emKeyMsg(key))), { type: 'key', key });
+  for (const key of ['power', 'GoHome', '', undefined, '__proto__', 'toString', 'Enter', 'ArrowLeft', 'paste']) assert.strictEqual(E.emKeyMsg(key), null, String(key));
+});
+
+test('a typed key is a word only without ctrl, meta, alt or shift and outside a composition', () => {
+  for (const [key, word] of Object.entries({ Enter: 'enter', Backspace: 'backspace', Delete: 'delete', Tab: 'tab', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' })) {
+    assert.strictEqual(E.emKeyWordOf({ key }), word, key);
+    assert.ok(E.emKeyMsg(word), word);
+  }
+  for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) assert.strictEqual(E.emKeyWordOf({ key: 'Tab', [mod]: true }), null, mod);
+  assert.strictEqual(E.emKeyWordOf({ key: 'Enter', isComposing: true }), null);
+  assert.strictEqual(E.emKeyWordOf({ key: 'Enter', keyCode: 229 }), null);
+  for (const key of ['a', 'Escape', 'F5', 'Home', '__proto__', 'toString', undefined]) assert.strictEqual(E.emKeyWordOf({ key }), null, String(key));
+  assert.strictEqual(E.emKeyWordOf(null), null);
+});
+
+test('a text and a paste are messages up to their caps in UTF-8 bytes, and nothing past them or for what is not text', () => {
+  assert.strictEqual(E.EM_TEXT_MAX_BYTES, 1024);
+  assert.strictEqual(E.EM_PASTE_MAX_BYTES, 65536);
+  assert.deepStrictEqual(plain(JSON.parse(E.emTextMsg('a日'))), { type: 'text', text: 'a日' });
+  assert.deepStrictEqual(plain(JSON.parse(E.emPasteMsg('a\nb'))), { type: 'paste', text: 'a\nb' });
+  // 341 three-byte characters and one ASCII one are 1024 bytes; one more character is over, though it is far fewer than 1024 characters.
+  const atText = '日'.repeat(341) + 'a';
+  assert.ok(E.emTextMsg(atText));
+  assert.strictEqual(E.emTextMsg('日'.repeat(342)), null);
+  assert.strictEqual(E.emTextMsg('a'.repeat(1025)), null);
+  const atPaste = '日'.repeat(21845) + 'a';
+  assert.ok(E.emPasteMsg(atPaste));
+  assert.strictEqual(E.emPasteMsg('日'.repeat(21846)), null);
+  for (const bad of ['', null, undefined, 5, {}, ['a']]) {
+    assert.strictEqual(E.emTextMsg(bad), null);
+    assert.strictEqual(E.emPasteMsg(bad), null);
+    assert.strictEqual(E.emTypedMsg(bad), null);
+  }
+  // A text over the text cap goes as a paste; over that too, nothing.
+  assert.strictEqual(JSON.parse(E.emTypedMsg('a')).type, 'text');
+  assert.strictEqual(JSON.parse(E.emTypedMsg('日'.repeat(342))).type, 'paste');
+  assert.strictEqual(E.emTypedMsg('日'.repeat(21846)), null);
 });
 
 test('the address is the page\'s own host, ws or wss as the page was, with the id and the token escaped', () => {
@@ -139,14 +176,18 @@ test('a pane has the screen and three named keys, and one that cannot be control
     assert.match(html, new RegExp(`data-emu-key="${key}" aria-label="${label}" title="${label}"`));
   }
   assert.match(html, /role="toolbar"/);
+  assert.match(html, /<textarea class="emu-input" rows="1" aria-label="Pixelへのキーボード入力" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><\/textarea>/);
+  assert.match(html, /class="emu-key-hint" aria-live="polite"/);
   assert.match(html, /data-emu-retry hidden/);
   const off = E.emPaneHtml({ id: 'a', name: 'Pixel', controllable: false });
   assert.ok(!off.includes('<canvas'));
+  assert.ok(!off.includes('emu-input'));
   assert.match(off, /操作できません/);
 });
 
 test('a name from the list is escaped', () => {
   assert.ok(!E.emPaneHtml({ id: 'a', name: evil, controllable: true }).includes('<img'));
+  assert.ok(E.emPaneHtml({ id: 'a', name: '"><b>', controllable: true }).includes('aria-label="&quot;&gt;&lt;b&gt;へのキーボード入力"'));
 });
 
 test('the page\'s half keeps to the rules: streams only for visible panes, every connection closed on hide, a finger cancelled first', () => {
