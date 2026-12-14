@@ -251,7 +251,14 @@ function emuWireView(v) {
   canvas.addEventListener('lostpointercapture', e => { if (e.pointerId === v.pointerId) emuEndPress(v, 'cancel'); });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   if (input) {
-    input.addEventListener('focus', () => showHint(''));
+    input.addEventListener('focus', () => {
+      showHint('');
+      // The screen the keyboard is on is the selected tab of its side, and its side the one in use, as a click on its tab makes it: a split
+      // that folds keeps that side, so the screen being typed into is not the one hidden.
+      const st = emuSide.frame?.state();
+      const side = st && stSideOf(st, v.id);
+      if (side && (st.focus !== side || st[side].sel !== v.id)) emuSide.frame.select(v.id);
+    });
     input.addEventListener('keydown', e => {
       if (e.isComposing || e.keyCode === 229 || e.key === 'Escape') return;
       if (e.metaKey || e.ctrlKey || e.altKey || (typeof boardShortcut === 'function' && boardShortcut(e))) return;
