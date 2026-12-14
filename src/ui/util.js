@@ -97,17 +97,20 @@ function mdLinks(text) {
   return out + text.slice(from);
 }
 
-/* The line that closes a fenced code block: three or more backticks and nothing else, so a fence opened with four closes too. */
-const MD_FENCE_END = /^[ \t]*`{3,}[ \t]*$/;
+/* Whether `raw` closes a fenced code block opened with `n` backticks: a run of at least as many and nothing else, as CommonMark has it. */
+function mdFenceCloses(raw, n) {
+  const m = /^[ \t]*(`{3,})[ \t]*$/.exec(raw);
+  return !!m && m[1].length >= n;
+}
 
-/* The line that opens a fenced code block, as `[line, indent, language]` (the shape of a match), or null: three or more backticks, then a language and anything
+/* The line that opens a fenced code block, as `[line, indent, language, backticks]`, or null: three or more backticks, then a language and anything
    else but another backtick (```x``` at the start of a line is an inline code span). Matched in steps, so a long line is scanned once. */
 function mdFenceOpen(raw) {
-  const m = /^([ \t]*)`{3,}/.exec(raw);
+  const m = /^([ \t]*)(`{3,})/.exec(raw);
   if (!m) return null;
   const rest = raw.slice(m[0].length);
   if (rest.includes('`')) return null;
-  return [raw, m[1], /^\w*/.exec(rest)[0]];
+  return [raw, m[1], /^\w*/.exec(rest)[0], m[2].length];
 }
 
 /* A code line with the fence's indent (`cols` columns, a tab counting as four, as for lists) taken off its start. Only what the indent
@@ -140,6 +143,7 @@ function md(src, opts = {}) {
   let inCode = false;
   let codeLang = '';
   let codeIndent = 0;
+  let codeTicks = 3;
   let codeContent = [];
   let inTable = false;
   let tableRows = [];
@@ -254,13 +258,14 @@ function md(src, opts = {}) {
     const codeMatch = inCode ? null : mdFenceOpen(raw);
     if (codeMatch) {
       codeIndent = indentOf(codeMatch[1]);
+      codeTicks = codeMatch[3];
       if (codeIndent > 0 && listStack.length) { closePara(); closeTable(); }
       else closeAll();
       inCode = true;
       codeLang = codeMatch[2] || '';
       codeContent = [];
       continue;
-    } else if (MD_FENCE_END.test(raw) && inCode) {
+    } else if (inCode && mdFenceCloses(raw, codeTicks)) {
       inCode = false;
       html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
       continue;
@@ -361,8 +366,11 @@ function md(src, opts = {}) {
    frame something (fences, table separators, rules) become blank. Not HTML: escape where drawn. */
 function mdPlain(src) {
   let inCode = false;
+  let ticks = 3;
   return String(src ?? '').split('\n').map(raw => {
-    if (inCode ? MD_FENCE_END.test(raw) : mdFenceOpen(raw)) { inCode = !inCode; return ''; }
+    if (inCode && mdFenceCloses(raw, ticks)) { inCode = false; return ''; }
+    const open = inCode ? null : mdFenceOpen(raw);
+    if (open) { inCode = true; ticks = open[3]; return ''; }
     if (inCode) return raw;
     const t = raw.trim();
     if (/^(\*\*\*|---|___)$/.test(t)) return '';

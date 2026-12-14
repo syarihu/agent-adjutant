@@ -121,19 +121,25 @@ fn read_markdown(root: &Path, path: &str) -> Result<MarkdownRead, MarkdownRefusa
     })
 }
 
-/// `relative` opened below `root`, a component at a time with `openat`, each without following a link. Any component that is not
-/// a plain name, or that is a link, is a failure.
+/// `relative` opened below `root`, a component at a time with `openat` from `/`, each without following a link. Any component that
+/// is not a plain name, or that is a link, is a failure.
 fn open_below(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Component;
 
-    let mut dir: OwnedFd = std::fs::File::open(root)?.into();
-    let names: Vec<_> = relative.components().collect();
-    if names.is_empty() {
+    // From `/`, through the root's own components too: the root is canonical (no link in it), so a link swapped in for it or for
+    // one of its ancestors after it was resolved is refused like one below it.
+    if !root.is_absolute() || relative.components().next().is_none() {
         return Err(std::io::Error::other("no file named"));
     }
+    let mut dir: OwnedFd = std::fs::File::open("/")?.into();
+    let names: Vec<_> = root
+        .components()
+        .filter(|c| !matches!(c, Component::RootDir))
+        .chain(relative.components())
+        .collect();
     for (i, component) in names.iter().enumerate() {
         let Component::Normal(name) = component else {
             return Err(std::io::Error::other("not a plain name"));
@@ -305,18 +311,33 @@ mod tests {
     #[test]
     fn a_directory_swapped_for_a_link_after_it_was_resolved_is_not_walked_through() {
         let dir = worktree();
+        // The root as `resolve_inside` hands it over: canonical (a temporary directory may sit under a link, as `/var` does).
+        let root = std::fs::canonicalize(dir.path()).unwrap();
         let out = tempfile::tempdir().unwrap();
         std::fs::write(out.path().join("a.md"), "outside").unwrap();
         // What `resolve_inside` saw was `docs/a.md` in a real directory; now `docs` leads out.
         std::fs::remove_dir_all(dir.path().join("docs")).unwrap();
         std::os::unix::fs::symlink(out.path(), dir.path().join("docs")).unwrap();
-        assert!(open_below(dir.path(), Path::new("docs/a.md")).is_err());
+        assert!(open_below(&root, Path::new("docs/a.md")).is_err());
         // The last component is not followed either, and a plain file is opened.
         std::os::unix::fs::symlink(out.path().join("a.md"), dir.path().join("l.md")).unwrap();
-        assert!(open_below(dir.path(), Path::new("l.md")).is_err());
+        assert!(open_below(&root, Path::new("l.md")).is_err());
         std::fs::write(dir.path().join("p.md"), "x").unwrap();
-        assert!(open_below(dir.path(), Path::new("p.md")).is_ok());
-        assert!(open_below(dir.path(), Path::new("../p.md")).is_err());
+        assert!(open_below(&root, Path::new("p.md")).is_ok());
+        assert!(open_below(&root, Path::new("../p.md")).is_err());
+    }
+
+    #[test]
+    fn a_root_reached_through_a_link_is_not_walked_through() {
+        let dir = worktree();
+        let real = std::fs::canonicalize(dir.path()).unwrap();
+        assert!(open_below(&real, Path::new("docs/a.md")).is_ok());
+        // The root, or an ancestor of it, swapped for a link after it was resolved: the walk from `/` refuses it.
+        let links = tempfile::tempdir().unwrap();
+        let link = std::fs::canonicalize(links.path()).unwrap().join("root");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(open_below(&link, Path::new("docs/a.md")).is_err());
+        assert!(open_below(Path::new("relative"), Path::new("docs/a.md")).is_err());
     }
 
     #[test]

@@ -42,6 +42,8 @@ test('an indented fence is a code block inside its list item, and a numbered lis
   assert.ok(md('- Example\n  ```foo```\n# Next').includes('<h3>Next</h3>'));
   assert.ok(mdPlain('  ```foo```').includes('foo'));
   // Four-backtick fences hold their text as code.
+  assert.ok(md('  ````md\n  ```\n  **literal**\n  ````\n# After').includes('<pre><code class="md">```\n**literal**</code></pre><h3>After</h3>'), md('  ````md\n  ```\n  **literal**\n  ````\n# After'));
+  assert.strictEqual(mdPlain('````md\n```\n**literal**\n````\n**after**'), '\n```\n**literal**\n\nafter');
   assert.ok(md('````\n**x**\n````').includes('<pre><code class="">**x**</code></pre>'), md('````\n**x**\n````'));
   assert.strictEqual(mdPlain('````\n**x**\n````'), '\n**x**\n');
   // Only spaces and tabs indent a closer: a non-breaking space before backticks is code.

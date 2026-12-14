@@ -105,7 +105,8 @@ const TERMINAL_CLOSERS = { '(': ')', '[': ']', '<': '>', '"': '"', "'": "'", '`'
 
 /* The part of `word` that is the path, as `[from, to)`, or null. */
 function terminalPathOf(word) {
-  if (word.length > TERMINAL_PATH_MAX) return null;
+  // The limit is the path's; the word around it may hold an enclosure and a position too. A word far longer is not read at all.
+  if (word.length > TERMINAL_PATH_MAX + 64) return null;
   const closer = TERMINAL_CLOSERS[word[0]];
   let from = 0;
   let to = word.length;
@@ -117,6 +118,7 @@ function terminalPathOf(word) {
   const position = /:\d+(?::\d+)?$/.exec(word.slice(Math.max(from, to - 64), to));
   if (position) to -= position[0].length;
   const path = word.slice(from, to);
+  if (path.length > TERMINAL_PATH_MAX) return null;
   if (!/\.md$/i.test(path) || path.split('/').pop().length <= 3) return null;
   if (path.includes('://') || /["`]/.test(path) || path[0] === "'" || path.endsWith("'") || /^[~(\[<]/.test(path)) return null;
   return [from, to];

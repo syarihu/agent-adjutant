@@ -369,6 +369,8 @@ test('a candidate is at most 1024 characters', () => {
   assert.deepStrictEqual(found(`${'a'.repeat(1021)}.md`), [`${'a'.repeat(1021)}.md`]);
   assert.deepStrictEqual(found(`${'a'.repeat(1022)}.md`), []);
   assert.deepStrictEqual(found(`${'a/'.repeat(600)}notes.md`), []);
+  // The limit is the path's, not the word's: an enclosure and a position around a 1024-character path are fine.
+  assert.deepStrictEqual(found(`(${'a'.repeat(1021)}.md:12:3),`), [`${'a'.repeat(1021)}.md`]);
 });
 
 test('large input finishes: a 64k line with no path, long runs of colons, quotes and URLs (a smoke test: only a quadratic blow-up fails it)', () => {
