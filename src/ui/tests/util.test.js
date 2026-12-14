@@ -37,6 +37,12 @@ test('an indented fence is a code block inside its list item, and a numbered lis
   assert.ok(md('\t```\n\tx\n\t```').includes('<pre><code class="">x</code></pre>'));
   assert.ok(md('1000000000000000000000. big').startsWith('<ol><li>big'));
   // A fence opened with four backticks closes on four, and what follows is drawn again.
+  assert.ok(md('```md\n```js\n**literal**\n```\n# After').includes('<pre><code class="md">```js\n**literal**</code></pre><h3>After</h3>'), md('```md\n```js\n**literal**\n```\n# After'));
+  // An inline code span at the start of an indented line is not a fence.
+  assert.ok(md('- Example\n  ```foo```\n# Next').includes('<h3>Next</h3>'));
+  assert.ok(mdPlain('  ```foo```').includes('foo'));
+  // Tabs and spaces in code lines are counted as columns.
+  assert.ok(md('\t```py\n    first()\n\tsecond()\n\t```').includes('first()\nsecond()'));
   assert.ok(md('````\nx\n````\n# After').includes('<h3>After</h3>'));
   // A fence left open at the end is drawn inside its item.
   assert.strictEqual(md('1. Run\n   ```sh\n   go'), '<ol><li>Run<pre><code class="sh">go</code></pre></li></ol>');

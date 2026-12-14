@@ -229,9 +229,10 @@ function md(src, opts = {}) {
     // Fenced code blocks
     // A fence may be indented, as one inside a list item is: an indented one stays in the open list (its item holds the block), and
     // its lines lose the fence's indent.
-    const codeMatch = raw.match(/^(\s*)```(\w*)/);
+    // A run of backticks later on the line is an inline code span (```x```), not a fence.
+    const codeMatch = raw.match(/^(\s*)```(\w*)[^`]*$/);
     if (codeMatch && !inCode) {
-      codeIndent = codeMatch[1].length;
+      codeIndent = indentOf(codeMatch[1]);
       if (codeIndent > 0 && listStack.length) { closePara(); closeTable(); }
       else closeAll();
       inCode = true;
@@ -244,8 +245,9 @@ function md(src, opts = {}) {
       continue;
     }
     if (inCode) {
-      const lead = raw.match(/^[ \t]*/)[0].length;
-      codeContent.push(raw.slice(Math.min(lead, codeIndent)));
+      // The fence's indent comes off by columns (a tab is four, as for lists), and what is left of the line's indent stays as spaces.
+      const lead = raw.match(/^[ \t]*/)[0];
+      codeContent.push(' '.repeat(Math.max(0, indentOf(lead) - codeIndent)) + raw.slice(lead.length));
       continue;
     }
 
@@ -341,7 +343,7 @@ function md(src, opts = {}) {
 function mdPlain(src) {
   let inCode = false;
   return String(src ?? '').split('\n').map(raw => {
-    if (inCode ? MD_FENCE_END.test(raw) : /^\s*```/.test(raw)) { inCode = !inCode; return ''; }
+    if (inCode ? MD_FENCE_END.test(raw) : /^\s*```\w*[^`]*$/.test(raw)) { inCode = !inCode; return ''; }
     if (inCode) return raw;
     const t = raw.trim();
     if (/^(\*\*\*|---|___)$/.test(t)) return '';
