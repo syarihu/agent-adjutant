@@ -203,7 +203,12 @@ function emuWireView(v) {
   // Called whenever the connection or the display changes, so that the hint does not say what was true before; a preview in progress stays.
   v.hintRefresh = renderHint;
   // A text typed: over the text cap it goes as a paste, which has a larger one.
-  const sendTyped = text => { if (live()) emuSend(v, emTypedMsg(text)); };
+  const sendTyped = text => {
+    if (!live()) return;
+    const msg = emTypedMsg(text);
+    // Over the paste's cap too: said as a refused paste is, not dropped unseen.
+    if (msg) emuSend(v, msg); else emuStatus(EM_PASTE_TOO_LONG);
+  };
   // The text area only receives; whatever it ends up holding is not wanted, and it is emptied after the event that put it there is over.
   const clearInput = () => { if (input) input.value = ''; };
   // The text an input method confirmed in this turn of the event loop, which WebKit may report once more as an `insertText`.
@@ -211,14 +216,14 @@ function emuWireView(v) {
   // The pending emptying of the text area after a confirmation: a composition that starts before it runs must not lose its marked text.
   let cleanup = 0;
   canvas.addEventListener('pointerdown', e => {
-    // Focus goes to the text area even for a press that is not sent: the keys follow where the pointer was last put. The default focus is
-    // blocked by the preventDefault below, so it is given here.
+    // Focus goes to the text area even for a press that is not sent (beside the picture, or before it is live): the keys follow where the
+    // pointer was last put. The press's own default would take the focus off it again (to the body), so that is cancelled for every press.
+    e.preventDefault();
     input?.focus({ preventScroll: true });
     showHint('');
     if (!e.isPrimary || e.button !== 0 || v.pressed || v.state !== 'live' || v.off) return;
     const pt = point(e, false);
     if (!pt) return;
-    e.preventDefault();
     canvas.setPointerCapture?.(e.pointerId);
     v.pressed = true;
     v.pointerId = e.pointerId;
