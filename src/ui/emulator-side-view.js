@@ -215,10 +215,15 @@ function emuWireView(v) {
   let committed = null;
   // The pending emptying of the text area after a confirmation: a composition that starts before it runs must not lose its marked text.
   let cleanup = 0;
+  // Whether an input method has a composition open in the text area.
+  let composing = false;
   canvas.addEventListener('pointerdown', e => {
     // Focus goes to the text area even for a press that is not sent (beside the picture, or before it is live): the keys follow where the
     // pointer was last put. The press's own default would take the focus off it again (to the body), so that is cancelled for every press.
     e.preventDefault();
+    // A conversion that is open is confirmed first, so that its text goes to the field it was typed for and not to the one this press may
+    // move Android's focus to: leaving the text area ends the composition (`compositionend` sends it) before the touch below is sent.
+    if (composing) input?.blur();
     input?.focus({ preventScroll: true });
     showHint('');
     if (!e.isPrimary || e.button !== 0 || v.pressed || v.state !== 'live' || v.off) return;
@@ -264,9 +269,10 @@ function emuWireView(v) {
       if (committed !== null && e.data === committed) return;
       sendTyped(e.data);
     });
-    input.addEventListener('compositionstart', () => { clearTimeout(cleanup); cleanup = 0; });
+    input.addEventListener('compositionstart', () => { composing = true; clearTimeout(cleanup); cleanup = 0; });
     input.addEventListener('compositionupdate', e => showHint(e.data || ''));
     input.addEventListener('compositionend', e => {
+      composing = false;
       showHint('');
       if (e.data) {
         sendTyped(e.data);
