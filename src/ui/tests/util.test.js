@@ -36,7 +36,7 @@ test('an indented fence is a code block inside its list item, and a numbered lis
   assert.ok(md('  ```\n  x\n  ```').includes('<pre><code class="">x</code></pre>'));
   assert.ok(md('\t```\n\tx\n\t```').includes('<pre><code class="">x</code></pre>'));
   assert.ok(md('1000000000000000000000. big').startsWith('<ol><li>big'));
-  // A fence opened with four backticks closes on four, and what follows is drawn again.
+  // A fence line with a language inside a block does not close it, and what follows the real closer is drawn again.
   assert.ok(md('```md\n```js\n**literal**\n```\n# After').includes('<pre><code class="md">```js\n**literal**</code></pre><h3>After</h3>'), md('```md\n```js\n**literal**\n```\n# After'));
   // An inline code span at the start of an indented line is not a fence.
   assert.ok(md('- Example\n  ```foo```\n# Next').includes('<h3>Next</h3>'));
@@ -44,6 +44,8 @@ test('an indented fence is a code block inside its list item, and a numbered lis
   // Four-backtick fences hold their text as code.
   assert.ok(md('````\n**x**\n````').includes('<pre><code class="">**x**</code></pre>'), md('````\n**x**\n````'));
   assert.strictEqual(mdPlain('````\n**x**\n````'), '\n**x**\n');
+  // Only spaces and tabs indent a closer: a non-breaking space before backticks is code.
+  assert.ok(md('```text\nA\n\u00a0```\n**B**\n```').includes('A\n\u00a0```\n**B**</code></pre>'));
   // A tab inside a flush-left fence stays a tab.
   assert.ok(md('```make\nall:\n\t@echo ok\n```').includes('all:\n\t@echo ok'));
   // Tabs and spaces in code lines are counted as columns.

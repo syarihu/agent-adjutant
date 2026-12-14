@@ -98,7 +98,7 @@ function mdLinks(text) {
 }
 
 /* The line that closes a fenced code block: three or more backticks and nothing else, so a fence opened with four closes too. */
-const MD_FENCE_END = /^\s*`{3,}\s*$/;
+const MD_FENCE_END = /^[ \t]*`{3,}[ \t]*$/;
 
 /* The line that opens a fenced code block, as `[line, indent, language]` (the shape of a match), or null: three or more backticks, then a language and anything
    else but another backtick (```x``` at the start of a line is an inline code span). Matched in steps, so a long line is scanned once. */
