@@ -941,7 +941,8 @@ pub struct NewTask {
     pub body: String,
     pub kind: Kind,
     pub done_when: DoneWhen,
-    pub stop_at: StopAt,
+    /// `None` when the caller did not say: `create` takes the repository's configured default.
+    pub stop_at: Option<StopAt>,
     pub executor: Executor,
     pub issue_url: Option<String>,
     pub base: Option<String>,
@@ -969,7 +970,7 @@ impl Default for NewTask {
             body: String::new(),
             kind: Kind::Start,
             done_when: DoneWhen::Pr,
-            stop_at: StopAt::default(),
+            stop_at: None,
             executor: Executor::default(),
             issue_url: None,
             base: None,
@@ -1003,12 +1004,12 @@ impl NewTask {
                 .map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("bad task: {e}")))
                 .transpose()
         }
-        // A form sends the stop point whether or not one was picked: nothing picked is the
-        // default.
+        // A form sends the stop point whether or not one was picked: nothing picked is left to
+        // the repository's configured default.
         let stop_at = match fields.get("stopAt") {
-            None | Some(Value::Null) => StopAt::default(),
-            Some(Value::String(s)) if s.is_empty() => StopAt::default(),
-            Some(Value::String(s)) => StopAt::parse(s)?,
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.is_empty() => None,
+            Some(Value::String(s)) => Some(StopAt::parse(s)?),
             Some(other) => return Err(format!("no such stop point: {other}")),
         };
         let executor = match fields.get("executor") {

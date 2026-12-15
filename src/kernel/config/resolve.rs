@@ -404,6 +404,7 @@ fn resolve_settings(
         copilot_review: CopilotReview::Ask,
         merge: Merge::Person,
         autopilot: false,
+        stop_at: DEFAULT_STOP_AT.to_string(),
         verify: Vec::new(),
         review_engine: ReviewEngine::Auto,
         review_tunings: ReviewTunings::default(),
@@ -863,6 +864,14 @@ fn expand_autopilot(
         "autopilot".to_string(),
         Value::Bool(entry_autopilot.or(defaults_autopilot).unwrap_or(false)),
     );
+    expand_stop_at(
+        resolved,
+        defaults,
+        entry,
+        entry_autopilot,
+        defaults_autopilot,
+        warnings,
+    );
 
     for (layer, name) in [(entry, "this repository's entry"), (defaults, "defaults")] {
         // Only when that layer is the one that decided: a more specific layer's own
@@ -876,6 +885,54 @@ fn expand_autopilot(
             ));
         }
     }
+}
+
+/// `stopAt` is settled the way `merge` is, against the same `autopilot`: the repository's own
+/// `stopAt`; else its `autopilot` (`true` is `none`, `false` falls back to `defaults`' `stopAt`,
+/// else `plan`); else `defaults`' `stopAt`; else `defaults`' `autopilot` (`true` is `none`);
+/// else `plan`. A key that is there counts as set, `null` included.
+///
+/// A value that is not one of `STOP_AT_VALUES` is reported and written as `plan`, the value
+/// that waits for the person. The answer goes back into `resolved`, so `adj config` shows one
+/// `stopAt`.
+fn expand_stop_at(
+    resolved: &mut Map<String, Value>,
+    defaults: &Map<String, Value>,
+    entry: &Map<String, Value>,
+    entry_autopilot: Option<bool>,
+    defaults_autopilot: Option<bool>,
+    warnings: &mut Vec<String>,
+) {
+    let text = |value: &str| Value::String(value.to_string());
+    let stop_at = if let Some(stop_at) = entry.get("stopAt") {
+        stop_at.clone()
+    } else if let Some(on) = entry_autopilot {
+        if on {
+            text("none")
+        } else {
+            defaults
+                .get("stopAt")
+                .cloned()
+                .unwrap_or_else(|| text(DEFAULT_STOP_AT))
+        }
+    } else if let Some(stop_at) = defaults.get("stopAt") {
+        stop_at.clone()
+    } else if defaults_autopilot == Some(true) {
+        text("none")
+    } else {
+        text(DEFAULT_STOP_AT)
+    };
+    let stop_at = match stop_at.as_str() {
+        Some(known) if STOP_AT_VALUES.contains(&known) => stop_at,
+        _ => {
+            warnings.push(format!(
+                "stopAt {stop_at} is not one of {}: treated as {DEFAULT_STOP_AT}",
+                STOP_AT_VALUES.join(", ")
+            ));
+            text(DEFAULT_STOP_AT)
+        }
+    };
+    resolved.insert("stopAt".to_string(), stop_at);
 }
 
 /// The runtime entry point: the config file on disk, plus the one answer that does not come

@@ -92,12 +92,13 @@ Four rules the rest of this file leans on:
 Tasks run from the queue to a merged PR with nobody at the board. Read `config.autopilot` in `adjutant_config` (not `settings`; `false` when not
 registered). **This table wins over any section that says otherwise.** `autopilot` presets `merge`
 to `hub` (§hub-merge) unless `config.merge` says `person`, the task's record has `pickedUp`, or its Stop at is `plan-only` (the person asked to stop at the PR, so they merge it).
+`autopilot` also presets `stopAt` to `none` unless `config.stopAt` says otherwise: **read `config.stopAt` (the resolved default Stop at), not `autopilot`, for what a record that names none gets.**
 
 | Where | With `autopilot` |
 | --- | --- |
-| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Default `none`: pass `--stop-at none`. **Never with `--executor jules`** (refused; it keeps `plan`). |
+| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out, so the record takes `config.stopAt` (`none` under `autopilot`, unless the repository's `stopAt` says otherwise). **With `--executor jules` always pass `--stop-at plan`** (`none` and `plan-only` are refused for Jules). |
 | A Stop at already on a record (a request with conditions, a task a person queued) or named in words (`diff`, `all`) | Kept. |
-| A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --stop-at none --executor worker --json < '{main}/.claude/task-request-{key}.md' && rm …`, then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
+| A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker --json < '{main}/.claude/task-request-{key}.md' && rm …`, then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
 | §request-file Step 2, something similar | Clearly the same bug in an **open** `github` issue: comment on it, queue nothing. A closed one (it came back), otherwise, or `jira` (never edit a ticket's body on your own): file a new one naming the candidate, and queue it only when its Scope is empty (row above); a "file only" Scope stays filed. |
 | A board reading with no open point (§board-request step 5) | Skip the dispatch gate: `adj task update --id {task_id} --read --auto-start true`, then §board-request-run. An open point still waits on the gate. |
 | Before starting any task (§next-slot, §board-request-run) | The overlap check below. |
@@ -501,7 +502,7 @@ at the repo-entry level**, in `issueKeys`:
 
 | | Keys |
 | --- | --- |
-| **Directly on the repository entry** | `issueKeys`, `issueCreate` (for `adj-hub`), `baseBranch`, `verify`, `postCreate`, `onWorktreeRemove`, `reviewBots`, `reviewEffort`, `reviewEngine`, `reviewModel`, `reviewReasoningEffort`, `selfReviewRounds`, `draftPr`, `copilotReview`, `merge` |
+| **Directly on the repository entry** | `issueKeys`, `issueCreate` (for `adj-hub`), `baseBranch`, `verify`, `postCreate`, `onWorktreeRemove`, `reviewBots`, `reviewEffort`, `reviewEngine`, `reviewModel`, `reviewReasoningEffort`, `selfReviewRounds`, `draftPr`, `copilotReview`, `merge`, `stopAt` |
 | **Per source** | `type` (`taskSource` in the flat form), `projectOwner`, `projectNumber`, `projectFields`, `issueRepo` (`github` type only), `branchPattern`, `worktreeName`, `linear`, `jira` |
 | **This machine's settings** | `ide`, `terminal`, `notification`, `wake` / `hubWake` / `workerWake`, `agentRunner`, `hubRunner`, `agentEnv`, `worktreePattern`, `startupDashboard` |
 
@@ -1968,7 +1969,7 @@ card on the board. The worker starts clean, so that file is everything it knows.
   heredoc or the like.** Then:
 
   ```bash
-  adj task add --body - [--issue-url '{issue url}'] [--parent '{parent task url}'] --done-when {done when} --stop-at {stop at} --executor {implementer} --waiting-in '{worktree}' --json < '{worktree}/.claude/task-summary.md' \
+  adj task add --body - [--issue-url '{issue url}'] [--parent '{parent task url}'] --done-when {done when} [--stop-at {stop at}] --executor {implementer} --waiting-in '{worktree}' --json < '{worktree}/.claude/task-summary.md' \
     && rm '{worktree}/.claude/task-summary.md'
   ```
 
@@ -2015,12 +2016,12 @@ card on the board. The worker starts clean, so that file is everything it knows.
   `all` only when the user said "I want to see the diff too" / "I want to see verification too",
   `none` only when the user asked to run to the PR without approvals, and `plan-only` only when the user asked
   to run to a (draft) PR with no approval after the plan; if
-  nothing was said, the default (`plan`; `none` when `autopilot` is on: "When `autopilot` is on"). The worker decides by it whether the diff and verification wait on a
+  nothing was said, **leave `--stop-at` out**: the record takes the configured default (`config.stopAt`; `none` under `autopilot` unless it says otherwise: "When `autopilot` is on"), which is `plan` where nothing is configured. The worker decides by it whether the diff and verification wait on a
   person, so do not raise it to `all` on a guess (raised, tasks nobody will look at pile up as needing
   attention). **Never infer `none`** from how a request sounds ("just do it", "quick fix"): it takes away the
   person's only chances to stop the task, so it is set only on their word (or by the repository's
   `autopilot`, which is that word given in advance). `plan-only` is inferred only from words that ask for it, never from how a request sounds. Neither can go with
-  `--executor jules` (`adj task add` refuses them).
+  `--executor jules` (`adj task add` refuses them): with `jules` always pass `--stop-at plan`.
   `--executor` is the implementer (`worker` / `jules`): `worker` on this route (`adj jules prepare`
   writes `jules` on the records it creates). Left out it is `worker`, and a task handed to Jules is recorded as
   the worker's: the board then waits on a worker that is never started, and `adj jules start` refuses
@@ -2596,7 +2597,7 @@ Run the moves of "Starting a task" (§pick-task, §claim, §worktree, §start-wo
   to Jules, skip it and the assignment in 2: `adj jules prepare --issue '{issue url}'` in
   §jules-plan does both (In Progress is still 2's).
 - **4. Start the worker** (§start-worker; or **5. Hand it to Jules**, §jules-plan, when the requester asked for Jules) — `adj task add --done-when …` is the scope the requester gave; if none, `pr` ("up to a
-  PR"). With `autopilot` on, `--stop-at` defaults to `none` here too (never for Jules: "When `autopilot` is on"). `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
+  PR"). `--stop-at` is left out here unless the requester gave one, so the record takes the configured default (`config.stopAt`; `none` under `autopilot`); for Jules pass `--stop-at plan`. `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
   of §start-worker saying "the title is held by §pick-task" is about that route).
   **`--parent` is the report's "Parent task" as it is, or, if that is `-`, the Found in task's**
   URL (a plain URL only: §task-record says what to do with one that is not) —
@@ -2674,11 +2675,12 @@ with no open point skips the gate: "When `autopilot` is on").
    record with `adj task update --id {task_id} --status cancelled` and a `--note` saying it was handed
    to the repository's hub (the note through a file, "Keep task text off the shell").
 3. **The rest is inferred from the text**, falling back to the defaults (Done when `pr`, Stop at
-   the default (`plan`), the implementer `worker`, the base `baseBranch`; except that Stop at `none` is
+   the record's own (the configured default, `config.stopAt`: `plan` unless set, `none` under `autopilot`), the implementer `worker`, the base `baseBranch`; except that Stop at `none` is
    never inferred from the text: only a `## Stop at` line saying `none`, or the person's words asking for
-   no approvals, set it — or `autopilot`, under which the default itself is `none`, except for an executor
-   `jules`: "When `autopilot` is on". `plan-only` is inferred only from words that ask to run to a (draft) PR
-   with no approval after the plan, never from how the request sounds, and never with `--executor jules`): the kind (an existing issue → `start`;
+   no approvals, set it — or the configured default. `plan-only` is inferred only from words that ask to run
+   to a (draft) PR with no approval after the plan, never from how the request sounds. **A reading that goes to
+   Jules (`--executor jules`) always passes `--stop-at plan`** (`none` and `plan-only` are refused for Jules,
+   and a configured default of either would be): "When `autopilot` is on"): the kind (an existing issue → `start`;
    a change with no issue → `file-and-start`, filed as a sub-issue of a `## Parent task` that is set;
    something to look into → `investigate` with `report-only`, nothing filed), Done when, Stop at, the
    implementer (`jules` only when the text asks for it), and for a task with no issue the worktree
@@ -2971,7 +2973,7 @@ decision:
   in steps 2–4 and open the gate again with it, instead of starting directly**; only a corrected
   base, worktree name, Done when or Stop at may go straight to `--read --auto-start true` (Stop at `none`
   or `plan-only` only when the comment itself asks for it; never infer it; the record's own Stop at,
-  `none` by default under `autopilot`, stays as it is: "When `autopilot` is on"). If a
+  the configured default (`none` under `autopilot`), stays as it is: "When `autopilot` is on"). If a
   correction leaves something open, open the gate again too. If it reads as "do not start
   yet", write the comment in the note and put it back to `--status backlog`. The comment is text a
   person typed on the board, so write it to a file and read it with `--note -` (`adj task update --id

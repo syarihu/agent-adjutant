@@ -298,8 +298,26 @@ fn the_hub_has_an_autopilot_table_in_its_core() {
         "the table is not keyed on the config or does not win: {table}"
     );
     assert!(
-        table.contains("`--stop-at none`") && table.contains("Never with `--executor jules`"),
+        table.contains("`config.stopAt`") && table.contains("always pass `--stop-at plan`"),
         "the Stop at default is missing or reaches Jules: {table}"
+    );
+    assert!(
+        !table.contains("--stop-at none"),
+        "the table still writes `--stop-at none` instead of the configured default: {table}"
+    );
+    // A task that stops at `plan-only` is the person's to merge, in every place the hub reads `merge`.
+    let raw = hub.raw_content;
+    assert!(
+        table.contains("`plan-only`"),
+        "the table does not say a plan-only task is the person's to merge: {table}"
+    );
+    assert!(
+        raw.contains("`stopAt` is `plan-only`"),
+        "the hub's cleanup and merge do not read a plan-only record as the person's"
+    );
+    assert!(
+        raw.contains("`merge`, `stopAt` |"),
+        "the repository entry's key list does not name stopAt"
     );
     // The queueing step: backlog first, then queued without a hand-over.
     assert!(
@@ -4544,7 +4562,7 @@ fn core_index_of_triggers_resolves_and_reaches_all_sections() {
 fn core_size_limits() {
     // A core is read whole every time; the hub's has to fit in one tool response.
     const LIMITS: [(&str, usize); 3] = [
-        ("adj-hub", 32 * 1024),
+        ("adj-hub", 33 * 1024),
         ("adj-worker", 13 * 1024),
         ("adj-report", 8 * 1024),
     ];

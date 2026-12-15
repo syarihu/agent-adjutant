@@ -49,9 +49,9 @@ pub fn add(args: &TaskAddArgs) -> Result<(), String> {
         kind: task::Kind::parse(&args.kind)?,
         done_when: task::DoneWhen::parse(&args.done_when)?,
         stop_at: if args.stop_at.is_empty() {
-            task::StopAt::default()
+            None
         } else {
-            task::StopAt::parse(&args.stop_at)?
+            Some(task::StopAt::parse(&args.stop_at)?)
         },
         executor: task::Executor::parse(&args.executor)
             .ok_or_else(|| format!("no such executor: {} (worker or jules)", args.executor))?,

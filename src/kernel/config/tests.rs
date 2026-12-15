@@ -219,6 +219,103 @@ fn autopilot_is_off_by_default_and_presets_merge_to_hub() {
 }
 
 #[test]
+fn stop_at_is_plan_by_default_and_autopilot_presets_it_to_none() {
+    let (config, settings, warnings) = autopilot_config(json!({}), json!({}));
+    assert_eq!(config.unwrap()["stopAt"], "plan");
+    assert_eq!(settings.stop_at, "plan");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let (config, settings, _) = autopilot_config(json!({}), json!({"autopilot": true}));
+    assert_eq!(config.unwrap()["stopAt"], "none");
+    assert_eq!(settings.stop_at, "none");
+
+    let (config, settings, _) = autopilot_config(json!({"autopilot": true}), json!({}));
+    assert_eq!(config.unwrap()["stopAt"], "none");
+    assert_eq!(settings.stop_at, "none");
+
+    // An unregistered repository keeps the default.
+    let (config, settings, _) = resolve(json!({"defaults": {"stopAt": "all"}}), "acme/app");
+    assert!(config.is_none());
+    assert_eq!(settings.stop_at, "plan");
+}
+
+#[test]
+fn stop_at_is_settled_the_way_merge_is_against_autopilot() {
+    let stop_at = |defaults: Value, entry: Value| {
+        let (config, settings, _) = autopilot_config(defaults, entry);
+        let config = config.unwrap();
+        assert_eq!(config["stopAt"], settings.stop_at, "one answer");
+        settings.stop_at
+    };
+    for value in ["plan", "diff", "all", "none", "plan-only"] {
+        // The repository's own `stopAt` wins over everything.
+        assert_eq!(
+            stop_at(
+                json!({"stopAt": "all", "autopilot": true}),
+                json!({"stopAt": value, "autopilot": true})
+            ),
+            value
+        );
+        // Defaults' own, with nothing nearer.
+        assert_eq!(stop_at(json!({"stopAt": value}), json!({})), value);
+    }
+    // The repository's autopilot over defaults' `stopAt`: `true` is `none`.
+    assert_eq!(
+        stop_at(json!({"stopAt": "diff"}), json!({"autopilot": true})),
+        "none"
+    );
+    // ... and `false` falls back to defaults' `stopAt`, else `plan`.
+    assert_eq!(
+        stop_at(
+            json!({"stopAt": "diff", "autopilot": true}),
+            json!({"autopilot": false})
+        ),
+        "diff"
+    );
+    assert_eq!(
+        stop_at(json!({"autopilot": true}), json!({"autopilot": false})),
+        "plan"
+    );
+    // Defaults' `stopAt` over defaults' autopilot: the same layer, `stopAt` wins.
+    assert_eq!(
+        stop_at(json!({"stopAt": "plan-only", "autopilot": true}), json!({})),
+        "plan-only"
+    );
+    // A repository can ask for `plan-only` under autopilot, which still presets merge to hub.
+    let (config, _, _) =
+        autopilot_config(json!({}), json!({"autopilot": true, "stopAt": "plan-only"}));
+    let config = config.unwrap();
+    assert_eq!(config["stopAt"], "plan-only");
+    assert_eq!(config["merge"], "hub");
+}
+
+#[test]
+fn a_bad_stop_at_is_reported_and_read_as_plan() {
+    for bad in [json!("everything"), json!(null), json!(3), json!("")] {
+        let (config, settings, warnings) = autopilot_config(
+            json!({"stopAt": "diff"}),
+            json!({"stopAt": bad, "autopilot": true}),
+        );
+        // The repository's bad value is still the one that was set: no default comes back
+        // through it, and autopilot's `none` does not either.
+        assert_eq!(config.unwrap()["stopAt"], "plan", "{bad}");
+        assert_eq!(settings.stop_at, "plan", "{bad}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("stopAt") && w.contains("treated as plan")),
+            "no warning for {bad}: {warnings:?}"
+        );
+    }
+    let (config, _, warnings) = autopilot_config(json!({"stopAt": "bogus"}), json!({}));
+    assert_eq!(config.unwrap()["stopAt"], "plan");
+    assert!(
+        warnings.iter().any(|w| w.contains("stopAt")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn an_explicit_merge_beats_the_autopilot_preset_in_the_same_or_a_nearer_layer() {
     // Same layer.
     let (config, settings, _) =

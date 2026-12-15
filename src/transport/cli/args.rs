@@ -1290,7 +1290,7 @@ pub(crate) struct TaskAddArgs {
     /// report-only | verify | pr | review
     #[arg(long, default_value = "pr")]
     pub(crate) done_when: String,
-    /// Which gates wait on a person: plan (the plan; the diff and verify only when a check needs a person) | diff (plan and diff) | all (plan, diff and verify) | none (nothing waits; they are kept as records) | plan-only (only the plan waits; the PR is left as draftPr says). Blank is the default (plan)
+    /// Which gates wait on a person: plan (the plan; the diff and verify only when a check needs a person) | diff (plan and diff) | all (plan, diff and verify) | none (nothing waits; they are kept as records) | plan-only (only the plan waits; the PR is left as draftPr says). Blank takes the repository's configured `stopAt` (plan where none is set)
     #[arg(long, default_value = "")]
     pub(crate) stop_at: String,
     /// Who implements once the plan is approved: worker | jules

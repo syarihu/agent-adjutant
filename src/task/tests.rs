@@ -682,7 +682,7 @@ fn plan_only_is_refused_with_jules_where_either_half_is_written() {
     let (_sandbox, ctx) = hub();
     let new = NewTask {
         body: "x".to_string(),
-        stop_at: StopAt::PlanOnly,
+        stop_at: Some(StopAt::PlanOnly),
         executor: Executor::Jules,
         ..NewTask::default()
     };
@@ -724,11 +724,157 @@ fn plan_only_is_refused_with_jules_where_either_half_is_written() {
 }
 
 #[test]
+fn a_task_that_names_no_stop_at_takes_the_configured_one() {
+    let (_sandbox, mut ctx) = hub();
+    let made = |ctx: &crate::registry::Context, stop_at: Option<StopAt>, executor: Executor| {
+        create(
+            ctx,
+            NewTask {
+                body: "x".to_string(),
+                stop_at,
+                executor,
+                ..NewTask::default()
+            },
+            false,
+        )
+        .unwrap()
+    };
+    // Nothing configured is `plan`.
+    assert_eq!(
+        made(&ctx, None, Executor::Worker).task.stop_at,
+        StopAt::Plan
+    );
+
+    ctx.settings.stop_at = "plan-only".to_string();
+    let created = made(&ctx, None, Executor::Worker);
+    assert_eq!(created.task.stop_at, StopAt::PlanOnly);
+    assert!(created.warnings.is_empty());
+    // A form that sent the key blank, or not at all, is the same.
+    assert_eq!(
+        NewTask::from_json(&json!({"body": "x", "stopAt": ""}))
+            .unwrap()
+            .stop_at,
+        None
+    );
+    assert_eq!(
+        NewTask::from_json(&json!({"body": "x"})).unwrap().stop_at,
+        None
+    );
+
+    // Said outright, it is unchanged: the configured one does not override it.
+    ctx.settings.stop_at = "none".to_string();
+    assert_eq!(
+        made(&ctx, Some(StopAt::Diff), Executor::Worker)
+            .task
+            .stop_at,
+        StopAt::Diff
+    );
+    assert_eq!(
+        made(&ctx, Some(StopAt::Plan), Executor::Worker)
+            .task
+            .stop_at,
+        StopAt::Plan
+    );
+    // ... and an explicit `none` for Jules is still refused rather than changed.
+    let refused = create(
+        &ctx,
+        NewTask {
+            body: "x".to_string(),
+            stop_at: Some(StopAt::Nothing),
+            executor: Executor::Jules,
+            ..NewTask::default()
+        },
+        false,
+    );
+    assert!(refused.is_err());
+}
+
+#[test]
+fn a_task_for_jules_falls_back_to_plan_when_the_configured_stop_at_cannot_go_with_it() {
+    let (_sandbox, mut ctx) = hub();
+    for configured in ["none", "plan-only"] {
+        ctx.settings.stop_at = configured.to_string();
+        let created = create(
+            &ctx,
+            NewTask {
+                body: "x".to_string(),
+                executor: Executor::Jules,
+                ..NewTask::default()
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(created.task.stop_at, StopAt::Plan, "{configured}");
+        assert!(created.warnings.is_empty());
+    }
+    // One that can go with Jules is kept.
+    ctx.settings.stop_at = "diff".to_string();
+    let created = create(
+        &ctx,
+        NewTask {
+            body: "x".to_string(),
+            executor: Executor::Jules,
+            ..NewTask::default()
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(created.task.stop_at, StopAt::Diff);
+}
+
+#[test]
+fn a_configured_stop_at_that_does_not_parse_is_reported_and_the_task_is_still_made() {
+    let (_sandbox, mut ctx) = hub();
+    ctx.settings.stop_at = "everything".to_string();
+    let created = create(
+        &ctx,
+        NewTask {
+            body: "x".to_string(),
+            ..NewTask::default()
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(created.task.stop_at, StopAt::Plan);
+    assert_eq!(created.warnings.len(), 1);
+    let CreateWarning::StopAtDefault { value, .. } = &created.warnings[0] else {
+        panic!("{:?}", created.warnings);
+    };
+    assert_eq!(value, "everything");
+    assert_eq!(list(&ctx.state, &ctx.repo.slug).len(), 1);
+}
+
+/// The kernel holds the list of `stopAt` values as text, since it cannot name `StopAt`. The two
+/// must say the same five words.
+#[test]
+fn the_configs_stop_at_values_are_the_ones_stop_at_parses() {
+    use crate::kernel::config::{DEFAULT_STOP_AT, STOP_AT_VALUES};
+    for value in STOP_AT_VALUES {
+        let parsed = StopAt::parse(value).unwrap_or_else(|why| panic!("{value}: {why}"));
+        assert_eq!(parsed.as_str(), value);
+    }
+    for stop_at in [
+        StopAt::Plan,
+        StopAt::Diff,
+        StopAt::All,
+        StopAt::Nothing,
+        StopAt::PlanOnly,
+    ] {
+        assert!(
+            STOP_AT_VALUES.contains(&stop_at.as_str()),
+            "{} is not in the config's list",
+            stop_at.as_str()
+        );
+    }
+    assert_eq!(StopAt::parse(DEFAULT_STOP_AT), Ok(StopAt::default()));
+}
+
+#[test]
 fn stop_at_none_is_refused_with_jules_where_either_half_is_written() {
     let (_sandbox, ctx) = hub();
     let new = NewTask {
         body: "x".to_string(),
-        stop_at: StopAt::Nothing,
+        stop_at: Some(StopAt::Nothing),
         executor: Executor::Jules,
         ..NewTask::default()
     };
@@ -1134,22 +1280,18 @@ fn title_keeps_the_whole_first_line() {
     assert_eq!(derived, japanese);
 }
 
-/// A form sends the stop point whether or not one was picked, and nothing picked is the
-/// default rather than a refusal.
+/// A form sends the stop point whether or not one was picked, and nothing picked is left to the
+/// configured default rather than a refusal.
 #[test]
 fn a_stop_point_left_blank_is_the_default_and_anything_unknown_is_refused() {
     for blank in [json!({}), json!({"stopAt": null}), json!({"stopAt": ""})] {
-        assert_eq!(
-            NewTask::from_json(&blank).unwrap().stop_at,
-            StopAt::Plan,
-            "{blank}"
-        );
+        assert_eq!(NewTask::from_json(&blank).unwrap().stop_at, None, "{blank}");
     }
     assert_eq!(
         NewTask::from_json(&json!({"stopAt": "all"}))
             .unwrap()
             .stop_at,
-        StopAt::All
+        Some(StopAt::All)
     );
     assert_eq!(
         NewTask::from_json(&json!({"stopAt": "verify"})).unwrap_err(),
@@ -2594,6 +2736,7 @@ fn a_task_whose_issue_cannot_be_read_is_created_with_a_warning() {
     assert_eq!(created.warnings.len(), 1);
     match &created.warnings[0] {
         CreateWarning::IssueUnread { why } => assert!(!why.is_empty()),
+        other => panic!("{other:?}"),
     }
     assert!(created.handed.is_none());
 }

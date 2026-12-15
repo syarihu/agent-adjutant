@@ -56,6 +56,9 @@ pub fn refresh_json(refreshed: &task::Refreshed) -> Value {
 pub fn create_warning(warning: &task::CreateWarning) -> String {
     match warning {
         task::CreateWarning::IssueUnread { why } => format!("could not read the issue: {why}"),
+        task::CreateWarning::StopAtDefault { value, why } => {
+            format!("the configured stopAt {value} was not used, the task stops at plan: {why}")
+        }
     }
 }
 
@@ -677,6 +680,14 @@ mod tests {
             serde_json::json!(["could not read the issue: no gh"])
         );
         assert_eq!(create_warnings_json(&[]), serde_json::json!([]));
+        let default = crate::task::CreateWarning::StopAtDefault {
+            value: "x".to_string(),
+            why: "no such stop point".to_string(),
+        };
+        assert_eq!(
+            create_warning(&default),
+            "the configured stopAt x was not used, the task stops at plan: no such stop point"
+        );
     }
 }
 

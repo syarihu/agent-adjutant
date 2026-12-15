@@ -437,6 +437,38 @@ fn a_task_body_given_as_a_dash_is_read_from_stdin_and_nothing_in_it_is_run() {
 }
 
 #[test]
+fn a_task_with_no_stop_point_takes_the_repositorys_configured_one() {
+    let config = r#"{
+      "notification": "true",
+      "defaults": { "ide": "code", "stopAt": "plan-only" },
+      "repos": { "acme/widget": { "taskSource": "github", "issueRepo": "acme/widget",
+                                  "issueKeys": { "acme/widget": "WID" } } }
+    }"#;
+    let fixture = Fixture::new(config);
+    let said = |extra: &[&str]| {
+        let mut args = vec!["task", "add", "--body", "x", "--json"];
+        args.extend_from_slice(extra);
+        fixture.json(&args)["task"]["stopAt"].clone()
+    };
+    assert_eq!(said(&[]), "plan-only");
+    assert_eq!(said(&["--stop-at", ""]), "plan-only");
+    assert_eq!(said(&["--stop-at", "diff"]), "diff");
+    // Jules cannot take it, so the task takes `plan`.
+    assert_eq!(said(&["--executor", "jules"]), "plan");
+    let out = fixture.cmd(&[
+        "task",
+        "add",
+        "--body",
+        "x",
+        "--stop-at",
+        "plan-only",
+        "--executor",
+        "jules",
+    ]);
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
 fn a_task_carries_the_stop_point_it_was_handed_over_with() {
     let fixture = Fixture::new(QUIET);
     let plain = fixture.json(&["task", "add", "--body", "x", "--json"]);

@@ -1590,7 +1590,7 @@ fn only_a_gate_id_can_name_a_report() {
 fn plan_task(ctx: &Context, stop_at: crate::task::StopAt) -> String {
     let new = crate::task::NewTask {
         body: "x".to_string(),
-        stop_at,
+        stop_at: Some(stop_at),
         status: crate::task::Status::Dispatched,
         ..crate::task::NewTask::default()
     };
