@@ -17,6 +17,10 @@ pub struct Candidates {
     /// The condition the candidates are to be judged against, and the generation `decide` must be given back:
     /// a hub that restarted has no other source for either.
     pub condition: String,
+    /// The confirmed query the candidates were found by. The judge takes what it expresses (labels,
+    /// assignees and so on) as met: the candidates' text does not carry those. `None` only for a watch
+    /// with no query, which has no candidates.
+    pub query: Option<String>,
     pub generation: u64,
     /// The oldest issues first, at most the limit.
     pub candidates: Vec<Candidate>,
@@ -37,6 +41,7 @@ pub fn candidates(root: &Path, slug: &str, repo: &str, limit: usize) -> Result<C
     let Some(poll) = store::load_poll(root, slug, &repo)? else {
         return Ok(Candidates {
             condition: watch.condition,
+            query: watch.query,
             generation: watch.generation,
             candidates: Vec::new(),
             total: 0,
@@ -47,6 +52,7 @@ pub fn candidates(root: &Path, slug: &str, repo: &str, limit: usize) -> Result<C
     all.truncate(limit);
     Ok(Candidates {
         condition: watch.condition,
+        query: watch.query,
         generation: watch.generation,
         candidates: all,
         total,

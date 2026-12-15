@@ -4920,21 +4920,24 @@ fn edit_says_from_its_own_update_whether_the_condition_changed() {
 }
 
 #[test]
-fn candidates_carry_the_condition_and_the_generation_to_judge_under() {
+fn candidates_carry_the_condition_the_query_and_the_generation_to_judge_under() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     watching(&ctx);
     // Before any fetch there are none, and the batch still says what it is for.
     let none = candidates(&ctx.state, &ctx.repo.slug, REPO, 10).unwrap();
     assert_eq!(none.condition, "crashes that can be reproduced");
+    assert_eq!(none.query.as_deref(), Some("label:bug"));
     assert_eq!(none.generation, the_watch(&ctx).generation);
     fake.add_issue(1, user("alice"));
     fetch_it(&ctx, &fake).unwrap();
     let found = candidates(&ctx.state, &ctx.repo.slug, REPO, 10).unwrap();
     assert_eq!(found.condition, "crashes that can be reproduced");
+    assert_eq!(found.query.as_deref(), Some("label:bug"));
     assert_eq!(found.generation, found.candidates[0].generation);
     let value = serde_json::to_value(&found).unwrap();
     assert_eq!(value["condition"], "crashes that can be reproduced");
+    assert_eq!(value["query"], "label:bug");
     assert_eq!(value["generation"], found.generation);
 }
 
