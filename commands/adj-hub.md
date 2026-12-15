@@ -2007,7 +2007,7 @@ card on the board. The worker starts clean, so that file is everything it knows.
   Left out it is recorded as `pr`, and the board shows an investigation-only task as "one that goes as
   far as a PR".
   `--stop-at` is the record's Stop at (`plan` / `diff` / `all` / `none` / `plan-only`), which the brief renders: which gates
-  wait on a person (`plan` = plan approval, with the diff, verify and the PR body waiting only when a
+  wait on a person (`plan` = plan approval, with the diff and verify waiting only when a
   check needs a person, `diff` = the plan and the diff review, `all` = the
   plan, the diff review and verification, `none` = nothing waits: the plan, the diff and verify are kept
   as records, `plan-only` = only the plan waits: the diff, verify and the PR body are kept as records and

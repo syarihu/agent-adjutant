@@ -36,7 +36,7 @@ test('the card says 承認なし for a task that stops at none and for no other'
 });
 
 test('plan-only has words of its own, and plan no longer claims to be the plan alone', () => {
-  assert.equal(STOP_AT['plan-only'], '計画の承認だけ待ち、PRまで進める');
+  assert.equal(STOP_AT['plan-only'], '計画の承認だけ待つ(差分・動作確認は記録)');
   assert.equal(STOP_AT.plan, '計画の承認を待つ');
 });
 

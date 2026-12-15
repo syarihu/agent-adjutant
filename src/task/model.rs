@@ -1343,7 +1343,7 @@ pub fn render_request(task: &Task) -> String {
         task.stop_at.as_str(),
         match task.stop_at {
             StopAt::Plan =>
-                "wait for plan approval; the diff, verify and the PR body wait only when a check needs a person",
+                "wait for plan approval; the diff and verify wait only when a check needs a person",
             StopAt::Diff => "wait for plan approval and the diff review",
             StopAt::All => "wait for plan approval, the diff review and verification",
             StopAt::Nothing =>

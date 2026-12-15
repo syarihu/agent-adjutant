@@ -671,7 +671,9 @@ fn plan_only_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
     task.stop_at = StopAt::Plan;
     let request = render_request(&task);
     assert!(
-        request.contains("wait for plan approval; the diff, verify and the PR body wait only when a check needs a person"),
+        request.contains(
+            "wait for plan approval; the diff and verify wait only when a check needs a person"
+        ),
         "{request}"
     );
     assert!(!request.contains("plan approval only"), "{request}");

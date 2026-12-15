@@ -360,7 +360,7 @@ pub fn render_task(brief: &TaskBrief) -> String {
         label::STOP_AT,
         &brief.stop_at,
         Some(
-            "(which gates wait on a person. `plan` is plan approval, with the diff, verify and the PR body\nwaiting only when a check needs a person, `diff` the plan and the diff review, `all` the plan, the diff\nreview and verification, `none` nothing waits, `plan-only` only the plan waits and the PR is left as\n`draftPr` says)",
+            "(which gates wait on a person. `plan` is plan approval, with the diff and verify\nwaiting only when a check needs a person, `diff` the plan and the diff review, `all` the plan, the diff\nreview and verification, `none` nothing waits, `plan-only` only the plan waits and the PR is left as\n`draftPr` says)",
         ),
     );
     line(
