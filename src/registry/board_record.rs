@@ -153,6 +153,74 @@ pub(crate) fn addresses(root: &Path) -> Vec<Address> {
         .collect()
 }
 
+/// `addresses`, but an error when the address book cannot be read: a directory that cannot be
+/// listed, or an entry that is not JSON. An entry that reads but no longer describes a board (its
+/// checkout is gone) is a stale one and is left out, as `addresses` leaves it out. For a caller that
+/// takes what it does not find for gone, as the sweep of persona assignments does.
+pub(crate) fn addresses_checked(root: &Path) -> Result<Vec<Address>, String> {
+    let dir = boards_dir(root);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+            .path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let Some(slug) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if let Some(address) = checked_address(&path, slug)? {
+            found.push(address);
+        }
+    }
+    found.sort_by(|a, b| a.slug.cmp(&b.slug));
+    Ok(found)
+}
+
+/// One entry of the address book, read and judged once. `Ok(None)` only for an entry that is
+/// readable and whole and no longer describes a board: its checkout is confirmed gone (or is not a
+/// directory), or its repository and hub no longer come to its slug. A file that cannot be read or
+/// parsed, a field that is missing or of the wrong type, and a failure to look at the checkout are
+/// errors, because an entry the reader cannot judge is not one known to be stale.
+fn checked_address(path: &Path, slug: &str) -> Result<Option<Address>, String> {
+    let shown = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    let entry: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{shown} is not valid JSON: {e}"))?;
+    let text_of = |key: &str| match entry.get(key) {
+        Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
+        _ => Err(format!("{shown} has no usable `{key}`")),
+    };
+    let main = text_of("main")?;
+    let nwo = text_of("nwo")?;
+    let hub = match entry.get("hub") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(hub)) => Some(hub.clone()).filter(|hub| !hub.is_empty()),
+        Some(_) => return Err(format!("{shown} has a `hub` that is not a string")),
+    };
+    match std::fs::metadata(&main) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot look at {main} (named by {shown}): {e}")),
+    }
+    if crate::kernel::identity::slug_for(&nwo, hub.as_deref()) != slug {
+        return Ok(None);
+    }
+    Ok(Some(Address {
+        slug: slug.to_string(),
+        main,
+        nwo,
+        hub,
+    }))
+}
+
 /// The pid and port of the resident server, when one is running. Anchored on the recorded
 /// process start time like every other record here, so a killed server leaves a file that
 /// reads as absent.

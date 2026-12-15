@@ -232,7 +232,11 @@ pub fn worker(args: &WorkerArgs) -> Result<(), String> {
         println!("{}", launch.command);
         return Ok(());
     }
-    match register_launch(&launch).map_err(give_back)?.session {
+    let registered = register_launch(&launch).map_err(give_back)?;
+    if let Some(e) = registered.persona {
+        eprintln!("adjutant: {e}; this worker has no persona for now");
+    }
+    match registered.session {
         Some(SessionNote::NotSaved(e)) => {
             eprintln!("adjutant: {e}; --resume may not reopen this worker");
         }

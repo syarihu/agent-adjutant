@@ -23,12 +23,14 @@ use crate::infra::terminal::{
 
 mod defaults;
 mod location;
+mod persona_dir;
 mod resolve;
 mod review_tuning;
 mod settings;
 
 pub use defaults::*;
 pub use location::*;
+pub use persona_dir::persona_dir;
 pub use resolve::*;
 pub use review_tuning::*;
 pub use settings::*;

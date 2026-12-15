@@ -182,6 +182,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | `adj worktree add [--repo …] [--name …] [--branch …]` | Make a worktree and its branch on the resolved base, whenever a worktree is made instead of `git worktree` |
 | `adj worktree ls [--repo …] [--json]` | List linked worktrees (leaving out the main checkout) with their tasks and removable state |
 | `adj worktree rm --path <p> [--branch <b>]` | Safely remove a worktree and close any running session; refuses if uncommitted, untracked, or unpushed work would be lost |
+| `adj personas [on\|off] [--json]` | Who is who while persona mode is on (the names adjutant gave the hub and its workers; also `adjutant_personas`). `on` / `off` switch the mode for the whole machine, as the toggle in the board's display settings does |
 | `adj emulator ls [--json]`, `launch <avd> [--no-wait] [--timeout <s>]`, `wait <avd> [--timeout <s>] [--json]`, `stop <id>` | List the emulators that run (id, adb serial, AVD) and the AVDs; start an AVD and wait until it has booted (exit 0 `booted`, or `running` where boot could not be confirmed, so read the printed state; 1 refused or failed; 3 still booting at the timeout, default 90 s; `--no-wait` returns 0 once started); wait for one being started; ask one to shut down. Shares its starts with the board |
 | `adj jules prepare --issue <n> \| --id <task>` | Before a Jules task is planned: assign its issue, cut a detached worktree, write the record and print what the planning agent needs (several in one call) |
 | `adj jules hand-over --id <task> [--discard]` | Once its plan is approved: check the planning worktree is clean and detached, start the Jules session, remove the worktree (`--discard`: remove it without a session) |
@@ -198,7 +199,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 When running inside an agent session (`adjutant mcp`), adjutant exposes tools and prompts:
 
 - **Prompts**: `adj-hub` (hub orchestration), `adj-worker` (task execution), `adj-report` (bug reporting to hub), `adj-review-hub`, `adj-reviewer`.
-- **Tools**: `adjutant_config`, `adjutant_hub_status`, `adjutant_send`, `adjutant_pending`, `adjutant_tell`, `adjutant_outbox`, `adjutant_gate_open`, `adjutant_gate_close`, `adjutant_refresh`, `adjutant_skill`, `adjutant_work`, `adjutant_gate_read`, `adjutant_reviews`, `adjutant_request`, `adjutant_gate_answer`, `adjutant_pr_check_base`, `adjutant_collect`, `adjutant_jules_prepare`, `adjutant_jules_hand_over`, `adjutant_worktree`, `adjutant_emulator`.
+- **Tools**: `adjutant_config`, `adjutant_hub_status`, `adjutant_send`, `adjutant_pending`, `adjutant_tell`, `adjutant_outbox`, `adjutant_gate_open`, `adjutant_gate_close`, `adjutant_refresh`, `adjutant_skill`, `adjutant_work`, `adjutant_gate_read`, `adjutant_reviews`, `adjutant_request`, `adjutant_gate_answer`, `adjutant_pr_check_base`, `adjutant_collect`, `adjutant_jules_prepare`, `adjutant_jules_hand_over`, `adjutant_worktree`, `adjutant_emulator`, `adjutant_personas`.
 
 ---
 
@@ -220,6 +221,7 @@ Configuration lives at `~/.config/adjutant/config.json` (`$XDG_CONFIG_HOME` and 
 | `stuckAfterMinutes` | `120` | Flags task cards red if a worker stays in one phase without progress |
 | `readerIdleMinutes` | `60` | Closes a PR reader (AI 下読み) that has handed in and that nobody has talked to for this many minutes. `0` turns it off |
 | `language` | none | Output language for gates, notes, and task summaries (e.g. `"ja"`) |
+| `personaDir` | none | A folder of png, jpeg and webp images (1 MiB each, 200 at most) that replaces the built-in names and icons of persona mode (top level of the config only; absolute or `~/…`). An optional `personas.json` in it names them (see [Configuration](docs/configuration.md#persona-mode-personadir)) |
 
 For tmux integration, custom runner templates, and environment resolution, see [Configuration & Runtime Reference](docs/configuration.md).
 

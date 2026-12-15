@@ -10,7 +10,7 @@ use crate::infra::notify;
 use crate::infra::terminal::{self, SpawnRequest};
 use crate::kernel::config::Settings;
 use crate::kernel::identity;
-use crate::mail::{self, Message, NotWoken, Reached, deliver_to_hub_with_wake, deliver_to_worker};
+use crate::mail::{self, Message, NotWoken, Reached, deliver_from_worker, deliver_to_worker};
 use crate::registry::{self, Context, context, context_as, context_without_hub, resolve};
 use crate::transport::wording::wake_note_sentence;
 
@@ -26,6 +26,7 @@ mod hook;
 mod hub;
 mod ide_title_notify;
 mod jules;
+mod personas;
 mod pr;
 mod review;
 mod review_engine;
@@ -60,6 +61,7 @@ pub use jules::{
     prepare_cmd as jules_prepare_cmd, relay_cmd as jules_relay_cmd, show as jules_show,
     start as jules_start,
 };
+pub use personas::personas;
 pub use review::{
     review_context, review_fail, review_request, review_run, review_say, review_settle,
     review_submit,

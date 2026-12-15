@@ -27,6 +27,8 @@ pub fn closable_check(repo: &RepoInfo, hub: &crate::mail::RepoHub) -> Result<(),
 pub struct Closed {
     /// Unread messages still in the hub's inbox: closing keeps them.
     pub unread: usize,
+    /// The hub's persona that could not be freed; the board's sweep frees it later.
+    pub warnings: Vec<String>,
 }
 
 /// Close `hub`: clear its record and take it off the board's address book, so it drops out
@@ -93,7 +95,15 @@ pub fn close(root: &Path, repo: &RepoInfo, hub: &crate::mail::RepoHub) -> Result
         return Err(format!("{} changed while it was being closed", hub.name));
     }
     registry::forget_board(root, &hub.slug)?;
+    // Freed at once, so the name is back in the pool before the next sweep of the board. A hub
+    // that is closed is over: starting the same key again is given a name of its own.
+    let warnings = registry::release_persona(root, &registry::persona_hub_owner(&hub.slug))
+        .err()
+        .map(|e| format!("the hub's persona was not freed: {e}"))
+        .into_iter()
+        .collect();
     Ok(Closed {
         unread: hub.inbox_count,
+        warnings,
     })
 }

@@ -11,6 +11,7 @@ mod issue_parents;
 mod jules_watch;
 mod notifications;
 mod owner_icons;
+pub mod personas;
 mod pr_poll;
 pub mod review_queue;
 pub mod sweep_gates;

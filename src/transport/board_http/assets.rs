@@ -35,6 +35,7 @@ pub(super) const UI_HTML: &str = concat!(
     include_str!("../../ui/app-shell.css"),
     include_str!("../../ui/page-body.html"),
     include_str!("../../ui/util.js"),
+    include_str!("../../ui/persona.js"),
     include_str!("../../ui/motion.js"),
     include_str!("../../ui/toast.js"),
     include_str!("../../ui/core.js"),

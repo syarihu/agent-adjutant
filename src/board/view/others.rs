@@ -47,6 +47,9 @@ pub struct ReviewHub {
     /// can be opened in (`terminal.preset` is tmux). A running hub with another terminal is not
     /// `startable` either way, and answers `request` with `not-startable`.
     pub can_read: bool,
+    /// The name and icon of the hub while persona mode is on and the hub holds one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<super::persona::PersonaCard>,
 }
 
 /// Read-only: a sync is the only thing that writes these records. The hub's state is a read
@@ -78,7 +81,11 @@ fn review_hub(root: &Path, records: &[Record]) -> ReviewHub {
     let tmux =
         registry::review_context(root).is_ok_and(|ctx| hub_startable(&ctx.settings.terminal));
     let startable = !up && tmux;
+    let persona = registry::read_machine_personas(root)
+        .of(&registry::persona_hub_owner(&info.slug))
+        .map(super::persona::PersonaCard::of);
     ReviewHub {
+        persona,
         state: if up { "running" } else { "stopped" },
         session_id: registry::hub_session(root, &info.slug).map(|saved| saved.session_id),
         slug: info.slug,

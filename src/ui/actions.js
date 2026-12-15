@@ -1061,7 +1061,58 @@ function drawDisplayDialog() {
 function openDisplayDialog() {
   drawDisplayDialog();
   parkEl('display-dialog').showModal();
+  drawPersonasSetting();
 }
+
+/* The persona switch is the machine's, kept by the server, so it is read when the dialog opens and written when it changes: unlike the
+   settings around it, it is not in `prefs`. It stays disabled until the server has answered, so a click is never made on a guess. */
+let personasAsk = 0;
+async function drawPersonasSetting() {
+  const cb = parkEl('display-personas');
+  const err = parkEl('display-personas-error');
+  if (!cb) return;
+  // Each read and each change is numbered, and only the latest one is let to touch the box: an answer that a later open or a change
+  // has overtaken is a picture of a state that is gone.
+  const mine = ++personasAsk;
+  cb.disabled = true;
+  err.hidden = true;
+  try {
+    const s = await boardApi('', '/api/personas');
+    if (mine !== personasAsk) return;
+    cb.checked = !!s.enabled;
+    cb.disabled = false;
+    if (s.error) { err.textContent = s.error; err.hidden = false; }
+  } catch (e) {
+    if (mine !== personasAsk) return;
+    cb.disabled = true;
+    err.textContent = `呼び名の設定を読めませんでした: ${e.message}`;
+    err.hidden = false;
+  }
+}
+
+parkEl('display-personas')?.addEventListener('change', async e => {
+  const cb = e.target;
+  const err = parkEl('display-personas-error');
+  const want = cb.checked;
+  const mine = ++personasAsk;
+  cb.disabled = true;
+  err.hidden = true;
+  try {
+    const s = await boardApi('', '/api/personas', { method: 'POST', body: JSON.stringify({ enabled: want }) });
+    if (mine !== personasAsk) return;
+    cb.checked = !!s.enabled;
+    // The mode is switched even when the names could not be handed out (a folder that cannot be read): say why.
+    if (s.error) { err.textContent = s.error; err.hidden = false; }
+    refreshWork(true);
+  } catch (ex) {
+    if (mine !== personasAsk) return;
+    cb.checked = !want;
+    err.textContent = `切り替えられませんでした: ${ex.message}`;
+    err.hidden = false;
+  } finally {
+    if (mine === personasAsk) cb.disabled = false;
+  }
+});
 
 parkEl('display-use-reviews')?.addEventListener('change', e => {
   prefs.useReviews = e.target.checked;

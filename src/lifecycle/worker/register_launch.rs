@@ -20,6 +20,8 @@ pub enum SessionNote {
 #[derive(Debug)]
 pub struct Registered {
     pub session: Option<SessionNote>,
+    /// Why the worker was not given a persona, which is not a reason to stop it.
+    pub persona: Option<String>,
 }
 
 /// Write down the worker `launch` plans: change into its worktree, register it and record
@@ -98,5 +100,39 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
             }
         }
     }
-    Ok(Registered { session })
+    // The session is saved by now, so a worker with no task can be given its key. A task's worker
+    // is keyed by the task: the name goes with the work, not with the directory.
+    let persona = persona_of(ctx, worktree, task).err();
+    Ok(Registered { session, persona })
+}
+
+fn persona_of(
+    ctx: &registry::Context,
+    worktree: &std::path::Path,
+    task: Option<&str>,
+) -> Result<(), String> {
+    // A worker whose board the address book does not have is outside what the sweep of the board
+    // can see: it would find the name unowned and free it while the worker runs. No name, then.
+    if !registry::persona_board_known(&ctx.state, &ctx.repo.slug, &ctx.repo.main, task.is_some())? {
+        return Ok(());
+    }
+    let owner = match task {
+        Some(task) => {
+            // A task that is over holds no name, and one that cannot be looked up is said.
+            let record = crate::task::get(&ctx.state, &ctx.repo.slug, task)
+                .map_err(|e| format!("cannot read task {task}: {e}"))?;
+            if matches!(
+                record.status,
+                crate::task::Status::Done | crate::task::Status::Cancelled
+            ) {
+                return Ok(());
+            }
+            Some(registry::persona_task_owner(&ctx.repo.slug, task))
+        }
+        None => registry::ensure_worker_persona_key(worktree)?,
+    };
+    match owner {
+        Some(owner) => registry::ensure_machine_personas(&ctx.state, &[owner]),
+        None => Ok(()),
+    }
 }

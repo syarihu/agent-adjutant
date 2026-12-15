@@ -15,6 +15,7 @@ pub(super) mod jules_hand_over;
 pub(super) mod jules_prepare;
 pub(super) mod outbox;
 pub(super) mod pending;
+pub(super) mod personas;
 pub(super) mod pr_check_base;
 pub(super) mod refresh;
 pub(super) mod request;
@@ -182,6 +183,11 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "adjutant_worktree",
         definition: worktree::definition,
         call: worktree::call,
+    },
+    Tool {
+        name: "adjutant_personas",
+        definition: personas::definition,
+        call: personas::call,
     },
     Tool {
         name: "adjutant_emulator",

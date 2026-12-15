@@ -24,6 +24,7 @@ use crate::registry::{
 mod ack;
 mod clear_outbox;
 mod deliver;
+mod deliver_from_worker;
 mod hold;
 mod list;
 mod list_hubs;
@@ -40,6 +41,7 @@ mod tell;
 pub use ack::*;
 pub use clear_outbox::*;
 pub use deliver::*;
+pub use deliver_from_worker::*;
 pub use list_hubs::*;
 pub use model::*;
 pub use pending::*;

@@ -52,6 +52,9 @@ pub struct RemoveSuccess {
     pub kept_tasks: Vec<String>,
     pub task_errors: Vec<TaskError>,
     pub hooks: Vec<HookRun>,
+    /// Personas that could not be freed; the board's sweep frees them later.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Branch removal or retention result.
@@ -168,6 +171,7 @@ pub fn remove(ctx: &Context, request: RemoveRequest) -> Result<RemoveOutcome, St
             kept_tasks,
             task_errors,
             hooks,
+            warnings,
             ..
         }) => {
             let branch = branch.map(
@@ -201,6 +205,7 @@ pub fn remove(ctx: &Context, request: RemoveRequest) -> Result<RemoveOutcome, St
                     .map(|(id, error)| TaskError { id, error })
                     .collect(),
                 hooks,
+                warnings,
             }))
         }
     }

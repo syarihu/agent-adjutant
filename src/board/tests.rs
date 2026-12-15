@@ -1448,6 +1448,7 @@ fn a_repo_hub(slug: &str, key: Option<&str>) -> crate::mail::RepoHub {
         oldest_unseen_at: None,
         inbox: Vec::new(),
         children: 0,
+        persona: None,
     }
 }
 

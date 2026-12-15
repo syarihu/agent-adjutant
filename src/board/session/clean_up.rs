@@ -50,6 +50,9 @@ pub struct Removed {
     /// The tasks that could not be finished, as (id, error).
     pub task_errors: Vec<(String, String)>,
     pub hooks: Vec<HookRun>,
+    /// Personas that could not be freed. The sweep of the board frees them in the end, so the
+    /// removal stands.
+    pub warnings: Vec<String>,
 }
 
 /// The local branch's removal: it can fail without undoing the worktree's.
@@ -142,6 +145,7 @@ pub struct CleanUpRemoved {
     pub kept_tasks: Vec<String>,
     pub task_errors: Vec<(String, String)>,
     pub hooks: Vec<HookRun>,
+    pub warnings: Vec<String>,
 }
 
 /// Why a removal closed no tab.
@@ -260,6 +264,7 @@ pub fn clean_up(server: &Server, id: &str, request: CleanUpRequest) -> Result<Cl
             tasks: r.tasks,
             task_errors: r.task_errors,
             hooks: r.hooks,
+            warnings: r.warnings,
         }),
     })
 }
@@ -329,6 +334,9 @@ pub fn clean_up_worktree(
     }
     let mut state = state.ok().flatten();
 
+    // The key of a worker with no task lives in the saved session, which goes with the worktree:
+    // read before the removal, freed after it.
+    let session_owner = registry::persona_session_owner(Path::new(worktree));
     let main = Path::new(&repo.main);
     // The record is read once: whether to close, and what to say when nothing was closed, are
     // both decided on this one reading and not on two that could be of different workers.
@@ -471,6 +479,9 @@ pub fn clean_up_worktree(
     // After the removal, as the hub does: a card left in progress for a worktree that is gone
     // would stay on the board for good.
     let mut done = Vec::new();
+    // The owner of each task that was finished, from the board it was finished on: an id is only
+    // unique within one hub, so it is never looked up again by id alone.
+    let mut finished_owners = Vec::new();
     let mut kept_tasks = Vec::new();
     let mut task_errors = Vec::new();
     let is_merged = state.as_ref().and_then(|s| s.merged.merged) == Some(true);
@@ -499,8 +510,23 @@ pub fn clean_up_worktree(
             ..task::TaskPatch::default()
         };
         match task::update(&task_ctx, &t.id, &done_patch, false) {
-            Ok(_) => done.push(t.id.clone()),
+            Ok(_) => {
+                done.push(t.id.clone());
+                finished_owners.push(registry::persona_task_owner(slug, &t.id));
+            }
             Err(e) => task_errors.push((t.id.clone(), e)),
+        }
+    }
+    // The names go back to the pool at once rather than at the next sweep of the board. A failure
+    // is the removal's warning: the sweep frees them later.
+    let mut warnings = Vec::new();
+    let freed = session_owner
+        .into_iter()
+        .chain(finished_owners)
+        .collect::<Vec<_>>();
+    for owner in freed {
+        if let Err(e) = registry::release_persona(&ctx.state, &owner) {
+            warnings.push(format!("a persona was not freed: {e}"));
         }
     }
     Ok(CleanUpExecution::Removed(CleanUpRemoved {
@@ -513,6 +539,7 @@ pub fn clean_up_worktree(
         kept_tasks,
         task_errors,
         hooks,
+        warnings,
     }))
 }
 

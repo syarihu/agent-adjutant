@@ -1,0 +1,124 @@
+//! The pool of names and icons a persona is taken from.
+
+use super::custom;
+
+/// The picture of a persona. A built-in one is drawn by the page from its shape and colour; a
+/// custom one is an image file of the person's folder, served by the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Icon {
+    Shape {
+        shape: &'static str,
+        color: &'static str,
+    },
+    File {
+        file: String,
+    },
+}
+
+/// One name and icon that can be given to an owner. `key` is what an assignment stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolItem {
+    pub key: String,
+    pub name: String,
+    pub name_en: String,
+    pub icon: Icon,
+}
+
+/// What a pool is made of right now. `error` is set when the person's folder is configured but
+/// cannot be read: the pool is then empty, which is not the same as a pool with nothing left.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pool {
+    pub items: Vec<PoolItem>,
+    pub error: Option<String>,
+    /// What was skipped inside a folder that could be read (an image that is too big, a name
+    /// that is not a plain file name).
+    pub warnings: Vec<String>,
+}
+
+pub const SHAPES: [&str; 5] = ["circle", "triangle", "square", "diamond", "hexagon"];
+pub const COLORS: [&str; 10] = [
+    "red", "orange", "yellow", "green", "teal", "blue", "indigo", "purple", "pink", "brown",
+];
+
+/// Everyday nouns that are not widely used as a given name, and are not a character, a train or
+/// a brand either: a name an agent calls another by should not be taken for a person.
+pub(super) const BUILT_IN: [(&str, &str); 50] = [
+    ("どんぐり", "donguri"),
+    ("つらら", "tsurara"),
+    ("すずり", "suzuri"),
+    ("やかん", "yakan"),
+    ("ほうき", "houki"),
+    ("ざぶとん", "zabuton"),
+    ("ちりとり", "chiritori"),
+    ("たわし", "tawashi"),
+    ("しゃもじ", "shamoji"),
+    ("おたま", "otama"),
+    ("まないた", "manaita"),
+    ("ふろしき", "furoshiki"),
+    ("のれん", "noren"),
+    ("ちょうちん", "chouchin"),
+    ("かやぶき", "kayabuki"),
+    ("かぼちゃ", "kabocha"),
+    ("きんかん", "kinkan"),
+    ("ごぼう", "gobou"),
+    ("れんこん", "renkon"),
+    ("ちくわ", "chikuwa"),
+    ("やまいも", "yamaimo"),
+    ("はまぐり", "hamaguri"),
+    ("しじみ", "shijimi"),
+    ("いわし", "iwashi"),
+    ("さんま", "sanma"),
+    ("かまぼこ", "kamaboko"),
+    ("こんにゃく", "konnyaku"),
+    ("ところてん", "tokoroten"),
+    ("かみなり", "kaminari"),
+    ("にわかあめ", "niwakaame"),
+    ("あまだれ", "amadare"),
+    ("しもばしら", "shimobashira"),
+    ("すすき", "susuki"),
+    ("いろり", "irori"),
+    ("こたつ", "kotatsu"),
+    ("ちゃぶだい", "chabudai"),
+    ("ふすま", "fusuma"),
+    ("びょうぶ", "byoubu"),
+    ("すだれ", "sudare"),
+    ("とうろう", "tourou"),
+    ("かわら", "kawara"),
+    ("かなづち", "kanazuchi"),
+    ("のこぎり", "nokogiri"),
+    ("ものさし", "monosashi"),
+    ("ぶんちん", "bunchin"),
+    ("ぞうきん", "zoukin"),
+    ("てぬぐい", "tenugui"),
+    ("いかだ", "ikada"),
+    ("はしご", "hashigo"),
+    ("すごろく", "sugoroku"),
+];
+
+pub(super) fn built_in() -> Vec<PoolItem> {
+    BUILT_IN
+        .iter()
+        .enumerate()
+        .map(|(n, (name, name_en))| PoolItem {
+            key: format!("builtin:{n}"),
+            name: (*name).to_string(),
+            name_en: (*name_en).to_string(),
+            icon: Icon::Shape {
+                shape: SHAPES[n % SHAPES.len()],
+                color: COLORS[n / SHAPES.len()],
+            },
+        })
+        .collect()
+}
+
+/// The pool for the `personaDir` setting: the folder's images when one is set, else the built-in
+/// fifty.
+pub fn persona_pool(dir: Option<&str>) -> Pool {
+    match dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+        None => Pool {
+            items: built_in(),
+            ..Pool::default()
+        },
+        Some(dir) => custom::load(&crate::infra::paths::expand_home(dir)),
+    }
+}

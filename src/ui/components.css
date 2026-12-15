@@ -204,3 +204,11 @@ body {
 }
 button { font: inherit; color: inherit; cursor: pointer; }
 
+
+/* A persona: the name and icon adjutant gave a session (src/ui/persona.js). Inline, so it sits inside a row button or a line of text. */
+.persona { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; max-width: 100%; }
+/* 20px on rows and in the hub's panel, 24px under the terminal heading: a custom set is portraits, which are not readable
+   smaller. The built-in shape is an SVG with a viewBox, so it stays crisp at either size. */
+.persona-icon { width: 20px; height: 20px; flex: none; border-radius: 4px; object-fit: cover; }
+.wk-term-sub .persona-icon { width: 24px; height: 24px; border-radius: 5px; }
+.persona-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

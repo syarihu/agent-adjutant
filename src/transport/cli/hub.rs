@@ -146,9 +146,15 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
     // reports it as present, and every later launch starts another one beside it.
     match claim_launch(&ctx, &launch)? {
         Claimed::Taken(status) => return go_to_running_hub(&ctx, &status, dry_run),
-        Claimed::Ours { session_saved } => {
+        Claimed::Ours {
+            session_saved,
+            persona,
+        } => {
             if let Err(e) = session_saved {
                 eprintln!("adjutant: {e}; --resume may not reopen this hub");
+            }
+            if let Err(e) = persona {
+                eprintln!("adjutant: {e}; this hub has no persona for now");
             }
         }
     }
@@ -215,9 +221,13 @@ pub fn hub_close(args: &HubCloseArgs) -> Result<(), String> {
             oldest_unseen_at: None,
             inbox: Vec::new(),
             children: 0,
+            persona: None,
         });
     let closed = crate::lifecycle::hub::close(&root, &info, &hub)?;
     println!("closed {}", hub.name);
+    for warning in &closed.warnings {
+        eprintln!("adjutant: {warning}");
+    }
     if closed.unread > 0 {
         println!(
             "{} unread message(s) remain for it; starting the same key shows them",

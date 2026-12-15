@@ -458,3 +458,130 @@ fn registering_a_launch_records_the_agent_and_runner_it_started_on() {
     assert_eq!(record.agent(), Some("agy"));
     assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
 }
+
+#[test]
+fn registering_a_worker_gives_a_taskless_one_its_session_key_and_a_name_only_while_the_mode_is_on()
+{
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
+    let mut req = fresh(dir.path());
+    req.resume = true;
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    registry::note_board(&launch.ctx.state, &launch.ctx.repo);
+    // Off: the key is made (it belongs to the session, whatever the mode) and nothing is named.
+    let off = register_launch(&launch).unwrap();
+    assert!(off.persona.is_none());
+    let key = registry::persona_owner_of_worker("acme/widget", dir.path()).unwrap();
+    assert!(key.starts_with("worker:"));
+    assert!(!launch.ctx.state.join("personas.json").exists());
+
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    let on = register_launch(&launch).unwrap();
+    assert!(on.persona.is_none());
+    let names = registry::read_personas(&launch.ctx.state, None);
+    assert!(names.of(&key).is_some());
+    // Registering the same worker again keeps its name, and the key does not change.
+    let before = names.of(&key).cloned();
+    register_launch(&launch).unwrap();
+    assert_eq!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&key)
+            .cloned(),
+        before
+    );
+    assert_eq!(
+        registry::persona_owner_of_worker("acme/widget", dir.path()),
+        Some(key)
+    );
+}
+
+#[test]
+fn a_finished_task_is_given_no_name_and_a_task_that_cannot_be_read_is_a_warning() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    let mut req = fresh(dir.path());
+    req.task = Some("t-done".to_string());
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    registry::note_board(&launch.ctx.state, &launch.ctx.repo);
+
+    // No record of the task: said, and the worker starts.
+    let missing = register_launch(&launch).unwrap();
+    assert!(
+        missing
+            .persona
+            .as_deref()
+            .is_some_and(|w| w.contains("t-done")),
+        "{:?}",
+        missing.persona
+    );
+
+    let mut done = crate::task::Task::new(
+        "t-done".to_string(),
+        crate::task::Kind::Start,
+        "t".to_string(),
+        crate::task::DoneWhen::Pr,
+        "20261001T000000Z",
+    );
+    done.status = crate::task::Status::Done;
+    let tasks = launch.ctx.state.join("tasks").join(&launch.ctx.repo.slug);
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::write(
+        tasks.join("t-done.json"),
+        serde_json::to_string(&done).unwrap(),
+    )
+    .unwrap();
+    let ended = register_launch(&launch).unwrap();
+    assert!(ended.persona.is_none());
+    let owner = registry::persona_task_owner(&launch.ctx.repo.slug, "t-done");
+    assert!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&owner)
+            .is_none()
+    );
+
+    done.status = crate::task::Status::Dispatched;
+    std::fs::write(
+        tasks.join("t-done.json"),
+        serde_json::to_string(&done).unwrap(),
+    )
+    .unwrap();
+    assert!(register_launch(&launch).unwrap().persona.is_none());
+    assert!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&owner)
+            .is_some()
+    );
+}
+
+#[test]
+fn a_worker_on_a_board_the_address_book_lacks_is_given_no_name_for_the_sweep_to_free() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
+    let mut req = fresh(dir.path());
+    req.resume = true;
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    // Launched with no board in the address book: nothing is assigned, and no key is made.
+    assert!(register_launch(&launch).unwrap().persona.is_none());
+    // The key is made with the session, board or no board; only the name waits for the board.
+    assert!(registry::persona_owner_of_worker("acme/widget", dir.path()).is_some());
+    let book = std::fs::read_to_string(launch.ctx.state.join("personas.json")).unwrap();
+    let book: serde_json::Value = serde_json::from_str(&book).unwrap();
+    assert!(
+        book["assignments"]
+            .as_object()
+            .is_none_or(|held| held.is_empty())
+    );
+}

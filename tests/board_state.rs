@@ -1216,6 +1216,54 @@ fn the_work_list_is_pinned_whole() {
     assert_same(&work, &expected_work());
 }
 
+/// While the mode is on the documents carry the names; the pinned ones above are the mode off, where
+/// nothing of it is in them. The resident's own round may give the other sessions names while this runs, so only the
+/// assignments the test wrote are looked at.
+#[test]
+fn persona_mode_adds_a_name_to_the_rows_the_hubs_and_the_document() {
+    let (fixture, resident) = board();
+    let record = fixture.state.join("personas.json");
+    write(
+        &record,
+        json!({"enabled": true, "assignments": {
+            format!("hub:{SLUG}"): "builtin:3",
+            format!("hub:{FEATURE_SLUG}"): "builtin:0",
+        }}),
+    );
+    let work = read(&fixture, &resident, "/api/work", "");
+    assert_eq!(work["personas"], json!({"enabled": true}));
+    let repo = &work["repos"][0];
+    let own = repo["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["session"]["kind"] == "hub")
+        .unwrap();
+    assert_eq!(
+        own["persona"],
+        json!({"key": "builtin:3", "name": "やかん", "nameEn": "yakan",
+               "icon": {"shape": "diamond", "color": "red"}})
+    );
+    let parent = &repo["hubSessions"][0];
+    assert_eq!(parent["persona"]["name"], "どんぐり");
+    let state = read(&fixture, &resident, &state_path(), "");
+    assert_eq!(
+        state["hubs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["slug"] == SLUG)
+            .unwrap()["persona"]["name"],
+        "やかん"
+    );
+    // Switched off through the route, the names are gone from the next document.
+    let (status, body) = resident.post("/api/personas", &json!({"enabled": false}).to_string());
+    assert_eq!(status, 200, "{body}");
+    let off = read(&fixture, &resident, "/api/work", "");
+    assert!(off.get("personas").is_none());
+    assert!(!has_key(&off, "persona"));
+}
+
 #[test]
 fn the_board_list_is_pinned_whole() {
     let (fixture, resident) = board();

@@ -46,6 +46,16 @@ pub(super) fn removing_marker_path(main: &Path, worktree: &Path) -> PathBuf {
         .join(format!("{name}.json"))
 }
 
+/// Whether persona mode is on and which pool item each session holds: one record for the
+/// machine, since an item is held by one owner across every repository.
+pub(super) fn personas_path(root: &Path) -> PathBuf {
+    root.join("personas.json")
+}
+
+pub(super) fn personas_lock_path(root: &Path) -> PathBuf {
+    root.join("personas.lock")
+}
+
 pub fn hub_session_path(root: &Path, slug: &str) -> PathBuf {
     root.join("sessions").join(format!("{slug}.json"))
 }
@@ -62,6 +72,12 @@ pub fn hub_alive_path(root: &Path, slug: &str) -> PathBuf {
     root.join("sessions").join(format!("{slug}.alive"))
 }
 
+/// Held while a saved session is read, changed and written back, so that two writers (a link and the
+/// persona key being added) do not each write over what the other did.
+pub(super) fn worker_session_lock_path(worktree: &Path) -> PathBuf {
+    worktree.join(".claude").join("adjutant-session.lock")
+}
+
 /// Beside the worker record, for the reason the record is there: the worktree is the one key
 /// both sides already have.
 pub fn worker_session_path(worktree: &Path) -> PathBuf {
@@ -72,7 +88,11 @@ pub fn worker_session_path(worktree: &Path) -> PathBuf {
 /// careful of here the way there is with a presence record: the worst a bad file can do is
 /// leave `--resume` with nothing to reopen, and that is said in so many words.
 pub(super) fn read_session(path: &Path) -> Option<SavedSession> {
-    let record = read_json(path)?;
+    session_of(read_json(path)?)
+}
+
+/// The session a parsed record names, or `None` when it names none (no `sessionId`).
+pub(super) fn session_of(record: Value) -> Option<SavedSession> {
     let text = |key: &str| {
         record
             .get(key)

@@ -462,6 +462,7 @@ fn owners_are_left_out_of_the_document_until_there_is_one() {
         repos: Vec::new(),
         owners: Vec::new(),
         running_emulators: Some(0),
+        personas: Default::default(),
     };
     assert!(
         serde_json::to_value(&state)
@@ -488,6 +489,7 @@ fn the_emulator_count_is_a_number_or_null_when_it_is_not_known() {
         repos: Vec::new(),
         owners: Vec::new(),
         running_emulators: Some(2),
+        personas: Default::default(),
     };
     assert_eq!(
         serde_json::to_value(&state).unwrap()["runningEmulators"],

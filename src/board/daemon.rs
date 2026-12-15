@@ -316,6 +316,10 @@ impl BoundResident {
         }
         {
             let resident = Arc::clone(&resident);
+            std::thread::spawn(move || jobs::personas::run(resident.root.clone()));
+        }
+        {
+            let resident = Arc::clone(&resident);
             std::thread::spawn(move || {
                 jobs::sweep_gates::run(|| {
                     // Only a board holding a gate a worker opened and waits on is opened for it:

@@ -35,6 +35,7 @@ pub fn run() -> ! {
         Commands::Review { action } => run_review(action).map(|_| 0),
         Commands::Skill(args) => super::skill(args).map(|_| 0),
         Commands::Outbox(args) => outbox(args).map(|_| 0),
+        Commands::Personas(args) => super::personas(args).map(|_| 0),
         // Exit 1 when the hub is not running, so a shell can branch on it without parsing
         // anything this prints.
         Commands::Focus(args) => super::focus(args).map(|found| i32::from(!found)),

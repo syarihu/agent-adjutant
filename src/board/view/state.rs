@@ -275,6 +275,23 @@ pub enum Lines {
 /// use for them, and listing them is the dearest part of a poll. `lines` adds the last line of
 /// output to the sessions it names, which reads their tmux panes.
 pub fn state(server: &Server, with_sessions: bool, lines: Lines) -> BoardState {
+    state_with(
+        server,
+        with_sessions,
+        lines,
+        &crate::registry::read_machine_personas(&server.ctx.state),
+    )
+}
+
+/// `state` with the personas already read: the work document reads them once (mode, pool and
+/// assignments) and gives the same look to every board it reads and to its rows, rather than reading
+/// a custom pool again for each.
+pub fn state_with(
+    server: &Server,
+    with_sessions: bool,
+    lines: Lines,
+    personas: &crate::registry::Personas,
+) -> BoardState {
     let repo = &server.ctx.repo;
     let tasks = with_records(
         task::list(&server.ctx.state, &server.ctx.repo.slug),
@@ -330,6 +347,7 @@ pub fn state(server: &Server, with_sessions: bool, lines: Lines) -> BoardState {
     ));
     let mut hubs =
         crate::mail::all_repo_hubs_among_with(&server.ctx.state, &processes, repo, &linked_paths);
+    super::persona::attach_to_hubs(&mut hubs, personas);
     let slugs: Vec<String> = hubs.iter().map(|h| h.slug.clone()).collect();
     for h in &mut hubs {
         (h.title, h.title_state) = server.hub_titles.look(&server.ctx, h, &slugs);

@@ -61,7 +61,7 @@ is one example. The solid chain shows the order, not who calls whom: `lifecycle`
 `jules` or `gate`, for instance. Inside `transport` the arrows drawn are the only ones that exist:
 `mcp` never names `cli`, and `board_http` names only `wording` (convention, no check).
 
-`board` has nine public submodules on unix and eight elsewhere (`board::emulator` is unix only): `board::hub` and `board::session` (what a person runs from the
+`board` has ten public submodules on unix and nine elsewhere (`board::emulator` is unix only): `board::personas` (persona mode across every board, one file for each: `live_personas` (who is kept and who has a session to be named), `assign_live_personas`, `sweep_personas` (it notes who holds a name before it reads the boards, so a name given meanwhile is not freed) and `switch_personas`; the page's toggle and the resident's minute round, `jobs::personas`, call it), `board::hub` and `board::session` (what a person runs from the
 page), `board::worktree` (adding, listing and removing linked worktrees), `board::review` (asking for a read of a PR, closing its reader, the sync that closes finished readers, and starting the code-review hub), `board::view`
 (the read model), `board::jobs` (background work), `board::watch_actions` (what a person does to a watch from the page: add one or change its condition, and have the hub asked to make a query for it), `board::watch_signal` (telling the hub that a watch has something for it, as a message in its inbox) and `board::emulator` (the operations on emulators, which the panel, `adj emulator` and `adjutant_emulator` all call: the overview, starting, stopping, waiting for an emulator to boot and dismissing a start; `Env` says where to look and `LAUNCHES` holds the starts of the process). The rest of `board`
 (`daemon`, `resident`, `server`, `dedicated`, `check_machine`, `token`, `url`, `last_lines`, `model`) is private and
@@ -87,13 +87,13 @@ fixtures.
   worker slots, the claim and dispatch locks, the board address book and server record, and which
   client (the desktop app or a board page) is open to ring a notification, with the queue of notices
   for it (`notify_person` decides where a notification goes). It
-  names no task or gate and holds none of their records.
+  names no task or gate and holds none of their records. It also keeps persona mode (`registry::persona`): the pool of names and icons (the built-in 50, or the images of the machine's `personaDir` folder with its `personas.json`, read in one place by `kernel::config::persona_dir`), the one record of the machine that says whether the mode is on and which pool item each owner holds, and one file for each operation on it (`read_personas`, `ensure_personas`, `release_persona`, `rekey_persona`, `retain_personas`, `set_personas_enabled`). Owners are opaque strings built by callers (`task:<board slug>/<id>`, `hub:<slug>`, `worker:<hex>` kept in a taskless worker's saved session as `personaKey`), never a worktree path, so a name follows the work. The record is the machine's and not a hub's, so these take a state root, as `others` does. A record that cannot be read is an error and is never rewritten, and a pool that cannot be read assigns nothing and drops nothing.
 - `mail`: inbox (worker to hub), outbox (hub to worker), delivery and wake, `pending`, `ack`,
   `list_hubs`, and `read_screen` (reading an agent's screen before typing into it). A message may carry
   extra headers a program reads back by name (`send_tagged`, `Entry::tags`); a key is lowercase words and
   never one of the core headers, and a value is one line, so a body cannot forge one. The `watch` kind
   uses `watch-repo` and `watch-ask` (`query` or `candidates`) and wakes the hub like any actionable kind. A message to a
-  hub that is not running is not an error: it is `Reached::NotRunning`. It moves messages and wakes
+  hub that is not running is not an error: it is `Reached::NotRunning`. `deliver_from_worker` is the delivery of `adj send` and `adjutant_send`: it adds the `sender-key` header (whom the sender's persona is held under, from its worktree's worker record or saved session, whether or not the mode is on) and leaves `from` as the sender wrote it, since `from` decides the wake; the board reads the header back to show the sender's name, and a message without it shows none. It moves messages and wakes
   agents; it does not decide what a message means, so it holds no task or gate logic.
 - `task`: task records, one file per task, and their operations (`create`, `update`, `edit`,
   `remove`, `get`, `list`, `next`, `hand_over`, `refresh`, `write_brief`, ...), plus the GitHub
@@ -280,7 +280,7 @@ fixtures.
 10. Records shared across versions. `adj server restart` leaves running hubs and workers on the old
     binary, so old and new binaries share the state dir. Paths, key names, lock names, the
     `.acking-` prefix and inbox file names stay as they are. Records keep keys they do not know
-    (`Task.extra`, `Gate.extra`, `WorkerRecord.other`, `HubRecord.other`, `SavedSession.other`,
+    (`Task.extra`, `Gate.extra`, `WorkerRecord.other`, `HubRecord.other`, `SavedSession.other` (`personaKey` is one), `personas.json`'s unknown keys (`keys_this_binary_does_not_know_survive_a_write`),
     `Watch.extra`, `IssueRecord.extra`),
     and so does the board address book entry. A new key must be optional to the new binary (`serde(default)` or `Option`), because records
     the old one wrote lack it; the new binary never requires a key the old one does not write. Checked by the unit tests
@@ -304,7 +304,7 @@ answers the same routes except the ones `Route::resident_only` lists (a session'
 open and clean-up; reading a Markdown file of a session's worktree `GET /api/sessions/<id>/markdown?path=…` (`board::view::session_markdown`, built on `infra::paths::resolve_inside`, unix only; it takes the token in the header only); a task's read-through `GET|POST /api/tasks/<id>/ai` and handing its drafts to the worker `POST /api/tasks/<id>/hand`; starting a parent hub; the hub actions; the terminal; assets): `route` answers
 those with 404 unless the server is the resident. `GET /api/gates/answered?days=N` (1 to 30 days, 7 when absent) is one every board answers: the gates on its answered shelf that are not quick and were answered in that time, newest first, at most 50 (`board::view::answered_gates`, for the TODO's 回答済み). The terminal is never a live route in `route`:
 the resident answers its WebSocket handshake first, and `route` always returns 404 for it. The
-resident also serves the page at `/`, `GET /vendor/xterm.js` and `/vendor/xterm.css` at its root (a reader's terminal has no board to load them from), `GET /api/boards`, `GET /api/server` and `POST /api/server/check` (the machine check), `GET /api/work`, `GET /api/emulators`, `POST /api/emulators/launch`, `POST /api/emulators/stop`, `POST /api/emulators/dismiss`, `GET /api/others`,
+resident also serves the page at `/`, `GET /vendor/xterm.js` and `/vendor/xterm.css` at its root (a reader's terminal has no board to load them from), `GET /api/boards`, `GET /api/server` and `POST /api/server/check` (the machine check), `GET /api/work`, `GET /api/personas`, `POST /api/personas` and `GET /api/personas/icon/<key>` (every board answers these three too, from the same machine record; the icon is looked up by key in the current pool and never from a path), `GET /api/emulators`, `POST /api/emulators/launch`, `POST /api/emulators/stop`, `POST /api/emulators/dismiss`, `GET /api/others`,
 `POST /api/others/sync`, `POST /api/others/ai`, `POST /api/others/reader/close`, `POST /api/others/hub/start`,
 `POST /api/others/hub/stop`, `GET /api/others/record`, `GET /api/others/read`, `GET /api/others/diff`, `GET /api/others/drafts`, `POST /api/others/drafts`, and `POST /api/others/pending`. It also answers the WebSocket
 handshake of a reader's terminal at `/api/others/terminal?id=<owner/repo#N>`: the window is resolved from the
@@ -489,7 +489,8 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `notices/<id>.json` | a notification queued for the open app or board page (`id`, `title`, `message`, `nwo`, `createdAt`, and `tag` for a wait or gate, the name the page rings that event under); taken by renaming to `<id>.taken`, so exactly one taker gets it; one not taken within 100 seconds is rung by the board's watch through `terminal-notifier` | registry (`notices.rs`, `notify_dispatch.rs`), board (`jobs/wait_watch.rs`) |
 | `wait-notified/<row id>-<since>`, `gate-notified/<slug>-<gate id>` | empty markers: whichever process makes one rings the configured `notification` for that wait or gate; ones older than a day are swept when the server starts | board (`jobs/wait_watch.rs`, `jobs/wait_watch/gates.rs`) |
 | `wake-screens/<pid>.txt` | the tail of the screen the built-in tmux wake gave up on because it did not recognise it, as the agent drew it with the escapes taken out, mode `0600`; one per pid, replaced by the next such wake; read by hand, nothing else reads it | mail (`deliver.rs`; `adj tmux wake` calls it too) |
-| `<worktree>/.claude/adjutant-worker.json`, `adjutant-worker-starting.json`, `adjutant-session.json` | worker record, starting marker, saved worker session | registry (`store.rs`) |
+| `personas.json` (+ `personas.lock`) | whether persona mode is on, and which pool item each owner holds (`{"enabled", "assignments": {"<owner>": "<builtin:n \| file:name>"}}`); a missing file is off; one that cannot be read is an error and is not rewritten; kept across the mode being switched off | registry (`store.rs`, `persona/`) |
+| `<worktree>/.claude/adjutant-worker.json`, `adjutant-worker-starting.json`, `adjutant-session.json` | worker record, starting marker, saved worker session (its optional `personaKey` is the key a worker with no task holds its persona under) | registry (`store.rs`) |
 | `<worktree>/.claude/adjutant-outbox.md` | messages to the worker | mail (`store.rs`) |
 | `<worktree>/.claude/task-brief.md` | the worker's brief | task (`write_brief.rs`) |
 | `<worktree>/.claude/task-issue.md` | the issue a picked-up task (record key `pickedUp`) was frozen from, quoted as data; written only for such a task, and never pasted into the brief | task (`write_brief.rs`) |

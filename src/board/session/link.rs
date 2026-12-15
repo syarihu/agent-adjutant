@@ -24,6 +24,8 @@ pub struct SessionLinked {
     pub hub: String,
     /// `None` when no issue was to be filed; otherwise whether the hub was told to file one.
     pub file_issue: Option<Result<IssueAsked, String>>,
+    /// What the link could not do without undoing it (see `Linked::warnings`).
+    pub warnings: Vec<String>,
 }
 
 /// What asking a hub to file the issue of a task this link made came to.
@@ -49,6 +51,7 @@ pub fn link(server: &Server, id: &str, request: LinkSession) -> Result<SessionLi
     let Linked {
         task: linked,
         made_here,
+        warnings,
     } = crate::lifecycle::worker::link(
         &ctx,
         Path::new(worktree),
@@ -103,5 +106,6 @@ pub fn link(server: &Server, id: &str, request: LinkSession) -> Result<SessionLi
         session: session.id.clone(),
         hub: hub.id,
         file_issue,
+        warnings,
     })
 }

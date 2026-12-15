@@ -1,6 +1,8 @@
 //! The session a hub or a worker was started into, kept so it can be reopened.
 
-use super::store::{hub_alive_path, hub_session_path, read_session, worker_session_path};
+use super::store::{
+    hub_alive_path, hub_session_path, read_session, session_of, worker_session_path,
+};
 use super::*;
 use serde_json::Map;
 
@@ -91,16 +93,26 @@ pub fn save_worker_session(
     model: Option<&str>,
     started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
+    // A worker with no task holds its persona under a key kept here, made with the session itself
+    // and not by a later write that could overwrite a link made in between. Made whatever the
+    // persona mode says, and before anything knows whether its board is registered: only the name
+    // waits for that.
+    let mut fields = Map::new();
+    if said(task).is_none() {
+        fields.insert(
+            "personaKey".to_string(),
+            json!(format!("worker:{}", crate::infra::random::hex(8)?)),
+        );
+    }
     write_worker_session(
-        worktree,
-        Map::new(),
-        session_id,
-        title,
-        hub,
-        task,
-        model,
-        started_on,
+        worktree, fields, session_id, title, hub, task, model, started_on,
     )
+}
+
+/// Run `f` holding the lock of the worktree's saved session: for a read, change and write back of it.
+pub fn with_worker_session_lock<T>(worktree: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
+    let _lock = crate::infra::fs::lock(&super::store::worker_session_lock_path(worktree))?;
+    Ok(f())
 }
 
 /// Save `saved` again with a new title, hub, task and model, keeping the keys it carries that this
@@ -181,6 +193,33 @@ pub fn forget_worker_session(worktree: &Path) -> Result<(), String> {
 
 pub fn hub_session(root: &Path, slug: &str) -> Option<SavedSession> {
     read_session(&hub_session_path(root, slug))
+}
+
+/// The saved session of a worktree, telling "there is none" (`Ok(None)`) from "there is a file and it
+/// cannot be read or names no session" (an error). For a caller that frees something when a session
+/// is missing, which must not take a damaged file for a missing one.
+pub fn worker_session_checked(worktree: &Path) -> Result<Option<SavedSession>, String> {
+    session_checked(&worker_session_path(worktree))
+}
+
+/// `worker_session_checked` for a hub's saved session.
+pub fn hub_session_checked(root: &Path, slug: &str) -> Result<Option<SavedSession>, String> {
+    session_checked(&hub_session_path(root, slug))
+}
+
+fn session_checked(path: &Path) -> Result<Option<SavedSession>, String> {
+    let shown = path.display();
+    match record_exists(path) {
+        Ok(false) => return Ok(None),
+        Err(e) => return Err(format!("cannot look for {shown}: {e}")),
+        Ok(true) => {}
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{shown} is not valid JSON: {e}"))?;
+    session_of(value)
+        .map(Some)
+        .ok_or_else(|| format!("{shown} names no session"))
 }
 
 pub fn worker_session(worktree: &Path) -> Option<SavedSession> {

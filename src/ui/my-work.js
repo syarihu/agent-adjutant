@@ -148,7 +148,7 @@ function workRows(doc = work.doc) {
       // A task whose board is not served is read on the carrier, where a bare task id names the
       // repository's own task: the session opens instead.
       const ref = r.task && board !== r.board ? SESS_REF + s.id : ref0;
-      out.push({ id: `${r.board}/${ref0}`, key: `${board}/${ref}`, raw: `${repo.nwo}/${r.board}`, hubSlug: r.board, board, ref, repo, nwo: repo.nwo, s, st, data, task: r.task || null, isHub });
+      out.push({ id: `${r.board}/${ref0}`, key: `${board}/${ref}`, raw: `${repo.nwo}/${r.board}`, hubSlug: r.board, board, ref, repo, nwo: repo.nwo, s, st, data, task: r.task || null, isHub, persona: r.persona || null });
     }
   }
   // One row to a task: its best session.
@@ -527,6 +527,14 @@ function workParentSession(p) {
     || (repo.rows || []).find(r => r.board === p.hub && r.session.kind === 'hub')?.session || null;
 }
 
+/* The persona of that hub, for the heading over its terminal. */
+function workParentPersona(p) {
+  const repo = p.repo;
+  if (!repo) return null;
+  return (repo.hubSessions || []).find(h => h.board === p.hub)?.persona
+    || (repo.rows || []).find(r => r.board === p.hub && r.session.kind === 'hub')?.persona || null;
+}
+
 /* What a hub is doing, in words. A failed or unknown hub never reads as waiting: those are the states the person has to look at. */
 const WORK_HUB_WORD = { working: '作業中', restarting: '作業中', done: '待機中', idle: '待機中', waiting: '待機中', permission: '待機中',
   failed: 'エラー', unknown: '状態不明', stopped: '動いていない', ended: '動いていない', none: '動いていない' };
@@ -565,7 +573,7 @@ function workRepoHubChips(repo, now, judged) {
     const board = workBoardOf(repo, r.board);
     // The wake goes to the hub's own board, so only a hub whose board this server has can be woken from here.
     const wakeBase = workHubBase(h.slug);
-    chips.push({ id, key: `${board}/${ref}`, board, ref, repo, nwo: repo.nwo, hub: h, s, st, data, task: null, isHub: true, turn: false,
+    chips.push({ id, key: `${board}/${ref}`, board, ref, repo, nwo: repo.nwo, hub: h, s, st, data, task: null, isHub: true, turn: false, persona: r.persona || null,
       entry: j?.entry || null, away: j?.away || 0, live, cls: j?.cls || null, waits: live.length, word: workHubWord(st), wakeBase });
   }
   const own = c => c.hub.parent ? 1 : 0;
@@ -617,7 +625,7 @@ function workSelected() {
   const ref = nav.task;
   if (isParentRef(ref)) {
     const parent = parentOfRef(ref);
-    return parent ? { parent, session: workParentSession(parent) } : null;
+    return parent ? { parent, session: workParentSession(parent), persona: workParentPersona(parent) } : null;
   }
   const board = panelSlug();
   for (const repo of workRepos()) {
@@ -642,7 +650,7 @@ function workSelected() {
     }
     if (isHubRef(ref)) {
       const h = (repo.hubSessions || []).find(x => workBoardOf(repo, x.board) === board && HUB_REF + x.session.id === ref);
-      if (h) return { row: { board: h.board, session: h.session, task: null }, repo, session: h.session };
+      if (h) return { row: { board: h.board, session: h.session, task: null, persona: h.persona || null }, repo, session: h.session };
     }
   }
   return null;
@@ -773,6 +781,7 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const ctxHtml = ctx == null ? '' : `<span class="wk-ctx${ctx >= 90 ? ' crit' : ctx >= 70 ? ' warn' : ''}" title="コンテキスト ${ctx}%">Context: ${ctx}%<span class="wk-ctx-bar"><i style="width:${ctx}%"></i></span></span>`;
   const agentLine = [
     r.isHub ? `<span class="wk-hk">${esc(workHubKind(r, named))}</span>` : '',
+    personaHtml(r.persona, TOKEN),
     who ? `<span class="wk-who"${whoTip ? ` title="${esc(whoTip)}"` : ''}><span class="material-symbols-outlined wk-agent-icon" data-agent="${workAgentTone(s.agent)}" aria-hidden="true">terminal</span><span class="wk-who-text">${esc(who)}</span></span>` : '',
     ctxHtml,
   ].filter(Boolean).join('<span class="wk-sep" aria-hidden="true">·</span>');
@@ -978,9 +987,9 @@ function workHubChipsHtml(chips, where, named) {
     // Only a hub that is not there is started from its panel; an ended parent-task hub is closed there.
     const startable = c.st === 'stopped' || c.st === 'none';
     const name = named && c.hub.parent && c.hub.key ? `hub ${c.hub.key}` : 'hub';
-    const tip = `${where ? `${where} の ` : ''}${name}: ${c.word}${c.waits ? `。あなたを待っているもの ${c.waits} 件` : ''}`;
+    const tip = `${where ? `${where} の ` : ''}${name}${personaTip(c.persona)}: ${c.word}${c.waits ? `。あなたを待っているもの ${c.waits} 件` : ''}`;
     const wait = c.waits ? `<span class="wk-hub-wait${c.cls === 'new' ? ' new' : ''}" role="img" aria-label="${esc(`あなたを待っているもの ${c.waits} 件`)}" title="${esc(`あなたを待っているもの ${c.waits} 件`)}"><span class="material-symbols-outlined" aria-hidden="true">front_hand</span>${c.waits}</span>` : '';
-    const chip = `<button type="button" class="wk-hub${c.st === 'working' || c.st === 'restarting' ? ' working' : off ? ' off' : ''}" data-wk-hub="${esc(c.key)}" aria-label="${esc(`${tip}。開く`)}" title="${esc(`${tip}${startable ? '。開くと hub を起動できます' : ''}`)}"><span class="material-symbols-outlined" aria-hidden="true">account_tree</span><span>${esc(name)}</span><span class="wk-hub-word">${esc(c.word)}</span>${wait}</button>`;
+    const chip = `<button type="button" class="wk-hub${c.st === 'working' || c.st === 'restarting' ? ' working' : off ? ' off' : ''}" data-wk-hub="${esc(c.key)}" aria-label="${esc(`${tip}。開く`)}" title="${esc(`${tip}${startable ? '。開くと hub を起動できます' : ''}`)}"><span class="material-symbols-outlined" aria-hidden="true">account_tree</span><span>${esc(name)}</span>${personaHtml(c.persona, TOKEN)}<span class="wk-hub-word">${esc(c.word)}</span>${wait}</button>`;
     return chip + workHubWakeHtml(c);
   }).join('')}</span>`;
 }
@@ -1589,12 +1598,12 @@ function workTermTitleHtml(sel, free = null, agent = '', stateWord = '', agentTi
   if (!sel) return '';
   if (sel.parent) {
     const p = sel.parent;
-    return `<div class="wk-term-title">${esc(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`)}</div><div class="wk-term-sub">${esc(p.key)} · この親 Issue を動かしている hub</div>`;
+    return `<div class="wk-term-title">${esc(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`)}</div><div class="wk-term-sub">${personaHtml(sel.persona, TOKEN)}${esc(p.key)} · この親 Issue を動かしている hub</div>`;
   }
   const r = sel.row;
   const data = { now: work.doc?.now, repo: sel.repo.nwo, hubs: sel.repo.hubs || [], sessions: [] };
   const title = r.task?.title || (r.session ? sessionLabel(r.session, false, data).text : r.task?.id || '');
-  const sub = joinSub([r.session?.branch && esc(r.session.branch), agentHtml, stateWord && esc(stateWord), r.task?.id && esc(r.task.id), sel.repo.nwo && esc(sel.repo.nwo)]);
+  const sub = joinSub([personaHtml(r.persona, TOKEN), r.session?.branch && esc(r.session.branch), agentHtml, stateWord && esc(stateWord), r.task?.id && esc(r.task.id), sel.repo.nwo && esc(sel.repo.nwo)]);
   // In the sub line: the title's text is reused as the title of dialogs (work-term-view.js), which must not read 拾った.
   const picked = r.task ? pickedUpPillHtml(r.task) : '';
   return `<div class="wk-term-title">${esc(title)}</div><div class="wk-term-sub">${picked}${sub}</div>`;

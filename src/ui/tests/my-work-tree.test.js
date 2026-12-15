@@ -42,8 +42,9 @@ const ctx = vm.createContext({
   sessionLabel: () => ({ text: 'the title' }), sessionTip: () => '', agoLabel: () => '', minutesSince: () => 0, prRefNumber: () => null, workNewest: () => null, WORK_PR_NOW: {}, agentStateOf: () => 'working',
   requestText: () => '', workAwayChip: () => '', workParkedHtml: () => '', workSaidHtml: m => `<said>${m}</said>`, kindOf: () => ['gate'], workGateWho: (kind, t, passed) => passed ? 'who-passed' : 'who', WORK_SUBAGENTS_SHOWN: 4,
   todoUnseenDot: u => (u ? '<span class="todo-unseen"></span>' : ''),
-  httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null),
+  httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null), TOKEN: 'tok',
 });
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8'), ctx);
 vm.runInContext([
   cutStart(/^const RESTART_MS = [^\n]*;/m),
   cutStart(/^const hubRestarting = [^\n]*;/m),
@@ -1728,4 +1729,60 @@ test('a picked-up task says so on its row\'s meta line and in the terminal headi
   const [title, sub] = withPill.split('<div class="wk-term-sub">');
   assert.ok(sub.includes('拾った') && !title.includes('拾った'), withPill);
   assert.ok(!head(task()).includes('拾った'));
+});
+
+test('a persona is shown beside a row\'s state, never in its title or its label, and not at all without one', () => {
+  const persona = { key: 'builtin:3', name: 'やかん', nameEn: 'yakan', icon: { shape: 'hexagon', color: 'teal' } };
+  const rowOf = p => ({ ...hubItem({}, { isHub: false, id: 'k', key: 'k', st: 'working' }), task: { id: 't1', title: 'T' }, persona: p, s: { present: true, agent: 'claude', agentSession: {} } });
+  const withIt = run('workRowHtml(r)', { r: rowOf(persona) });
+  assert.ok(withIt.includes('<span class="persona-name">やかん</span>'));
+  // The name is in the agent line, above the title, and the title is still the task's alone.
+  assert.ok(withIt.indexOf('persona-name') < withIt.indexOf('class="wk-title"'));
+  assert.ok(withIt.includes('<span class="wk-title">T</span>'));
+  assert.ok(!run('workRowHtml(r)', { r: rowOf(null) }).includes('persona'));
+  // The row stays one button: nothing in it is a control.
+  assert.strictEqual((withIt.match(/<button/g) || []).length, 1);
+});
+
+test('the folded hub chip says the hub\'s name in its label as well as beside it', () => {
+  const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
+  const html = run('workHubChipsHtml([c], "acme/a", true)', { c: { ...chip('own', false), persona } });
+  assert.match(html, /aria-label="[^"]*ちくわ[^"]*。開く"/);
+  assert.ok(html.includes('persona-name'));
+  assert.ok(!run('workHubChipsHtml([c], "acme/a", true)', { c: chip('own', false) }).includes('persona'));
+});
+
+test('the terminal heading puts the persona in the sub line, outside the title that dialogs reuse', () => {
+  const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
+  const sel = { repo: { nwo: 'acme/a' }, row: { task: { id: 't1', title: 'T' }, session: { branch: 'b' }, persona } };
+  const html = run('workTermTitleHtml(sel, null, "", "")', { sel });
+  const [title, sub] = html.split('<div class="wk-term-sub">');
+  assert.ok(!title.includes('ちくわ') && sub.includes('ちくわ'));
+});
+
+test('selecting a parent-task hub carries its persona to the heading, by the row and by the parent', () => {
+  const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
+  const hubSession = { id: 'hub-p1', kind: 'hub', present: true };
+  const repo = { nwo: 'acme/a', hubs: [], rows: [], hubSessions: [{ board: 'b-p1', session: hubSession, persona }] };
+  const select = (nav, extra = {}) => {
+    const sel = {
+      HUB_REF: 'hub:', WORK_GATE_REF: 'gate:', SESS_REF: 'sess:', PARENT_REF: 'parent:',
+      nav, work: { doc: { repos: [repo] } }, panelSlug: () => 'b-p1', workRepos: () => [repo], workBoardOf: (_r, b) => b,
+      isHubRef: x => String(x).startsWith('hub:'), isSessRef: x => String(x).startsWith('sess:'), isParentRef: x => String(x).startsWith('parent:'),
+      isGateRef: x => String(x).startsWith('gate:'), sessIdOfRef: x => x.slice(5), workBetter: () => false,
+      parentOfRef: () => ({ key: '#2', hub: 'b-p1', repo }), ...extra,
+    };
+    return plain(run('workSelected()', sel));
+  };
+  const code = src => src.match(/^function workSelected\(\) \{[\s\S]*?^}/m)[0];
+  const my = fs.readFileSync(path.join(__dirname, '..', 'my-work.js'), 'utf8');
+  vm.runInContext([code(my), my.match(/^function workParentSession[\s\S]*?^}/m)[0], my.match(/^function workParentPersona[\s\S]*?^}/m)[0]].join('\n'), ctx);
+  // Through the hub's own ref: the row built for the selection keeps what the document said of it.
+  const byRow = select({ board: 'b-p1', task: 'hub:hub-p1' });
+  assert.strictEqual(byRow.row.persona.name, 'ちくわ');
+  // Through the parent: the heading's selection carries it as well.
+  const byParent = select({ board: 'b-p1', task: 'parent:#2' });
+  assert.strictEqual(byParent.persona.name, 'ちくわ');
+  const html = run('workTermTitleHtml(sel, null, "", "")', { sel: { ...byParent, parent: { number: 2, title: 'P', key: '#2' } } });
+  assert.ok(html.includes('persona-name') && html.indexOf('persona-name') > html.indexOf('wk-term-sub'));
 });

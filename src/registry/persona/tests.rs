@@ -1,0 +1,464 @@
+use super::*;
+use std::collections::HashSet;
+
+fn owners(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+fn on(root: &Path) {
+    set_personas_enabled(root, true).unwrap();
+}
+
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend_from_slice(&[0; 16]);
+    bytes
+}
+
+#[test]
+fn the_built_in_pool_has_fifty_distinct_names_and_icons_of_five_shapes_and_ten_colours() {
+    let pool = persona_pool(None);
+    assert_eq!(pool.items.len(), 50);
+    assert_eq!(pool.error, None);
+    let names: HashSet<&str> = pool.items.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names.len(), 50);
+    let romaji: HashSet<&str> = pool.items.iter().map(|p| p.name_en.as_str()).collect();
+    assert_eq!(romaji.len(), 50);
+    assert!(pool.items.iter().all(|p| {
+        p.name
+            .chars()
+            .all(|c| ('\u{3041}'..='\u{309f}').contains(&c))
+            && p.name_en.chars().all(|c| c.is_ascii_lowercase())
+    }));
+    let icons: HashSet<(&str, &str)> = pool
+        .items
+        .iter()
+        .map(|p| match &p.icon {
+            Icon::Shape { shape, color } => (*shape, *color),
+            Icon::File { .. } => panic!("a built-in icon is drawn, not a file"),
+        })
+        .collect();
+    assert_eq!(icons.len(), 50);
+    for name in [
+        "こまち",
+        "さくら",
+        "ひかり",
+        "のぞみ",
+        "もも",
+        "あおい",
+        "そら",
+        "はな",
+    ] {
+        assert!(!names.contains(name), "{name} is a given name or a train");
+    }
+}
+
+#[test]
+fn nothing_is_assigned_and_nothing_written_while_the_mode_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    ensure_personas(root.path(), None, &owners(&["task:a/1"])).unwrap();
+    assert!(!root.path().join("personas.json").exists());
+    let read = read_personas(root.path(), None);
+    assert!(!read.enabled);
+    assert!(read.of("task:a/1").is_none());
+    assert_eq!(read.error, None);
+}
+
+#[test]
+fn an_owner_keeps_its_item_and_two_owners_never_share_one() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    let all: Vec<String> = (0..50).map(|n| format!("task:a/{n}")).collect();
+    ensure_personas(root.path(), None, &all).unwrap();
+    let first = read_personas(root.path(), None);
+    let keys: HashSet<String> = all
+        .iter()
+        .map(|o| first.of(o).expect("one for each of fifty").key.clone())
+        .collect();
+    assert_eq!(keys.len(), 50);
+    ensure_personas(root.path(), None, &all).unwrap();
+    let again = read_personas(root.path(), None);
+    for owner in &all {
+        assert_eq!(first.of(owner), again.of(owner));
+    }
+}
+
+#[test]
+fn an_exhausted_pool_leaves_the_next_owner_without_a_persona_and_is_not_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    let all: Vec<String> = (0..51).map(|n| format!("task:a/{n}")).collect();
+    ensure_personas(root.path(), None, &all).unwrap();
+    let read = read_personas(root.path(), None);
+    assert_eq!(all.iter().filter(|o| read.of(o).is_some()).count(), 50);
+    // Once an owner lets go, the one left over gets the item.
+    release_persona(root.path(), &all[0]).unwrap();
+    ensure_personas(root.path(), None, &all[50..]).unwrap();
+    assert!(read_personas(root.path(), None).of(&all[50]).is_some());
+}
+
+#[test]
+fn off_then_on_gives_back_the_same_names() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(root.path(), None, &owners(&["hub:x", "task:a/1"])).unwrap();
+    let before = read_personas(root.path(), None);
+    set_personas_enabled(root.path(), false).unwrap();
+    assert!(read_personas(root.path(), None).of("hub:x").is_none());
+    // A session that starts while the mode is off is not given one.
+    ensure_personas(root.path(), None, &owners(&["task:a/2"])).unwrap();
+    on(root.path());
+    let after = read_personas(root.path(), None);
+    assert_eq!(before.of("hub:x"), after.of("hub:x"));
+    assert_eq!(before.of("task:a/1"), after.of("task:a/1"));
+    assert!(after.of("task:a/2").is_none());
+}
+
+#[test]
+fn release_frees_the_item_and_retain_frees_the_owners_that_are_not_live() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(root.path(), None, &owners(&["a", "b", "c"])).unwrap();
+    assert!(release_persona(root.path(), "a").unwrap());
+    assert!(!release_persona(root.path(), "a").unwrap());
+    let live: HashSet<String> = ["b".to_string()].into();
+    let generation = persona_generation(root.path()).unwrap();
+    assert_eq!(
+        retain_personas(root.path(), generation, &live).unwrap(),
+        Some(1)
+    );
+    let read = read_personas(root.path(), None);
+    assert!(read.of("a").is_none() && read.of("c").is_none() && read.of("b").is_some());
+}
+
+#[test]
+fn rekey_carries_the_persona_over_and_the_seen_name_wins_over_a_held_target() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(
+        root.path(),
+        None,
+        &owners(&["worker:1", "task:a/1", "task:a/2"]),
+    )
+    .unwrap();
+    let before = read_personas(root.path(), None);
+    assert!(rekey_persona(root.path(), "worker:1", "task:a/9").unwrap());
+    let after = read_personas(root.path(), None);
+    assert!(after.of("worker:1").is_none());
+    assert_eq!(after.of("task:a/9"), before.of("worker:1"));
+    // The target already has one: the source's, the one that has been seen, takes its place.
+    assert!(rekey_persona(root.path(), "task:a/1", "task:a/2").unwrap());
+    let last = read_personas(root.path(), None);
+    assert_eq!(last.of("task:a/2"), before.of("task:a/1"));
+    assert!(last.of("task:a/1").is_none());
+}
+
+#[test]
+fn a_corrupt_record_is_an_error_and_is_never_rewritten() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("personas.json");
+    std::fs::write(&path, "{not json").unwrap();
+    assert!(read_personas(root.path(), None).error.is_some());
+    assert!(set_personas_enabled(root.path(), true).is_err());
+    assert!(ensure_personas(root.path(), None, &owners(&["a"])).is_err());
+    assert!(release_persona(root.path(), "a").is_err());
+    assert!(retain_personas(root.path(), 0, &HashSet::new()).is_err());
+    assert!(persona_generation(root.path()).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
+}
+
+#[test]
+fn keys_this_binary_does_not_know_survive_a_write() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("personas.json"),
+        r#"{"enabled": true, "assignments": {}, "x-newer": {"a": 1}}"#,
+    )
+    .unwrap();
+    ensure_personas(root.path(), None, &owners(&["a"])).unwrap();
+    let text = std::fs::read_to_string(root.path().join("personas.json")).unwrap();
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["x-newer"], json!({"a": 1}));
+    assert!(value["assignments"]["a"].is_string());
+}
+
+#[test]
+fn an_item_the_pool_no_longer_has_is_ignored_at_read_and_replaced_by_the_next_ensure() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("personas.json"),
+        r#"{"enabled": true, "assignments": {"a": "file:gone.png"}}"#,
+    )
+    .unwrap();
+    assert!(read_personas(root.path(), None).of("a").is_none());
+    ensure_personas(root.path(), None, &owners(&["a"])).unwrap();
+    assert!(
+        read_personas(root.path(), None)
+            .of("a")
+            .is_some_and(|p| p.key.starts_with("builtin:"))
+    );
+}
+
+#[test]
+fn a_folder_of_images_is_the_pool_with_names_from_personas_json() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("01.png"), png()).unwrap();
+    std::fs::write(dir.path().join("02.png"), png()).unwrap();
+    std::fs::write(dir.path().join("icon.svg"), "<svg/>").unwrap();
+    std::fs::write(dir.path().join("fake.png"), "not a png").unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+    std::fs::write(
+        dir.path().join("personas.json"),
+        r#"[{"file": "01.png", "name": "くり", "nameEn": "Kuri"},
+            {"file": "../x.png", "name": "ぬけ"},
+            {"file": "sub/x.png", "name": "ぬけ"}]"#,
+    )
+    .unwrap();
+    let pool = persona_pool(dir.path().to_str());
+    assert_eq!(pool.error, None);
+    let listed: Vec<(&str, &str, &str)> = pool
+        .items
+        .iter()
+        .map(|p| (p.key.as_str(), p.name.as_str(), p.name_en.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![("file:01.png", "くり", "Kuri"), ("file:02.png", "02", "02")]
+    );
+    // SVG, a file that is not what its name says, and the two names that are paths are said.
+    assert_eq!(pool.warnings.len(), 4, "{:?}", pool.warnings);
+}
+
+#[test]
+fn an_image_over_a_mebibyte_is_left_out_and_so_is_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut big = png();
+    big.resize(1024 * 1024 + 1, 0);
+    std::fs::write(dir.path().join("big.png"), big).unwrap();
+    std::fs::write(dir.path().join("ok.png"), png()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("ok.png"), dir.path().join("link.png")).unwrap();
+    let pool = persona_pool(dir.path().to_str());
+    let keys: Vec<&str> = pool.items.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, vec!["file:ok.png"]);
+}
+
+#[test]
+fn a_folder_or_list_that_cannot_be_read_gives_an_error_and_keeps_the_assignments() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(root.path(), None, &owners(&["a"])).unwrap();
+    let held = std::fs::read_to_string(root.path().join("personas.json")).unwrap();
+
+    let missing = root.path().join("no-such-folder");
+    let missing = missing.to_str();
+    assert!(persona_pool(missing).error.is_some());
+    let read = read_personas(root.path(), missing);
+    assert!(read.error.is_some() && read.of("a").is_none());
+    assert!(ensure_personas(root.path(), missing, &owners(&["a", "b"])).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("personas.json")).unwrap(),
+        held
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.png"), png()).unwrap();
+    std::fs::write(dir.path().join("personas.json"), "[{").unwrap();
+    assert!(persona_pool(dir.path().to_str()).error.is_some());
+}
+
+#[test]
+fn the_icon_is_served_only_for_an_item_of_the_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("01.png"), png()).unwrap();
+    std::fs::write(dir.path().join("secret.txt"), "x").unwrap();
+    let path = dir.path().to_str();
+    let (bytes, kind) = persona_icon(path, "file:01.png").unwrap().unwrap();
+    assert_eq!((bytes, kind), (png(), "image/png"));
+    for key in [
+        "file:secret.txt",
+        "file:../01.png",
+        "file:",
+        "builtin:3",
+        "01.png",
+        "/etc/passwd",
+    ] {
+        assert!(persona_icon(path, key).unwrap().is_none(), "{key}");
+    }
+    assert!(persona_icon(None, "file:01.png").unwrap().is_none());
+}
+
+#[test]
+fn a_taskless_worker_gets_one_key_kept_in_its_saved_session_and_task_workers_are_keyed_by_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let wt = dir.path();
+    assert_eq!(ensure_worker_persona_key(wt).unwrap(), None);
+    save_worker_session(wt, "t", None, None, "sid-1", None, None).unwrap();
+    let key = ensure_worker_persona_key(wt).unwrap().unwrap();
+    assert!(key.starts_with("worker:"));
+    assert_eq!(ensure_worker_persona_key(wt).unwrap(), Some(key.clone()));
+    assert_eq!(persona_owner_of_worker("acme/widget", wt), Some(key));
+    // Linked to a task, the owner is the task's, however the directory is named.
+    relink_worker_session_for_test(wt);
+    let owner = persona_owner_of_worker("acme/widget", wt).unwrap();
+    assert!(
+        owner.starts_with("task:") && owner.ends_with("/task-7"),
+        "{owner}"
+    );
+}
+
+fn relink_worker_session_for_test(wt: &Path) {
+    let saved = worker_session(wt).unwrap();
+    rewrite_worker_session(wt, &saved, "t", None, Some("task-7"), None, None).unwrap();
+}
+
+/// A worker starts while the boards are being read: the sweep must not act on a look that is stale.
+#[test]
+fn a_retain_after_a_write_since_the_look_frees_nothing_and_says_to_look_again() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(root.path(), None, &owners(&["old"])).unwrap();
+    let generation = persona_generation(root.path()).unwrap();
+    ensure_personas(root.path(), None, &owners(&["new"])).unwrap();
+    assert_eq!(
+        retain_personas(root.path(), generation, &HashSet::new()).unwrap(),
+        None
+    );
+    let read = read_personas(root.path(), None);
+    assert!(read.of("old").is_some() && read.of("new").is_some());
+    // From a fresh look it goes through.
+    let generation = persona_generation(root.path()).unwrap();
+    assert_eq!(
+        retain_personas(root.path(), generation, &HashSet::new()).unwrap(),
+        Some(2)
+    );
+}
+
+/// The sweep saw `hub:H`; the hub closed and started again before the retain wrote.
+#[test]
+fn a_hub_closed_and_started_between_the_scan_and_the_retain_keeps_its_new_name() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(root.path(), None, &owners(&["hub:h"])).unwrap();
+    let generation = persona_generation(root.path()).unwrap();
+    // The scan found the hub live...
+    let live: HashSet<String> = ["hub:h".to_string()].into();
+    // ...then it was closed (released) and started again (given a name).
+    release_persona(root.path(), "hub:h").unwrap();
+    ensure_personas(root.path(), None, &owners(&["hub:h"])).unwrap();
+    // The live set of the first look no longer says what is true: nothing is freed.
+    assert_eq!(
+        retain_personas(root.path(), generation, &HashSet::new()).unwrap(),
+        None
+    );
+    let _ = live;
+    assert!(read_personas(root.path(), None).of("hub:h").is_some());
+}
+
+/// The job collected `worker:w` as a target; a link moved its name to the task before the write.
+#[test]
+fn an_ensure_after_a_rekey_since_the_look_gives_the_moved_key_no_fresh_name() {
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    ensure_personas(root.path(), None, &owners(&["worker:w"])).unwrap();
+    let generation = persona_generation(root.path()).unwrap();
+    assert!(rekey_persona(root.path(), "worker:w", "task:a/1").unwrap());
+    let written =
+        ensure_personas_at(root.path(), None, &owners(&["worker:w"]), generation).unwrap();
+    assert_eq!(written, Written::Retry);
+    let read = read_personas(root.path(), None);
+    assert!(read.of("worker:w").is_none() && read.of("task:a/1").is_some());
+    // From a fresh look it is done.
+    let generation = persona_generation(root.path()).unwrap();
+    assert_eq!(
+        ensure_personas_at(root.path(), None, &owners(&["x"]), generation).unwrap(),
+        Written::Done
+    );
+}
+
+#[test]
+fn a_book_without_a_generation_reads_as_zero_and_keeps_counting_from_there() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("personas.json"),
+        r#"{"enabled": true, "assignments": {}}"#,
+    )
+    .unwrap();
+    assert_eq!(persona_generation(root.path()).unwrap(), 0);
+    ensure_personas(root.path(), None, &owners(&["a"])).unwrap();
+    assert_eq!(persona_generation(root.path()).unwrap(), 1);
+    std::fs::write(root.path().join("personas.json"), r#"{"generation": "x"}"#).unwrap();
+    assert!(persona_generation(root.path()).is_err());
+}
+
+#[test]
+fn a_damaged_saved_session_is_an_error_and_a_missing_one_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        worker_session_checked(dir.path())
+            .unwrap()
+            .map(|s| s.session_id),
+        None
+    );
+    std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+    let path = dir.path().join(".claude").join("adjutant-session.json");
+    std::fs::write(&path, "{oops").unwrap();
+    assert!(worker_session_checked(dir.path()).is_err());
+    std::fs::write(&path, "{}").unwrap();
+    assert!(worker_session_checked(dir.path()).is_err());
+    std::fs::write(&path, r#"{"sessionId": "s"}"#).unwrap();
+    assert!(worker_session_checked(dir.path()).unwrap().is_some());
+}
+
+/// A failure of the file system on an image says nothing about the image: it fails the pool, and the
+/// assignments are not touched, where an image that is not a usable one is only left out.
+#[cfg(unix)]
+#[test]
+fn an_image_the_file_system_will_not_give_fails_the_pool_and_costs_nobody_their_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("01.png"), png()).unwrap();
+    std::fs::write(dir.path().join("02.png"), png()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    on(root.path());
+    let path = dir.path().to_str();
+    ensure_personas(root.path(), path, &owners(&["a"])).unwrap();
+    let held = std::fs::read_to_string(root.path().join("personas.json")).unwrap();
+
+    let locked = dir.path().join("02.png");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::File::open(&locked).is_ok();
+    let pool = persona_pool(path);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    if readable {
+        return; // running as a user the mode does not bind: nothing to observe
+    }
+    assert!(pool.error.is_some() && pool.items.is_empty(), "{pool:?}");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let ensured = ensure_personas(root.path(), path, &owners(&["a", "b"]));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(ensured.is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("personas.json")).unwrap(),
+        held
+    );
+}
+
+/// A config that is not an object is an error for the machine's folder, and a write that depends on
+/// the folder then leaves every assignment as it is.
+#[test]
+fn a_config_that_is_not_an_object_stops_the_machine_writes_and_costs_nobody_their_name() {
+    let sandbox = crate::testing::Sandbox::new("[]");
+    let root = sandbox.state();
+    on(&root);
+    ensure_personas(&root, None, &owners(&["a"])).unwrap();
+    let held = std::fs::read_to_string(root.join("personas.json")).unwrap();
+    assert!(ensure_machine_personas(&root, &owners(&["a", "b"])).is_err());
+    let generation = persona_generation(&root).unwrap();
+    assert!(ensure_machine_personas_at(&root, &owners(&["b"]), generation).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.join("personas.json")).unwrap(),
+        held
+    );
+    assert!(read_machine_personas(&root).error.is_some());
+}

@@ -676,3 +676,16 @@ test('with review requests turned off the page reads no review records, and a re
   assert.strictEqual(c.others.doc, null);
   assert.strictEqual(c.others.busy, false);
 });
+
+test('the hub row shows the persona the document gives the hub, through the production helper', () => {
+  const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'my-work-others-view.js'), 'utf8');
+  const cut = viewSrc.match(/^function othersHubHtml[\s\S]*?^}/m);
+  assert.ok(cut, 'not found: othersHubHtml');
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8'), ctx);
+  vm.runInContext('var others = { starting: false, stopping: false }; var TOKEN = "tok";\n' + cut[0], ctx);
+  const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
+  const row = hub => { ctx.hubView = othersHubView(hub, []); return vm.runInContext('othersHubHtml(hubView)', ctx); };
+  const withIt = row({ state: 'running', stoppable: true, persona });
+  assert.ok(withIt.includes('persona-name') && withIt.includes('ちくわ'));
+  assert.ok(!row({ state: 'running', stoppable: true }).includes('persona'));
+});
