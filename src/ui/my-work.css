@@ -715,6 +715,8 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-row .wk-ava .wk-glyph {
   position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; font-size: 14px;
   border: 2px solid var(--md-sys-color-surface); box-sizing: content-box;
+  /* The line box is the badge's height, so the glyph sits on the badge's centre and the spinner turns round it, not on a wobble. */
+  line-height: 22px; transform-origin: 50% 50%;
 }
 .wk-ava-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 12px; line-height: 1.2; color: var(--md-sys-color-on-surface); font-weight: 600; }
 .wk-row[aria-current="true"] .wk-ava-name { color: inherit; }
@@ -723,10 +725,10 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-row.has-ava .wk-ctx-bar { width: 28px; }
 @container wklist (max-width: 290px) {
   .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
-  .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; line-height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
   .wk-row.has-ava .wk-ctx-bar { width: 20px; }
 }
 @media (max-width: 720px) {
   .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
-  .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; line-height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
 }
