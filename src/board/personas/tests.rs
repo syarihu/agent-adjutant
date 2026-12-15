@@ -332,6 +332,36 @@ fn a_sweep_between_a_links_session_rewrite_and_its_rekey_keeps_the_name() {
     let live = live_personas(w.root.path()).unwrap();
     assert!(live.targets.contains(&persona_task_owner(&w.slug(), "t1")));
     assert!(!live.targets.contains(&key));
+
+    // The link was cut short here: the record has the task, the name never moved. The next round finishes it.
+    let item = read_personas(w.root.path(), None)
+        .of(&key)
+        .cloned()
+        .unwrap();
+    std::fs::write(
+        w.main.path().join(".claude").join("adjutant-worker.json"),
+        json!({"pid": 1, "title": "t", "task": "t1"}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(live_personas(w.root.path()).unwrap().moves.len(), 1);
+    assign_live_personas(w.root.path()).unwrap();
+    let read = read_personas(w.root.path(), None);
+    assert_eq!(read.of(&persona_task_owner(&w.slug(), "t1")), Some(&item));
+    assert!(read.of(&key).is_none());
+    assert!(
+        crate::registry::worker_session(w.main.path())
+            .unwrap()
+            .other
+            .get("personaKey")
+            .is_none()
+    );
+    // Nothing is left to move, and the name stays through the next sweep.
+    assert!(live_personas(w.root.path()).unwrap().moves.is_empty());
+    assert_eq!(sweep_personas(w.root.path()).unwrap(), 0);
+    assert_eq!(
+        read_personas(w.root.path(), None).of(&persona_task_owner(&w.slug(), "t1")),
+        Some(&item)
+    );
 }
 
 /// Stopping the code-review hub removes its record and keeps the session a resume reopens.
@@ -406,4 +436,95 @@ fn a_worker_started_before_its_board_is_registered_is_named_once_the_board_is_kn
     .unwrap();
     switch_personas(w.root.path(), true).unwrap();
     assert!(read_personas(w.root.path(), None).of(&key).is_some());
+}
+
+/// A link cut short on a task that has since been cancelled: nothing to move the name to, so only
+/// the old key is dropped, and the sweep that follows frees the name.
+#[test]
+fn a_cut_short_link_whose_task_is_cancelled_drops_its_key_and_the_name_is_freed() {
+    let w = World::new();
+    w.task("t1", task::Status::Cancelled);
+    set_personas_enabled(w.root.path(), true).unwrap();
+    save_worker_session(w.main.path(), "t", None, Some("t1"), "sid", None, None).unwrap();
+    let saved = crate::registry::worker_session(w.main.path()).unwrap();
+    let key = "worker:cut".to_string();
+    let mut with_key = saved.clone();
+    with_key.other.insert("personaKey".into(), json!(key));
+    crate::registry::rewrite_worker_session(
+        w.main.path(),
+        &with_key,
+        "t",
+        None,
+        Some("t1"),
+        None,
+        None,
+    )
+    .unwrap();
+    std::fs::write(
+        w.main.path().join(".claude").join("adjutant-worker.json"),
+        json!({"pid": 1, "title": "t", "task": "t1"}).to_string(),
+    )
+    .unwrap();
+    ensure_personas(w.root.path(), None, std::slice::from_ref(&key)).unwrap();
+    let live = live_personas(w.root.path()).unwrap();
+    assert!(live.moves.is_empty() && live.orphans.len() == 1);
+    assign_live_personas(w.root.path()).unwrap();
+    assert!(
+        crate::registry::worker_session(w.main.path())
+            .unwrap()
+            .other
+            .get("personaKey")
+            .is_none()
+    );
+    // The item is still there until the sweep, which no longer finds its key live.
+    assert!(held(w.root.path()).contains_key(&key));
+    sweep_personas(w.root.path()).unwrap();
+    assert!(!held(w.root.path()).contains_key(&key));
+}
+
+/// A key that cannot be dropped from one session does not keep the others from being named.
+#[cfg(unix)]
+#[test]
+fn a_key_that_cannot_be_dropped_is_a_warning_and_the_hub_is_still_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    w.task("t1", task::Status::Dispatched);
+    set_personas_enabled(w.root.path(), true).unwrap();
+    save_worker_session(w.main.path(), "t", None, Some("t1"), "sid", None, None).unwrap();
+    let saved = crate::registry::worker_session(w.main.path()).unwrap();
+    let mut with_key = saved.clone();
+    with_key
+        .other
+        .insert("personaKey".into(), json!("worker:stuck"));
+    crate::registry::rewrite_worker_session(
+        w.main.path(),
+        &with_key,
+        "t",
+        None,
+        Some("t1"),
+        None,
+        None,
+    )
+    .unwrap();
+    std::fs::write(
+        w.main.path().join(".claude").join("adjutant-worker.json"),
+        json!({"pid": 1, "title": "t", "task": "t1"}).to_string(),
+    )
+    .unwrap();
+    ensure_personas(w.root.path(), None, &["worker:stuck".to_string()]).unwrap();
+    // The folder cannot be written to, so the lock (and the rewrite) cannot be made.
+    let claude = w.main.path().join(".claude");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let can_write = std::fs::File::create(claude.join("probe")).is_ok();
+    let warnings = assign_live_personas(w.root.path());
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if can_write {
+        return; // the user is not bound by the mode: nothing to observe
+    }
+    let warnings = warnings.unwrap();
+    assert!(!warnings.is_empty(), "{warnings:?}");
+    // The move itself went through in the book, and the hub was named in the same call.
+    let read = read_personas(w.root.path(), None);
+    assert!(read.of(&persona_hub_owner(&w.slug())).is_some());
+    assert!(read.of(&persona_task_owner(&w.slug(), "t1")).is_some());
 }

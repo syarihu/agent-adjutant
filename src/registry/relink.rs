@@ -66,4 +66,5 @@ pub fn relink_worker(
         }
         Ok(())
     })?
+    .unwrap_or_else(|| Err(format!("{} is gone", worktree.display())))
 }

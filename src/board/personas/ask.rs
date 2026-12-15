@@ -18,7 +18,12 @@ pub fn ask_personas(ctx: &Context, cwd: Option<&Path>) -> Value {
         Ok(true) => Ok(()),
         // A record that cannot be read is said by the roster itself.
         Err(_) => Ok(()),
-        Ok(false) => assign_live_personas(&ctx.state),
+        Ok(false) => {
+            assign_live_personas(&ctx.state).and_then(|warnings| match warnings.is_empty() {
+                true => Ok(()),
+                false => Err(warnings.join("; ")),
+            })
+        }
     };
     let mut out = persona_roster(ctx, cwd);
     if let Err(e) = ensured

@@ -52,6 +52,12 @@ pub(super) fn personas_path(root: &Path) -> PathBuf {
     root.join("personas.json")
 }
 
+/// Held by whichever process runs a round of the persona job, so that the resident and a board
+/// served alone do not both act on one state directory.
+pub(super) fn personas_round_lock_path(root: &Path) -> PathBuf {
+    root.join("personas-round.lock")
+}
+
 pub(super) fn personas_lock_path(root: &Path) -> PathBuf {
     root.join("personas.lock")
 }

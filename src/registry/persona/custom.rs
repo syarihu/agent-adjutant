@@ -172,7 +172,18 @@ fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
     let path = dir.join("personas.json");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Names::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // A link to nothing also reads as not found: it is a list that is there and cannot be
+            // read, and not a folder with no list.
+            return match std::fs::symlink_metadata(&path) {
+                Ok(_) => Err(format!(
+                    "cannot read {}: it is a link to nothing",
+                    path.display()
+                )),
+                Err(e2) if e2.kind() == std::io::ErrorKind::NotFound => Ok(Names::new()),
+                Err(e2) => Err(format!("cannot read {}: {e2}", path.display())),
+            };
+        }
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
     let list: Value = serde_json::from_str(&text)

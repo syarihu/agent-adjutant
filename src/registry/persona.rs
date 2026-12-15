@@ -25,6 +25,7 @@ mod read;
 mod rekey;
 mod release;
 mod retain;
+mod round_lock;
 mod set_enabled;
 mod state;
 
@@ -44,6 +45,7 @@ pub use read::*;
 pub use rekey::*;
 pub use release::*;
 pub use retain::*;
+pub use round_lock::*;
 pub use set_enabled::*;
 
 #[cfg(test)]

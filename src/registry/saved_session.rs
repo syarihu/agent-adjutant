@@ -110,9 +110,28 @@ pub fn save_worker_session(
 }
 
 /// Run `f` holding the lock of the worktree's saved session: for a read, change and write back of it.
-pub fn with_worker_session_lock<T>(worktree: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
-    let _lock = crate::infra::fs::lock(&super::store::worker_session_lock_path(worktree))?;
-    Ok(f())
+///
+/// `None` when the worktree or its `.claude` is not there, with `f` not run: taking the lock must
+/// not make a directory, or a recovery that comes after a clean-up would bring back the folder the
+/// clean-up just removed.
+pub fn with_worker_session_lock<T>(
+    worktree: &Path,
+    f: impl FnOnce() -> T,
+) -> Result<Option<T>, String> {
+    let path = super::store::worker_session_lock_path(worktree);
+    let file = match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot open {}: {e}", path.display())),
+    };
+    file.lock()
+        .map_err(|e| format!("cannot lock {}: {e}", path.display()))?;
+    Ok(Some(f()))
 }
 
 /// Save `saved` again with a new title, hub, task and model, keeping the keys it carries that this

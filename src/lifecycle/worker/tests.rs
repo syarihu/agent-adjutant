@@ -585,3 +585,33 @@ fn a_worker_on_a_board_the_address_book_lacks_is_given_no_name_for_the_sweep_to_
             .is_none_or(|held| held.is_empty())
     );
 }
+
+/// A launch that was planned with no task, and a link that got to the session first: the key now lives by
+/// a task, and the launch gives it no name of its own.
+#[test]
+fn a_taskless_launch_never_names_a_key_whose_session_has_a_task_by_now() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
+    let mut req = fresh(dir.path());
+    req.resume = true;
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    assert!(launch.task.is_none());
+    registry::note_board(&launch.ctx.state, &launch.ctx.repo);
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    // The link: the session now has a task (and still the key).
+    let saved = registry::worker_session(dir.path()).unwrap();
+    let key = registry::persona_session_owner(dir.path()).unwrap();
+    registry::rewrite_worker_session(dir.path(), &saved, "WID-1", None, Some("t-1"), None, None)
+        .unwrap();
+    let registered = register_launch(&launch).unwrap();
+    assert!(registered.persona.is_none());
+    assert!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&key)
+            .is_none()
+    );
+}

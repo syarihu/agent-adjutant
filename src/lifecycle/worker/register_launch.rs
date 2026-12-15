@@ -116,7 +116,7 @@ fn persona_of(
     if !registry::persona_board_known(&ctx.state, &ctx.repo.slug, &ctx.repo.main, task.is_some())? {
         return Ok(());
     }
-    let owner = match task {
+    match task {
         Some(task) => {
             // A task that is over holds no name, and one that cannot be looked up is said.
             let record = crate::task::get(&ctx.state, &ctx.repo.slug, task)
@@ -127,12 +127,25 @@ fn persona_of(
             ) {
                 return Ok(());
             }
-            Some(registry::persona_task_owner(&ctx.repo.slug, task))
+            let owner = registry::persona_task_owner(&ctx.repo.slug, task);
+            registry::ensure_machine_personas(&ctx.state, &[owner])
         }
-        None => registry::ensure_worker_persona_key(worktree)?,
-    };
-    match owner {
-        Some(owner) => registry::ensure_machine_personas(&ctx.state, &[owner]),
-        None => Ok(()),
+        None => {
+            let Some(key) = registry::ensure_worker_persona_key(worktree)? else {
+                return Ok(());
+            };
+            // Under the lock a link holds while it writes the session: a link that got there first has
+            // put a task in it, and the name is then the task's to be moved, not a fresh one for a
+            // key the session no longer lives by.
+            registry::with_worker_session_lock(worktree, || {
+                let linked = registry::worker_session_checked(worktree)?
+                    .is_none_or(|saved| saved.task.is_some());
+                match linked {
+                    true => Ok(()),
+                    false => registry::ensure_machine_personas(&ctx.state, &[key]),
+                }
+            })?
+            .unwrap_or(Ok(()))
+        }
     }
 }
