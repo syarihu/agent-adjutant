@@ -253,6 +253,12 @@ fn write_json_as<T: Serialize + ?Sized>(
     write_text_as(path, &render_json(value)?, private)
 }
 
+/// Replace whatever is at `path` with `text`, in one step: staged beside it and renamed over it,
+/// so a symlink standing at `path` is replaced and never written through.
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    write_text_as(path, text, false)
+}
+
 /// `write_json_private` for text that is not JSON: a screen kept for a person to read.
 pub(crate) fn write_text_private(path: &Path, text: &str) -> Result<(), String> {
     write_text_as(path, text, true)

@@ -334,6 +334,7 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         pr_status: None,
         pr_turn_at: None,
         parked: None,
+        checkpoint: None,
         created_at: "20260922T000000Z".to_string(),
         updated_at: "20260922T000000Z".to_string(),
         extra: serde_json::Map::new(),
@@ -1364,6 +1365,7 @@ fn session(id: &str, backend: &str, window: Option<&str>, present: bool) -> Sess
         cleanup_kept_at: None,
         branch_pr: None,
         branch_pr_error: None,
+        checkpoint: None,
     }
 }
 

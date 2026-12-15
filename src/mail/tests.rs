@@ -824,6 +824,7 @@ fn a_worker_is_woken_only_when_the_message_needs_action() {
         "[質問 20260927T123456Z] どの画面ですか？"
     ));
     assert!(should_wake_worker("[gate 20260927-123456] approve"));
+    assert!(should_wake_worker("[checkpoint] write your checkpoint"));
     assert!(should_wake_worker("[Gate 123] changes"));
     assert!(should_wake_worker(
         "[linked 20260922T050000Z-x] this session is now a task's worker"
@@ -1550,4 +1551,35 @@ fn a_watch_message_wakes_the_hub_whatever_its_subject() {
         "watch",
         "watch a/b: 1 issue(s)"
     ));
+}
+
+/// A wake that a caller retries on its own clock must not tell the person on every try; the
+/// delivery's own wake still does.
+#[test]
+fn a_wake_that_is_held_announces_only_when_asked_to() {
+    let marker_dir = tempfile::tempdir().unwrap();
+    let marker = marker_dir.path().join("announced");
+    let config = format!(
+        r#"{{"repos": {{}}, "workerWake": false, "notification": "touch {}"}}"#,
+        marker.display()
+    );
+    let sandbox = Sandbox::new(&config);
+    let repo = crate::kernel::identity::RepoInfo {
+        main: "/tmp/acme-widget".to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+    let worktree = tempfile::tempdir().unwrap();
+    crate::registry::register_worker(worktree.path(), "T", None, None, None, None).unwrap();
+
+    let quiet = wake_worker(&ctx, worktree.path(), "[checkpoint] x", true, false);
+    assert!(matches!(quiet, Reached::Running { .. }), "{quiet:?}");
+    assert!(!marker.exists(), "a quiet retry must not announce");
+    wake_worker(&ctx, worktree.path(), "[checkpoint] x", true, true);
+    assert!(marker.exists(), "the delivery's own wake announces");
 }

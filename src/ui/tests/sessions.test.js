@@ -307,3 +307,47 @@ test('sessionModel, sessionAgentLabel and sessionAgentTip follow live -> saved p
   const tip = sessionTip(session({ agent: 'claude', model: 'claude-opus-5-5' }), 'working', data);
   assert.ok(tip.includes('claude / Opus 5.5 (claude-opus-5-5)'), tip);
 });
+
+// ── the checkpoint buttons: only what the board decided ──────────────
+
+const checkpointOf = s => table('checkpointOf')(s);
+const canCheckpointClose = s => table('canCheckpointClose')(s);
+const checkpointPending = s => table('checkpointPending')(s);
+const canStartFromCheckpoint = s => table('canStartFromCheckpoint')(s);
+const checkpointWaitTitle = s => table('checkpointWaitTitle')(s);
+
+test('「状態を保存して閉じる」 is offered only to a running worker the board says can be asked', () => {
+  assert.strictEqual(canCheckpointClose(session({ checkpoint: { canRequest: true } })), true);
+  assert.strictEqual(canCheckpointClose(session()), false);
+  assert.strictEqual(canCheckpointClose(session({ checkpoint: { canRequest: false, pending: true } })), false);
+  // A stopped session has no tab to close, whatever the board once said.
+  assert.strictEqual(canCheckpointClose(session({ present: false, checkpoint: { canRequest: true } })), false);
+  // A hub has no checkpoint: it is not a worker with a task record.
+  assert.strictEqual(canCheckpointClose(session({ kind: 'hub', checkpoint: { canRequest: true } })), false);
+  assert.strictEqual(checkpointOf(null), null);
+  assert.strictEqual(canCheckpointClose(null), false);
+});
+
+test('「チェックポイントから再開」 is offered only to a stopped worker the board says can be started', () => {
+  const stopped = extra => session({ present: false, ...extra });
+  assert.strictEqual(canStartFromCheckpoint(stopped({ checkpoint: { canStart: true } })), true);
+  assert.strictEqual(canStartFromCheckpoint(stopped()), false);
+  assert.strictEqual(canStartFromCheckpoint(session({ checkpoint: { canStart: true } })), false);
+  assert.strictEqual(canStartFromCheckpoint(null), false);
+});
+
+test('a pending request says what it waits on', () => {
+  assert.strictEqual(checkpointPending(session({ checkpoint: { pending: true } })), true);
+  assert.strictEqual(checkpointPending(session()), false);
+  assert.match(checkpointWaitTitle(session({ checkpoint: { pending: true } })), /書くのを待っています/);
+  assert.match(checkpointWaitTitle(session({ checkpoint: { pending: true, written: true } })), /ターンが終わりしだい/);
+});
+
+test('a checkpoint action is busy per session, not for the whole page', () => {
+  const key = (act, s) => table('checkpointBusyKey')(act, s);
+  const a = session({ id: 'worker-a' });
+  const b = session({ id: 'worker-b' });
+  assert.notStrictEqual(key('checkpoint-close', a), key('checkpoint-close', b));
+  assert.notStrictEqual(key('checkpoint-close', a), key('checkpoint-start', a));
+  assert.strictEqual(key('checkpoint-close', a), key('checkpoint-close', a));
+});

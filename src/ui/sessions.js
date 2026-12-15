@@ -359,6 +359,21 @@ function sessionAgentTip(s) {
   return agent ? `${agent} / ${modelPart}` : modelPart;
 }
 
+/* What the board decided about a worker's checkpoint (`sessions[].checkpoint`, board::view::sessions): the page draws a
+   button only where the board says it can be followed, and never works it out from the session's own fields.
+   「状態を保存して閉じる」 asks the worker to write its state into the task record and closes its tab once it has;
+   「チェックポイントから再開」 starts a new conversation from what it wrote. */
+const checkpointOf = s => (s && s.kind === 'worker' && s.checkpoint) || null;
+const canCheckpointClose = s => !!s?.present && !!checkpointOf(s)?.canRequest;
+const checkpointPending = s => !!checkpointOf(s)?.pending;
+const canStartFromCheckpoint = s => !!s && !s.present && !!checkpointOf(s)?.canStart;
+/* The busy key of a checkpoint action on one session: per session, so asking worker B is not dropped while worker A's request is in flight. */
+const checkpointBusyKey = (act, s) => `${act}-${boardOfSession(s).slug}/${s.id}`;
+/* 「保存して閉じる待ち」 and what it waits on: the note, or, once it is written, the end of the worker's turn. */
+const checkpointWaitTitle = s => checkpointOf(s)?.written
+  ? 'チェックポイントは書かれました。worker のターンが終わりしだいタブを閉じます'
+  : 'worker がチェックポイントを書くのを待っています。30 分書かれなければ取り下げます';
+
 /* The element `html` makes. */
 const htmlNode = html => {
   const t = document.createElement('template');

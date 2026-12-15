@@ -4,21 +4,27 @@
 
 mod claim_slot;
 mod close;
+mod close_checkpointed;
 mod exec_launch;
 mod focus;
 mod link;
 mod plan_launch;
 mod register_launch;
+mod request_checkpoint;
 mod resume;
 mod start;
+mod start_from_checkpoint;
 #[cfg(test)]
 mod tests;
 
 pub use close::*;
+pub use close_checkpointed::*;
 pub use exec_launch::*;
 pub use focus::*;
 pub use link::*;
 pub use plan_launch::*;
 pub use register_launch::*;
+pub use request_checkpoint::*;
 pub use resume::*;
 pub use start::*;
+pub use start_from_checkpoint::*;

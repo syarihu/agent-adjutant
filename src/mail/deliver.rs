@@ -271,8 +271,27 @@ pub fn deliver_to_worker(
     wake: Option<bool>,
 ) -> Result<DeliveryOutcome, String> {
     let path = tell(worktree, from, subject, body)?;
-    let status = worker_status(worktree);
     let wake_needed = wake.unwrap_or_else(|| should_wake_worker(subject));
+    let reached = wake_worker(ctx, worktree, subject, wake_needed, true);
+    Ok(DeliveryOutcome { path, reached })
+}
+
+/// Poke the worker sitting in a worktree with the wake line, without leaving a message for it,
+/// and tell the person when poking was not possible, if `announce`. `wake_needed` is whether the
+/// subject calls for a wake; when it does not, nothing is typed and the worker is only looked up.
+/// A caller that tries again on its own clock passes `announce: false`, so a wake that keeps
+/// being held back is not announced on every try.
+///
+/// The one copy of the wake rule for a worker: a delivery follows up with it, and so does a
+/// request that asks the worker again without leaving its message in the outbox twice.
+pub fn wake_worker(
+    ctx: &Context,
+    worktree: &std::path::Path,
+    subject: &str,
+    wake_needed: bool,
+    announce: bool,
+) -> Reached {
+    let status = worker_status(worktree);
     let (wake, default_line, runner) = wake_settings(&ctx.settings, false);
     let reached = reached_after(status.present, wake_needed, || {
         status.pid.map(|pid| {
@@ -294,10 +313,10 @@ pub fn deliver_to_worker(
             }
         })
     });
-    if wake_needed && !matches!(reached, Reached::Woken) {
+    if announce && wake_needed && !matches!(reached, Reached::Woken) {
         announce_to_person(ctx, subject);
     }
-    Ok(DeliveryOutcome { path, reached })
+    reached
 }
 
 /// Tell the person `message` about this repository: through the desktop app or a board page

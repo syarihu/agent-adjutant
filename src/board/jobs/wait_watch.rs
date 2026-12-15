@@ -728,6 +728,7 @@ mod tests {
             cleanup_kept_at: None,
             branch_pr: None,
             branch_pr_error: None,
+            checkpoint: None,
         }
     }
 

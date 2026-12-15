@@ -1,0 +1,237 @@
+use std::path::Path;
+
+use super::close::{WorkerClose, close};
+use super::request_checkpoint::{CHECKPOINT_SUBJECT, Presence, presence};
+use crate::infra::clock::{epoch_from_stamp, now_secs};
+use crate::mail::{self, Reached};
+use crate::registry::{self, AgentSession, AgentStatus, Context, ProcessTable};
+use crate::task::{self, Checkpoint, Task};
+
+/// How long a request waits for the worker to write its note before it is taken back.
+pub const CHECKPOINT_WAIT_SECS: i64 = 30 * 60;
+
+/// How long the board waits between tries to wake a worker that did not take the first wake.
+pub const WAKE_RETRY_SECS: i64 = 60;
+
+/// What one pending request came to on a pass.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointStep {
+    /// The note was written and the turn has ended: the tab was closed.
+    Closed,
+    /// The worker's turn ended without a note: it was woken a second time.
+    Woken,
+    /// The request was taken back, for the reason given.
+    Withdrawn(WithdrawnBecause),
+    /// The request could not be carried on; it is tried again at the next pass.
+    Failed(String),
+}
+
+/// Why a request was taken back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithdrawnBecause {
+    /// The 30 minutes passed and the worker had not written the note.
+    NotWritten,
+    /// The note was written, but 30 minutes passed without the tab closing: the turn never
+    /// showed its end, or closing the tab kept failing.
+    NotClosed,
+    /// The worker was gone before it wrote the note.
+    WorkerGone,
+}
+
+/// A pending request and what a pass did about it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CheckpointOutcome {
+    pub task: String,
+    pub title: String,
+    pub step: CheckpointStep,
+}
+
+/// Close the sessions whose worker has written the checkpoint that was asked of it and ended
+/// its turn, wake the ones that ended their turn without it, and take back the requests that
+/// have waited too long.
+///
+/// One task's trouble does not stop the others. Only what happened is returned: a request that
+/// is still waiting on the worker is not an outcome.
+pub fn close_checkpointed(ctx: &Context) -> Vec<CheckpointOutcome> {
+    if !task::list(&ctx.state, &ctx.repo.slug)
+        .iter()
+        .any(|t| t.checkpoint.as_ref().is_some_and(Checkpoint::is_pending))
+    {
+        return Vec::new();
+    }
+    close_checkpointed_with(
+        ctx,
+        now_secs(),
+        &|worktree| registry::worker_agent_session(&ctx.state, &ProcessTable::each(), worktree),
+        &|worktree| close(&ctx.settings, worktree, false),
+        &|worktree, subject| mail::wake_worker(ctx, worktree, subject, true, false),
+    )
+}
+
+/// `close_checkpointed`, with the time, the way a worker's ledger row is found, the way its
+/// tab is closed and the way it is woken handed in.
+pub(crate) fn close_checkpointed_with(
+    ctx: &Context,
+    now: i64,
+    row: &dyn Fn(&Path) -> Option<AgentSession>,
+    close: &dyn Fn(&Path) -> Result<WorkerClose, String>,
+    wake: &dyn Fn(&Path, &str) -> Reached,
+) -> Vec<CheckpointOutcome> {
+    let mut outcomes = Vec::new();
+    for listed in task::list(&ctx.state, &ctx.repo.slug) {
+        if !listed
+            .checkpoint
+            .as_ref()
+            .is_some_and(Checkpoint::is_pending)
+        {
+            continue;
+        }
+        // The record is read again, and the row too, just before anything is closed: the list
+        // was taken before the tasks ahead of this one were worked, and meanwhile the request
+        // may have been asked again of another session, or the note rewritten.
+        let Ok(record) = task::get(&ctx.state, &ctx.repo.slug, &listed.id) else {
+            continue;
+        };
+        let Some(cp) = record.checkpoint.as_ref().filter(|cp| cp.is_pending()) else {
+            continue;
+        };
+        if let Some(step) = work(ctx, now, &record, cp, row, close, wake) {
+            outcomes.push(CheckpointOutcome {
+                task: record.id.clone(),
+                title: record.title.clone(),
+                step,
+            });
+        }
+    }
+    outcomes
+}
+
+fn work(
+    ctx: &Context,
+    now: i64,
+    record: &Task,
+    cp: &Checkpoint,
+    row: &dyn Fn(&Path) -> Option<AgentSession>,
+    close: &dyn Fn(&Path) -> Result<WorkerClose, String>,
+    wake: &dyn Fn(&Path, &str) -> Reached,
+) -> Option<CheckpointStep> {
+    let (Some(session_id), Some(worktree), Some(requested_at)) = (
+        cp.session_id.as_deref(),
+        cp.worktree.as_deref(),
+        cp.requested_at.as_deref().and_then(epoch_from_stamp),
+    ) else {
+        // A request this binary did not write whole: nothing to follow, nothing to close.
+        return None;
+    };
+    let worktree = Path::new(worktree);
+    let written = cp.written_at.as_deref().and_then(epoch_from_stamp);
+    // Only a worker known to be gone counts as gone: an unreadable record or a failed process
+    // lookup is not an absence, and this tick does nothing about it.
+    let presence = presence(worktree);
+    let gone = presence == Presence::Gone;
+    let expired = now - requested_at >= CHECKPOINT_WAIT_SECS;
+    // When the turn of the session the request was made to last ended; a row of another
+    // session (a new conversation in the same tab) says nothing about it.
+    let ended = row(worktree)
+        .filter(|row| row.session_id == session_id)
+        .filter(turn_has_ended)
+        .and_then(|row| row.updated_at);
+
+    // The deadline comes first, for every request and whatever the presence says: one whose tab cannot be closed would
+    // otherwise be retried for good. A worker that is gone with its note written needs no
+    // deadline, since there is nothing left to close.
+    if expired && !(gone && written.is_some()) {
+        let because = match written {
+            Some(_) => WithdrawnBecause::NotClosed,
+            None => WithdrawnBecause::NotWritten,
+        };
+        return withdraw(ctx, record, session_id, because);
+    }
+
+    // Nothing is closed, woken or marked on a worker that cannot be told: only the deadline
+    // above applies to it.
+    if presence == Presence::Unknown {
+        return None;
+    }
+
+    match written {
+        Some(written) => {
+            // The session may already be closed, by hand: the note stands, and so does the
+            // wish. A running one is closed only by a turn that ended after the note: a row
+            // `done` from before the request says nothing about the turn the note was
+            // written in.
+            if !gone {
+                if ended.is_none_or(|ended| ended < written) {
+                    return None;
+                }
+                match close(worktree) {
+                    Ok(closed) => {
+                        if let Some(why) = closed.why_not_free() {
+                            return Some(CheckpointStep::Failed(why));
+                        }
+                    }
+                    Err(why) => return Some(CheckpointStep::Failed(why)),
+                }
+            }
+            match task::note_checkpoint_closed(ctx, &record.id, session_id) {
+                Ok(true) => Some(CheckpointStep::Closed),
+                Ok(false) => None,
+                Err(why) => Some(CheckpointStep::Failed(why)),
+            }
+        }
+        None => {
+            if gone {
+                return withdraw(ctx, record, session_id, WithdrawnBecause::WorkerGone);
+            }
+            // The first wake was held back (the person was typing, the screen was not
+            // recognised) and the row shows no turn running: try again, at most once a minute
+            // and quietly (the person was told of the request, and hears of the deadline). The
+            // row's `updatedAt` does not move when typing stops, so a worker idle before the
+            // request is retried as well. A wake that happened stops the tries.
+            let due = cp
+                .wake_tried_at
+                .as_deref()
+                .and_then(epoch_from_stamp)
+                .is_none_or(|tried| now - tried >= WAKE_RETRY_SECS);
+            if cp.woken_at.is_none() && ended.is_some() && due {
+                let reached = wake(worktree, CHECKPOINT_SUBJECT);
+                let woken = matches!(reached, Reached::Woken);
+                return match task::note_checkpoint_wake_tried(
+                    ctx,
+                    &record.id,
+                    session_id,
+                    &crate::infra::clock::utc_stamp(now),
+                    woken,
+                ) {
+                    Ok(()) if woken => Some(CheckpointStep::Woken),
+                    Ok(()) => None,
+                    Err(why) => Some(CheckpointStep::Failed(why)),
+                };
+            }
+            None
+        }
+    }
+}
+
+fn withdraw(
+    ctx: &Context,
+    record: &Task,
+    session_id: &str,
+    because: WithdrawnBecause,
+) -> Option<CheckpointStep> {
+    match task::withdraw_checkpoint(ctx, &record.id, session_id) {
+        Ok(true) => Some(CheckpointStep::Withdrawn(because)),
+        Ok(false) => None,
+        Err(why) => Some(CheckpointStep::Failed(why)),
+    }
+}
+
+/// Whether the row says the agent's turn is over: a turn that has ended (`idle`, `done`,
+/// `failed`) and no sub-agent still going, as `close_idle_readers` reads it. `running`,
+/// `waiting`, no status and one this binary does not know all say it is not.
+fn turn_has_ended(row: &AgentSession) -> bool {
+    matches!(
+        row.status,
+        Some(AgentStatus::Idle | AgentStatus::Done | AgentStatus::Failed)
+    ) && row.subagents.is_empty()
+}

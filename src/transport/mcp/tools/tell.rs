@@ -15,7 +15,7 @@ pub(super) fn definition() -> Value {
                 "subject": { "type": "string", "description": "One line stating the point. `[question <id>]` asks for an answer; `[ack]` acknowledges; anything else is a notice." },
                 "body": { "type": "string", "description": "The message. Markdown." },
                 "from": { "type": "string", "description": "Who is speaking (default: this repository's hub name)." },
-                "wake": { "type": "boolean", "description": "Whether to wake the worker. Defaults to automatic based on the subject: wakes for `[question <id>]` and gate answers; delivers without waking for `[ack]` and plain notices." },
+                "wake": { "type": "boolean", "description": "Whether to wake the worker. Defaults to automatic based on the subject: wakes for `[question <id>]`, gate answers and `[checkpoint` requests; delivers without waking for `[ack]` and plain notices." },
                 "repo": repo_property(),
                 "hub": hub_property(),
                 "cwd": cwd_property(),

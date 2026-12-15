@@ -1088,7 +1088,7 @@ function onTaskPanelClick(e) {
     const s = sessionOfTask(task);
     if (!s || b.disabled) return;
     // A session resumed from here is connected to once its window exists (syncPanelTerminal).
-    if (b.dataset.sessAct === 'resume') panelTerm.reconnect = true;
+    if (['resume', 'checkpoint-start'].includes(b.dataset.sessAct)) panelTerm.reconnect = true;
     return runSessionAction(b.dataset.sessAct, s);
   }
   if (hit('[data-tp-reconnect]')) {
@@ -1135,7 +1135,7 @@ function sessPanelClick(e, s) {
   if ((b = hit('[data-sess-act]'))) {
     if (b.disabled) return;
     // A session resumed from here is connected to once its window exists (syncPanelTerminal).
-    if (b.dataset.sessAct === 'resume') panelTerm.reconnect = true;
+    if (['resume', 'checkpoint-start'].includes(b.dataset.sessAct)) panelTerm.reconnect = true;
     return runSessionAction(b.dataset.sessAct, s);
   }
   if (hit('[data-tp-reconnect]')) {
@@ -1182,7 +1182,7 @@ function hubPanelClick(e, h) {
   if ((b = hit('[data-sess-act]'))) {
     if (b.disabled) return;
     // A hub started or resumed from here is connected to once its window exists (syncPanelTerminal).
-    if (b.dataset.sessAct === 'resume' || b.dataset.sessAct === 'hub-start') panelTerm.reconnect = true;
+    if (['resume', 'checkpoint-start'].includes(b.dataset.sessAct) || b.dataset.sessAct === 'hub-start') panelTerm.reconnect = true;
     return runSessionAction(b.dataset.sessAct, hubSessionOf(h));
   }
   if (hit('[data-tp-reconnect]')) {

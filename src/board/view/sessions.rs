@@ -664,6 +664,7 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             cleanup_kept_at: None,
             branch_pr: None,
             branch_pr_error: None,
+            checkpoint: None,
         });
     }
     sessions
@@ -811,6 +812,14 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         _ => (None, None),
     };
     let (branch_pr, branch_pr_error) = branch_pr;
+    let checkpoint = session_checkpoint(
+        poll,
+        &worktree,
+        task.as_deref(),
+        hub_key.as_deref(),
+        status.present,
+        agent_session.as_ref(),
+    );
     let prompt = poll.prompt(
         &terminal,
         &agent,
@@ -852,7 +861,83 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         cleanup_kept_at: record.as_ref().and_then(|r| r.cleanup_kept_at),
         branch_pr,
         branch_pr_error,
+        checkpoint,
     }
+}
+
+/// What the page may offer for the checkpoint of a worker, decided here so it never draws a
+/// button the action would refuse (`canResume` does the same for resuming). `None` when there is
+/// nothing to offer and nothing to show. Only the resident server acts on a session, so a board a
+/// hub serves offers nothing.
+fn session_checkpoint(
+    poll: &Poll,
+    worktree: &str,
+    task_id: Option<&str>,
+    hub_key: Option<&str>,
+    present: bool,
+    agent_session: Option<&board::SessionAgentState>,
+) -> Option<board::SessionCheckpoint> {
+    if !poll.server.resident {
+        return None;
+    }
+    let slug = crate::kernel::identity::slug_for(&poll.server.ctx.repo.nwo, hub_key);
+    let record = task::get(&poll.gates.state_dir, &slug, task_id?).ok()?;
+    checkpoint_offer(
+        poll.server.resident,
+        record.checkpoint.as_ref(),
+        Path::new(worktree),
+        present,
+        agent_session
+            .and_then(|row| row.session_id.as_deref())
+            .is_some_and(|id| !id.is_empty()),
+        // The session is started again from the saved one's hub, task and model: with none
+        // saved, closing would lose the conversation with no way back from the note.
+        crate::registry::worker_session(Path::new(worktree))
+            .is_some_and(|saved| saved.task.as_deref() == task_id),
+        board::checkpoint_close_refusal(poll.settings).is_none(),
+        board::checkpoint_start_refusal(poll.settings).is_none(),
+    )
+}
+
+/// The decision itself, from the facts: the checkpoint on the task's record, whether the worker
+/// runs, has a ledger row and a saved session with a task, and whether the settings let the tab be
+/// closed and a session be started from the board.
+#[allow(clippy::too_many_arguments)]
+fn checkpoint_offer(
+    resident: bool,
+    checkpoint: Option<&task::Checkpoint>,
+    worktree: &Path,
+    present: bool,
+    has_row: bool,
+    has_saved_task: bool,
+    can_close: bool,
+    can_start: bool,
+) -> Option<board::SessionCheckpoint> {
+    // Only the resident server acts on a session.
+    if !resident {
+        return None;
+    }
+    let pending = checkpoint.is_some_and(task::Checkpoint::is_pending);
+    // The note of another worktree is that worktree's to start from.
+    let here = checkpoint.is_some_and(|cp| cp.is_for(worktree));
+    let offer = board::SessionCheckpoint {
+        // A closed checkpoint of another worktree that was not started from yet would be
+        // overwritten by a new request, so none is offered over it.
+        can_request: present
+            && !pending
+            && has_row
+            && has_saved_task
+            && can_close
+            && !checkpoint.is_some_and(|cp| cp.blocks(worktree)),
+        pending: pending && here,
+        written: pending && here && checkpoint.is_some_and(|cp| cp.written_at.is_some()),
+        can_start: !present
+            && can_start
+            && has_saved_task
+            && here
+            && checkpoint.is_some_and(|cp| cp.is_unused()),
+    };
+    (offer.can_request || offer.pending || offer.can_start).then_some(offer)
 }
 
 /// The main checkout's own session, if it has a record or a saved conversation.
@@ -908,6 +993,14 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 saved.model.as_deref(),
                 resolve_runner_model(None, saved.runner(), poll.worker_model.as_deref()).as_deref(),
             );
+            let checkpoint = session_checkpoint(
+                poll,
+                &repo.main,
+                saved.task.as_deref(),
+                saved.hub.as_deref(),
+                false,
+                None,
+            );
             Some(board::Session {
                 id: "worker-main".to_string(),
                 conversation: Some(saved.session_id.clone()),
@@ -941,6 +1034,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 cleanup_kept_at: None,
                 branch_pr: None,
                 branch_pr_error: None,
+                checkpoint,
             })
         }
         (_, None) => None,
@@ -1099,6 +1193,75 @@ pub fn session_last_message(
 mod tests {
     use super::*;
     use crate::registry::{AgentSession, AgentStatus, Subagent};
+
+    fn cp(requested: bool, written: bool, closed: bool) -> task::Checkpoint {
+        task::Checkpoint {
+            requested_at: requested.then(|| "20260101T000000Z".to_string()),
+            written_at: written.then(|| "20260101T000100Z".to_string()),
+            closed_at: closed.then(|| "20260101T000200Z".to_string()),
+            worktree: Some("/w/a".to_string()),
+            ..task::Checkpoint::default()
+        }
+    }
+
+    #[test]
+    fn the_board_offers_a_checkpoint_only_where_the_action_can_follow() {
+        let wt = Path::new("/w/a");
+        let offer = |c: Option<&task::Checkpoint>, present, row, saved, close, start| {
+            checkpoint_offer(true, c, wt, present, row, saved, close, start)
+        };
+        // A board a hub serves offers nothing, whatever the rest says.
+        let all = Some(&cp(true, true, true));
+        assert!(checkpoint_offer(false, all, wt, false, false, true, true, true).is_none());
+        assert!(checkpoint_offer(false, None, wt, true, true, true, true, true).is_none());
+        // A running worker with everything in place can be asked.
+        let asked = offer(None, true, true, true, true, true).unwrap();
+        assert!(asked.can_request && !asked.pending && !asked.can_start);
+        // Each missing piece takes the offer away: no row, no saved session, terminal.close off.
+        assert!(offer(None, true, false, true, true, true).is_none());
+        assert!(offer(None, true, true, false, true, true).is_none());
+        assert!(offer(None, true, true, true, false, true).is_none());
+        // Pending: no new request, and whether the note is written.
+        let waiting = offer(Some(&cp(true, false, false)), true, true, true, true, true).unwrap();
+        assert!(!waiting.can_request && waiting.pending && !waiting.written);
+        let written = offer(Some(&cp(true, true, false)), true, true, true, true, true).unwrap();
+        assert!(written.pending && written.written);
+        // Closed and unused: a stopped worker can be started from it, a running one cannot.
+        let closed = cp(true, true, true);
+        let stopped = offer(Some(&closed), false, false, true, true, true).unwrap();
+        assert!(stopped.can_start && !stopped.pending && !stopped.can_request);
+        assert!(offer(Some(&closed), false, false, true, true, false).is_none());
+        // Without the saved session the operation would refuse, so the button is not drawn.
+        assert!(offer(Some(&closed), false, false, false, true, true).is_none());
+        // A closed note of another worktree, not started from yet, would be overwritten by a
+        // request here: none is offered over it.
+        let there = tempfile::tempdir().unwrap();
+        let held = task::Checkpoint {
+            worktree: Some(there.path().to_string_lossy().to_string()),
+            ..closed.clone()
+        };
+        assert!(offer(Some(&held), true, true, true, true, true).is_none());
+        // Unless that worktree is gone: nothing can be started from it.
+        let path = there.path().to_path_buf();
+        drop(there);
+        let gone = task::Checkpoint {
+            worktree: Some(path.to_string_lossy().to_string()),
+            ..held
+        };
+        assert!(offer(Some(&gone), true, true, true, true, true).is_some_and(|o| o.can_request));
+        assert!(offer(Some(&closed), true, false, false, true, true).is_none());
+        // Used, or the note of another worktree: nothing.
+        let used = task::Checkpoint {
+            used_at: Some("20260101T000300Z".to_string()),
+            ..closed.clone()
+        };
+        assert!(offer(Some(&used), false, false, true, true, true).is_none());
+        let elsewhere = task::Checkpoint {
+            worktree: Some("/w/b".to_string()),
+            ..closed
+        };
+        assert!(offer(Some(&elsewhere), false, false, true, true, true).is_none());
+    }
 
     #[test]
     fn a_ledger_row_is_carried_by_its_words_first_lines_model_and_subagents() {

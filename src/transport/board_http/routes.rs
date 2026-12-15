@@ -18,9 +18,9 @@ use super::handlers::{
 use super::notify_poll::{BOARD_SLUG_HEADER, json_with, poll_headers};
 use super::report::serve_report;
 use super::sessions::{
-    answer_prompt_answer, clean_up_session, git_of_session, keep_session_answer,
-    last_message_of_session, link_session, open_session, restart_session, resume_session,
-    serve_session_markdown, start_session,
+    answer_prompt_answer, checkpoint_close_session, clean_up_session, git_of_session,
+    keep_session_answer, last_message_of_session, link_session, open_session, restart_session,
+    resume_session, serve_session_markdown, start_from_checkpoint_session, start_session,
 };
 use super::watches::{act_on_watch, create_watch, show_watch};
 use crate::board::Server;
@@ -113,6 +113,8 @@ pub(super) enum SessionAction {
     Restart,
     Open,
     CleanUp,
+    CheckpointClose,
+    StartFromCheckpoint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +270,10 @@ impl<'a> Route<&'a str> {
             ("POST", "restart") => Route::Session(raw, SessionAction::Restart),
             ("POST", "open") => Route::Session(raw, SessionAction::Open),
             ("POST", "cleanup") => Route::Session(raw, SessionAction::CleanUp),
+            ("POST", "checkpoint-close") => Route::Session(raw, SessionAction::CheckpointClose),
+            ("POST", "start-from-checkpoint") => {
+                Route::Session(raw, SessionAction::StartFromCheckpoint)
+            }
             ("POST", "keep") => Route::KeepSession(raw),
             ("POST", "prompt") => Route::AnswerPrompt(raw),
             (_, "terminal") => Route::Terminal(raw),
@@ -435,6 +441,10 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
                 SessionAction::Restart => restart_session(server, &id, &req.body),
                 SessionAction::Open => open_session(server, &id),
                 SessionAction::CleanUp => clean_up_session(server, &id, &req.body),
+                SessionAction::CheckpointClose => checkpoint_close_session(server, &id, &req.body),
+                SessionAction::StartFromCheckpoint => {
+                    start_from_checkpoint_session(server, &id, &req.body)
+                }
             },
         ),
         Route::StartParentHub => reply(out, start_parent_hub(server, &req.body)),

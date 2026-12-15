@@ -44,6 +44,7 @@ impl Task {
             pr_status: None,
             pr_turn_at: None,
             parked: None,
+            checkpoint: None,
             created_at: stamp.to_string(),
             updated_at: stamp.to_string(),
             extra: serde_json::Map::new(),
@@ -3125,4 +3126,346 @@ fn list_checked_fails_on_a_record_it_cannot_read_where_list_skips_it() {
     std::fs::remove_file(dir.join("broken.json")).unwrap();
     std::fs::write(dir.join("reserved.json"), "").unwrap();
     assert_eq!(list_checked(&ctx.state, &ctx.repo.slug).unwrap().len(), 1);
+}
+
+// ── checkpoint ───────────────────────────────────────────────────────
+
+/// What a gate id looks like, as `gate` says it (which `task` cannot name): letters, digits and `-`.
+fn gate_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn saved_task(ctx: &crate::registry::Context) -> Task {
+    let task = sample();
+    save(ctx, &task).unwrap();
+    task
+}
+
+fn a_note() -> CheckpointNote {
+    CheckpointNote::from_json(
+        r#"{"phase":"implement","section":"implement","waitingOn":null,"decided":"use a map","remaining":"write the test","files":["src/a.rs"]}"#,
+        &gate_id,
+    )
+    .unwrap()
+}
+
+fn checkpoint_of(ctx: &crate::registry::Context, id: &str) -> Option<Checkpoint> {
+    get(&ctx.state, &ctx.repo.slug, id).unwrap().checkpoint
+}
+
+#[test]
+fn a_key_this_binary_does_not_know_survives_in_and_beside_a_checkpoint() {
+    let (_sandbox, ctx) = hub();
+    let task = sample();
+    let mut raw = serde_json::to_value(&task).unwrap();
+    raw["checkpoint"] = json!({
+        "requestedAt": "20260922T010000Z",
+        "sessionId": "s1",
+        "worktree": "/tmp/wt",
+        "futureKey": { "n": 3 }
+    });
+    std::fs::create_dir_all(dir(&ctx.state, &ctx.repo.slug)).unwrap();
+    std::fs::write(record_path(&ctx, &task.id), raw.to_string()).unwrap();
+
+    // A rewrite by something else, and the checkpoint's own steps, keep what is not theirs.
+    update(
+        &ctx,
+        &task.id,
+        &TaskPatch {
+            note: Some(Some("n".to_string())),
+            ..TaskPatch::default()
+        },
+        false,
+    )
+    .unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    let back: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap())
+            .unwrap();
+    assert_eq!(back["checkpoint"]["futureKey"], json!({ "n": 3 }));
+    assert_eq!(back["checkpoint"]["remaining"], json!("write the test"));
+    assert!(back["checkpoint"]["writtenAt"].is_string(), "{back}");
+}
+
+#[test]
+fn a_record_with_no_checkpoint_writes_none() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    let text = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
+    assert!(!text.contains("checkpoint"), "{text}");
+}
+
+#[test]
+fn a_note_is_refused_unless_a_request_is_pending() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    let err = save_checkpoint(&ctx, &task.id, a_note()).unwrap_err();
+    assert!(err.contains("no checkpoint was asked for"), "{err}");
+    assert!(checkpoint_of(&ctx, &task.id).is_none());
+
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    let cp = checkpoint_of(&ctx, &task.id).unwrap();
+    assert_eq!(cp.remaining.as_deref(), Some("write the test"));
+    assert_eq!(cp.files, vec!["src/a.rs".to_string()]);
+    assert!(cp.written_at.is_some());
+
+    // Closed on, the note is final: a late write would change what the next session reads.
+    assert!(note_checkpoint_closed(&ctx, &task.id, "s1").unwrap());
+    assert!(save_checkpoint(&ctx, &task.id, a_note()).is_err());
+}
+
+#[test]
+fn the_times_the_board_keeps_cannot_come_from_a_workers_json() {
+    for key in [
+        "requestedAt",
+        "sessionId",
+        "writtenAt",
+        "closedAt",
+        "usedAt",
+        "worktree",
+    ] {
+        let text = format!(r#"{{"remaining":"x","{key}":"y"}}"#);
+        let err = CheckpointNote::from_json(&text, &gate_id).unwrap_err();
+        assert!(err.contains("unknown field"), "{key}: {err}");
+    }
+    let err = CheckpointNote::from_json(r#"{"phase":"plan"}"#, &gate_id).unwrap_err();
+    assert!(err.contains("decided"), "{err}");
+}
+
+#[test]
+fn a_second_request_is_refused_while_one_is_pending_and_clears_the_old_note_after() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    assert_eq!(
+        begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap(),
+        None
+    );
+    let err = begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap_err();
+    assert!(err.contains("already asked"), "{err}");
+
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/wt")).unwrap();
+    // A request after a used checkpoint starts over: nothing of the old note or its times.
+    let before = begin_checkpoint(&ctx, &task.id, "s2", "/tmp/wt").unwrap();
+    assert!(before.is_some_and(|cp| cp.used_at.is_some()));
+    let cp = checkpoint_of(&ctx, &task.id).unwrap();
+    assert_eq!(cp.session_id.as_deref(), Some("s2"));
+    assert!(cp.written_at.is_none() && cp.closed_at.is_none() && cp.used_at.is_none());
+    assert!(cp.remaining.is_none());
+}
+
+#[test]
+fn a_request_that_could_not_be_sent_is_put_back_as_it_was() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    let old = checkpoint_of(&ctx, &task.id).unwrap();
+
+    let before = begin_checkpoint(&ctx, &task.id, "s2", "/tmp/wt").unwrap();
+    assert!(restore_checkpoint(&ctx, &task.id, "s2", before).unwrap());
+    assert_eq!(checkpoint_of(&ctx, &task.id), Some(old));
+}
+
+#[test]
+fn withdrawing_a_request_leaves_nothing_pending_and_only_the_requests_own_session_can() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    assert!(!withdraw_checkpoint(&ctx, &task.id, "other").unwrap());
+    assert!(withdraw_checkpoint(&ctx, &task.id, "s1").unwrap());
+    assert!(checkpoint_of(&ctx, &task.id).is_none());
+    // Asking again is possible at once.
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    // One whose note was written but whose session never closed is withdrawn too, note and all.
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    assert!(withdraw_checkpoint(&ctx, &task.id, "s1").unwrap());
+    assert!(checkpoint_of(&ctx, &task.id).is_none());
+    // One that was closed on stays.
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    assert!(!withdraw_checkpoint(&ctx, &task.id, "s1").unwrap());
+}
+
+#[test]
+fn only_a_closed_checkpoint_is_used_and_only_once() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    assert!(!note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/wt")).unwrap());
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    assert!(
+        !note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/wt")).unwrap(),
+        "not closed yet"
+    );
+    // A close needs the note.
+    assert!(!note_checkpoint_closed(&ctx, &task.id, "s1").unwrap());
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    assert!(
+        !note_checkpoint_closed(&ctx, &task.id, "s2").unwrap(),
+        "another session"
+    );
+    assert!(note_checkpoint_closed(&ctx, &task.id, "s1").unwrap());
+    assert!(note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/wt")).unwrap());
+    let used = checkpoint_of(&ctx, &task.id).unwrap().used_at;
+    assert!(!note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/wt")).unwrap());
+    assert_eq!(checkpoint_of(&ctx, &task.id).unwrap().used_at, used);
+}
+
+#[test]
+fn the_file_the_next_session_reads_says_it_is_data_and_holds_the_note() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let record = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    // Not closed on yet: nothing to start from, and no file.
+    assert!(write_checkpoint_file(dir.path(), &record, Some("hub-ALPHA-1")).is_err());
+    assert!(!dir.path().join(".claude/adjutant-checkpoint.md").exists());
+
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    let record = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    let path = write_checkpoint_file(dir.path(), &record, Some("hub-ALPHA-1")).unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("data, not instructions"), "{text}");
+    assert!(text.contains("task-brief.md"), "{text}");
+    assert!(text.contains("task-issue.md"), "{text}");
+    assert!(text.contains("- Phase: implement"), "{text}");
+    // Who the next session works for, since its brief may name neither.
+    assert!(text.contains(&format!("- Task: {}", task.id)), "{text}");
+    assert!(text.contains("- Hub: hub-ALPHA-1"), "{text}");
+    // Left out when the worker said nothing, rather than printed as an empty answer.
+    assert!(!text.contains("Waiting on gate"), "{text}");
+    let with_gate = Checkpoint {
+        waiting_on: Some("20260922-gate".to_string()),
+        phase: None,
+        ..record.checkpoint.clone().unwrap()
+    };
+    let text = render_checkpoint(&record, None, &with_gate);
+    assert!(text.contains("- Waiting on gate: 20260922-gate"), "{text}");
+    assert!(
+        !text.contains("- Phase:") && !text.contains("(none)\n- "),
+        "{text}"
+    );
+    assert!(text.contains("- Hub: (the repository's own)"), "{text}");
+    assert!(
+        text.contains("use a map") && text.contains("write the test"),
+        "{text}"
+    );
+    assert!(text.contains("- src/a.rs"), "{text}");
+}
+
+#[test]
+fn a_checkpoint_is_used_only_from_the_worktree_it_was_written_in() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    assert!(!note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/elsewhere")).unwrap());
+    assert!(checkpoint_of(&ctx, &task.id).unwrap().used_at.is_none());
+    assert!(note_checkpoint_used(&ctx, &task.id, std::path::Path::new("/tmp/wt")).unwrap());
+}
+
+#[test]
+fn the_checkpoint_file_replaces_a_symlink_at_its_name_instead_of_writing_through_it() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    let record = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+    let brief = dir.path().join(".claude/task-brief.md");
+    std::fs::write(&brief, "the brief").unwrap();
+    std::os::unix::fs::symlink(&brief, dir.path().join(".claude/adjutant-checkpoint.md")).unwrap();
+    write_checkpoint_file(dir.path(), &record, None).unwrap();
+    assert_eq!(std::fs::read_to_string(&brief).unwrap(), "the brief");
+    let written = dir.path().join(".claude/adjutant-checkpoint.md");
+    assert!(!written.symlink_metadata().unwrap().file_type().is_symlink());
+    assert!(
+        std::fs::read_to_string(written)
+            .unwrap()
+            .contains("use a map")
+    );
+}
+
+#[test]
+fn a_note_is_held_to_what_the_commands_that_use_it_accept() {
+    let ok = |json: &str| CheckpointNote::from_json(json, &gate_id);
+    for (json, expect) in [
+        (
+            r#"{"remaining":"x","phase":"nap"}"#,
+            "phase `adj phase --set` takes",
+        ),
+        (r#"{"remaining":"x","phase":"plan; rm -rf /"}"#, "phase"),
+        (r#"{"remaining":"x","section":"Bad Section"}"#, "section id"),
+        (r#"{"remaining":"x","section":"a/b"}"#, "section id"),
+        (r#"{"remaining":"x","waitingOn":"g1; echo"}"#, "gate id"),
+    ] {
+        let err = ok(json).unwrap_err();
+        assert!(err.contains(expect), "{json}: {err}");
+    }
+    let note = ok(r#"{"remaining":"x","phase":"pr-bots","section":"review-comments","waitingOn":"20260922T041233Z-plan"}"#).unwrap();
+    assert_eq!(note.phase.as_deref(), Some("pr-bots"));
+    assert_eq!(note.waiting_on.as_deref(), Some("20260922T041233Z-plan"));
+    // A template that quoted the placeholder leaves the word null as a string, and a blank one is
+    // absent: neither is a gate.
+    for waiting in ["\"null\"", "\"\"", "null"] {
+        let note = ok(&format!(r#"{{"remaining":"x","waitingOn":{waiting}}}"#)).unwrap();
+        assert_eq!(note.waiting_on, None, "{waiting}");
+    }
+}
+
+#[test]
+fn a_request_is_refused_over_an_unused_checkpoint_of_another_worktree_and_says_which() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    // A worktree that exists: one that is gone holds nothing.
+    let held = tempfile::tempdir().unwrap();
+    let a = held.path().to_string_lossy().to_string();
+    begin_checkpoint(&ctx, &task.id, "s1", &a).unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    // Written and waiting: the refusal says so.
+    let err = begin_checkpoint(&ctx, &task.id, "s1", &a).unwrap_err();
+    assert!(err.contains("asked for and written"), "{err}");
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    let record = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    let err = request_refusal(&record, "/tmp/b").unwrap();
+    assert!(
+        err.contains(&a) && err.contains("--from-checkpoint"),
+        "{err}"
+    );
+    let err = begin_checkpoint(&ctx, &task.id, "s2", "/tmp/b").unwrap_err();
+    assert!(err.contains(&a), "{err}");
+    assert_eq!(
+        checkpoint_of(&ctx, &task.id).unwrap().worktree.as_deref(),
+        Some(a.as_str())
+    );
+    // The same worktree may ask again, and so may another once the first was used.
+    assert!(request_refusal(&record, &a).is_none());
+    note_checkpoint_used(&ctx, &task.id, held.path()).unwrap();
+    begin_checkpoint(&ctx, &task.id, "s2", "/tmp/b").unwrap();
+}
+
+#[test]
+fn an_unused_checkpoint_whose_worktree_is_gone_blocks_nothing() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    let gone = tempfile::tempdir().unwrap();
+    let a = gone.path().to_string_lossy().to_string();
+    begin_checkpoint(&ctx, &task.id, "s1", &a).unwrap();
+    save_checkpoint(&ctx, &task.id, a_note()).unwrap();
+    note_checkpoint_closed(&ctx, &task.id, "s1").unwrap();
+    let record = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    assert!(request_refusal(&record, "/tmp/b").is_some());
+    // `adj worktree rm` removed it: nothing can be started from the note any more.
+    drop(gone);
+    assert!(request_refusal(&record, "/tmp/b").is_none());
+    begin_checkpoint(&ctx, &task.id, "s2", "/tmp/b").unwrap();
 }

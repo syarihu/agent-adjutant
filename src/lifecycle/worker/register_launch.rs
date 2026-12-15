@@ -36,6 +36,9 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
         ..
     } = launch;
     let task = task.as_deref();
+    // Read before this start replaces the saved session: the checkpoint a start makes use of is
+    // the one of the session that was in this worktree, whatever task this worker is for.
+    let previous = registry::worker_session(worktree);
 
     std::env::set_current_dir(worktree)
         .map_err(|e| format!("cannot change directory to {}: {e}", worktree.display()))?;
@@ -97,6 +100,17 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
                 };
             }
         }
+    }
+    // A worker started here after the session was closed on its checkpoint has taken the
+    // place the checkpoint was for, whether it started from the note or not: offering to start
+    // from it again would start a second conversation beside it. Only the checkpoint that
+    // belongs to this worktree counts. Best effort, like the session above: a record that
+    // cannot be written leaves the offer up, which is a nuisance and not a wrong start.
+    if let Some((of_hub, previous_task)) = previous
+        .as_ref()
+        .and_then(|saved| super::unused_checkpoint_of(ctx, saved, worktree))
+    {
+        let _ = crate::task::note_checkpoint_used(&of_hub, &previous_task, worktree);
     }
     Ok(Registered { session })
 }

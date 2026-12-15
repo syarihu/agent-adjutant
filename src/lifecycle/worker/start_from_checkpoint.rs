@@ -1,0 +1,103 @@
+use std::path::Path;
+
+use super::request_checkpoint::{Presence, presence};
+use super::resume::Started;
+use super::start::{StartRequest, start};
+use super::{saved_worker_session, worker_worktree};
+use crate::kernel::runner;
+use crate::registry::{self, Context};
+use crate::task;
+
+/// The context of the hub `saved` was dispatched by and the task whose saved state a new session
+/// in `worktree` would start from: the one `saved` names, when that task's checkpoint was closed
+/// on, belongs to this worktree and has not been used since. The one lookup behind the note
+/// `adj work --resume` prints and the marking `register_launch` does, so the two never disagree.
+/// `None` when there is none, and when it cannot be read.
+pub fn unused_checkpoint_of(
+    ctx: &Context,
+    saved: &registry::SavedSession,
+    worktree: &Path,
+) -> Option<(Context, String)> {
+    let id = saved.task.clone()?;
+    let of_hub = Context {
+        repo: ctx.repo.clone().addressed(saved.hub.as_deref()).ok()?,
+        ..ctx.clone()
+    };
+    let record = task::get(&of_hub.state, &of_hub.repo.slug, &id).ok()?;
+    record
+        .checkpoint
+        .as_ref()
+        .is_some_and(|cp| cp.is_unused() && cp.is_for(worktree))
+        .then_some((of_hub, id))
+}
+
+/// `unused_checkpoint_of` for the session saved in `worktree` now; the task's id.
+pub fn unused_checkpoint(ctx: &Context, worktree: &Path) -> Option<String> {
+    let saved = registry::worker_session(worktree)?;
+    unused_checkpoint_of(ctx, &saved, worktree).map(|(_, id)| id)
+}
+
+/// Start a new conversation in `worktree` from the state its last session saved: the brief, the
+/// note written to `.claude/adjutant-checkpoint.md` and the outbox. Not a resume: the old
+/// conversation is not reopened, which is the point.
+///
+/// `ctx` addresses the hub the saved session was dispatched by (the caller reads it from the
+/// session) and carries the settings as they are now. Every refusal is made before the note is
+/// written or a slot is taken. A start that finds `maxWorkers` reached comes back as
+/// `Started::Full` and marks nothing used; one that opened the tab marks the checkpoint used,
+/// which any start in the worktree does as well once it registers (`register_launch`).
+pub fn start_from_checkpoint(
+    ctx: &Context,
+    worktree: &str,
+    dry_run: bool,
+) -> Result<Started, String> {
+    let worktree = worker_worktree(Some(worktree))?;
+    // What the new session is started as: the hub, task, model and title of the one it
+    // follows, never anything the caller names.
+    let saved = saved_worker_session(&worktree)?;
+    match presence(&worktree) {
+        Presence::Gone => {}
+        Presence::Present => return Err("a worker is running in this worktree".to_string()),
+        Presence::Unknown => {
+            return Err("whether a worker is running in this worktree cannot be told".to_string());
+        }
+    }
+    let task_id = saved
+        .task
+        .clone()
+        .ok_or("the saved session has no task, so there is no saved state")?;
+    let record = task::get(&ctx.state, &ctx.repo.slug, &task_id)?;
+    let checkpoint = record
+        .checkpoint
+        .as_ref()
+        .filter(|cp| cp.is_unused())
+        .ok_or("the task has no saved state that was closed on and not used yet")?;
+    if !checkpoint.is_for(&worktree) {
+        return Err(format!(
+            "the saved state of task {task_id} belongs to {}, not to this worktree",
+            checkpoint.worktree.as_deref().unwrap_or("another place")
+        ));
+    }
+    if dry_run {
+        return start(ctx, &request(ctx, &worktree, &saved), true);
+    }
+    task::write_checkpoint_file(&worktree, &record, saved.hub.as_deref())?;
+    let started = start(ctx, &request(ctx, &worktree, &saved), false)?;
+    if matches!(started, Started::Opened(_)) {
+        // The tab is open: that is what "used" means, whatever the agent in it does next.
+        // Best effort, as in `register_launch`, which marks it again.
+        let _ = task::note_checkpoint_used(ctx, &task_id, &worktree);
+    }
+    Ok(started)
+}
+
+fn request(ctx: &Context, worktree: &Path, saved: &registry::SavedSession) -> StartRequest {
+    StartRequest {
+        worktree: worktree.to_string_lossy().to_string(),
+        title: saved.title.clone().unwrap_or_default(),
+        task: saved.task.clone(),
+        prompt: Some(runner::WORKER_CHECKPOINT_PROMPT.to_string()),
+        repo: Some(ctx.repo.nwo.clone()),
+        model: saved.model.clone(),
+    }
+}

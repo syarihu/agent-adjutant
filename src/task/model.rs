@@ -593,12 +593,118 @@ pub struct Task {
     /// finished task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked: Option<Park>,
+    /// The note a worker leaves before its session is closed, so a new conversation can carry on
+    /// from it; see `Checkpoint`. Written by `adj task checkpoint` and by the operations that ask
+    /// for, close on and use it, never by `update`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Checkpoint>,
     pub created_at: String,
     pub updated_at: String,
     /// Keys this binary does not know, kept from the file so that a record written by another
     /// version and saved by this one loses nothing. Only ever filled from disk: `create` never fills it.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What a worker writes down before its session is closed, and what the board knows of the
+/// request that asked for it.
+///
+/// A conversation that sat waiting on a person has lost its prompt cache, and resuming it rereads
+/// the whole context uncached. The person can instead have the worker write this and close its
+/// tab, and later start a new conversation from the brief, this note and the outbox.
+///
+/// The worker's part (`phase` to `files`) is written by `adj task checkpoint`; the times and
+/// `sessionId` are the server's, never taken from the worker's JSON.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checkpoint {
+    /// The phase the worker was in (`adj phase`), which the new session sets again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    /// The procedure section it was working from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// The gate it was waiting on, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
+    /// What is settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided: Option<String>,
+    /// What is left to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<String>,
+    /// The files that matter for what is left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// When the person asked for it (`store::stamp`, UTC). Set means a request is pending until
+    /// `closed_at` is set or the request is withdrawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_at: Option<String>,
+    /// The agent session the request was made to: only that session's turn ending after
+    /// `written_at` closes the tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The worktree that session sits in: the task record does not always know it, and the
+    /// board closes the tab by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_at: Option<String>,
+    /// When the board closed the session after the note was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
+    /// When a worker was started in the worktree after `closed_at`, from this note or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_at: Option<String>,
+    /// When the board woke the worker again because the first wake was held back; once it is
+    /// set the board does not try again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woken_at: Option<String>,
+    /// When the board last tried that wake, woken or not: at most one try a minute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_tried_at: Option<String>,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Checkpoint {
+    /// A request was made and has neither closed the session nor been withdrawn.
+    pub fn is_pending(&self) -> bool {
+        self.requested_at.is_some() && self.closed_at.is_none()
+    }
+
+    /// The session this note was written in sat in `worktree`, by what is on disk and else by the
+    /// text of the path.
+    pub fn is_for(&self, worktree: &std::path::Path) -> bool {
+        self.worktree.as_deref().is_some_and(|named| {
+            let named = std::path::Path::new(named);
+            match (
+                std::fs::canonicalize(named),
+                std::fs::canonicalize(worktree),
+            ) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => named == worktree,
+            }
+        })
+    }
+
+    /// This unused checkpoint of another worktree keeps a request in `worktree` from overwriting it.
+    /// One whose worktree is gone (removed with `adj worktree rm`) can never be started from, so it
+    /// holds nothing.
+    pub fn blocks(&self, worktree: &std::path::Path) -> bool {
+        self.is_unused()
+            && !self.is_for(worktree)
+            && self
+                .worktree
+                .as_deref()
+                .is_some_and(|named| std::path::Path::new(named).is_dir())
+    }
+
+    /// The session was closed on this note and no worker has been started since.
+    pub fn is_unused(&self) -> bool {
+        self.closed_at.is_some() && self.used_at.is_none()
+    }
 }
 
 fn is_zero(n: &u32) -> bool {

@@ -78,15 +78,17 @@ const workTermMergedHtml = (a, { board, sid, busy = false } = {}) => workMergedA
 /* The buttons in the heading's row under the title. 「下読みを見る」 / 「下読みする」 (`ownRead` 'see' / 'ask', task-read.js `taskReadHeadMode`) opens a task's
    AI 下読み and comes before 「タスク詳細」, which is for a task's row; 「親タスクの詳細」 for a parent's hub (the selection is a
    parent, or a hub that runs one); 「IDE」 and 「セッションを閉じる」 for a worker with a linked worktree (`closeWhy` is why the close is
-   not possible just now, or ''); 「hub の詳細」 for a hub. */
-function workTermHeadActsHtml({ task = false, ownRead = '', parent = false, ide = false, close = false, closeWhy = '', hub = false } = {}) {
+   not possible just now, or ''); `checkpointWait` is the title of the pill 「保存して閉じる待ち」 while a checkpoint is asked for; 「hub の詳細」 for a hub. */
+function workTermHeadActsHtml({ task = false, ownRead = '', parent = false, ide = false, close = false, closeWhy = '', checkpointWait = '', hub = false } = {}) {
   const btn = (act, icon, label, extra = '') => `<button type="button" class="btn-m3-text" data-wk-term-act="${act}"${extra}>${qcIcon(icon)}<span>${esc(label)}</span></button>`;
   const read = task && ownRead ? `<button type="button" class="btn-m3-text" data-own-read="${ownRead === 'ask' ? 'ask' : 'see'}" aria-haspopup="dialog">${qcIcon('auto_stories')}<span>${ownRead === 'ask' ? '下読みする' : '下読みを見る'}</span></button>` : '';
   return read + (task ? btn('detail', 'description', 'タスク詳細') : '')
     + (parent ? btn('parent', 'account_tree', '親タスクの詳細') : '')
     + (hub ? btn('hubinfo', 'info', 'hub の詳細') : '')
     + (ide ? btn('ide', 'code', 'IDE') : '')
-    + (close ? btn('close', 'tab_close', 'セッションを閉じる', closeWhy ? ` disabled title="${esc(closeWhy)}"` : ' title="worker のタブを閉じます（worktree は残ります）"') : '');
+    + (close ? btn('close', 'tab_close', 'セッションを閉じる', closeWhy ? ` disabled title="${esc(closeWhy)}"` : ' title="worker のタブを閉じます（worktree は残ります）"') : '')
+    // 「保存して閉じる待ち」: asked for, and the board closes the tab once the worker has written its state and ended its turn.
+    + (checkpointWait ? `<span class="m3-pill pill-warn" title="${esc(checkpointWait)}">${esc('保存して閉じる待ち')}</span>` : '');
 }
 
 /* The ⋯ button at the right end of the heading's button row and the small menu under it, for a worker's less common operations. `items` are
