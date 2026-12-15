@@ -20,21 +20,6 @@ pub struct Live {
     /// (a worker record or a saved session in a worktree). A task nobody works on yet holds no
     /// name, so fifty tasks in a backlog cannot use up the pool.
     pub targets: Vec<String>,
-    /// Names that have to move before any is given out: a link that was cut short (the process went
-    /// after the task was written into the session, or the move failed) left the name under the
-    /// worker's old key while the session already lives by its task.
-    pub moves: Vec<PersonaMove>,
-    /// The same cut-short links whose task is over (done or cancelled): there is nothing to move
-    /// the name to, so only the old key is dropped from the session, and the next sweep frees it.
-    pub orphans: Vec<PersonaMove>,
-}
-
-/// One such move: the item under `from` goes to `to`, and `worktree` is where the old key is dropped.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersonaMove {
-    pub from: String,
-    pub to: String,
-    pub worktree: String,
 }
 
 /// Work out `Live` from every board and worktree. An error when anything that decides it cannot
@@ -94,39 +79,15 @@ pub fn live_personas(root: &Path) -> Result<Live, String> {
             if saved.is_none() && !has_record {
                 continue;
             }
-            // Kept whether or not the session has a task yet: a link writes the task into the
-            // session before the name is carried over to it, and a sweep in between must not take
-            // the name that is about to move. Only the task's key is ever given a new name.
+            // The key of a worker with no task. Once the session has a task its name is the task's
+            // (the link carries it over), and the key is no longer kept.
             if let Some(saved) = &saved
+                && saved.task.is_none()
                 && let Some(key) = saved.other.get("personaKey").and_then(|v| v.as_str())
             {
                 live.retain.insert(key.to_string());
             }
-            let owner = persona_owner_of_worker(&nwo, path);
-            if let (Some(saved), Some(to)) = (&saved, &owner)
-                && saved.task.is_some()
-                && to.starts_with("task:")
-                && let Some(from) = saved.other.get("personaKey").and_then(|v| v.as_str())
-            {
-                // One checkout can be listed under two spellings of its path.
-                let found = PersonaMove {
-                    from: from.to_string(),
-                    to: to.clone(),
-                    worktree: wt.clone(),
-                };
-                // Only a task that is still live is a place for the name to go.
-                let list = match live.retain.contains(to) {
-                    true => &mut live.moves,
-                    false => &mut live.orphans,
-                };
-                if !list
-                    .iter()
-                    .any(|m| m.from == found.from && m.to == found.to)
-                {
-                    list.push(found);
-                }
-            }
-            workers.push(owner);
+            workers.push(persona_owner_of_worker(&nwo, path));
         }
     }
     // After every task is in: a worker is a target only while what it holds its name by is live.

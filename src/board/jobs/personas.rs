@@ -46,9 +46,8 @@ pub fn round(root: &std::path::Path) -> Round {
     if let Err(e) = sweep_personas(root) {
         eprintln!("personas: not swept: {e}");
     }
-    match assign_live_personas(root) {
-        Err(e) => eprintln!("personas: not assigned: {e}"),
-        Ok(warnings) => warnings.iter().for_each(|w| eprintln!("personas: {w}")),
+    if let Err(e) = assign_live_personas(root) {
+        eprintln!("personas: not assigned: {e}");
     }
     Round::Done
 }

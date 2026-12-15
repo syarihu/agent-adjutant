@@ -61,35 +61,6 @@ fn session_key(saved: &SavedSession) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Take `personaKey` (`key`) out of the worktree's saved session once its name has moved to the session's task,
-/// so that nothing keeps the old key alive. Under the session's lock, on the session as it is then:
-/// a session with no task keeps its key.
-pub fn drop_worker_persona_key(worktree: &Path, key: &str) -> Result<(), String> {
-    with_worker_session_lock(worktree, || -> Result<(), String> {
-        let Some(mut saved) = worker_session_checked(worktree)? else {
-            return Ok(());
-        };
-        // Only the session that was looked at: one that has changed since (another key, or no task
-        // yet) is left as it is.
-        if saved.task.is_none() || session_key(&saved).as_deref() != Some(key) {
-            return Ok(());
-        }
-        saved.other.remove(SESSION_KEY);
-        rewrite_worker_session(
-            worktree,
-            &saved,
-            saved.title.as_deref().unwrap_or(""),
-            saved.hub.as_deref(),
-            saved.task.as_deref(),
-            saved.model.as_deref(),
-            None,
-        )
-        .map(|_| ())
-    })?
-    // The worktree is gone: nothing to drop, and nothing is made.
-    .unwrap_or(Ok(()))
-}
-
 /// The key a worker's persona is held under, looked up and never made: its task when it has one
 /// (`nwo` and the worker's hub give the board that holds the task), else the key of its saved
 /// session. Whether the mode is on does not matter here.

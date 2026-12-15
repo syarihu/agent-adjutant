@@ -118,7 +118,7 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
     let owner = registry::persona_task_owner(&ctx.repo.slug, &linked.id);
     // Only on a board the address book has: the sweep reads a task's name from there, so a name on
     // the task of any other board would be freed at its next round.
-    match registry::persona_board_known(&ctx.state, &ctx.repo.slug, &ctx.repo.main, true) {
+    match registry::persona_board_known(&ctx.state, &ctx.repo.slug, worktree, true) {
         Ok(false) => {}
         Err(e) => warnings.push(format!("the worker's name was not looked at: {e}")),
         Ok(true) => {

@@ -12,12 +12,8 @@ use super::assign_live_personas;
 /// read): the mode stays on, and the periodic job tries again.
 pub fn switch_personas(root: &Path, enabled: bool) -> Result<Option<String>, String> {
     set_personas_enabled(root, enabled)?;
-    if enabled {
-        match assign_live_personas(root) {
-            Err(why) => return Ok(Some(why)),
-            Ok(warnings) if !warnings.is_empty() => return Ok(Some(warnings.join("; "))),
-            Ok(_) => {}
-        }
+    if enabled && let Err(why) = assign_live_personas(root) {
+        return Ok(Some(why));
     }
     Ok(None)
 }

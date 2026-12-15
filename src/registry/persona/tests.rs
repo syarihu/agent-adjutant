@@ -487,52 +487,6 @@ fn a_dangling_personas_json_is_a_pool_error_and_an_absent_one_means_file_stems()
     assert!(pool.items.is_empty());
 }
 
-#[test]
-fn the_icon_pool_is_kept_while_the_folder_is_as_it_was_and_seen_again_when_it_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("01.png"), png()).unwrap();
-    let path = dir.path().to_str();
-    assert!(persona_icon(path, "file:01.png").unwrap().is_some());
-    assert!(persona_icon(path, "file:02.png").unwrap().is_none());
-    // A new image changes the listing, and is served at once.
-    std::fs::write(dir.path().join("02.png"), png()).unwrap();
-    assert!(persona_icon(path, "file:02.png").unwrap().is_some());
-    // One taken away is no longer served.
-    std::fs::remove_file(dir.path().join("01.png")).unwrap();
-    assert!(persona_icon(path, "file:01.png").unwrap().is_none());
-    // A file made too big in place keeps its name; its size in the listing shows it, and it is out of the pool.
-    let mut big = png();
-    big.resize(1024 * 1024 + 1, 0);
-    std::fs::write(dir.path().join("02.png"), big).unwrap();
-    assert!(persona_icon(path, "file:02.png").unwrap().is_none());
-    // A names list appearing is seen.
-    std::fs::write(dir.path().join("personas.json"), "[{oops").unwrap();
-    assert!(persona_icon(path, "file:02.png").is_err());
-}
-
-#[test]
-fn dropping_a_key_makes_no_directory_and_only_touches_the_session_that_was_looked_at() {
-    let dir = tempfile::tempdir().unwrap();
-    let wt = dir.path().join("wt");
-    std::fs::create_dir_all(&wt).unwrap();
-    save_worker_session(&wt, "t", None, None, "sid", None, None).unwrap();
-    let key = ensure_worker_persona_key(&wt).unwrap().unwrap();
-    // No task yet: the key is kept. A task but another key: kept. The right key and a task: dropped.
-    drop_worker_persona_key(&wt, &key).unwrap();
-    assert_eq!(persona_session_owner(&wt), Some(key.clone()));
-    let saved = worker_session(&wt).unwrap();
-    rewrite_worker_session(&wt, &saved, "t", None, Some("t1"), None, None).unwrap();
-    drop_worker_persona_key(&wt, "worker:other").unwrap();
-    assert_eq!(persona_session_owner(&wt), Some(key.clone()));
-    drop_worker_persona_key(&wt, &key).unwrap();
-    assert_eq!(persona_session_owner(&wt), None);
-    // The checkout is removed between the look and the drop: nothing is made again.
-    std::fs::remove_dir_all(&wt).unwrap();
-    drop_worker_persona_key(&wt, &key).unwrap();
-    assert!(with_worker_session_lock(&wt, || ()).unwrap().is_none());
-    assert!(!wt.exists());
-}
-
 /// A file repaired in place keeps its name and its place in the listing; its size shows it.
 #[test]
 fn an_image_repaired_in_place_is_served_and_not_taken_for_the_oversized_file_it_was() {
@@ -545,4 +499,61 @@ fn an_image_repaired_in_place_is_served_and_not_taken_for_the_oversized_file_it_
     assert!(persona_icon(path, "file:01.png").unwrap().is_none());
     std::fs::write(dir.path().join("01.png"), png()).unwrap();
     assert!(persona_icon(path, "file:01.png").unwrap().is_some());
+}
+
+/// Taking the session lock makes no directory: a checkout that has gone stays gone.
+#[test]
+fn the_session_lock_makes_no_directory_in_a_checkout_that_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let wt = dir.path().join("wt");
+    std::fs::create_dir_all(wt.join(".claude")).unwrap();
+    assert!(with_worker_session_lock(&wt, || 1).unwrap().is_some());
+    std::fs::remove_dir_all(&wt).unwrap();
+    assert!(with_worker_session_lock(&wt, || 1).unwrap().is_none());
+    assert!(!wt.exists());
+}
+
+/// Every request reads the folder as it is: an unreadable list makes the route fail, and mending it
+/// makes the route serve again.
+#[test]
+fn an_unreadable_names_list_makes_the_icon_fail_and_mending_it_serves_the_image_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("01.png"), png()).unwrap();
+    let path = dir.path().to_str();
+    assert!(persona_icon(path, "file:01.png").unwrap().is_some());
+    std::fs::write(dir.path().join("personas.json"), "[{oops").unwrap();
+    assert!(persona_icon(path, "file:01.png").is_err());
+    std::fs::write(dir.path().join("personas.json"), "[]").unwrap();
+    assert!(persona_icon(path, "file:01.png").unwrap().is_some());
+}
+
+/// A second clone of a repository has the same board and is never visited by the sweep: a worker
+/// with no task standing in it is not eligible, where one in the registered checkout is.
+#[test]
+fn a_taskless_worker_in_a_clone_the_sweep_does_not_visit_is_not_eligible() {
+    let init = |dir: &Path| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    let root = tempfile::tempdir().unwrap();
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    init(a.path());
+    init(b.path());
+    let slug = crate::kernel::identity::slug_for("acme/widget", None);
+    std::fs::create_dir_all(root.path().join("boards")).unwrap();
+    std::fs::write(
+        root.path().join("boards").join(format!("{slug}.json")),
+        json!({"main": a.path(), "nwo": "acme/widget", "hub": null}).to_string(),
+    )
+    .unwrap();
+    assert!(persona_board_known(root.path(), &slug, a.path(), false).unwrap());
+    assert!(!persona_board_known(root.path(), &slug, b.path(), false).unwrap());
+    // A task's owner is seen through its board, wherever the worker stands.
+    assert!(persona_board_known(root.path(), &slug, b.path(), true).unwrap());
 }

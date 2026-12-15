@@ -8,3 +8,9 @@ pub fn personas_idle(root: &Path) -> Result<bool, String> {
     let book = Book::load(root)?;
     Ok(!book.enabled && book.assignments.is_empty())
 }
+
+/// Whether persona mode is on. For a caller that has nothing to do while it is off, and must not
+/// scan the machine to find that out.
+pub fn personas_enabled(root: &Path) -> Result<bool, String> {
+    Ok(Book::load(root)?.enabled)
+}

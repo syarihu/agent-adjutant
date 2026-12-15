@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::board::view::persona_roster;
-use crate::registry::{Context, personas_idle};
+use crate::registry::{Context, personas_enabled};
 
 use super::assign_live_personas;
 
@@ -13,17 +13,11 @@ use super::assign_live_personas;
 /// is on is not told "nobody" for want of a round of the board. A failure to hand names out is said
 /// in `error` beside whatever could be read.
 pub fn ask_personas(ctx: &Context, cwd: Option<&Path>) -> Value {
-    let ensured = match personas_idle(&ctx.state) {
-        // Nothing to hand out to, and nothing to scan for.
-        Ok(true) => Ok(()),
-        // A record that cannot be read is said by the roster itself.
-        Err(_) => Ok(()),
-        Ok(false) => {
-            assign_live_personas(&ctx.state).and_then(|warnings| match warnings.is_empty() {
-                true => Ok(()),
-                false => Err(warnings.join("; ")),
-            })
-        }
+    let ensured = match personas_enabled(&ctx.state) {
+        // Off: nothing to hand out to, and nothing to scan for. A record that cannot be read is said
+        // by the roster itself.
+        Ok(false) | Err(_) => Ok(()),
+        Ok(true) => assign_live_personas(&ctx.state),
     };
     let mut out = persona_roster(ctx, cwd);
     if let Err(e) = ensured

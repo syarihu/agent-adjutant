@@ -2,6 +2,25 @@ use super::{Planned, WorkerRequest, plan_launch, register_launch};
 use crate::registry;
 use std::path::Path;
 
+/// `dir` made a git repository, and (with `state`) registered as the checkout of acme/widget's board.
+fn repo_board(dir: &Path, state: Option<&Path>) {
+    let out = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    if let Some(state) = state {
+        let slug = crate::kernel::identity::slug_for("acme/widget", None);
+        std::fs::create_dir_all(state.join("boards")).unwrap();
+        std::fs::write(
+            state.join("boards").join(format!("{slug}.json")),
+            serde_json::json!({"main": dir, "nwo": "acme/widget", "hub": null}).to_string(),
+        )
+        .unwrap();
+    }
+}
+
 fn fresh(worktree: &Path) -> WorkerRequest {
     WorkerRequest {
         repo: Some("acme/widget".to_string()),
@@ -181,6 +200,10 @@ struct RestoreCwd(std::path::PathBuf);
 impl Drop for RestoreCwd {
     fn drop(&mut self) {
         let _ = std::env::set_current_dir(&self.0);
+        // A git that another test started while the process stood in the directory has the directory
+        // for its own and reads it as it starts; the tempdir is removed right after this drop, so give
+        // that a moment first or it fails with "Unable to read current working directory".
+        std::thread::sleep(std::time::Duration::from_millis(150));
     }
 }
 
@@ -471,7 +494,7 @@ fn registering_a_worker_gives_a_taskless_one_its_session_key_and_a_name_only_whi
     let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
         panic!("expected planned launch");
     };
-    registry::note_board(&launch.ctx.state, &launch.ctx.repo);
+    repo_board(dir.path(), Some(&launch.ctx.state));
     // Off: the key is made (it belongs to the session, whatever the mode) and nothing is named.
     let off = register_launch(&launch).unwrap();
     assert!(off.persona.is_none());
@@ -566,6 +589,7 @@ fn a_worker_on_a_board_the_address_book_lacks_is_given_no_name_for_the_sweep_to_
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
     let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    repo_board(dir.path(), None);
     registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
     let mut req = fresh(dir.path());
     req.resume = true;
@@ -600,7 +624,7 @@ fn a_taskless_launch_never_names_a_key_whose_session_has_a_task_by_now() {
         panic!("expected planned launch");
     };
     assert!(launch.task.is_none());
-    registry::note_board(&launch.ctx.state, &launch.ctx.repo);
+    repo_board(dir.path(), Some(&launch.ctx.state));
     registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
     // The link: the session now has a task (and still the key).
     let saved = registry::worker_session(dir.path()).unwrap();

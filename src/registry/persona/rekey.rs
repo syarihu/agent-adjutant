@@ -19,26 +19,3 @@ pub fn rekey_persona(root: &Path, from: &str, to: &str) -> Result<bool, String> 
         Ok((true, true))
     })
 }
-
-/// Several `rekey_persona` moves in one update, for a caller that worked them out from a look at the
-/// book at `generation`: if the book was written since, nothing moves and the caller looks again. A
-/// key that holds no item moves nothing. `true` inside is whether any item moved.
-pub fn rekey_personas_at(
-    root: &Path,
-    moves: &[(String, String)],
-    generation: u64,
-) -> Result<(super::ensure::Written, bool), String> {
-    update(root, false, |book| {
-        if book.generation != generation {
-            return Ok(((super::ensure::Written::Retry, false), false));
-        }
-        let mut moved = false;
-        for (from, to) in moves.iter().filter(|(from, to)| from != to) {
-            if let Some(item) = book.assignments.remove(from) {
-                book.assignments.insert(to.clone(), item);
-                moved = true;
-            }
-        }
-        Ok(((super::ensure::Written::Done, moved), moved))
-    })
-}
