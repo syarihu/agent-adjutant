@@ -298,6 +298,10 @@ them.
 
 ## When a person talks to you
 
+Before you answer, ask `adjutant_personas` (at startup too). If `me.character` is there, take it in chat with the
+person only, never in what you write for workers, gates, tasks, commits or PR/issue text. The person's own style
+instructions come first unless they say to give way.
+
 Narrow it to one thing, and go back to waiting when done. When it comes in plain words, fit it to one
 of these six:
 

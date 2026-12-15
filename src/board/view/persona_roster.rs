@@ -17,9 +17,20 @@ fn named(personas: &Personas, owner: &str) -> Value {
     )
 }
 
+/// `named`, and the `character` the person's own set gave it, when there is one: it is how the
+/// caller talks to the person, so only `me` carries it and nobody else's is handed out.
+fn named_with_character(personas: &Personas, owner: &str) -> Value {
+    let mut me = named(personas, owner);
+    if let Some(character) = personas.of(owner).and_then(|p| p.character.as_deref()) {
+        me["character"] = json!(character);
+    }
+    me
+}
+
 /// The caller's own persona (`me`, from the worktree `cwd` is in), the hub's, and those of the
 /// workers running for this hub. Names are for how you speak to somebody: every address stays the
-/// worktree and the hub id. Just `{enabled: false}` while the mode is off.
+/// worktree and the hub id. Just `{enabled: false}` while the mode is off. Only `me` may carry a
+/// `character` (left out when the person's set gave none, as with the built-in set).
 ///
 /// A record or folder that cannot be read is said in `error`, and no names come with it.
 pub fn persona_roster(ctx: &Context, cwd: Option<&Path>) -> Value {
@@ -42,7 +53,7 @@ pub fn persona_roster(ctx: &Context, cwd: Option<&Path>) -> Value {
     if ctx.repo.is_review() {
         let mut out = json!({
             "enabled": true,
-            "me": me_owner.map_or(Value::Null, |owner| named(&personas, &owner)),
+            "me": me_owner.map_or(Value::Null, |owner| named_with_character(&personas, &owner)),
             "hub": named(&personas, &hub_owner),
             "workers": [],
         });
@@ -53,7 +64,7 @@ pub fn persona_roster(ctx: &Context, cwd: Option<&Path>) -> Value {
     }
     let mut out = json!({
         "enabled": true,
-        "me": me_owner.map_or(Value::Null, |owner| named(&personas, &owner)),
+        "me": me_owner.map_or(Value::Null, |owner| named_with_character(&personas, &owner)),
         "hub": named(&personas, &hub_owner),
     });
     // The main checkout can have a running worker of its own (`worker-main`).

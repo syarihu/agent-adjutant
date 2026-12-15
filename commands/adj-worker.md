@@ -32,6 +32,11 @@ what to tell them, not the words to use.
   person. Never end a turn in `pr-bots` (§review-comments). `merge`: a PR handed to the hub to merge (brief's "Merge by" `hub`, §done).
 - The current cwd is that worktree. Plain `git` and relative paths are fine. `git -C <absolute
   path>` is not needed.
+- **Your character, when persona mode is on.** Ask `adjutant_personas` at the start and when you come back to
+  talk to the person. If `me.character` is there, take it (first person, tone) in what you say to the person at
+  this tab, the chat only. Never in code, comments, commits, PR/issue text, gates, card notes or what you send the
+  hub. Otherwise keep your usual style. Your own instructions (CLAUDE.md, AGENTS.md) that fix a speaking style
+  come first unless they say to give way to it. It changes only how you speak, not the language.
 - **Do not use `EnterWorktree`.** You are already inside.
 - **`isolation: worktree` is forbidden.** It digs another worktree under the one you are standing
   in. Sub-agents work in the current cwd too.

@@ -21,6 +21,9 @@ pub struct PoolItem {
     pub key: String,
     pub name: String,
     pub name_en: String,
+    /// How the person wants the agent to talk to them (first person, tone, personality), from
+    /// their own `personas.json`. Never set for the built-in set.
+    pub character: Option<String>,
     pub icon: Icon,
 }
 
@@ -103,6 +106,7 @@ pub(super) fn built_in() -> Vec<PoolItem> {
             key: format!("builtin:{n}"),
             name: (*name).to_string(),
             name_en: (*name_en).to_string(),
+            character: None,
             icon: Icon::Shape {
                 shape: SHAPES[n % SHAPES.len()],
                 color: COLORS[n / SHAPES.len()],

@@ -1298,6 +1298,115 @@ fn adjutant_personas_is_off_by_default_and_names_the_hub_once_the_mode_is_on() {
     );
 }
 
+/// `me` is the only entry that carries the `character` of the person's own set.
+#[test]
+fn adjutant_personas_gives_the_callers_character_in_me_and_to_nobody_else() {
+    let faces = tempfile::tempdir().unwrap();
+    for file in ["01.png", "02.png"] {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&[0; 16]);
+        std::fs::write(faces.path().join(file), png).unwrap();
+    }
+    std::fs::write(
+        faces.path().join("personas.json"),
+        serde_json::json!([
+            {"file": "01.png", "name": "くり", "nameEn": "Kuri", "character": "Calm. Says \"I\"."},
+            {"file": "02.png", "name": "かや", "nameEn": "Kaya", "character": "Brisk."},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let config = QUIET.replacen(
+        '{',
+        &format!(
+            "{{\"personaDir\": {},",
+            serde_json::json!(faces.path().to_str().unwrap())
+        ),
+        1,
+    );
+    let fixture = Fixture::new(&config);
+    let call = |cwd: &str| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": "adjutant_personas", "arguments": {"cwd": cwd}}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let slug = {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": "adjutant_hub_status", "arguments": {}}),
+            )],
+        );
+        tool_result(&replies[0])["slug"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {
+            format!("hub:{slug}"): "file:01.png",
+            "worker:abc123": "file:02.png",
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let on = call(fixture.repo.to_str().unwrap());
+    assert_eq!(on["error"], serde_json::Value::Null, "{on}");
+    assert_eq!(
+        on["me"],
+        serde_json::json!({"name": "くり", "nameEn": "Kuri", "character": "Calm. Says \"I\"."})
+    );
+    assert_eq!(
+        on["hub"],
+        serde_json::json!({"name": "くり", "nameEn": "Kuri"})
+    );
+
+    // A worker holding the second persona (a record that is there, and a saved session with its
+    // key): from its worktree `me` is the worker with its own character, and the hub and the
+    // workers entry carry none.
+    let wt = linked_worktree(&fixture, "wid-1");
+    std::fs::create_dir_all(wt.join(".claude")).unwrap();
+    std::fs::write(
+        wt.join(".claude").join("adjutant-worker.json"),
+        serde_json::json!({"pid": 1, "title": "t"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        wt.join(".claude").join("adjutant-session.json"),
+        serde_json::json!({"sessionId": "sid-1", "title": "t", "personaKey": "worker:abc123"})
+            .to_string(),
+    )
+    .unwrap();
+    let from_worker = call(wt.to_str().unwrap());
+    assert_eq!(
+        from_worker["error"],
+        serde_json::Value::Null,
+        "{from_worker}"
+    );
+    assert_eq!(
+        from_worker["me"],
+        serde_json::json!({"name": "かや", "nameEn": "Kaya", "character": "Brisk."})
+    );
+    assert_eq!(
+        from_worker["hub"],
+        serde_json::json!({"name": "くり", "nameEn": "Kuri"})
+    );
+    let workers = from_worker["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 1, "{from_worker}");
+    assert_eq!(workers[0]["name"], "かや");
+    assert!(workers[0].get("character").is_none(), "{from_worker}");
+}
+
 /// What a worker sends carries the key its persona is held under, and `from` stays as it was.
 #[test]
 fn a_message_from_a_worker_carries_its_sender_key_and_from_is_not_changed() {

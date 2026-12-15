@@ -10,6 +10,8 @@ use std::path::Path;
 pub const MAX_IMAGE_BYTES: u64 = 1024 * 1024;
 pub const MAX_IMAGES: usize = 200;
 const MAX_NAME_CHARS: usize = 32;
+/// A character is a few lines of how to talk, and it is sent to an agent on every ask.
+const MAX_CHARACTER_CHARS: usize = 400;
 
 /// The content type of an image file of the pool, from its name and then checked against its
 /// first bytes. SVG is not in the list on purpose: it can carry script.
@@ -139,17 +141,22 @@ fn read(dir: &Path) -> Result<Pool, String> {
             .and_then(|s| s.to_str())
             .unwrap_or(&file)
             .to_string();
-        let (name, name_en) = match names.get(&file) {
-            Some((name, name_en)) => (
-                name.clone(),
-                name_en.clone().unwrap_or_else(|| name.clone()),
+        let (name, name_en, character) = match names.get(&file) {
+            Some(listed) => (
+                listed.name.clone(),
+                listed
+                    .name_en
+                    .clone()
+                    .unwrap_or_else(|| listed.name.clone()),
+                listed.character.clone(),
             ),
-            None => (stem.clone(), stem),
+            None => (stem.clone(), stem, None),
         };
         items.push(PoolItem {
             key: format!("file:{file}"),
             name,
             name_en,
+            character,
             icon: Icon::File { file },
         });
     }
@@ -163,11 +170,35 @@ fn read(dir: &Path) -> Result<Pool, String> {
     })
 }
 
-type Names = HashMap<String, (String, Option<String>)>;
+/// What `personas.json` says about one image.
+struct Listed {
+    name: String,
+    name_en: Option<String>,
+    character: Option<String>,
+}
 
-/// `personas.json` of the folder: `[{"file", "name", "nameEn"}]`. Absent is fine; one that is
-/// there and cannot be parsed is an error, so a typo is not read as "no names". An entry that
-/// does not name a plain file, or has no usable name, is skipped and said.
+type Names = HashMap<String, Listed>;
+
+/// A `character` the agent can be given: text of 1 to 400 characters once trimmed, with no control
+/// character but a line break or a tab. A Windows line break (`\r\n`) is stored as `\n`; a lone
+/// `\r` makes the value unusable, since printed to a terminal it would overwrite the text before
+/// it. Newlines are kept, since a few lines is the point.
+fn clean_character(v: &Value) -> Option<String> {
+    let text = v.as_str()?.replace("\r\n", "\n");
+    let text = text.trim();
+    (!text.is_empty()
+        && text.chars().count() <= MAX_CHARACTER_CHARS
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t')))
+    .then(|| text.to_string())
+}
+
+/// `personas.json` of the folder: `[{"file", "name", "nameEn", "character"}]`. Absent is fine; one
+/// that is there and cannot be parsed is an error, so a typo is not read as "no names". An entry
+/// that does not name a plain file, or has no usable name, is skipped and said. A `character` that
+/// is there and not usable is dropped and said, and the entry keeps its name: a style is a
+/// bonus, and a bad one is no reason to lose the name.
 fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
     let path = dir.join("personas.json");
     let text = match std::fs::read_to_string(&path) {
@@ -215,9 +246,23 @@ fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
             warnings.push(format!("personas.json: {file} has no usable `name`"));
             continue;
         };
+        let character = match entry.get("character") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let character = clean_character(v);
+                if character.is_none() {
+                    warnings.push(format!("personas.json: {file} has an unusable `character`"));
+                }
+                character
+            }
+        };
         names.insert(
             file.to_string(),
-            (name, entry.get("nameEn").and_then(clean)),
+            Listed {
+                name,
+                name_en: entry.get("nameEn").and_then(clean),
+                character,
+            },
         );
     }
     Ok(names)

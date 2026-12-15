@@ -45,6 +45,12 @@ fn render(roster: &Value) -> String {
                 out.push_str(&format!("{label}: {name}\n"));
             }
         }
+        if let Some(character) = roster["me"]["character"].as_str() {
+            out.push_str("your character:\n");
+            for line in character.lines() {
+                out.push_str(&format!("  {line}\n"));
+            }
+        }
         for worker in roster["workers"].as_array().into_iter().flatten() {
             let task = worker["task"].as_str().unwrap_or("-");
             out.push_str(&format!(
@@ -78,5 +84,19 @@ mod tests {
             "persona mode is on\nyou: どんぐり (donguri)\nworker: つらら (tsurara) (task t-1) /wt/a\n"
         );
         assert_eq!(render(&json!({"enabled": false})), "persona mode is off\n");
+    }
+
+    #[test]
+    fn the_callers_character_follows_its_name_line_by_line() {
+        let text = render(&json!({
+            "enabled": true,
+            "me": {"name": "くり", "nameEn": "Kuri", "character": "I say \"I\".\nShort and calm."},
+            "hub": null,
+            "workers": [],
+        }));
+        assert_eq!(
+            text,
+            "persona mode is on\nyou: くり (Kuri)\nyour character:\n  I say \"I\".\n  Short and calm.\n"
+        );
     }
 }
