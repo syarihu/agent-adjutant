@@ -892,8 +892,9 @@ fn session_checkpoint(
             .is_some_and(|id| !id.is_empty()),
         // The session is started again from the saved one's hub, task and model: with none
         // saved, closing would lose the conversation with no way back from the note.
-        crate::registry::worker_session(Path::new(worktree))
-            .is_some_and(|saved| saved.task.as_deref() == task_id),
+        task_id.is_some_and(|id| {
+            crate::lifecycle::worker::saved_session_fits(Path::new(worktree), id)
+        }),
         board::checkpoint_close_refusal(poll.settings).is_none(),
         board::checkpoint_start_refusal(poll.settings).is_none(),
     )

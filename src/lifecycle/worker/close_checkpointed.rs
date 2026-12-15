@@ -50,18 +50,15 @@ pub struct CheckpointOutcome {
 /// its turn, wake the ones that ended their turn without it, and take back the requests that
 /// have waited too long.
 ///
-/// One task's trouble does not stop the others. Only what happened is returned: a request that
-/// is still waiting on the worker is not an outcome.
-pub fn close_checkpointed(ctx: &Context) -> Vec<CheckpointOutcome> {
-    if !task::list(&ctx.state, &ctx.repo.slug)
-        .iter()
-        .any(|t| t.checkpoint.as_ref().is_some_and(Checkpoint::is_pending))
-    {
-        return Vec::new();
-    }
-    close_checkpointed_with(
+/// `candidates` are the tasks of the hub that had a request pending when the caller listed them (the
+/// resident job has just listed them to find the boards with work, and does not list again); each is
+/// read again before anything is done to it. One task's trouble does not stop the others. Only
+/// what happened is returned: a request that is still waiting on the worker is not an outcome.
+pub fn close_checkpointed(ctx: &Context, candidates: &[Task]) -> Vec<CheckpointOutcome> {
+    close_candidates_with(
         ctx,
         now_secs(),
+        candidates,
         &|worktree| registry::worker_agent_session(&ctx.state, &ProcessTable::each(), worktree),
         &|worktree| close(&ctx.settings, worktree, false),
         &|worktree, subject| mail::wake_worker(ctx, worktree, subject, true, false),
@@ -70,6 +67,7 @@ pub fn close_checkpointed(ctx: &Context) -> Vec<CheckpointOutcome> {
 
 /// `close_checkpointed`, with the time, the way a worker's ledger row is found, the way its
 /// tab is closed and the way it is woken handed in.
+#[cfg(test)]
 pub(crate) fn close_checkpointed_with(
     ctx: &Context,
     now: i64,
@@ -77,8 +75,21 @@ pub(crate) fn close_checkpointed_with(
     close: &dyn Fn(&Path) -> Result<WorkerClose, String>,
     wake: &dyn Fn(&Path, &str) -> Reached,
 ) -> Vec<CheckpointOutcome> {
+    let listed = task::list(&ctx.state, &ctx.repo.slug);
+    close_candidates_with(ctx, now, &listed, row, close, wake)
+}
+
+/// `close_checkpointed_with` over tasks the caller already listed.
+pub(crate) fn close_candidates_with(
+    ctx: &Context,
+    now: i64,
+    candidates: &[Task],
+    row: &dyn Fn(&Path) -> Option<AgentSession>,
+    close: &dyn Fn(&Path) -> Result<WorkerClose, String>,
+    wake: &dyn Fn(&Path, &str) -> Reached,
+) -> Vec<CheckpointOutcome> {
     let mut outcomes = Vec::new();
-    for listed in task::list(&ctx.state, &ctx.repo.slug) {
+    for listed in candidates {
         if !listed
             .checkpoint
             .as_ref()

@@ -81,7 +81,12 @@ pub fn resume_worker(
         parts.push(format!("--model={m}"));
     }
     let name_it = title_command(&ctx.settings, title);
-    open_worker_tab(
+    let to_use = super::start_from_checkpoint::checkpoint_to_use(
+        ctx,
+        std::path::Path::new(&worktree),
+        dry_run,
+    );
+    let opened = open_worker_tab(
         ctx,
         &worktree,
         &SpawnRequest {
@@ -91,8 +96,9 @@ pub fn resume_worker(
             title_command: name_it.as_deref(),
         },
         dry_run,
-    )
-    .map(Started::Opened)
+    )?;
+    super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
+    Ok(Started::Opened(opened))
 }
 
 /// The worktree a worker runs in: the one named, or — for `--resume`, typed by a person

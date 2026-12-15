@@ -698,7 +698,14 @@ impl Checkpoint {
             && self
                 .worktree
                 .as_deref()
-                .is_some_and(|named| std::path::Path::new(named).is_dir())
+                // Gone only when the lookup says so: any other failure (a permission, a slow
+                // mount) is not an absence and keeps the block.
+                .is_some_and(|named| {
+                    !matches!(
+                        std::fs::metadata(named),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                    )
+                })
     }
 
     /// The session was closed on this note and no worker has been started since.

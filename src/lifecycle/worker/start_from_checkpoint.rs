@@ -11,7 +11,8 @@ use crate::task;
 /// The context of the hub `saved` was dispatched by and the task whose saved state a new session
 /// in `worktree` would start from: the one `saved` names, when that task's checkpoint was closed
 /// on, belongs to this worktree and has not been used since. The one lookup behind the note
-/// `adj work --resume` prints and the marking `register_launch` does, so the two never disagree.
+/// `adj work --resume` prints and the marking `start` and `resume_worker` do, so the two never
+/// disagree.
 /// `None` when there is none, and when it cannot be read.
 pub fn unused_checkpoint_of(
     ctx: &Context,
@@ -44,8 +45,8 @@ pub fn unused_checkpoint(ctx: &Context, worktree: &Path) -> Option<String> {
 /// `ctx` addresses the hub the saved session was dispatched by (the caller reads it from the
 /// session) and carries the settings as they are now. Every refusal is made before the note is
 /// written or a slot is taken. A start that finds `maxWorkers` reached comes back as
-/// `Started::Full` and marks nothing used; one that opened the tab marks the checkpoint used,
-/// which any start in the worktree does as well once it registers (`register_launch`).
+/// `Started::Full` and marks nothing used; one whose start went through marks the checkpoint used, as
+/// `start` does for any start in the worktree.
 pub fn start_from_checkpoint(
     ctx: &Context,
     worktree: &str,
@@ -82,13 +83,34 @@ pub fn start_from_checkpoint(
         return start(ctx, &request(ctx, &worktree, &saved), true);
     }
     task::write_checkpoint_file(&worktree, &record, saved.hub.as_deref())?;
-    let started = start(ctx, &request(ctx, &worktree, &saved), false)?;
-    if matches!(started, Started::Opened(_)) {
-        // The tab is open: that is what "used" means, whatever the agent in it does next.
-        // Best effort, as in `register_launch`, which marks it again.
-        let _ = task::note_checkpoint_used(ctx, &task_id, &worktree);
+    // `start` marks the checkpoint used once the tab is open, as it does for any start here.
+    start(ctx, &request(ctx, &worktree, &saved), false)
+}
+
+/// The checkpoint a start in `worktree` is about to make use of, found before the start: the
+/// session saved there is replaced by the new worker's own once it registers, which can be before
+/// the start has returned. `None` on a dry run (nothing starts) and when there is none.
+pub(super) fn checkpoint_to_use(
+    ctx: &Context,
+    worktree: &Path,
+    dry_run: bool,
+) -> Option<(Context, String)> {
+    if dry_run {
+        return None;
     }
-    Ok(started)
+    let saved = registry::worker_session(worktree)?;
+    unused_checkpoint_of(ctx, &saved, worktree)
+}
+
+/// Mark what `checkpoint_to_use` found as used. Called only once the start is known to have
+/// gone through: the tab opened and, where the terminal can watch it, the worker stayed up (a
+/// start that fails leaves the checkpoint to be started from again). A terminal that cannot
+/// watch the start counts as gone through when it opened. Best effort: a record that cannot
+/// be written leaves the offer up, which is a nuisance and not a wrong start.
+pub(super) fn mark_used(found: Option<(Context, String)>, worktree: &Path) {
+    if let Some((of_hub, task_id)) = found {
+        let _ = task::note_checkpoint_used(&of_hub, &task_id, worktree);
+    }
 }
 
 fn request(ctx: &Context, worktree: &Path, saved: &registry::SavedSession) -> StartRequest {

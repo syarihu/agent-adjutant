@@ -984,7 +984,7 @@ wake line, read the outbox as §gate-answer says):
    ```
 
    - `phase`: what `adj phase` says now (one of the names `adj phase --set` takes). `section`: the
-     id of the section of this procedure you are working from (lowercase letters, digits and `-`).
+     id of the section of this procedure you are working from (one `adj skill adj-worker --section` takes; a phase name like `pr-bots` is not one).
      Both are optional; leave out what you do not have. `adj task checkpoint` refuses anything else.
    - `waitingOn` is a gate id in quotes, or the word `null` without quotes when you wait on none;
      the key may be left out.

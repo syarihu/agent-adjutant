@@ -3404,8 +3404,12 @@ fn a_note_is_held_to_what_the_commands_that_use_it_accept() {
             "phase `adj phase --set` takes",
         ),
         (r#"{"remaining":"x","phase":"plan; rm -rf /"}"#, "phase"),
-        (r#"{"remaining":"x","section":"Bad Section"}"#, "section id"),
-        (r#"{"remaining":"x","section":"a/b"}"#, "section id"),
+        (
+            r#"{"remaining":"x","section":"Bad Section"}"#,
+            "not a section",
+        ),
+        (r#"{"remaining":"x","section":"pr-bots"}"#, "implement"),
+        (r#"{"remaining":"x","section":"a/b"}"#, "not a section"),
         (r#"{"remaining":"x","waitingOn":"g1; echo"}"#, "gate id"),
     ] {
         let err = ok(json).unwrap_err();
@@ -3468,4 +3472,30 @@ fn an_unused_checkpoint_whose_worktree_is_gone_blocks_nothing() {
     drop(gone);
     assert!(request_refusal(&record, "/tmp/b").is_none());
     begin_checkpoint(&ctx, &task.id, "s2", "/tmp/b").unwrap();
+}
+
+#[test]
+fn the_request_reserves_its_own_wake_so_the_job_cannot_wake_the_worker_too() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    begin_checkpoint(&ctx, &task.id, "s1", "/tmp/wt").unwrap();
+    let cp = checkpoint_of(&ctx, &task.id).unwrap();
+    assert!(cp.wake_tried_at.is_some() && cp.wake_tried_at == cp.requested_at);
+}
+
+#[test]
+fn only_a_worktree_the_lookup_says_is_not_there_stops_blocking() {
+    let cp = Checkpoint {
+        requested_at: Some("20260101T000000Z".to_string()),
+        closed_at: Some("20260101T000200Z".to_string()),
+        // Under a file: the lookup fails, but not with "not found".
+        worktree: Some("/etc/hosts/inside".to_string()),
+        ..Checkpoint::default()
+    };
+    assert!(cp.blocks(std::path::Path::new("/tmp/elsewhere")));
+    let gone = Checkpoint {
+        worktree: Some("/tmp/adjutant-surely-not-here-0f3a".to_string()),
+        ..cp
+    };
+    assert!(!gone.blocks(std::path::Path::new("/tmp/elsewhere")));
 }

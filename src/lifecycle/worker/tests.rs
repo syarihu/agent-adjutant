@@ -462,10 +462,9 @@ fn registering_a_launch_records_the_agent_and_runner_it_started_on() {
 // ── checkpoint ───────────────────────────────────────────────────────
 
 mod checkpoint {
-    use super::RestoreCwd;
     use crate::lifecycle::worker::{
-        CheckpointStep, Planned, Started, WithdrawnBecause, WorkerClose, WorkerRequest,
-        close_checkpointed_with, plan_launch, register_launch, request_checkpoint_with,
+        CheckpointStep, StartRequest, Started, WithdrawnBecause, WorkerClose,
+        close_checkpointed_with, request_checkpoint_with, resume_worker, start,
         start_from_checkpoint,
     };
     use crate::mail::{self, Reached};
@@ -831,6 +830,46 @@ mod checkpoint {
     }
 
     #[test]
+    fn the_job_does_not_wake_while_the_request_is_still_waking() {
+        let f = fixture();
+        // The request is visible (as `begin_checkpoint` leaves it) and its own wake has not
+        // been recorded yet.
+        task::begin_checkpoint(&f.ctx, &f.task, "s1", &f.wt().to_string_lossy()).unwrap();
+        let (outcomes, _, woken) = pass(
+            &f,
+            now() + 5,
+            Some(row("s1", AgentStatus::Done, now() - 100)),
+        );
+        assert!(outcomes.is_empty() && woken == 0);
+    }
+
+    #[test]
+    fn a_saved_session_of_another_hub_than_the_workers_is_refused() {
+        let f = fixture();
+        // The worker reports to no parent hub; the saved session says one.
+        registry::save_worker_session(
+            f.wt(),
+            "T",
+            Some("ALPHA-1"),
+            Some(&f.task),
+            "c1",
+            None,
+            None,
+        )
+        .unwrap();
+        let err = ask(&f).unwrap_err();
+        assert!(
+            err.contains("no saved session for this worker's task"),
+            "{err}"
+        );
+        assert!(f.checkpoint().is_none());
+        assert!(!crate::lifecycle::worker::saved_session_fits(
+            f.wt(),
+            &f.task
+        ));
+    }
+
+    #[test]
     fn a_running_turn_is_not_woken() {
         let f = fixture();
         ask_with(&f, held()).unwrap();
@@ -894,7 +933,7 @@ mod checkpoint {
         registry::unregister_worker(f.wt()).unwrap();
     }
 
-    const SPAWN_ONLY: &str = r#"{"repos": {}, "terminal": {"spawn": "true {command}"}}"#;
+    const SPAWN_ONLY: &str = r#"{"repos": {}, "terminal": {"spawn": "true {cwd} {command}"}}"#;
 
     #[test]
     fn starting_from_a_checkpoint_returns_under_the_original_hub_with_a_fresh_conversation() {
@@ -972,7 +1011,7 @@ mod checkpoint {
     #[test]
     fn a_start_that_finds_the_worker_limit_reached_marks_nothing_used() {
         let mut f = fixture_with(
-            r#"{"repos": {}, "maxWorkers": 1, "terminal": {"spawn": "true {command}"}}"#,
+            r#"{"repos": {}, "maxWorkers": 1, "terminal": {"spawn": "true {cwd} {command}"}}"#,
             None,
         );
         // The checkout's own worker fills the only place.
@@ -1004,51 +1043,97 @@ mod checkpoint {
         assert!(!f.wt().join(".claude/adjutant-checkpoint.md").exists());
     }
 
-    fn launch_in(f: &Fixture, dir: &Path, task: Option<&str>, resume: bool) {
-        let Ok(Planned::Launch(launch)) = plan_launch(&WorkerRequest {
-            repo: Some("acme/widget".to_string()),
-            hub: None,
-            worktree: Some(dir.to_string_lossy().to_string()),
-            title: Some("T".to_string()),
-            task: task.map(str::to_string),
-            prompt: None,
-            resume,
-            model: None,
-        }) else {
-            panic!("nothing is running, so this has to plan a launch");
-        };
-        let _ = f;
-        register_launch(&launch).unwrap();
+    /// Starts a worker in `dir` the way `adj work` does, with a spawn that does nothing.
+    fn start_in(f: &Fixture, dir: &Path, task: Option<&str>) -> Result<Started, String> {
+        start(
+            &f.ctx,
+            &StartRequest {
+                worktree: dir.to_string_lossy().to_string(),
+                title: "T".to_string(),
+                task: task.map(str::to_string),
+                prompt: None,
+                repo: Some("acme/widget".to_string()),
+                model: None,
+            },
+            false,
+        )
+    }
+
+    fn resume_in(f: &Fixture, dir: &Path) -> Result<Started, String> {
+        resume_worker(
+            &f.ctx,
+            Some("acme/widget"),
+            None,
+            &dir.to_string_lossy(),
+            "",
+            None,
+            false,
+            None,
+        )
     }
 
     #[test]
-    fn any_other_start_in_the_worktree_after_the_close_marks_the_checkpoint_used() {
-        // A plain start, a resume, a start with no task and a start for another task: the
+    fn a_start_that_opened_marks_the_checkpoint_used_whatever_task_it_is_for() {
+        // A plain start, a start with no task, a start for another task and a `--resume`: the
         // checkpoint is the worktree's, whatever the worker that comes is for.
-        for (resume, task) in [(false, true), (true, true), (false, false)] {
-            let f = fixture();
+        for how in 0..4 {
+            let f = fixture_with(SPAWN_ONLY, None);
             closed_checkpoint(&f, None);
-            let _cwd = RestoreCwd(std::env::current_dir().unwrap());
-            launch_in(&f, f.wt(), task.then_some(f.task.as_str()), resume);
-            assert!(
-                f.checkpoint().unwrap().used_at.is_some(),
-                "resume = {resume}, task = {task}"
-            );
+            let started = match how {
+                0 => start_in(&f, f.wt(), Some(&f.task)),
+                1 => start_in(&f, f.wt(), None),
+                2 => start_in(&f, f.wt(), Some("some-other-task")),
+                _ => resume_in(&f, f.wt()),
+            };
+            assert!(matches!(started.unwrap(), Started::Opened(_)), "case {how}");
+            assert!(f.checkpoint().unwrap().used_at.is_some(), "case {how}");
         }
-        let f = fixture();
+    }
+
+    #[test]
+    fn a_start_whose_launch_fails_leaves_the_checkpoint_to_be_started_from_again() {
+        let failing = r#"{"repos": {}, "terminal": {"spawn": "false {cwd} {command}"}}"#;
+        let f = fixture_with(failing, None);
         closed_checkpoint(&f, None);
-        let _cwd = RestoreCwd(std::env::current_dir().unwrap());
-        launch_in(&f, f.wt(), Some("some-other-task"), false);
-        assert!(f.checkpoint().unwrap().used_at.is_some());
+        assert!(start_in(&f, f.wt(), Some(&f.task)).is_err());
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+        assert!(resume_in(&f, f.wt()).is_err());
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+        assert!(start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false).is_err());
+        let cp = f.checkpoint().unwrap();
+        assert!(cp.is_unused(), "{cp:?}");
+    }
+
+    #[test]
+    fn a_dry_run_start_and_one_turned_away_for_a_slot_mark_nothing() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let dry = start(
+            &f.ctx,
+            &StartRequest {
+                worktree: f.wt().to_string_lossy().to_string(),
+                title: "T".to_string(),
+                task: None,
+                prompt: None,
+                repo: None,
+                model: None,
+            },
+            true,
+        )
+        .unwrap();
+        assert!(matches!(dry, Started::Opened(_)));
+        assert!(f.checkpoint().unwrap().used_at.is_none());
     }
 
     #[test]
     fn a_start_of_the_same_task_in_another_worktree_leaves_the_checkpoint_alone() {
-        let f = fixture();
+        let f = fixture_with(SPAWN_ONLY, None);
         closed_checkpoint(&f, None);
         let other = tempfile::tempdir().unwrap();
-        let _cwd = RestoreCwd(std::env::current_dir().unwrap());
-        launch_in(&f, other.path(), Some(&f.task), false);
+        assert!(matches!(
+            start_in(&f, other.path(), Some(&f.task)).unwrap(),
+            Started::Opened(_)
+        ));
         assert!(f.checkpoint().unwrap().used_at.is_none());
     }
 

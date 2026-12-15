@@ -36,6 +36,32 @@ pub(super) fn presence(worktree: &Path) -> Presence {
     }
 }
 
+/// Whether the session saved in `worktree` is one a new session can be started from for the
+/// worker running there: it names the worker's own task, and the hub the worker reports to (its
+/// record's), so `--from-checkpoint` looks for the note in the hub it was written in. With no
+/// worker record (a stopped worker) the task alone is compared; one that cannot be read fits
+/// nothing.
+pub fn saved_session_fits(worktree: &Path, task_id: &str) -> bool {
+    let Some(saved) = registry::worker_session(worktree) else {
+        return false;
+    };
+    if saved.task.as_deref() != Some(task_id) {
+        return false;
+    }
+    let clean = |hub: Option<&str>| {
+        hub.map(str::trim)
+            .filter(|hub| !hub.is_empty())
+            .map(str::to_string)
+    };
+    match registry::read_worker_record(worktree) {
+        registry::Recorded::Found(record) => {
+            clean(record.hub.as_deref()) == clean(saved.hub.as_deref())
+        }
+        registry::Recorded::Absent => true,
+        registry::Recorded::Unreadable => false,
+    }
+}
+
 /// The subject of the request in the worker's outbox.
 pub const CHECKPOINT_SUBJECT: &str = "[checkpoint] write your checkpoint, then end your turn";
 
@@ -55,8 +81,8 @@ pub fn checkpoint_request_body(task_id: &str) -> String {
          \"files\": [\"<files that matter>\"]}}\n\
          EOF\n\
          ```\n\n\
-         `phase` is one of the names `adj phase --set` takes, `section` is a plain section id (like \
-         `implement`), and `waitingOn` is the id of the gate you are waiting on in quotes, or the \
+         `phase` is one of the names `adj phase --set` takes, `section` is an adj-worker section id (like \
+         `implement`; not a phase name such as `pr-bots`), and `waitingOn` is the id of the gate you are waiting on in quotes, or the \
          word null without quotes when you wait on none (leave the key out if unsure). \
          `phase` and `section` may be left out.\n\n\
          2. Clear this message from the outbox (`adj outbox --clear`).\n\
@@ -105,9 +131,7 @@ pub(crate) fn request_checkpoint_with(
     // model: with none saved (a runner with no {sessionId}), or one that names another task than
     // the worker's (a `--resume --task B` over a session saved for A), the note would not be the
     // one a new session starts from.
-    if registry::worker_session(worktree)
-        .is_none_or(|saved| saved.task.as_deref() != Some(&task_id))
-    {
+    if !saved_session_fits(worktree, &task_id) {
         return Err(
             "no saved session for this worker's task is recorded for this worktree, so a new session could not be started from the checkpoint"
                 .to_string(),

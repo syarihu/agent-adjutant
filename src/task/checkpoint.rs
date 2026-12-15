@@ -69,14 +69,20 @@ impl CheckpointNote {
                 crate::registry::PHASES.join(", ")
             ));
         }
-        if let Some(section) = note.section.as_deref()
-            && !(section
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
-        {
-            return Err(format!(
-                "\"section\" has to be a section id of the procedure (lowercase letters, digits and -): {section}"
-            ));
+        if let Some(section) = note.section.as_deref() {
+            // The ids `adj skill adj-worker --section` takes: `pr-bots` is a phase, not one.
+            let known: Vec<&str> = crate::kernel::prompts::find("adj-worker")
+                .map(|prompt| crate::kernel::prompts::parts(prompt).1)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+            if !known.contains(&section) {
+                return Err(format!(
+                    "\"section\" is not a section of the adj-worker procedure: {section} (one of {})",
+                    known.join(", ")
+                ));
+            }
         }
         if let Some(gate) = note.waiting_on.as_deref()
             && !is_gate_id(gate)
@@ -176,8 +182,13 @@ pub fn begin_checkpoint(
             return Err(why);
         }
         let before = slot.take();
+        let requested = store::stamp();
         *slot = Some(Checkpoint {
-            requested_at: Some(store::stamp()),
+            requested_at: Some(requested.clone()),
+            // The request's own wake is the first try: reserved here, in the update that makes
+            // the request visible, so the board's job cannot wake the worker too while the
+            // request is still waking it.
+            wake_tried_at: Some(requested),
             session_id: Some(session_id.to_string()),
             worktree: Some(worktree.to_string()),
             extra: before

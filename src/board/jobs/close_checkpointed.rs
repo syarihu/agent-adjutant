@@ -11,22 +11,23 @@ use crate::lifecycle::worker::{
     CheckpointOutcome, CheckpointStep, WithdrawnBecause, close_checkpointed,
 };
 use crate::registry::Context;
+use crate::task::Task;
 
 /// How often the requests are looked at. A pass with nothing pending reads the task records and
 /// no more.
 pub const CLOSE_CHECKPOINTED_EVERY: Duration = Duration::from_secs(3);
 
-/// Work the requests for as long as the process lives. `boards` is asked each round, so a board
+/// Work the requests for as long as the process lives. `boards` (each with its tasks that have a request pending, listed once) is asked each round, so a board
 /// the address book gained since is looked at too. What could not be done is said on stderr once
 /// for each different thing: the same failure every three seconds would bury the rest.
-pub fn run(boards: impl Fn() -> Vec<Context>) {
+pub fn run(boards: impl Fn() -> Vec<(Context, Vec<Task>)>) {
     let mut said: Option<String> = None;
     loop {
         // A round that panics is a failed round, not the end of the job, as in `sweep_gates`.
         let failures = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut failures = Vec::new();
-            for ctx in boards() {
-                for outcome in close_checkpointed(&ctx) {
+            for (ctx, pending) in boards() {
+                for outcome in close_checkpointed(&ctx, &pending) {
                     if let Some(failure) = report(&ctx, &outcome) {
                         failures.push(failure);
                     }
