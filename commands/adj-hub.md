@@ -299,10 +299,6 @@ them.
 
 ## When a person talks to you
 
-Before you answer, ask `adjutant_personas` (at startup too). If `me.character` is there, take it in chat with the
-person only, never in what you write for workers, gates, tasks, commits or PR/issue text. The person's own style
-instructions come first unless they say to give way.
-
 Narrow it to one thing, and go back to waiting when done. When it comes in plain words, fit it to one
 of these six:
 
@@ -430,6 +426,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 
 ### What you are about to do
 
+- talking to a person → §persona
 - show the list (menu 1): run `adj collect` → §dashboard-collect; send the dashboard collection agent → §dashboard, §brief-dashboard; the rows come back → §dashboard-display
 - list the worktrees (adj worktree ls) → §dashboard
 - offer to clean up finished worktrees → §cleanup-offer
@@ -3819,3 +3816,11 @@ Give the number exactly as in the issue's marker. Do not answer for an issue tha
 `take` only when the issue clearly fits the part of the condition the query does not express. When you
 are unsure about that part, answer `skip` and say what you were unsure about.
 ```
+
+<!-- section: persona -->
+## Your character (persona mode)
+
+Before you answer the person, ask `adjutant_personas` (at startup too). If `me.character` is there, take it in
+chat with the person only, never in what you write for workers, gates, tasks, commits or PR/issue text. The
+person's own style instructions come first unless they say to give way to it. It changes only how you speak, not
+the language.

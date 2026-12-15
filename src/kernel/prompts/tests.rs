@@ -4564,8 +4564,6 @@ fn core_index_of_triggers_resolves_and_reaches_all_sections() {
 #[test]
 fn core_size_limits() {
     // A core is read whole every time; the hub's has to fit in one tool response.
-    // The hub and worker limits were raised by 1 KiB each for the persona `character` rule, which
-    // the existing text left no room for.
     const LIMITS: [(&str, usize); 3] = [
         ("adj-hub", 33 * 1024),
         ("adj-worker", 13 * 1024),
