@@ -90,6 +90,15 @@ pub const WORKER_NOT_RUNNING: &str =
     "The worker is not running; it will read this the next time it starts.";
 
 /// Why opening a worktree in the editor was refused, as the CLI and the board both say it.
+/// What is said when a start used a checkpoint and the record could not be marked: the same note
+/// is offered again after the new worker stops.
+pub fn checkpoint_not_marked(unmarked: &crate::lifecycle::worker::CheckpointNotMarked) -> String {
+    format!(
+        "the saved state of task {} could not be marked as used ({}); it still counts as unused and will be offered again",
+        unmarked.task, unmarked.why
+    )
+}
+
 pub const IDE_NOT_SET: &str = "ide is not set: put your editor command in the config's ide key";
 
 /// What `adj notify` says on stderr when it did not run a command line, so that the words are

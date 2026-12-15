@@ -72,9 +72,10 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
         }
-        Started::Opened(done) => {
+        Started::Opened(done, unmarked) => {
             print_performed(&done, args.dry_run);
             say_unwatched(&ctx, args.dry_run);
+            say_unmarked(unmarked.as_ref());
             Ok(0)
         }
     }
@@ -105,9 +106,10 @@ fn work_resumed(
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
         }
-        Started::Opened(done) => {
+        Started::Opened(done, unmarked) => {
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
+            say_unmarked(unmarked.as_ref());
             if let Some(task) = saved_state.filter(|_| !dry_run) {
                 println!(
                     "note: task {task} had saved state that was not used. This reopened the old \
@@ -145,11 +147,22 @@ fn work_from_checkpoint(
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
         }
-        Started::Opened(done) => {
+        Started::Opened(done, unmarked) => {
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
+            say_unmarked(unmarked.as_ref());
             Ok(0)
         }
+    }
+}
+
+/// A checkpoint the start used that could not be marked used, said on stderr: it is offered again.
+fn say_unmarked(unmarked: Option<&crate::lifecycle::worker::CheckpointNotMarked>) {
+    if let Some(unmarked) = unmarked {
+        eprintln!(
+            "adjutant: {}",
+            crate::transport::wording::checkpoint_not_marked(unmarked)
+        );
     }
 }
 

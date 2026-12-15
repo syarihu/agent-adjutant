@@ -994,8 +994,10 @@ wake line, read the outbox as §gate-answer says):
      what is next, the commands to run. At least one of the two is required.
    - Do not put secrets in it, and do not copy the brief or the issue.
 2. Clear the outbox (`adjutant_outbox` `action: clear`, or `adj outbox --clear`).
-3. **End your turn.** (This is the one exception to "never end a turn in `pr-bots`": if you are in
-   `pr-bots`, run `adj phase --set pr` first, so the card does not sit there.) Do not open a new gate, do not start the next step and do not wait for an
+3. **End your turn.** (Ending the turn on a checkpoint request is the one exception to "never end a
+   turn in `pr-bots`": the tab is about to be closed. Keep the phase as it is, and **do not change
+   the phase at all** while you handle the request: a phase change after a waiting gate was
+   opened would make the board close that gate as answered in the terminal.) Do not open a new gate, do not start the next step and do not wait for an
    answer. The board closes the tab after the turn has ended. If `adj task checkpoint` refuses
    ("no checkpoint was asked for"), the request was withdrawn: say so in one line and carry on.
 

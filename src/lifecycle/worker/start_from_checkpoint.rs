@@ -103,13 +103,19 @@ pub(super) fn checkpoint_to_use(
 }
 
 /// Mark what `checkpoint_to_use` found as used. Called only once the start is known to have
-/// gone through: the tab opened and, where the terminal can watch it, the worker stayed up (a
-/// start that fails leaves the checkpoint to be started from again). A terminal that cannot
-/// watch the start counts as gone through when it opened. Best effort: a record that cannot
-/// be written leaves the offer up, which is a nuisance and not a wrong start.
-pub(super) fn mark_used(found: Option<(Context, String)>, worktree: &Path) {
-    if let Some((of_hub, task_id)) = found {
-        let _ = task::note_checkpoint_used(&of_hub, &task_id, worktree);
+/// gone through: the tab opened and, where the terminal can watch the start (tmux with no
+/// `terminal.spawn`), its startup check came back well; a start that fails leaves the
+/// checkpoint to be started from again. A terminal that cannot watch the start counts as gone
+/// through when it opened. A record that cannot be written is not swallowed: it comes back for
+/// the caller to say, since the same note would be offered again.
+pub(super) fn mark_used(
+    found: Option<(Context, String)>,
+    worktree: &Path,
+) -> Option<super::resume::CheckpointNotMarked> {
+    let (of_hub, task_id) = found?;
+    match task::note_checkpoint_used(&of_hub, &task_id, worktree) {
+        Ok(_) => None,
+        Err(why) => Some(super::resume::CheckpointNotMarked { task: task_id, why }),
     }
 }
 

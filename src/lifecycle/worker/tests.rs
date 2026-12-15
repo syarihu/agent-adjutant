@@ -940,7 +940,7 @@ mod checkpoint {
         let f = fixture_with(SPAWN_ONLY, Some("ALPHA-1"));
         closed_checkpoint(&f, Some("ALPHA-1"));
         let started = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false).unwrap();
-        let Started::Opened(done) = started else {
+        let Started::Opened(done, _) = started else {
             panic!("a free slot opens the tab");
         };
         // A long command line is staged into a script that the template runs.
@@ -1038,7 +1038,7 @@ mod checkpoint {
         let f = fixture_with(SPAWN_ONLY, None);
         closed_checkpoint(&f, None);
         let started = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), true).unwrap();
-        assert!(matches!(started, Started::Opened(_)));
+        assert!(matches!(started, Started::Opened(..)));
         assert!(f.checkpoint().unwrap().used_at.is_none());
         assert!(!f.wt().join(".claude/adjutant-checkpoint.md").exists());
     }
@@ -1085,7 +1085,10 @@ mod checkpoint {
                 2 => start_in(&f, f.wt(), Some("some-other-task")),
                 _ => resume_in(&f, f.wt()),
             };
-            assert!(matches!(started.unwrap(), Started::Opened(_)), "case {how}");
+            assert!(
+                matches!(started.unwrap(), Started::Opened(..)),
+                "case {how}"
+            );
             assert!(f.checkpoint().unwrap().used_at.is_some(), "case {how}");
         }
     }
@@ -1105,6 +1108,30 @@ mod checkpoint {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn a_checkpoint_that_cannot_be_marked_comes_back_as_a_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let tasks = f.ctx.state.join("tasks").join(&f.ctx.repo.slug);
+        std::fs::set_permissions(&tasks, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // A user the mode does not bind (root) writes after all: nothing to look at then.
+        let bound = std::fs::File::create(tasks.join(".probe")).is_err();
+        let started = start_in(&f, f.wt(), Some(&f.task));
+        std::fs::set_permissions(&tasks, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Started::Opened(_, unmarked) = started.unwrap() else {
+            panic!("the tab opens whatever the record says");
+        };
+        if bound {
+            let unmarked = unmarked.expect("the failed mark is handed back");
+            assert_eq!(unmarked.task, f.task);
+            assert!(!unmarked.why.is_empty());
+            // It still counts as unused, which is what the warning says.
+            assert!(f.checkpoint().unwrap().is_unused());
+        }
+    }
+
+    #[test]
     fn a_dry_run_start_and_one_turned_away_for_a_slot_mark_nothing() {
         let f = fixture_with(SPAWN_ONLY, None);
         closed_checkpoint(&f, None);
@@ -1121,7 +1148,7 @@ mod checkpoint {
             true,
         )
         .unwrap();
-        assert!(matches!(dry, Started::Opened(_)));
+        assert!(matches!(dry, Started::Opened(..)));
         assert!(f.checkpoint().unwrap().used_at.is_none());
     }
 
@@ -1132,7 +1159,7 @@ mod checkpoint {
         let other = tempfile::tempdir().unwrap();
         assert!(matches!(
             start_in(&f, other.path(), Some(&f.task)).unwrap(),
-            Started::Opened(_)
+            Started::Opened(..)
         ));
         assert!(f.checkpoint().unwrap().used_at.is_none());
     }

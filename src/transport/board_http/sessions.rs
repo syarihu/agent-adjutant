@@ -49,6 +49,10 @@ pub(super) fn resume_session(server: &Server, id: &str, body: &[u8]) -> Result<V
         "description": done.description,
         "hub": done.hub,
         "hubRunning": done.hub_running,
+        "checkpointWarning": done
+            .checkpoint_unmarked
+            .as_ref()
+            .map(crate::transport::wording::checkpoint_not_marked),
     }))
 }
 
@@ -61,6 +65,10 @@ pub(super) fn restart_session(server: &Server, id: &str, body: &[u8]) -> Result<
         "description": done.description,
         "hub": done.hub,
         "hubRunning": done.hub_running,
+        "checkpointWarning": done
+            .checkpoint_unmarked
+            .as_ref()
+            .map(crate::transport::wording::checkpoint_not_marked),
     }))
 }
 
@@ -94,6 +102,10 @@ pub(super) fn start_from_checkpoint_session(
         "description": done.description,
         "hub": done.hub,
         "hubRunning": done.hub_running,
+        "checkpointWarning": done
+            .checkpoint_unmarked
+            .as_ref()
+            .map(crate::transport::wording::checkpoint_not_marked),
     }))
 }
 

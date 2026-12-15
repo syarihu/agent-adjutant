@@ -7,11 +7,20 @@ use crate::registry::{self, Context};
 
 /// What starting or reopening a worker came to.
 pub enum Started {
-    /// The tab was opened (or, on a dry run, would be).
-    Opened(terminal::Performed),
+    /// The tab was opened (or, on a dry run, would be), and what could not be done about the
+    /// checkpoint the start used, if anything.
+    Opened(terminal::Performed, Option<CheckpointNotMarked>),
     /// `maxWorkers` is reached; the refusal says so. Kept apart from `Err` because the command
     /// line gives it its own exit code.
     Full(String),
+}
+
+/// A checkpoint this start used could not be marked used: it still counts as unused, so the
+/// board and `--from-checkpoint` offer the same note again after the new worker stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointNotMarked {
+    pub task: String,
+    pub why: String,
 }
 
 /// Reopen the worker session saved in `worktree` in a new tab, without saying anything: the
@@ -97,8 +106,8 @@ pub fn resume_worker(
         },
         dry_run,
     )?;
-    super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
-    Ok(Started::Opened(opened))
+    let unmarked = super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
+    Ok(Started::Opened(opened, unmarked))
 }
 
 /// The worktree a worker runs in: the one named, or — for `--resume`, typed by a person

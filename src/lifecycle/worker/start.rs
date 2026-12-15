@@ -123,6 +123,6 @@ pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Sta
         },
         dry_run,
     )?;
-    super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
-    Ok(Started::Opened(opened))
+    let unmarked = super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
+    Ok(Started::Opened(opened, unmarked))
 }

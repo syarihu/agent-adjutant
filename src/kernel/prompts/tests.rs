@@ -5083,12 +5083,17 @@ fn the_checkpoint_section_covers_asking_and_starting_from_one() {
         "do not reopen it on your own",
         "Ask the person what to do with a question gate",
         "never end a turn in `pr-bots`",
+        "do not change the phase at all",
     ] {
         assert!(
             text.contains(needed),
             "the checkpoint section lacks {needed:?}"
         );
     }
+    assert!(
+        !text.contains("adj phase --set pr`"),
+        "a phase change would close the waiting gate as answered"
+    );
     // The trigger is in the index of the core, so the section is fetched when it is due.
     let index = flow(core);
     assert!(

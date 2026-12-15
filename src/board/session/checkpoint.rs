@@ -59,6 +59,8 @@ pub struct CheckpointStarted {
     pub description: String,
     pub hub: Option<String>,
     pub hub_running: bool,
+    /// The checkpoint this start used could not be marked used, so it is offered again.
+    pub checkpoint_unmarked: Option<crate::lifecycle::worker::CheckpointNotMarked>,
 }
 
 /// Start a new conversation in the worktree of the stopped worker session `id`, from the state
@@ -80,8 +82,8 @@ pub fn checkpoint_start(server: &Server, id: &str) -> Result<CheckpointStarted, 
         return Err(refusal);
     }
     let ctx = context_of_worker(server, settings, &session)?;
-    let done = match start_from_checkpoint(&ctx, &session.worktree, false)? {
-        Started::Opened(done) => done,
+    let (done, checkpoint_unmarked) = match start_from_checkpoint(&ctx, &session.worktree, false)? {
+        Started::Opened(done, unmarked) => (done, unmarked),
         Started::Full(refusal) => return Err(refusal),
     };
     let hub_running = mail::all_repo_hubs(&server.ctx.state, &server.ctx.repo)
@@ -91,5 +93,6 @@ pub fn checkpoint_start(server: &Server, id: &str) -> Result<CheckpointStarted, 
         description: done.description,
         hub: session.hub,
         hub_running,
+        checkpoint_unmarked,
     })
 }
