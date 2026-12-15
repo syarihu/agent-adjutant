@@ -198,6 +198,10 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
         "§pr does not open the PR as a draft by draftPr without createPr"
     );
     assert!(core.contains("the one plan approval covers them"));
+    assert!(
+        section("tools").contains("with `plan-only` too, the reading and its alternatives go in the plan gate's `decided` / `unsure`"),
+        "§tools still asks the open questions separately under plan-only"
+    );
     assert!(core.contains("Neither offer nor run it: the PR stays as `draftPr` made it"));
     for id in [
         "plan",
