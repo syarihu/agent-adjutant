@@ -722,6 +722,8 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-ava .wk-glyph-in { display: block; width: 1em; height: 1em; line-height: 1; transform-origin: 50% 50%; }
 .wk-ava .wk-spinner { width: .8em; height: .8em; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
 .wk-ava .wk-glyph.working .wk-glyph-in, .wk-ava .wk-glyph.restarting .wk-glyph-in { animation: wk-spin 1.1s linear infinite; }
+/* A hub's badge shows the hub mark, which stays still as it does without a persona. */
+.wk-ava .wk-glyph.hubicon .wk-glyph-in { animation: none; }
 @media (prefers-reduced-motion: reduce) { .wk-ava .wk-glyph-in { animation: none !important; } }
 .wk-ava-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 12px; line-height: 1.2; color: var(--md-sys-color-on-surface); font-weight: 600; }
 .wk-row[aria-current="true"] .wk-ava-name { color: inherit; }
