@@ -104,6 +104,52 @@ fn a_task_brief_is_written_from_the_record_and_the_config() {
 }
 
 #[test]
+fn a_plan_only_task_is_the_persons_to_merge_whatever_the_config_says() {
+    let config = r#"{
+      "notification": "true",
+      "defaults": { "ide": "code", "merge": "hub" },
+      "repos": { "acme/widget": { "taskSource": "github", "issueRepo": "acme/widget",
+                                  "issueKeys": { "acme/widget": "WID" } } }
+    }"#;
+    let fixture = Fixture::new(config);
+    let brief_of = |stop_at: &str| {
+        let id = fixture.json(&[
+            "task",
+            "add",
+            "--title",
+            "Fix login",
+            "--body",
+            "x",
+            "--stop-at",
+            stop_at,
+            "--waiting-in",
+            fixture.repo.to_str().unwrap(),
+            "--json",
+        ])["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        fixture.json(&[
+            "task",
+            "brief",
+            "--id",
+            &id,
+            "--worktree",
+            fixture.repo.to_str().unwrap(),
+            "--base",
+            "origin/main",
+            "--json",
+        ]);
+        std::fs::read_to_string(fixture.repo.join(".claude").join("task-brief.md")).unwrap()
+    };
+    let plan_only = brief_of("plan-only");
+    assert!(plan_only.contains("- Stop at: plan-only\n"), "{plan_only}");
+    assert!(plan_only.contains("- Merge by: person\n"), "{plan_only}");
+    let plan = brief_of("plan");
+    assert!(plan.contains("- Merge by: hub\n"), "{plan}");
+}
+
+#[test]
 fn a_session_brief_ends_with_the_instruction_and_a_missing_one_is_the_greeting() {
     let fixture = Fixture::new(QUIET);
     let out = session_brief(&fixture, "Look at the flaky test.\n");

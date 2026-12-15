@@ -194,6 +194,22 @@ The hub reads `merge` from its own config, not from what a worker writes. Any ot
 
 ---
 
+## Where a Task Stops by Default (`stopAt`)
+
+Stop at says which gates of a task wait for a person. `stopAt` sets the value a new task takes when nothing names one, per repository (or under `defaults`). The values:
+
+- `"plan"` (default): the plan waits. The diff and verify wait only when a check needs a person.
+- `"diff"`: the plan and the diff review wait.
+- `"all"`: the plan, the diff review and verify wait.
+- `"none"`: nothing waits. The plan, the diff and verify are kept as records.
+- `"plan-only"`: only the plan waits. The diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says, never marked ready. A verify that failed and could not be fixed still stops and waits for a person, as under `none`. The brief reads `merge` as `"person"` for such a task, so the person merges the PR.
+
+A repository that is not registered always takes `plan`. It applies to a task created without a Stop at: `adj task add` with no `--stop-at`, a request from the board, and a request through `adjutant_request`. A Stop at on the request, or one the person named, is kept. A task handed to Jules takes `plan` when the default is `none` or `plan-only`, since neither goes with Jules.
+
+`autopilot` presets `stopAt` the way it presets `merge`. The first of these that says something wins: the repository's own `stopAt`; else the repository's `autopilot` (`true` is `"none"`, `false` falls back to `defaults`' `stopAt`, else `"plan"`); else `defaults`' `stopAt`; else `defaults`' `autopilot` (`true` is `"none"`); else `"plan"`. `adj config` shows the settled `stopAt`. A value that is not one of the five is reported in `warnings` and treated as `"plan"`.
+
+---
+
 ## Running Tasks Without a Person (`autopilot`)
 
 `autopilot` is set per repository (or under `defaults`) and is `false` unless you turn it on. With `true`, the hub takes a task from the queue to a merged PR with nobody at the board.
@@ -201,7 +217,7 @@ The hub reads `merge` from its own config, not from what a worker writes. Any ot
 What it does:
 
 - **Presets `merge` to `"hub"`.** The first of these that says something wins: the repository's own `merge`; else the repository's `autopilot` (`false` falls back to `defaults`' `merge`, else `"person"`); else `defaults`' `merge`; else `defaults`' `autopilot`; else `"person"`. So a repository can turn a default `autopilot` off, or keep `merge: "person"` while the hub does the rest. `adj config` shows the settled `merge` and `autopilot`.
-- **Defaults Stop at to `none`** where the hub writes it: a board request it reads, a report it files, a request in its tab with nothing said. A Stop at already on a record, or one the person named, is kept; a task handed to Jules keeps `plan`.
+- **Presets `stopAt` to `"none"`** unless `stopAt` says otherwise (see above), so a task created with no Stop at (a board request the hub reads, a report it files, a request in its tab with nothing said) stops at nothing. A Stop at already on a record, or one the person named, is kept; a task handed to Jules takes `plan` only when the Stop at would be `none` or `plan-only`; any other configured value is kept.
 - **Files and queues reports.** A worker's report with no `## Scope` is filed and queued instead of only filed. A report that is clearly the same bug as an open issue becomes a comment on it. The queue starts it in order (this needs `maxWorkers`).
 - **Skips the start check** for a board request whose reading has no open point.
 - **Holds a task that overlaps one in progress.** Before starting a task the hub compares it with the tasks in progress (the issue bodies, and the other worker's plan steps). On an overlap it writes the note `Waiting for task <key>: overlaps <area>`, `adj task next` passes over it, and the hub clears the note when the other task is done. Stacking on the other's branch is not used.

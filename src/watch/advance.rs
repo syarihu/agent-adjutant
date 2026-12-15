@@ -417,7 +417,7 @@ impl Run<'_> {
             ctx,
             NewTask {
                 issue_url: Some(record.url.clone()),
-                stop_at: StopAt::Nothing,
+                stop_at: Some(StopAt::Nothing),
                 status: Status::Queued,
                 picked_up: Some(Box::new(PickedUpNew {
                     issue_updated_at: after.updated_at.clone(),

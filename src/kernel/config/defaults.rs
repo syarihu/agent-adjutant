@@ -1,5 +1,12 @@
 use serde_json::{Map, Value, json};
 
+/// What `stopAt` may be: the task module's Stop at values, by the text they are written as. The
+/// kernel cannot name that type, so a test in `task` ties this list to `StopAt::parse`.
+pub const STOP_AT_VALUES: [&str; 5] = ["plan", "diff", "all", "none", "plan-only"];
+
+/// The Stop at a task takes when nothing says otherwise.
+pub const DEFAULT_STOP_AT: &str = "plan";
+
 /// Falls back to `defaults`, then to these. `ide` has no built-in on purpose: guessing an
 /// editor puts the user in the wrong one, and the prompts know how to ask.
 pub fn builtin_defaults() -> Map<String, Value> {
@@ -20,6 +27,10 @@ pub fn builtin_defaults() -> Map<String, Value> {
         // A preset for `merge` (and the switch the hub's procedure keys its end-to-end route on):
         // `true` makes `merge` default to `hub`. `resolve_from_value` settles the two together.
         "autopilot": false,
+        // Which gates a new task waits on a person at, when the request does not say: one of
+        // `STOP_AT_VALUES`. `autopilot: true` makes it `none` unless this says otherwise;
+        // `resolve_from_value` settles the two together.
+        "stopAt": DEFAULT_STOP_AT,
         "issueKeys": {},
         "verify": [],
         "postCreate": [],

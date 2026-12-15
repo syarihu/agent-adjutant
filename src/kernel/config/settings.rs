@@ -187,6 +187,11 @@ pub struct Settings {
     /// `config` carries it too; the hub's procedure reads it from there.
     #[serde(skip)]
     pub autopilot: bool,
+    /// The Stop at a task takes when it does not name one, settled from `stopAt` and
+    /// `autopilot` (one of `STOP_AT_VALUES`). Held as the text: the kernel cannot name the
+    /// task module's type, and `task::create` parses it.
+    #[serde(skip)]
+    pub stop_at: String,
     /// Commands the worker runs before it reports. Empty for an unregistered repo.
     #[serde(skip)]
     pub verify: Vec<String>,
@@ -217,6 +222,12 @@ impl Settings {
             .get("autopilot")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        self.stop_at = resolved
+            .get("stopAt")
+            .and_then(Value::as_str)
+            .filter(|value| STOP_AT_VALUES.contains(value))
+            .unwrap_or(DEFAULT_STOP_AT)
+            .to_string();
         self.verify = resolved
             .get("verify")
             .and_then(Value::as_array)
@@ -263,6 +274,7 @@ impl Default for Settings {
             copilot_review: CopilotReview::Ask,
             merge: Merge::Person,
             autopilot: false,
+            stop_at: DEFAULT_STOP_AT.to_string(),
             verify: Vec::new(),
             review_engine: ReviewEngine::Auto,
             review_tunings: ReviewTunings::default(),

@@ -128,6 +128,10 @@ impl Tracker {
     }
 }
 
+/// The `stop_at` text of a task that stops at its PR. The kernel holds Stop at as the text the
+/// brief prints; this is the one value it has to recognise, to leave the merge to the person.
+const STOP_AT_PLAN_ONLY: &str = "plan-only";
+
 /// Everything a task's brief says. Text the person or the tracker wrote is held as it was
 /// given; `render_task` is what keeps it from passing for a line of its own.
 pub struct TaskBrief {
@@ -356,7 +360,7 @@ pub fn render_task(brief: &TaskBrief) -> String {
         label::STOP_AT,
         &brief.stop_at,
         Some(
-            "(which gates wait on a person. `plan` is plan approval only, `diff` the plan and the diff review,\n`all` the plan, the diff review and verification, `none` nothing waits)",
+            "(which gates wait on a person. `plan` is plan approval, with the diff and verify\nwaiting only when a check needs a person, `diff` the plan and the diff review, `all` the plan, the diff\nreview and verification, `none` nothing waits, `plan-only` only the plan waits and the PR is left as\n`draftPr` says)",
         ),
     );
     line(
@@ -378,8 +382,9 @@ pub fn render_task(brief: &TaskBrief) -> String {
     line(
         &mut out,
         label::MERGE_BY,
-        // A picked-up task is the person's to merge, whatever the config says.
-        if brief.picked_up {
+        // A picked-up task is the person's to merge, whatever the config says; so is a task
+        // that stops at the PR, which the person asked to look at.
+        if brief.picked_up || brief.stop_at == STOP_AT_PLAN_ONLY {
             "person"
         } else {
             &brief.merge
@@ -678,6 +683,19 @@ mod tests {
             written_labels(&render_task(&brief)),
             label::TASK_BRIEF_PICKED_UP
         );
+    }
+
+    #[test]
+    fn a_brief_that_stops_at_the_pr_leaves_the_merge_to_the_person() {
+        let mut brief = sample();
+        brief.merge = "hub".to_string();
+        brief.stop_at = "plan-only".to_string();
+        let text = render_task(&brief);
+        assert!(text.contains("- Merge by: person\n"), "{text}");
+        assert!(text.contains("- Stop at: plan-only\n"), "{text}");
+        // No other Stop at takes the merge away from the config.
+        brief.stop_at = "none".to_string();
+        assert!(render_task(&brief).contains("- Merge by: hub\n"));
     }
 
     #[test]

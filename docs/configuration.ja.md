@@ -194,6 +194,22 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
 
 ---
 
+## タスクの既定の止まり位置（`stopAt`）
+
+Stop at は、タスクのどの gate で人の返事を待つかを決めます。`stopAt` は、何も指定のない新しいタスクが取る値を、リポジトリごと（または `defaults`）に設定します。値は次のとおりです。
+
+- `"plan"`（既定）: plan を待ちます。diff と verify は、人の確認が要るときだけ待ちます。
+- `"diff"`: plan と diff のレビューを待ちます。
+- `"all"`: plan、diff のレビュー、verify を待ちます。
+- `"none"`: 何も待ちません。plan、diff、verify は記録として残ります。
+- `"plan-only"`: plan だけ待ちます。diff、verify、PR 本文は記録として残り、PR は `draftPr` の指定のまま、ready にはしません。直せなかった verify の失敗は、`none` のときと同じく、止まって人を待ちます。このタスクの brief では `merge` を `"person"` として読むので、PR は人がマージします。
+
+登録のないリポジトリは、常に `plan` を取ります。対象は、Stop at を指定せずに作られるタスクです。`--stop-at` のない `adj task add`、board からの依頼、`adjutant_request` による依頼が当たります。依頼に Stop at があるとき、人が名指ししたときは、その値のままです。既定が `none` または `plan-only` のとき、Jules に渡すタスクは `plan` になります（どちらも Jules とは組み合わせられないためです）。
+
+`autopilot` は `merge` と同じ仕方で `stopAt` の既定を変えます。先に言及があったものが勝ちます。リポジトリ自身の `stopAt`、次にリポジトリの `autopilot`（`true` なら `"none"`、`false` なら `defaults` の `stopAt`、なければ `"plan"`）、次に `defaults` の `stopAt`、次に `defaults` の `autopilot`（`true` なら `"none"`）、どれもなければ `"plan"` です。`adj config` には決まったあとの `stopAt` が出ます。五つ以外の値は `warnings` に出て、`"plan"` として扱われます。
+
+---
+
 ## 人なしでタスクを流す（`autopilot`）
 
 `autopilot` はリポジトリごと（または `defaults`）に設定します。既定は `false` です。`true` にすると、hub がキューのタスクを、ボードの前に誰もいなくても、マージされた PR まで進めます。
@@ -201,7 +217,7 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
 やること:
 
 - **`merge` の既定を `"hub"` にします。** 先に言及があったものが勝ちます。リポジトリ自身の `merge`、次にリポジトリの `autopilot`（`false` なら `defaults` の `merge`、なければ `"person"`）、次に `defaults` の `merge`、次に `defaults` の `autopilot`、どれもなければ `"person"` です。このため、`defaults` で `autopilot` を入れたうえで特定のリポジトリだけ切ることも、`merge: "person"` を残して hub に残りを任せることもできます。`adj config` には決まったあとの `merge` と `autopilot` が出ます。
-- **Stop at の既定を `none` にします。** hub が Stop at を書く場面（読み取る board の依頼、起票する報告、タブでの何も指定のない依頼）が対象です。レコードにすでにある Stop at と、人が名指ししたものはそのままで、Jules に渡すタスクは `plan` のままです。
+- **`stopAt` の既定を `"none"` にします。** `stopAt` に指定があればそちらが先です（前の節を参照）。Stop at を指定せずに作られるタスク（hub が読み取る board の依頼、起票する報告、タブでの何も指定のない依頼）が対象です。レコードにすでにある Stop at と、人が名指ししたものはそのままで、Jules に渡すタスクは、Stop at が `none` か `plan-only` になるときだけ `plan` になり、ほかの値はそのままです。
 - **報告を起票してキューに入れます。** `## Scope` のない worker の報告は、起票だけでなくキューにも入ります。open な issue と明らかに同じバグなら、その issue へのコメントにします。キューが順に着手します（`maxWorkers` が必要です）。
 - **開始確認を省きます。** 読み取りに未解決の点がない board の依頼が対象です。
 - **進行中のタスクと重なるタスクを待たせます。** 着手の前に、hub は進行中のタスク（issue 本文と、相手 worker の plan の手順）と見比べます。重なっていれば `Waiting for task <key>: overlaps <area>` というメモを書き、`adj task next` はそのタスクを飛ばし、相手が done になるとメモを外します。相手のブランチに積むことはしません。

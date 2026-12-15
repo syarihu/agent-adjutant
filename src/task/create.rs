@@ -80,19 +80,45 @@ pub(super) fn check_typed(new: &NewTask) -> Result<(), String> {
         check_parent(parent)?;
     }
     check_after(&new.after)?;
-    check_stop_at_executor(new.stop_at, new.executor)?;
+    // A task that names no Stop at is checked once `create` has settled which one it gets.
+    if let Some(stop_at) = new.stop_at {
+        check_stop_at_executor(stop_at, new.executor)?;
+    }
     Ok(())
 }
 
-/// Stop at `none` promises that nothing waits on a person, and a task handed to Jules cannot
-/// keep it: the hub opens Jules' plan itself and it waits for an answer. Refused where either
-/// half is written, so the two never meet on a record.
+/// The Stop at a task takes when the request named none: the repository's configured
+/// default (`Settings::stop_at`). Never an error, since an id may be claimed already: a
+/// default that does not parse is reported and read as `plan`. `none` and `plan-only` do not go
+/// with Jules, so a task for Jules takes `plan` instead (without a warning: nobody asked for it).
+fn default_stop_at(ctx: &Context, executor: Executor, warnings: &mut Vec<CreateWarning>) -> StopAt {
+    let value = ctx.settings.stop_at.as_str();
+    let configured = match StopAt::parse(value) {
+        Ok(stop_at) => stop_at,
+        Err(why) => {
+            warnings.push(CreateWarning::StopAtDefault {
+                value: value.to_string(),
+                why,
+            });
+            StopAt::default()
+        }
+    };
+    if check_stop_at_executor(configured, executor).is_err() {
+        return StopAt::Plan;
+    }
+    configured
+}
+
+/// Stop at `none` promises that nothing waits on a person, and `plan-only` that nothing waits
+/// after the plan; neither has any effect on a task handed to Jules, whose plan the hub opens
+/// itself, waits on, and whose diff and PR are Jules' own. Refused where either half is
+/// written, so the two never meet on a record.
 pub(super) fn check_stop_at_executor(stop_at: StopAt, executor: Executor) -> Result<(), String> {
-    if stop_at == StopAt::Nothing && executor == Executor::Jules {
-        return Err(
-            "stop-at none cannot go with executor jules: the plan Jules works from is opened by the hub and waits for an answer"
-                .to_string(),
-        );
+    if matches!(stop_at, StopAt::Nothing | StopAt::PlanOnly) && executor == Executor::Jules {
+        return Err(format!(
+            "stop-at {} cannot go with executor jules: the plan Jules works from is opened by the hub and waits for an answer, and the rest of the work is Jules' own",
+            stop_at.as_str()
+        ));
     }
     Ok(())
 }
@@ -167,6 +193,9 @@ pub enum CreateWarning {
     /// The task's issue could not be read: the record is kept under the issue's reference
     /// (`owner/repo#N`) as its title until a later read replaces it. `why` is what `gh` said.
     IssueUnread { why: String },
+    /// The repository's configured default Stop at is not one the task module knows: the task
+    /// took `plan`. `why` is what parsing said.
+    StopAtDefault { value: String, why: String },
 }
 
 /// What `create` wrote and did.
@@ -182,8 +211,14 @@ pub struct Created {
 /// Write a new record, and hand it over if it was created already queued and `hand` says so.
 /// The outcome carries what went wrong without stopping it, for the transport to word.
 /// `hand` is an instruction to this function, not a field of the task.
-pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String> {
+pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, String> {
     let stamp = store::stamp();
+    let mut warnings = Vec::new();
+    // A request that names no Stop at takes the repository's configured one. Settled before the
+    // checks, so they see the pair the record will hold.
+    if new.stop_at.is_none() {
+        new.stop_at = Some(default_stop_at(ctx, new.executor, &mut warnings));
+    }
     // Before anything reaches `gh` or the id is claimed: claiming writes a reservation, and a
     // refusal after it would leave that behind.
     check_typed(&new)?;
@@ -210,7 +245,6 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
         .map(str::trim)
         .filter(|u| fetchable_issue(u));
     let reads = starts && url.is_some() && new.body.trim().is_empty();
-    let mut warnings = Vec::new();
     let snapshot = match url {
         Some(url) if reads => match read_issue(&ctx.repo.main, url) {
             Ok(read) => Some(read).filter(|s| !s.title.is_empty()),
@@ -270,7 +304,7 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
         body: new.body,
         issue_url: new.issue_url,
         done_when: new.done_when,
-        stop_at: new.stop_at,
+        stop_at: new.stop_at.unwrap_or_default(),
         executor: new.executor,
         base: new.base,
         parent: new.parent,
