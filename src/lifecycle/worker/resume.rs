@@ -15,12 +15,15 @@ pub enum Started {
     Full(String),
 }
 
-/// A checkpoint this start used could not be marked used: it still counts as unused, so the
-/// board and `--from-checkpoint` offer the same note again after the new worker stops.
+/// What a start could not settle about the checkpoint it may have used, so the board and
+/// `--from-checkpoint` may offer the same note again after the new worker stops.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckpointNotMarked {
-    pub task: String,
-    pub why: String,
+pub enum CheckpointNotMarked {
+    /// The start used the checkpoint of `task`, and the record could not be written.
+    WriteFailed { task: String, why: String },
+    /// Whether the worktree has an unused checkpoint could not be told: a record that has to be
+    /// read could not be. The task is not always known (an unreadable saved session names none).
+    Unreadable { task: Option<String>, why: String },
 }
 
 /// Reopen the worker session saved in `worktree` in a new tab, without saying anything: the
@@ -106,8 +109,13 @@ pub fn resume_worker(
         },
         dry_run,
     )?;
-    let unmarked = super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
-    Ok(Started::Opened(opened, unmarked))
+    // Only a start that began something marks it: a watched start that found a worker already
+    // running exits at once and used nothing.
+    let unmarked = match opened.started {
+        true => super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree)),
+        false => None,
+    };
+    Ok(Started::Opened(opened.done, unmarked))
 }
 
 /// The worktree a worker runs in: the one named, or — for `--resume`, typed by a person

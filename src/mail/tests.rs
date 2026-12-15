@@ -1559,10 +1559,16 @@ fn a_watch_message_wakes_the_hub_whatever_its_subject() {
 fn a_wake_that_is_held_announces_only_when_asked_to() {
     let marker_dir = tempfile::tempdir().unwrap();
     let marker = marker_dir.path().join("announced");
-    let config = format!(
-        r#"{{"repos": {{}}, "workerWake": false, "notification": "touch {}"}}"#,
-        marker.display()
-    );
+    // Built as JSON and quoted for the shell, so a path with a quote or a space in it still works.
+    let config = json!({
+        "repos": {},
+        "workerWake": false,
+        "notification": format!(
+            "touch {}",
+            crate::infra::template::sh_quote(&marker.to_string_lossy())
+        ),
+    })
+    .to_string();
     let sandbox = Sandbox::new(&config);
     let repo = crate::kernel::identity::RepoInfo {
         main: "/tmp/acme-widget".to_string(),

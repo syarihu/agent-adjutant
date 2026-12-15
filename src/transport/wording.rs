@@ -89,16 +89,28 @@ pub const WORKER_RUNNING: &str =
 pub const WORKER_NOT_RUNNING: &str =
     "The worker is not running; it will read this the next time it starts.";
 
-/// Why opening a worktree in the editor was refused, as the CLI and the board both say it.
-/// What is said when a start used a checkpoint and the record could not be marked: the same note
-/// is offered again after the new worker stops.
+/// What is said when a start could not settle the checkpoint it may have used: the same note may
+/// be offered again after the new worker stops.
 pub fn checkpoint_not_marked(unmarked: &crate::lifecycle::worker::CheckpointNotMarked) -> String {
-    format!(
-        "the saved state of task {} could not be marked as used ({}); it still counts as unused and will be offered again",
-        unmarked.task, unmarked.why
-    )
+    use crate::lifecycle::worker::CheckpointNotMarked;
+    match unmarked {
+        CheckpointNotMarked::WriteFailed { task, why } => format!(
+            "the saved state of task {task} could not be marked as used ({why}); it still counts as unused and will be offered again"
+        ),
+        CheckpointNotMarked::Unreadable { task, why } => {
+            let of = task
+                .as_deref()
+                .filter(|task| !task.is_empty())
+                .map(|task| format!(" of task {task}"))
+                .unwrap_or_default();
+            format!(
+                "whether there is an unused saved state{of} to mark as used could not be told ({why}); if there is one, it may be offered again after this worker stops"
+            )
+        }
+    }
 }
 
+/// Why opening a worktree in the editor was refused, as the CLI and the board both say it.
 pub const IDE_NOT_SET: &str = "ide is not set: put your editor command in the config's ide key";
 
 /// What `adj notify` says on stderr when it did not run a command line, so that the words are
@@ -428,6 +440,43 @@ pub fn machine_checks_json(all: &MachineChecks) -> Value {
 mod tests {
     use super::close_warning;
     use super::*;
+    use crate::lifecycle::worker::CheckpointNotMarked;
+
+    #[test]
+    fn what_a_start_could_not_settle_about_a_checkpoint_is_worded_for_each_case() {
+        let failed = checkpoint_not_marked(&CheckpointNotMarked::WriteFailed {
+            task: "t1".to_string(),
+            why: "disk full".to_string(),
+        });
+        assert!(
+            failed.contains("task t1") && failed.contains("could not be marked as used"),
+            "{failed}"
+        );
+        assert!(failed.contains("disk full"), "{failed}");
+
+        let unreadable = |task: Option<&str>| {
+            checkpoint_not_marked(&CheckpointNotMarked::Unreadable {
+                task: task.map(str::to_string),
+                why: "cannot read /x/t1.json: boom".to_string(),
+            })
+        };
+        let said = unreadable(Some("t1"));
+        assert!(
+            said.contains("could not be told") && said.contains("of task t1"),
+            "{said}"
+        );
+        // The reason is the error as it came, with no prefix of ours in front of it.
+        assert!(said.contains("(cannot read /x/t1.json: boom)"), "{said}");
+        assert!(!said.contains("could not be marked as used"), "{said}");
+        // No task, or an empty one, leaves the task out instead of printing a blank.
+        for none in [None, Some("")] {
+            let said = unreadable(none);
+            assert!(
+                !said.contains("of task") && !said.contains("task  "),
+                "{said}"
+            );
+        }
+    }
 
     #[test]
     fn a_close_warning_names_each_pr_and_leaves_out_an_empty_id() {

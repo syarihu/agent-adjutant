@@ -887,6 +887,8 @@ fn session_checkpoint(
         record.checkpoint.as_ref(),
         Path::new(worktree),
         present,
+        // `present` is true for any live pid; the request needs the worker known to be there.
+        present && crate::lifecycle::worker::worker_confirmed_present(Path::new(worktree)),
         agent_session
             .and_then(|row| row.session_id.as_deref())
             .is_some_and(|id| !id.is_empty()),
@@ -909,6 +911,7 @@ fn checkpoint_offer(
     checkpoint: Option<&task::Checkpoint>,
     worktree: &Path,
     present: bool,
+    confirmed_present: bool,
     has_row: bool,
     has_saved_task: bool,
     can_close: bool,
@@ -925,6 +928,7 @@ fn checkpoint_offer(
         // A closed checkpoint of another worktree that was not started from yet would be
         // overwritten by a new request, so none is offered over it.
         can_request: present
+            && confirmed_present
             && !pending
             && has_row
             && has_saved_task
@@ -1209,12 +1213,14 @@ mod tests {
     fn the_board_offers_a_checkpoint_only_where_the_action_can_follow() {
         let wt = Path::new("/w/a");
         let offer = |c: Option<&task::Checkpoint>, present, row, saved, close, start| {
-            checkpoint_offer(true, c, wt, present, row, saved, close, start)
+            checkpoint_offer(true, c, wt, present, present, row, saved, close, start)
         };
         // A board a hub serves offers nothing, whatever the rest says.
         let all = Some(&cp(true, true, true));
-        assert!(checkpoint_offer(false, all, wt, false, false, true, true, true).is_none());
-        assert!(checkpoint_offer(false, None, wt, true, true, true, true, true).is_none());
+        assert!(checkpoint_offer(false, all, wt, false, false, false, true, true, true).is_none());
+        assert!(checkpoint_offer(false, None, wt, true, true, true, true, true, true).is_none());
+        // A worker whose presence could not be confirmed is not asked: the request would refuse.
+        assert!(checkpoint_offer(true, None, wt, true, false, true, true, true, true).is_none());
         // A running worker with everything in place can be asked.
         let asked = offer(None, true, true, true, true, true).unwrap();
         assert!(asked.can_request && !asked.pending && !asked.can_start);

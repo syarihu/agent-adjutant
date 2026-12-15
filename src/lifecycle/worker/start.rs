@@ -123,6 +123,11 @@ pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Sta
         },
         dry_run,
     )?;
-    let unmarked = super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree));
-    Ok(Started::Opened(opened, unmarked))
+    // Only a start that began something marks it: a watched start that found a worker already
+    // running exits at once and used nothing.
+    let unmarked = match opened.started {
+        true => super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree)),
+        false => None,
+    };
+    Ok(Started::Opened(opened.done, unmarked))
 }

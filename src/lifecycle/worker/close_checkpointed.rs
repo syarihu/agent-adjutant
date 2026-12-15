@@ -100,8 +100,19 @@ pub(crate) fn close_candidates_with(
         // The record is read again, and the row too, just before anything is closed: the list
         // was taken before the tasks ahead of this one were worked, and meanwhile the request
         // may have been asked again of another session, or the note rewritten.
-        let Ok(record) = task::get(&ctx.state, &ctx.repo.slug, &listed.id) else {
-            continue;
+        let record = match task::get(&ctx.state, &ctx.repo.slug, &listed.id) {
+            Ok(record) => record,
+            // Gone since the list was taken: nothing to follow.
+            Err(why) if why.starts_with("no such task") => continue,
+            // Any other failure is not an absence: it is said, and tried again on the next pass.
+            Err(why) => {
+                outcomes.push(CheckpointOutcome {
+                    task: listed.id.clone(),
+                    title: listed.title.clone(),
+                    step: CheckpointStep::Failed(why),
+                });
+                continue;
+            }
         };
         let Some(cp) = record.checkpoint.as_ref().filter(|cp| cp.is_pending()) else {
             continue;
@@ -148,6 +159,11 @@ fn work(
         .filter(turn_has_ended)
         .and_then(|row| row.updated_at);
 
+    // A worker known to be gone before it wrote anything has nothing left to write, whatever the
+    // clock says: that is the reason, not the deadline.
+    if gone && written.is_none() {
+        return withdraw(ctx, record, session_id, WithdrawnBecause::WorkerGone);
+    }
     // The deadline comes first, for every request and whatever the presence says: one whose tab cannot be closed would
     // otherwise be retried for good. A worker that is gone with its note written needs no
     // deadline, since there is nothing left to close.
@@ -191,9 +207,6 @@ fn work(
             }
         }
         None => {
-            if gone {
-                return withdraw(ctx, record, session_id, WithdrawnBecause::WorkerGone);
-            }
             // The first wake was held back (the person was typing, the screen was not
             // recognised) and the row shows no turn running: try again, at most once a minute
             // and quietly (the person was told of the request, and hears of the deadline). The

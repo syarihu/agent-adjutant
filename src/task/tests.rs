@@ -3499,3 +3499,14 @@ fn only_a_worktree_the_lookup_says_is_not_there_stops_blocking() {
     };
     assert!(!gone.blocks(std::path::Path::new("/tmp/elsewhere")));
 }
+
+#[test]
+fn a_null_files_reads_as_none_and_null_keys_are_absent() {
+    let note = CheckpointNote::from_json(
+        r#"{"remaining":"x","files":null,"phase":null,"section":null,"waitingOn":null}"#,
+        &gate_id,
+    )
+    .unwrap();
+    assert!(note.files.is_empty());
+    assert!(note.phase.is_none() && note.section.is_none() && note.waiting_on.is_none());
+}

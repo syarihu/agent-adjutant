@@ -302,7 +302,7 @@ fn a_saved_invalid_model_is_not_passed_and_sets_note_while_keeping_saved_model()
 }
 
 mod open_tab {
-    use super::super::claim_slot::{exited_message, open_worker_tab_with};
+    use super::super::claim_slot::{OpenedTab, exited_message, open_worker_tab_with};
     use crate::infra::terminal::{Performed, SpawnRequest, StartWatch};
     use crate::registry;
 
@@ -319,7 +319,7 @@ mod open_tab {
     fn open(
         pane: Option<&str>,
         watched: Result<StartWatch, String>,
-    ) -> (Result<Performed, String>, bool) {
+    ) -> (Result<OpenedTab, String>, bool) {
         let _sandbox = crate::testing::Sandbox::empty();
         let dir = tempfile::tempdir().unwrap();
         registry::mark_worker_starting(dir.path()).unwrap();
@@ -365,7 +365,9 @@ mod open_tab {
                 screen: Some("a worker is already running in this worktree (pid 7)".to_string()),
             }),
         );
-        let said = done.unwrap().description;
+        let done = done.unwrap();
+        assert!(!done.started, "nothing new began");
+        let said = done.done.description;
         assert!(said.contains("without starting anything new"), "{said}");
         assert!(said.contains("already running"), "{said}");
         assert!(!marked);
@@ -405,7 +407,7 @@ mod open_tab {
     #[test]
     fn a_watch_that_failed_keeps_the_mark_since_a_worker_may_be_running() {
         let (done, marked) = open(Some("%1"), Err("no server".to_string()));
-        let description = done.unwrap().description;
+        let description = done.unwrap().done.description;
         assert!(
             description.contains("could not be checked (no server)"),
             "{description}"
@@ -463,7 +465,7 @@ fn registering_a_launch_records_the_agent_and_runner_it_started_on() {
 
 mod checkpoint {
     use crate::lifecycle::worker::{
-        CheckpointStep, StartRequest, Started, WithdrawnBecause, WorkerClose,
+        CheckpointNotMarked, CheckpointStep, StartRequest, Started, WithdrawnBecause, WorkerClose,
         close_checkpointed_with, request_checkpoint_with, resume_worker, start,
         start_from_checkpoint,
     };
@@ -1143,8 +1145,11 @@ mod checkpoint {
         };
         if bound {
             let unmarked = unmarked.expect("the failed mark is handed back");
-            assert_eq!(unmarked.task, f.task);
-            assert!(!unmarked.why.is_empty());
+            let CheckpointNotMarked::WriteFailed { task, why } = &unmarked else {
+                panic!("{unmarked:?}");
+            };
+            assert_eq!(task, &f.task);
+            assert!(!why.is_empty());
             // It still counts as unused, which is what the warning says.
             assert!(f.checkpoint().unwrap().is_unused());
         }
@@ -1165,11 +1170,12 @@ mod checkpoint {
             panic!("the tab opens whatever the record says");
         };
         let unmarked = unmarked.expect("an unreadable record is reported");
-        assert_eq!(unmarked.task, f.task);
-        assert!(
-            unmarked.why.contains("could not read the task record"),
-            "{unmarked:?}"
-        );
+        let CheckpointNotMarked::Unreadable { task, why } = &unmarked else {
+            panic!("{unmarked:?}");
+        };
+        assert_eq!(task.as_deref(), Some(f.task.as_str()));
+        // The reason is the read error itself, with no second prefix put on it.
+        assert!(why.contains("cannot read"), "{why}");
         // A record that is not there at all is no checkpoint, and nothing to say.
         std::fs::remove_file(&record).unwrap();
         registry::unmark_worker_starting(f.wt()).unwrap();
@@ -1189,7 +1195,10 @@ mod checkpoint {
             panic!("the tab opens whatever the saved session says");
         };
         let unmarked = unmarked.expect("an unreadable saved session is reported");
-        assert!(unmarked.why.contains("saved session"), "{unmarked:?}");
+        let CheckpointNotMarked::Unreadable { why, .. } = &unmarked else {
+            panic!("{unmarked:?}");
+        };
+        assert!(why.contains("saved session"), "{why}");
         assert!(f.checkpoint().unwrap().is_unused());
     }
 
@@ -1281,6 +1290,57 @@ mod checkpoint {
         assert!(err.contains("--from-checkpoint"), "{err}");
         assert!(!outbox_path(other.path()).exists());
         assert!(f.checkpoint().unwrap().is_unused());
+    }
+
+    #[test]
+    fn a_worker_known_gone_without_a_note_is_withdrawn_as_gone_even_past_the_deadline() {
+        let f = fixture();
+        ask(&f).unwrap();
+        registry::unregister_worker(f.wt()).unwrap();
+        let (outcomes, _, _) = pass(&f, now() + 31 * 60, None);
+        assert_eq!(
+            outcomes,
+            vec![(
+                f.task.clone(),
+                CheckpointStep::Withdrawn(WithdrawnBecause::WorkerGone)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_listed_task_whose_record_cannot_be_read_is_a_failure_and_not_skipped() {
+        let f = fixture();
+        ask(&f).unwrap();
+        let listed = task::list(&f.ctx.state, &f.ctx.repo.slug);
+        let record = f
+            .ctx
+            .state
+            .join("tasks")
+            .join(&f.ctx.repo.slug)
+            .join(format!("{}.json", f.task));
+        std::fs::write(&record, "{ not json").unwrap();
+        let outcomes = crate::lifecycle::worker::close_candidates_with(
+            &f.ctx,
+            now(),
+            &listed,
+            &|_| None,
+            &|_| Ok(WorkerClose::NoWorker),
+            &|_, _| Reached::Woken,
+        );
+        assert_eq!(outcomes.len(), 1);
+        assert!(matches!(outcomes[0].step, CheckpointStep::Failed(_)));
+        assert_eq!(outcomes[0].task, f.task);
+        // One that is not there any more is nothing to follow.
+        std::fs::remove_file(&record).unwrap();
+        let outcomes = crate::lifecycle::worker::close_candidates_with(
+            &f.ctx,
+            now(),
+            &listed,
+            &|_| None,
+            &|_| Ok(WorkerClose::NoWorker),
+            &|_, _| Reached::Woken,
+        );
+        assert!(outcomes.is_empty());
     }
 
     #[test]

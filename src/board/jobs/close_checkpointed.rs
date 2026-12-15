@@ -90,15 +90,22 @@ fn report(ctx: &Context, outcome: &CheckpointOutcome) -> Option<String> {
     match &outcome.step {
         CheckpointStep::Closed | CheckpointStep::Woken => None,
         CheckpointStep::Withdrawn(because) => {
-            // A notice that cannot be rung is not worth failing the pass for.
-            let _ = crate::registry::notify_person(
+            // A notice that could not be rung is said in the log, once for each different thing
+            // (`run`): the person would otherwise never hear that the request was withdrawn.
+            crate::registry::notify_person(
                 &ctx.state,
                 &ctx.settings.notification,
                 &ctx.repo.nwo,
                 &notify::repo_title(&ctx.repo.repo),
                 &withdrawn_notice(&outcome.title, *because),
-            );
-            None
+            )
+            .err()
+            .map(|why| {
+                format!(
+                    "the withdrawal of task {} could not be announced: {why}",
+                    outcome.task
+                )
+            })
         }
         CheckpointStep::Failed(why) => Some(format!(
             "the checkpoint of task {} could not be carried on: {why}",
@@ -110,16 +117,18 @@ fn report(ctx: &Context, outcome: &CheckpointOutcome) -> Option<String> {
 /// What the notice says when a request was taken back, for each way it came to that.
 fn withdrawn_notice(title: &str, because: WithdrawnBecause) -> String {
     // The request and whatever note was written are dropped together (`withdraw_checkpoint`), so
-    // nothing here says a note is kept: to try again the person asks again.
+    // nothing here says a note is kept: to try again the person asks again. Whether the session
+    // is still open is not known in every case this is reached (a worker that could not be told
+    // apart from a gone one), so it is not said to be.
     match because {
         WithdrawnBecause::NotWritten => format!(
             "{title}: the worker did not save its state in time, so the request to save and \
-             close was withdrawn. The session is still open; ask again to save its state."
+             close was withdrawn. If the session is still open, ask again to save its state."
         ),
         WithdrawnBecause::NotClosed => format!(
             "{title}: the tab was not closed within 30 minutes of the request (the worker's turn \
              did not end, or closing failed), so the request was withdrawn and the note it wrote \
-             was dropped. The session is still open; ask again to save its state."
+             was dropped. If the session is still open, ask again to save its state."
         ),
         WithdrawnBecause::WorkerGone => format!(
             "{title}: the worker stopped before it saved its state, so the request to save and \
@@ -131,6 +140,31 @@ fn withdrawn_notice(title: &str, because: WithdrawnBecause) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_withdrawal_that_could_not_be_announced_is_a_failure_line() {
+        let _sandbox = crate::testing::Sandbox::new(r#"{"repos": {}, "notification": "false"}"#);
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        };
+        let ctx = crate::registry::context_at(repo, _sandbox.state()).unwrap();
+        let outcome = CheckpointOutcome {
+            task: "t1".to_string(),
+            title: "Add a filter".to_string(),
+            step: CheckpointStep::Withdrawn(WithdrawnBecause::NotWritten),
+        };
+        let line = report(&ctx, &outcome).expect("a notice that failed is said");
+        assert!(
+            line.contains("withdrawal of task t1 could not be announced"),
+            "{line}"
+        );
+    }
 
     #[test]
     fn a_nudge_ends_the_idle_wait_at_once() {
@@ -151,7 +185,8 @@ mod tests {
         assert!(not_written.contains("did not save"), "{not_written}");
         let not_closed = withdrawn_notice("Add a filter", WithdrawnBecause::NotClosed);
         assert!(
-            not_closed.contains("note it wrote was dropped") && not_closed.contains("still open"),
+            not_closed.contains("note it wrote was dropped")
+                && not_closed.contains("If the session is still open"),
             "{not_closed}"
         );
         let gone = withdrawn_notice("Add a filter", WithdrawnBecause::WorkerGone);

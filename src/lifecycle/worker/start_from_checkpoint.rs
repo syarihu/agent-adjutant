@@ -17,7 +17,7 @@ pub enum CheckpointLookup {
     // Boxed: a `Context` is large.
     Found(Box<Context>, String),
     /// The record could not be read, so whether a checkpoint is there is not known.
-    Unreadable { task: String, why: String },
+    Unreadable { task: Option<String>, why: String },
 }
 
 /// The context of the hub `saved` was dispatched by and the task whose saved state a new session
@@ -39,15 +39,20 @@ pub fn unused_checkpoint_of(
             repo,
             ..ctx.clone()
         },
-        Err(why) => return CheckpointLookup::Unreadable { task: id, why },
+        Err(why) => {
+            return CheckpointLookup::Unreadable {
+                task: Some(id),
+                why,
+            };
+        }
     };
     let record = match task::get(&of_hub.state, &of_hub.repo.slug, &id) {
         Ok(record) => record,
         Err(why) if why.starts_with("no such task") => return CheckpointLookup::None,
         Err(why) => {
             return CheckpointLookup::Unreadable {
-                task: id,
-                why: format!("could not read the task record: {why}"),
+                task: Some(id),
+                why,
             };
         }
     };
@@ -132,17 +137,18 @@ pub(super) fn checkpoint_to_use(ctx: &Context, worktree: &Path, dry_run: bool) -
         registry::Recorded::Absent => CheckpointLookup::None,
         // Not read as "no checkpoint": the start goes on, and says it may not mark one.
         registry::Recorded::Unreadable => CheckpointLookup::Unreadable {
-            task: registry::worker_task(worktree).unwrap_or_default(),
-            why: "could not read the saved session".to_string(),
+            task: registry::worker_task(worktree),
+            why: "the saved session file could not be read".to_string(),
         },
     }
 }
 
 /// Mark what `checkpoint_to_use` found as used. Called only once the start is known to have
-/// gone through: the tab opened and, where the terminal can watch the start (tmux with no
-/// `terminal.spawn`), its startup check came back well; a start that fails leaves the
-/// checkpoint to be started from again. A terminal that cannot watch the start counts as gone
-/// through when it opened. A record that cannot be written is not swallowed: it comes back for
+/// gone through and begun a worker: the tab opened and, where the terminal can watch the start
+/// (tmux with no `terminal.spawn`), its startup check came back well and the process did not
+/// exit at once because one was already running (`OpenedTab::started`). A start that fails, or
+/// began nothing, leaves the checkpoint to be started from again. A terminal that cannot watch
+/// the start counts as gone through when it opened. A record that cannot be written is not swallowed: it comes back for
 /// the caller to say, since the same note would be offered again.
 pub(super) fn mark_used(
     found: CheckpointLookup,
@@ -150,14 +156,15 @@ pub(super) fn mark_used(
 ) -> Option<super::resume::CheckpointNotMarked> {
     match found {
         CheckpointLookup::None => None,
-        CheckpointLookup::Unreadable { task, why } => Some(super::resume::CheckpointNotMarked {
-            task,
-            why: format!("could not read the task record: {why}"),
-        }),
+        CheckpointLookup::Unreadable { task, why } => {
+            Some(super::resume::CheckpointNotMarked::Unreadable { task, why })
+        }
         CheckpointLookup::Found(of_hub, task_id) => {
             match task::note_checkpoint_used(&of_hub, &task_id, worktree) {
                 Ok(_) => None,
-                Err(why) => Some(super::resume::CheckpointNotMarked { task: task_id, why }),
+                Err(why) => {
+                    Some(super::resume::CheckpointNotMarked::WriteFailed { task: task_id, why })
+                }
             }
         }
     }

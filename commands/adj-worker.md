@@ -1030,9 +1030,11 @@ This is a new conversation. You remember nothing of the old one; the file is its
      thing.** Say in one line that it waits on the board, and wait on that same gate as §gate says
      for a waiting gate (end the turn; the answer arrives in the outbox with the same `## gate`
      line).
-   - Otherwise (not open, no answer in the outbox) it was closed without an answer: **do not
-     reopen it on your own.** Ask the person what to do with a question gate, saying which gate it
-     was and what it was about, and wait for the answer.
+   - Otherwise, if `adj gate show` says "no open gate or record" (and the outbox holds no answer),
+     it was closed without an answer: **do not reopen it on your own.** Ask the person what to do
+     with a question gate, saying which gate it was and what it was about, and wait for the answer.
+   - If `adj gate show` fails with any other error, it is not known where the gate stands: say what
+     it printed, **stop and ask the person**, and do not treat the gate as closed.
 5. **If the file has no "Waiting on gate" line, still look**: the old session may have left a gate
    out. `adj gate list --json` lists the open gates; one with `wait` true whose `worktree` is this
    worktree and whose `task` is your task record is a gate you are behind: handle it as step 4

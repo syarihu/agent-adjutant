@@ -36,6 +36,13 @@ pub(super) fn presence(worktree: &Path) -> Presence {
     }
 }
 
+/// Whether the worker of `worktree` is positively known to be there: what `request_checkpoint`
+/// asks, which the board's own `present` (true for any live pid whose start time was not
+/// recorded) does not settle.
+pub fn worker_confirmed_present(worktree: &Path) -> bool {
+    presence(worktree) == Presence::Present
+}
+
 /// Whether the session saved in `worktree` is one a new session can be started from for the
 /// worker running there: it names the worker's own task, and the hub the worker reports to (its
 /// record's), so `--from-checkpoint` looks for the note in the hub it was written in. With no

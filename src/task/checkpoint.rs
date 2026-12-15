@@ -27,8 +27,17 @@ pub struct CheckpointNote {
     pub decided: Option<String>,
     #[serde(default)]
     pub remaining: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub files: Vec<String>,
+}
+
+/// A key written as `null` reads as absent: a worker writing `"files": null` means none.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl CheckpointNote {
