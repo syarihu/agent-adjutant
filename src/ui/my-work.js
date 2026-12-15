@@ -752,7 +752,9 @@ async function refreshWork(force = false) {
 const workGlyphHtml = (st, extra = '', icon = null, promptKind = null, inner = false) => {
   const [glyph, defLabel] = WORK_GLYPH[st] || WORK_GLYPH.idle;
   const label = st === 'permission' && promptKind === 'permission' ? '許可待ち' : defLabel;
-  const text = inner ? `<span class="wk-glyph-in">${icon || glyph}</span>` : (icon || glyph);
+  // In a badge the spinner is drawn as a ring, not the font's glyph: the glyph is not centred on its box, so it wobbles as it turns.
+  const ring = inner && !icon && (st === 'working' || st === 'restarting');
+  const text = ring ? '<span class="wk-glyph-in wk-spinner"></span>' : inner ? `<span class="wk-glyph-in">${icon || glyph}</span>` : (icon || glyph);
   return `<span class="material-symbols-outlined wk-glyph ${st}${extra}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${text}</span>`;
 };
 
