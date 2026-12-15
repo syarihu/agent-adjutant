@@ -150,6 +150,9 @@ pub struct WorkTask {
     /// Set aside on purpose; absent for a done or cancelled task and for a blank reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parked: Option<task::Park>,
+    /// The watch took the task up on its own; absent for an ordinary one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picked_up: bool,
 }
 
 /// What a carrier board says that the document is made of.
@@ -484,6 +487,7 @@ fn work_task(card: &TaskCard) -> WorkTask {
         gate_answered_at: card.task.gate_answered_at.clone(),
         pr_turn_at: card.task.pr_turn_at.clone(),
         parked: card.task.park().cloned(),
+        picked_up: card.task.picked_up.is_some(),
     }
 }
 

@@ -783,6 +783,8 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const inbox = r.isHub ? workInboxHtml(r.hub) : [];
   const meta = [
     workAwayChip(r.away),
+    // On the meta line, not the title's, so it never pushes the title onto another line in a narrow list.
+    task && !r.isHub ? pickedUpPillHtml(task) : '',
     ...(parent ? workParentMeta(parent) : []),
     of ? workOfMark(of) : '',
     s.branch && !r.isHub ? { html: esc(s.branch), cls: 'wk-branch' } : '',
@@ -890,7 +892,7 @@ function workTurnRowHtml(r, cell = '', band = false, of = null) {
   const prNumber = workMerged(r) && r.task ? prRefNumber(r.task.pr) : null;
   const newest = workNewest(r);
   const idle = newest && r.data.now != null ? workIdleLabel(minutesSince(newest, r.data.now)) : '';
-  const meta = [workAwayChip(r.away), of ? workOfMark(of) : '', idle ? esc(idle) : ''].filter(Boolean).map(workMetaSpan).join('') + (workMerged(r) ? workMergedEnd(prNumber) : '');
+  const meta = [workAwayChip(r.away), r.task ? pickedUpPillHtml(r.task) : '', of ? workOfMark(of) : '', idle ? esc(idle) : ''].filter(Boolean).map(workMetaSpan).join('') + (workMerged(r) ? workMergedEnd(prNumber) : '');
   const gate = r.live.find(i => i.kind === 'gate');
   const pr = r.live.find(i => i.kind === 'pr');
   const lines = (gate ? workChipHtml('wk-gate', workGateWho(gate.gate, r.task)) : '')
@@ -1588,7 +1590,9 @@ function workTermTitleHtml(sel, free = null, agent = '', stateWord = '', agentTi
   const data = { now: work.doc?.now, repo: sel.repo.nwo, hubs: sel.repo.hubs || [], sessions: [] };
   const title = r.task?.title || (r.session ? sessionLabel(r.session, false, data).text : r.task?.id || '');
   const sub = joinSub([r.session?.branch && esc(r.session.branch), agentHtml, stateWord && esc(stateWord), r.task?.id && esc(r.task.id), sel.repo.nwo && esc(sel.repo.nwo)]);
-  return `<div class="wk-term-title">${esc(title)}</div><div class="wk-term-sub">${sub}</div>`;
+  // In the sub line: the title's text is reused as the title of dialogs (work-term-view.js), which must not read 拾った.
+  const picked = r.task ? pickedUpPillHtml(r.task) : '';
+  return `<div class="wk-term-title">${esc(title)}</div><div class="wk-term-sub">${picked}${sub}</div>`;
 }
 
 /* The parent a selection is about, with its repository, or null: the parent itself (`parent:<key>`), or a hub's row when that hub is a
