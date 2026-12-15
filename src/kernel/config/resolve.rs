@@ -887,10 +887,20 @@ fn expand_autopilot(
     }
 }
 
+/// The `stopAt` a layer names. `null` and a blank string are the same as none, so a default
+/// comes back through them; any other value that is not a stop point is reported by the caller.
+fn named_stop_at(layer: &Map<String, Value>) -> Option<&Value> {
+    layer.get("stopAt").filter(|value| match value {
+        Value::Null => false,
+        Value::String(s) => !s.trim().is_empty(),
+        _ => true,
+    })
+}
+
 /// `stopAt` is settled the way `merge` is, against the same `autopilot`: the repository's own
 /// `stopAt`; else its `autopilot` (`true` is `none`, `false` falls back to `defaults`' `stopAt`,
 /// else `plan`); else `defaults`' `stopAt`; else `defaults`' `autopilot` (`true` is `none`);
-/// else `plan`. A key that is there counts as set, `null` included.
+/// else `plan`. Unlike `merge`, a `null` or blank `stopAt` counts as absent.
 ///
 /// A value that is not one of `STOP_AT_VALUES` is reported and written as `plan`, the value
 /// that waits for the person. The answer goes back into `resolved`, so `adj config` shows one
@@ -904,18 +914,17 @@ fn expand_stop_at(
     warnings: &mut Vec<String>,
 ) {
     let text = |value: &str| Value::String(value.to_string());
-    let stop_at = if let Some(stop_at) = entry.get("stopAt") {
+    let stop_at = if let Some(stop_at) = named_stop_at(entry) {
         stop_at.clone()
     } else if let Some(on) = entry_autopilot {
         if on {
             text("none")
         } else {
-            defaults
-                .get("stopAt")
+            named_stop_at(defaults)
                 .cloned()
                 .unwrap_or_else(|| text(DEFAULT_STOP_AT))
         }
-    } else if let Some(stop_at) = defaults.get("stopAt") {
+    } else if let Some(stop_at) = named_stop_at(defaults) {
         stop_at.clone()
     } else if defaults_autopilot == Some(true) {
         text("none")

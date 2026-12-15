@@ -290,8 +290,31 @@ fn stop_at_is_settled_the_way_merge_is_against_autopilot() {
 }
 
 #[test]
+fn a_null_or_blank_stop_at_is_absent_in_every_layer() {
+    for blank in [json!(null), json!(""), json!("  ")] {
+        let (config, settings, warnings) =
+            autopilot_config(json!({"stopAt": "all"}), json!({"stopAt": blank}));
+        assert_eq!(config.unwrap()["stopAt"], "all", "{blank}");
+        assert_eq!(settings.stop_at, "all");
+        assert!(warnings.is_empty(), "{blank}: {warnings:?}");
+        // A blank default is no default, and so is a blank entry under autopilot's `false`.
+        let (config, _, warnings) = autopilot_config(json!({"stopAt": blank}), json!({}));
+        assert_eq!(config.unwrap()["stopAt"], "plan", "{blank}");
+        assert!(warnings.is_empty(), "{blank}: {warnings:?}");
+        let (config, _, _) = autopilot_config(
+            json!({"stopAt": "diff"}),
+            json!({"stopAt": blank, "autopilot": true}),
+        );
+        assert_eq!(config.unwrap()["stopAt"], "none");
+        let (config, _, _) =
+            autopilot_config(json!({"stopAt": blank, "autopilot": true}), json!({}));
+        assert_eq!(config.unwrap()["stopAt"], "none");
+    }
+}
+
+#[test]
 fn a_bad_stop_at_is_reported_and_read_as_plan() {
-    for bad in [json!("everything"), json!(null), json!(3), json!("")] {
+    for bad in [json!("everything"), json!(3), json!(true)] {
         let (config, settings, warnings) = autopilot_config(
             json!({"stopAt": "diff"}),
             json!({"stopAt": bad, "autopilot": true}),

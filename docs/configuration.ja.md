@@ -191,7 +191,7 @@ Stop at は、タスクのどの gate で人の返事を待つかを決めます
 - `"none"`: 何も待ちません。plan、diff、verify は記録として残ります。
 - `"plan-only"`: plan だけ待ちます。diff、verify、PR 本文は記録として残り、PR は `draftPr` の指定のまま、ready にはしません。直せなかった verify の失敗は、`none` のときと同じく、止まって人を待ちます。このタスクの brief では `merge` を `"person"` として読むので、PR は人がマージします。
 
-対象は、Stop at を指定せずに作られるタスクです。`--stop-at` のない `adj task add`、board からの依頼、`adjutant_request` による依頼が当たります。依頼に Stop at があるとき、人が名指ししたときは、その値のままです。既定が `none` または `plan-only` のとき、Jules に渡すタスクは `plan` になります（どちらも Jules とは組み合わせられないためです）。
+登録のないリポジトリは、常に `plan` を取ります。対象は、Stop at を指定せずに作られるタスクです。`--stop-at` のない `adj task add`、board からの依頼、`adjutant_request` による依頼が当たります。依頼に Stop at があるとき、人が名指ししたときは、その値のままです。既定が `none` または `plan-only` のとき、Jules に渡すタスクは `plan` になります（どちらも Jules とは組み合わせられないためです）。
 
 `autopilot` は `merge` と同じ仕方で `stopAt` の既定を変えます。先に言及があったものが勝ちます。リポジトリ自身の `stopAt`、次にリポジトリの `autopilot`（`true` なら `"none"`、`false` なら `defaults` の `stopAt`、なければ `"plan"`）、次に `defaults` の `stopAt`、次に `defaults` の `autopilot`（`true` なら `"none"`）、どれもなければ `"plan"` です。`adj config` には決まったあとの `stopAt` が出ます。五つ以外の値は `warnings` に出て、`"plan"` として扱われます。
 

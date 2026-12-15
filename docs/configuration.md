@@ -191,7 +191,7 @@ Stop at says which gates of a task wait for a person. `stopAt` sets the value a 
 - `"none"`: nothing waits. The plan, the diff and verify are kept as records.
 - `"plan-only"`: only the plan waits. The diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says, never marked ready. A verify that failed and could not be fixed still stops and waits for a person, as under `none`. The brief reads `merge` as `"person"` for such a task, so the person merges the PR.
 
-It applies to a task created without a Stop at: `adj task add` with no `--stop-at`, a request from the board, and a request through `adjutant_request`. A Stop at on the request, or one the person named, is kept. A task handed to Jules takes `plan` when the default is `none` or `plan-only`, since neither goes with Jules.
+A repository that is not registered always takes `plan`. It applies to a task created without a Stop at: `adj task add` with no `--stop-at`, a request from the board, and a request through `adjutant_request`. A Stop at on the request, or one the person named, is kept. A task handed to Jules takes `plan` when the default is `none` or `plan-only`, since neither goes with Jules.
 
 `autopilot` presets `stopAt` the way it presets `merge`. The first of these that says something wins: the repository's own `stopAt`; else the repository's `autopilot` (`true` is `"none"`, `false` falls back to `defaults`' `stopAt`, else `"plan"`); else `defaults`' `stopAt`; else `defaults`' `autopilot` (`true` is `"none"`); else `"plan"`. `adj config` shows the settled `stopAt`. A value that is not one of the five is reported in `warnings` and treated as `"plan"`.
 

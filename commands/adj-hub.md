@@ -2260,8 +2260,8 @@ adj jules prepare [--issue '{issue number or URL}' …] [--id {task_id} …] [--
 line), a record from the queue or confirmed through a dispatch gate. `--issue` is for a task with
 no record yet (asked in the tab, or just filed; a record still open for the same issue is used
 instead); the record is created with `--executor jules`,
-`--done-when pr` and `--stop-at plan` — nothing after the plan waits here, and Jules opens the
-PR. `--base` only for a branching point a person gave for this dispatch; otherwise the record's
+`--done-when pr` and the configured Stop at (`config.stopAt`), `plan` where that would be `none` or
+`plan-only` (Jules refuses both). Nothing after the plan waits here, and Jules opens the PR. `--base` only for a branching point a person gave for this dispatch; otherwise the record's
 base or `baseBranch` is used and checked as §worktree says. A record that exists and still has its
 worktree keeps it. The base goes on the record because the plan is answered on a later wake,
 perhaps after the hub restarted, and `adj jules hand-over` reads it from there. **No worker slot

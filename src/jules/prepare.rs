@@ -471,7 +471,9 @@ fn prepare_one(
                         issue_url: Some(url.clone()),
                         executor: task::Executor::Jules,
                         done_when: task::DoneWhen::Pr,
-                        stop_at: Some(task::StopAt::Plan),
+                        // Left to the configured default; `create` takes `plan` where that is
+                        // `none` or `plan-only`, which Jules refuses.
+                        stop_at: None,
                         status: Status::Queued,
                         parent,
                         ..Default::default()

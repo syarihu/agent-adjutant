@@ -1355,6 +1355,35 @@ fn prepare_issue_creates_record_detached_worktree_and_assigns_issue() {
 }
 
 #[test]
+fn prepare_issue_records_the_configured_stop_at_unless_jules_refuses_it() {
+    for (configured, recorded) in [("diff", "diff"), ("none", "plan"), ("plan-only", "plan")] {
+        let config = format!(
+            r#"{{"notification": "true", "julesKey": "echo {KEY}",
+                "defaults": {{"stopAt": "{configured}"}},
+                "repos": {{"acme/widget": {{"taskSource": "github", "issueRepo": "acme/widget",
+                           "issueKeys": {{"acme/widget": "WID"}}}}}}}}"#
+        );
+        let fixture = Fixture::new(&config);
+        let _bare = setup_local_origin(&fixture);
+        let (path, _, _, _) = stub_tools_with_gh_log(&fixture);
+        let out = fixture
+            .command(["jules", "prepare", "--issue", "12", "--json"])
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{configured}: stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let record = doc["prepared"][0]["record"].as_str().unwrap();
+        let shown = fixture.json(&["task", "show", "--id", record]);
+        assert_eq!(shown["stopAt"], recorded, "{configured}");
+    }
+}
+
+#[test]
 fn prepare_two_targets_with_one_failing_exits_nonzero_and_leaves_no_stray_worktree() {
     let fixture = Fixture::new(&config(&format!("\"echo {KEY}\"")));
     let _bare = setup_local_origin(&fixture);
