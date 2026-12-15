@@ -479,6 +479,8 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-term-head:empty { display: none; }
 .wk-term-title { font-size: 13px; font-weight: 800; overflow-wrap: anywhere; }
 .wk-term-sub { font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); font-family: var(--font-mono); overflow-wrap: anywhere; }
+/* The 拾った pill leads the sub line, which is mono: the pill keeps the page's own font and a gap from the text after it. */
+.wk-term-sub .m3-pill { font-family: var(--font-sans); margin-right: 6px; vertical-align: middle; }
 .wk-term-pane { flex: 1; min-height: 0; }
 /* What is laid over the terminal sits in the stage, over the host and out of the flow, so that the terminal's size is never theirs
    to change (work-term-view.js). */

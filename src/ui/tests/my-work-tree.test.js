@@ -26,6 +26,12 @@ const cutStart = re => {
   assert.ok(m, `not found: ${re}`);
   return m[0];
 };
+const cards = fs.readFileSync(path.join(__dirname, '..', 'cards.js'), 'utf8');
+const cutCards = re => {
+  const m = cards.match(re);
+  assert.ok(m, `not found: ${re}`);
+  return m[0];
+};
 const ctx = vm.createContext({
   boards: [],
   STATE_ORDER: { working: 0, waiting: 1, done: 2 }, stampSecs: () => 0,
@@ -112,6 +118,7 @@ vm.runInContext([
   cut(/^const workMergedEnd = [^\n]*;/m),
   cut(/^const workMetaSpan = [^\n]*;/m),
   cut(/^const workOfMark = [^\n]*;/m),
+  cutCards(/^function pickedUpPillHtml\(task\) \{[\s\S]*?\n\}\n/m),
   cut(/^function workTurnRowHtml[\s\S]*?^}/m),
   cut(/^function workRowHtml[\s\S]*?^}/m),
   cut(/^function workTermTitleHtml[\s\S]*?^}/m),
@@ -1678,4 +1685,26 @@ test('the chips of dissolved parents stay in the order of the repository chips',
   const repo = { ...repoH, hubs: [hubInfo('own', false), hubInfo('p2', true, '#2'), hubInfo('p5', true, '#5')], parents: [{ key: '#2', hub: 'b-p2' }, { key: '#5', hub: 'b-p5' }] };
   const [none] = treeH([trowH('t1', '#2', repo)], [chip('own', false), p2, p5], repo);
   assert.deepStrictEqual(none.items.map(i => [i.row.id, !!i.named]), [['p2', true], ['p5', true], ['t1', false]]);
+});
+
+test('a picked-up task says so on its row\'s meta line and in the terminal heading\'s sub line, never in a title', () => {
+  const task = extra => ({ id: 't1', title: 'T', ...extra });
+  const rowOf = t => ({ ...hubItem({}, { isHub: false, id: 'k', key: 'k', st: 'working' }), task: t, s: { present: true, agent: 'claude', agentSession: {} } });
+  // The row's task is the board's WorkTask, which sends `pickedUp: true`, not the record's marker.
+  const meta = html => html.split('class="wk-meta"')[1] || '';
+  const before = html => html.split('class="wk-meta"')[0];
+  const picked = run('workRowHtml(r)', { r: rowOf(task({ pickedUp: true })) });
+  assert.ok(meta(picked).includes('拾った') && !before(picked).includes('拾った'), picked);
+  assert.ok(!run('workRowHtml(r)', { r: rowOf(task()) }).includes('拾った'));
+  // The hub's own row is not a task's.
+  assert.ok(!run('workRowHtml(r)', { r: { ...hubItem(), task: task({ pickedUp: true }) } }).includes('拾った'));
+  const turn = t => run('workTurnRowHtml(r)', { r: { entry: {}, task: t, live: [], data: { now: 1 }, key: 'k', ref: 'k', st: 'waiting', cls: '' } });
+  const pickedTurn = turn(task({ pickedUp: true }));
+  assert.ok(meta(pickedTurn).includes('拾った') && !before(pickedTurn).includes('拾った'), pickedTurn);
+  assert.ok(!turn(task()).includes('拾った'));
+  const head = t => run('workTermTitleHtml(sel, null, "", "", "")', { sel: { repo: { nwo: 'acme/w', hubs: [] }, row: { session: { branch: 'b' }, task: t } } });
+  const withPill = head(task({ pickedUp: true }));
+  const [title, sub] = withPill.split('<div class="wk-term-sub">');
+  assert.ok(sub.includes('拾った') && !title.includes('拾った'), withPill);
+  assert.ok(!head(task()).includes('拾った'));
 });
