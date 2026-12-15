@@ -320,6 +320,7 @@ fn a_plan_is_kept_as_a_record_only_for_a_task_that_stops_at_none() {
     };
     let none = add(&["--stop-at", "none"]);
     let plan = add(&[]);
+    let plan_only = add(&["--stop-at", "plan-only"]);
     let open = |payload: serde_json::Value| {
         let file = fixture.repo.join("gate.json");
         let mut payload = payload;
@@ -350,6 +351,11 @@ fn a_plan_is_kept_as_a_record_only_for_a_task_that_stops_at_none() {
 
     for (payload, says) in [
         (serde_json::json!({ "task": plan }), "stops at plan"),
+        // Only `none` may keep a plan as a record: `plan-only` waits for the plan.
+        (
+            serde_json::json!({ "task": plan_only }),
+            "stops at plan-only",
+        ),
         (serde_json::json!({}), "without the task it is for"),
         (
             serde_json::json!({ "task": "no-such-task" }),
@@ -394,6 +400,46 @@ fn a_plan_is_kept_as_a_record_only_for_a_task_that_stops_at_none() {
         String::from_utf8_lossy(&out.stderr).contains("a plan gate has no stop rules"),
         "{out:?}"
     );
+}
+
+#[test]
+fn a_diff_and_a_verify_are_kept_as_records_for_a_task_that_stops_at_plan_only() {
+    let fixture = Fixture::new(QUIET);
+    let id = fixture.json(&[
+        "task",
+        "add",
+        "--body",
+        "x",
+        "--stop-at",
+        "plan-only",
+        "--json",
+    ])["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for kind in ["diff", "verify"] {
+        let file = fixture.repo.join("gate.json");
+        std::fs::write(
+            &file,
+            serde_json::json!({
+                "kind": kind,
+                "wait": false,
+                "task": id,
+                "title": "記録",
+                "facts": ["1 round"],
+                "diff": "diff --git a/a b/a\n",
+                "commands": [{ "command": "cargo test", "result": "pass" }],
+                "worktree": fixture.repo.to_str().unwrap(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let out = fixture.cmd(&["gate", "open", "--file", file.to_str().unwrap(), "--json"]);
+        assert!(out.status.success(), "{kind}: {out:?}");
+        let opened: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(opened["gate"]["wait"], false, "{opened}");
+        assert_eq!(opened["gate"]["kind"], kind, "{opened}");
+    }
 }
 
 #[test]

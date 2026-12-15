@@ -91,11 +91,15 @@ function openCardTask(task, el) {
   onBoard(slug, () => openTaskDetail((state.tasks || []).find(t => t.id === task.id) || task, el));
 }
 
-/* A task handed over with Stop at none: nothing on it waits for approval, so the card says so up
-   front rather than leaving a person to wonder why no gate ever opens. Empty for any other. */
+/* A task handed over with Stop at none (nothing waits) or plan-only (only the plan waits): the card
+   says so up front rather than leaving a person to wonder why no gate opens after the plan.
+   Empty for any other. */
 function stopAtPillHtml(task) {
+  if (task.stopAt === 'plan-only') {
+    return `<span class="m3-pill pill-neutral" title="計画の承認だけ待つ。差分・動作確認・PR 本文は記録として残り、PR は ready にしない"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">fast_forward</span>計画のみ承認</span>`;
+  }
   if (task.stopAt !== 'none') return '';
-  return `<span class="m3-pill pill-neutral" title="計画・差分・動作確認は記録として残るだけで、承認は待たない"><span class="material-symbols-outlined" style="font-size:12px;">fast_forward</span>承認なし</span>`;
+  return `<span class="m3-pill pill-neutral" title="計画・差分・動作確認は記録として残るだけで、承認は待たない"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">fast_forward</span>承認なし</span>`;
 }
 
 /* A task the watch took up on its own, not one a person handed over: its PR stays a draft and the
