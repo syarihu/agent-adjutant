@@ -426,7 +426,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 
 ### What you are about to do
 
-- talking to a person → §persona
+- at startup, or talking to a person → §persona
 - show the list (menu 1): run `adj collect` → §dashboard-collect; send the dashboard collection agent → §dashboard, §brief-dashboard; the rows come back → §dashboard-display
 - list the worktrees (adj worktree ls) → §dashboard
 - offer to clean up finished worktrees → §cleanup-offer
