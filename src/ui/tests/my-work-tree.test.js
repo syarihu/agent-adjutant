@@ -1731,17 +1731,35 @@ test('a picked-up task says so on its row\'s meta line and in the terminal headi
   assert.ok(!head(task()).includes('拾った'));
 });
 
-test('a persona is shown beside a row\'s state, never in its title or its label, and not at all without one', () => {
+test('a row with a persona draws the avatar in place of the glyph, with the glyph as its badge and the name under it, and not in the agent line', () => {
   const persona = { key: 'builtin:3', name: 'やかん', nameEn: 'yakan', icon: { shape: 'hexagon', color: 'teal' } };
   const rowOf = p => ({ ...hubItem({}, { isHub: false, id: 'k', key: 'k', st: 'working' }), task: { id: 't1', title: 'T' }, persona: p, s: { present: true, agent: 'claude', agentSession: {} } });
   const withIt = run('workRowHtml(r)', { r: rowOf(persona) });
-  assert.ok(withIt.includes('<span class="persona-name">やかん</span>'));
-  // The name is in the agent line, above the title, and the title is still the task's alone.
-  assert.ok(withIt.indexOf('persona-name') < withIt.indexOf('class="wk-title"'));
-  assert.ok(withIt.includes('<span class="wk-title">T</span>'));
-  assert.ok(!run('workRowHtml(r)', { r: rowOf(null) }).includes('persona'));
+  // The avatar is the first thing in the row, before the text, and holds the icon, the badge (the glyph, which keeps its own label) and the name.
+  const [lead, text] = withIt.split('<span class="wk-main">');
+  assert.ok(lead.includes('class="wk-ava working"') && lead.includes('wk-ava-ring'), lead);
+  assert.ok(lead.includes('<svg class="persona-icon"') && lead.includes('aria-hidden="true"'));
+  assert.ok(lead.includes('<g working>'), 'the status glyph is the badge');
+  assert.ok(lead.includes('<span class="wk-ava-name">やかん</span>'));
+  assert.ok(lead.includes('adjutant が付けた呼び名です'));
+  assert.ok(withIt.includes('wk-row working has-ava'));
+  // Said once: not again in the agent line, and the title is still the task's alone.
+  assert.ok(!text.includes('persona-name') && !text.includes('やかん'), text);
+  assert.ok(text.includes('<span class="wk-title">T</span>'));
   // The row stays one button: nothing in it is a control.
   assert.strictEqual((withIt.match(/<button/g) || []).length, 1);
+  // A row with none is as it was: the glyph in its place, no avatar, no class.
+  const without = run('workRowHtml(r)', { r: rowOf(null) });
+  assert.ok(!without.includes('wk-ava') && !without.includes('has-ava') && !without.includes('persona'));
+  assert.ok(without.split('<span class="wk-main">')[0].includes('<g working>'));
+});
+
+test('a hub row with a persona carries the hub icon glyph as its badge', () => {
+  const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
+  const html = run('workRowHtml(r)', { r: { ...hubItem(), persona } });
+  const lead = html.split('<span class="wk-main">')[0];
+  assert.ok(lead.includes('wk-ava') && lead.includes('<g ') && lead.includes('hub'), lead);
+  assert.ok(lead.includes('ちくわ'));
 });
 
 test('the folded hub chip says the hub\'s name in its label as well as beside it', () => {

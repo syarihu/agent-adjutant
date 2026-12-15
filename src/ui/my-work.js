@@ -781,7 +781,6 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const ctxHtml = ctx == null ? '' : `<span class="wk-ctx${ctx >= 90 ? ' crit' : ctx >= 70 ? ' warn' : ''}" title="コンテキスト ${ctx}%">Context: ${ctx}%<span class="wk-ctx-bar"><i style="width:${ctx}%"></i></span></span>`;
   const agentLine = [
     r.isHub ? `<span class="wk-hk">${esc(workHubKind(r, named))}</span>` : '',
-    personaHtml(r.persona, TOKEN),
     who ? `<span class="wk-who"${whoTip ? ` title="${esc(whoTip)}"` : ''}><span class="material-symbols-outlined wk-agent-icon" data-agent="${workAgentTone(s.agent)}" aria-hidden="true">terminal</span><span class="wk-who-text">${esc(who)}</span></span>` : '',
     ctxHtml,
   ].filter(Boolean).join('<span class="wk-sep" aria-hidden="true">·</span>');
@@ -819,8 +818,11 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   // A worker stopped at a gate looks done to its agent: the line is what says the ball is the person's.
   const gate = s.waiting ? workChipHtml('wk-gate', workGateWho(s.waiting.kind, task, !first)) : '';
   const pKind = s.prompt?.kind;
-  return `<button type="button" class="wk-row ${st}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data))}">
-    ${todoUnseenDot(r.cls === 'new')}${r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind)}<span class="wk-main">
+  const glyph = r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind);
+  // With a persona the avatar takes the glyph's place and carries it as a badge; without one the row is what it was.
+  const ava = personaAvatarHtml(r.persona, glyph, TOKEN, st);
+  return `<button type="button" class="wk-row ${st}${ava ? ' has-ava' : ''}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data))}">
+    ${todoUnseenDot(r.cls === 'new')}${ava || glyph}<span class="wk-main">
       ${agentLine ? `<span class="wk-agent">${agentLine}</span>` : ''}
       <span class="wk-title">${r.isHub ? hubTitleMarkHtml(r.hub) : ''}${esc(parent ? workParentName(parent) || title : title)}</span>
       ${parent ? workParentLine(parent) : ''}

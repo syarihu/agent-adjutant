@@ -53,3 +53,12 @@ function personaHtml(persona, token = '') {
 
 /* ` · name` for the end of an aria-label or a tooltip that already names the session; '' for none. */
 const personaTip = persona => personaName(persona) ? `（${personaName(persona)}）` : '';
+
+/* The big form on a 「いまの仕事」 row: the icon in a ring that the row's state colours (the stylesheet, by `state`), the status glyph
+   (`badge`, markup the caller made, with its own label) as a badge on its corner, and the name under it as text. The icon is decoration
+   and the name is what reads, so the row's button keeps its name. '' for a session with no persona: its row is drawn as it was. */
+function personaAvatarHtml(persona, badge, token = '', state = '') {
+  const name = personaName(persona);
+  if (!name) return '';
+  return `<span class="wk-ava ${esc(state)}" title="${esc(`${name} — ${PERSONA_TIP}`)}"><span class="wk-ava-ring">${personaIconHtml(persona, token)}${badge}</span><span class="wk-ava-name">${esc(name)}</span></span>`;
+}

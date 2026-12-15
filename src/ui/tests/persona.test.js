@@ -7,8 +7,8 @@ const vm = require('node:vm');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ctx = vm.createContext({ esc });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8') + '\nthis.api = { personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP };', ctx, { filename: 'persona.js' });
-const { personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP } = ctx.api;
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8') + '\nthis.api = { personaAvatarHtml, personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP };', ctx, { filename: 'persona.js' });
+const { personaAvatarHtml, personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP } = ctx.api;
 
 const builtin = { key: 'builtin:3', name: 'やかん', nameEn: 'yakan', icon: { shape: 'hexagon', color: 'teal' } };
 
@@ -64,4 +64,13 @@ test('the name and the tip for an aria-label', () => {
 test('a file name with two dots in it is a name, as the server allows it', () => {
   const p = { name: 'x', icon: { url: '/api/personas/icon/file:acorn..blue.png' } };
   assert.ok(personaIconHtml(p, 't').includes('src="/api/personas/icon/file:acorn..blue.png?token=t"'));
+});
+
+test('the avatar holds the icon, the badge and the name, escapes what the server sent, and is nothing without a name', () => {
+  const html = personaAvatarHtml({ name: '<b>x</b>', icon: { shape: 'circle', color: 'red' } }, '<i class="badge"></i>', 't', 'idle<');
+  assert.ok(html.startsWith('<span class="wk-ava idle&lt;"'));
+  assert.ok(html.includes('<svg class="persona-icon"') && html.includes('<i class="badge"></i>'));
+  assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;') && !html.includes('<b>'));
+  assert.ok(html.includes(`title="&lt;b&gt;x&lt;/b&gt; — ${PERSONA_TIP}"`), html);
+  for (const p of [null, {}, { name: '' }]) assert.equal(personaAvatarHtml(p, '<i></i>'), '');
 });
