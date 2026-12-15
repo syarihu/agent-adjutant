@@ -748,10 +748,12 @@ async function refreshWork(force = false) {
 
 /* ── the list ── */
 
-const workGlyphHtml = (st, extra = '', icon = null, promptKind = null) => {
+/* `inner` puts the glyph in a box of its own, one em square, so a badge can stay still while only the glyph turns round its centre. */
+const workGlyphHtml = (st, extra = '', icon = null, promptKind = null, inner = false) => {
   const [glyph, defLabel] = WORK_GLYPH[st] || WORK_GLYPH.idle;
   const label = st === 'permission' && promptKind === 'permission' ? '許可待ち' : defLabel;
-  return `<span class="material-symbols-outlined wk-glyph ${st}${extra}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${icon || glyph}</span>`;
+  const text = inner ? `<span class="wk-glyph-in">${icon || glyph}</span>` : (icon || glyph);
+  return `<span class="material-symbols-outlined wk-glyph ${st}${extra}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${text}</span>`;
 };
 
 const workPercent = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
@@ -820,7 +822,8 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const pKind = s.prompt?.kind;
   const glyph = r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind);
   // With a persona the avatar takes the glyph's place and carries it as a badge; without one the row is what it was.
-  const ava = personaAvatarHtml(r.persona, glyph, TOKEN, st);
+  const badge = r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind, true) : workGlyphHtml(st, '', null, pKind, true);
+  const ava = personaAvatarHtml(r.persona, badge, TOKEN, st);
   return `<button type="button" class="wk-row ${st}${ava ? ' has-ava' : ''}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data))}">
     ${todoUnseenDot(r.cls === 'new')}${ava || glyph}<span class="wk-main">
       ${agentLine ? `<span class="wk-agent">${agentLine}</span>` : ''}
