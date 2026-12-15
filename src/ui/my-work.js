@@ -1721,6 +1721,7 @@ function drawWorkTerm() {
   if (isPrRef(nav.task)) {
     setWorkTermPart('ask', wk('wk-term-ask'), '');
     setWorkTermPart('fabs', wk('wk-term-fabs'), '');
+    clearPersonaTalk();
     setWorkTermPart('askStatus', wk('wk-term-ask-status'), '');
     sideToolsSync(sideSelOf(null));
     return renderPrRead(othersById(prIdOfRef(nav.task)));

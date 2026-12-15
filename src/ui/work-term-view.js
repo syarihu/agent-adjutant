@@ -79,9 +79,11 @@ function drawWorkAsk(html) {
 const workSendWhy = () => workTerm.ended != null ? 'ターミナルは切れています。「再接続」を押してください' : '';
 
 /* The two buttons over the terminal's bottom right: only while the terminal itself is on screen (the placeholder covers it
-   otherwise). 最後のメッセージ is there while the running agent has said something. */
-function drawWorkFabs(own, hub) {
+   otherwise). 最後のメッセージ is there while the running agent has said something. With persona mode on (the selection has a
+   persona) the persona floats over the terminal instead (persona-talk-view.js), and the buttons are not drawn. */
+function drawWorkFabs(own, hub, sel = null) {
   const s = hub ? hubSessionOf(hub) : own;
+  if (drawPersonaTalk(sel, hub, s)) return void setWorkTermPart('fabs', wk('wk-term-fabs'), '');
   const a = s?.present ? s.agentSession : null;
   const mins = a?.lastMessageAt != null && stateNow().now != null ? minutesSince(a.lastMessageAt, stateNow().now) : null;
   const html = workTerm.term && s?.present
@@ -104,7 +106,7 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
   const ph = wk('wk-term-ph');
   const askBox = workAskEl().getBoundingClientRect();
   ph.style.paddingTop = !ph.hidden && askBox.height ? `${Math.ceil(askBox.bottom - ph.getBoundingClientRect().top + 12)}px` : '';
-  drawWorkFabs(own, hub);
+  drawWorkFabs(own, hub, sel);
   // Only the count is announced: the questions themselves are read where they are, and a redraw must not read the form out again.
   setWorkTermPart('askStatus', wk('wk-term-ask-status'), gates.length ? `確認待ちが ${gates.length} 件あります` : (prompt || merged?.a.ask === 'clean') ? '確認待ちが 1 件あります' : '');
 }
@@ -356,28 +358,35 @@ function openWorkSend(opener) {
   dialogStack.layerEl(key)?.querySelector('.wk-send-text')?.focus();
 }
 
-/* Sends what is written as one paste, and presses Enter after it when asked. It goes to the terminal the box was opened on, and only
-   while that is the one in the middle and open: otherwise nothing is sent and the draft stays. A refused or failed send keeps the draft. */
-async function workSend(layerEl, withEnter) {
-  const target = workSendTarget;
-  if (!target || workSending) return;
-  const box = layerEl.querySelector('.wk-send-text');
+/* Sends what is written in `box` as one paste, and presses Enter after it when asked. It goes to the terminal `target` was made for
+   (the board and the session as they were when the box was drawn), and only while that is the one in the middle and open: otherwise
+   nothing is sent and the draft stays. A refused or failed send keeps the draft. `buttons` are held while it goes. Says whether it
+   went through (`went`: false for a refusal or a paste that did not go in, which the person has been told) and the terminal it used, for the caller's own ending. */
+async function workSendCore({ box, buttons, withEnter, target }) {
   const text = workSendBody(box.value);
-  if (!text.trim()) return note('ターミナルに送る', true, '送る内容が空です');
-  if (workSendTooLong(text)) return note('ターミナルに送る', true, `長すぎるため送りませんでした（上限は ${WORK_SEND_MAX_BYTES / 1024} KiB）。下書きは残してあります`);
+  if (!text.trim()) {
+    note('ターミナルに送る', true, '送る内容が空です');
+    return { went: false };
+  }
+  if (workSendTooLong(text)) {
+    note('ターミナルに送る', true, `長すぎるため送りませんでした（上限は ${WORK_SEND_MAX_BYTES / 1024} KiB）。下書きは残してあります`);
+    return { went: false };
+  }
   const term = workTerm.term;
   if (!term || workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) {
-    return note('ターミナルに送る', true, '開いたときのセッションのターミナルではなくなったため、送りませんでした。下書きは残してあります');
+    note('ターミナルに送る', true, '開いたときのセッションのターミナルではなくなったため、送りませんでした。下書きは残してあります');
+    return { went: false };
   }
-  const buttons = [...layerEl.querySelectorAll('.qd-foot button')].filter(x => !x.disabled);
-  buttons.forEach(x => { x.disabled = true; });
+  const held = buttons.filter(x => !x.disabled);
+  held.forEach(x => { x.disabled = true; });
   // Read-only while it goes: what is typed meanwhile would be kept as a draft of text that was sent.
   box.readOnly = true;
   workSending = true;
   let done = false;
   try {
     if (!term.paste(text)) {
-      return note('ターミナルに送る', true, 'ターミナルがつながっていないため、送れませんでした。下書きは残してあります');
+      note('ターミナルに送る', true, 'ターミナルがつながっていないため、送れませんでした。下書きは残してあります');
+      return { went: false };
     }
     target.sent = true;
     workSendDrafts.delete(target.draftKey);
@@ -395,8 +404,19 @@ async function workSend(layerEl, withEnter) {
   } finally {
     workSending = false;
     box.readOnly = false;
-    if (!done) buttons.forEach(x => { if (x.isConnected) x.disabled = false; });
+    if (!done) held.forEach(x => { if (x.isConnected) x.disabled = false; });
   }
+  return { went: done, term };
+}
+
+/* The dialog's send: `workSendCore` for the box that is open, then the dialog's own ending. */
+async function workSend(layerEl, withEnter) {
+  const target = workSendTarget;
+  if (!target || workSending) return;
+  const { went, term } = await workSendCore({
+    box: layerEl.querySelector('.wk-send-text'), buttons: [...layerEl.querySelectorAll('.qd-foot button')], withEnter, target,
+  });
+  if (!went) return;
   // Not another dialog that was opened meanwhile.
   if (dialogStack.has(target.key)) dialogStack.closeAll();
   // Only put in: the person reads it in the input box and presses Enter.
