@@ -102,7 +102,7 @@ otherwise.**
 | Where | With `none` | With `plan-only` |
 | --- | --- | --- |
 | The plan (§plan) | Open it as a `"wait": false` record (with `task`, `problem`, `goal`, `steps`), then §implement. | Waits, as for `plan`: open it as a gate, approved before §implement. `adj gate open` refuses it as a record. |
-| Research `## Open questions` (§tools) | Do not ask. Take the likelier reading (write it in the plan record's `decided` / `unsure`). | Ask, as the plan waits anyway. |
+| Research `## Open questions` (§tools) | Do not ask. Take the likelier reading (write it in the plan record's `decided` / `unsure`). | Do not ask separately. Take the likelier reading and write it in the plan gate's `decided`, the alternatives in `unsure`: the one plan approval covers them, and `changes` corrects a wrong reading. |
 | Self-review entry gate | Do not ask. Take the recommended option (`continue`). | Same as `none`. |
 | The diff and verify (§self-review, §verify) | Records. What a round limit, no progress, `unsure` or `manual-check` would have stopped on stays in the record (a must `open` in `findings`, `unsure`, `manual`) and in the PR body's notes. | Same as `none`. |
 | `verify` failed, could not fix | **Still waits** where it failed (diff or verify): `stoppedBy: ["verify-failed"]`. | Same as `none`. |
@@ -239,7 +239,7 @@ Fetch a section with `adj skill adj-worker --section <id>` (or `adjutant_skill` 
   comes back:
   1. Show `## Requirements` and `## Acceptance criteria` to the user in a few lines.
   2. If `## Open questions` is not empty, **ask a person here** (not when Stop at is `none`: take the
-     likelier reading, as "When Stop at is `none` or `plan-only`" says; with `plan-only` ask, since the plan waits anyway). The agent cannot ask. Do not carry
+     likelier reading, as "When Stop at is `none` or `plan-only`" says; with `plan-only` too, the reading and its alternatives go in the plan gate's `decided` / `unsure`). The agent cannot ask. Do not carry
      them into the plan unresolved. Ask as `kind: "question"` following §gate: put **only what needs deciding** in `focus` (required: a gate that waits is refused
      without it), and list the options in `choices` if there are any. **This is the question asked most often.** Buried in a tab, it stalls for hours
      while the board shows the task as in progress.

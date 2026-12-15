@@ -300,7 +300,7 @@ fn the_hub_has_an_autopilot_table_in_its_core() {
     assert!(
         table.contains("`config.stopAt`")
             && table.contains(
-                "pass `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`"
+                "pass `--stop-at plan` when a Stop at that was not named would otherwise be `none` or `plan-only`"
             ),
         "the Stop at default is missing or reaches Jules: {table}"
     );

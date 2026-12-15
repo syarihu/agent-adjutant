@@ -96,7 +96,7 @@ to `hub` (§hub-merge) unless `config.merge` says `person`, the task's record ha
 
 | Where | With `autopilot` |
 | --- | --- |
-| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out only when nothing names a Stop at: a record you create then takes `config.stopAt` (`none` under `autopilot`, unless the repository's `stopAt` says otherwise), and a record you update (a Read-first reading) keeps its own. A Stop at the request's text names, or that §board-request step 3 infers from its words, is passed explicitly. **With `--executor jules`, pass `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`** (both are refused for Jules; any other value is kept). |
+| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out only when nothing names a Stop at: a record you create then takes `config.stopAt` (`none` under `autopilot`, unless the repository's `stopAt` says otherwise), and a record you update (a Read-first reading) keeps its own. A Stop at the request's text names, or that §board-request step 3 infers from its words, is passed explicitly. **With `--executor jules`, pass `--stop-at plan` when a Stop at that was not named would otherwise be `none` or `plan-only`** (both are refused for Jules; any other value is kept). One the request names (`none` or `plan-only` with Jules) is an open point on the gate, not a silent switch to `plan`. |
 | A Stop at already on a record (a request with conditions, a task a person queued) or named in words (`diff`, `all`) | Kept. |
 | A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker --json < '{main}/.claude/task-request-{key}.md' && rm …`, then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
 | §request-file Step 2, something similar | Clearly the same bug in an **open** `github` issue: comment on it, queue nothing. A closed one (it came back), otherwise, or `jira` (never edit a ticket's body on your own): file a new one naming the candidate, and queue it only when its Scope is empty (row above); a "file only" Scope stays filed. |
@@ -2021,7 +2021,7 @@ card on the board. The worker starts clean, so that file is everything it knows.
   attention). **Never infer `none`** from how a request sounds ("just do it", "quick fix"): it takes away the
   person's only chances to stop the task, so it is set only on their word (or by the repository's
   `autopilot`, which is that word given in advance). `plan-only` is inferred only from words that ask for it, never from how a request sounds. Neither can go with
-  `--executor jules` (`adj task add` refuses them): with `jules`, pass `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`; other values are kept.
+  `--executor jules` (`adj task add` refuses them): with `jules`, pass `--stop-at plan` when a Stop at that was not named would otherwise be `none` or `plan-only`; other values are kept. When the request names `none` or `plan-only` together with Jules, do not switch it to `plan` yourself: that is an open point for the person to settle on the gate.
   `--executor` is the implementer (`worker` / `jules`): `worker` on this route (`adj jules prepare`
   writes `jules` on the records it creates). Left out it is `worker`, and a task handed to Jules is recorded as
   the worker's: the board then waits on a worker that is never started, and `adj jules start` refuses
@@ -2597,7 +2597,7 @@ Run the moves of "Starting a task" (§pick-task, §claim, §worktree, §start-wo
   to Jules, skip it and the assignment in 2: `adj jules prepare --issue '{issue url}'` in
   §jules-plan does both (In Progress is still 2's).
 - **4. Start the worker** (§start-worker; or **5. Hand it to Jules**, §jules-plan, when the requester asked for Jules) — `adj task add --done-when …` is the scope the requester gave; if none, `pr` ("up to a
-  PR"). `--stop-at` is left out here unless the requester gave one, so the record takes the configured default (`config.stopAt`; `none` under `autopilot`); for Jules pass `--stop-at plan` when that would be `none` or `plan-only`. `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
+  PR"). `--stop-at` is left out here unless the requester gave one, so the record takes the configured default (`config.stopAt`; `none` under `autopilot`); for Jules pass `--stop-at plan` when that would be `none` or `plan-only` and the requester did not name it (a requester who named one with Jules is an open point: the Jules route's gate asks). `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
   of §start-worker saying "the title is held by §pick-task" is about that route).
   **`--parent` is the report's "Parent task" as it is, or, if that is `-`, the Found in task's**
   URL (a plain URL only: §task-record says what to do with one that is not) —
@@ -2679,7 +2679,7 @@ with no open point skips the gate: "When `autopilot` is on").
    never inferred from the text: only a `## Stop at` line saying `none`, or the person's words asking for
    no approvals, set it — or the configured default. `plan-only` is inferred only from words that ask to run
    to a (draft) PR with no approval after the plan, never from how the request sounds. **A reading that goes to
-   Jules (`--executor jules`) passes `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`** (both are refused for Jules, and a configured default of either would be; any other value is kept): "When `autopilot` is on"): the kind (an existing issue → `start`;
+   Jules (`--executor jules`) passes `--stop-at plan` when a Stop at that the text did not name would otherwise be `none` or `plan-only`** (both are refused for Jules, and a configured default of either would be; any other value is kept). A `none` or `plan-only` the text does name, together with Jules, is an open point: put it in `unsure` for the person to pick one, and do not switch it to `plan` silently: "When `autopilot` is on"): the kind (an existing issue → `start`;
    a change with no issue → `file-and-start`, filed as a sub-issue of a `## Parent task` that is set;
    something to look into → `investigate` with `report-only`, nothing filed), Done when, Stop at, the
    implementer (`jules` only when the text asks for it), and for a task with no issue the worktree
