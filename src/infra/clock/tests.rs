@@ -75,3 +75,12 @@ fn an_iso_time_becomes_epoch_seconds_and_back() {
     assert_eq!(epoch_from_iso("2026-01-01T00:00:60Z"), None);
     assert_eq!(epoch_from_iso(""), None);
 }
+
+#[test]
+fn an_epoch_comes_back_out_of_a_stamp() {
+    for secs in [0, 951_782_400, 1_709_208_000, 1_757_306_100] {
+        assert_eq!(epoch_from_stamp(&utc_stamp(secs)), Some(secs));
+    }
+    assert_eq!(epoch_from_stamp("2026-01-01T00:00:00Z"), None);
+    assert_eq!(epoch_from_stamp(""), None);
+}

@@ -303,6 +303,7 @@ pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String
         pr_status: None,
         pr_turn_at: None,
         parked: None,
+        checkpoint: None,
         created_at: stamp.clone(),
         updated_at: stamp,
         extra: Default::default(),

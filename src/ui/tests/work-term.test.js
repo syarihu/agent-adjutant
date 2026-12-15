@@ -122,6 +122,15 @@ test('the heading buttons are offered only where they apply', () => {
   assert.ok(hub.includes('data-wk-term-act="hubinfo"') && hub.includes('hub の詳細') && !hub.includes('タスク詳細'));
 });
 
+test('a checkpoint that is asked for shows 「保存して閉じる待ち」 beside the close, and nothing otherwise', () => {
+  assert.ok(!api.workTermHeadActsHtml({ close: true }).includes('保存して閉じる待ち'));
+  const html = api.workTermHeadActsHtml({ close: true, checkpointWait: 'worker がチェックポイントを書くのを待っています' });
+  assert.ok(html.includes('保存して閉じる待ち') && html.includes('data-wk-term-act="close"'));
+  assert.ok(html.includes('title="worker がチェックポイントを書くのを待っています"'));
+  // The title is escaped like every other value that reaches the markup.
+  assert.ok(!api.workTermHeadActsHtml({ checkpointWait: '"><img src=x>' }).includes('<img'));
+});
+
 test('a close that cannot be done now is disabled, with the reason', () => {
   const html = api.workTermHeadActsHtml({ close: true, closeWhy: '再起動しています' });
   assert.ok(/data-wk-term-act="close" disabled title="再起動しています"/.test(html));

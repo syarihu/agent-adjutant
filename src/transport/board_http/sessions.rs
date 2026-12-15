@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::board::session::{
     Answer, BranchRemoval, CleanUp, CleanUpRequest, Keep, LinkSession, Loss, OpenedIn,
-    StartSession, answer_prompt, clean_up, inbox_name, keep_session, link, open, restart, resume,
-    start,
+    StartSession, answer_prompt, checkpoint_close, checkpoint_start, clean_up, inbox_name,
+    keep_session, link, open, restart, resume, start,
 };
 use crate::board::view::{find_session, session_git, session_last_message};
 use crate::board::{Server, settings_now};
@@ -49,6 +49,10 @@ pub(super) fn resume_session(server: &Server, id: &str, body: &[u8]) -> Result<V
         "description": done.description,
         "hub": done.hub,
         "hubRunning": done.hub_running,
+        "checkpointWarning": done
+            .checkpoint_unmarked
+            .as_ref()
+            .map(crate::transport::wording::checkpoint_not_marked),
     }))
 }
 
@@ -61,6 +65,47 @@ pub(super) fn restart_session(server: &Server, id: &str, body: &[u8]) -> Result<
         "description": done.description,
         "hub": done.hub,
         "hubRunning": done.hub_running,
+        "checkpointWarning": done
+            .checkpoint_unmarked
+            .as_ref()
+            .map(crate::transport::wording::checkpoint_not_marked),
+    }))
+}
+
+pub(super) fn checkpoint_close_session(
+    server: &Server,
+    id: &str,
+    body: &[u8],
+) -> Result<Value, String> {
+    input_of(body)?;
+    let asked = checkpoint_close(server, id)?;
+    Ok(json!({
+        "requested": true,
+        "task": asked.task,
+        "woken": asked.woken,
+        "description": match asked.woken {
+            true => "asked the worker to save its state; the tab closes once it has",
+            false => "left the request for the worker to find; the tab closes once it has saved its state",
+        },
+    }))
+}
+
+pub(super) fn start_from_checkpoint_session(
+    server: &Server,
+    id: &str,
+    body: &[u8],
+) -> Result<Value, String> {
+    input_of(body)?;
+    let done = checkpoint_start(server, id)?;
+    Ok(json!({
+        "started": true,
+        "description": done.description,
+        "hub": done.hub,
+        "hubRunning": done.hub_running,
+        "checkpointWarning": done
+            .checkpoint_unmarked
+            .as_ref()
+            .map(crate::transport::wording::checkpoint_not_marked),
     }))
 }
 

@@ -1657,6 +1657,7 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
     task: !!task, ownRead: taskRead.headMode, parent: !!workSelectedParent(sel), hub: !!hub, ide: linked,
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
+    checkpointWait: own && checkpointPending(own) ? checkpointWaitTitle(own) : '',
   })
     // The ⋯ menu is the last item of the row.
     + workTermMoreHtml(workTermMoreItems(own));
@@ -1670,8 +1671,11 @@ const workReconnectHtml = () => '<div class="tp-ph-head">ターミナルの接�
 /* Over the terminal of a session that has none: what the board view's placeholder says, and 「再開」 for a stopped worker that can be
    resumed, so the person can pick up where the terminal was. */
 function workPlaceholderHtml(s) {
-  const resume = hasSession(s) && canResume(s) ? sessionButtons(s).bar.find(b => b.act === 'resume') : null;
-  return termPlaceholderHtml(s) + (resume ? `<div>${actionButtonHtml(resume)}</div>` : '');
+  const bar = hasSession(s) ? sessionButtons(s).bar : [];
+  const resume = canResume(s) ? bar.find(b => b.act === 'resume') : null;
+  const fromCheckpoint = bar.find(b => b.act === 'checkpoint-start');
+  const buttons = [resume, fromCheckpoint].filter(Boolean).map(actionButtonHtml).join('');
+  return termPlaceholderHtml(s) + (buttons ? `<div>${buttons}</div>` : '');
 }
 
 /* The selection the heading was last drawn for. */
@@ -1784,7 +1788,7 @@ function onWorkTermPaneClick(e) {
   }
   // A session resumed or started from here is connected to once its window exists (syncTermSlot).
   if (b.dataset.sessAct === 'hub-start' && hub) return workStartHub(hub);
-  if (b.dataset.sessAct === 'resume' || b.dataset.sessAct === 'hub-start') workTerm.reconnect = true;
+  if (['resume', 'checkpoint-start'].includes(b.dataset.sessAct) || b.dataset.sessAct === 'hub-start') workTerm.reconnect = true;
   runSessionAction(b.dataset.sessAct, s);
 }
 wk('wk-term-pane').addEventListener('click', e => withPanelState(() => onWorkTermPaneClick(e)));

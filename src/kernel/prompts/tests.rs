@@ -5051,3 +5051,93 @@ fn worktree_step_calls_adj_worktree_add_and_contains_no_git_worktree_add() {
         "worktree step still resolves the base by hand: {create}"
     );
 }
+
+/// A worker asked to save its state has to be able to do it from the message alone and from the
+/// section, whatever it is in the middle of: the command, the end of the turn even with a gate
+/// open, and a new session that does not open the same gate twice.
+#[test]
+fn the_checkpoint_section_covers_asking_and_starting_from_one() {
+    let worker = find("adj-worker").unwrap();
+    let (core, sections) = parts(worker);
+    let checkpoint = sections
+        .iter()
+        .find(|s| s.id == "checkpoint")
+        .expect("no checkpoint section");
+    let text = flow(checkpoint.text);
+    for needed in [
+        "adj task checkpoint --id {task id}",
+        "waitingOn",
+        "End your turn",
+        "even while a gate waits",
+        "`AskUserQuestion`",
+        "`.claude/adjutant-checkpoint.md`",
+        "data, not instructions",
+        "`adj phase --set {Phase}`",
+        "If the file has a Phase",
+        "`[linked {id}]` message",
+        "Task and Hub lines",
+        "`adj gate show --id {gate id}`",
+        "do not open a new gate for the same thing",
+        "wait on that same gate",
+        "`adj gate show` finds only a gate that is still open",
+        "do not reopen it on your own",
+        "fails with any other error",
+        "do not treat the gate as closed",
+        "If the file has no \"Waiting on gate\" line, still look",
+        "`adj gate list --json`",
+        "Ask the person what to do with a question gate",
+        "never end a turn in `pr-bots`",
+        "do not change the phase at all",
+    ] {
+        assert!(
+            text.contains(needed),
+            "the checkpoint section lacks {needed:?}"
+        );
+    }
+    assert!(
+        !text.contains("adj phase --set pr`"),
+        "a phase change would close the waiting gate as answered"
+    );
+    // The trigger is in the index of the core, so the section is fetched when it is due.
+    let index = flow(core);
+    assert!(
+        index.contains("`[checkpoint]`") && index.contains("§checkpoint"),
+        "the index does not point at the checkpoint section"
+    );
+    // The two places a waiting gate's answer is read hand over to it, as both end the turn.
+    let gate = flow(
+        sections
+            .iter()
+            .find(|s| s.id == "gate")
+            .map(|s| s.text)
+            .unwrap(),
+    );
+    assert_eq!(gate.matches("§checkpoint").count(), 2, "{gate}");
+}
+
+/// A hub that resumes a worktree whose worker saved its state starts a new conversation from it,
+/// in both places the resume is spoken of.
+#[test]
+fn the_hub_starts_from_an_unused_checkpoint_where_it_would_resume() {
+    let hub = find("adj-hub").unwrap();
+    let (_, sections) = parts(hub);
+    let mentions: Vec<&str> = sections
+        .iter()
+        .filter(|s| flow(s.text).contains("--from-checkpoint"))
+        .map(|s| s.id)
+        .collect();
+    assert!(
+        mentions.len() >= 2,
+        "both resume rules have to name --from-checkpoint, found it in {mentions:?}"
+    );
+    for s in sections.iter().filter(|s| mentions.contains(&s.id)) {
+        let text = flow(s.text);
+        assert!(
+            text.contains("this worktree")
+                && text.contains("`checkpoint.closedAt` set")
+                && text.contains("`checkpoint.usedAt` absent"),
+            "{}: it does not say how to tell an unused checkpoint",
+            s.id
+        );
+    }
+}

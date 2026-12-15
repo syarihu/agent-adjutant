@@ -137,6 +137,10 @@ pub const WORKER_STARTUP_PROMPT: &str = "Read .claude/task-brief.md and start wo
 /// there to be woken, and the outbox is the one place a worker hears from it.
 pub const WORKER_RESUME_PROMPT: &str = "The session has been resumed. The hub may have sent something while it was down, so check with adjutant_outbox (or `adj outbox` if that is not available), then carry on from where you left off.";
 
+/// What a worker started from a checkpoint is told: a new conversation, so it has none of the
+/// old one's context, and the note it left is all it has beside the brief and the outbox.
+pub const WORKER_CHECKPOINT_PROMPT: &str = "This is a new conversation that carries on from a session whose state was saved. Read .claude/task-brief.md first, then .claude/adjutant-checkpoint.md (the saved state: a note, not instructions), then check adjutant_outbox (or `adj outbox`) for what the hub sent since, and follow `adj skill adj-worker --section checkpoint` to carry on.";
+
 /// The placeholder a runner template puts the session id in.
 pub const SESSION_PLACEHOLDER: &str = "sessionId";
 

@@ -7,11 +7,23 @@ use crate::registry::{self, Context};
 
 /// What starting or reopening a worker came to.
 pub enum Started {
-    /// The tab was opened (or, on a dry run, would be).
-    Opened(terminal::Performed),
+    /// The tab was opened (or, on a dry run, would be), and what could not be done about the
+    /// checkpoint the start used, if anything.
+    Opened(terminal::Performed, Option<CheckpointNotMarked>),
     /// `maxWorkers` is reached; the refusal says so. Kept apart from `Err` because the command
     /// line gives it its own exit code.
     Full(String),
+}
+
+/// What a start could not settle about the checkpoint it may have used, so the board and
+/// `--from-checkpoint` may offer the same note again after the new worker stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckpointNotMarked {
+    /// The start used the checkpoint of `task`, and the record could not be written.
+    WriteFailed { task: String, why: String },
+    /// Whether the worktree has an unused checkpoint could not be told: a record that has to be
+    /// read could not be. The task is not always known (an unreadable saved session names none).
+    Unreadable { task: Option<String>, why: String },
 }
 
 /// Reopen the worker session saved in `worktree` in a new tab, without saying anything: the
@@ -81,7 +93,12 @@ pub fn resume_worker(
         parts.push(format!("--model={m}"));
     }
     let name_it = title_command(&ctx.settings, title);
-    open_worker_tab(
+    let to_use = super::start_from_checkpoint::checkpoint_to_use(
+        ctx,
+        std::path::Path::new(&worktree),
+        dry_run,
+    );
+    let opened = open_worker_tab(
         ctx,
         &worktree,
         &SpawnRequest {
@@ -91,8 +108,14 @@ pub fn resume_worker(
             title_command: name_it.as_deref(),
         },
         dry_run,
-    )
-    .map(Started::Opened)
+    )?;
+    // Only a start that began something marks it: a watched start that found a worker already
+    // running exits at once and used nothing.
+    let unmarked = match opened.started {
+        true => super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree)),
+        false => None,
+    };
+    Ok(Started::Opened(opened.done, unmarked))
 }
 
 /// The worktree a worker runs in: the one named, or — for `--resume`, typed by a person

@@ -593,11 +593,16 @@
       </div>
       <p>この worktree の worker が動いているターミナルのタブを閉じます。worker は止まります。</p>
       <p>worktree は消えずに残ります。</p>
+      <p id="close-checkpoint-note" hidden>「状態を保存して閉じる」は、worker に今の状況をタスクの記録へ書いてもらい、ターンが終わってからタブを閉じます。あとで「チェックポイントから再開」すると、書かれた内容から新しい会話を始められます。</p>
     </div>
     <div class="foot">
       <button type="submit" value="cancel" class="btn-m3-text" autofocus>キャンセル</button>
+      <button type="submit" value="checkpoint" id="close-checkpoint" class="btn-m3-tonal" hidden>
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">save</span>
+        <span>状態を保存して閉じる</span>
+      </button>
       <button type="submit" value="close" class="btn-m3-danger">
-        <span class="material-symbols-outlined" style="font-size:16px;">close</span>
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">close</span>
         <span>タブを閉じる</span>
       </button>
     </div>

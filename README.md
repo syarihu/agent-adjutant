@@ -171,13 +171,14 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | Command | Description |
 | --- | --- |
 | `adj hub [--tab] [--resume\|--new]` | Start the hub for this repository (`--resume` restores previous session, `--tab` opens in a new tab) |
-| `adj work --worktree … (--title … \| --task <id> \| --resume)` | Spawn a new tab/window and launch a worker in that worktree |
+| `adj work --worktree … (--title … \| --task <id> \| --resume \| --from-checkpoint)` | Spawn a new tab/window and launch a worker in that worktree; `--from-checkpoint` starts a new conversation from the state the last session saved |
 | `adj worker --worktree … [--resume]` | Run the worker process inside a worktree (called internally by `work`) |
 | `adj server start\|stop\|status\|restart` | Manage the resident multi-repository dashboard server. `start` and `restart` check tmux, `gh` and its login, the MCP registration and the config first (a missing tmux with the tmux backend, or a config that does not parse, stops them); `status` prints the check list |
 | `adj focus [--worktree …]` | Raise the terminal tab for the hub or a worker |
 | `adj phase [--set …]` | View or update the worker's current progress phase |
 | `adj gate open\|list\|show\|answer\|close` | Manage structured human review gates |
 | `adj task add\|list\|show\|update\|refresh\|park\|unpark` | Manage task records and synchronize state with GitHub Issues/PRs |
+| `adj task checkpoint --id <id>` | Worker only, after the board asked for it: write the state to carry on from into the task record (JSON on stdin), before the board closes the session |
 | `adj pr check-base --pr <n>` | Move a worker's PR to the brief's Base branch when its base differs; exits 1 with the reason when it cannot |
 | `adj worktree add [--repo …] [--name …] [--branch …]` | Make a worktree and its branch on the resolved base, whenever a worktree is made instead of `git worktree` |
 | `adj worktree ls [--repo …] [--json]` | List linked worktrees (leaving out the main checkout) with their tasks and removable state |

@@ -54,6 +54,15 @@ pub fn claim_worker_slot(
     })?
 }
 
+/// What opening a worker's tab came to.
+#[derive(Debug)]
+pub struct OpenedTab {
+    pub done: terminal::Performed,
+    /// Whether a worker was started: `false` for a watched start whose process exited at once
+    /// with status 0 because one was already running there (nothing new began).
+    pub started: bool,
+}
+
 /// Open the tab, and give the slot back if it never opened or the worker died at once (#707).
 ///
 /// With the built-in tmux backend the window is watched for about three seconds, as the hub's is
@@ -66,7 +75,7 @@ pub fn open_worker_tab(
     worktree: &str,
     request: &SpawnRequest<'_>,
     dry_run: bool,
-) -> Result<terminal::Performed, String> {
+) -> Result<OpenedTab, String> {
     let terminal = &ctx.settings.terminal;
     open_worker_tab_with(
         worktree,
@@ -86,13 +95,19 @@ pub fn open_worker_tab_with(
     dry_run: bool,
     spawn: &dyn Fn(&SpawnRequest<'_>, bool) -> Spawned,
     watch: &dyn Fn(&str) -> Result<terminal::StartWatch, String>,
-) -> Result<terminal::Performed, String> {
+) -> Result<OpenedTab, String> {
     let give_back = || {
         let _ = registry::unmark_worker_starting(std::path::Path::new(worktree));
     };
     let (mut performed, pane) = spawn(request, dry_run).inspect_err(|_| give_back())?;
+    let started = |done| {
+        Ok(OpenedTab {
+            done,
+            started: true,
+        })
+    };
     let Some(pane) = pane else {
-        return Ok(performed);
+        return started(performed);
     };
     // A failed check says nothing about the worker, which may be running: the mark stays, and
     // expires by itself if it is not. Not an error either, for the reason given for status 0
@@ -104,11 +119,11 @@ pub fn open_worker_tab_with(
                 "{}; the tmux window could not be checked ({e}), so the worker may not have stayed up",
                 performed.description
             );
-            return Ok(performed);
+            return started(performed);
         }
     };
     match watched {
-        terminal::StartWatch::Alive => Ok(performed),
+        terminal::StartWatch::Alive => started(performed),
         // `adjutant worker` exits 0 when one is already running here. That is not a failed
         // start, and the hub treats any failing `adj work` as "could not start" and
         // re-queues the task, which would put a second copy of a task that is being worked.
@@ -125,7 +140,11 @@ pub fn open_worker_tab_with(
                     format!("the worker exited at once without starting anything new: {screen}")
                 }
             };
-            Ok(performed)
+            // The tab opened, but nothing new began in it.
+            Ok(OpenedTab {
+                done: performed,
+                started: false,
+            })
         }
         terminal::StartWatch::Exited { status, screen } => {
             give_back();

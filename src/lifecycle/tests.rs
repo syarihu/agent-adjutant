@@ -461,7 +461,7 @@ fn starting_a_worker_forwards_model_flag_when_given() {
         repo: None,
         model: Some("opus".to_string()),
     };
-    let worker::Started::Opened(performed) =
+    let worker::Started::Opened(performed, _) =
         worker::start(&ctx, &request_with_model, true).unwrap()
     else {
         panic!("expected worker to start");
@@ -480,7 +480,7 @@ fn starting_a_worker_forwards_model_flag_when_given() {
         repo: None,
         model: None,
     };
-    let worker::Started::Opened(performed) =
+    let worker::Started::Opened(performed, _) =
         worker::start(&ctx, &request_without_model, true).unwrap()
     else {
         panic!("expected worker to start");
@@ -499,7 +499,7 @@ fn resuming_a_worker_forwards_model_flag_when_given() {
     std::fs::create_dir_all(&wt).unwrap();
     crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None, None).unwrap();
 
-    let worker::Started::Opened(performed) = worker::resume_worker(
+    let worker::Started::Opened(performed, _) = worker::resume_worker(
         &ctx,
         None,
         None,
@@ -518,7 +518,7 @@ fn resuming_a_worker_forwards_model_flag_when_given() {
         performed.script
     );
 
-    let worker::Started::Opened(performed) = worker::resume_worker(
+    let worker::Started::Opened(performed, _) = worker::resume_worker(
         &ctx,
         None,
         None,
@@ -630,7 +630,7 @@ fn a_blank_model_is_not_forwarded_by_start_or_resume() {
     crate::registry::save_worker_session(&wt, "T", None, None, "sid-1", None, None).unwrap();
 
     // A runner that cannot take a model would refuse a real one.
-    let worker::Started::Opened(performed) =
+    let worker::Started::Opened(performed, _) =
         worker::start(&ctx, &start_request(&wt, Some("  ")), true).unwrap()
     else {
         panic!("expected worker to start");
@@ -642,7 +642,7 @@ fn a_blank_model_is_not_forwarded_by_start_or_resume() {
     );
 
     for blank in ["", " "] {
-        let worker::Started::Opened(performed) = resume_with(&ctx, &wt, Some(blank)).unwrap()
+        let worker::Started::Opened(performed, _) = resume_with(&ctx, &wt, Some(blank)).unwrap()
         else {
             panic!("expected worker to resume");
         };

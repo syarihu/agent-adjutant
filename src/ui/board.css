@@ -506,6 +506,8 @@
 .board-head-tools .wk-next[hidden] { display: none; }
 /* #board-agent is a grid, which beats the hidden attribute. */
 #board-agent[hidden] { display: none; }
+/* `.btn-m3-tonal` sets its own display, which beats the attribute: the checkpoint answer of the close dialog is offered only for a session the board says can be asked. */
+#close-checkpoint[hidden], #close-checkpoint-note[hidden] { display: none; }
 
 /* 「N時間待ち」: how long the card has waited on the person. */
 .wait-badge {
