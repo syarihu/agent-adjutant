@@ -189,7 +189,7 @@ Stop at says which gates of a task wait for a person. `stopAt` sets the value a 
 - `"diff"`: the plan and the diff review wait.
 - `"all"`: the plan, the diff review and verify wait.
 - `"none"`: nothing waits. The plan, the diff and verify are kept as records.
-- `"plan-only"`: only the plan waits. The diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says, never marked ready. The brief reads `merge` as `"person"` for such a task, so the person merges the PR.
+- `"plan-only"`: only the plan waits. The diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says, never marked ready. A verify that failed and could not be fixed still stops and waits for a person, as under `none`. The brief reads `merge` as `"person"` for such a task, so the person merges the PR.
 
 It applies to a task created without a Stop at: `adj task add` with no `--stop-at`, a request from the board, and a request through `adjutant_request`. A Stop at on the request, or one the person named, is kept. A task handed to Jules takes `plan` when the default is `none` or `plan-only`, since neither goes with Jules.
 
