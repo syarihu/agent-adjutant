@@ -90,6 +90,10 @@ impl Board {
         // The board's one clock: it ends with the process, as the accept loop below does.
         let ctx = self.server.ctx.clone();
         std::thread::spawn(move || jobs::sweep_gates::run(move || vec![ctx.clone()]));
+        // The names of the sessions are kept by whichever board is up; the round is taken from the
+        // others with a lock in the state directory (`jobs::personas`).
+        let state = self.server.ctx.state.clone();
+        std::thread::spawn(move || jobs::personas::run(state));
         let server = Arc::clone(&self.server);
         std::thread::spawn(move || {
             let waits = Arc::clone(&server.waits);

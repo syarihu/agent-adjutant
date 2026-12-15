@@ -152,6 +152,11 @@ pub(super) fn route_resident(
     {
         return http::respond(out, 200, kind, body.as_bytes());
     }
+    if req.method == "GET"
+        && let Some(key) = req.path.strip_prefix("/api/personas/icon/")
+    {
+        return super::personas::icon(key, out);
+    }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/boards") => {
             // The request the page rings from: it says whether it may. A page that may not is not noted.
@@ -193,6 +198,21 @@ pub(super) fn route_resident(
                 &json!({ "error": "could not build the work list" }).to_string(),
             ),
         },
+        // The machine's persona mode, read from the first board's settings (the setting is the
+        // machine's, so any board says the same).
+        ("GET", "/api/personas") => http::json(
+            out,
+            200,
+            &super::personas::status(&resident.root).to_string(),
+        ),
+        ("POST", "/api/personas") => {
+            let (status, answer) = super::personas::set(&resident.root, &req.body);
+            // The switch shows on the next poll, not after the cache runs out.
+            if let Ok(mut cache) = resident.work_cache.lock() {
+                *cache = None;
+            }
+            http::json(out, status, &answer.to_string())
+        }
         // Records only: the same document until one changes.
         ("GET", "/api/watches") => http::json(
             out,

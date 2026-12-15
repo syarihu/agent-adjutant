@@ -16,6 +16,7 @@ use super::handlers::{
     review_findings, start_parent_hub, update_task, wake_hub,
 };
 use super::notify_poll::{BOARD_SLUG_HEADER, json_with, poll_headers};
+use super::personas;
 use super::report::serve_report;
 use super::sessions::{
     answer_prompt_answer, checkpoint_close_session, clean_up_session, git_of_session,
@@ -98,6 +99,12 @@ pub(super) enum Route<Id = String> {
     /// `GET /api/emulators`: the emulators on this machine. The resident answers it at its root,
     /// and no board does.
     Emulators,
+    /// `GET /api/personas`: whether persona mode is on.
+    Personas,
+    /// `POST /api/personas {enabled}`: switch it.
+    SetPersonas,
+    /// `GET /api/personas/icon/<key>`: the image of a custom persona.
+    PersonaIcon(String),
     /// `GET /api/watches/<owner>/<repo>`: the watch and its issues. The repository is as
     /// `normalize_repo` keys it.
     Watch(String),
@@ -180,6 +187,11 @@ impl<'a> Route<&'a str> {
         if let Some(rest) = path.strip_prefix("/api/watches/") {
             return Self::watch(method, rest);
         }
+        if method == "GET"
+            && let Some(key) = path.strip_prefix("/api/personas/icon/")
+        {
+            return Ok(Some(Route::PersonaIcon(key.to_string())));
+        }
         // One id and `report`; anything else under `/api/gates/` is not a GET route.
         if method == "GET"
             && let Some(rest) = path.strip_prefix("/api/gates/")
@@ -204,6 +216,8 @@ impl<'a> Route<&'a str> {
                     _ => Lines::None,
                 },
             },
+            ("GET", "/api/personas") => Route::Personas,
+            ("POST", "/api/personas") => Route::SetPersonas,
             ("GET", "/api/emulators")
             | (
                 "POST",
@@ -352,6 +366,9 @@ impl<'a> Route<&'a str> {
             Route::GateReport(id) => Route::GateReport(id),
             Route::AnsweredGates { days } => Route::AnsweredGates { days },
             Route::Emulators => Route::Emulators,
+            Route::Personas => Route::Personas,
+            Route::SetPersonas => Route::SetPersonas,
+            Route::PersonaIcon(key) => Route::PersonaIcon(key),
             Route::Watch(repo) => Route::Watch(repo),
             Route::AddWatch => Route::AddWatch,
             Route::ActOnWatch(repo) => Route::ActOnWatch(repo),
@@ -459,6 +476,12 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::Watch(repo) => reply(out, show_watch(server, &repo)),
         Route::AddWatch => reply(out, create_watch(server, &req.body)),
         Route::ActOnWatch(repo) => reply(out, act_on_watch(server, &repo, &req.body)),
+        Route::Personas => reply(out, Ok::<_, String>(personas::status(&server.ctx.state))),
+        Route::SetPersonas => {
+            let (status, answer) = personas::set(&server.ctx.state, &req.body);
+            http::json(out, status, &answer.to_string())
+        }
+        Route::PersonaIcon(key) => personas::icon(&key, out),
         Route::Terminal(_) | Route::Emulators => no_such_route(out),
     }
 }

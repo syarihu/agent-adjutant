@@ -398,6 +398,50 @@ fn linking_a_taskless_session_to_a_task_gives_it_a_card() {
 }
 
 #[test]
+fn linking_a_taskless_session_to_a_task_carries_its_name_over_to_the_task() {
+    let fixture = Fixture::new(QUIET);
+    let running = Sleeper::new();
+    let worktree = session_worktree(&fixture, "try-retry", None, None, running.pid());
+    // The key a taskless worker keeps in its saved session, and the name it holds under it.
+    let saved_path = worktree.join(".claude").join("adjutant-session.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&saved_path).unwrap()).unwrap();
+    saved["personaKey"] = serde_json::json!("worker:abc123");
+    std::fs::write(&saved_path, saved.to_string()).unwrap();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {"worker:abc123": "builtin:7"}})
+            .to_string(),
+    )
+    .unwrap();
+    let resident = Resident::start(&fixture);
+    let task = made_task(&resident, serde_json::json!({"title": "Retry the upload"}));
+    let id = task["id"].as_str().unwrap();
+
+    let (status, body) = resident.post(
+        &sessions_url("/worker-try-retry/link"),
+        &serde_json::json!({"task": id}).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(answer.get("warnings").is_none(), "{body}");
+
+    let book: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture.state.join("personas.json")).unwrap(),
+    )
+    .unwrap();
+    let held = book["assignments"].as_object().unwrap();
+    assert!(!held.contains_key("worker:abc123"), "{book}");
+    let (owner, item) = held
+        .iter()
+        .find(|(owner, _)| owner.starts_with("task:") && owner.ends_with(&format!("/{id}")))
+        .unwrap_or_else(|| panic!("{book}"));
+    assert!(owner.contains('/'));
+    assert_eq!(item, "builtin:7", "the same name goes on to the task");
+}
+
+#[test]
 fn linking_a_new_task_on_a_parent_hubs_board_moves_the_worker_to_that_hub() {
     let fixture = Fixture::new(QUIET);
     listed_parent_hub(&fixture);

@@ -183,6 +183,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `adj worktree add [--repo …] [--name …] [--branch …]` | 解決された base から worktree とブランチを作成（`git worktree` の代わりに使用） |
 | `adj worktree ls [--repo …] [--json]` | リンクされた worktree（メインチェックアウトを除く）をタスクや削除可能状態とともに一覧表示 |
 | `adj worktree rm --path <p> [--branch <b>]` | worktree を安全に削除し実行中セッションを終了。未コミット・未追跡・未プッシュの変更がある場合は削除を拒否 |
+| `adj personas [on\|off] [--json]` | 呼び名モードがオンのとき、hub と worker にadjutant がつけた名前の一覧（`adjutant_personas` も同じ）。`on` / `off` でこのマシン全体のモードを切り替える（ボードの「表示の設定」のスイッチと同じ） |
 | `adj emulator ls [--json]`、`launch <avd> [--no-wait] [--timeout <s>]`、`wait <avd> [--timeout <s>] [--json]`、`stop <id>` | 動いているエミュレータ（id、adb のシリアル、AVD）と AVD を一覧表示。AVD を起動して boot 完了まで待つ（終了コード 0 は `booted`、boot を確認できないときは `running` なので、出力された状態を読む。1 は拒否か失敗、3 は待ち時間切れでまだ起動中。既定の待ち時間は 90 秒。`--no-wait` は起動した時点で 0 を返す）。起動中のものを待つ。エミュレータの終了を依頼する。起動はボードと共有 |
 | `adj jules prepare --issue <n> \| --id <task>` | Jules に渡すタスクの計画前に、issue のアサイン・detached worktree の作成・record の作成をして、計画用エージェントに必要な情報を出す(複数まとめて可) |
 | `adj jules hand-over --id <task> [--discard]` | 計画の承認後に、計画用 worktree が clean かつ detached かを確かめて Jules のセッションを始め、worktree を消す(`--discard` はセッションなしで消す) |
@@ -199,7 +200,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 エージェント環境（`adjutant mcp`）内では、以下のプロンプトとツールが提供されます。
 
 - **プロンプト**: `adj-hub`（hub 実行）、`adj-worker`（タスク着手〜完了）、`adj-report`（作業中のバグ報告）、`adj-review-hub`、`adj-reviewer`。
-- **ツール**: `adjutant_config`、`adjutant_hub_status`、`adjutant_send`、`adjutant_pending`、`adjutant_tell`、`adjutant_outbox`、`adjutant_gate_open`、`adjutant_gate_close`、`adjutant_refresh`、`adjutant_skill`、`adjutant_work`、`adjutant_gate_read`、`adjutant_reviews`、`adjutant_request`、`adjutant_gate_answer`、`adjutant_pr_check_base`、`adjutant_collect`、`adjutant_jules_prepare`、`adjutant_jules_hand_over`、`adjutant_worktree`、`adjutant_emulator`。
+- **ツール**: `adjutant_config`、`adjutant_hub_status`、`adjutant_send`、`adjutant_pending`、`adjutant_tell`、`adjutant_outbox`、`adjutant_gate_open`、`adjutant_gate_close`、`adjutant_refresh`、`adjutant_skill`、`adjutant_work`、`adjutant_gate_read`、`adjutant_reviews`、`adjutant_request`、`adjutant_gate_answer`、`adjutant_pr_check_base`、`adjutant_collect`、`adjutant_jules_prepare`、`adjutant_jules_hand_over`、`adjutant_worktree`、`adjutant_emulator`、`adjutant_personas`。
 
 ---
 
@@ -221,6 +222,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `stuckAfterMinutes` | `120` | worker が同一フェーズにとどまっている場合にカードを赤色表示するまでの分数 |
 | `readerIdleMinutes` | `60` | 下読みを提出した PR の読み手（AI 下読み）に誰も話しかけないまま、この分数が過ぎたらセッションを閉じる。`0` で無効 |
 | `language` | なし | gate やメモ、要約にエージェントが使用する言語（例: `"ja"`） |
+| `personaDir` | なし | 呼び名モードの名前とアイコンを、組み込みのものの代わりにする画像（png / jpeg / webp、1 枚 1 MiB まで、200 枚まで）のフォルダ（設定ファイルの最上位にだけ書く。絶対パスか `~/…`）。フォルダの `personas.json` で名前をつけられる（[設定](docs/configuration.ja.md#呼び名モードpersonadir)を参照） |
 
 tmux との連携やカスタムランナーテンプレート、環境変数の解決順序については、[設定とランタイム詳細](docs/configuration.ja.md) を参照してください。
 

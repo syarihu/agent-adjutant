@@ -44,7 +44,7 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     };
     let wake = args.get("wake").and_then(|v| v.as_bool());
     let ctx = crate::registry::context_of(info)?;
-    let delivered = crate::mail::deliver_to_hub_with_wake(&ctx, &message, true, wake)?;
+    let delivered = crate::mail::deliver_from_worker(&ctx, &message, true, wake)?;
     let (note, why) = match &delivered.reached {
         Reached::Woken => (
             "Woke the hub; it will pick this up. Do not wait for a reply, go back to your own task.",

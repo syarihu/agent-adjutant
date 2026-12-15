@@ -46,6 +46,7 @@ fn hub(parent: bool, key: Option<&str>) -> RepoHub {
         oldest_unseen_at: None,
         inbox: Vec::new(),
         children: 0,
+        persona: None,
     }
 }
 

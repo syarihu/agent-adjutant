@@ -169,6 +169,13 @@ pub fn all_repo_hubs_among_with(
                     worktree: entry.worktree,
                     at: entry.at,
                     seen: entry.seen,
+                    sender_key: entry
+                        .tags
+                        .iter()
+                        .find(|(key, _)| key == SENDER_KEY_TAG)
+                        .map(|(_, value)| value.clone())
+                        .filter(|value| !value.is_empty()),
+                    persona: None,
                 })
                 .collect();
             let id = match &key {
@@ -198,6 +205,7 @@ pub fn all_repo_hubs_among_with(
                 oldest_unseen_at,
                 inbox,
                 children,
+                persona: None,
             }
         })
         .collect();

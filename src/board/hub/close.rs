@@ -8,6 +8,7 @@ pub struct HubClosed {
     pub was_running: bool,
     /// Unread messages still in the hub's inbox: closing keeps them.
     pub unread: usize,
+    pub warnings: Vec<String>,
 }
 
 /// Stop `hub` and close it, so that it drops out of the list. A hub that cannot be closed is
@@ -22,5 +23,6 @@ pub fn close(server: &Server, hub: &RepoHub) -> Result<HubClosed, String> {
     Ok(HubClosed {
         was_running,
         unread: closed.unread,
+        warnings: closed.warnings,
     })
 }

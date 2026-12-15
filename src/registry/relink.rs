@@ -42,24 +42,29 @@ pub fn relink_worker(
     // The saved session first and the record last: the record is what the board and the
     // worker read, so a failure in the second write must not leave it naming a task the
     // caller then takes back. The session is put back if the record cannot be written.
-    let saved_path = worker_session_path(worktree);
-    let previous = std::fs::read_to_string(&saved_path).ok();
-    if let Some(saved) = worker_session(worktree) {
-        rewrite_worker_session(
-            worktree,
-            &saved,
-            saved.title.as_deref().unwrap_or_default(),
-            hub,
-            Some(task),
-            saved.model.as_deref(),
-            None,
-        )?;
-    }
-    if let Err(e) = write_worker_record(worktree, &record) {
-        if let Some(previous) = previous {
-            let _ = std::fs::write(&saved_path, previous);
+    // Under the lock of the saved session, so that the key a worker's persona is held under cannot
+    // be added by a write that read the session before this one and lands after it.
+    with_worker_session_lock(worktree, || -> Result<(), String> {
+        let saved_path = worker_session_path(worktree);
+        let previous = std::fs::read_to_string(&saved_path).ok();
+        if let Some(saved) = worker_session(worktree) {
+            rewrite_worker_session(
+                worktree,
+                &saved,
+                saved.title.as_deref().unwrap_or_default(),
+                hub,
+                Some(task),
+                saved.model.as_deref(),
+                None,
+            )?;
         }
-        return Err(e);
-    }
-    Ok(())
+        if let Err(e) = write_worker_record(worktree, &record) {
+            if let Some(previous) = previous {
+                let _ = std::fs::write(&saved_path, previous);
+            }
+            return Err(e);
+        }
+        Ok(())
+    })?
+    .unwrap_or_else(|| Err(format!("{} is gone", worktree.display())))
 }

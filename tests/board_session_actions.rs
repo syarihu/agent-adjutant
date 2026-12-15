@@ -678,6 +678,51 @@ fn cleanup_removes_a_finished_worktree_its_local_branch_and_finishes_its_task() 
 }
 
 #[test]
+fn cleanup_gives_the_names_of_the_session_and_its_finished_task_back_to_the_pool() {
+    let fixture = Fixture::new(QUIET);
+    cleanup_config(&fixture);
+    let resident = Resident::start(&fixture);
+    let task = made_task(
+        &resident,
+        serde_json::json!({"title": "Retry the upload", "status": "dispatched", "handOver": false}),
+    );
+    let task_id = task["id"].as_str().unwrap();
+    let worktree = session_worktree(&fixture, "named-one", None, Some(task_id), dead_pid());
+    std::fs::write(worktree.join(".claude").join("task-brief.md"), "brief\n").unwrap();
+    pushed(&worktree, "named-one");
+    let (status, body) = resident.post(
+        &format!("/b/{SLUG}/api/tasks/{task_id}"),
+        &serde_json::json!({"worktree": worktree.to_str().unwrap(), "handOver": false}).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let owner = format!("task:{SLUG}/{task_id}");
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {
+            owner.clone(): "builtin:7",
+            format!("hub:{SLUG}"): "builtin:8",
+        }})
+        .to_string(),
+    )
+    .unwrap();
+
+    let answer = reply_of(resident.post(&cleanup_url("named-one"), "{}"), 200);
+    assert_eq!(answer["removed"], true, "{answer}");
+    assert!(answer.get("warnings").is_none(), "{answer}");
+    let book: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture.state.join("personas.json")).unwrap(),
+    )
+    .unwrap();
+    // The task's name is free again at once, and the hub's, which is still there, is not touched.
+    assert!(book["assignments"].get(&owner).is_none(), "{book}");
+    assert_eq!(
+        book["assignments"][format!("hub:{SLUG}")],
+        "builtin:8",
+        "{book}"
+    );
+}
+
+#[test]
 fn cleanup_of_a_running_session_closes_it_first() {
     let fixture = Fixture::new(QUIET);
     cleanup_config(&fixture);

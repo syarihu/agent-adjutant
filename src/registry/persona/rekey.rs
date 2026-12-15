@@ -1,0 +1,21 @@
+//! Moving a persona to another owner key.
+
+use super::state::update;
+use super::*;
+
+/// What `from` holds goes to `to`, so a session keeps its name when it gets a key of a better
+/// kind (a worker with no task that is linked to one). The name the person has been seeing is the
+/// one that stays: when `to` already holds an item, `from`'s takes its place and the displaced one
+/// is freed, in the same update. `true` when something moved.
+pub fn rekey_persona(root: &Path, from: &str, to: &str) -> Result<bool, String> {
+    if from == to {
+        return Ok(false);
+    }
+    update(root, false, |book| {
+        let Some(item) = book.assignments.remove(from) else {
+            return Ok((false, false));
+        };
+        book.assignments.insert(to.to_string(), item);
+        Ok((true, true))
+    })
+}

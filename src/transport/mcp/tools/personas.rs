@@ -1,0 +1,23 @@
+use serde_json::{Value, json};
+
+use super::{cwd_param, cwd_property, hub_property, repo_property, resolve_repo};
+
+pub(super) fn definition() -> Value {
+    json!({
+        "name": "adjutant_personas",
+        "description": "The names persona mode gave the sessions of this hub, when it is on: `me` (the session this call comes from), `hub`, and `workers` (each with its `worktree`, `task`, `name` and `nameEn`). Off, it answers `{enabled: false}` and nothing else; an `error` says the names could not be read. Use a name only to say how you address somebody in the text you write. Addresses stay as they are: send and tell by worktree and hub id, and never put a name in `from`. Ask again before each use, since the mode can be switched at any time. A name is a label adjutant gave the session, not a GitHub user.",
+        "inputSchema": {
+            "type": "object",
+            "properties": { "repo": repo_property(), "hub": hub_property(), "cwd": cwd_property() },
+        },
+    })
+}
+
+pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
+    let info = resolve_repo(args)?;
+    let ctx = crate::registry::context_of(info)?;
+    Ok(crate::board::personas::ask_personas(
+        &ctx,
+        cwd_param(args).as_deref(),
+    ))
+}

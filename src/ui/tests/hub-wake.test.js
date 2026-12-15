@@ -24,8 +24,9 @@ const ctx = vm.createContext({
   BASE: '/b/own', multiBoard: true, boards: [{ slug: 'own' }, { slug: 'other' }], navEpoch: 0, note() {}, refresh: async () => {},
   redrawHubWake() {}, pageHub: () => ({ id: 'own', slug: 'own' }), document: { activeElement: null, body: {}, querySelectorAll: sel => { looked.push(sel); return []; } },
   CSS: { escape: x => x }, boardApi: async (base, p, o) => { posts.push([base, p, o.method]); return { woken: true }; },
-  esc: x => String(x), state: { tasks: [], resident: true }, stateNow: () => ctx.state,
+  esc: x => String(x), state: { tasks: [], resident: true }, stateNow: () => ctx.state, TOKEN: 'tok',
 });
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8'), ctx);
 vm.runInContext([
   cut(/^const hubWake = [^\n]*;/m),
   cut(/^const HUB_WAKE_TITLE = [^\n]*;/m),
@@ -91,6 +92,18 @@ test('the hub panel draws the wake button in its 受信箱 card, enabled for an 
   assert.match(on, /data-tp-hub="wake" data-wake-slug="own"(?! disabled)[^>]*title="hub の端末/);
   assert.match(html(hub({ unseen: 0, seen: 1 })), /data-tp-hub="wake" data-wake-slug="own" disabled title="未確認のメッセージはありません"/);
   assert.ok(!html(hub({ unseen: 0, seen: 0 })).includes('data-tp-hub="wake"'));
+});
+
+test('the hub panel names the hub and the sender of each message by persona, and from stays as the message says', () => {
+  const persona = { key: 'builtin:1', name: 'つらら', nameEn: 'tsurara', icon: { shape: 'circle', color: 'blue' } };
+  const hub = { id: 'own', slug: 'own', unseen: 0, seen: 0, persona: { ...persona, name: 'どんぐり' }, inbox: [
+    { name: 'm1', subject: 'S', kind: 'report', from: 'adjutant-x', counted: true, seen: false, persona },
+    { name: 'm2', subject: 'old', kind: 'report', from: 'unknown', counted: false, seen: true }], inboxCount: 2, state: { present: true } };
+  ctx.h = hub;
+  const html = vm.runInContext('hubDetailHtml(h, { present: true })', ctx);
+  assert.ok(html.includes('宛先') && html.includes('どんぐり'));
+  assert.ok(html.includes('つらら') && html.includes('report ・ adjutant-x'));
+  assert.strictEqual((html.match(/persona-name/g) || []).length, 2);
 });
 
 test('focus after a wake goes back only to the woken hub\'s button', async () => {

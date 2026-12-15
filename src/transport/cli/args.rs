@@ -37,6 +37,8 @@ pub(crate) enum Commands {
     Skill(SkillArgs),
     /// What the hub has left for the worker in this worktree
     Outbox(OutboxArgs),
+    /// The names persona mode gave this hub and its workers (`on` / `off` switch the mode for the whole machine)
+    Personas(PersonasArgs),
     /// Bring this repository's running hub (or, with --worktree, a worker) to the front; exit 1 if it is not running
     Focus(FocusArgs),
     /// Say which step the worker in this worktree is in, or show it
@@ -625,6 +627,21 @@ pub(crate) struct OutboxArgs {
     /// Everything in it has been dealt with
     #[arg(long)]
     pub(crate) clear: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct PersonasArgs {
+    /// `on` or `off` to switch the mode; leave it out to show who is who
+    #[arg(value_parser = ["on", "off"])]
+    pub(crate) action: Option<String>,
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    /// Which hub of the repository (default: $ADJUTANT_HUB, or the one that dispatched this worktree)
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    /// Print JSON, as `adjutant_personas` answers
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Args)]

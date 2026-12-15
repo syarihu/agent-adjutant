@@ -867,8 +867,10 @@ function hubDetailHtml(h, s, opts = {}) {
     ? `<div class="tp-hub-wake"><button type="button" class="btn-m3-tonal" data-tp-hub="wake" data-wake-slug="${esc(h.slug)}"${wakeOff ? ' disabled' : ''} title="${esc(wakeOff || HUB_WAKE_TITLE)}"><span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">notifications_active</span><span>hub を起こす</span></button><span class="hub-wake-why" role="status">${esc(wakeWhy)}</span></div>` : '';
   const listed = h.inbox || [];
   const inbox = [...listed.filter(unread).reverse(), ...listed.filter(m => !unread(m))].slice(0, HUB_LIST_MAX);
-  html += `<div class="m3-filled-card">${secTitle('受信箱')}${inbox.length
-    ? `<ul class="sess-side-list">${inbox.map(m => `<li><div>${unread(m) ? '<span class="m3-pill pill-warn">未確認</span> ' : ''}${esc(m.subject || m.name)}</div><div class="who">${esc([m.kind, m.from, m.at ? when(m.at) : ''].filter(Boolean).join(' ・ '))}</div></li>`).join('')}</ul>${hubListMore((h.inboxCount || 0) - inbox.length)}`
+  // The persona is the label adjutant gave a session: it stands beside `from`, which is still what the message says it is from.
+  const toWho = personaHtml(h.persona, TOKEN);
+  html += `<div class="m3-filled-card">${secTitle('受信箱')}${toWho ? `<div class="who">宛先 ${toWho}</div>` : ''}${inbox.length
+    ? `<ul class="sess-side-list">${inbox.map(m => `<li><div>${unread(m) ? '<span class="m3-pill pill-warn">未確認</span> ' : ''}${esc(m.subject || m.name)}</div><div class="who">${personaHtml(m.persona, TOKEN)}${esc([m.kind, m.from, m.at ? when(m.at) : ''].filter(Boolean).join(' ・ '))}</div></li>`).join('')}</ul>${hubListMore((h.inboxCount || 0) - inbox.length)}`
     : '<div class="tp-muted">受信箱は空です</div>'}${wake}</div>`;
 
   // A stopped hub's start is the banner's.

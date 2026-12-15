@@ -322,6 +322,8 @@ function othersHubView(hub, records) {
     running: Number.isFinite(hub?.running) ? hub.running : counted('running'),
     queued: Number.isFinite(hub?.queued) ? hub.queued : counted('queued'),
     max, startable: stopped && !!hub?.startable, stoppable: !stopped && !!hub?.stoppable, canRead, why,
+    // The name the hub holds while persona mode is on (src/ui/persona.js draws it).
+    ...(hub?.persona ? { persona: hub.persona } : {}),
   };
 }
 

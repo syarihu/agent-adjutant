@@ -380,7 +380,7 @@ function othersHubHtml(hubView) {
       ? `<span class="wk-acts"><button type="button" class="ov-act" data-ov-hub-stop${others.stopping ? ' aria-disabled="true"' : ''}>${others.stopping ? '止めています…' : 'hub を止める'}</button></span>` : '';
   return `<div class="wk-row ov-hub${stopped ? ' dim' : ''}" data-ov-hub>
     <span class="material-symbols-outlined wk-glyph ${stopped ? 'ov-dim' : 'ov-ready'}" aria-hidden="true">smart_toy</span><span class="wk-main">
-      <span class="wk-title"><span class="wk-tag">hub</span>コードレビュー</span>
+      <span class="wk-title"><span class="wk-tag">hub</span>コードレビュー</span>${personaHtml(hubView.persona, TOKEN) ? `<span class="wk-agent">${personaHtml(hubView.persona, TOKEN)}</span>` : ''}
       <span class="wk-meta"><span>AI 下読み ${hubView.running} / ${hubView.max}${hubView.queued ? ` · 順番待ち ${hubView.queued}` : ''}</span><span>${esc(stopped ? '止まっています' : hubView.state === 'running' ? '動いています' : hubView.state)}</span></span>
       ${hubView.why ? `<span class="wk-line">${esc(hubView.why)}</span>` : ''}
     </span>${hubActHtml}

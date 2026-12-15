@@ -149,7 +149,7 @@ body.board-side .wk-term-head { padding-right: 44px; }
 .org-item-count.zero { visibility: hidden; }
 .wk-list-scroll[hidden] { display: none; }
 /* The text column of a row (its icon and gap): where the rule between rows starts and where a hub's tasks are indented to. */
-.wk-list-scroll { --wk-text-col: 46px; --wk-rule: var(--md-sys-color-outline-variant); flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
+.wk-list-scroll { container: wklist / inline-size; --wk-text-col: 46px; --wk-rule: var(--md-sys-color-outline-variant); flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
 .wk-empty { padding: 14px 8px; font-size: 12.5px; color: var(--md-sys-color-outline); }
 .wk-empty-none { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 12px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
 .wk-empty-none .material-symbols-outlined { font-size: 32px; }
@@ -697,3 +697,45 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-mid-empty-in { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 360px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
 .wk-mid-empty-in > .material-symbols-outlined { font-size: 44px; color: var(--md-sys-color-success); }
 .wk-mid-empty-in strong { font-size: 15px; font-weight: 700; color: var(--md-sys-color-on-surface); }
+
+/* A row of a session that has a persona (src/ui/persona.js `personaAvatarHtml`): the icon in a ring coloured as the state's glyph is, the
+   glyph as a badge on its corner, the name under it. The column is one width (`--ava-col`), so the titles of such rows line up, and the
+   rule under a row and the indent of a hub's children start where the text does: the column, the row's padding and its gap. The list can
+   be narrowed to 240px in a wide window, so the compact size follows the width of the list (`wklist`, the scroll area), and the small
+   screens' rule (720px) stays. */
+.wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 64px; --ava: 48px; --wk-text-col: calc(var(--ava-col) + 18px); }
+.wk-ava { flex: none; width: var(--ava-col, 64px); display: flex; flex-direction: column; align-items: center; gap: 4px; --ava-ring: var(--md-sys-color-on-surface-variant); }
+.wk-ava.working, .wk-ava.restarting { --ava-ring: var(--md-sys-color-primary); }
+.wk-ava.waiting { --ava-ring: var(--md-sys-color-warning); }
+.wk-ava.permission, .wk-ava.failed { --ava-ring: var(--md-sys-color-error); }
+.wk-ava.done, .wk-ava.seen { --ava-ring: var(--md-sys-color-success); }
+.wk-ava-ring { position: relative; flex: none; box-sizing: content-box; width: var(--ava, 48px); height: var(--ava, 48px); padding: 3px; border-radius: 50%; background: var(--ava-ring); }
+.wk-ava .persona-icon { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: var(--md-sys-color-surface-container-high); }
+.wk-ava svg.persona-icon { padding: 20%; box-sizing: border-box; }
+.wk-row .wk-ava .wk-glyph {
+  position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; font-size: 14px;
+  border: 2px solid var(--md-sys-color-surface); box-sizing: content-box;
+  line-height: 1;
+}
+/* The badge stays still and only its glyph turns: the glyph's box is one em square, so it turns round the glyph's own centre. */
+.wk-row .wk-ava .wk-glyph.working, .wk-row .wk-ava .wk-glyph.restarting { animation: none; }
+.wk-ava .wk-glyph-in { display: block; width: 1em; height: 1em; line-height: 1; transform-origin: 50% 50%; }
+.wk-ava .wk-spinner { width: .8em; height: .8em; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+.wk-ava .wk-glyph.working .wk-glyph-in, .wk-ava .wk-glyph.restarting .wk-glyph-in { animation: wk-spin 1.1s linear infinite; }
+/* A hub's badge shows the hub mark, which stays still as it does without a persona. */
+.wk-ava .wk-glyph.hubicon .wk-glyph-in { animation: none; }
+@media (prefers-reduced-motion: reduce) { .wk-ava .wk-glyph-in { animation: none !important; } }
+.wk-ava-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 12px; line-height: 1.2; color: var(--md-sys-color-on-surface); font-weight: 600; }
+.wk-row[aria-current="true"] .wk-ava-name { color: inherit; }
+/* The text beside an avatar has less room: the context reading may wrap and its bar shrink, and never reaches into the action column. */
+.wk-row.has-ava .wk-ctx { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; white-space: normal; }
+.wk-row.has-ava .wk-ctx-bar { width: 28px; }
+@container wklist (max-width: 290px) {
+  .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
+  .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-row.has-ava .wk-ctx-bar { width: 20px; }
+}
+@media (max-width: 720px) {
+  .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
+  .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+}

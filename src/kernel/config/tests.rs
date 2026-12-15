@@ -1537,3 +1537,69 @@ fn a_value_that_is_not_a_string_leaves_the_inherited_one_standing() {
     assert_eq!(claude.refused.len(), 1);
     assert!(settings.review_tunings.codex.refused.is_empty());
 }
+
+#[test]
+fn persona_dir_is_a_machine_setting_read_from_the_top_level_alone_and_always_absolute() {
+    let of = |raw: serde_json::Value| super::persona_dir::persona_dir_of(&raw);
+    assert_eq!(of(json!({})), Ok(None));
+    assert_eq!(of(json!({"personaDir": null})), Ok(None));
+    assert_eq!(of(json!({"personaDir": "  "})), Ok(None));
+    assert_eq!(
+        of(json!({"personaDir": "/srv/faces"})),
+        Ok(Some("/srv/faces".to_string()))
+    );
+    let home = crate::infra::paths::home_dir()
+        .to_string_lossy()
+        .to_string();
+    assert_eq!(
+        of(json!({"personaDir": "~/faces"})),
+        Ok(Some(format!("{home}/faces")))
+    );
+    assert!(
+        of(json!({"personaDir": "faces"}))
+            .unwrap_err()
+            .contains("relative")
+    );
+    assert!(
+        of(json!({"personaDir": 3}))
+            .unwrap_err()
+            .contains("has to be a string")
+    );
+    // A repository entry or `defaults` cannot move it.
+    assert_eq!(
+        of(json!({"defaults": {"personaDir": "/a"}, "repos": {"acme/app": {"personaDir": "/b"}}})),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_config_that_cannot_be_read_is_an_error_for_persona_dir_and_only_a_missing_one_is_no_setting() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    // A directory where the file should be: the read fails, and that is not "no file".
+    let _config = crate::testing::EnvVar::set(&sandbox, crate::infra::env::CONFIG_ENV, dir.path());
+    assert!(super::persona_dir().unwrap_err().contains("cannot read"));
+    // A link to nothing is a config that is there and cannot be read.
+    #[cfg(unix)]
+    {
+        let dangling = dir.path().join("dangling.json");
+        std::os::unix::fs::symlink(dir.path().join("moved.json"), &dangling).unwrap();
+        let _config =
+            crate::testing::EnvVar::set(&sandbox, crate::infra::env::CONFIG_ENV, &dangling);
+        assert!(
+            super::persona_dir()
+                .unwrap_err()
+                .contains("link to nothing")
+        );
+    }
+    let missing = dir.path().join("nothing.json");
+    let _config = crate::testing::EnvVar::set(&sandbox, crate::infra::env::CONFIG_ENV, &missing);
+    assert_eq!(super::persona_dir(), Ok(None));
+}
+
+#[test]
+fn a_config_whose_top_level_is_not_an_object_is_an_error_for_persona_dir() {
+    for raw in [json!([]), json!("x"), json!(3), json!(null)] {
+        assert!(super::persona_dir::persona_dir_of(&raw).is_err(), "{raw}");
+    }
+}

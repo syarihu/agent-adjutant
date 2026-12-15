@@ -9,6 +9,8 @@ pub enum Claimed {
     /// down, for the caller to say if it failed.
     Ours {
         session_saved: Result<(), String>,
+        /// What became of giving the hub a persona, which is nothing while the mode is off.
+        persona: Result<(), String>,
     },
     Taken(Box<registry::HubStatus>),
 }
@@ -64,5 +66,14 @@ pub fn claim_launch(ctx: &Context, launch: &Launch) -> Result<Claimed, String> {
             false => registry::forget_hub_session(&ctx.state, &ctx.repo.slug),
         },
     };
-    Ok(Claimed::Ours { session_saved })
+    // Said and got past as well: a hub without a name works as it did. The code-review hub has
+    // one too, under its own slug; the sweep keeps it while its record is there.
+    let persona = registry::ensure_machine_personas(
+        &ctx.state,
+        &[registry::persona_hub_owner(&ctx.repo.slug)],
+    );
+    Ok(Claimed::Ours {
+        session_saved,
+        persona,
+    })
 }

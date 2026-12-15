@@ -311,6 +311,12 @@
         <label><input type="checkbox" id="display-use-reviews" aria-describedby="display-help"> レビュー依頼を使う</label>
         <span class="note" id="display-help">オフにすると、画面左の「レビュー」と件数、同期の古さを示す印、レビュー依頼のデスクトップ通知を隠し、一覧の取得を止めます。タスク自身の「AI 下読み」には影響しません。設定はこのブラウザにのみ保存されます</span>
       </fieldset>
+      <fieldset class="field notify-kinds" aria-describedby="display-personas-help">
+        <legend>呼び名</legend>
+        <label><input type="checkbox" id="display-personas" aria-describedby="display-personas-help" disabled> セッションに名前とアイコンをつける</label>
+        <span class="note" id="display-personas-help">オンにすると、worker と hub に adjutant が名前とアイコンをつけて、ボードに出します。GitHub のユーザーではありません。エージェント同士もこの名前で呼び合いますが、宛先はこれまでどおり worktree と hub の id です。ほかの項目と違い、この設定はブラウザではなくこのマシン全体に保存されます</span>
+        <span class="note err" id="display-personas-error" role="alert" hidden></span>
+      </fieldset>
       <fieldset class="field notify-kinds" id="display-app" aria-describedby="display-app-help" hidden>
         <legend>アプリのウィンドウ</legend>
         <label><input type="radio" name="display-app-background" value="material"> マテリアル（ぼかし）</label>

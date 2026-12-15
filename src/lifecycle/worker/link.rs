@@ -31,6 +31,9 @@ pub struct Linked {
     /// here may ask its hub to file an issue: an existing one already had its request handed
     /// over.
     pub made_here: bool,
+    /// What did not go as it should have without undoing the link: the name the worker had could
+    /// not be carried over to the task.
+    pub warnings: Vec<String>,
 }
 
 /// A task write a link made, kept so that a worker record that cannot be written takes it
@@ -89,6 +92,12 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
     // Read as the board's session view reads it, so the session the board shows with a task
     // is the one refused here.
     let held = registry::worker_task(worktree);
+    // Looked up before the record changes: a worker with no task holds its persona under the key
+    // of its saved session, and the task's key is what it holds once linked.
+    let session_owner = match &held {
+        None => registry::persona_session_owner(worktree),
+        Some(_) => None,
+    };
     let path = worktree.to_string_lossy().to_string();
     let made_here = matches!(request.to, LinkTo::New(_));
     let mut done = Vec::new();
@@ -102,6 +111,28 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
             Ok(()) => e,
             Err(not_back) => format!("{e}; and {not_back}"),
         });
+    }
+    // After the link stands, and not taken back: the worker keeps its name through the link, or
+    // gets one when it had none, and a failure here is a warning of the link, not a failed link.
+    let mut warnings = Vec::new();
+    let owner = registry::persona_task_owner(&ctx.repo.slug, &linked.id);
+    // Only on a board the address book has: the sweep reads a task's name from there, so a name on
+    // the task of any other board would be freed at its next round.
+    match registry::persona_board_known(&ctx.state, &ctx.repo.slug, worktree, true) {
+        Ok(false) => {}
+        Err(e) => warnings.push(format!("the worker's name was not looked at: {e}")),
+        Ok(true) => {
+            if let Some(from) = &session_owner
+                && let Err(e) = registry::rekey_persona(&ctx.state, from, &owner)
+            {
+                warnings.push(format!("the worker's name was not carried over: {e}"));
+            }
+            if let Err(e) =
+                registry::ensure_machine_personas(&ctx.state, std::slice::from_ref(&owner))
+            {
+                warnings.push(format!("the worker was not given a name: {e}"));
+            }
+        }
     }
     let filing = if made_here && linked.kind == task::Kind::FileAndStart {
         "The hub files the issue for this task; its URL reaches you as `[issue <id>] <url>` \
@@ -138,6 +169,7 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
     Ok(Linked {
         task: linked,
         made_here,
+        warnings,
     })
 }
 

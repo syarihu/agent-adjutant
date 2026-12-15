@@ -7,6 +7,8 @@ mod history;
 mod index;
 mod others;
 mod parents;
+mod persona;
+mod persona_roster;
 mod rate_limits;
 #[cfg(unix)]
 mod session_markdown;
@@ -24,6 +26,7 @@ pub use index::*;
 pub use others::*;
 #[cfg(test)]
 pub use parents::Progress;
+pub use persona_roster::*;
 #[cfg(unix)]
 pub use session_markdown::*;
 pub use sessions::*;

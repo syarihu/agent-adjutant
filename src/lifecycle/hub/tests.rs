@@ -120,6 +120,7 @@ fn parent_hub_with_a_record(
         oldest_unseen_at: None,
         inbox: Vec::new(),
         children: 0,
+        persona: None,
     };
     (ctx, hub, path)
 }

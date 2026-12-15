@@ -3450,3 +3450,26 @@ fn the_page_has_the_watch_entry_list_and_scripts_before_main() {
     assert!(at("const dialogStack = ") < at("function openWatchDialog"));
     assert!(at("function openWatchDialog") < at("boot();"));
 }
+
+#[test]
+fn the_persona_routes_are_every_boards_and_the_icon_takes_a_key_and_never_a_path() {
+    assert_eq!(parsed("GET", "/api/personas"), Ok(Some(Route::Personas)));
+    assert_eq!(
+        parsed("POST", "/api/personas"),
+        Ok(Some(Route::SetPersonas))
+    );
+    assert_eq!(
+        parsed("GET", "/api/personas/icon/file:01.png"),
+        Ok(Some(Route::PersonaIcon("file:01.png".to_string())))
+    );
+    // Only a GET reads an image; nothing is written through this path.
+    assert_eq!(parsed("POST", "/api/personas/icon/file:01.png"), Ok(None));
+    assert_eq!(parsed("DELETE", "/api/personas"), Ok(None));
+    for route in [
+        Route::<String>::Personas,
+        Route::SetPersonas,
+        Route::PersonaIcon("k".to_string()),
+    ] {
+        assert!(!route.resident_only());
+    }
+}

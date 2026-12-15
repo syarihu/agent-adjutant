@@ -77,7 +77,7 @@ pub fn send(args: &SendArgs) -> Result<(), String> {
         subject: args.subject.as_deref().unwrap_or("").to_string(),
         body,
     };
-    let outcome = deliver_to_hub_with_wake(&ctx, &message, true, args.wake())?;
+    let outcome = deliver_from_worker(&ctx, &message, true, args.wake())?;
 
     if args.quiet {
         return Ok(());

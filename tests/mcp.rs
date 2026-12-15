@@ -65,7 +65,7 @@ fn the_server_handshakes_serves_the_procedures_and_answers_about_the_repo() {
         !procedure.starts_with("---"),
         "frontmatter leaked into the procedure"
     );
-    assert_eq!(replies[3]["result"]["tools"].as_array().unwrap().len(), 21);
+    assert_eq!(replies[3]["result"]["tools"].as_array().unwrap().len(), 22);
     let tool_names: Vec<&str> = replies[3]["result"]["tools"]
         .as_array()
         .unwrap()
@@ -76,6 +76,7 @@ fn the_server_handshakes_serves_the_procedures_and_answers_about_the_repo() {
     assert!(tool_names.contains(&"adjutant_jules_hand_over"));
     assert!(tool_names.contains(&"adjutant_worktree"));
     assert!(tool_names.contains(&"adjutant_emulator"));
+    assert!(tool_names.contains(&"adjutant_personas"));
 
     let hub = tool_result(&replies[4]);
     assert_eq!(hub["hubName"], HUB);
@@ -1246,4 +1247,389 @@ fn a_worker_record_without_a_terminal_reports_the_backend_a_spawn_template_uses(
 
     board.kill().unwrap();
     board.wait().unwrap();
+}
+
+#[test]
+fn adjutant_personas_is_off_by_default_and_names_the_hub_once_the_mode_is_on() {
+    let fixture = Fixture::new(QUIET);
+    let call = |name: &str| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": {}}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    assert_eq!(
+        call("adjutant_personas"),
+        serde_json::json!({"enabled": false})
+    );
+
+    let slug = call("adjutant_hub_status")["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {format!("hub:{slug}"): "builtin:3"}})
+            .to_string(),
+    )
+    .unwrap();
+    let on = call("adjutant_personas");
+    assert_eq!(on["enabled"], true);
+    assert_eq!(
+        on["hub"],
+        serde_json::json!({"name": "やかん", "nameEn": "yakan"})
+    );
+    assert_eq!(on["workers"], serde_json::json!([]));
+
+    // A record that cannot be read is said, with no names, and is left as it is.
+    std::fs::write(fixture.state.join("personas.json"), "{oops").unwrap();
+    let broken = call("adjutant_personas");
+    assert_eq!(broken["enabled"], false);
+    assert!(broken["error"].as_str().unwrap().contains("personas.json"));
+    assert_eq!(
+        std::fs::read_to_string(fixture.state.join("personas.json")).unwrap(),
+        "{oops"
+    );
+}
+
+/// What a worker sends carries the key its persona is held under, and `from` stays as it was.
+#[test]
+fn a_message_from_a_worker_carries_its_sender_key_and_from_is_not_changed() {
+    let fixture = Fixture::new(QUIET);
+    let wt = linked_worktree(&fixture, "wid-1");
+    let worktree = wt.to_str().unwrap().to_string();
+    // A saved session with the key a taskless worker keeps there.
+    std::fs::create_dir_all(wt.join(".claude")).unwrap();
+    std::fs::write(
+        wt.join(".claude").join("adjutant-session.json"),
+        serde_json::json!({"sessionId": "sid-1", "title": "t", "personaKey": "worker:abc123"})
+            .to_string(),
+    )
+    .unwrap();
+    let replies = mcp(
+        &fixture,
+        &[request(
+            1,
+            "tools/call",
+            serde_json::json!({"name": "adjutant_send", "arguments": {
+                "from": "wid-1-worker", "subject": "hello", "body": "body", "cwd": worktree,
+            }}),
+        )],
+    );
+    let sent = tool_result(&replies[0]);
+    let path = sent["path"].as_str().unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("\nsender-key: worker:abc123\n"), "{text}");
+    assert!(text.contains("\nfrom: wid-1-worker\n"), "{text}");
+}
+
+/// The sender's key is the sender's own board, whichever repository's hub the message is for.
+#[test]
+fn the_sender_key_does_not_depend_on_the_repository_the_message_is_sent_to() {
+    let fixture = Fixture::new(QUIET);
+    let wt = linked_worktree(&fixture, "wid-1");
+    let worktree = wt.to_str().unwrap().to_string();
+    let call = |name: &str, args: serde_json::Value| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": args}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let slug = call("adjutant_hub_status", serde_json::json!({"cwd": worktree}))["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(wt.join(".claude")).unwrap();
+    std::fs::write(
+        wt.join(".claude").join("adjutant-worker.json"),
+        serde_json::json!({"pid": 1, "title": "t", "task": "t-1"}).to_string(),
+    )
+    .unwrap();
+    let sent = call(
+        "adjutant_send",
+        serde_json::json!({
+            "from": "w", "subject": "hello", "body": "body", "cwd": worktree, "repo": "other/dest",
+        }),
+    );
+    let text = std::fs::read_to_string(sent["path"].as_str().unwrap()).unwrap();
+    assert!(
+        text.contains(&format!("\nsender-key: task:{slug}/t-1\n")),
+        "{text}"
+    );
+}
+
+/// Asking from the main checkout is asking as the hub, even when a worker's saved session is left there.
+#[test]
+fn a_hub_asking_from_the_main_checkout_is_the_hub_and_not_a_stale_worker_there() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    let call = |name: &str| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": {"cwd": worktree}}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let slug = call("adjutant_hub_status")["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(fixture.repo.join(".claude")).unwrap();
+    std::fs::write(
+        fixture.repo.join(".claude").join("adjutant-session.json"),
+        serde_json::json!({"sessionId": "old", "title": "t", "personaKey": "worker:old"})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {
+            format!("hub:{slug}"): "builtin:3", "worker:old": "builtin:4"}})
+        .to_string(),
+    )
+    .unwrap();
+    let who = call("adjutant_personas");
+    assert_eq!(who["me"]["name"], "やかん", "{who}");
+    assert_eq!(who["hub"]["name"], "やかん", "{who}");
+}
+
+/// A hub sending from the main checkout is tagged as the hub, even with a stopped worker's saved session there.
+#[test]
+fn a_message_from_the_hub_in_the_main_checkout_is_not_tagged_as_a_stopped_worker_left_there() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    let call = |name: &str, args: serde_json::Value| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": args}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let slug = call("adjutant_hub_status", serde_json::json!({"cwd": worktree}))["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(fixture.repo.join(".claude")).unwrap();
+    std::fs::write(
+        fixture.repo.join(".claude").join("adjutant-session.json"),
+        serde_json::json!({"sessionId": "old", "title": "t", "personaKey": "worker:old"})
+            .to_string(),
+    )
+    .unwrap();
+    let sent = call(
+        "adjutant_send",
+        serde_json::json!({"from": "hub", "subject": "hello", "body": "body", "cwd": worktree}),
+    );
+    let text = std::fs::read_to_string(sent["path"].as_str().unwrap()).unwrap();
+    assert!(
+        text.contains(&format!("\nsender-key: hub:{slug}\n")),
+        "{text}"
+    );
+    assert!(!text.contains("worker:old"), "{text}");
+}
+
+/// Asking is one of the places a name is given: with the mode on and nothing assigned yet, the answer has the hub's.
+#[test]
+fn asking_for_the_personas_gives_the_sessions_that_have_none_a_name_first() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    let call = |name: &str, args: serde_json::Value| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": args}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let slug = call("adjutant_hub_status", serde_json::json!({"cwd": worktree}))["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The hub's board is in the address book, as it is once a hub has started.
+    std::fs::create_dir_all(fixture.state.join("boards")).unwrap();
+    std::fs::write(
+        fixture.state.join("boards").join(format!("{slug}.json")),
+        serde_json::json!({"main": std::fs::canonicalize(&fixture.repo).unwrap(), "nwo": call("adjutant_hub_status", serde_json::json!({"cwd": worktree}))["repo"], "hub": null})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {}}).to_string(),
+    )
+    .unwrap();
+    let who = call("adjutant_personas", serde_json::json!({"cwd": worktree}));
+    assert!(who["hub"]["name"].is_string(), "{who}");
+    assert_eq!(who["me"], who["hub"], "{who}");
+    // The same name the next time.
+    assert_eq!(
+        call("adjutant_personas", serde_json::json!({"cwd": worktree}))["hub"],
+        who["hub"]
+    );
+}
+
+/// The code-review hub works from no checkout, so no git is asked about it.
+#[test]
+fn the_code_review_hub_asking_from_a_directory_that_is_no_checkout_is_the_hub() {
+    let fixture = Fixture::new(QUIET);
+    let outside = tempfile::tempdir().unwrap();
+    let ask = |name: &str, env: &[(&str, &str)]| {
+        let mut command = fixture.command(["mcp"]);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let mut child = Reaped(command.spawn().unwrap());
+        let line = request(
+            1,
+            "tools/call",
+            serde_json::json!({"name": name, "arguments": {"hub": "@review", "cwd": outside.path()}}),
+        );
+        {
+            let stdin = child.stdin.as_mut().unwrap();
+            stdin.write_all(line.to_string().as_bytes()).unwrap();
+            stdin.write_all(b"\n").unwrap();
+        }
+        let out = child.wait_with_output();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let reply: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        tool_result(&reply)
+    };
+    let slug = ask("adjutant_hub_status", &[])["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {format!("hub:{slug}"): "builtin:3"}})
+            .to_string(),
+    )
+    .unwrap();
+    // Asked about by the review hub itself: `me` is it. Asked by anybody else, it is the hub asked about only.
+    let by_itself = ask("adjutant_personas", &[("ADJUTANT_HUB", "@review")]);
+    assert_eq!(by_itself["me"]["name"], "やかん", "{by_itself}");
+    assert_eq!(by_itself["workers"], serde_json::json!([]), "{by_itself}");
+    assert!(by_itself.get("error").is_none(), "{by_itself}");
+    let by_other = ask("adjutant_personas", &[]);
+    assert_eq!(by_other["hub"]["name"], "やかん", "{by_other}");
+    assert!(by_other["me"].is_null(), "{by_other}");
+}
+
+/// A linked worktree of the fixture's repository, where a worker (and not the hub) stands.
+fn linked_worktree(fixture: &Fixture, name: &str) -> std::path::PathBuf {
+    let path = fixture.repo.parent().unwrap().join(name);
+    let out = std::process::Command::new("git")
+        .hermetic()
+        .args(["worktree", "add", "-q", "-b", name])
+        .arg(&path)
+        .current_dir(&fixture.repo)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::canonicalize(path).unwrap()
+}
+
+/// `me` is the caller and `hub` is the hub asked about: hub A asking about hub B is still A.
+#[test]
+fn asking_about_another_hub_from_a_hubs_checkout_answers_me_as_the_caller() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    let call = |name: &str, args: serde_json::Value| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": args}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let own = call("adjutant_hub_status", serde_json::json!({"cwd": worktree}))["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = call(
+        "adjutant_hub_status",
+        serde_json::json!({"cwd": worktree, "hub": "WID-9"}),
+    )["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(own, other);
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {
+            format!("hub:{own}"): "builtin:3", format!("hub:{other}"): "builtin:4"}})
+        .to_string(),
+    )
+    .unwrap();
+    let who = call(
+        "adjutant_personas",
+        serde_json::json!({"cwd": worktree, "hub": "WID-9"}),
+    );
+    assert_eq!(who["me"]["name"], "やかん", "{who}");
+    assert_eq!(who["hub"]["name"], "ほうき", "{who}");
+}
+
+/// Asked from a directory below the main checkout, the hub is still the hub.
+#[test]
+fn a_hub_asking_from_a_subdirectory_of_the_main_checkout_is_the_hub() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    let nested = fixture.repo.join("src").join("deep");
+    std::fs::create_dir_all(&nested).unwrap();
+    let call = |name: &str, cwd: &str| {
+        let replies = mcp(
+            &fixture,
+            &[request(
+                1,
+                "tools/call",
+                serde_json::json!({"name": name, "arguments": {"cwd": cwd}}),
+            )],
+        );
+        tool_result(&replies[0])
+    };
+    let slug = call("adjutant_hub_status", &worktree)["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(
+        fixture.state.join("personas.json"),
+        serde_json::json!({"enabled": true, "assignments": {format!("hub:{slug}"): "builtin:3"}})
+            .to_string(),
+    )
+    .unwrap();
+    let who = call("adjutant_personas", nested.to_str().unwrap());
+    assert_eq!(who["me"]["name"], "やかん", "{who}");
 }

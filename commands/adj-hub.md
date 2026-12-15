@@ -288,6 +288,9 @@ so it arrives whatever that tab is running.
   typing (or one it does not recognise), nothing is typed, `woken` is false and the reply's
   `wakeNote` says why. On any terminal, a worker whose row is `running` or `waiting` is held too
 
+**Names.** If `adjutant_personas` (asked just before you write) says persona mode is on, call a worker by name in
+your text; `from` never holds one.
+
 **The first line of `subject` is the signal.** `[question {YYYYMMDD-HHMMSS}]` / `[ack]` / anything
 else (a notice). Always give `[question]` an identifier — the worker's answer comes back to the inbox
 through `adjutant_send`, and this identifier at the start of `subject` is the only thing that pairs

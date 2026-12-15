@@ -347,7 +347,11 @@ pub(super) fn act_on_hub(
         }
         HubAction::Close => {
             let closed = close(server, &hub)?;
-            Ok(json!({ "closed": true, "wasRunning": closed.was_running, "unread": closed.unread }))
+            let mut reply = json!({ "closed": true, "wasRunning": closed.was_running, "unread": closed.unread });
+            if !closed.warnings.is_empty() {
+                reply["warnings"] = json!(closed.warnings);
+            }
+            Ok(reply)
         }
     }
 }

@@ -80,6 +80,10 @@ pub(super) const CORE_HEADERS: [&str; 5] = ["from", "worktree", "kind", "subject
 
 /// Whether `key` may name a tag: lowercase letters, digits and `-`, and not one of the headers
 /// a message has already.
+/// The header a worker's message carries to say whom its persona is held under, so the board can
+/// show the sender's name without guessing from the worktree.
+pub const SENDER_KEY_TAG: &str = "sender-key";
+
 pub(super) fn is_tag_key(key: &str) -> bool {
     !key.is_empty()
         && !CORE_HEADERS.contains(&key)
@@ -181,6 +185,13 @@ pub struct InboxItem {
     /// the hub. The hub's own question copies, acks and notices are not, whether read or not.
     #[serde(default)]
     pub counted: bool,
+    /// The `sender-key` header: whom the persona of the sender is held under. Raw, for the board
+    /// to look up; never sent to the page.
+    #[serde(default, skip_serializing)]
+    pub sender_key: Option<String>,
+    /// The sender's persona, as the board's read model fills it in. Mail only carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<serde_json::Value>,
 }
 
 /// A hub of the repository, as reported in hubs[].
@@ -229,6 +240,9 @@ pub struct RepoHub {
     /// How many checkouts have a worker that reports to this hub, running or ended.
     #[serde(default)]
     pub children: usize,
+    /// The hub's persona, as the board's read model fills it in. Mail only carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<serde_json::Value>,
 }
 
 /// How far the title of a parent-task hub's issue has got.

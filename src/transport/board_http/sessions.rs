@@ -294,6 +294,9 @@ pub(super) fn link_session(server: &Server, id: &str, body: &[u8]) -> Result<Val
         "task": &linked.task,
         "session": { "id": linked.session, "task": linked.task.id, "hub": linked.hub },
     });
+    if !linked.warnings.is_empty() {
+        reply["warnings"] = json!(linked.warnings);
+    }
     match &linked.file_issue {
         None => {}
         Some(Ok(asked)) => {
@@ -374,6 +377,9 @@ pub(super) fn clean_up_session(server: &Server, id: &str, body: &[u8]) -> Result
             });
             if let Some(reason) = &done.not_closed_reason {
                 reply["notClosedReason"] = json!(reason);
+            }
+            if !done.warnings.is_empty() {
+                reply["warnings"] = json!(done.warnings);
             }
             if !done.task_errors.is_empty() {
                 reply["taskErrors"] = done

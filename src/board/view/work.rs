@@ -23,8 +23,9 @@ use crate::task;
 
 use super::index::boards;
 use super::parents::ParentGroup;
+use super::persona::{PersonaCard, PersonaStatus, attach_to_work};
 use super::rate_limits::RateLimitsState;
-use super::state::{GateCard, Lines, TaskCard, state};
+use super::state::{GateCard, Lines, TaskCard, state_with};
 
 /// The document `GET /api/work` sends.
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +42,10 @@ pub struct WorkState {
     /// its panel is hidden. `null` when the directory they announce themselves in could not be
     /// read: not known, which is not the same as none.
     pub running_emulators: Option<usize>,
+    /// Whether persona mode is on, and why the names cannot be shown when the record or the
+    /// person's folder cannot be read. Left out while the mode is off and nothing is wrong.
+    #[serde(skip_serializing_if = "PersonaStatus::is_quiet")]
+    pub personas: PersonaStatus,
 }
 
 /// One repository: the sessions that are listed with the task each is on, and what the page
@@ -81,6 +86,9 @@ pub struct WorkRow {
     /// Absent for a hub and for a session with no task, or one whose record cannot be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<WorkTask>,
+    /// The name and icon adjutant gave the session, while persona mode is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<PersonaCard>,
 }
 
 /// A parent-task hub's session and the board it belongs to.
@@ -89,6 +97,8 @@ pub struct WorkRow {
 pub struct WorkHubSession {
     pub board: String,
     pub session: Session,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<PersonaCard>,
 }
 
 /// What waits on the person on one board: a task (or none) and the open gates that are its.
@@ -215,7 +225,9 @@ pub fn work(resident: &Resident) -> WorkState {
     } else {
         Vec::new()
     };
-    let repos: Vec<WorkRepo> = carriers(&unfinished(all, &finished))
+    // One look at the personas for the whole document: the boards' hubs and inboxes and the rows.
+    let personas = crate::registry::read_machine_personas(&resident.root);
+    let mut repos: Vec<WorkRepo> = carriers(&unfinished(all, &finished))
         .into_iter()
         .map(|(nwo, slugs)| {
             let mut carried = Vec::new();
@@ -223,7 +235,7 @@ pub fn work(resident: &Resident) -> WorkState {
                 let Some(server) = resident.board(slug) else {
                     continue;
                 };
-                let board = state(&server, true, Lines::None);
+                let board = state_with(&server, true, Lines::None, &personas);
                 rate_limits.get_or_insert_with(|| board.rate_limits.clone());
                 let hub_gates = hub_gates(&server, &board.hubs);
                 carried.push(Carried {
@@ -240,6 +252,9 @@ pub fn work(resident: &Resident) -> WorkState {
             repo_of(nwo, carried)
         })
         .collect();
+    for repo in &mut repos {
+        attach_to_work(repo, &personas);
+    }
     // Read in the background and only looked up here, so the document never waits for GitHub.
     let mut owners: Vec<String> = Vec::new();
     for repo in &repos {
@@ -260,6 +275,7 @@ pub fn work(resident: &Resident) -> WorkState {
         repos,
         owners: resident.owner_icons.look(&owners),
         running_emulators: running_emulators(resident.emulators_dir.as_deref()),
+        personas: PersonaStatus::of(&personas),
     }
 }
 
@@ -345,12 +361,14 @@ pub(super) fn repo_of(nwo: String, carried: Vec<Carried>) -> WorkRepo {
                     hub_sessions.push(WorkHubSession {
                         board,
                         session: session.clone(),
+                        persona: None,
                     });
                 } else {
                     rows.push(WorkRow {
                         board,
                         session: session.clone(),
                         task: None,
+                        persona: None,
                     });
                 }
                 continue;
@@ -369,6 +387,7 @@ pub(super) fn repo_of(nwo: String, carried: Vec<Carried>) -> WorkRepo {
                 board,
                 session: session.clone(),
                 task,
+                persona: None,
             });
         }
     }

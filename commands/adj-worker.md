@@ -527,6 +527,11 @@ If you run into a bug unrelated to the current task, **do not fix it**. Hand it 
 The worker's job is to hand over the symptom, `file:line`, Found in and Parent task; filing and
 deciding whether to start are the hub's.
 
+**Names, when persona mode is on.** Check `adjutant_personas` right before you write to the hub (a report, an
+answer, `done`); the mode can be switched at any time, and it answers `{enabled: false}` when it is off. When it is
+on, refer to the hub by its name in the text you write ("the hub's <name>"). A name is only a label: the address
+stays the worktree and the hub id, and a name never goes in `from`.
+
 **When to remember this is fixed. It is not "the moment you notice".** Measured in practice, the
 "do not fix it" half holds, but the "hand it over" half never fires on its own — the more focused on
 the task, the more a bug passed on the way ends as "not my job" and disappears unreported. So **take

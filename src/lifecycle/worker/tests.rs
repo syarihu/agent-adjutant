@@ -2,6 +2,25 @@ use super::{Planned, WorkerRequest, plan_launch, register_launch};
 use crate::registry;
 use std::path::Path;
 
+/// `dir` made a git repository, and (with `state`) registered as the checkout of acme/widget's board.
+fn repo_board(dir: &Path, state: Option<&Path>) {
+    let out = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    if let Some(state) = state {
+        let slug = crate::kernel::identity::slug_for("acme/widget", None);
+        std::fs::create_dir_all(state.join("boards")).unwrap();
+        std::fs::write(
+            state.join("boards").join(format!("{slug}.json")),
+            serde_json::json!({"main": dir, "nwo": "acme/widget", "hub": null}).to_string(),
+        )
+        .unwrap();
+    }
+}
+
 fn fresh(worktree: &Path) -> WorkerRequest {
     WorkerRequest {
         repo: Some("acme/widget".to_string()),
@@ -181,6 +200,10 @@ struct RestoreCwd(std::path::PathBuf);
 impl Drop for RestoreCwd {
     fn drop(&mut self) {
         let _ = std::env::set_current_dir(&self.0);
+        // A git that another test started while the process stood in the directory has the directory
+        // for its own and reads it as it starts; the tempdir is removed right after this drop, so give
+        // that a moment first or it fails with "Unable to read current working directory".
+        std::thread::sleep(std::time::Duration::from_millis(150));
     }
 }
 
@@ -459,6 +482,164 @@ fn registering_a_launch_records_the_agent_and_runner_it_started_on() {
     };
     assert_eq!(record.agent(), Some("agy"));
     assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
+}
+
+#[test]
+fn registering_a_worker_gives_a_taskless_one_its_session_key_and_a_name_only_while_the_mode_is_on()
+{
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
+    let mut req = fresh(dir.path());
+    req.resume = true;
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    repo_board(dir.path(), Some(&launch.ctx.state));
+    // Off: the key is made (it belongs to the session, whatever the mode) and nothing is named.
+    let off = register_launch(&launch).unwrap();
+    assert!(off.persona.is_none());
+    let key = registry::persona_owner_of_worker("acme/widget", dir.path()).unwrap();
+    assert!(key.starts_with("worker:"));
+    assert!(!launch.ctx.state.join("personas.json").exists());
+
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    let on = register_launch(&launch).unwrap();
+    assert!(on.persona.is_none());
+    let names = registry::read_personas(&launch.ctx.state, None);
+    assert!(names.of(&key).is_some());
+    // Registering the same worker again keeps its name, and the key does not change.
+    let before = names.of(&key).cloned();
+    register_launch(&launch).unwrap();
+    assert_eq!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&key)
+            .cloned(),
+        before
+    );
+    assert_eq!(
+        registry::persona_owner_of_worker("acme/widget", dir.path()),
+        Some(key)
+    );
+}
+
+#[test]
+fn a_finished_task_is_given_no_name_and_a_task_that_cannot_be_read_is_a_warning() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    let mut req = fresh(dir.path());
+    req.task = Some("t-done".to_string());
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    registry::note_board(&launch.ctx.state, &launch.ctx.repo);
+
+    // No record of the task: said, and the worker starts.
+    let missing = register_launch(&launch).unwrap();
+    assert!(
+        missing
+            .persona
+            .as_deref()
+            .is_some_and(|w| w.contains("t-done")),
+        "{:?}",
+        missing.persona
+    );
+
+    let mut done = crate::task::Task::new(
+        "t-done".to_string(),
+        crate::task::Kind::Start,
+        "t".to_string(),
+        crate::task::DoneWhen::Pr,
+        "20261001T000000Z",
+    );
+    done.status = crate::task::Status::Done;
+    let tasks = launch.ctx.state.join("tasks").join(&launch.ctx.repo.slug);
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::write(
+        tasks.join("t-done.json"),
+        serde_json::to_string(&done).unwrap(),
+    )
+    .unwrap();
+    let ended = register_launch(&launch).unwrap();
+    assert!(ended.persona.is_none());
+    let owner = registry::persona_task_owner(&launch.ctx.repo.slug, "t-done");
+    assert!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&owner)
+            .is_none()
+    );
+
+    done.status = crate::task::Status::Dispatched;
+    std::fs::write(
+        tasks.join("t-done.json"),
+        serde_json::to_string(&done).unwrap(),
+    )
+    .unwrap();
+    assert!(register_launch(&launch).unwrap().persona.is_none());
+    assert!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&owner)
+            .is_some()
+    );
+}
+
+#[test]
+fn a_worker_on_a_board_the_address_book_lacks_is_given_no_name_for_the_sweep_to_free() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    repo_board(dir.path(), None);
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
+    let mut req = fresh(dir.path());
+    req.resume = true;
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    // Launched with no board in the address book: nothing is assigned, and no key is made.
+    assert!(register_launch(&launch).unwrap().persona.is_none());
+    // The key is made with the session, board or no board; only the name waits for the board.
+    assert!(registry::persona_owner_of_worker("acme/widget", dir.path()).is_some());
+    let book = std::fs::read_to_string(launch.ctx.state.join("personas.json")).unwrap();
+    let book: serde_json::Value = serde_json::from_str(&book).unwrap();
+    assert!(
+        book["assignments"]
+            .as_object()
+            .is_none_or(|held| held.is_empty())
+    );
+}
+
+/// A launch that was planned with no task, and a link that got to the session first: the key now lives by
+/// a task, and the launch gives it no name of its own.
+#[test]
+fn a_taskless_launch_never_names_a_key_whose_session_has_a_task_by_now() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    registry::save_worker_session(dir.path(), "WID-1", None, None, "sid-1", None, None).unwrap();
+    let mut req = fresh(dir.path());
+    req.resume = true;
+    let Ok(Planned::Launch(launch)) = plan_launch(&req) else {
+        panic!("expected planned launch");
+    };
+    assert!(launch.task.is_none());
+    repo_board(dir.path(), Some(&launch.ctx.state));
+    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    // The link: the session now has a task (and still the key).
+    let saved = registry::worker_session(dir.path()).unwrap();
+    let key = registry::persona_session_owner(dir.path()).unwrap();
+    registry::rewrite_worker_session(dir.path(), &saved, "WID-1", None, Some("t-1"), None, None)
+        .unwrap();
+    let registered = register_launch(&launch).unwrap();
+    assert!(registered.persona.is_none());
+    assert!(
+        registry::read_personas(&launch.ctx.state, None)
+            .of(&key)
+            .is_none()
+    );
 }
 
 // ── checkpoint ───────────────────────────────────────────────────────
