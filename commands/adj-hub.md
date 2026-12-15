@@ -96,7 +96,7 @@ to `hub` (§hub-merge) unless `config.merge` says `person`, the task's record ha
 
 | Where | With `autopilot` |
 | --- | --- |
-| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out, so the record takes `config.stopAt` (`none` under `autopilot`, unless the repository's `stopAt` says otherwise). **With `--executor jules` always pass `--stop-at plan`** (`none` and `plan-only` are refused for Jules). |
+| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out, so the record takes `config.stopAt` (`none` under `autopilot`, unless the repository's `stopAt` says otherwise). **With `--executor jules`, pass `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`** (both are refused for Jules; any other value is kept). |
 | A Stop at already on a record (a request with conditions, a task a person queued) or named in words (`diff`, `all`) | Kept. |
 | A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker --json < '{main}/.claude/task-request-{key}.md' && rm …`, then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
 | §request-file Step 2, something similar | Clearly the same bug in an **open** `github` issue: comment on it, queue nothing. A closed one (it came back), otherwise, or `jira` (never edit a ticket's body on your own): file a new one naming the candidate, and queue it only when its Scope is empty (row above); a "file only" Scope stays filed. |
@@ -2021,7 +2021,7 @@ card on the board. The worker starts clean, so that file is everything it knows.
   attention). **Never infer `none`** from how a request sounds ("just do it", "quick fix"): it takes away the
   person's only chances to stop the task, so it is set only on their word (or by the repository's
   `autopilot`, which is that word given in advance). `plan-only` is inferred only from words that ask for it, never from how a request sounds. Neither can go with
-  `--executor jules` (`adj task add` refuses them): with `jules` always pass `--stop-at plan`.
+  `--executor jules` (`adj task add` refuses them): with `jules`, pass `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`; other values are kept.
   `--executor` is the implementer (`worker` / `jules`): `worker` on this route (`adj jules prepare`
   writes `jules` on the records it creates). Left out it is `worker`, and a task handed to Jules is recorded as
   the worker's: the board then waits on a worker that is never started, and `adj jules start` refuses
@@ -2068,7 +2068,7 @@ comes from:
   from `defaults` and `repos.<repo>`. Do not resolve them again yourself. After opening the PR, the
   worker decides by the Copilot review line whether to ask Copilot for a review, and whether to ask the
   user first.
-- **Merge by**: the config's `merge` (`person` or `hub`), written as it is. Under `hub` the worker marks
+- **Merge by**: the config's `merge` (`person` or `hub`), written as it is, except that the brief writes `person` for a task whose Stop at is `plan-only` and for a picked-up task, whatever `merge` says. Under `hub` the worker marks
   its PR ready without asking and, when it is ready, sends `done` without the cleanup gate (§hub-merge is
   what you do with it). The brief's line does not authorise anything: §hub-merge reads `merge` from your own
   config.
@@ -2597,7 +2597,7 @@ Run the moves of "Starting a task" (§pick-task, §claim, §worktree, §start-wo
   to Jules, skip it and the assignment in 2: `adj jules prepare --issue '{issue url}'` in
   §jules-plan does both (In Progress is still 2's).
 - **4. Start the worker** (§start-worker; or **5. Hand it to Jules**, §jules-plan, when the requester asked for Jules) — `adj task add --done-when …` is the scope the requester gave; if none, `pr` ("up to a
-  PR"). `--stop-at` is left out here unless the requester gave one, so the record takes the configured default (`config.stopAt`; `none` under `autopilot`); for Jules pass `--stop-at plan`. `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
+  PR"). `--stop-at` is left out here unless the requester gave one, so the record takes the configured default (`config.stopAt`; `none` under `autopilot`); for Jules pass `--stop-at plan` when that would be `none` or `plan-only`. `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
   of §start-worker saying "the title is held by §pick-task" is about that route).
   **`--parent` is the report's "Parent task" as it is, or, if that is `-`, the Found in task's**
   URL (a plain URL only: §task-record says what to do with one that is not) —
@@ -2679,8 +2679,7 @@ with no open point skips the gate: "When `autopilot` is on").
    never inferred from the text: only a `## Stop at` line saying `none`, or the person's words asking for
    no approvals, set it — or the configured default. `plan-only` is inferred only from words that ask to run
    to a (draft) PR with no approval after the plan, never from how the request sounds. **A reading that goes to
-   Jules (`--executor jules`) always passes `--stop-at plan`** (`none` and `plan-only` are refused for Jules,
-   and a configured default of either would be): "When `autopilot` is on"): the kind (an existing issue → `start`;
+   Jules (`--executor jules`) passes `--stop-at plan` when the Stop at would otherwise be `none` or `plan-only`** (both are refused for Jules, and a configured default of either would be; any other value is kept): "When `autopilot` is on"): the kind (an existing issue → `start`;
    a change with no issue → `file-and-start`, filed as a sub-issue of a `## Parent task` that is set;
    something to look into → `investigate` with `report-only`, nothing filed), Done when, Stop at, the
    implementer (`jules` only when the text asks for it), and for a task with no issue the worktree

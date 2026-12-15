@@ -40,9 +40,9 @@ test('plan-only has words of its own, and plan no longer claims to be the plan a
   assert.equal(STOP_AT.plan, '計画の承認を待つ');
 });
 
-test('the card says PRまで自動 for a task that stops at plan-only, with a title that says what is only a record', () => {
+test('the card says 計画のみ承認 for a task that stops at plan-only, with a title that says what is only a record', () => {
   const html = stopAtPillHtml({ stopAt: 'plan-only' });
-  assert.ok(html.includes('PRまで自動'));
+  assert.ok(html.includes('計画のみ承認'));
   assert.ok(/title="[^"]*記録[^"]*ready[^"]*"/.test(html));
   assert.ok(!html.includes('承認なし'));
 });

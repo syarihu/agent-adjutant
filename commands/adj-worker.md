@@ -384,7 +384,7 @@ Only when the brief's Done when is "up to a PR", or the user asked for one direc
    opens as a draft, on both routes.** The base is not left to createPr because
    it has no way to know what the hub chose — the decision is written only in the brief. Without
    createPr, open it yourself with `gh pr create --base '<the branch name from step 2>'` (without
-   `--base` the PR targets the default branch); with the brief's "Picked up" line add `--draft`.
+   `--base` the PR targets the default branch); add `--draft` when the config's `draftPr` is true (the default) or with the brief's "Picked up" line.
 4. **Once the PR is open, check its base first** with `adj pr check-base --pr <n>` (or
    `adjutant_pr_check_base` with `pr` and this worktree as `cwd`). Do this before asking for a
    review. It takes the base from the brief as step 2 does, compares it with the PR's base and moves
@@ -625,7 +625,7 @@ ask the hub.**
 
 **Read the brief's "Merge by" line first** (`person` or `hub`: who merges the PR). With `person`, or a
 brief without the line, follow this section as it stands. A task with the brief's "Picked up" line is
-always `person` (the brief writes it so, whatever the config says; the hub does not merge it even with
+always `person`, and so is a task whose brief says Stop at `plan-only` (the brief writes it so, whatever the config says; the hub does not merge either even with
 `autopilot`): never take the "When the hub merges" path for it. With `hub`, and a task that ended in a PR (whatever its Done when says), the hub
 merges the PR and cleans up afterwards: follow "When the hub merges" below instead, which has no
 cleanup gate. For any other task under `hub` (no PR), this section applies as written.

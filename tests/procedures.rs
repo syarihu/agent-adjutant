@@ -193,6 +193,10 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
     assert!(core.contains("(`plan` / `diff` / `all` / `none` / `plan-only`)"));
     // `plan-only` is a column of the table, and every section that branches on `none` names it.
     assert!(core.contains("| Where | With `none` | With `plan-only` |"));
+    assert!(
+        section("pr").contains("add `--draft` when the config's `draftPr` is true"),
+        "§pr does not open the PR as a draft by draftPr without createPr"
+    );
     assert!(core.contains("Neither offer nor run it: the PR stays as `draftPr` made it"));
     for id in [
         "plan",
