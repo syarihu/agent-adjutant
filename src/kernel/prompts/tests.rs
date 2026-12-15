@@ -5081,6 +5081,8 @@ fn the_checkpoint_section_covers_asking_and_starting_from_one() {
         "wait on that same gate",
         "`adj gate show` finds only a gate that is still open",
         "do not reopen it on your own",
+        "If the file has no \"Waiting on gate\" line, still look",
+        "`adj gate list --json`",
         "Ask the person what to do with a question gate",
         "never end a turn in `pr-bots`",
         "do not change the phase at all",

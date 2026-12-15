@@ -973,7 +973,7 @@ while a gate waits** (also when you are inside `AskUserQuestion`; the answer you
 wake line, read the outbox as §gate-answer says):
 
 1. Write the checkpoint into the task record. The JSON goes on standard input (no text of yours on
-   the command line), and the task id is the one in the message:
+   the command line); use the command as the message gives it, with its `--repo` and `--hub`:
 
    ```
    adj task checkpoint --id {task id} <<'EOF'
@@ -1033,7 +1033,11 @@ This is a new conversation. You remember nothing of the old one; the file is its
    - Otherwise (not open, no answer in the outbox) it was closed without an answer: **do not
      reopen it on your own.** Ask the person what to do with a question gate, saying which gate it
      was and what it was about, and wait for the answer.
-5. Otherwise carry on from "Remaining" and "Files". Check the worktree with `git status` and the
+5. **If the file has no "Waiting on gate" line, still look**: the old session may have left a gate
+   out. `adj gate list --json` lists the open gates; one with `wait` true whose `worktree` is this
+   worktree and whose `task` is your task record is a gate you are behind: handle it as step 4
+   (an answer in the outbox, else wait on that same gate; never open a new one for it).
+6. Otherwise carry on from "Remaining" and "Files". Check the worktree with `git status` and the
    last commits before you rely on a statement of the file: it is what the old session believed.
 
 <!-- section: wait-or-record -->

@@ -67,14 +67,20 @@ pub const CHECKPOINT_SUBJECT: &str = "[checkpoint] write your checkpoint, then e
 
 /// The outbox message that asks for a checkpoint. Self-contained: the worker may be in the
 /// middle of anything, with the procedure's text long out of reach of its context.
-pub fn checkpoint_request_body(task_id: &str) -> String {
+pub fn checkpoint_request_body(task_id: &str, repo: &str, hub: Option<&str>) -> String {
+    // The board's own repository and hub, so the command finds the record whatever the checkout's
+    // origin says (a board registered with an explicit `--repo`), and quoted for a shell.
+    let mut address = format!("--repo {}", crate::infra::template::sh_quote(repo));
+    if let Some(hub) = hub {
+        address.push_str(&format!(" --hub={}", crate::infra::template::sh_quote(hub)));
+    }
     format!(
         "The person asked you to save your state so this session can be closed and carried on \
          later in a new conversation. Do this now, even if you are waiting on a gate or a \
          question:\n\n\
          1. Write the checkpoint into the task record, with the JSON on stdin:\n\n\
          ```\n\
-         adj task checkpoint --id {task_id} <<'EOF'\n\
+         adj task checkpoint {address} --id {task_id} <<'EOF'\n\
          {{\"phase\": \"<your current adj phase>\", \"section\": \"<the adj-worker section you are in>\", \
          \"waitingOn\": null, \
          \"decided\": \"<what is settled>\", \"remaining\": \"<what is left to do>\", \
@@ -158,7 +164,7 @@ pub(crate) fn request_checkpoint_with(
         worktree,
         &ctx.repo.hub_name,
         CHECKPOINT_SUBJECT,
-        &checkpoint_request_body(&task_id),
+        &checkpoint_request_body(&task_id, &ctx.repo.nwo, ctx.repo.hub.as_deref()),
     );
     if let Err(why) = left {
         // Best effort: a record left pending would be withdrawn after the time limit anyway.

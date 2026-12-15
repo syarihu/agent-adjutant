@@ -685,7 +685,17 @@ mod checkpoint {
         );
         let outbox = f.outbox();
         assert_eq!(outbox.matches("[checkpoint]").count(), 1, "{outbox}");
-        assert!(outbox.contains(&format!("adj task checkpoint --id {}", f.task)));
+        // The board's own repository, so the command does not depend on the checkout's origin.
+        assert!(
+            outbox.contains(&format!(
+                "adj task checkpoint --repo 'acme/widget' --id {}",
+                f.task
+            )) || outbox.contains(&format!(
+                "adj task checkpoint --repo acme/widget --id {}",
+                f.task
+            )),
+            "{outbox}"
+        );
         // Unquoted, so a literal follower writes a null and not the string "null".
         assert!(outbox.contains("\"waitingOn\": null"), "{outbox}");
         assert!(outbox.contains("End your turn"), "{outbox}");
@@ -696,6 +706,15 @@ mod checkpoint {
         );
         assert!(outbox.contains("<<'EOF'"), "{outbox}");
         assert!(mail::should_wake_worker(super::super::CHECKPOINT_SUBJECT));
+    }
+
+    #[test]
+    fn the_command_in_the_request_carries_the_boards_hub_too() {
+        let f = fixture_with(r#"{"repos": {}}"#, Some("ALPHA-1"));
+        ask(&f).unwrap();
+        let outbox = f.outbox();
+        assert!(outbox.contains("--hub=ALPHA-1"), "{outbox}");
+        assert!(outbox.contains(&format!("--id {}", f.task)), "{outbox}");
     }
 
     #[test]
@@ -1158,6 +1177,20 @@ mod checkpoint {
             panic!();
         };
         assert!(unmarked.is_none());
+    }
+
+    #[test]
+    fn a_saved_session_that_cannot_be_read_is_a_warning_and_not_no_checkpoint() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        std::fs::write(f.wt().join(".claude/adjutant-session.json"), "{ not json").unwrap();
+        assert!(registry::worker_session(f.wt()).is_none());
+        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+            panic!("the tab opens whatever the saved session says");
+        };
+        let unmarked = unmarked.expect("an unreadable saved session is reported");
+        assert!(unmarked.why.contains("saved session"), "{unmarked:?}");
+        assert!(f.checkpoint().unwrap().is_unused());
     }
 
     #[test]

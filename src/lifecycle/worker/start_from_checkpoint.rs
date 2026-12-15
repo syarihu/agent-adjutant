@@ -44,7 +44,12 @@ pub fn unused_checkpoint_of(
     let record = match task::get(&of_hub.state, &of_hub.repo.slug, &id) {
         Ok(record) => record,
         Err(why) if why.starts_with("no such task") => return CheckpointLookup::None,
-        Err(why) => return CheckpointLookup::Unreadable { task: id, why },
+        Err(why) => {
+            return CheckpointLookup::Unreadable {
+                task: id,
+                why: format!("could not read the task record: {why}"),
+            };
+        }
     };
     match record
         .checkpoint
@@ -122,9 +127,14 @@ pub(super) fn checkpoint_to_use(ctx: &Context, worktree: &Path, dry_run: bool) -
     if dry_run {
         return CheckpointLookup::None;
     }
-    match registry::worker_session(worktree) {
-        Some(saved) => unused_checkpoint_of(ctx, &saved, worktree),
-        None => CheckpointLookup::None,
+    match registry::worker_session_recorded(worktree) {
+        registry::Recorded::Found(saved) => unused_checkpoint_of(ctx, &saved, worktree),
+        registry::Recorded::Absent => CheckpointLookup::None,
+        // Not read as "no checkpoint": the start goes on, and says it may not mark one.
+        registry::Recorded::Unreadable => CheckpointLookup::Unreadable {
+            task: registry::worker_task(worktree).unwrap_or_default(),
+            why: "could not read the saved session".to_string(),
+        },
     }
 }
 
