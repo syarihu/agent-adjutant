@@ -230,6 +230,80 @@ fn a_folder_of_images_is_the_pool_with_names_from_personas_json() {
 }
 
 #[test]
+fn a_character_is_kept_when_usable_and_dropped_with_a_warning_when_not() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "01.png", "02.png", "03.png", "04.png", "05.png", "06.png", "07.png", "08.png", "09.png",
+    ] {
+        std::fs::write(dir.path().join(file), png()).unwrap();
+    }
+    let list = serde_json::json!([
+        {"file": "01.png", "name": "くり", "character": "  I say \"I\".\n\tShort and calm.  "},
+        {"file": "02.png", "name": "かや", "character": "a".repeat(401)},
+        {"file": "03.png", "name": "みの", "character": "bell\u{7}"},
+        {"file": "04.png", "name": "ほし", "character": 7},
+        {"file": "05.png", "name": "うみ", "character": " \n "},
+        {"file": "06.png", "name": "そら", "character": null},
+        {"file": "07.png", "name": "かぜ", "character": "a".repeat(400)},
+        {"file": "08.png", "name": "ゆき", "character": "One.\r\nTwo."},
+        {"file": "09.png", "name": "あめ", "character": "Calm\rBrisk"},
+    ]);
+    std::fs::write(dir.path().join("personas.json"), list.to_string()).unwrap();
+    let pool = persona_pool(dir.path().to_str());
+    assert_eq!(pool.error, None);
+    let listed: Vec<(&str, Option<&str>)> = pool
+        .items
+        .iter()
+        .map(|p| (p.name.as_str(), p.character.as_deref()))
+        .collect();
+    let long = "a".repeat(400);
+    assert_eq!(
+        listed,
+        vec![
+            ("くり", Some("I say \"I\".\n\tShort and calm.")),
+            ("かや", None),
+            ("みの", None),
+            ("ほし", None),
+            ("うみ", None),
+            ("そら", None),
+            ("かぜ", Some(long.as_str())),
+            ("ゆき", Some("One.\nTwo.")),
+            ("あめ", None),
+        ]
+    );
+    // One warning for each of the five unusable ones, and none for `null` or for 400 characters.
+    assert_eq!(pool.warnings.len(), 5, "{:?}", pool.warnings);
+    assert!(
+        pool.warnings.iter().all(
+            |w| w.starts_with("personas.json: 0") && w.ends_with("has an unusable `character`")
+        ),
+        "{:?}",
+        pool.warnings
+    );
+}
+
+#[test]
+fn no_character_means_none_without_a_warning_and_the_built_in_set_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("01.png"), png()).unwrap();
+    std::fs::write(dir.path().join("02.png"), png()).unwrap();
+    std::fs::write(
+        dir.path().join("personas.json"),
+        r#"[{"file": "01.png", "name": "くり"}]"#,
+    )
+    .unwrap();
+    let pool = persona_pool(dir.path().to_str());
+    assert!(pool.items.iter().all(|p| p.character.is_none()));
+    assert!(pool.warnings.is_empty(), "{:?}", pool.warnings);
+    assert!(
+        persona_pool(None)
+            .items
+            .iter()
+            .all(|p| p.character.is_none())
+    );
+}
+
+#[test]
 fn an_image_over_a_mebibyte_is_left_out_and_so_is_a_link() {
     let dir = tempfile::tempdir().unwrap();
     let mut big = png();

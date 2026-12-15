@@ -136,6 +136,7 @@ each record and at each phase change (§gate-answer). If `adj gate open` refuses
 
 Fetch a section with `adj skill adj-worker --section <id>` (or `adjutant_skill` with `section`), several at once as `--section a,b`. Fetch it when its trigger comes, not from memory of an earlier read.
 
+- about to talk to the person (at the start too) → §persona
 - read the brief and the task, `adj phase --set plan` → §plan (launching a research or Plan agent → §tools)
 - read a brief whose Done when is investigation only → §investigation
 - the plan is approved, `adj phase --set implement` → §implement
@@ -1264,3 +1265,12 @@ is `null`, and leave out one the tool does not take (a model name outside its li
 no `effort` parameter): run the review without it and tell the user which value could not be passed.
 - Whichever engine reviewed, **triage, sweep, the convergence check and the fixes stay with you**.
   Choosing the engine only changes "who reads the diff".
+
+<!-- section: persona -->
+## Appendix — Your character (persona mode)
+
+Ask `adjutant_personas` (or `adj personas --json`) at the start and when you come back to talk to the person. If `me.character` is there,
+take it (first person, tone) in what you say to the person at this tab, the chat only. Never in code, comments,
+commits, PR/issue text, gates, card notes or what you send the hub. Off, or no `character`: keep your usual
+style. Your own instructions (CLAUDE.md, AGENTS.md) that fix a speaking style come first unless they say to give
+way to it. It changes only how you speak, not the language.

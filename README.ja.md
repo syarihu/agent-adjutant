@@ -146,6 +146,30 @@ macOS では、ネイティブ通知や Dock バッジの付いた専用ウィ�
 
 ![macOS アプリ（ウィンドウの背景に壁紙が透けて見える）](docs/images/app-window.png)
 
+### セッションの名前とキャラクター（呼び名モード）
+
+呼び名モードは、hub と worker の各セッションに名前とアイコンをつけます。自分で用意したセットなら、あなたとチャットするときの話し方（キャラクター）もつけられます。`adj personas on` か、ボードの「表示の設定」でオンにします。自分のセットを使うには、設定に `personaDir` を書き、そのフォルダに画像と `personas.json` を置きます。
+
+```jsonc
+// config.json（最上位）
+{ "personaDir": "~/.config/adjutant/personas" }
+```
+
+```text
+~/.config/adjutant/personas/
+├── 01.png
+├── 02.png
+└── personas.json
+```
+
+```json
+[{"file": "01.png", "name": "くり", "nameEn": "Kuri", "character": "一人称は「ぼく」。落ち着いた口調で、短く答える。"}]
+```
+
+`02.png` は一覧にないので、名前は `02` になり、キャラクターはつきません。
+
+`personas.json` という名前のファイルは 2 つあります。画像のフォルダにあるものは名前とキャラクターの一覧で、あなたが書きます。adjutant の状態ディレクトリにあるものは、モードのオン・オフと各セッションの名前の割り当てを持つ adjutant 用のファイルです。adjutant が書くので、編集しないでください。詳しくは[呼び名モード](docs/configuration.ja.md#呼び名モードpersonadir)を参照してください。
+
 ---
 
 ## 基本概念
@@ -222,7 +246,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `stuckAfterMinutes` | `120` | worker が同一フェーズにとどまっている場合にカードを赤色表示するまでの分数 |
 | `readerIdleMinutes` | `60` | 下読みを提出した PR の読み手（AI 下読み）に誰も話しかけないまま、この分数が過ぎたらセッションを閉じる。`0` で無効 |
 | `language` | なし | gate やメモ、要約にエージェントが使用する言語（例: `"ja"`） |
-| `personaDir` | なし | 呼び名モードの名前とアイコンを、組み込みのものの代わりにする画像（png / jpeg / webp、1 枚 1 MiB まで、200 枚まで）のフォルダ（設定ファイルの最上位にだけ書く。絶対パスか `~/…`）。フォルダの `personas.json` で名前をつけられる（[設定](docs/configuration.ja.md#呼び名モードpersonadir)を参照） |
+| `personaDir` | なし | 呼び名モードの名前とアイコンを、組み込みのものの代わりにする画像（png / jpeg / webp、1 枚 1 MiB まで、200 枚まで）のフォルダ（設定ファイルの最上位にだけ書く。絶対パスか `~/…`）。フォルダの `personas.json` で名前と話し方（キャラクター）をつけられる（[設定](docs/configuration.ja.md#呼び名モードpersonadir)を参照） |
 
 tmux との連携やカスタムランナーテンプレート、環境変数の解決順序については、[設定とランタイム詳細](docs/configuration.ja.md) を参照してください。
 

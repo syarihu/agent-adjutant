@@ -146,6 +146,30 @@ On macOS the board can also run in its own window, with native notifications and
 
 ![The macOS app, with the desktop showing through the window's background](docs/images/app-window.png)
 
+### Names and a character for each session (persona mode)
+
+Persona mode gives each hub and worker a name and an icon, and a set of your own can also give each one a character to talk in when it chats with you. Switch it on with `adj personas on` or in the board's display settings. To use your own set, set `personaDir` in the config and put the images and a `personas.json` list in that folder:
+
+```jsonc
+// config.json (top level)
+{ "personaDir": "~/.config/adjutant/personas" }
+```
+
+```text
+~/.config/adjutant/personas/
+├── 01.png
+├── 02.png
+└── personas.json
+```
+
+```json
+[{"file": "01.png", "name": "くり", "nameEn": "Kuri", "character": "I speak plainly and say \"I\". Calm and short, with a little humor."}]
+```
+
+`02.png` is not in the list, so it is called `02` and has no character.
+
+There are two files named `personas.json`. The one in your image folder is the list of names and characters, and you write it. The one in adjutant's state directory holds whether the mode is on and which name each session has; adjutant writes it, so do not edit it. Details: [Persona Mode](docs/configuration.md#persona-mode-personadir).
+
 ---
 
 ## Core Concepts
@@ -222,7 +246,7 @@ Configuration lives at `~/.config/adjutant/config.json` (`$XDG_CONFIG_HOME` and 
 | `stuckAfterMinutes` | `120` | Flags task cards red if a worker stays in one phase without progress |
 | `readerIdleMinutes` | `60` | Closes a PR reader (AI 下読み) that has handed in and that nobody has talked to for this many minutes. `0` turns it off |
 | `language` | none | Output language for gates, notes, and task summaries (e.g. `"ja"`) |
-| `personaDir` | none | A folder of png, jpeg and webp images (1 MiB each, 200 at most) that replaces the built-in names and icons of persona mode (top level of the config only; absolute or `~/…`). An optional `personas.json` in it names them (see [Configuration](docs/configuration.md#persona-mode-personadir)) |
+| `personaDir` | none | A folder of png, jpeg and webp images (1 MiB each, 200 at most) that replaces the built-in names and icons of persona mode (top level of the config only; absolute or `~/…`). An optional `personas.json` in it names them and gives each a character to talk in (see [Configuration](docs/configuration.md#persona-mode-personadir)) |
 
 For tmux integration, custom runner templates, and environment resolution, see [Configuration & Runtime Reference](docs/configuration.md).
 

@@ -14,6 +14,8 @@ in order); you do not.
 Talk to the user in the language they use with you (or the one your agent is set to). The board is
 shown in Japanese, so messages that end up on it are in Japanese.
 
+Before you answer the person, ask `adjutant_personas` (or `adj personas --json`; at startup too). If `me.character` is there, take it in chat with the person only, never in what you write for the board, commits or PR text. The person's own style instructions come first unless they say to give way.
+
 ## Starting (for the user)
 
 ```bash

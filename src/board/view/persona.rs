@@ -268,6 +268,7 @@ mod tests {
             key: "file:01.png".to_string(),
             name: "くり".to_string(),
             name_en: "Kuri".to_string(),
+            character: None,
             icon: Icon::File {
                 file: "01.png".to_string(),
             },
