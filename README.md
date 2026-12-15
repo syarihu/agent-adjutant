@@ -166,6 +166,8 @@ Persona mode gives each hub and worker a name and an icon, and a set of your own
 [{"file": "01.png", "name": "くり", "nameEn": "Kuri", "character": "I speak plainly and say \"I\". Calm and short, with a little humor."}]
 ```
 
+`02.png` is not in the list, so it is called `02` and has no character.
+
 There are two files named `personas.json`. The one in your image folder is the list of names and characters, and you write it. The one in adjutant's state directory holds whether the mode is on and which name each session has; adjutant writes it, so do not edit it. Details: [Persona Mode](docs/configuration.md#persona-mode-personadir).
 
 ---

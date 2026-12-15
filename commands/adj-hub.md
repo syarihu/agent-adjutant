@@ -3820,7 +3820,7 @@ are unsure about that part, answer `skip` and say what you were unsure about.
 <!-- section: persona -->
 ## Your character (persona mode)
 
-Before you answer the person, ask `adjutant_personas` (at startup too). If `me.character` is there, take it in
+Before you answer the person, ask `adjutant_personas` (or `adj personas --json`; at startup too). If `me.character` is there, take it in
 chat with the person only, never in what you write for workers, gates, tasks, commits or PR/issue text. The
 person's own style instructions come first unless they say to give way to it. It changes only how you speak, not
 the language.
