@@ -84,7 +84,7 @@ vm.runInContext([
   cut(/^function workProgressHtml[\s\S]*?^}/m),
   cut(/^function workBarHtml[\s\S]*?^}/m),
   cut(/^const workParentName = [^\n]*;/m),
-  cut(/^function workParentMeta[\s\S]*?^}/m),
+  cut(/^function workParentLine[\s\S]*?^}/m),
   ...['afterTitlesOf', 'afterText'].map(n => fs.readFileSync(path.join(__dirname, '..', 'util.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   ...['sessionModel', 'modelDisplayName', 'sessionAgentLabel', 'sessionAgentTip'].map(n => fs.readFileSync(path.join(__dirname, '..', 'sessions.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   cut(/^function parentDetailGroups[\s\S]*?^}/m),
@@ -262,7 +262,7 @@ test('the parent tree: a parent-task hub no parent group takes is a row after th
 });
 
 test('the parent tree: the hub group is first, above the parents, and only the hub, or only loose rows, is enough for it', () => {
-  const [none, parent] = reposOf(treeOf([trow('t1', '#2'), trow('t2')], new Map([[repoA, [chip('own', false)]]])))[0].items;
+  const [none, parent] = reposOf(treeOf([trow('t1', '#2'), trow('t2')], new Map([[repoA, [chip('own', false), chip('p1', true, '#2', 'b-p1')]]])))[0].items;
   assert.deepStrictEqual([none.kind, parent.kind], ['hub', 'parent']);
   const onlyHub = reposOf(treeOf([], new Map([[repoA, [chip('own', false)]]])))[0].items;
   assert.deepStrictEqual(onlyHub.map(n => [n.kind, n.rows.length, n.items.length]), [['hub', 0, 0]]);
@@ -270,8 +270,8 @@ test('the parent tree: the hub group is first, above the parents, and only the h
   const onlyLoose = reposOf(treeOf([trow('t2')], new Map()))[0].items;
   assert.deepStrictEqual(onlyLoose.map(n => [n.kind, n.hub, n.hubs.length, n.rows.length, n.items.length]), [['hub', null, 0, 1, 1]]);
   assert.strictEqual(onlyLoose[0].head, null);
-  // Only tasks with a parent: no group of rows with no parent, and no own hub, so none at all.
-  assert.deepStrictEqual(reposOf(treeOf([trow('t1', '#2')], new Map()))[0].items.map(n => n.kind), ['parent']);
+  // Only tasks with a parent whose hub runs: no group of rows with no parent, and no own hub, so none at all.
+  assert.deepStrictEqual(reposOf(treeOf([trow('t1', '#2')], new Map([[repoA, [chip('p1', true, '#2', 'b-p1')]]])))[0].items.map(n => n.kind), ['parent']);
 });
 
 test('the parent tree: the repository counts task rows only, and its chip is its own hub', () => {
@@ -283,7 +283,7 @@ test('the parent tree: the repository counts task rows only, and its chip is its
 
 test('the parent tree places a turn row (a task with nothing running) under its parent, or under none', () => {
   const turn = id => ({ ...trow(id, id === 't1' ? '#2' : undefined), turn: true, st: 'done' });
-  const tree = treeOf([turn('t1'), turn('t2')], new Map());
+  const tree = treeOf([turn('t1'), turn('t2')], new Map([[repoA, [chip('p1', true, '#2', 'b-p1')]]]));
   const [none, parent] = reposOf(tree)[0].items;
   assert.deepStrictEqual(parent.items.map(i => i.row.key), ['t1']);
   assert.deepStrictEqual(none.items.map(i => i.row.key), ['t2']);
@@ -820,7 +820,7 @@ test('focus after a rebuild goes back to the copy in the same cell, else to the 
 
 test('with one repository chosen the tree is that repository\'s groups, with no repository node', () => {
   const rows = [trow('t1', '#2'), trow('t2')];
-  const byRepo = new Map([[repoA, [chip('own', false)]]]);
+  const byRepo = new Map([[repoA, [chip('own', false), chip('p1', true, '#2', 'b-p1')]]]);
   const withHeadings = treeOf(rows, byRepo);
   assert.deepStrictEqual(withHeadings.map(n => n.kind), ['repo']);
   const flat = plain(run('workTreeByParent(rows, byRepo, [repoA], { headings: false })', { rows, byRepo, repoA }));
@@ -833,11 +833,10 @@ test('a parent group headed by its hub row says the parent, and how far it has g
   const parent = { key: '#2', number: 2, title: 'Ship it', merged: 1, total: 3, children: [{ id: 'a', progress: 'merged' }], stacked: true };
   const html = run('workItemHtml(r, "tree", false, p)', { r: { ...hubItem({ id: 'p1', parent: true, key: '#2', slug: 'b-p1', unseen: 0 }), hub: p1.hub }, p: parent });
   assert.ok(html.includes('#2 Ship it') && html.includes('1 マージ / 3') && html.includes('wk-dot merged') && html.includes('wk-stack') && html.includes('class="wk-bar"'));
-  // Without a hub the group keeps the parent heading, with its button to the parent.
+  // Without a running parent-task hub there is no group: the children are rows of the own group, marked with the parent.
   const [repoNode] = treeOf([trow('t1', '#2')], new Map());
   const [group] = repoNode.items;
-  assert.deepStrictEqual([group.kind, group.head], ['parent', null]);
-  assert.ok(run('workHeadHtml(node, false)', { node: group }).includes('data-wk-parent="#2"'));
+  assert.deepStrictEqual([repoNode.items.length, group.kind, group.items.map(i => i.of?.key)], [1, 'hub', ['#2']]);
 });
 
 test('a merged task is listed after its worker has gone, and keeps its repository; one not merged is not', () => {
@@ -1460,9 +1459,9 @@ test('the progress html has a dot of the bar\'s colour before each state, and th
   const p = { children: kids('merged', 'working', 'working'), total: 4, stacked: false };
   assert.strictEqual(run('workProgressHtml(p)', { p }), '<i class="wk-dot merged" aria-hidden="true"></i>1 マージ · <i class="wk-dot working" aria-hidden="true"></i>2 作業中 / 4');
   assert.strictEqual(run('workProgressHtml(p)', { p: { children: [], total: 3 } }), '0 / 3');
-  const [bar, count] = run('workParentMeta(p)', { p });
-  assert.ok(bar.includes(`aria-label="${run('workProgressText(p)', { p })}"`));
-  assert.strictEqual(count, run('workProgressHtml(p)', { p }));
+  const line = run('workParentLine(p)', { p });
+  assert.ok(line.includes(`aria-label="${run('workProgressText(p)', { p })}"`));
+  assert.ok(line.includes(`<span class="wk-progress-text">${run('workProgressHtml(p)', { p })}</span>`));
 });
 
 test('a parent with an unlisted remainder gets one not-started segment scaled to match the tracker total', () => {
@@ -1540,7 +1539,7 @@ test('the bar helper sizes a remainder above one to include its gaps, and labels
   assert.ok(!run('workBarHtml(p)', { p: { children: kids('merged', 'working', 'pr'), total: 2 } }).includes('style='));
 
   // The row that heads a parent's group draws the same bar.
-  assert.strictEqual(run('workParentMeta(p)', { p: p200 })[0], html200);
+  assert.ok(run('workParentLine(p)', { p: p200 }).includes(html200));
 });
 
 /* ── the unlisted children the tracker has closed ── */
@@ -1651,13 +1650,35 @@ test('two parents sharing one running hub slug both stay groups; with it stopped
   assert.deepStrictEqual(treeH(rows, [stopped(running)], repo).map(n => n.kind), ['hub']);
 });
 
-test('a parent run by the own hub and a missing parent are not dissolved', () => {
+test('a parent run by the own hub, a missing parent and one with no parent-task hub are listed in the own group, marked with the parent', () => {
   const repo = { ...repoH, parents: [{ key: '#2', hub: 'b-own', number: 2 }] };
-  assert.deepStrictEqual(treeH([trowH('t1', '#2', repo)], [stopped(chip('own', false))], repo).map(n => n.kind), ['hub', 'parent']);
+  const [ownRun] = treeH([trowH('t1', '#2', repo)], [stopped(chip('own', false))], repo);
+  assert.deepStrictEqual([ownRun.kind, ownRun.items.map(i => i.of?.key)], ['hub', ['#2']]);
+  // Even while the repository's own hub runs: it is not a parent-task hub.
+  assert.deepStrictEqual(treeH([trowH('t1', '#2', repo)], [chip('own', false)], repo).map(n => [n.kind, n.items.map(i => i.of?.key)]), [['hub', ['#2']]]);
   const missing = treeH([trowH('t9', '#9')], [stopped(chip('p1', true, '#2', 'b-p1'))]);
-  assert.deepStrictEqual(missing.map(n => [n.kind, n.parent?.missing]), [['hub', undefined], ['parent', true]]);
+  assert.deepStrictEqual(missing.map(n => n.kind), ['hub']);
+  const mark = missing[0].items.find(i => i.row.key === 't9').of;
+  assert.deepStrictEqual([mark.key, mark.missing], ['#9', true]);
+  // Even when the carrier is the board of a running parent-task hub: the slug a missing parent falls back to says nothing of who runs it.
+  const carried = { ...repoH, carrier: 'b-p1' };
+  assert.deepStrictEqual(treeH([trowH('t9', '#9', carried)], [chip('p1', true, '#2', 'b-p1')], carried).map(n => [n.kind, n.items.map(i => i.of?.key ?? i.row.key)]), [['hub', ['b-p1/hub:p1', '#9']]]);
   // A parent with no hub chip at all is not running either.
-  assert.deepStrictEqual(treeH([trowH('t1', '#2')], [chip('own', false)]).map(n => n.kind), ['hub']);
+  assert.deepStrictEqual(treeH([trowH('t1', '#2')], [chip('own', false)]).map(n => [n.kind, n.items.map(i => i.of?.key)]), [['hub', ['#2']]]);
+  // A running parent-task hub keeps the group.
+  assert.deepStrictEqual(treeH([trowH('t1', '#2')], [chip('own', false), chip('p1', true, '#2', 'b-p1')]).map(n => n.kind), ['hub', 'parent']);
+});
+
+test('the row heading a parent group draws the bar and the count on a line of its own, outside the meta; the state word stays in the meta', () => {
+  const parent = { key: '#2', number: 2, title: 'Ship it', merged: 1, total: 3, children: [{ id: 'a', progress: 'merged' }], stacked: true };
+  const r = { ...hubItem({ id: 'p1', parent: true, key: '#2', slug: 'b-p1', unseen: 0 }), word: '待機中' };
+  const html = run('workItemHtml(r, "tree", false, p)', { r, p: parent });
+  const [before, metaPart] = html.split('class="wk-meta"');
+  const line = before.slice(before.indexOf('<span class="wk-line wk-progress">'));
+  assert.ok(line.startsWith('<span class="wk-line wk-progress">') && line.includes('class="wk-bar"') && line.includes('<span class="wk-progress-text">') && line.includes('wk-stack'), before);
+  assert.ok(before.indexOf('class="wk-title"') < before.indexOf('wk-progress'));
+  assert.ok(metaPart && !metaPart.includes('wk-bar') && !metaPart.includes('wk-progress') && metaPart.includes('待機中'));
+  assert.ok(!run('workItemHtml(r, "tree", false)', { r }).includes('wk-progress'));
 });
 
 test('a row listed away from its parent says whose it is: the title cut by the stylesheet, the same in the tooltip (no number)', () => {
