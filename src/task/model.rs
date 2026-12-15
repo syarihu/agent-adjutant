@@ -65,7 +65,8 @@ impl DoneWhen {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StopAt {
-    /// The plan only. The default, and what every task did before there was a choice.
+    /// The plan, and the diff or the check only when one needs a person (a manual check, or
+    /// `unsure`). The default, and what every task did before there was a choice.
     #[default]
     Plan,
     /// The plan and the diff.
@@ -76,6 +77,11 @@ pub enum StopAt {
     /// and could not be fixed still stops the worker, since there is nothing to carry on with.
     #[serde(rename = "none")]
     Nothing,
+    /// The plan waits and nothing after it does: the diff, the check and the PR body are kept
+    /// as records, and the PR is left as `draftPr` says rather than marked ready. Not a step
+    /// on the plan < diff < all scale: it waits for the plan like `plan` and for no later
+    /// gate, like `none`. A check that failed and could not be fixed still stops the worker.
+    PlanOnly,
 }
 
 impl StopAt {
@@ -87,9 +93,10 @@ impl StopAt {
             "diff" => StopAt::Diff,
             "all" => StopAt::All,
             "none" => StopAt::Nothing,
+            "plan-only" => StopAt::PlanOnly,
             _ => {
                 return Err(format!(
-                    "no such stop point: {text} (plan, diff, all or none)"
+                    "no such stop point: {text} (plan, diff, all, none or plan-only)"
                 ));
             }
         })
@@ -101,6 +108,7 @@ impl StopAt {
             StopAt::Diff => "diff",
             StopAt::All => "all",
             StopAt::Nothing => "none",
+            StopAt::PlanOnly => "plan-only",
         }
     }
 }
@@ -1333,11 +1341,14 @@ pub fn render_request(task: &Task) -> String {
         "## Stop at       {} ({})\n",
         task.stop_at.as_str(),
         match task.stop_at {
-            StopAt::Plan => "wait for plan approval only",
+            StopAt::Plan =>
+                "wait for plan approval; the diff, verify and the PR body wait only when a check needs a person",
             StopAt::Diff => "wait for plan approval and the diff review",
             StopAt::All => "wait for plan approval, the diff review and verification",
             StopAt::Nothing =>
                 "wait for nothing: the plan, the diff and verify are kept as records",
+            StopAt::PlanOnly =>
+                "wait for plan approval only; the diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says",
         }
     ));
     // Only when it is not the worker, so a request reads the way it always has for the tasks

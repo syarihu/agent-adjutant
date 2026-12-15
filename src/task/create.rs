@@ -84,15 +84,16 @@ pub(super) fn check_typed(new: &NewTask) -> Result<(), String> {
     Ok(())
 }
 
-/// Stop at `none` promises that nothing waits on a person, and a task handed to Jules cannot
-/// keep it: the hub opens Jules' plan itself and it waits for an answer. Refused where either
-/// half is written, so the two never meet on a record.
+/// Stop at `none` promises that nothing waits on a person, and `plan-only` that nothing waits
+/// after the plan; neither has any effect on a task handed to Jules, whose plan the hub opens
+/// itself, waits on, and whose diff and PR are Jules' own. Refused where either half is
+/// written, so the two never meet on a record.
 pub(super) fn check_stop_at_executor(stop_at: StopAt, executor: Executor) -> Result<(), String> {
-    if stop_at == StopAt::Nothing && executor == Executor::Jules {
-        return Err(
-            "stop-at none cannot go with executor jules: the plan Jules works from is opened by the hub and waits for an answer"
-                .to_string(),
-        );
+    if matches!(stop_at, StopAt::Nothing | StopAt::PlanOnly) && executor == Executor::Jules {
+        return Err(format!(
+            "stop-at {} cannot go with executor jules: the plan Jules works from is opened by the hub and waits for an answer, and the rest of the work is Jules' own",
+            stop_at.as_str()
+        ));
     }
     Ok(())
 }

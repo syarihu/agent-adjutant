@@ -35,6 +35,18 @@ test('the card says 承認なし for a task that stops at none and for no other'
   for (const stopAt of ['plan', 'diff', 'all', undefined]) assert.equal(stopAtPillHtml({ stopAt }), '');
 });
 
+test('plan-only has words of its own, and plan no longer claims to be the plan alone', () => {
+  assert.equal(STOP_AT['plan-only'], '計画の承認だけ待ち、PRまで進める');
+  assert.equal(STOP_AT.plan, '計画の承認を待つ');
+});
+
+test('the card says PRまで自動 for a task that stops at plan-only, with a title that says what is only a record', () => {
+  const html = stopAtPillHtml({ stopAt: 'plan-only' });
+  assert.ok(html.includes('PRまで自動'));
+  assert.ok(/title="[^"]*記録[^"]*ready[^"]*"/.test(html));
+  assert.ok(!html.includes('承認なし'));
+});
+
 test('a plan kept as a record has a neutral summary', () => {
   assert.deepEqual(recordSummary({ kind: 'plan', wait: false }), ['計画(承認なしで進めた)', '']);
 });

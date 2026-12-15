@@ -151,7 +151,8 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
         "`unsure`",
         "`stop-at`",
         "Stop at",
-        "When Stop at is `none`",
+        "When Stop at is `none` or `plan-only`",
+        "`plan-only`",
         "`stoppedBy: [\"verify-failed\"]`",
         "`problem`",
         "`goal`",
@@ -188,8 +189,25 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
         "adj-worker.md still says a plan always waits"
     );
     let core = &text[..text.find("<!-- section:").unwrap()];
-    assert!(core.contains("## When Stop at is `none`"));
-    assert!(core.contains("(`plan` / `diff` / `all` / `none`)"));
+    assert!(core.contains("## When Stop at is `none` or `plan-only`"));
+    assert!(core.contains("(`plan` / `diff` / `all` / `none` / `plan-only`)"));
+    // `plan-only` is a column of the table, and every section that branches on `none` names it.
+    assert!(core.contains("| Where | With `none` | With `plan-only` |"));
+    assert!(core.contains("Neither offer nor run it: the PR stays as `draftPr` made it"));
+    for id in [
+        "plan",
+        "self-review",
+        "verify",
+        "pr",
+        "review-comments",
+        "wait-or-record",
+        "review-loop",
+    ] {
+        assert!(
+            section(id).contains("`plan-only`"),
+            "§{id} does not say what Stop at `plan-only` changes"
+        );
+    }
 
     // Every `adj gate open` example, opened as written. serde drops a key it does not know,
     // so a misspelt field would open without complaint and vanish; each key has to come back.

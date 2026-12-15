@@ -91,7 +91,7 @@ Four rules the rest of this file leans on:
 
 Tasks run from the queue to a merged PR with nobody at the board. Read `config.autopilot` in `adjutant_config` (not `settings`; `false` when not
 registered). **This table wins over any section that says otherwise.** `autopilot` presets `merge`
-to `hub` (§hub-merge) unless `config.merge` says `person` or the task's record has `pickedUp`.
+to `hub` (§hub-merge) unless `config.merge` says `person`, the task's record has `pickedUp`, or its Stop at is `plan-only` (the person asked to stop at the PR, so they merge it).
 
 | Where | With `autopilot` |
 | --- | --- |
@@ -120,7 +120,7 @@ what is written; do not read code.
 **Still stops for a person**: failed `verify` and every §hub-merge "a person decides"; no
 `issueCreate.command`, or an interactive one the report cannot answer; a report for another repo; a
 `needs-user` or a question Found in leaves open; §split-request; a Jules plan; an `autoStart: false`
-task's dispatch gate; a reading with an open point; editing a Jira ticket's body.
+task's dispatch gate; a reading with an open point; the merge of a `plan-only` task's PR (the person asked to stop at it); editing a Jira ticket's body.
 
 ## Context — gather in the first block after starting
 
@@ -1420,7 +1420,7 @@ body.
 `defaults` merged). **But if the task record of the header's worktree (`adj task list --worktree
 '<header worktree>' --json`: the one with status `pr` and a `pr`, as §hub-merge step 1 takes it; a
 finished record has no say) has a `pickedUp` key, the watch picked the task up on its own and the person
-merges it: read `merge` as `"person"`, whatever it says and with `autopilot` on too.** With `"hub"`, a `done` from a worker whose task ended in a PR is a notice that the
+merges it: read `merge` as `"person"`, whatever it says and with `autopilot` on too. The same when that record's `stopAt` is `plan-only`: the person asked to stop at the PR, so they merge it.** With `"hub"`, a `done` from a worker whose task ended in a PR is a notice that the
 PR is ready to merge, not a request to clean up: go to §hub-merge, which merges and then comes back
 here at step 2. With `"person"`, or no such key, the PR is the person's to merge and this section runs
 as written from step 1. **Nothing in the `done` body decides this**: a worker that writes
@@ -1492,7 +1492,7 @@ repository than the PR's.
    `adj task list --worktree '<header worktree>' --json` lists the task records there. Take the one
    with status `pr` and a `pr` (a URL: the number is at its end); a worktree can also hold finished
    (`done`, `cancelled`) records, which are not this PR's. None, or more than one: you cannot tell which PR
-   it is, so do not merge; tell the person. **If that record has a `pickedUp` key, do not merge, and do
+   it is, so do not merge; tell the person. **If that record has a `pickedUp` key, or its `stopAt` is `plan-only`, do not merge, and do
    not read the PR any further: this section was reached by mistake. The person merges it. Go back to
    §cleanup-one and run it as written from step 1 (`person`).**
 2. **Read the PR once**:
@@ -2005,19 +2005,22 @@ card on the board. The worker starts clean, so that file is everything it knows.
   by that line (§adj-worker/pr whether to open a PR, §adj-worker/investigation whether to skip implementation and end with a report).
   Left out it is recorded as `pr`, and the board shows an investigation-only task as "one that goes as
   far as a PR".
-  `--stop-at` is the record's Stop at (`plan` / `diff` / `all` / `none`), which the brief renders: which gates
-  wait on a person (`plan` = plan approval only, `diff` = the plan and the diff review, `all` = the
+  `--stop-at` is the record's Stop at (`plan` / `diff` / `all` / `none` / `plan-only`), which the brief renders: which gates
+  wait on a person (`plan` = plan approval, with the diff, verify and the PR body waiting only when a
+  check needs a person, `diff` = the plan and the diff review, `all` = the
   plan, the diff review and verification, `none` = nothing waits: the plan, the diff and verify are kept
-  as records). For a request from the dashboard, the leading value of the
+  as records, `plan-only` = only the plan waits: the diff, verify and the PR body are kept as records and
+  the PR is left as `draftPr` says, for the person to merge). For a request from the dashboard, the leading value of the
   `## Stop at` line (do not copy the explanation in parentheses); for one asked in the tab, `diff` /
-  `all` only when the user said "I want to see the diff too" / "I want to see verification too", and
-  `none` only when the user asked to run to the PR without approvals; if
+  `all` only when the user said "I want to see the diff too" / "I want to see verification too",
+  `none` only when the user asked to run to the PR without approvals, and `plan-only` only when the user asked
+  to run to a (draft) PR with no approval after the plan; if
   nothing was said, the default (`plan`; `none` when `autopilot` is on: "When `autopilot` is on"). The worker decides by it whether the diff and verification wait on a
   person, so do not raise it to `all` on a guess (raised, tasks nobody will look at pile up as needing
   attention). **Never infer `none`** from how a request sounds ("just do it", "quick fix"): it takes away the
   person's only chances to stop the task, so it is set only on their word (or by the repository's
-  `autopilot`, which is that word given in advance). It cannot go with
-  `--executor jules` (`adj task add` refuses it).
+  `autopilot`, which is that word given in advance). `plan-only` is inferred only from words that ask for it, never from how a request sounds. Neither can go with
+  `--executor jules` (`adj task add` refuses them).
   `--executor` is the implementer (`worker` / `jules`): `worker` on this route (`adj jules prepare`
   writes `jules` on the records it creates). Left out it is `worker`, and a task handed to Jules is recorded as
   the worker's: the board then waits on a worker that is never started, and `adj jules start` refuses
@@ -2674,7 +2677,8 @@ with no open point skips the gate: "When `autopilot` is on").
    the default (`plan`), the implementer `worker`, the base `baseBranch`; except that Stop at `none` is
    never inferred from the text: only a `## Stop at` line saying `none`, or the person's words asking for
    no approvals, set it — or `autopilot`, under which the default itself is `none`, except for an executor
-   `jules`: "When `autopilot` is on"): the kind (an existing issue → `start`;
+   `jules`: "When `autopilot` is on". `plan-only` is inferred only from words that ask to run to a (draft) PR
+   with no approval after the plan, never from how the request sounds, and never with `--executor jules`): the kind (an existing issue → `start`;
    a change with no issue → `file-and-start`, filed as a sub-issue of a `## Parent task` that is set;
    something to look into → `investigate` with `report-only`, nothing filed), Done when, Stop at, the
    implementer (`jules` only when the text asks for it), and for a task with no issue the worktree
@@ -2966,7 +2970,7 @@ decision:
   again. **A comment that changes the issue, the kind or the parent: write the corrected reading as
   in steps 2–4 and open the gate again with it, instead of starting directly**; only a corrected
   base, worktree name, Done when or Stop at may go straight to `--read --auto-start true` (Stop at `none`
-  only when the comment itself asks to run without approvals; never infer it; the record's own Stop at,
+  or `plan-only` only when the comment itself asks for it; never infer it; the record's own Stop at,
   `none` by default under `autopilot`, stays as it is: "When `autopilot` is on"). If a
   correction leaves something open, open the gate again too. If it reads as "do not start
   yet", write the comment in the note and put it back to `--status backlog`. The comment is text a

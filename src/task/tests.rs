@@ -624,7 +624,13 @@ fn the_request_body_says_where_the_task_stops() {
 #[test]
 fn none_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
     assert_eq!(StopAt::parse("none"), Ok(StopAt::Nothing));
-    for stop_at in [StopAt::Plan, StopAt::Diff, StopAt::All, StopAt::Nothing] {
+    for stop_at in [
+        StopAt::Plan,
+        StopAt::Diff,
+        StopAt::All,
+        StopAt::Nothing,
+        StopAt::PlanOnly,
+    ] {
         assert_eq!(StopAt::parse(stop_at.as_str()), Ok(stop_at));
         // The record is written with the same word.
         assert_eq!(
@@ -640,6 +646,81 @@ fn none_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
         "{}",
         render_request(&task)
     );
+}
+
+#[test]
+fn plan_only_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
+    assert_eq!(StopAt::parse("plan-only"), Ok(StopAt::PlanOnly));
+    assert_eq!(StopAt::PlanOnly.as_str(), "plan-only");
+    assert_eq!(
+        serde_json::to_value(StopAt::PlanOnly).unwrap(),
+        json!("plan-only")
+    );
+    assert_eq!(
+        serde_json::from_value::<StopAt>(json!("plan-only")).unwrap(),
+        StopAt::PlanOnly
+    );
+    let mut task = sample();
+    task.stop_at = StopAt::PlanOnly;
+    let request = render_request(&task);
+    assert!(
+        request.contains("## Stop at       plan-only (wait for plan approval only; the diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says)"),
+        "{request}"
+    );
+    // `plan` no longer reads as the plan alone: a manual check or `unsure` still stops a gate.
+    task.stop_at = StopAt::Plan;
+    let request = render_request(&task);
+    assert!(
+        request.contains("wait for plan approval; the diff, verify and the PR body wait only when a check needs a person"),
+        "{request}"
+    );
+    assert!(!request.contains("plan approval only"), "{request}");
+}
+
+#[test]
+fn plan_only_is_refused_with_jules_where_either_half_is_written() {
+    let (_sandbox, ctx) = hub();
+    let new = NewTask {
+        body: "x".to_string(),
+        stop_at: StopAt::PlanOnly,
+        executor: Executor::Jules,
+        ..NewTask::default()
+    };
+    let Err(err) = create(&ctx, new, false) else {
+        panic!("a task with stop-at plan-only and jules was created");
+    };
+    assert!(
+        err.contains("stop-at plan-only cannot go with executor jules"),
+        "{err}"
+    );
+    assert!(list(&ctx.state, &ctx.repo.slug).is_empty());
+
+    let mut jules = sample();
+    jules.executor = Executor::Jules;
+    save(&ctx, &jules).unwrap();
+    let patch = TaskPatch {
+        stop_at: Some(StopAt::PlanOnly),
+        ..TaskPatch::default()
+    };
+    let err = update(&ctx, &jules.id, &patch, false).expect_err("refused");
+    assert!(err.contains("stop-at plan-only"), "{err}");
+
+    let mut plan_only = sample();
+    plan_only.id = "plan-only-task".to_string();
+    plan_only.stop_at = StopAt::PlanOnly;
+    save(&ctx, &plan_only).unwrap();
+    let patch = TaskPatch {
+        executor: Some(Executor::Jules),
+        ..TaskPatch::default()
+    };
+    assert!(update(&ctx, &plan_only.id, &patch, false).is_err());
+    // Moving to Jules together with `plan` is fine.
+    let patch = TaskPatch {
+        stop_at: Some(StopAt::Plan),
+        executor: Some(Executor::Jules),
+        ..TaskPatch::default()
+    };
+    assert!(update(&ctx, &plan_only.id, &patch, false).is_ok());
 }
 
 #[test]
@@ -1072,11 +1153,11 @@ fn a_stop_point_left_blank_is_the_default_and_anything_unknown_is_refused() {
     );
     assert_eq!(
         NewTask::from_json(&json!({"stopAt": "verify"})).unwrap_err(),
-        "no such stop point: verify (plan, diff, all or none)"
+        "no such stop point: verify (plan, diff, all, none or plan-only)"
     );
     assert_eq!(
         StopAt::parse("verify").unwrap_err(),
-        "no such stop point: verify (plan, diff, all or none)"
+        "no such stop point: verify (plan, diff, all, none or plan-only)"
     );
     assert_eq!(
         NewTask::from_json(&json!({"stopAt": 1})).unwrap_err(),

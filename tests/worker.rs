@@ -445,6 +445,16 @@ fn a_task_carries_the_stop_point_it_was_handed_over_with() {
     assert_eq!(all["task"]["stopAt"], "all");
     let none = fixture.json(&["task", "add", "--body", "x", "--stop-at", "none", "--json"]);
     assert_eq!(none["task"]["stopAt"], "none");
+    let plan_only = fixture.json(&[
+        "task",
+        "add",
+        "--body",
+        "x",
+        "--stop-at",
+        "plan-only",
+        "--json",
+    ]);
+    assert_eq!(plan_only["task"]["stopAt"], "plan-only");
     // Nothing said, and a blank value, are the default.
     let blank = fixture.json(&["task", "add", "--body", "x", "--stop-at", "", "--json"]);
     assert_eq!(blank["task"]["stopAt"], "plan");
@@ -466,7 +476,38 @@ fn a_task_carries_the_stop_point_it_was_handed_over_with() {
         String::from_utf8_lossy(&out.stderr).contains("stop-at none cannot go with executor jules"),
         "{out:?}"
     );
+    let out = fixture.cmd(&[
+        "task",
+        "add",
+        "--body",
+        "x",
+        "--stop-at",
+        "plan-only",
+        "--executor",
+        "jules",
+    ]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("stop-at plan-only cannot go with executor jules"),
+        "{out:?}"
+    );
     let id = none["task"]["id"].as_str().unwrap().to_string();
+    let out = fixture.cmd(&["task", "update", "--id", &id, "--executor", "jules"]);
+    assert!(!out.status.success(), "{out:?}");
+    // A record born `none` can be handed to Jules by naming `plan` in the same update.
+    let out = fixture.cmd(&[
+        "task",
+        "update",
+        "--id",
+        &id,
+        "--executor",
+        "jules",
+        "--stop-at",
+        "plan",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let id = plan_only["task"]["id"].as_str().unwrap().to_string();
     let out = fixture.cmd(&["task", "update", "--id", &id, "--executor", "jules"]);
     assert!(!out.status.success(), "{out:?}");
     let jules = fixture.json(&[
