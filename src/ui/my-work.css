@@ -301,6 +301,9 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 /* The state is told by the icon's container, not by the colour of the title. */
 .wk-title { overflow-wrap: anywhere; font: var(--md-sys-typescale-title-small); }
 .wk-tag { margin-right: 6px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.wk-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-on-surface-variant); }
+.wk-row[aria-current="true"] .wk-progress { color: inherit; }
+.wk-progress .wk-bar { flex: 1 1 120px; }
 .wk-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font: var(--md-sys-typescale-body-small); color: var(--md-sys-color-on-surface-variant); }
 .wk-meta .sub { color: var(--md-sys-color-tertiary); }
 .wk-row[aria-current="true"] .wk-meta .sub { color: inherit; }

@@ -379,8 +379,10 @@ function workListedView(repos, rows, turns, chipsByRepo, keep = null) {
 /* The list as a tree: repository → hub → task, with the rows that belong to no parent issue under the repository's own hub. A
    row is here wherever its state puts it, new or not, as is a task with nothing running (a turn row). A hub is the head of its
    group, a row drawn above the tasks it runs: the repository's own heads the group of the rows with no parent issue (that group goes
-   first), and a parent task's heads the group of that parent; a parent-task hub no parent group takes is a row of the own group. A parent whose parent-task hub is not running has no group: its
-   children are rows of the own group, each carrying `of` (the parent) so the row can say whose it is, and the group is back when the hub runs. A
+   first), and a parent task's heads the group of that parent; a parent-task hub no parent group takes is a row of the own group. A parent has a group only while a parent-task hub that runs it is
+   running: otherwise (that includes a parent no parent-task hub runs, whose children the repository's hub carries, and a parent the
+   repository does not list) its children are rows of the own group, each carrying `of` (the parent) so the row can say whose it is,
+   and the group is back when the hub runs. A
    node is `{ key, kind, label…, rows }` where `rows` are all the task rows below it (a hub is not one), `items` what it holds in
    order (rows and nodes), `head` the hub row that heads it (none: the heading says what it is) and `hubs` the chips on its heading,
    shown while it is folded. With `headings: false` (one repository chosen) the repository's nodes are returned without it. */
@@ -413,12 +415,15 @@ function workTreeByParent(rows, chipsByRepo = new Map(), repos = workRepos(), { 
       parentNodes.push({ key: `parent:${repo.nwo}/${key}`, kind: 'parent', parent: { ...parent, repo }, rows: list, items: list.map(row => ({ row, place: 'tree' })), hubs: [], head: null });
     }
     const left = new Set(workPlaceHubChips(chips, parentNodes));
-    // A parent run by a parent-task hub that is not running has no group: nobody can act on its row. Its children are listed with
-    // the rows of the repository's hub, each marked with the parent, and a chip it took (the hub still waits on the person, or has
-    // unread requests) goes back to the pool to be a named row of that group.
+    // A parent has a group only while a parent-task hub that runs it is running: a parent grouped by nobody (its children are carried by
+    // the repository's hub, or the repository does not list it) would be a heading with a bar and no hub to act on. Its children are
+    // listed with the rows of the repository's hub, each marked with the parent, and a chip it took (the hub still waits on the person,
+    // or has unread requests) goes back to the pool to be a named row of that group.
     // The hub is judged by its slug, whatever the chip's key: that slug names the hub that runs the parent's children.
     const running = node => chips.some(c => c.hub.parent && c.hub.slug === node.parent.hub && workHubRunning(c));
-    const dissolved = n => !n.parent.missing && (repo.hubs || []).some(h => h.slug === n.parent.hub && h.parent) && !running(n);
+    // A parent the repository does not list takes the carrier's slug for its hub, which may be a running parent-task hub's board
+    // that runs other parents: it says nothing about who runs this one.
+    const dissolved = n => n.parent.missing || !running(n);
     const marks = new Map();
     // Judged once per parent: a restart that runs out between two reads of the clock must not leave a parent's rows in neither place.
     const kept = [];
@@ -758,7 +763,7 @@ const workIdleLabel = mins => `idle ${mins < 60 ? `${mins}m` : mins < 1440 ? `${
    what it is running, what it said and the gate; the sub-agents. A hub is a row too,
    with what its inbox holds in place of a branch; `named` says which parent task's hub it is, where that is not the group's. A hub
    that heads a parent's group is that parent's row: `parent` puts the parent's number and title where the hub's would be, and how far its
-   children have got in the meta. */
+   children have got on a line of its own under the title, so the bar has the row's width and is not one of the meta's items. */
 function workRowHtml(r, cell = '', band = false, named = false, parent = null, of = null) {
   const { s, st, data, task } = r;
   const a = s.present ? s.agentSession || {} : {};
@@ -785,7 +790,6 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
     workAwayChip(r.away),
     // On the meta line, not the title's, so it never pushes the title onto another line in a narrow list.
     task && !r.isHub ? pickedUpPillHtml(task) : '',
-    ...(parent ? workParentMeta(parent) : []),
     of ? workOfMark(of) : '',
     s.branch && !r.isHub ? { html: esc(s.branch), cls: 'wk-branch' } : '',
     ...inbox,
@@ -810,6 +814,7 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
     ${todoUnseenDot(r.cls === 'new')}${r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind)}<span class="wk-main">
       ${agentLine ? `<span class="wk-agent">${agentLine}</span>` : ''}
       <span class="wk-title">${r.isHub ? hubTitleMarkHtml(r.hub) : ''}${esc(parent ? workParentName(parent) || title : title)}</span>
+      ${parent ? workParentLine(parent) : ''}
       ${meta ? `<span class="wk-meta">${meta}</span>` : ''}${asks}${gate}${doing}${said}${parked}${tree}
     </span></button>`;
 }
@@ -823,14 +828,14 @@ const workParentName = p => `${p.number ? `#${p.number}` : p.key}${p.title ? ` $
 /* One span of a row's meta: a string is the html of a plain span, an object brings its class and a tooltip. */
 const workMetaSpan = x => typeof x === 'string' ? `<span>${x}</span>` : `<span class="${x.cls}"${x.title ? ` title="${esc(x.title)}"` : ''}>${x.html}</span>`;
 
-/* The mark on a row listed outside its parent's group, because the hub that runs the parent is not running: the parent's title (its key
+/* The mark on a row listed outside its parent's group, because no parent-task hub that runs the parent is running: the parent's title (its key
    when it has none), cut by the stylesheet, with the same in its title: no number is shown before a merge (#751). */
 const workOfMark = p => ({ html: esc(`親: ${p.title || p.key}`), cls: 'wk-of', title: `親タスク: ${p.title || p.key}` });
 
-/* How far a parent's children have got, as the spans of the meta of the row that heads its group: the bar, the count and whether it is a stack. */
-function workParentMeta(p) {
-  const bar = workBarHtml(p);
-  return [bar, workProgressHtml(p), p.stacked ? '<span class="wk-stack">stack</span>' : ''].filter(Boolean);
+/* How far a parent's children have got, as the line under the title of the row that heads its group: the bar, the count and whether it
+   is a stack. It is not part of the meta, whose items wrap among each other and would shrink the bar to its least width. */
+function workParentLine(p) {
+  return `<span class="wk-line wk-progress">${workBarHtml(p)}<span class="wk-progress-text">${workProgressHtml(p)}</span>${p.stacked ? '<span class="wk-stack">stack</span>' : ''}</span>`;
 }
 
 /* The box under a hub's row that says requests are waiting unread, with the newest one's subject when the listed part of the
