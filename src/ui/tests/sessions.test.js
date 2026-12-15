@@ -351,3 +351,12 @@ test('a checkpoint action is busy per session, not for the whole page', () => {
   assert.notStrictEqual(key('checkpoint-close', a), key('checkpoint-start', a));
   assert.strictEqual(key('checkpoint-close', a), key('checkpoint-close', a));
 });
+
+test('a checkpoint warning from the board is read as text, and nothing else is', () => {
+  const warn = data => table('checkpointWarningOf')(data);
+  assert.strictEqual(warn({ checkpointWarning: ' could not be marked ' }), 'could not be marked');
+  assert.strictEqual(warn({ checkpointWarning: null }), '');
+  assert.strictEqual(warn({ checkpointWarning: 3 }), '');
+  assert.strictEqual(warn({}), '');
+  assert.strictEqual(warn(null), '');
+});

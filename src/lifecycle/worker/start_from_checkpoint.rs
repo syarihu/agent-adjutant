@@ -8,34 +8,62 @@ use crate::kernel::runner;
 use crate::registry::{self, Context};
 use crate::task;
 
+/// What looking for the checkpoint a start in a worktree would use found.
+pub enum CheckpointLookup {
+    /// None: no saved task, no such record, or a checkpoint that is not unused or not this
+    /// worktree's.
+    None,
+    /// The context of the hub the saved session was dispatched by, and the task.
+    // Boxed: a `Context` is large.
+    Found(Box<Context>, String),
+    /// The record could not be read, so whether a checkpoint is there is not known.
+    Unreadable { task: String, why: String },
+}
+
 /// The context of the hub `saved` was dispatched by and the task whose saved state a new session
 /// in `worktree` would start from: the one `saved` names, when that task's checkpoint was closed
 /// on, belongs to this worktree and has not been used since. The one lookup behind the note
 /// `adj work --resume` prints and the marking `start` and `resume_worker` do, so the two never
-/// disagree.
-/// `None` when there is none, and when it cannot be read.
+/// disagree. A record that cannot be read (other than one that is not there) is its own answer:
+/// it is not read as "no checkpoint".
 pub fn unused_checkpoint_of(
     ctx: &Context,
     saved: &registry::SavedSession,
     worktree: &Path,
-) -> Option<(Context, String)> {
-    let id = saved.task.clone()?;
-    let of_hub = Context {
-        repo: ctx.repo.clone().addressed(saved.hub.as_deref()).ok()?,
-        ..ctx.clone()
+) -> CheckpointLookup {
+    let Some(id) = saved.task.clone() else {
+        return CheckpointLookup::None;
     };
-    let record = task::get(&of_hub.state, &of_hub.repo.slug, &id).ok()?;
-    record
+    let of_hub = match ctx.repo.clone().addressed(saved.hub.as_deref()) {
+        Ok(repo) => Context {
+            repo,
+            ..ctx.clone()
+        },
+        Err(why) => return CheckpointLookup::Unreadable { task: id, why },
+    };
+    let record = match task::get(&of_hub.state, &of_hub.repo.slug, &id) {
+        Ok(record) => record,
+        Err(why) if why.starts_with("no such task") => return CheckpointLookup::None,
+        Err(why) => return CheckpointLookup::Unreadable { task: id, why },
+    };
+    match record
         .checkpoint
         .as_ref()
         .is_some_and(|cp| cp.is_unused() && cp.is_for(worktree))
-        .then_some((of_hub, id))
+    {
+        true => CheckpointLookup::Found(Box::new(of_hub), id),
+        false => CheckpointLookup::None,
+    }
 }
 
-/// `unused_checkpoint_of` for the session saved in `worktree` now; the task's id.
+/// `unused_checkpoint_of` for the session saved in `worktree` now; the task's id, when one was
+/// found (an unreadable record gives none: the caller's note is a courtesy).
 pub fn unused_checkpoint(ctx: &Context, worktree: &Path) -> Option<String> {
     let saved = registry::worker_session(worktree)?;
-    unused_checkpoint_of(ctx, &saved, worktree).map(|(_, id)| id)
+    match unused_checkpoint_of(ctx, &saved, worktree) {
+        CheckpointLookup::Found(_, id) => Some(id),
+        _ => None,
+    }
 }
 
 /// Start a new conversation in `worktree` from the state its last session saved: the brief, the
@@ -90,16 +118,14 @@ pub fn start_from_checkpoint(
 /// The checkpoint a start in `worktree` is about to make use of, found before the start: the
 /// session saved there is replaced by the new worker's own once it registers, which can be before
 /// the start has returned. `None` on a dry run (nothing starts) and when there is none.
-pub(super) fn checkpoint_to_use(
-    ctx: &Context,
-    worktree: &Path,
-    dry_run: bool,
-) -> Option<(Context, String)> {
+pub(super) fn checkpoint_to_use(ctx: &Context, worktree: &Path, dry_run: bool) -> CheckpointLookup {
     if dry_run {
-        return None;
+        return CheckpointLookup::None;
     }
-    let saved = registry::worker_session(worktree)?;
-    unused_checkpoint_of(ctx, &saved, worktree)
+    match registry::worker_session(worktree) {
+        Some(saved) => unused_checkpoint_of(ctx, &saved, worktree),
+        None => CheckpointLookup::None,
+    }
 }
 
 /// Mark what `checkpoint_to_use` found as used. Called only once the start is known to have
@@ -109,13 +135,21 @@ pub(super) fn checkpoint_to_use(
 /// through when it opened. A record that cannot be written is not swallowed: it comes back for
 /// the caller to say, since the same note would be offered again.
 pub(super) fn mark_used(
-    found: Option<(Context, String)>,
+    found: CheckpointLookup,
     worktree: &Path,
 ) -> Option<super::resume::CheckpointNotMarked> {
-    let (of_hub, task_id) = found?;
-    match task::note_checkpoint_used(&of_hub, &task_id, worktree) {
-        Ok(_) => None,
-        Err(why) => Some(super::resume::CheckpointNotMarked { task: task_id, why }),
+    match found {
+        CheckpointLookup::None => None,
+        CheckpointLookup::Unreadable { task, why } => Some(super::resume::CheckpointNotMarked {
+            task,
+            why: format!("could not read the task record: {why}"),
+        }),
+        CheckpointLookup::Found(of_hub, task_id) => {
+            match task::note_checkpoint_used(&of_hub, &task_id, worktree) {
+                Ok(_) => None,
+                Err(why) => Some(super::resume::CheckpointNotMarked { task: task_id, why }),
+            }
+        }
     }
 }
 

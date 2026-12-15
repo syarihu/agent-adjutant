@@ -48,6 +48,8 @@ pub fn checkpoint_close(server: &Server, id: &str) -> Result<CheckpointRequested
     }
     let ctx = context_of_worker(server, settings, &session)?;
     let asked = request_checkpoint(&ctx, Path::new(&session.worktree))?;
+    // The job looks every 30 seconds while nothing is pending; this one is seen at once.
+    crate::board::jobs::close_checkpointed::nudge();
     Ok(CheckpointRequested {
         task: asked.task,
         woken: matches!(asked.reached, Reached::Woken),

@@ -4,6 +4,7 @@
 //! request waiting, and tells the person about the one thing they would otherwise never learn,
 //! a request that was taken back.
 
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use crate::infra::notify;
@@ -17,6 +18,37 @@ use crate::task::Task;
 /// no more.
 pub const CLOSE_CHECKPOINTED_EVERY: Duration = Duration::from_secs(3);
 
+/// How often the requests are looked at while none is pending: listing every hub's tasks is not
+/// worth doing every few seconds for nothing. A request made from the page nudges the job
+/// (`nudge`), so it is seen at once; this is only the bound for one that was made another way.
+pub const CLOSE_CHECKPOINTED_IDLE_EVERY: Duration = Duration::from_secs(30);
+
+/// Set by `nudge` and taken by the job's wait.
+static NUDGED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Tell the job a request was just made, so its next pass is now and not up to 30 seconds away.
+pub fn nudge() {
+    if let Ok(mut nudged) = NUDGED.0.lock() {
+        *nudged = true;
+        NUDGED.1.notify_all();
+    }
+}
+
+/// Wait up to `how_long`, or until nudged.
+fn wait(how_long: Duration) {
+    let Ok(guard) = NUDGED.0.lock() else {
+        return std::thread::sleep(how_long);
+    };
+    let mut nudged = match *guard {
+        true => guard,
+        false => match NUDGED.1.wait_timeout_while(guard, how_long, |n| !*n) {
+            Ok((guard, _)) => guard,
+            Err(_) => return,
+        },
+    };
+    *nudged = false;
+}
+
 /// Work the requests for as long as the process lives. `boards` (each with its tasks that have a request pending, listed once) is asked each round, so a board
 /// the address book gained since is looked at too. What could not be done is said on stderr once
 /// for each different thing: the same failure every three seconds would bury the rest.
@@ -24,16 +56,18 @@ pub fn run(boards: impl Fn() -> Vec<(Context, Vec<Task>)>) {
     let mut said: Option<String> = None;
     loop {
         // A round that panics is a failed round, not the end of the job, as in `sweep_gates`.
-        let failures = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (failures, idle) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut failures = Vec::new();
-            for (ctx, pending) in boards() {
+            let working = boards();
+            let idle = working.is_empty();
+            for (ctx, pending) in working {
                 for outcome in close_checkpointed(&ctx, &pending) {
                     if let Some(failure) = report(&ctx, &outcome) {
                         failures.push(failure);
                     }
                 }
             }
-            failures
+            (failures, idle)
         }))
         .unwrap_or_default();
         let now = (!failures.is_empty()).then(|| failures.join("\n"));
@@ -43,7 +77,10 @@ pub fn run(boards: impl Fn() -> Vec<(Context, Vec<Task>)>) {
             }
             said = now;
         }
-        std::thread::sleep(CLOSE_CHECKPOINTED_EVERY);
+        wait(match idle {
+            true => CLOSE_CHECKPOINTED_IDLE_EVERY,
+            false => CLOSE_CHECKPOINTED_EVERY,
+        });
     }
 }
 
@@ -94,6 +131,18 @@ fn withdrawn_notice(title: &str, because: WithdrawnBecause) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nudge_ends_the_idle_wait_at_once() {
+        nudge();
+        let started = std::time::Instant::now();
+        wait(Duration::from_secs(20));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // And is used up: the next wait is a wait again.
+        let started = std::time::Instant::now();
+        wait(Duration::from_millis(200));
+        assert!(started.elapsed() >= Duration::from_millis(150));
+    }
 
     #[test]
     fn a_withdrawn_request_says_which_task_and_what_happened() {

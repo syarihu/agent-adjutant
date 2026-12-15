@@ -3,6 +3,14 @@ const sessBusy = new Set(); // in-flight requests: a second press is ignored and
 const enc = encodeURIComponent;
 
 /* One row in the flow of the page, above whichever view is on: never laid over the panel's terminal. */
+/* A warning from the board about the checkpoint a start used is shown as an error-styled notice, after the start's own, and logged as one. */
+function warnCheckpoint(label, data) {
+  const warning = checkpointWarningOf(data);
+  if (!warning) return;
+  note(`${label} → ${warning}`, true);
+  showSessNotice(warning, true);
+}
+
 function showSessNotice(text, isError = false) {
   const el = sessEl('sess-notice');
   el.hidden = !text;
@@ -136,6 +144,7 @@ function runSessionAction(act, s) {
         const data = await api(`/api/sessions/${id}/resume`, { method: 'POST', body: '{}' });
         note(`セッションを再開 (${key})`, false, data.description);
         showSessNotice('再開しました' + (data.hubRunning === false ? '。hub は止まっています' : ''));
+        warnCheckpoint(`セッションを再開 (${key})`, data);
         await refresh();
       });
     case 'checkpoint-start':
@@ -143,6 +152,7 @@ function runSessionAction(act, s) {
         const data = await api(`/api/sessions/${id}/start-from-checkpoint`, { method: 'POST', body: '{}' });
         note(`チェックポイントから再開 (${key})`, false, data.description);
         showSessNotice('チェックポイントから新しい会話を始めました' + (data.hubRunning === false ? '。hub は止まっています' : ''));
+        warnCheckpoint(`チェックポイントから再開 (${key})`, data);
         await refresh();
       });
     case 'hub-start':
@@ -250,6 +260,7 @@ async function sessRestart(s) {
       sessRestarting.set(mark, { ...was, at: Date.now() });
       note(label, false, data.description);
       showSessNotice('再起動しました' + (data.hubRunning === false ? '。hub は止まっています' : ''));
+      warnCheckpoint(label, data);
       if (panelTerm.sessionId === s.id) panelTerm.reconnect = true;
       await refresh();
     } catch (e) {

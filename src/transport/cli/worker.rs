@@ -110,7 +110,7 @@ fn work_resumed(
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
             say_unmarked(unmarked.as_ref());
-            if let Some(task) = saved_state.filter(|_| !dry_run) {
+            if let Some(task) = saved_state.filter(|_| !dry_run && unmarked.is_none()) {
                 println!(
                     "note: task {task} had saved state that was not used. This reopened the old \
                      conversation instead, and the saved state counts as used now; \

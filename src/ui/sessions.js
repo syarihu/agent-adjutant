@@ -367,6 +367,9 @@ const checkpointOf = s => (s && s.kind === 'worker' && s.checkpoint) || null;
 const canCheckpointClose = s => !!s?.present && !!checkpointOf(s)?.canRequest;
 const checkpointPending = s => !!checkpointOf(s)?.pending;
 const canStartFromCheckpoint = s => !!s && !s.present && !!checkpointOf(s)?.canStart;
+/* What the board says when a start used a saved checkpoint and could not mark it used (`checkpointWarning` of the resume, restart and
+   start-from-checkpoint answers): the same note would be offered again. '' when there is none. */
+const checkpointWarningOf = data => (data && typeof data.checkpointWarning === 'string' ? data.checkpointWarning.trim() : '');
 /* The busy key of a checkpoint action on one session: per session, so asking worker B is not dropped while worker A's request is in flight. */
 const checkpointBusyKey = (act, s) => `${act}-${boardOfSession(s).slug}/${s.id}`;
 /* 「保存して閉じる待ち」 and what it waits on: the note, or, once it is written, the end of the worker's turn. */

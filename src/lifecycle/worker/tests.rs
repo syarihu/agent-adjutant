@@ -1132,6 +1132,35 @@ mod checkpoint {
     }
 
     #[test]
+    fn a_task_record_that_cannot_be_read_is_a_warning_and_not_no_checkpoint() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let record = f
+            .ctx
+            .state
+            .join("tasks")
+            .join(&f.ctx.repo.slug)
+            .join(format!("{}.json", f.task));
+        std::fs::write(&record, "{ not json").unwrap();
+        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+            panic!("the tab opens whatever the record says");
+        };
+        let unmarked = unmarked.expect("an unreadable record is reported");
+        assert_eq!(unmarked.task, f.task);
+        assert!(
+            unmarked.why.contains("could not read the task record"),
+            "{unmarked:?}"
+        );
+        // A record that is not there at all is no checkpoint, and nothing to say.
+        std::fs::remove_file(&record).unwrap();
+        registry::unmark_worker_starting(f.wt()).unwrap();
+        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+            panic!();
+        };
+        assert!(unmarked.is_none());
+    }
+
+    #[test]
     fn a_dry_run_start_and_one_turned_away_for_a_slot_mark_nothing() {
         let f = fixture_with(SPAWN_ONLY, None);
         closed_checkpoint(&f, None);
