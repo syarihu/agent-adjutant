@@ -88,6 +88,7 @@ fn run_task(action: &TaskAction) -> Result<(), String> {
         TaskAction::Brief(args) => super::task_brief(args),
         TaskAction::Park(args) => super::task_park(args),
         TaskAction::Unpark(args) => super::task_unpark(args),
+        TaskAction::Checkpoint(args) => super::task_checkpoint_cmd(args),
     }
 }
 

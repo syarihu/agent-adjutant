@@ -325,7 +325,7 @@ fn a_saved_invalid_model_is_not_passed_and_sets_note_while_keeping_saved_model()
 }
 
 mod open_tab {
-    use super::super::claim_slot::{exited_message, open_worker_tab_with};
+    use super::super::claim_slot::{OpenedTab, exited_message, open_worker_tab_with};
     use crate::infra::terminal::{Performed, SpawnRequest, StartWatch};
     use crate::registry;
 
@@ -342,7 +342,7 @@ mod open_tab {
     fn open(
         pane: Option<&str>,
         watched: Result<StartWatch, String>,
-    ) -> (Result<Performed, String>, bool) {
+    ) -> (Result<OpenedTab, String>, bool) {
         let _sandbox = crate::testing::Sandbox::empty();
         let dir = tempfile::tempdir().unwrap();
         registry::mark_worker_starting(dir.path()).unwrap();
@@ -388,7 +388,9 @@ mod open_tab {
                 screen: Some("a worker is already running in this worktree (pid 7)".to_string()),
             }),
         );
-        let said = done.unwrap().description;
+        let done = done.unwrap();
+        assert!(!done.started, "nothing new began");
+        let said = done.done.description;
         assert!(said.contains("without starting anything new"), "{said}");
         assert!(said.contains("already running"), "{said}");
         assert!(!marked);
@@ -428,7 +430,7 @@ mod open_tab {
     #[test]
     fn a_watch_that_failed_keeps_the_mark_since_a_worker_may_be_running() {
         let (done, marked) = open(Some("%1"), Err("no server".to_string()));
-        let description = done.unwrap().description;
+        let description = done.unwrap().done.description;
         assert!(
             description.contains("could not be checked (no server)"),
             "{description}"
@@ -638,4 +640,1011 @@ fn a_taskless_launch_never_names_a_key_whose_session_has_a_task_by_now() {
             .of(&key)
             .is_none()
     );
+}
+
+// ── checkpoint ───────────────────────────────────────────────────────
+
+mod checkpoint {
+    use crate::lifecycle::worker::{
+        CheckpointNotMarked, CheckpointStep, StartRequest, Started, WithdrawnBecause, WorkerClose,
+        close_checkpointed_with, request_checkpoint_with, resume_worker, start,
+        start_from_checkpoint,
+    };
+    use crate::mail::{self, Reached};
+    use crate::registry::{self, AgentSession, AgentStatus, Context};
+    use crate::task::{self, CheckpointNote, NewTask};
+    use std::cell::Cell;
+    use std::path::Path;
+
+    fn outbox_path(worktree: &Path) -> std::path::PathBuf {
+        worktree.join(".claude").join("adjutant-outbox.md")
+    }
+
+    const CHECKPOINT_NOTE: &str = r#"{"phase":"implement","section":"implement","waitingOn":"20260922-gate","decided":"use a map","remaining":"write the test","files":["src/a.rs"]}"#;
+
+    fn ctx_for(hub: Option<&str>, state: std::path::PathBuf) -> Context {
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        }
+        .addressed(hub)
+        .unwrap();
+        registry::context_at(repo, state).unwrap()
+    }
+
+    /// A task, a worktree with a worker registered in it on that task, and a ledger row for it.
+    struct Fixture {
+        _sandbox: crate::testing::Sandbox,
+        ctx: Context,
+        dir: tempfile::TempDir,
+        task: String,
+    }
+
+    fn fixture_with(config: &str, hub: Option<&str>) -> Fixture {
+        let sandbox = crate::testing::Sandbox::new(config);
+        let ctx = ctx_for(hub, sandbox.state());
+        let task = task::create(
+            &ctx,
+            NewTask {
+                title: Some("Add a filter".to_string()),
+                ..NewTask::default()
+            },
+            false,
+        )
+        .unwrap()
+        .task
+        .id;
+        let dir = tempfile::tempdir().unwrap();
+        registry::register_worker(dir.path(), "T", hub, Some(&task), None, None).unwrap();
+        // What a launch with the built-in runner leaves: the conversation to start again from.
+        registry::save_worker_session(dir.path(), "T", hub, Some(&task), "c0", None, None).unwrap();
+        Fixture {
+            _sandbox: sandbox,
+            ctx,
+            dir,
+            task,
+        }
+    }
+
+    fn fixture() -> Fixture {
+        fixture_with(r#"{"repos": {}}"#, None)
+    }
+
+    impl Fixture {
+        fn wt(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn record(&self) -> task::Task {
+            task::get(&self.ctx.state, &self.ctx.repo.slug, &self.task).unwrap()
+        }
+
+        fn checkpoint(&self) -> Option<task::Checkpoint> {
+            self.record().checkpoint
+        }
+
+        fn outbox(&self) -> String {
+            std::fs::read_to_string(outbox_path(self.wt())).unwrap_or_default()
+        }
+
+        fn write_note(&self) {
+            task::save_checkpoint(
+                &self.ctx,
+                &self.task,
+                CheckpointNote::from_json(CHECKPOINT_NOTE, &crate::gate::report::valid_id).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    fn row(id: &str, status: AgentStatus, updated_at: i64) -> AgentSession {
+        AgentSession {
+            session_id: id.to_string(),
+            status: Some(status),
+            updated_at: Some(updated_at),
+            ..AgentSession::default()
+        }
+    }
+
+    fn now() -> i64 {
+        crate::infra::clock::now_secs()
+    }
+
+    fn held() -> Reached {
+        Reached::Running {
+            wake: crate::mail::NotWoken::Held { why: None },
+        }
+    }
+
+    /// Asks with a ledger row for `s1` and a wake that counts itself and comes to `reached`.
+    fn ask_with(f: &Fixture, reached: Reached) -> Result<(), String> {
+        let woken = Cell::new(0);
+        let asked = request_checkpoint_with(
+            &f.ctx,
+            f.wt(),
+            &|_| Some(row("s1", AgentStatus::Done, now() - 100)),
+            &|_, _| {
+                woken.set(woken.get() + 1);
+                reached.clone()
+            },
+        )?;
+        assert_eq!(asked.task, f.task);
+        assert_eq!(woken.get(), 1, "the request wakes the worker once");
+        Ok(())
+    }
+
+    /// Asks, and the wake takes.
+    fn ask(f: &Fixture) -> Result<(), String> {
+        ask_with(f, Reached::Woken)
+    }
+
+    /// One pass of the close job with `row` as the worker's row; what was closed and woken.
+    fn pass(
+        f: &Fixture,
+        at: i64,
+        row: Option<AgentSession>,
+    ) -> (Vec<(String, CheckpointStep)>, usize, usize) {
+        let (closed, woken) = (Cell::new(0), Cell::new(0));
+        let outcomes = close_checkpointed_with(
+            &f.ctx,
+            at,
+            &|_| row.clone(),
+            &|_| {
+                closed.set(closed.get() + 1);
+                Ok(WorkerClose::NoWorker)
+            },
+            &|_, _| {
+                woken.set(woken.get() + 1);
+                Reached::Woken
+            },
+        );
+        (
+            outcomes.into_iter().map(|o| (o.task, o.step)).collect(),
+            closed.get(),
+            woken.get(),
+        )
+    }
+
+    // ── asking ───────────────────────────────────────────────────────
+
+    #[test]
+    fn a_request_that_cannot_be_made_is_refused_before_anything_is_written() {
+        // Each case is a sandbox of its own, and a sandbox holds the process-wide lock: one is
+        // dropped before the next is made.
+        {
+            // No worker running here.
+            let f = fixture();
+            registry::unregister_worker(f.wt()).unwrap();
+            assert!(ask(&f).unwrap_err().contains("no worker"));
+            assert_eq!(f.outbox(), "");
+        }
+        {
+            // A worker with no task.
+            let f = fixture();
+            registry::register_worker(f.wt(), "T", None, None, None, None).unwrap();
+            assert!(ask(&f).unwrap_err().contains("no task"));
+            assert_eq!(f.outbox(), "");
+        }
+        {
+            // No row in the ledger to follow.
+            let f = fixture();
+            let err = request_checkpoint_with(&f.ctx, f.wt(), &|_| None, &|_, _| Reached::Woken)
+                .unwrap_err();
+            assert!(err.contains("ledger"), "{err}");
+            assert!(f.checkpoint().is_none());
+            assert_eq!(f.outbox(), "");
+        }
+        {
+            // The tab could not be closed afterwards.
+            let f = fixture_with(r#"{"repos": {}, "terminal": {"close": false}}"#, None);
+            assert!(ask(&f).unwrap_err().contains("terminal.close is off"));
+            assert!(f.checkpoint().is_none());
+            assert_eq!(f.outbox(), "");
+        }
+        {
+            // One is already waiting: the message is not left twice.
+            let f = fixture();
+            task::begin_checkpoint(&f.ctx, &f.task, "s1", &f.wt().to_string_lossy()).unwrap();
+            assert!(ask(&f).unwrap_err().contains("already asked"));
+            assert_eq!(f.outbox(), "");
+        }
+    }
+
+    #[test]
+    fn a_request_records_the_session_and_leaves_one_self_contained_message() {
+        let f = fixture();
+        ask(&f).unwrap();
+        let cp = f.checkpoint().unwrap();
+        assert!(cp.is_pending() && cp.written_at.is_none());
+        assert_eq!(cp.session_id.as_deref(), Some("s1"));
+        assert_eq!(
+            cp.worktree.as_deref(),
+            Some(f.wt().to_string_lossy().as_ref())
+        );
+        let outbox = f.outbox();
+        assert_eq!(outbox.matches("[checkpoint]").count(), 1, "{outbox}");
+        // The board's own repository, so the command does not depend on the checkout's origin.
+        assert!(
+            outbox.contains(&format!(
+                "adj task checkpoint --repo 'acme/widget' --id {}",
+                f.task
+            )) || outbox.contains(&format!(
+                "adj task checkpoint --repo acme/widget --id {}",
+                f.task
+            )),
+            "{outbox}"
+        );
+        // Unquoted, so a literal follower writes a null and not the string "null".
+        assert!(outbox.contains("\"waitingOn\": null"), "{outbox}");
+        assert!(outbox.contains("End your turn"), "{outbox}");
+        assert!(outbox.contains("adj skill adj-worker --section checkpoint"));
+        assert!(
+            outbox.contains("even if you are waiting on a gate"),
+            "{outbox}"
+        );
+        assert!(outbox.contains("<<'EOF'"), "{outbox}");
+        assert!(mail::should_wake_worker(super::super::CHECKPOINT_SUBJECT));
+    }
+
+    #[test]
+    fn the_command_in_the_request_carries_the_boards_hub_too() {
+        let f = fixture_with(r#"{"repos": {}}"#, Some("ALPHA-1"));
+        ask(&f).unwrap();
+        let outbox = f.outbox();
+        assert!(outbox.contains("--hub=ALPHA-1"), "{outbox}");
+        assert!(outbox.contains(&format!("--id {}", f.task)), "{outbox}");
+    }
+
+    #[test]
+    fn a_request_whose_message_cannot_be_left_is_taken_back() {
+        let f = fixture();
+        // A directory where the outbox file goes: it cannot be opened for appending.
+        std::fs::create_dir_all(outbox_path(f.wt())).unwrap();
+        assert!(ask(&f).is_err());
+        assert!(f.checkpoint().is_none());
+    }
+
+    // ── closing ──────────────────────────────────────────────────────
+
+    #[test]
+    fn a_session_is_closed_once_the_note_is_written_and_its_turn_has_ended() {
+        let f = fixture();
+        ask(&f).unwrap();
+        // Waiting on the worker: nothing to do, nothing to say.
+        let (outcomes, closed, _) = pass(&f, now(), Some(row("s1", AgentStatus::Running, now())));
+        assert!(outcomes.is_empty() && closed == 0);
+
+        f.write_note();
+        let (outcomes, closed, _) = pass(&f, now(), Some(row("s1", AgentStatus::Done, now() + 5)));
+        assert_eq!(outcomes, vec![(f.task.clone(), CheckpointStep::Closed)]);
+        assert_eq!(closed, 1);
+        let cp = f.checkpoint().unwrap();
+        assert!(cp.closed_at.is_some() && cp.is_unused());
+
+        // Done: not closed again on the next pass.
+        let (outcomes, closed, _) = pass(&f, now(), Some(row("s1", AgentStatus::Done, now() + 5)));
+        assert!(outcomes.is_empty() && closed == 0);
+    }
+
+    #[test]
+    fn a_row_done_from_before_the_note_or_from_another_session_closes_nothing() {
+        let f = fixture();
+        ask(&f).unwrap();
+        f.write_note();
+        for (why, row) in [
+            (
+                "done before the note",
+                row("s1", AgentStatus::Done, now() - 100),
+            ),
+            ("another session", row("s2", AgentStatus::Done, now() + 5)),
+            ("still running", row("s1", AgentStatus::Running, now() + 5)),
+            ("waiting", row("s1", AgentStatus::Waiting, now() + 5)),
+            (
+                "no status",
+                AgentSession {
+                    session_id: "s1".to_string(),
+                    updated_at: Some(now() + 5),
+                    ..AgentSession::default()
+                },
+            ),
+            (
+                "sub-agents going",
+                AgentSession {
+                    subagents: vec![
+                        serde_json::from_value(serde_json::json!({"id": "a"})).unwrap(),
+                    ],
+                    ..row("s1", AgentStatus::Done, now() + 5)
+                },
+            ),
+        ] {
+            let (outcomes, closed, _) = pass(&f, now(), Some(row));
+            assert!(outcomes.is_empty() && closed == 0, "{why}");
+            assert!(f.checkpoint().unwrap().closed_at.is_none(), "{why}");
+        }
+        // No row at all says nothing either.
+        let (outcomes, closed, _) = pass(&f, now(), None);
+        assert!(outcomes.is_empty() && closed == 0);
+    }
+
+    #[test]
+    fn a_session_the_person_closed_after_the_note_is_marked_closed_without_closing_it_again() {
+        let f = fixture();
+        ask(&f).unwrap();
+        f.write_note();
+        registry::unregister_worker(f.wt()).unwrap();
+        let (outcomes, closed, _) = pass(&f, now(), None);
+        assert_eq!(outcomes, vec![(f.task.clone(), CheckpointStep::Closed)]);
+        assert_eq!(closed, 0);
+        assert!(f.checkpoint().unwrap().is_unused());
+    }
+
+    #[test]
+    fn a_wake_that_took_at_the_request_is_not_typed_again() {
+        let f = fixture();
+        ask(&f).unwrap();
+        assert!(f.checkpoint().unwrap().woken_at.is_some());
+        let idle = row("s1", AgentStatus::Done, now() - 100);
+        let (outcomes, _, woken) = pass(&f, now() + 3 * 60, Some(idle));
+        assert!(outcomes.is_empty() && woken == 0);
+    }
+
+    #[test]
+    fn a_wake_held_back_at_the_request_is_retried_once_a_minute_even_for_a_worker_idle_before_it() {
+        let f = fixture();
+        ask_with(&f, held()).unwrap();
+        let before = f.outbox();
+        // Idle since before the request: its row never moves, and the retry does not wait for it.
+        let idle = row("s1", AgentStatus::Done, now() - 100);
+        let try_at = |at: i64, reached: Reached| {
+            let woken = Cell::new(0);
+            let outcomes = close_checkpointed_with(
+                &f.ctx,
+                at,
+                &|_| Some(idle.clone()),
+                &|_| Ok(WorkerClose::NoWorker),
+                &|_, _| {
+                    woken.set(woken.get() + 1);
+                    reached.clone()
+                },
+            );
+            (outcomes.len(), woken.get())
+        };
+        let t = now();
+        // Not before a minute has passed since the request's own try.
+        assert_eq!(try_at(t + 20, held()), (0, 0));
+        // Then one try, which is held again and recorded as a try, not as a wake.
+        assert_eq!(try_at(t + 61, held()), (0, 1));
+        let cp = f.checkpoint().unwrap();
+        assert!(cp.woken_at.is_none() && cp.wake_tried_at.is_some());
+        // At most one a minute.
+        assert_eq!(try_at(t + 90, held()), (0, 0));
+        assert_eq!(try_at(t + 125, held()), (0, 1));
+        // One that happens is recorded and ends the tries.
+        assert_eq!(try_at(t + 190, Reached::Woken), (1, 1));
+        assert!(f.checkpoint().unwrap().woken_at.is_some());
+        assert_eq!(try_at(t + 400, Reached::Woken), (0, 0));
+        assert_eq!(f.outbox(), before, "a wake leaves no second message");
+    }
+
+    #[test]
+    fn the_job_does_not_wake_while_the_request_is_still_waking() {
+        let f = fixture();
+        // The request is visible (as `begin_checkpoint` leaves it) and its own wake has not
+        // been recorded yet.
+        task::begin_checkpoint(&f.ctx, &f.task, "s1", &f.wt().to_string_lossy()).unwrap();
+        let (outcomes, _, woken) = pass(
+            &f,
+            now() + 5,
+            Some(row("s1", AgentStatus::Done, now() - 100)),
+        );
+        assert!(outcomes.is_empty() && woken == 0);
+    }
+
+    #[test]
+    fn a_saved_session_of_another_hub_than_the_workers_is_refused() {
+        let f = fixture();
+        // The worker reports to no parent hub; the saved session says one.
+        registry::save_worker_session(
+            f.wt(),
+            "T",
+            Some("ALPHA-1"),
+            Some(&f.task),
+            "c1",
+            None,
+            None,
+        )
+        .unwrap();
+        let err = ask(&f).unwrap_err();
+        assert!(
+            err.contains("no saved session for this worker's task"),
+            "{err}"
+        );
+        assert!(f.checkpoint().is_none());
+        assert!(!crate::lifecycle::worker::saved_session_fits(
+            f.wt(),
+            &f.task
+        ));
+    }
+
+    #[test]
+    fn a_running_turn_is_not_woken() {
+        let f = fixture();
+        ask_with(&f, held()).unwrap();
+        let (outcomes, _, woken) = pass(
+            &f,
+            now() + 5 * 60,
+            Some(row("s1", AgentStatus::Running, now())),
+        );
+        assert!(outcomes.is_empty() && woken == 0);
+    }
+
+    #[test]
+    fn a_request_not_written_in_thirty_minutes_is_withdrawn_and_can_be_asked_again() {
+        let f = fixture();
+        ask(&f).unwrap();
+        let running = row("s1", AgentStatus::Running, now());
+        let (outcomes, _, _) = pass(&f, now() + 29 * 60, Some(running.clone()));
+        assert!(outcomes.is_empty());
+
+        let (outcomes, closed, _) = pass(&f, now() + 31 * 60, Some(running));
+        assert_eq!(
+            outcomes,
+            vec![(
+                f.task.clone(),
+                CheckpointStep::Withdrawn(WithdrawnBecause::NotWritten)
+            )]
+        );
+        assert_eq!(closed, 0);
+        assert!(f.checkpoint().is_none());
+        // A note written after the withdrawal is turned away.
+        assert!(
+            task::save_checkpoint(
+                &f.ctx,
+                &f.task,
+                CheckpointNote::from_json(CHECKPOINT_NOTE, &crate::gate::report::valid_id).unwrap()
+            )
+            .is_err()
+        );
+        ask(&f).unwrap();
+    }
+
+    // ── starting from it ─────────────────────────────────────────────
+
+    /// A closed checkpoint for the fixture's task, a saved session for its worktree under
+    /// `hub`, and no worker running.
+    fn closed_checkpoint(f: &Fixture, hub: Option<&str>) {
+        ask(f).unwrap();
+        f.write_note();
+        let (outcomes, _, _) = pass(f, now(), Some(row("s1", AgentStatus::Done, now() + 5)));
+        assert_eq!(outcomes.len(), 1);
+        registry::save_worker_session(
+            f.wt(),
+            "WID-1 Add a filter",
+            hub,
+            Some(&f.task),
+            "old-conversation",
+            Some("opus"),
+            None,
+        )
+        .unwrap();
+        registry::unregister_worker(f.wt()).unwrap();
+    }
+
+    const SPAWN_ONLY: &str = r#"{"repos": {}, "terminal": {"spawn": "true {cwd} {command}"}}"#;
+
+    #[test]
+    fn starting_from_a_checkpoint_returns_under_the_original_hub_with_a_fresh_conversation() {
+        let f = fixture_with(SPAWN_ONLY, Some("ALPHA-1"));
+        closed_checkpoint(&f, Some("ALPHA-1"));
+        let started = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false).unwrap();
+        let Started::Opened(done, _) = started else {
+            panic!("a free slot opens the tab");
+        };
+        // A long command line is staged into a script that the template runs.
+        let staged = done.script.split_whitespace().last().unwrap();
+        let command = &std::fs::read_to_string(staged).unwrap_or_else(|_| done.script.clone());
+        assert!(command.contains("--hub=ALPHA-1"), "{command}");
+        assert!(command.contains(&format!("--task={}", f.task)), "{command}");
+        assert!(command.contains("--model=opus"), "{command}");
+        assert!(command.contains("adjutant-checkpoint.md"), "{command}");
+        assert!(!command.contains("--resume"), "{command}");
+        // The note is on disk for the new session, and the checkpoint is used.
+        let file = std::fs::read_to_string(f.wt().join(".claude/adjutant-checkpoint.md")).unwrap();
+        assert!(file.contains("use a map"), "{file}");
+        assert!(f.checkpoint().unwrap().used_at.is_some());
+        // The saved conversation is not touched by this: only the new worker's registration
+        // replaces it.
+        assert_eq!(
+            registry::worker_session(f.wt()).unwrap().session_id,
+            "old-conversation"
+        );
+    }
+
+    #[test]
+    fn starting_from_a_checkpoint_is_refused_when_there_is_none_or_a_worker_is_there() {
+        {
+            let f = fixture_with(SPAWN_ONLY, None);
+            let wt = f.wt().to_string_lossy().to_string();
+            // A saved session and a worker still running.
+            registry::save_worker_session(f.wt(), "T", None, Some(&f.task), "c", None, None)
+                .unwrap();
+            let err = start_from_checkpoint(&f.ctx, &wt, false).err().unwrap();
+            assert!(err.contains("worker is running"), "{err}");
+            // The worker gone, and nothing was saved into the record.
+            registry::unregister_worker(f.wt()).unwrap();
+            let err = start_from_checkpoint(&f.ctx, &wt, false).err().unwrap();
+            assert!(err.contains("no saved state"), "{err}");
+            assert!(!f.wt().join(".claude/adjutant-checkpoint.md").exists());
+
+            // One that was used is not offered again.
+            registry::register_worker(f.wt(), "T", None, Some(&f.task), None, None).unwrap();
+            closed_checkpoint(&f, None);
+            task::note_checkpoint_used(&f.ctx, &f.task, f.wt()).unwrap();
+            assert!(start_from_checkpoint(&f.ctx, &wt, false).is_err());
+        }
+        {
+            // No saved session at all.
+            let f = fixture_with(SPAWN_ONLY, None);
+            registry::unregister_worker(f.wt()).unwrap();
+            registry::forget_worker_session(f.wt()).unwrap();
+            let err = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false)
+                .err()
+                .unwrap();
+            assert!(err.contains("no saved worker session"), "{err}");
+        }
+        {
+            // A worker that came back after the checkpoint was closed turns it away.
+            let f = fixture_with(SPAWN_ONLY, None);
+            closed_checkpoint(&f, None);
+            registry::register_worker(f.wt(), "T", None, Some(&f.task), None, None).unwrap();
+            let err = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false)
+                .err()
+                .unwrap();
+            assert!(err.contains("worker is running"), "{err}");
+            assert!(f.checkpoint().unwrap().used_at.is_none());
+        }
+    }
+
+    #[test]
+    fn a_start_that_finds_the_worker_limit_reached_marks_nothing_used() {
+        let mut f = fixture_with(
+            r#"{"repos": {}, "maxWorkers": 1, "terminal": {"spawn": "true {cwd} {command}"}}"#,
+            None,
+        );
+        // The checkout's own worker fills the only place.
+        let main = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(main.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        registry::register_worker(main.path(), "main", None, None, None, None).unwrap();
+        f.ctx.repo.main = main.path().to_string_lossy().to_string();
+        closed_checkpoint(&f, None);
+        let started = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false).unwrap();
+        assert!(matches!(started, Started::Full(_)));
+        let cp = f.checkpoint().unwrap();
+        assert!(cp.closed_at.is_some() && cp.used_at.is_none(), "{cp:?}");
+    }
+
+    #[test]
+    fn a_dry_run_marks_nothing_and_writes_nothing() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let started = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), true).unwrap();
+        assert!(matches!(started, Started::Opened(..)));
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+        assert!(!f.wt().join(".claude/adjutant-checkpoint.md").exists());
+    }
+
+    /// Starts a worker in `dir` the way `adj work` does, with a spawn that does nothing.
+    fn start_in(f: &Fixture, dir: &Path, task: Option<&str>) -> Result<Started, String> {
+        start(
+            &f.ctx,
+            &StartRequest {
+                worktree: dir.to_string_lossy().to_string(),
+                title: "T".to_string(),
+                task: task.map(str::to_string),
+                prompt: None,
+                repo: Some("acme/widget".to_string()),
+                model: None,
+            },
+            false,
+        )
+    }
+
+    fn resume_in(f: &Fixture, dir: &Path) -> Result<Started, String> {
+        resume_worker(
+            &f.ctx,
+            Some("acme/widget"),
+            None,
+            &dir.to_string_lossy(),
+            "",
+            None,
+            false,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_start_that_opened_marks_the_checkpoint_used_whatever_task_it_is_for() {
+        // A plain start, a start with no task, a start for another task and a `--resume`: the
+        // checkpoint is the worktree's, whatever the worker that comes is for.
+        for how in 0..4 {
+            let f = fixture_with(SPAWN_ONLY, None);
+            closed_checkpoint(&f, None);
+            let started = match how {
+                0 => start_in(&f, f.wt(), Some(&f.task)),
+                1 => start_in(&f, f.wt(), None),
+                2 => start_in(&f, f.wt(), Some("some-other-task")),
+                _ => resume_in(&f, f.wt()),
+            };
+            assert!(
+                matches!(started.unwrap(), Started::Opened(..)),
+                "case {how}"
+            );
+            assert!(f.checkpoint().unwrap().used_at.is_some(), "case {how}");
+        }
+    }
+
+    #[test]
+    fn a_start_whose_launch_fails_leaves_the_checkpoint_to_be_started_from_again() {
+        let failing = r#"{"repos": {}, "terminal": {"spawn": "false {cwd} {command}"}}"#;
+        let f = fixture_with(failing, None);
+        closed_checkpoint(&f, None);
+        assert!(start_in(&f, f.wt(), Some(&f.task)).is_err());
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+        assert!(resume_in(&f, f.wt()).is_err());
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+        assert!(start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), false).is_err());
+        let cp = f.checkpoint().unwrap();
+        assert!(cp.is_unused(), "{cp:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_checkpoint_that_cannot_be_marked_comes_back_as_a_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let tasks = f.ctx.state.join("tasks").join(&f.ctx.repo.slug);
+        std::fs::set_permissions(&tasks, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // A user the mode does not bind (root) writes after all: nothing to look at then.
+        let bound = std::fs::File::create(tasks.join(".probe")).is_err();
+        let started = start_in(&f, f.wt(), Some(&f.task));
+        std::fs::set_permissions(&tasks, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Started::Opened(_, unmarked) = started.unwrap() else {
+            panic!("the tab opens whatever the record says");
+        };
+        if bound {
+            let unmarked = unmarked.expect("the failed mark is handed back");
+            let CheckpointNotMarked::WriteFailed { task, why } = &unmarked else {
+                panic!("{unmarked:?}");
+            };
+            assert_eq!(task, &f.task);
+            assert!(!why.is_empty());
+            // It still counts as unused, which is what the warning says.
+            assert!(f.checkpoint().unwrap().is_unused());
+        }
+    }
+
+    #[test]
+    fn a_task_record_that_cannot_be_read_is_a_warning_and_not_no_checkpoint() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let record = f
+            .ctx
+            .state
+            .join("tasks")
+            .join(&f.ctx.repo.slug)
+            .join(format!("{}.json", f.task));
+        std::fs::write(&record, "{ not json").unwrap();
+        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+            panic!("the tab opens whatever the record says");
+        };
+        let unmarked = unmarked.expect("an unreadable record is reported");
+        let CheckpointNotMarked::Unreadable { task, why } = &unmarked else {
+            panic!("{unmarked:?}");
+        };
+        assert_eq!(task.as_deref(), Some(f.task.as_str()));
+        // The reason is the read error itself, with no second prefix put on it.
+        assert!(why.contains("cannot read"), "{why}");
+        // A record that is not there at all is no checkpoint, and nothing to say.
+        std::fs::remove_file(&record).unwrap();
+        registry::unmark_worker_starting(f.wt()).unwrap();
+        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+            panic!();
+        };
+        assert!(unmarked.is_none());
+    }
+
+    #[test]
+    fn a_saved_session_that_cannot_be_read_is_a_warning_and_not_no_checkpoint() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        std::fs::write(f.wt().join(".claude/adjutant-session.json"), "{ not json").unwrap();
+        assert!(registry::worker_session(f.wt()).is_none());
+        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+            panic!("the tab opens whatever the saved session says");
+        };
+        let unmarked = unmarked.expect("an unreadable saved session is reported");
+        let CheckpointNotMarked::Unreadable { why, .. } = &unmarked else {
+            panic!("{unmarked:?}");
+        };
+        assert!(why.contains("saved session"), "{why}");
+        assert!(f.checkpoint().unwrap().is_unused());
+    }
+
+    #[test]
+    fn a_dry_run_start_and_one_turned_away_for_a_slot_mark_nothing() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let dry = start(
+            &f.ctx,
+            &StartRequest {
+                worktree: f.wt().to_string_lossy().to_string(),
+                title: "T".to_string(),
+                task: None,
+                prompt: None,
+                repo: None,
+                model: None,
+            },
+            true,
+        )
+        .unwrap();
+        assert!(matches!(dry, Started::Opened(..)));
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+    }
+
+    #[test]
+    fn a_start_of_the_same_task_in_another_worktree_leaves_the_checkpoint_alone() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let other = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            start_in(&f, other.path(), Some(&f.task)).unwrap(),
+            Started::Opened(..)
+        ));
+        assert!(f.checkpoint().unwrap().used_at.is_none());
+    }
+
+    #[test]
+    fn a_request_is_refused_when_no_session_with_a_task_was_saved() {
+        let f = fixture();
+        registry::forget_worker_session(f.wt()).unwrap();
+        let err = ask(&f).unwrap_err();
+        assert!(err.contains("no saved session"), "{err}");
+        assert!(f.checkpoint().is_none());
+        assert_eq!(f.outbox(), "");
+    }
+
+    #[test]
+    fn a_tab_that_keeps_refusing_to_close_is_given_up_on_after_thirty_minutes() {
+        let f = fixture();
+        ask(&f).unwrap();
+        f.write_note();
+        let ended = row("s1", AgentStatus::Done, now() + 5);
+        let failing = |at: i64| {
+            close_checkpointed_with(
+                &f.ctx,
+                at,
+                &|_| Some(ended.clone()),
+                &|_| Err("the tab would not close".to_string()),
+                &|_, _| Reached::Woken,
+            )
+        };
+        let early = failing(now() + 60);
+        assert!(matches!(early[0].step, CheckpointStep::Failed(_)));
+        assert!(f.checkpoint().unwrap().is_pending());
+        let late = failing(now() + 31 * 60);
+        assert_eq!(
+            late[0].step,
+            CheckpointStep::Withdrawn(WithdrawnBecause::NotClosed)
+        );
+        assert!(f.checkpoint().is_none());
+    }
+
+    #[test]
+    fn a_request_is_refused_while_the_task_holds_an_unused_checkpoint_of_another_worktree() {
+        let f = fixture();
+        closed_checkpoint(&f, None);
+        // A second worktree of the same task, with a worker and a saved session of its own.
+        let other = tempfile::tempdir().unwrap();
+        registry::register_worker(other.path(), "T", None, Some(&f.task), None, None).unwrap();
+        registry::save_worker_session(other.path(), "T", None, Some(&f.task), "c9", None, None)
+            .unwrap();
+        let err = request_checkpoint_with(
+            &f.ctx,
+            other.path(),
+            &|_| Some(row("s9", AgentStatus::Done, now() - 100)),
+            &|_, _| Reached::Woken,
+        )
+        .unwrap_err();
+        assert!(err.contains("--from-checkpoint"), "{err}");
+        assert!(!outbox_path(other.path()).exists());
+        assert!(f.checkpoint().unwrap().is_unused());
+    }
+
+    #[test]
+    fn a_worker_known_gone_without_a_note_is_withdrawn_as_gone_even_past_the_deadline() {
+        let f = fixture();
+        ask(&f).unwrap();
+        registry::unregister_worker(f.wt()).unwrap();
+        let (outcomes, _, _) = pass(&f, now() + 31 * 60, None);
+        assert_eq!(
+            outcomes,
+            vec![(
+                f.task.clone(),
+                CheckpointStep::Withdrawn(WithdrawnBecause::WorkerGone)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_listed_task_whose_record_cannot_be_read_is_a_failure_and_not_skipped() {
+        let f = fixture();
+        ask(&f).unwrap();
+        let listed = task::list(&f.ctx.state, &f.ctx.repo.slug);
+        let record = f
+            .ctx
+            .state
+            .join("tasks")
+            .join(&f.ctx.repo.slug)
+            .join(format!("{}.json", f.task));
+        std::fs::write(&record, "{ not json").unwrap();
+        let outcomes = crate::lifecycle::worker::close_candidates_with(
+            &f.ctx,
+            now(),
+            &listed,
+            &|_| None,
+            &|_| Ok(WorkerClose::NoWorker),
+            &|_, _| Reached::Woken,
+        );
+        assert_eq!(outcomes.len(), 1);
+        assert!(matches!(outcomes[0].step, CheckpointStep::Failed(_)));
+        assert_eq!(outcomes[0].task, f.task);
+        // One that is not there any more is nothing to follow.
+        std::fs::remove_file(&record).unwrap();
+        let outcomes = crate::lifecycle::worker::close_candidates_with(
+            &f.ctx,
+            now(),
+            &listed,
+            &|_| None,
+            &|_| Ok(WorkerClose::NoWorker),
+            &|_, _| Reached::Woken,
+        );
+        assert!(outcomes.is_empty());
+    }
+
+    #[test]
+    fn a_worker_gone_before_it_wrote_says_so_when_withdrawn() {
+        let f = fixture();
+        ask(&f).unwrap();
+        registry::unregister_worker(f.wt()).unwrap();
+        let (outcomes, _, _) = pass(&f, now(), None);
+        assert_eq!(
+            outcomes,
+            vec![(
+                f.task.clone(),
+                CheckpointStep::Withdrawn(WithdrawnBecause::WorkerGone)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_request_is_refused_when_the_saved_session_is_for_another_task() {
+        let f = fixture();
+        registry::save_worker_session(f.wt(), "T", None, Some("another-task"), "c1", None, None)
+            .unwrap();
+        let err = ask(&f).unwrap_err();
+        assert!(
+            err.contains("no saved session for this worker's task"),
+            "{err}"
+        );
+        assert!(f.checkpoint().is_none());
+        assert_eq!(f.outbox(), "");
+    }
+
+    #[test]
+    fn the_resume_note_and_the_marking_look_the_same_way() {
+        use crate::lifecycle::worker::unused_checkpoint;
+        let f = fixture();
+        closed_checkpoint(&f, None);
+        assert_eq!(unused_checkpoint(&f.ctx, f.wt()), Some(f.task.clone()));
+        // The same saved session in another worktree is not this checkpoint's to use.
+        let other = tempfile::tempdir().unwrap();
+        registry::save_worker_session(other.path(), "T", None, Some(&f.task), "c2", None, None)
+            .unwrap();
+        assert_eq!(unused_checkpoint(&f.ctx, other.path()), None);
+        task::note_checkpoint_used(&f.ctx, &f.task, f.wt()).unwrap();
+        assert_eq!(unused_checkpoint(&f.ctx, f.wt()), None);
+    }
+
+    #[test]
+    fn a_worker_that_cannot_be_told_gone_is_left_alone() {
+        let f = fixture();
+        ask(&f).unwrap();
+        f.write_note();
+        // A record that names nobody is unreadable, which is not an absence.
+        let record = registry::worker_record_path(f.wt());
+        std::fs::write(&record, "{}").unwrap();
+        let ended = Some(row("s1", AgentStatus::Done, now() + 5));
+        let (outcomes, closed, woken) = pass(&f, now(), ended);
+        assert!(outcomes.is_empty() && closed == 0 && woken == 0);
+        assert!(f.checkpoint().unwrap().is_pending());
+        // Past the deadline the request is still given up on, but nothing is closed.
+        let (outcomes, closed, _) = pass(&f, now() + 31 * 60, None);
+        assert_eq!(
+            outcomes,
+            vec![(
+                f.task.clone(),
+                CheckpointStep::Withdrawn(WithdrawnBecause::NotClosed)
+            )]
+        );
+        assert_eq!(closed, 0);
+        assert!(f.checkpoint().is_none());
+        let err =
+            request_checkpoint_with(&f.ctx, f.wt(), &|_| None, &|_, _| Reached::Woken).unwrap_err();
+        assert!(err.contains("cannot be told"), "{err}");
+    }
+
+    #[test]
+    fn a_written_request_whose_turn_never_shows_its_end_is_withdrawn_after_thirty_minutes() {
+        let f = fixture();
+        ask(&f).unwrap();
+        f.write_note();
+        // The row is another session's, as when the tab went on in a new conversation.
+        let other = row("s2", AgentStatus::Done, now() + 5);
+        let (outcomes, _, _) = pass(&f, now() + 29 * 60, Some(other.clone()));
+        assert!(outcomes.is_empty());
+        let (outcomes, closed, _) = pass(&f, now() + 31 * 60, Some(other));
+        assert_eq!(
+            outcomes,
+            vec![(
+                f.task.clone(),
+                CheckpointStep::Withdrawn(WithdrawnBecause::NotClosed)
+            )]
+        );
+        assert_eq!(closed, 0);
+        assert!(f.checkpoint().is_none());
+        ask(&f).unwrap();
+    }
+
+    #[test]
+    fn a_start_before_the_close_leaves_a_pending_request_alone() {
+        let f = fixture();
+        ask(&f).unwrap();
+        assert!(!task::note_checkpoint_used(&f.ctx, &f.task, f.wt()).unwrap());
+        assert!(f.checkpoint().unwrap().is_pending());
+    }
+
+    #[test]
+    fn the_gate_the_old_session_waited_on_stays_open_for_the_new_one() {
+        let f = fixture();
+        // An open waiting gate the old worker opened, a long time before the worker below was
+        // started in the worktree.
+        let gates = f.ctx.state.join("gates").join(&f.ctx.repo.slug);
+        std::fs::create_dir_all(&gates).unwrap();
+        std::fs::write(
+            gates.join("g1.json"),
+            serde_json::json!({
+                "id": "g1", "kind": "question", "worktree": f.wt().to_string_lossy(),
+                "task": f.task, "title": "which", "openedAt": "20260101T000000Z", "wait": true,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // The new worker sets the checkpoint's phase, as the procedure tells it to.
+        registry::set_worker_phase(f.wt(), "implement").unwrap();
+        assert!(crate::gate::close_resumed(&f.ctx).is_empty());
+        assert!(gates.join("g1.json").exists());
+    }
 }

@@ -3,6 +3,14 @@ const sessBusy = new Set(); // in-flight requests: a second press is ignored and
 const enc = encodeURIComponent;
 
 /* One row in the flow of the page, above whichever view is on: never laid over the panel's terminal. */
+/* A warning from the board about the checkpoint a start used is shown as an error-styled notice, after the start's own, and logged as one. */
+function warnCheckpoint(label, data) {
+  const warning = checkpointWarningOf(data);
+  if (!warning) return;
+  note(`${label} → ${warning}`, true);
+  showSessNotice(warning, true);
+}
+
 function showSessNotice(text, isError = false) {
   const el = sessEl('sess-notice');
   el.hidden = !text;
@@ -89,6 +97,8 @@ function sessionButtons(s) {
   const bar = [];
   const menu = [];
   if (canResume(s)) bar.push({ act: 'resume', icon: 'restart_alt', label: '再開', title: '保存された会話を tmux の新しいウィンドウで再開します' });
+  if (canStartFromCheckpoint(s) && !restartingNow(s)) bar.push({ act: 'checkpoint-start', icon: 'history', label: 'チェックポイントから再開', title: '書き残された状態から、新しい会話を tmux の新しいウィンドウで始めます（保存された会話は開き直しません）' });
+  if (checkpointPending(s)) bar.push({ act: 'checkpoint-wait', icon: 'hourglass_top', label: '保存して閉じる待ち', title: checkpointWaitTitle(s), disabled: true });
   if (canRestart(s)) {
     const why = restartWhy(s);
     bar.push({ act: 'restart', icon: 'autorenew', label: 'セッションを再起動…', title: why || '今の会話のまま、止めて起動し直します。新しい Claude Code に切り替えたいときなどに使います', disabled: !!why });
@@ -134,6 +144,15 @@ function runSessionAction(act, s) {
         const data = await api(`/api/sessions/${id}/resume`, { method: 'POST', body: '{}' });
         note(`セッションを再開 (${key})`, false, data.description);
         showSessNotice('再開しました' + (data.hubRunning === false ? '。hub は止まっています' : ''));
+        warnCheckpoint(`セッションを再開 (${key})`, data);
+        await refresh();
+      });
+    case 'checkpoint-start':
+      return sessAct(checkpointBusyKey('checkpoint-start', s), `チェックポイントから再開 (${key})`, async () => {
+        const data = await api(`/api/sessions/${id}/start-from-checkpoint`, { method: 'POST', body: '{}' });
+        note(`チェックポイントから再開 (${key})`, false, data.description);
+        showSessNotice('チェックポイントから新しい会話を始めました' + (data.hubRunning === false ? '。hub は止まっています' : ''));
+        warnCheckpoint(`チェックポイントから再開 (${key})`, data);
         await refresh();
       });
     case 'hub-start':
@@ -166,6 +185,17 @@ function runSessionAction(act, s) {
       if (restartingNow(s)) return note('再起動しています。終わってから操作してください', true);
       return openCleanupDialog(s);
   }
+}
+
+/* 「状態を保存して閉じる」: the worker is asked to write its state; the tab is closed by the board once it has ended its turn. */
+function requestCheckpointClose(s) {
+  const key = sessionKey(s);
+  return sessAct(checkpointBusyKey('checkpoint-close', s), `状態を保存して閉じる (${key})`, async () => {
+    const data = await api(`/api/sessions/${enc(s.id)}/checkpoint-close`, { method: 'POST', body: '{}' });
+    note(`状態を保存して閉じる (${key})`, false, data.description);
+    showSessNotice('worker に状態の保存を頼みました。書き終わってターンが終わると、タブを閉じます');
+    await refresh();
+  });
 }
 
 /* ── Restarting a running session on its conversation ── */
@@ -230,6 +260,7 @@ async function sessRestart(s) {
       sessRestarting.set(mark, { ...was, at: Date.now() });
       note(label, false, data.description);
       showSessNotice('再起動しました' + (data.hubRunning === false ? '。hub は止まっています' : ''));
+      warnCheckpoint(label, data);
       if (panelTerm.sessionId === s.id) panelTerm.reconnect = true;
       await refresh();
     } catch (e) {

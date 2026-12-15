@@ -245,6 +245,18 @@ pub fn worker_session(worktree: &Path) -> Option<SavedSession> {
     read_session(&worker_session_path(worktree))
 }
 
+/// The session saved in a worktree, telling a file that is not there from one that cannot be read
+/// (`worker_session` answers `None` to both): a caller that decides something from the absence
+/// must not take an unreadable file for it.
+pub fn worker_session_recorded(worktree: &Path) -> Recorded<SavedSession> {
+    let path = worker_session_path(worktree);
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Recorded::Absent,
+        Err(_) => Recorded::Unreadable,
+        Ok(_) => read_session(&path).map_or(Recorded::Unreadable, Recorded::Found),
+    }
+}
+
 /// Every hub of `nwo` that has a session to reopen, the repository's own first.
 pub fn hub_sessions_for(root: &Path, nwo: &str) -> Vec<SavedSession> {
     let Ok(entries) = std::fs::read_dir(root.join("sessions")) else {

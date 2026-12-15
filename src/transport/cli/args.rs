@@ -518,8 +518,13 @@ pub(crate) struct WorkArgs {
     #[arg(long)]
     pub(crate) prompt: Option<String>,
     /// Reopen the worker session saved in this worktree instead of starting a new one
-    #[arg(long)]
+    #[arg(long, conflicts_with = "from_checkpoint")]
     pub(crate) resume: bool,
+    /// Start a new conversation from the state the last session saved into its task record (the
+    /// brief, .claude/adjutant-checkpoint.md and the outbox), not the old conversation. The hub,
+    /// task, title and model are the saved session's
+    #[arg(long, conflicts_with_all = ["resume", "prompt", "task", "title", "model", "hub"])]
+    pub(crate) from_checkpoint: bool,
     /// The model the worker's agent runs on: {model} in agentRunner / agentResumeRunner, or --model
     /// added to a claude runner without it (with --resume: default the model the session was started with)
     #[arg(long, value_name = "MODEL")]
@@ -1266,6 +1271,22 @@ pub(crate) enum TaskAction {
     Park(TaskParkArgs),
     /// Take a task's park back
     Unpark(TaskUnparkArgs),
+    /// Write the checkpoint the board asked for into the task record (JSON on stdin), before the session is closed
+    Checkpoint(TaskCheckpointArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct TaskCheckpointArgs {
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    /// The task record this worker is on. The note is JSON on stdin, so no free text goes through
+    /// the shell: {"phase": ..., "section": ..., "waitingOn": gate id or null, "decided": ...,
+    /// "remaining": ..., "files": [...]}. Only after a `[checkpoint]` message from the board
+    /// asked for it
+    #[arg(long)]
+    pub(crate) id: String,
 }
 
 #[derive(Args)]

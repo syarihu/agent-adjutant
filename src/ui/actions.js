@@ -66,12 +66,18 @@ function openIdeDialog() {
 
 /* Asked before a worker's tab is closed, in the page rather than with confirm(), which reads
    like any other browser prompt. Only the button that says so closes it: cancel, Escape and the
-   header's close button all leave the worker running. */
+   header's close button all leave the worker running. 「状態を保存して閉じる」 is a third answer, offered only for a session the
+   board says can be asked (`canCheckpointClose`): it asks the worker to write its state first and the board closes the tab after. */
 let closeTarget = null;
+/* The running worker session of a worktree, as the board lists it: the checkpoint is asked of a session, not of a worktree. */
+const workerSessionOf = worktree => (state.sessions || []).find(x => x.kind === 'worker' && x.worktree === worktree && x.present) || null;
 function openCloseDialog(worktree) {
   closeTarget = worktree;
   document.getElementById('close-worktree-name').textContent = baseName(worktree);
   document.getElementById('close-worktree-path').textContent = worktree;
+  const offer = canCheckpointClose(workerSessionOf(worktree));
+  document.getElementById('close-checkpoint').hidden = !offer;
+  document.getElementById('close-checkpoint-note').hidden = !offer;
   const dialog = document.getElementById('close-dialog');
   dialog.returnValue = '';
   dialog.showModal();
@@ -82,6 +88,9 @@ document.getElementById('close-dialog').addEventListener('close', e => {
   // A worker that stopped while the dialog was open has no tab left to close.
   const running = (state.workers || []).some(w => w.worktree === worktree && w.present);
   if (e.target.returnValue === 'close' && worktree && running) worktreeAct('close', worktree, true);
+  // Looked up again: what the board offered when the dialog opened may have changed under it.
+  const session = e.target.returnValue === 'checkpoint' && worktree ? workerSessionOf(worktree) : null;
+  if (session && canCheckpointClose(session)) requestCheckpointClose(session);
 });
 
 /* Asked before a PR's reader is closed, in the page like the worker's tab above. Only the button that says so closes it; when it

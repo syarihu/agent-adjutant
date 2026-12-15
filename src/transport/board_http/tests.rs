@@ -1206,14 +1206,26 @@ fn a_session_route_names_a_session_id_and_an_action() {
             "resume" => Route::Session(id, SessionAction::Resume),
             "restart" => Route::Session(id, SessionAction::Restart),
             "open" => Route::Session(id, SessionAction::Open),
+            "checkpoint-close" => Route::Session(id, SessionAction::CheckpointClose),
+            "start-from-checkpoint" => Route::Session(id, SessionAction::StartFromCheckpoint),
             "keep" => Route::KeepSession(id),
             "prompt" => Route::AnswerPrompt(id),
             _ => Route::Session(id, SessionAction::CleanUp),
         }
     }
     for action in [
-        "link", "git", "message", "markdown", "resume", "restart", "open", "cleanup", "keep",
+        "link",
+        "git",
+        "message",
+        "markdown",
+        "resume",
+        "restart",
+        "open",
+        "cleanup",
+        "keep",
         "prompt",
+        "checkpoint-close",
+        "start-from-checkpoint",
     ] {
         let method = method(action);
         assert_eq!(

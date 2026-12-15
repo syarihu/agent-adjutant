@@ -213,6 +213,10 @@ const START_BY_READING_PICKED_UP: &str = "\nStart by reading `.claude/task-issue
 /// Where a picked-up task's frozen issue is written, relative to the worktree.
 pub const ISSUE_FILE: &str = ".claude/task-issue.md";
 
+/// Where the note a closed session left for the next one is written in the worktree, from the
+/// task record's checkpoint.
+pub const CHECKPOINT_FILE: &str = ".claude/adjutant-checkpoint.md";
+
 /// What the `Task` line says in place of the title of a picked-up task.
 const PICKED_UP_TITLE: &str = "title in .claude/task-issue.md";
 

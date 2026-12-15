@@ -9,8 +9,8 @@
 use serde_json::json;
 
 use super::args::{
-    TaskAddArgs, TaskBriefArgs, TaskFetchIssueArgs, TaskListArgs, TaskNextArgs, TaskParkArgs,
-    TaskRefreshArgs, TaskShowArgs, TaskUnparkArgs, TaskUpdateArgs,
+    TaskAddArgs, TaskBriefArgs, TaskCheckpointArgs, TaskFetchIssueArgs, TaskListArgs, TaskNextArgs,
+    TaskParkArgs, TaskRefreshArgs, TaskShowArgs, TaskUnparkArgs, TaskUpdateArgs,
 };
 use crate::mail::{DeliveryOutcome, Reached};
 use crate::registry::Context;
@@ -357,6 +357,36 @@ pub fn show(args: &TaskShowArgs) -> Result<(), String> {
         serde_json::to_string_pretty(&task).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+/// `adj task checkpoint`: write the note the board asked the worker for into the task record.
+/// The JSON comes on stdin and nowhere else: it is the worker's own summary of its work, and on a
+/// command line it would have to be quoted for a shell.
+pub fn checkpoint_cmd(args: &TaskCheckpointArgs) -> Result<(), String> {
+    let ctx = crate::registry::context(args.repo.as_deref(), args.hub.as_deref())?;
+    write_checkpoint_from(&ctx, &args.id, std::io::stdin())?;
+    println!(
+        "checkpoint written to task {}: now clear the outbox and end your turn",
+        args.id
+    );
+    Ok(())
+}
+
+/// Read the note from `input` and write it into the record of task `id`.
+fn write_checkpoint_from(
+    ctx: &Context,
+    id: &str,
+    mut input: impl std::io::Read,
+) -> Result<(), String> {
+    let mut text = String::new();
+    input
+        .read_to_string(&mut text)
+        .map_err(|e| format!("cannot read stdin: {e}"))?;
+    task::save_checkpoint(
+        ctx,
+        id,
+        task::CheckpointNote::from_json(&text, &crate::gate::report::valid_id)?,
+    )
 }
 
 /// `adj task fetch-issue`: read the issue again, whatever the record holds.

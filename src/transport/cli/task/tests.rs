@@ -191,3 +191,44 @@ fn plan_from_stdin_cannot_share_stdin_with_another_flag() {
     check_shared_stdin(&update_args(&["--plan", "-", "--note", "x"])).unwrap();
     check_shared_stdin(&update_args(&["--plan", "{}", "--note", "-"])).unwrap();
 }
+
+#[test]
+fn the_checkpoint_note_is_read_from_stdin_into_the_record_and_a_bad_one_writes_nothing() {
+    use super::super::args::{Cli, Commands, TaskAction};
+    use clap::Parser;
+    // `--id` is the only thing on the command line: the note never is.
+    let parsed = Cli::try_parse_from(["adj", "task", "checkpoint", "--id", "t"]).unwrap();
+    assert!(matches!(
+        parsed.command,
+        Commands::Task { action } if matches!(*action, TaskAction::Checkpoint(_))
+    ));
+
+    let sandbox = crate::testing::Sandbox::empty();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: "/tmp/acme-widget".to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+    let new = task::NewTask {
+        title: Some("A task".to_string()),
+        ..task::NewTask::default()
+    };
+    let made = task::create(&ctx, new, false).unwrap().task;
+    task::begin_checkpoint(&ctx, &made.id, "s1", "/tmp/wt").unwrap();
+
+    let bad = std::io::Cursor::new(r#"{"remaining": "x", "requestedAt": "y"}"#);
+    assert!(write_checkpoint_from(&ctx, &made.id, bad).is_err());
+    let note = std::io::Cursor::new(r#"{"phase": "plan", "remaining": "write the test"}"#);
+    write_checkpoint_from(&ctx, &made.id, note).unwrap();
+    let cp = task::get(&ctx.state, &ctx.repo.slug, &made.id)
+        .unwrap()
+        .checkpoint
+        .unwrap();
+    assert_eq!(cp.remaining.as_deref(), Some("write the test"));
+    assert!(cp.written_at.is_some());
+}

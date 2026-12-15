@@ -341,6 +341,39 @@ impl BoundResident {
         {
             let resident = Arc::clone(&resident);
             std::thread::spawn(move || {
+                jobs::close_checkpointed::run(|| {
+                    // Only a board with a request waiting is opened for it, as for the gates
+                    // above. The settings are read again: whether the tab can be closed and how
+                    // the worker is woken are the person's to change while it runs.
+                    // The tasks are listed once here and handed on.
+                    addresses(&resident.root)
+                        .iter()
+                        .filter_map(|a| {
+                            let pending: Vec<task::Task> = task::list(&resident.root, &a.slug)
+                                .into_iter()
+                                .filter(|t| {
+                                    t.checkpoint
+                                        .as_ref()
+                                        .is_some_and(task::Checkpoint::is_pending)
+                                })
+                                .collect();
+                            if pending.is_empty() {
+                                return None;
+                            }
+                            let server = resident.board(&a.slug)?;
+                            let ctx = crate::registry::Context {
+                                settings: crate::board::settings_now(&server),
+                                ..server.ctx.clone()
+                            };
+                            Some((ctx, pending))
+                        })
+                        .collect()
+                });
+            });
+        }
+        {
+            let resident = Arc::clone(&resident);
+            std::thread::spawn(move || {
                 jobs::watch_poll::run(|| {
                     // The repository's own hub is the one with watches, and only a board with a
                     // watch to poll is opened for it.

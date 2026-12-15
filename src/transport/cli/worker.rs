@@ -2,7 +2,8 @@ use super::args::{FocusArgs, PhaseArgs, SpawnArgs, WorkArgs, WorkerArgs};
 use super::*;
 use crate::lifecycle::worker::{
     Planned, SessionNote, StartRequest, Started, WorkerRequest, exec_launch, focus_worker,
-    plan_launch, register_launch, resume_worker, worker_worktree,
+    plan_launch, register_launch, resume_worker, saved_worker_session, start_from_checkpoint,
+    unused_checkpoint, worker_worktree,
 };
 use crate::lifecycle::{Hooks, title_command};
 
@@ -41,6 +42,9 @@ pub const WORKER_LIMIT_EXIT: i32 = 3;
 pub fn work(args: &WorkArgs) -> Result<i32, String> {
     let repo_arg = args.repo.as_deref();
     let hub_arg = args.hub.as_deref();
+    if args.from_checkpoint {
+        return work_from_checkpoint(repo_arg, &args.worktree, args.dry_run);
+    }
     if args.resume {
         return work_resumed(
             repo_arg,
@@ -68,9 +72,10 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
         }
-        Started::Opened(done) => {
+        Started::Opened(done, unmarked) => {
             print_performed(&done, args.dry_run);
             say_unwatched(&ctx, args.dry_run);
+            say_unmarked(unmarked.as_ref());
             Ok(0)
         }
     }
@@ -92,6 +97,8 @@ fn work_resumed(
     model: Option<&str>,
 ) -> Result<i32, String> {
     let ctx = context_without_hub(repo_arg)?;
+    // Looked at before the worker starts: the start marks the checkpoint used.
+    let saved_state = unused_checkpoint_of(repo_arg, worktree);
     match resume_worker(
         &ctx, repo_arg, hub_arg, worktree, title, prompt, dry_run, model,
     )? {
@@ -99,11 +106,63 @@ fn work_resumed(
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
         }
-        Started::Opened(done) => {
+        Started::Opened(done, unmarked) => {
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
+            say_unmarked(unmarked.as_ref());
+            if let Some(task) = saved_state.filter(|_| !dry_run && unmarked.is_none()) {
+                println!(
+                    "note: task {task} had saved state that was not used. This reopened the old \
+                     conversation instead, and the saved state counts as used now; \
+                     `adj work --worktree {worktree} --from-checkpoint` would have started a new \
+                     conversation from it"
+                );
+            }
             Ok(0)
         }
+    }
+}
+
+/// The task whose unused checkpoint a worker started in `worktree` would leave behind: the very
+/// lookup the start's own marking makes (`unused_checkpoint`). `None` when there is none and
+/// when it cannot be told: the note is a courtesy, never a reason to refuse.
+fn unused_checkpoint_of(repo_arg: Option<&str>, worktree: &str) -> Option<String> {
+    let worktree = worker_worktree(Some(worktree)).ok()?;
+    unused_checkpoint(&context_without_hub(repo_arg).ok()?, &worktree)
+}
+
+/// Open a tab that starts a new conversation in `worktree` from the state its last session saved.
+///
+/// Like a resume the worker goes back under the hub that dispatched the saved session, which is
+/// not this caller's.
+fn work_from_checkpoint(
+    repo_arg: Option<&str>,
+    worktree: &str,
+    dry_run: bool,
+) -> Result<i32, String> {
+    let saved = saved_worker_session(&worker_worktree(Some(worktree))?)?;
+    let ctx = registry::context_of(identity::resolve(repo_arg, saved.hub.as_deref())?)?;
+    match start_from_checkpoint(&ctx, worktree, dry_run)? {
+        Started::Full(refusal) => {
+            eprintln!("adjutant: {refusal}");
+            Ok(WORKER_LIMIT_EXIT)
+        }
+        Started::Opened(done, unmarked) => {
+            print_performed(&done, dry_run);
+            say_unwatched(&ctx, dry_run);
+            say_unmarked(unmarked.as_ref());
+            Ok(0)
+        }
+    }
+}
+
+/// A checkpoint the start used that could not be marked used, said on stderr: it is offered again.
+fn say_unmarked(unmarked: Option<&crate::lifecycle::worker::CheckpointNotMarked>) {
+    if let Some(unmarked) = unmarked {
+        eprintln!(
+            "adjutant: {}",
+            crate::transport::wording::checkpoint_not_marked(unmarked)
+        );
     }
 }
 

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod check_pr_base;
+mod checkpoint;
 mod codex_usage;
 mod collect;
 mod create;
@@ -39,8 +40,10 @@ mod remove;
 mod store;
 mod update;
 mod write_brief;
+mod write_checkpoint;
 
 pub use check_pr_base::*;
+pub use checkpoint::*;
 pub use codex_usage::*;
 pub use collect::*;
 pub use create::*;
@@ -63,6 +66,7 @@ pub use refresh::*;
 pub use remove::*;
 pub use update::*;
 pub use write_brief::*;
+pub use write_checkpoint::*;
 // The board's fixture in src/board/tests.rs writes a record by hand.
 #[cfg(test)]
 pub(crate) use store::dir;

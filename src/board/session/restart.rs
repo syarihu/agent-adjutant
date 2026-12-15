@@ -13,6 +13,8 @@ pub struct Restarted {
     pub description: String,
     pub hub: Option<String>,
     pub hub_running: bool,
+    /// The checkpoint this start used could not be marked used, so it is offered again.
+    pub checkpoint_unmarked: Option<crate::lifecycle::worker::CheckpointNotMarked>,
 }
 
 /// Stop the worker session `id` and start it again on the same conversation, in one step:
@@ -55,7 +57,7 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
             "the session could not be closed ({why}); nothing was restarted"
         ));
     }
-    let done = match resume_worker(
+    let (done, checkpoint_unmarked) = match resume_worker(
         &ctx,
         Some(&repo),
         None,
@@ -65,7 +67,7 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
         false,
         None,
     ) {
-        Ok(Started::Opened(done)) => done,
+        Ok(Started::Opened(done, unmarked)) => (done, unmarked),
         Ok(Started::Full(refusal)) | Err(refusal) => {
             // Nothing was closed when nothing was running, and saying so would be false.
             return Err(match was_running {
@@ -82,5 +84,6 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
         description: done.description,
         hub: session.hub,
         hub_running,
+        checkpoint_unmarked,
     })
 }

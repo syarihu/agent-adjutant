@@ -3,9 +3,11 @@
 //! and what Jules says about the sessions the cards follow, the sweep that closes the gates
 //! whose worker has moved on, the queue of the code-review readers (which also closes the readers
 //! of finished tasks), the watch that announces a session waiting on a person, the GitHub icons
-//! of the repository owners, and the poll of the repository watches (`watch_poll`).
+//! of the repository owners, the poll of the repository watches (`watch_poll`), and the closing of the
+//! sessions that saved a checkpoint they were asked for (`close_checkpointed`).
 
 mod branch_prs;
+pub mod close_checkpointed;
 mod hub_titles;
 mod issue_parents;
 mod jules_watch;

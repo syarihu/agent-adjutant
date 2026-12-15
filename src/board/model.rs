@@ -131,6 +131,27 @@ pub struct Session {
     /// could not be read); the pull request of an earlier lookup stays beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_pr_error: Option<String>,
+    /// What the page may offer to do with the session's checkpoint. Only for a worker that has
+    /// something to offer or to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<SessionCheckpoint>,
+}
+
+/// What the board decides about a worker's checkpoint, so the page only draws a button the
+/// action can follow: whether the worker may be asked to save its state and be closed, whether
+/// that was asked and the worker has not finished, and whether a new session may be started from
+/// what it saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCheckpoint {
+    /// 「状態を保存して閉じる」: the worker runs, has a task and a row to follow, and none is pending.
+    pub can_request: bool,
+    /// Asked for, and the tab is not closed yet.
+    pub pending: bool,
+    /// The note is written; only the end of the worker's turn is awaited.
+    pub written: bool,
+    /// 「チェックポイントから再開」: closed on a note, and no worker has been started since.
+    pub can_start: bool,
 }
 
 /// The pull request a branch has, as a session row shows it.
@@ -374,6 +395,24 @@ pub fn resume_refusal(settings: &crate::kernel::config::Settings) -> Option<Stri
     None
 }
 
+/// Why no worker can be asked to save its state and be closed from the board with these
+/// settings, or `None` when one can: the tab has to be closeable.
+pub fn checkpoint_close_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
+    settings.terminal.close.is_off().then(|| {
+        "terminal.close is off, so the session cannot be closed after it saved its state"
+            .to_string()
+    })
+}
+
+/// Why no new session can be started from a checkpoint from the board with these settings, or
+/// `None` when one can: the same board-wide half `resume_refusal` has for the terminal.
+pub fn checkpoint_start_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
+    (!hub_startable(&settings.terminal)).then(|| {
+        "starting from a checkpoint on the board needs terminal.preset \"tmux\" and no terminal.spawn"
+            .to_string()
+    })
+}
+
 /// Why no hub can be resumed from the board with these settings, or `None` when one can: what
 /// `hub_startable` and `hubResumeRunner` say, known without looking at a hub. The per-hub half
 /// (a saved conversation, a parent key that is known) is checked by the restart itself.
@@ -453,6 +492,7 @@ mod tests {
             cleanup_kept_at: None,
             branch_pr: None,
             branch_pr_error: None,
+            checkpoint: None,
         };
         let bare = serde_json::to_value(&session).unwrap();
         for key in [

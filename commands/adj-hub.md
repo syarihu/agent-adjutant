@@ -1593,7 +1593,8 @@ is unchanged, which is why `autopilot` without it warns and starts nothing by it
    next. Otherwise, if `worktree` is written and that worktree **still exists**, only Step 3 (§worker-spawn). If not
    written, or gone (not in `adj worktree ls`), start again from creating the worktree in §start-worker. If `note`
    says "resume with --resume", start it with `adjutant work --resume` (starting it with a plain
-   `adjutant work` loses the saved conversation).
+   `adjutant work` loses the saved conversation); if the record has an unused checkpoint for this worktree (`adj task show --id`:
+   `checkpoint.closedAt` set, `checkpoint.usedAt` absent, `checkpoint.worktree` this worktree), `adjutant work --worktree '{worktree}' --from-checkpoint` instead.
 3. If `adjutant work` returns 3 again, the slots are still full. Leave the record as it is, and
    **do not take the next one**. For a worker that went down without sending `done`, a person wakes
    this with 「次を流す」 on the board.
@@ -2175,7 +2176,14 @@ adjutant work --worktree '{worktree}' --task {task_id}
   says. Override it with `--prompt` only when the brief was written somewhere else.
 - **A worktree whose worker went down is resumed, not recreated.** `adjutant work --resume
   --worktree '{worktree}'` reopens the conversation saved for that worktree in a new tab (the title
-  and the hub it reports to are the saved ones too). With no saved session it fails, and only then is
+  and the hub it reports to are the saved ones too). **If the task's record has a checkpoint for this very
+  worktree that was closed on and not used yet** (`adj task show --id {task_id}`: `checkpoint.closedAt`
+  set, `checkpoint.usedAt` absent and `checkpoint.worktree` equal to this worktree; one for another
+  worktree is not this one's: resume as usual), the person had the worker save its state and close so that the next
+  session starts fresh: use `adjutant work --worktree '{worktree}' --from-checkpoint` instead of
+  `--resume` (it takes no other option; the title, hub, task and model are the saved ones). A
+  `--resume` there would reload the whole old context
+  (`adj work --resume` prints a notice when such a checkpoint exists, and then counts it as used). With no saved session it fails, and only then is
   it started again with a plain `adjutant work`. **Exit code 3 is not this error** (it is waiting for
   a slot). Do not fall back to a plain `adjutant work`; queue it, and write in `note` that it is a
   resume. The record should be `dispatched` or `pr`, so put the status back to queued too —

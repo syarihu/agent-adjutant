@@ -322,7 +322,9 @@ fn has_bracketed_tag(first_line: &str, tag: &str) -> bool {
 /// Whether a message left for a worker requires waking it.
 ///
 /// A worker tab is woken only when there is something it has to act on: a question asked
-/// back by the hub, a decision on a gate it opened, or a link to a task. The last is woken
+/// back by the hub, a decision on a gate it opened, a request to write its checkpoint (the
+/// board is about to close its tab, and a worker waiting on a person is not looking at its
+/// outbox), or a link to a task. The last is woken
 /// because a session that was started with no task is idle at its prompt and would never
 /// look at its outbox on its own. Notices (`[ack]`, issue filed, etc.)
 /// are left in the outbox for the worker to read the next time it checks; waking on a notice
@@ -333,6 +335,7 @@ pub fn should_wake_worker(subject: &str) -> bool {
         || first_line.starts_with("[質問")
         || has_bracketed_tag(first_line, "[gate")
         || has_bracketed_tag(first_line, "[linked")
+        || has_bracketed_tag(first_line, "[checkpoint")
 }
 
 /// Whether a message delivered to the hub requires waking it.

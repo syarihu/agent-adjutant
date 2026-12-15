@@ -39,7 +39,6 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
         ..
     } = launch;
     let task = task.as_deref();
-
     std::env::set_current_dir(worktree)
         .map_err(|e| format!("cannot change directory to {}: {e}", worktree.display()))?;
     // The address goes into the record here, at the last moment before this process stops

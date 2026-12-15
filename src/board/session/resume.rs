@@ -26,6 +26,8 @@ pub struct Resumed {
     pub description: String,
     pub hub: Option<String>,
     pub hub_running: bool,
+    /// The checkpoint this start used could not be marked used, so it is offered again.
+    pub checkpoint_unmarked: Option<crate::lifecycle::worker::CheckpointNotMarked>,
 }
 
 /// Reopen the worker session `id` in a new tab, as `adj work --resume` does.
@@ -52,7 +54,7 @@ pub fn resume(server: &Server, id: &str) -> Result<Resumed, String> {
     }
     let ctx = own_hub_context(server, settings)?;
     let repo = ctx.repo.nwo.clone();
-    let done = match resume_worker(
+    let (done, checkpoint_unmarked) = match resume_worker(
         &ctx,
         Some(&repo),
         None,
@@ -62,7 +64,7 @@ pub fn resume(server: &Server, id: &str) -> Result<Resumed, String> {
         false,
         None,
     )? {
-        Started::Opened(done) => done,
+        Started::Opened(done, unmarked) => (done, unmarked),
         Started::Full(refusal) => return Err(refusal),
     };
     let hub_running = mail::all_repo_hubs(&server.ctx.state, &server.ctx.repo)
@@ -72,5 +74,6 @@ pub fn resume(server: &Server, id: &str) -> Result<Resumed, String> {
         description: done.description,
         hub: session.hub,
         hub_running,
+        checkpoint_unmarked,
     })
 }
