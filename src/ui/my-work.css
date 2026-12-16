@@ -546,7 +546,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 /* Persona mode (persona-talk-view.js): a one-row bar under the terminal in place of the two buttons. Unlike the other layers over the
    terminal it is in the flow, a strip of fixed height at the stage's bottom, so the terminal is one bar shorter while the mode draws it
    (one resize when it turns on, none when the panel opens or closes) and the bar never covers the terminal's last row. The strip keeps its
-   height when × puts the bar away, so nothing reflows then either. It is not positioned and clips nothing: the panel in it is placed
+   height whether the panel is open or not. It is not positioned and clips nothing: the panel in it is placed
    against the stage (it slides up over the bar and the lower part of the terminal), and the bar is above the placeholder that covers the
    terminal while it is closed (z-index 2 over 1), so the bar and the reason sending is off stay visible and can be pressed. */
 .wk-term-persona { flex: none; --pt-bar-h: 40px; height: var(--pt-bar-h); }
@@ -557,14 +557,14 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .pt[data-state="permission"], .pt[data-state="failed"], .pt[data-state="stopped"] { --pt-tone: var(--md-sys-color-error); }
 .pt[data-state="done"], .pt[data-state="ended"] { --pt-tone: var(--md-sys-color-success); }
 /* The hidden attribute loses to the `display` of these. */
-.pt-bar[hidden], .pt-show[hidden], .pt-panel[hidden], .pt-badge[hidden], .pt-send-why[hidden] { display: none; }
+.pt-panel[hidden], .pt-badge[hidden], .pt-send-why[hidden] { display: none; }
 .pt-bar {
   position: relative; z-index: 2; flex: 1; min-width: 0; box-sizing: border-box; height: var(--pt-bar-h); display: flex; align-items: center; gap: 10px; padding: 0 12px;
   border: 0; border-top: 1px solid var(--md-sys-color-outline-variant); border-radius: 0; background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface);
   font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; overflow: hidden;
 }
 .pt-bar:hover { background: var(--md-sys-color-surface-container-high); }
-.pt-bar:focus-visible, .pt-msg-area:focus-visible, .pt-show:focus-visible, .pt-panel button:focus-visible, .pt-send-text:focus-visible, .pt-panel input:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.pt-bar:focus-visible, .pt-msg-area:focus-visible, .pt-panel button:focus-visible, .pt-send-text:focus-visible, .pt-panel input:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
 .pt-bar-icon, .pt-ava-ring { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden; background: var(--md-sys-color-surface-container-highest); }
 .pt-bar-icon { width: 24px; height: 24px; }
 .pt-ava-ring { width: 72px; height: 72px; box-shadow: 0 0 0 3px var(--pt-tone), 0 0 18px color-mix(in srgb, var(--pt-tone) 40%, transparent); }
@@ -591,9 +591,6 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .pt-hint .material-symbols-outlined { font-size: 18px; }
 .pt-age { flex: none; font-size: 11.5px; color: var(--md-sys-color-outline); white-space: nowrap; }
 .pt-age:empty { display: none; }
-/* After ×: the one small button that is left in the strip, at its right, above the placeholder like the bar. */
-.pt-show { position: relative; z-index: 2; margin: 0 12px 0 auto; padding: 4px 10px; border: 0; border-radius: 14px; background: transparent; color: var(--md-sys-color-on-surface-variant); font: inherit; font-size: 11.5px; cursor: pointer; }
-.pt-show:hover { background: var(--md-sys-color-surface-container-high); }
 /* Narrow: the words of the hint go and the chevron stays. */
 @container wk-mid (max-width: 420px) {
   .pt-hint-text { display: none; }
