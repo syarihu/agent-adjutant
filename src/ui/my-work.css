@@ -486,7 +486,8 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-term-sub .m3-pill { font-family: var(--font-sans); margin-right: 6px; vertical-align: middle; }
 .wk-term-pane { flex: 1; min-height: 0; }
 /* What is laid over the terminal sits in the stage, over the host and out of the flow, so that the terminal's size is never theirs
-   to change (work-term-view.js). */
+   to change (work-term-view.js). The one thing in the flow is the persona bar's strip under the host (persona mode, below): it takes
+   its own row, and only its panel is laid over the terminal. */
 .wk-term-stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 /* Slides down from the top edge: a line each (several of them scroll in 40% of the stage), and the start check's form in at most half of it. */
 .wk-term-ask {
@@ -542,87 +543,118 @@ button.wk-head-main:hover { background: var(--wk-hover); }
   .wk-fab > span:not(.material-symbols-outlined) { display: none; }
   .wk-term-fabs { right: 12px; }
 }
-/* Persona mode (persona-talk-view.js): the persona's icon over the terminal and its bubble beside it, in place of the two buttons. The layer
-   is the stage's size and lets the pointer through; only the icon and the bubble take it. The float is placed by its offset from the
-   bottom right (set by the script); the bubble opens above and to the left of the icon, and the script flips it where there is no room. */
-.wk-term-persona { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+/* Persona mode (persona-talk-view.js): a one-row bar under the terminal in place of the two buttons. Unlike the other layers over the
+   terminal it is in the flow, a strip of fixed height at the stage's bottom, so the terminal is one bar shorter while the mode draws it
+   (one resize when it turns on, none when the panel opens or closes) and the bar never covers the terminal's last row. The strip keeps its
+   height when × puts the bar away, so nothing reflows then either. It is not positioned and clips nothing: the panel in it is placed
+   against the stage (it slides up over the bar and the lower part of the terminal), and the bar is above the placeholder that covers the
+   terminal while it is closed (z-index 2 over 1), so the bar and the reason sending is off stay visible and can be pressed. */
+.wk-term-persona { flex: none; --pt-bar-h: 40px; height: var(--pt-bar-h); }
 .wk-term-persona:empty { display: none; }
-.pt { position: absolute; inset: 0; --pt-r: 20px; --pt-b: 12px; --pt-icon: 48px; --pt-gap: 10px; pointer-events: none; }
-.pt-icon {
-  pointer-events: auto; position: absolute; right: var(--pt-r); bottom: var(--pt-b); width: var(--pt-icon); height: var(--pt-icon); padding: 0; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--md-sys-color-outline-variant); border-radius: 50%; background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface); box-shadow: var(--md-elevation-2); cursor: grab; touch-action: none; user-select: none;
+.pt { height: 100%; display: flex; align-items: center; justify-content: flex-end; --pt-tone: var(--md-sys-color-on-surface-variant); }
+.pt[data-state="working"], .pt[data-state="restarting"] { --pt-tone: var(--md-sys-color-primary); }
+.pt[data-state="waiting"] { --pt-tone: var(--md-sys-color-warning); }
+.pt[data-state="permission"], .pt[data-state="failed"], .pt[data-state="stopped"] { --pt-tone: var(--md-sys-color-error); }
+.pt[data-state="done"], .pt[data-state="ended"] { --pt-tone: var(--md-sys-color-success); }
+/* The hidden attribute loses to the `display` of these. */
+.pt-bar[hidden], .pt-show[hidden], .pt-panel[hidden], .pt-badge[hidden], .pt-send-why[hidden] { display: none; }
+.pt-bar {
+  position: relative; z-index: 2; flex: 1; min-width: 0; box-sizing: border-box; height: var(--pt-bar-h); display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  border: 0; border-top: 1px solid var(--md-sys-color-outline-variant); border-radius: 0; background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface);
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; overflow: hidden;
 }
-.pt-icon:active { cursor: grabbing; }
-.pt-icon, .pt-icon img, .pt-icon svg { -webkit-user-drag: none; user-select: none; }
-.pt-icon:hover { background: var(--md-sys-color-surface-container-highest); }
-.pt-icon .persona-icon { width: 28px; height: 28px; }
-.pt-icon .material-symbols-outlined { font-size: 24px; }
-.pt-icon:focus-visible, .pt-bubble button:focus-visible, .pt-send-text:focus-visible, .pt-bubble input:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
-.pt-bubble {
-  pointer-events: auto; position: absolute; right: var(--pt-br, var(--pt-r)); bottom: calc(var(--pt-b) + var(--pt-icon) + var(--pt-gap)); box-sizing: border-box;
-  width: min(380px, var(--pt-max-w, 380px)); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 14px;
+.pt-bar:hover { background: var(--md-sys-color-surface-container-high); }
+.pt-bar:focus-visible, .pt-msg-area:focus-visible, .pt-show:focus-visible, .pt-panel button:focus-visible, .pt-send-text:focus-visible, .pt-panel input:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.pt-bar-icon, .pt-ava-ring { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden; background: var(--md-sys-color-surface-container-highest); }
+.pt-bar-icon { width: 24px; height: 24px; }
+.pt-ava-ring { width: 72px; height: 72px; box-shadow: 0 0 0 3px var(--pt-tone), 0 0 18px color-mix(in srgb, var(--pt-tone) 40%, transparent); }
+.pt-bar-icon .persona-icon, .pt-ava-ring .persona-icon { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.pt-bar-icon svg.persona-icon, .pt-ava-ring svg.persona-icon { padding: 18%; box-sizing: border-box; }
+.pt-bar-icon .material-symbols-outlined { font-size: 16px; }
+.pt-ava-ring .material-symbols-outlined { font-size: 32px; }
+.pt-name { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.pt-state { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--md-sys-color-on-surface-variant); }
+.pt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pt-tone); }
+.pt-badge {
+  flex: none; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 9px;
+  background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); font-size: 11px; font-weight: 700; line-height: 1;
+}
+.pt-divider { flex: none; width: 1px; height: 18px; background: var(--md-sys-color-outline-variant); }
+/* One line whatever is in it: the dots, the badge and the notes never change the bar's height. */
+.pt-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The dots are beside the line, not in it, so its ellipsis never cuts them off. */
+.pt-bar-dots { flex: none; display: inline-flex; }
+.pt-bar-dots:empty { display: none; }
+.pt-line code { padding: 1px 6px; border-radius: 6px; border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container-highest); font-family: var(--font-mono); font-size: 11.5px; }
+.pt-line-note, .pt-note { color: var(--md-sys-color-on-surface-variant); }
+.pt-hint { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
+.pt-hint .material-symbols-outlined { font-size: 18px; }
+.pt-age { flex: none; font-size: 11.5px; color: var(--md-sys-color-outline); white-space: nowrap; }
+.pt-age:empty { display: none; }
+/* After ×: the one small button that is left in the strip, at its right, above the placeholder like the bar. */
+.pt-show { position: relative; z-index: 2; margin: 0 12px 0 auto; padding: 4px 10px; border: 0; border-radius: 14px; background: transparent; color: var(--md-sys-color-on-surface-variant); font: inherit; font-size: 11.5px; cursor: pointer; }
+.pt-show:hover { background: var(--md-sys-color-surface-container-high); }
+/* Narrow: the words of the hint go and the chevron stays. */
+@container wk-mid (max-width: 420px) {
+  .pt-hint-text { display: none; }
+  .pt-ava-ring { width: 48px; height: 48px; }
+  .pt-panel { gap: 10px; padding: 12px 12px 10px; }
+}
+/* The panel rises from the stage's bottom over the bar and the lower terminal, at most half of the stage's height; on a short stage it
+   scrolls itself, and its message area has a floor so that the message is never squeezed away. */
+.pt-panel {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; box-sizing: border-box; max-height: 50%; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; gap: 16px; padding: 16px 16px 12px; border-top: 1px solid var(--md-sys-color-outline-variant); border-radius: 16px 16px 0 0;
   background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface); box-shadow: var(--md-elevation-2); font-size: 12.5px;
 }
-/* The contents scroll inside the bubble's own height, which is the room on its side of the icon; the tail is outside that, so it is not cut. */
-.pt-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-height: var(--pt-bmax, none); overflow-y: auto; overscroll-behavior: contain; }
-/* The buttons' and the notes' own `display` would beat the attribute. */
-.pt-bubble[hidden], .pt-more[hidden], .pt-send-why[hidden] { display: none; }
-/* Below the icon, from its bottom edge. */
-.pt-bubble { transform-origin: var(--pt-tail, 18px) 100%; }
-.pt-below .pt-bubble { transform-origin: var(--pt-tail, 18px) 0; }
-.pt-below .pt-bubble { bottom: auto; top: calc(100% - var(--pt-b) + var(--pt-gap)); }
-/* The tail points at the icon: down from a bubble above it, up from one below, at the icon's middle (the script sets --pt-tail). */
-.pt-bubble::after {
-  content: ''; position: absolute; width: 10px; height: 10px; bottom: -6px; left: var(--pt-tail, 18px); transform: rotate(45deg); background: inherit;
-  border-right: 1px solid var(--md-sys-color-outline-variant); border-bottom: 1px solid var(--md-sys-color-outline-variant);
-}
-.pt-below .pt-bubble::after { bottom: auto; top: -6px; border: 0; border-left: 1px solid var(--md-sys-color-outline-variant); border-top: 1px solid var(--md-sys-color-outline-variant); }
-.pt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
-.pt-text.pt-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
-.pt-note { color: var(--md-sys-color-on-surface-variant); }
-.pt-small { margin: 4px 0 0; font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
-.pt-meta { display: flex; align-items: center; gap: 8px; }
-.pt-meta:not(:has(.pt-age:not(:empty), .pt-more:not([hidden]))) { display: none; }
-.pt-age { font-size: 11.5px; }
-.pt-more { padding: 2px 8px; font-size: 12px; }
-.pt-send { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--md-sys-color-outline-variant); padding-top: 8px; }
-.pt-send-label { font-size: 11.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); }
+.pt-ava { flex: none; padding: 4px 4px 0; }
+.pt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.pt-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.pt-head .pt-name { max-width: 50%; font-size: 14px; }
+.pt-btn { flex: none; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--md-sys-color-on-surface-variant); cursor: pointer; }
+.pt-btn:hover { background: var(--md-sys-color-surface-container-highest); }
+.pt-btn .material-symbols-outlined { font-size: 20px; }
+/* Focusable (tabindex -1) so that a click on the text keeps the keyboard in the panel, where Escape collapses it; no ring for the mouse. */
+.pt-msg-area:focus:not(:focus-visible) { outline: none; }
+.pt-msg-area { flex: 1 1 auto; min-height: 48px; overflow-y: auto; overscroll-behavior: contain; }
+.pt-msg .body { font-size: 12.5px; overflow-wrap: anywhere; }
+.pt-msg .body > :last-child { margin-bottom: 0; }
+/* The panel is the same colour as the board's code chips, so inside it they get a border and a lighter fill, as the bar's do. Code blocks
+   keep their own box (`.body pre`), whose code has no chip. */
+.pt-msg .body :not(pre) > code { background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); }
+.pt-msg-more:empty { display: none; }
+.pt-note { margin: 0; }
+.pt-small { margin: 4px 0 6px; font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.pt-send { flex: none; display: flex; flex-direction: column; gap: 6px; }
 .pt-send-text {
-  width: 100%; box-sizing: border-box; min-height: 44px; max-height: 40vh; resize: vertical; font: inherit; font-size: 12.5px; line-height: 1.5; padding: 6px 8px;
+  width: 100%; box-sizing: border-box; min-height: 64px; max-height: 40vh; resize: vertical; font: inherit; font-size: 12.5px; line-height: 1.5; padding: 6px 8px;
   background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); border: 1px solid var(--md-sys-color-outline); border-radius: var(--md-shape-corner-sm);
 }
-/* The box is two rows until the keyboard is in it. */
-.pt-send-text:focus { min-height: 88px; }
 .pt-send-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .pt-send-foot button { padding: 4px 12px; font-size: 12px; }
+.pt-send-go { display: inline-flex; align-items: center; gap: 6px; }
+.pt-send-go .material-symbols-outlined { font-size: 16px; }
 .pt-send-why { font-size: 11.5px; }
-/* Motion (transform and opacity only): the bubble scales out of the icon's side when it opens and back when it shuts, a new message pops in
-   and the icon bounces, and an unread dot sits on the icon's corner while the bubble is shut (the dot stays under reduced motion). */
-.pt-bubble.pt-opening { animation: pt-open .16s ease-out; }
-.pt-bubble.pt-closing { animation: pt-close .12s ease-in forwards; }
+/* Motion (transform and opacity only): the panel slides up when it opens and down when it collapses, and a new message flashes the bar and
+   pops the message in. The dots' motion and these stand still under reduced motion; the badge needs none. */
+.pt-panel.pt-opening { animation: pt-up .2s ease-out; }
+.pt-panel.pt-closing { animation: pt-down .16s ease-in forwards; }
 .pt-msg.pt-pop { animation: pt-pop .2s ease-out; }
-.pt-below .pt-msg.pt-pop { animation-name: pt-pop-below; }
-.pt-icon.pt-bounce { animation: pt-bounce .45s ease-out; }
-@keyframes pt-open { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
-@keyframes pt-close { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.85); } }
-@keyframes pt-pop { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes pt-pop-below { from { opacity: 0; transform: translateY(-6px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes pt-bounce { 0%, 100% { transform: none; } 30% { transform: translateY(-8px); } 60% { transform: translateY(0); } 80% { transform: translateY(-3px); } }
-.pt-icon.pt-unread::after {
-  content: ''; position: absolute; top: -2px; right: -2px; width: 12px; height: 12px; border-radius: 50%;
-  background: var(--md-sys-color-error, #d93025); border: 2px solid var(--md-sys-color-surface-container-high);
-}
+.pt-bar.pt-flash { animation: pt-flash .9s ease-out; }
+@keyframes pt-up { from { opacity: 0; transform: translateY(32px); } to { opacity: 1; transform: none; } }
+@keyframes pt-down { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(32px); } }
+@keyframes pt-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pt-flash { from { background: color-mix(in srgb, var(--md-sys-color-primary) 22%, var(--md-sys-color-surface-container)); } to { background: var(--md-sys-color-surface-container); } }
 /* The reply being written: three dots that rise and fall in turn. */
 .pt-dots { display: inline-flex; align-items: center; gap: 5px; height: 1.5em; }
 .pt-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--md-sys-color-on-surface-variant); opacity: .4; animation: pt-dot 1.2s ease-in-out infinite; }
 .pt-dots i:nth-child(2) { animation-delay: .2s; }
 .pt-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes pt-dot { 0%, 70%, 100% { opacity: .35; transform: none; } 35% { opacity: 1; transform: translateY(-3px); } }
-/* With reduced motion the dots stand still, at one brightness. */
+/* With reduced motion the dots stand still, at one brightness, and the panel and the new message just appear. */
 @media (prefers-reduced-motion: reduce) {
   .pt-dots i { animation: none; opacity: .7; }
-  .pt-bubble.pt-opening, .pt-bubble.pt-closing, .pt-msg.pt-pop, .pt-icon.pt-bounce { animation: none; }
+  .pt-panel.pt-opening, .pt-panel.pt-closing, .pt-msg.pt-pop, .pt-bar.pt-flash { animation: none; }
 }
 /* The heading: a hub's status in one line, and the buttons on a row under the title, at its right end, wrapping when the middle is narrow. */
 .wk-hub-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
