@@ -316,6 +316,14 @@ test('the folded summary says the hub waits only when some do', () => {
   assert.ok(html.includes('account_tree') && html.includes('hub があなたを待っています 3 件'));
 });
 
+test('the mark of a chip is marked so a working hub can turn a ring round it', () => {
+  const html = st => run('workHubChipsHtml([c], "acme/a", true)', { c: { ...chip('own', false), st } });
+  for (const st of ['working', 'restarting', 'idle']) assert.ok(html(st).includes('<span class="material-symbols-outlined wk-hub-mark" aria-hidden="true">account_tree</span>'), st);
+  assert.match(html('working'), /class="wk-hub working"/);
+  assert.match(html('restarting'), /class="wk-hub working"/);
+  assert.doesNotMatch(html('idle'), /class="wk-hub working"/);
+});
+
 test('the chip is its own button with the state word, and the waiting badge only when something waits', () => {
   const quiet = run('workHubChipsHtml([c], "acme/a", true)', { c: chip('own', false) });
   assert.match(quiet, /<button type="button" class="wk-hub" data-wk-hub="b-own\/hub:own"/);
