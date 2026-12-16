@@ -138,3 +138,29 @@ test('the red dot of an unread row sits at its card\'s corner, takes no room fro
   assert.match(ruleOf(':is(.wk-hubhead, .wk-band-row:not(.ov-row-wrap)) .wk-row > .todo-unseen') || '', /top:\s*6px;\s*right:\s*6px/, 'the dot is at the card\'s corner, inside its curve');
   assert.match(ruleOf('.wk-row > .todo-unseen') || '', /z-index:\s*-1/, 'the dot is in the lowest layer of the card');
 });
+
+test('a working or restarting hub keeps its mark still and turns a ring round it, still drawn with reduced motion', () => {
+  const rings = [
+    ['row mark', st => `.wk-row > .wk-glyph.hubicon.${st}::after`],
+    ['persona badge', st => `.wk-ava .wk-glyph.hubicon.${st}::after`],
+    ['hub chip', () => '.wk-hub.working .wk-hub-mark::after'],
+  ];
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => [m[1].split(',').map(x => x.trim()), m[2]]);
+  const reduced = [...(css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?\n)?\}/g) || []).join('\n').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => [m[1].split(',').map(x => x.trim()), m[2]]);
+  const find = (where, sel) => where.filter(([sels]) => sels.includes(sel)).map(([, body]) => body);
+  for (const [name, sel] of rings) {
+    for (const st of ['working', 'restarting']) {
+      const s = sel(st);
+      assert.ok(find(rules, s).some(b => /animation:\s*wk-spin 1\.1s linear infinite/.test(b) && /border-right-color:\s*transparent/.test(b)), `${name} (${st}) turns a ring`);
+      assert.ok(find(reduced, s).some(b => /animation:\s*none/.test(b)), `${name} (${st}) stands still with reduced motion`);
+    }
+  }
+  assert.match(ruleOf('.wk-glyph.hubicon') || '', /animation:\s*none/, 'the hub mark itself stays still');
+  assert.match(ruleOf('.wk-ava .wk-glyph.hubicon .wk-glyph-in') || '', /animation:\s*none/, 'the hub badge glyph stays still');
+  assert.match(ruleOf('.wk-hub.working .wk-hub-mark') || '', /position:\s*relative/, 'the chip mark anchors its ring');
+  const rowMark = ruleOf('.wk-row > .wk-glyph.hubicon.working, .wk-row > .wk-glyph.hubicon.restarting') || '';
+  assert.match(rowMark, /position:\s*relative/, 'the row mark anchors its ring');
+  // `.wk-glyph.working` turns every glyph and comes later than `.wk-glyph.hubicon`, so the working hub's mark must be stilled by a more specific rule.
+  assert.match(rowMark, /animation:\s*none/, 'a working hub\'s row mark stays still');
+  assert.doesNotMatch(css, /\.wk-row \.wk-glyph\.hubicon[^{]*::after/, 'the row ring does not reach the badge');
+});

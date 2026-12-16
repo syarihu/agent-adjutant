@@ -219,6 +219,9 @@ button.wk-head-main:hover { background: var(--wk-hover); }
   color: var(--md-sys-color-on-surface); font: var(--md-sys-typescale-label-small); font-weight: 700;
 }
 .wk-hub .material-symbols-outlined { font-size: 14px; }
+/* A working hub's chip turns a ring round its still mark, as its row does (see `.wk-hub.working .wk-hub-mark::after` with the glyph rules). */
+.wk-hub.working .wk-hub-mark { position: relative; }
+.wk-hub.working .wk-hub-mark::after { inset: -2px; }
 .wk-hub:hover { background: var(--wk-hover); }
 .wk-hub:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 .wk-hub[aria-current="true"] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
@@ -489,6 +492,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 }
 .wk-glyph.waiting { color: var(--md-sys-color-warning); }
 .wk-glyph.permission { color: var(--md-sys-color-error); }
+/* A hub's mark stays still, because a turning mark is hard to read; a working hub turns a ring round it instead (the `::after` rules below). */
 .wk-glyph.hubicon { animation: none; font-variation-settings: normal; }
 .wk-glyph.working, .wk-glyph.restarting { color: var(--md-sys-color-primary); animation: wk-spin 1.1s linear infinite; }
 .wk-glyph.done { color: var(--md-sys-color-success); font-variation-settings: 'FILL' 1; }
@@ -501,8 +505,19 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-row .wk-glyph.seen { color: var(--md-sys-color-success); opacity: 1; }
 .wk-row .wk-glyph.working, .wk-row .wk-glyph.restarting { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
 @keyframes wk-spin { to { transform: rotate(360deg); } }
+/* The ring of a working hub: the same turning arc as a worker's spinner, drawn outside the 28px container so the still mark stays readable. */
+/* `.wk-glyph.working` comes after `.wk-glyph.hubicon` at the same specificity, so the mark is stilled again here. */
+.wk-row > .wk-glyph.hubicon.working, .wk-row > .wk-glyph.hubicon.restarting { position: relative; animation: none; }
+.wk-row > .wk-glyph.hubicon.working::after, .wk-row > .wk-glyph.hubicon.restarting::after,
+.wk-ava .wk-glyph.hubicon.working::after, .wk-ava .wk-glyph.hubicon.restarting::after,
+.wk-hub.working .wk-hub-mark::after {
+  content: ''; position: absolute; box-sizing: border-box; pointer-events: none; border: 2px solid var(--md-sys-color-primary); border-right-color: transparent;
+  border-radius: 50%; animation: wk-spin 1.1s linear infinite;
+}
+.wk-row > .wk-glyph.hubicon.working::after, .wk-row > .wk-glyph.hubicon.restarting::after { inset: -3px; }
 @media (prefers-reduced-motion: reduce) {
   .wk-glyph.working, .wk-glyph.restarting { animation: none; }
+  .wk-row > .wk-glyph.hubicon.working::after, .wk-row > .wk-glyph.hubicon.restarting::after, .wk-hub.working .wk-hub-mark::after { animation: none; }
   .wk-row, .wk-row .wk-glyph, .wk-fold, .wk-fold .material-symbols-outlined, .wk-act, .wk-acts, #wk-groups .wk-acts, :is(.wk-band-row:not(.ov-row-wrap), .wk-hubhead) { transition: none; }
   .wk-row:active, :is(.wk-band-row:not(.ov-row-wrap), .wk-hubhead):has(.wk-row:active) { transform: none; }
 }
@@ -868,14 +883,19 @@ button.wk-head-main:hover { background: var(--wk-hover); }
   border: 2px solid var(--md-sys-color-surface); box-sizing: content-box;
   line-height: 1;
 }
-/* The badge stays still and only its glyph turns: the glyph's box is one em square, so it turns round the glyph's own centre. */
+/* The badge stays still and only its glyph turns: the glyph's box is one em square, so it turns round the glyph's own centre. A hub's badge has no
+   turning glyph; its ring turns inside the badge, between the glyph and the surface border. */
 .wk-row .wk-ava .wk-glyph.working, .wk-row .wk-ava .wk-glyph.restarting { animation: none; }
 .wk-ava .wk-glyph-in { display: block; width: 1em; height: 1em; line-height: 1; transform-origin: 50% 50%; }
 .wk-ava .wk-spinner { width: .8em; height: .8em; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
 .wk-ava .wk-glyph.working .wk-glyph-in, .wk-ava .wk-glyph.restarting .wk-glyph-in { animation: wk-spin 1.1s linear infinite; }
-/* A hub's badge shows the hub mark, which stays still as it does without a persona. */
+/* A hub's badge shows the hub mark, which stays still as it does without a persona; the ring turns round it while the hub works. */
 .wk-ava .wk-glyph.hubicon .wk-glyph-in { animation: none; }
-@media (prefers-reduced-motion: reduce) { .wk-ava .wk-glyph-in { animation: none !important; } }
+.wk-ava .wk-glyph.hubicon.working::after, .wk-ava .wk-glyph.hubicon.restarting::after { inset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  .wk-ava .wk-glyph-in { animation: none !important; }
+  .wk-ava .wk-glyph.hubicon.working::after, .wk-ava .wk-glyph.hubicon.restarting::after { animation: none; }
+}
 .wk-ava-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 12px; line-height: 1.2; color: var(--md-sys-color-on-surface); font-weight: 600; }
 .wk-row[aria-current="true"] .wk-ava-name { color: inherit; }
 /* A hub's crown, on the icon's top right (its badge is at the bottom right): a small gold disc edged in the surface colour, as the badge is. */
@@ -895,6 +915,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 @container wklist (max-width: 290px) {
   .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
   .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-ava .wk-glyph.hubicon.working::after, .wk-ava .wk-glyph.hubicon.restarting::after { inset: 0; }
   .wk-ava-crown { width: 16px; height: 16px; top: -5px; right: -5px; }
   .wk-ava-crown .material-symbols-outlined { font-size: 11px; }
   .wk-row.has-ava .wk-ctx-bar { width: 20px; }
@@ -902,6 +923,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 @media (max-width: 720px) {
   .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
   .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-ava .wk-glyph.hubicon.working::after, .wk-ava .wk-glyph.hubicon.restarting::after { inset: 0; }
   .wk-ava-crown { width: 16px; height: 16px; top: -5px; right: -5px; }
   .wk-ava-crown .material-symbols-outlined { font-size: 11px; }
 }

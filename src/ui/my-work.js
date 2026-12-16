@@ -998,7 +998,7 @@ function workHubChipsHtml(chips, where, named) {
     const name = named && c.hub.parent && c.hub.key ? `hub ${c.hub.key}` : 'hub';
     const tip = `${where ? `${where} の ` : ''}${name}${personaTip(c.persona)}: ${c.word}${c.waits ? `。あなたを待っているもの ${c.waits} 件` : ''}`;
     const wait = c.waits ? `<span class="wk-hub-wait${c.cls === 'new' ? ' new' : ''}" role="img" aria-label="${esc(`あなたを待っているもの ${c.waits} 件`)}" title="${esc(`あなたを待っているもの ${c.waits} 件`)}"><span class="material-symbols-outlined" aria-hidden="true">front_hand</span>${c.waits}</span>` : '';
-    const chip = `<button type="button" class="wk-hub${c.st === 'working' || c.st === 'restarting' ? ' working' : off ? ' off' : ''}" data-wk-hub="${esc(c.key)}" aria-label="${esc(`${tip}。開く`)}" title="${esc(`${tip}${startable ? '。開くと hub を起動できます' : ''}`)}"><span class="material-symbols-outlined" aria-hidden="true">account_tree</span><span>${esc(name)}</span>${personaHtml(c.persona, TOKEN)}<span class="wk-hub-word">${esc(c.word)}</span>${wait}</button>`;
+    const chip = `<button type="button" class="wk-hub${c.st === 'working' || c.st === 'restarting' ? ' working' : off ? ' off' : ''}" data-wk-hub="${esc(c.key)}" aria-label="${esc(`${tip}。開く`)}" title="${esc(`${tip}${startable ? '。開くと hub を起動できます' : ''}`)}"><span class="material-symbols-outlined wk-hub-mark" aria-hidden="true">account_tree</span><span>${esc(name)}</span>${personaHtml(c.persona, TOKEN)}<span class="wk-hub-word">${esc(c.word)}</span>${wait}</button>`;
     return chip + workHubWakeHtml(c);
   }).join('')}</span>`;
 }
