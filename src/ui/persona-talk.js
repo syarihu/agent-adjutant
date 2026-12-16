@@ -130,11 +130,6 @@ const personaTalkUnreadAfter = (count, isNew, open) => open ? 0 : count + (isNew
 /* The badge's text: '' for none (the badge is hidden), and a cap so the bar's width does not move. */
 const personaTalkBadgeText = count => count > PT_BADGE_MAX ? `${PT_BADGE_MAX}+` : count > 0 ? String(count) : '';
 
-/* Whether the bar is put away: it was closed (×) while the session's last message was `dismissedAt`, and no other message has come since.
-   `dismissedAt` is null when it was not closed. Only a message with another key brings the bar back: no message at all (`''`, an agent
-   that was restarted and has not spoken yet) and an unknown key (`null`, from a ledger that could not be read) are not. */
-const personaTalkDismissed = (dismissedAt, msgId) => dismissedAt != null && (dismissedAt === msgId || msgId === '' || msgId == null);
-
 const personaTalkPlaceholder = name => `${name} に伝えること… (⌘+Enter で送信)`;
 
 /* The accessible name of the panel and of the part that is not the bar: "<name>: <the head of what it says>", plain text for `setAttribute`. */
@@ -157,8 +152,8 @@ function personaTalkBarLabel({ name, state = '', unread = 0, text = '' } = {}) {
 /* What is inside an icon: the persona's icon, or a plain glyph for one that cannot be drawn. */
 const personaTalkIconInner = (persona, token = '') => personaIconHtml(persona, token) || '<span class="material-symbols-outlined" aria-hidden="true">chat</span>';
 
-/* The strip, drawn once for a session: the bar (a button that opens the panel), the small button that brings it back after ×, the panel
-   (the icon larger, the name and state, the buttons that collapse and close, the message, then the send box) and the one status line a
+/* The strip, drawn once for a session: the bar (a button that opens the panel), the panel
+   (the icon larger, the name and state, the button that collapses it, the message, then the send box) and the one status line a
    screen reader hears (its text is the only thing that changes). `key` says what the shell was drawn for (the session: a change of
    persona is put in place, not drawn again); `id` makes the ids that the bar and the box point at. The textarea is empty here: the view
    puts the draft in with `.value`, and a redraw of the shell never happens while it is the same key. The bar comes first in the document,
@@ -176,12 +171,11 @@ function personaTalkShellHtml({ persona, token = '', open = false, key = '', id 
     + '<span class="pt-badge" hidden></span><span class="pt-divider" aria-hidden="true"></span><span class="pt-line"></span><span class="pt-bar-dots"></span>'
     + '<span class="pt-hint"><span class="material-symbols-outlined" aria-hidden="true">expand_less</span><span class="pt-hint-text">クリックで展開</span></span>'
     + '<span class="pt-age"></span></button>'
-    + `<button type="button" class="pt-show" data-pt-show hidden>${esc(name)} を表示</button>`
     + `<section class="pt-panel" id="${esc(panel)}" role="region" aria-label="${esc(name)}"${open ? '' : ' hidden inert'}>`
     + `<div class="pt-ava"><span class="pt-ava-ring" data-pt-icon>${icon}</span></div>`
     + '<div class="pt-main"><div class="pt-head">'
     + `<span class="pt-name">${esc(name)}</span>${state}<span class="qc-spacer"></span><span class="pt-age"></span>`
-    + `${glyph('data-pt-collapse', 'たたむ', 'expand_more')}${glyph('data-pt-close', '閉じる', 'close')}</div>`
+    + `${glyph('data-pt-collapse', 'たたむ', 'expand_more')}</div>`
     + '<div class="pt-msg-area" tabindex="-1"><div class="pt-msg"></div><div class="pt-msg-more"></div></div>'
     + '<div class="pt-send">'
     + `<label class="sr-only" for="${esc(box)}">書いて送る</label>`

@@ -8,8 +8,8 @@ const vm = require('node:vm');
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ctx = vm.createContext({ TextEncoder, TextDecoder });
 for (const file of ['util.js', 'persona.js', 'persona-talk.js']) vm.runInContext(read(file), ctx, { filename: file });
-const api = vm.runInContext('({ personaTalkPlaceholder, personaTalkMsgId, personaTalkIsNew, personaTalkNextId, personaTalkInlineHtml, personaTalkBarLineHtml, personaTalkDotsHtml, personaTalkMsgHtml, personaTalkMsgMoreHtml, personaTalkWholeMatches, personaTalkShownText, personaTalkUnreadAfter, personaTalkBadgeText, personaTalkDismissed, personaTalkLabel, personaTalkBarLabel, personaTalkShellHtml })', ctx);
-const { personaTalkPlaceholder, personaTalkMsgId, personaTalkIsNew, personaTalkNextId, personaTalkInlineHtml, personaTalkBarLineHtml, personaTalkDotsHtml, personaTalkMsgHtml, personaTalkMsgMoreHtml, personaTalkWholeMatches, personaTalkShownText, personaTalkUnreadAfter, personaTalkBadgeText, personaTalkDismissed, personaTalkLabel, personaTalkBarLabel, personaTalkShellHtml } = api;
+const api = vm.runInContext('({ personaTalkPlaceholder, personaTalkMsgId, personaTalkIsNew, personaTalkNextId, personaTalkInlineHtml, personaTalkBarLineHtml, personaTalkDotsHtml, personaTalkMsgHtml, personaTalkMsgMoreHtml, personaTalkWholeMatches, personaTalkShownText, personaTalkUnreadAfter, personaTalkBadgeText, personaTalkLabel, personaTalkBarLabel, personaTalkShellHtml })', ctx);
+const { personaTalkPlaceholder, personaTalkMsgId, personaTalkIsNew, personaTalkNextId, personaTalkInlineHtml, personaTalkBarLineHtml, personaTalkDotsHtml, personaTalkMsgHtml, personaTalkMsgMoreHtml, personaTalkWholeMatches, personaTalkShownText, personaTalkUnreadAfter, personaTalkBadgeText, personaTalkLabel, personaTalkBarLabel, personaTalkShellHtml } = api;
 
 const persona = { key: 'builtin:3', name: 'やかん', icon: { shape: 'hexagon', color: 'teal' } };
 
@@ -111,7 +111,7 @@ test('what the panel shows of the message: the whole once it is here, the cut on
   assert.equal(personaTalkShownText(cut, whole, '').text, cut, 'no message key: nothing to match');
 });
 
-test('the shell: the bar, the show button, the panel with its buttons and box, one status line, nothing from the server unescaped', () => {
+test('the shell: the bar, the panel with its buttons and box, one status line, nothing from the server unescaped', () => {
   const evil = { ...persona, name: '<b>"x"</b>' };
   const html = personaTalkShellHtml({ persona: evil, key: 'b/s"1', id: 'pt' });
   assert.ok(!html.includes('<b>'), 'the name is escaped');
@@ -121,8 +121,7 @@ test('the shell: the bar, the show button, the panel with its buttons and box, o
   assert.ok(html.indexOf('class="pt-bar"') < html.indexOf('class="pt-panel"'), 'the bar is first, so Tab goes from it into the panel');
   assert.ok(html.includes('クリックで展開') && html.includes('expand_less') && html.includes('class="pt-badge" hidden'));
   assert.ok(/aria-label="たたむ"[^>]*><span class="material-symbols-outlined" aria-hidden="true">expand_more/.test(html));
-  assert.ok(/data-pt-close aria-label="閉じる"[^>]*><span class="material-symbols-outlined" aria-hidden="true">close/.test(html));
-  assert.ok(html.includes('data-pt-show hidden'));
+  assert.ok(!html.includes('data-pt-close') && !html.includes('data-pt-show') && !html.includes('pt-show'), 'the panel only collapses; the bar is never put away');
   assert.ok(!html.includes('全文を読む') && !html.includes('wk-send-text'));
   assert.ok(html.includes('<div class="pt-msg-area" tabindex="-1">'), 'a click on the message keeps the keyboard in the panel');
   assert.ok(html.includes('<label class="sr-only" for="pt-text">') && html.includes('<textarea class="pt-send-text" id="pt-text"'));
@@ -139,7 +138,6 @@ test('the placeholder names the persona; a collapsed shell hides and inerts the 
   const shut = personaTalkShellHtml({ persona, key: 'k' });
   assert.ok(shut.includes('placeholder="やかん に伝えること… (⌘+Enter で送信)"'));
   assert.ok(/class="pt-panel"[^>]* hidden inert>/.test(shut) && !/class="pt-bar"[^>]*inert/.test(shut));
-  assert.ok(shut.includes('やかん を表示'));
   const open = personaTalkShellHtml({ persona, key: 'k', open: true });
   assert.ok(/class="pt-bar"[^>]*aria-expanded="true"[^>]*inert/.test(open) && !/class="pt-panel"[^>]* hidden/.test(open));
   assert.notEqual(personaTalkPlaceholder('a'), personaTalkPlaceholder('b'));
@@ -206,19 +204,4 @@ test('the unread count grows while the panel is shut, is cleared by opening, and
   assert.equal(personaTalkBadgeText(7), '7');
   assert.equal(personaTalkBadgeText(99), '99');
   assert.equal(personaTalkBadgeText(100), '99+');
-});
-
-test('× puts the bar away until a message with another key comes', () => {
-  const m = (at, text) => personaTalkMsgId({ sessionId: 's1', lastMessageAt: at, lastMessage: text });
-  const at = m(100, 'first');
-  assert.equal(personaTalkDismissed(null, at), false, 'never closed');
-  assert.equal(personaTalkDismissed(at, at), true, 'the same message');
-  assert.equal(personaTalkDismissed(at, m(160, 'second')), false, 'the next message brings it back');
-  assert.equal(personaTalkDismissed(at, m(100, 'second')), false, 'also in the same second');
-  assert.equal(personaTalkDismissed('', ''), true, 'closed while there was no message, still none');
-  assert.equal(personaTalkDismissed(at, null), true, 'an unreadable ledger is not a new message');
-  assert.equal(personaTalkDismissed('', null), true);
-  assert.equal(personaTalkDismissed('', at), false);
-  assert.equal(personaTalkDismissed(at, ''), true, 'a restarted agent that has not spoken yet is not a new message');
-  assert.equal(personaTalkDismissed('', at), false, 'the first message after none');
 });

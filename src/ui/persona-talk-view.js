@@ -14,8 +14,6 @@ let ptShell = null;
 let ptCloseTimer = null;
 /* How many messages wait unread behind the collapsed bar, by `${board}/${session id}`; kept while the page is. */
 const ptUnread = new Map();
-/* The message key (personaTalkMsgId) each session's bar was closed at with ×; the bar stays away until the key differs. Kept while the page is. */
-const ptDismissed = new Map();
 /* The last message key each session's shell saw, kept across a switch to another session so a reply that came meanwhile is new when
    the person comes back; only a session's first draw ever is a baseline. */
 const ptSeen = new Map();
@@ -103,14 +101,9 @@ function drawPersonaTalk(sel, hub, s) {
   }
   ptShell.msgId = personaTalkNextId(ptShell.msgId, a);
   if (ptShell.msgId != null) ptSeen.set(draftKey, ptShell.msgId);
-  // × put the bar away until another message comes: the key it was closed at is no longer the last one. That wins over the pref, which
-  // is the browser's: another session's open does not show this one's panel, and does not clear its marker either.
-  const away = personaTalkDismissed(ptDismissed.get(draftKey) ?? null, ptShell.msgId);
-  if (!away) ptDismissed.delete(draftKey);
-  const open = ptOpen() && !away;
+  const open = ptOpen();
   const unread = personaTalkUnreadAfter(ptUnread.get(draftKey) || 0, arrived, open);
   if (unread) ptUnread.set(draftKey, unread); else ptUnread.delete(draftKey);
-  ptApplyAway(pt, away);
   ptSyncOpen(pt, open);
   // The whole text is asked for while the panel is open, once for each message (see `personaTalkToggle` for the retry).
   const wholeKey = `${draftKey}/${msgId}`;
@@ -152,7 +145,6 @@ function drawPersonaTalk(sel, hub, s) {
   ptShell.name = name;
   ptShell.text = text || (thinking ? '考えています' : unknown || 'まだ何も話していません');
   ptSetText(pt, '.pt-name', name);
-  ptSetText(pt, '.pt-show', `${name} を表示`);
   const iconHtml = personaTalkIconInner(persona, TOKEN);
   if (ptShell.iconHtml !== iconHtml) {
     ptShell.iconHtml = iconHtml;
@@ -200,25 +192,8 @@ function ptSyncBar() {
   if (region.getAttribute('aria-label') !== regionLabel) region.setAttribute('aria-label', regionLabel);
 }
 
-/* The bar is put away (the strip keeps its height, so the terminal does not move) with only 「<name> を表示」 in its place, or is back. */
-function ptApplyAway(pt, away) {
-  const bar = pt.querySelector('.pt-bar');
-  const show = pt.querySelector('.pt-show');
-  // A control that goes away while it has the keyboard hands it to the one that takes its place.
-  if (away) {
-    show.hidden = false;
-    if (bar.contains(document.activeElement)) show.focus();
-    bar.hidden = true;
-  } else {
-    bar.hidden = false;
-    if (show.contains(document.activeElement)) bar.focus();
-    show.hidden = true;
-  }
-}
-
-/* Puts the panel in what the render says (the pref, and not away): a panel the DOM has open while it should be shut (the pref was
-   changed on another session, or × is in force) is shut at once, and one that should be open but is not (a message brought the bar
-   back) is opened without the slide or the focus. A slide that is playing is left to finish. */
+/* Puts the panel in what the render says (the pref): a panel the DOM has open while it should be shut, or shut while it should be
+   open (the pref was changed on another session), is put right at once, without the slide or the focus. A slide that is playing is left to finish. */
 function ptSyncOpen(pt, open) {
   const panel = pt.querySelector('.pt-panel');
   const bar = pt.querySelector('.pt-bar');
@@ -232,7 +207,7 @@ function ptSyncOpen(pt, open) {
     panel.classList.remove('pt-opening');
     panel.toggleAttribute('inert', true);
     panel.hidden = true;
-    if (had) (bar.hidden ? pt.querySelector('.pt-show') : bar).focus();
+    if (had) bar.focus();
   }
   bar.toggleAttribute('inert', open);
   const expanded = String(open);
@@ -304,8 +279,8 @@ function personaTalkSyncSend() {
 /* Opens or collapses the panel; the choice is the browser's. Opening slides it up and moves the keyboard into it (the box, or the
    collapse button when the box is disabled), asks for the whole message again, and clears what was unread; the bar is inert meanwhile.
    Collapsing slides it down and only then hides it (`personaTalkFinishClose`), puts the keyboard on the bar at once, and a toggle
-   meanwhile ends in what `prefs` says. `instant` skips the slide (for ×). */
-function personaTalkToggle(open, { instant = false } = {}) {
+   meanwhile ends in what `prefs` says. */
+function personaTalkToggle(open) {
   const el = ptEl();
   const panel = el?.querySelector('.pt-panel');
   const bar = el?.querySelector('.pt-bar');
@@ -331,7 +306,7 @@ function personaTalkToggle(open, { instant = false } = {}) {
   }
   bar.toggleAttribute('inert', false);
   if (panel.contains(document.activeElement)) bar.focus();
-  if (instant || ptReduced() || panel.hidden) {
+  if (ptReduced() || panel.hidden) {
     personaTalkFinishClose();
   } else {
     panel.classList.remove('pt-opening');
@@ -352,43 +327,7 @@ function personaTalkFinishClose() {
   panel.classList.remove('pt-closing', 'pt-opening');
   panel.toggleAttribute('inert', true);
   panel.hidden = true;
-  if (had) {
-    const bar = ptEl().querySelector('.pt-bar');
-    (bar.hidden ? ptEl().querySelector('.pt-show') : bar).focus();
-  }
-}
-
-/* × : the panel collapses and the bar goes until the next message. Only the small 「<name> を表示」 button stays in the strip, which
-   keeps its height, so the terminal does not grow back and the person can still bring the box up when the agent waits for them.
-   The keyboard goes to the terminal. */
-function personaTalkDismiss() {
-  const el = ptEl();
-  const pt = el?.querySelector('.pt');
-  if (!pt || !ptShell) return;
-  ptDismissed.set(ptShell.draftKey, ptShell.msgId ?? '');
-  personaTalkToggle(false, { instant: true });
-  ptApplyAway(pt, true);
-  ptFocusAfterCollapse(pt);
-}
-
-/* The keyboard after the panel was collapsed or put away: the terminal, but not while it is ended (the reconnect placeholder covers it
-   and a focus there goes nowhere you can see), when it goes to what the strip shows instead. */
-function ptFocusAfterCollapse(pt) {
-  if (workTerm.term && workTerm.ended == null) return workTerm.term.focus();
-  const show = pt.querySelector('.pt-show');
-  (show.hidden ? pt.querySelector('.pt-bar') : show).focus();
-}
-
-/* 「<name> を表示」: the bar is back, collapsed, with the keyboard on it. */
-function personaTalkRestore() {
-  const el = ptEl();
-  const pt = el?.querySelector('.pt');
-  if (!pt || !ptShell) return;
-  ptDismissed.delete(ptShell.draftKey);
-  // Back collapsed: the pref may have been set to open on another session meanwhile.
-  personaTalkToggle(false, { instant: true });
-  ptApplyAway(pt, false);
-  pt.querySelector('.pt-bar').focus();
+  if (had) ptEl().querySelector('.pt-bar').focus();
 }
 
 /* Sends what is written in the panel to the session the shell was drawn for (`workSendCore` refuses when the terminal is not that
@@ -418,8 +357,6 @@ const personaTalkSendSafely = withEnter => personaTalkSend(withEnter)
 ptEl()?.addEventListener('click', e => {
   if (e.target.closest('[data-pt-bar]')) return personaTalkToggle(true);
   if (e.target.closest('[data-pt-collapse]')) return personaTalkToggle(false);
-  if (e.target.closest('[data-pt-close]')) return personaTalkDismiss();
-  if (e.target.closest('[data-pt-show]')) return personaTalkRestore();
   const b = e.target.closest('[data-pt-send]');
   if (b && !b.disabled) personaTalkSendSafely(b.dataset.ptSend === 'send' && ptEl().querySelector('[data-pt-send-enter]').checked);
 });
