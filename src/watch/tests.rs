@@ -560,7 +560,8 @@ fn search_reply(w: &World, variables: &Value) -> Value {
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
-/// What `advance` asks for each issue: nobody holds a worker slot.
+/// What `advance` asks for each issue: no worker process runs, so only a worktree whose worker is
+/// still starting holds a slot.
 fn fresh() -> (ProcessTable, i64) {
     (ProcessTable::fixed(Some(HashMap::new())), 1_000_000)
 }
@@ -700,6 +701,33 @@ fn picked_up_at(ctx: &Context, number: u64, status: Status) {
         task::NewTask {
             issue_url: Some(format!("https://github.com/acme/widget/issues/{number}")),
             status,
+            picked_up: Some(Box::new(task::PickedUpNew {
+                issue_updated_at: "2026-01-01T00:00:00Z".to_string(),
+                issue: task::PickedUpIssue {
+                    title: format!("Issue {number}"),
+                    ..Default::default()
+                },
+            })),
+            ..task::NewTask::default()
+        },
+        false,
+    )
+    .unwrap();
+}
+
+/// A picked-up task whose worktree holds a worker slot: the worker is still starting, as of the
+/// `now` of `fresh`.
+fn picked_up_holding_a_slot(ctx: &Context, dir: &std::path::Path, number: u64, status: Status) {
+    let worktree = dir.join(format!("wt-{number}"));
+    let marker = crate::registry::starting_marker_path(&worktree);
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(marker, format!("{{\"at\": {}}}", fresh().1)).unwrap();
+    task::create(
+        ctx,
+        task::NewTask {
+            issue_url: Some(format!("https://github.com/acme/widget/issues/{number}")),
+            status,
+            worktree: Some(worktree.to_string_lossy().into_owned()),
             picked_up: Some(Box::new(task::PickedUpNew {
                 issue_updated_at: "2026-01-01T00:00:00Z".to_string(),
                 issue: task::PickedUpIssue {
@@ -2732,6 +2760,36 @@ fn at_most_two_active_picked_up_tasks_and_ten_open_ones() {
     )
     .unwrap();
     let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+}
+
+#[test]
+fn tasks_at_the_pr_stage_do_not_count_as_active_even_while_their_workers_hold_slots() {
+    let (sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    picked_up_holding_a_slot(&ctx, &sandbox.state(), 101, Status::Pr);
+    picked_up_holding_a_slot(&ctx, &sandbox.state(), 102, Status::Pr);
+    let [(1, Move::Started { .. })] = &moves(advance_it(&ctx, &fake))[..] else {
+        panic!()
+    };
+}
+
+#[test]
+fn tasks_holding_worker_slots_count_as_active_unless_they_are_at_the_pr_stage() {
+    let (sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    picked_up_holding_a_slot(&ctx, &sandbox.state(), 101, Status::Dispatched);
+    picked_up_holding_a_slot(&ctx, &sandbox.state(), 102, Status::Dispatched);
+    let [(1, Move::Waiting)] = &moves(advance_it(&ctx, &fake))[..] else {
         panic!()
     };
 }

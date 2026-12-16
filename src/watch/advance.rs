@@ -528,6 +528,11 @@ impl Run<'_> {
     }
 
     /// How many picked-up tasks of this repository are open, and how many of those are active.
+    ///
+    /// A task at the PR stage is not active even while its worker still holds a slot: the worker
+    /// stays in its session to answer the review, but the task only waits on a person. If the PR
+    /// is sent back and the worker resumes, the count may briefly exceed `MAX_ACTIVE`, which is
+    /// accepted.
     fn load(
         &self,
         tasks: &[task::Task],
@@ -550,9 +555,10 @@ impl Run<'_> {
             .iter()
             .filter(|t| {
                 t.status == Status::Queued
-                    || t.worktree
-                        .as_deref()
-                        .is_some_and(|w| holds_worker_slot_with(table, Path::new(w), now))
+                    || (t.status != Status::Pr
+                        && t.worktree
+                            .as_deref()
+                            .is_some_and(|w| holds_worker_slot_with(table, Path::new(w), now)))
             })
             .count();
         (open.len(), active)

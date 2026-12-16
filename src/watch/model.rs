@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// How many picked-up tasks of one repository may be open (not done, not cancelled) at once.
 pub const MAX_OPEN: usize = 10;
-/// How many of those may be active at once: queued, or holding a worker slot.
+/// How many of those may be active at once: queued, or holding a worker slot. A task at the PR
+/// stage is not counted, as it only waits on a person.
 pub const MAX_ACTIVE: usize = 2;
 /// The start of the comment an earlier version of a watch posted to claim an issue; the watch's
 /// nonce follows. A watch no longer posts one, but still reads them: an issue claimed that way is

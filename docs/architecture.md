@@ -148,7 +148,7 @@ fixtures.
   given and the generation the hub judged under; the text is a file of its own that must agree with
   the record on both), and `advance` starts what was taken: under a try-lock of its own it judges the
   issue again as of now (visibility and access may have changed), counts the limits
-  (`MAX_OPEN` open and `MAX_ACTIVE` active picked-up tasks of the repository), checks that the
+  (`MAX_OPEN` open and `MAX_ACTIVE` active picked-up tasks of the repository; a task at the PR stage is not active), checks that the
   account can assign the issue (`viewerCanAssign`), saves the claim, assigns `@me` and reads the
   issue again: the assignee is the claim, and the watch writes no comment. The login it assigned
   is saved (`IssueRecord::assigned_as`, read only while `claiming` is set) as soon as the answer of
