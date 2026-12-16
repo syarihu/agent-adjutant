@@ -270,6 +270,7 @@ function dialogContext(extra = {}) {
       push: l => stack.add(l.key), layerEl: () => layer,
     },
     tocWire: () => {},
+    personaMoreWire: () => {},
     tocRedraw: (l, info, parts) => ctx.redrawn.push(parts),
     redrawn: [],
     taskDetailParts: (t, pick) => ({ head: 'h', body: JSON.stringify(pick) }),

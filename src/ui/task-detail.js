@@ -12,9 +12,10 @@ const TD_ICON = qcIcon;
 
 /* The frame of a dialog with a table of contents. It knows nothing about tasks, so another dialog can use it. `groups` are
    [{ key, icon, label, html }], `html` being markup the caller has built; `sub` is the strings of the line over the title, joined by
-   ` · `; `now` is one line under the title, left out when empty; `idPrefix` keeps the ids of two such dialogs apart. Returns the head
-   and the body for `dialogStack.push`. */
-function tocDialogHtml({ sub = [], title = '', now = '', groups = [], idPrefix = 'td' }) {
+   ` · `; `now` is one line under the title, left out when empty; `lead` is markup the caller has built that goes at the top of the content,
+   over the first group, with no entry in the table of contents (the 担当者 block); `idPrefix` keeps the ids of two such dialogs apart.
+   Returns the head and the body for `dialogStack.push`. */
+function tocDialogHtml({ sub = [], title = '', now = '', groups = [], idPrefix = 'td', lead = '' }) {
   const line = (sub || []).filter(Boolean).join(' · ');
   const head = `${line ? `<div class="qd-sub">${esc(line)}</div>` : ''}<h2 class="qd-title">${esc(title)}</h2>`
     + (now ? `<p class="td-now">${TD_ICON('schedule')}<span>${esc(now)}</span></p>` : '');
@@ -25,7 +26,7 @@ function tocDialogHtml({ sub = [], title = '', now = '', groups = [], idPrefix =
     return `<section class="td-group" data-td-group="${esc(g.key)}" aria-labelledby="${esc(id)}" tabindex="-1">`
       + `<h3 class="td-group-title" id="${esc(id)}">${TD_ICON(g.icon)}<span>${esc(g.label)}</span></h3>${g.html}</section>`;
   }).join('');
-  return { head, body: `<div class="td-split"><nav class="td-toc" aria-label="目次">${toc}</nav><div class="td-content">${sections}</div></div>` };
+  return { head, body: `<div class="td-split"><nav class="td-toc" aria-label="目次">${toc}</nav><div class="td-content">${lead}${sections}</div></div>` };
 }
 
 /* The index of the group the table of contents marks: the last whose top is at or above the top of the view (plus `offset`, so a

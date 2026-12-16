@@ -804,6 +804,8 @@ function mergeStates(listed, now) {
     sessions: [],
     hubs: carried.flatMap(slug => tag(boardStates[slug].data.hubs, slug)),
     pending: [],
+    // The characters of the personas the boards show, for the detail dialogs.
+    personaCharacters: Object.assign({}, ...parts.map(p => p.data.personaCharacters)),
     now,
     // One poll serves every board, so any board's word is the poll's: one that is failing first.
     prPoll: parts.map(p => p.data.prPoll).find(p => p?.error) || parts.map(p => p.data.prPoll).find(Boolean) || null,

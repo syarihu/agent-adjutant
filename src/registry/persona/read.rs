@@ -24,6 +24,16 @@ impl Personas {
         self.error = Some(error);
     }
 
+    /// The character of the pool item `key`, when one of the owners holds it and it has one (a
+    /// blank one is none). For the board's dialogs; the agent-facing tools read it from `of`.
+    pub fn character_of_key(&self, key: &str) -> Option<&str> {
+        self.by_owner
+            .values()
+            .find(|item| item.key == key)
+            .and_then(|item| item.character.as_deref())
+            .filter(|c| !c.trim().is_empty())
+    }
+
     /// The persona of `owner`; always `None` while the mode is off.
     pub fn of(&self, owner: &str) -> Option<&PoolItem> {
         self.by_owner.get(owner)

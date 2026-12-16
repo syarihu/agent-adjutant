@@ -467,7 +467,11 @@ function workHubWaitingHtml(h, s) {
 const workHubInfoHtml = (h, s) => {
   // The dialog shows the last message whole, in a box of its own; a no-op unless the message is cut.
   ensureLastMessage(s);
-  return workHubWaitingHtml(h, s) + (h.titleState ? `<div class="hub-title-tools">${hubTitleMarkHtml(h)}${hubTitleReadButtonHtml(h, hubPanelWakeBase(h))}${hubTitleWhyHtml(h)}</div>` : '')
+  return personaAssigneeHtml(h.persona, {
+    nwo: boards.find(b => b.slug === nav.board)?.nwo || state.repo || '', token: TOKEN, open: personaOpenKeys.has(`hubinfo:${nav.board}/${h.id}`),
+    character: personaCharacterOf(h.persona, state.personaCharacters),
+  })
+    + workHubWaitingHtml(h, s) + (h.titleState ? `<div class="hub-title-tools">${hubTitleMarkHtml(h)}${hubTitleReadButtonHtml(h, hubPanelWakeBase(h))}${hubTitleWhyHtml(h)}</div>` : '')
     // The button that expands a card is the panel's own; the dialog shows the whole text instead, so nothing answers it.
     + hubDetailHtml(h, s, { expanded: true }).replace(/<button[^>]*data-expand-open[\s\S]*?<\/button>/g, '');
 };
@@ -484,8 +488,9 @@ function openWorkHubInfo(hub, opener) {
   workHubInfo = { key, board: nav.board, id: hub.id, html, gone: false };
   dialogStack.push({
     key, title: `hub の詳細 — ${hubLabel(hub)}`, body: html, opener,
-    onClose: layer => { if (workHubInfo?.key === layer.key) workHubInfo = null; },
+    onClose: layer => { personaOpenKeys.delete(layer.key); if (workHubInfo?.key === layer.key) workHubInfo = null; },
   });
+  personaMoreWire(dialogStack.layerEl(key));
 }
 
 /* The dialog follows the page's state: its body is drawn again only when its markup changed and the focus is not in it, keeping where
@@ -500,12 +505,14 @@ function workTermDialogsFollow() {
   if (!hub) {
     if (state.now == null) return;
     info.gone = true;
-    layer.querySelectorAll('.qd-body button').forEach(x => { x.disabled = true; });
+    layer.querySelectorAll('.qd-body button:not([data-persona-more])').forEach(x => { x.disabled = true; });
     layer.querySelector('.qd-head')?.insertAdjacentHTML('afterend', '<p class="qd-gone" role="status">この hub は一覧にありません</p>');
     return;
   }
   const html = workHubInfoHtml(hub, hubSessionOf(hub));
   const body = layer.querySelector('.qd-body');
+  // Also when nothing is drawn: a dialog that was under another layer measures its text only now that it is shown.
+  if (!layer.hidden) personaMoreWire(body);
   if (html === info.html || (document.activeElement !== body && body.contains(document.activeElement))) return;
   const top = body.scrollTop;
   const open = [...body.querySelectorAll('details')].map(d => d.open);
@@ -514,6 +521,7 @@ function workTermDialogsFollow() {
   restoreLastMessageScrolls(body, msgTops);
   body.scrollTop = top;
   body.querySelectorAll('details').forEach((d, i) => { if (open[i] != null) d.open = open[i]; });
+  personaMoreWire(body);
   info.html = html;
 }
 
@@ -523,6 +531,8 @@ const WORK_HUB_OPENS_DIALOG = ['stop', 'close', 'reset', 'restart', 'add-session
 questionDialogEl().addEventListener('click', e => {
   const layer = e.target.closest?.('.qd-layer');
   if (!layer?.dataset.qdKey?.startsWith('hubinfo:') || !workHubInfo) return;
+  // The 担当者 block's own button is answered in task-detail-view.js, not by the hub panel.
+  if (e.target.closest('[data-persona-more]')) return;
   const info = workHubInfo;
   if (info.board !== nav.board) return note('hub の詳細', true, '別のボードに移ったため、ここからは操作できません');
   const hub = (state.hubs || []).find(h => h.id === info.id);
@@ -560,9 +570,10 @@ function openWorkParentDetail(p, opener) {
   workParentInfo = { key, board: nav.board, parentKey: p.key, parent: p, head, body, gone: false };
   dialogStack.push({
     key, cls: 'td-layer', head, body, opener,
-    onClose: layer => { tocPinned.delete(layer.key); if (workParentInfo?.key === layer.key) workParentInfo = null; },
+    onClose: layer => { tocPinned.delete(layer.key); personaOpenKeys.delete(layer.key); if (workParentInfo?.key === layer.key) workParentInfo = null; },
   });
   tocWire(dialogStack.layerEl(key));
+  personaMoreWire(dialogStack.layerEl(key));
 }
 
 /* The same follow as the hub dialog's: drawn again only when its markup changed (task-detail-view.js keeps the place, the open sections
@@ -577,7 +588,7 @@ function workParentDetailFollow() {
     // A document not read yet lists nothing: not the parent being gone.
     if (!work.doc) return;
     info.gone = true;
-    layer.querySelectorAll('.qd-body button').forEach(x => { x.disabled = true; });
+    layer.querySelectorAll('.qd-body button:not([data-persona-more])').forEach(x => { x.disabled = true; });
     layer.querySelector('.qd-head')?.insertAdjacentHTML('afterend', '<p class="qd-gone" role="status">この親タスクは、いまの一覧にありません（最後に表示した内容です）</p>');
     return;
   }

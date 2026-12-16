@@ -76,7 +76,13 @@ function taskDetailParts(task, pick = {}) {
     agent: sessionAgentLabel(own),
     agentTip: sessionAgentTip(own),
   };
+  const key = `detail:${nav.board}/${task.id}`;
   const frame = tocDialogHtml({
+    lead: personaAssigneeHtml(task.persona, {
+      nwo: board?.nwo || stateNow()?.repo || '', token: TOKEN, open: personaOpenKeys.has(key),
+      // On the card itself: from the response that supplied it, so never older than its persona.
+      character: typeof task.personaCharacter === 'string' ? task.personaCharacter : '',
+    }),
     sub: taskDetailSub(task, { repo: workRepoName(board?.nwo || ''), phase: agentLabel(agentColOf(task)) }),
     title: task.title || task.id,
     now: nowText,
@@ -143,8 +149,12 @@ function tocWire(layer) {
    scrolled to, which entry is current and which sections were open, and not while the focus is in something of the body other than the
    body itself or the table of contents. */
 function tocRedraw(layer, info, parts) {
-  if (parts.head === info.head && parts.body === info.body) return;
   const body = layer.querySelector('.qd-body');
+  if (parts.head === info.head && parts.body === info.body) {
+    // Nothing to draw, but a layer that was under another one measures its text only now that it is shown.
+    personaMoreWire(body);
+    return;
+  }
   const active = document.activeElement;
   const inside = active !== body && body.contains(active);
   const calm = inside && active.matches('[data-td-go], [data-td-group]');
@@ -164,6 +174,7 @@ function tocRedraw(layer, info, parts) {
   body.innerHTML = parts.body;
   for (const [key, d] of taskDetailFolds(body)) if (folds.has(key)) d.open = folds.get(key).open;
   body.scrollTop = top;
+  personaMoreWire(body);
   if (current) tocMark(layer, current);
   // What was drawn can be taller or shorter now: the entry follows unless the person chose one.
   if (!tocPinned.has(info.key)) tocSpy(layer);
@@ -218,9 +229,10 @@ function openTaskDetail(task, opener, section = null, recordId = null) {
     taskDetail = { key, board: nav.board, slug: task._slug || '', id: task.id, task, head, body, pick, gone: false };
     dialogStack.push({
       key, cls: 'td-layer', head, body, opener,
-      onClose: layer => { tocPinned.delete(layer.key); if (taskDetail?.key === layer.key) taskDetail = null; },
+      onClose: layer => { tocPinned.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) taskDetail = null; },
     });
     tocWire(dialogStack.layerEl(key));
+    personaMoreWire(dialogStack.layerEl(key));
   }
   const layer = dialogStack.layerEl(key);
   if (!fresh && tab && taskDetail?.key === key && taskDetail.pick[tab] !== recordId) {
@@ -345,5 +357,8 @@ function onTaskDetailCardLayerClick(e) {
   dialogStack.push({ key: `${what}:${layer.dataset.qdKey}`, opener: open, ...made.layer });
 }
 questionDialogEl().addEventListener('click', e => withPanelState(() => onTaskDetailCardLayerClick(e)), true);
+
+/* The button of the 担当者 block, in any dialog: it opens and closes the character where it is (persona.js). */
+questionDialogEl().addEventListener('click', personaMoreClick);
 
 registerView('task-detail', { render: () => taskDetailFollow() });
