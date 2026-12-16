@@ -119,6 +119,8 @@ function workSig(doc) {
   }));
   return {
     rates, ratesError: doc.rateLimits?.error,
+    // A character edited on its own redraws the 担当者 block of an open parent dialog.
+    personaCharacters: doc.personaCharacters,
     repos: (doc.repos || []).map(r => ({
       ...r,
       rows: (r.rows || []).map(x => ({ ...x, session: session(x.session) })),
@@ -2192,7 +2194,13 @@ function parentDetailParts(p) {
     const r = rowOf(c);
     return r?.session ? sessionState(r.session, { now: work.doc?.now, repo: p.repo.nwo, hubs: p.repo.hubs || [], sessions: [] }) : null;
   };
+  const key = `parent:${nav.board}/${p.key}`;
+  const persona = workParentPersona(p);
   return tocDialogHtml({
+    lead: personaAssigneeHtml(persona, {
+      nwo: p.repo?.nwo || '', token: TOKEN, open: personaOpenKeys.has(key),
+      character: personaCharacterOf(persona, work.doc?.personaCharacters),
+    }),
     sub: [workRepoName(p.repo?.nwo), p.number ? `親 Issue #${p.number}` : '', p.stacked ? 'stack' : ''],
     title: `${p.number ? `#${p.number} ` : ''}${p.title || p.key}`,
     now: workProgressText(p),

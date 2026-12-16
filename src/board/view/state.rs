@@ -1,5 +1,6 @@
 //! What the board reads: the state document and what it is joined from.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
@@ -14,6 +15,7 @@ use crate::task;
 
 use super::columns::{HumanCol, waits_on_person};
 use super::parents::{self, ParentGroup, ParentIssue};
+use super::persona::PersonaCard;
 use super::rate_limits::{RateLimitsState, rate_limits_of};
 use super::sessions::sessions_of;
 
@@ -27,6 +29,11 @@ pub struct BoardState {
     pub hub_name: String,
     pub hub: HubPresence,
     pub hubs: Vec<crate::mail::RepoHub>,
+    /// The character of each persona of the hubs this document shows, by
+    /// the persona's `key`, for the dialogs that show it to the person. Only the personas that
+    /// have one are in it, and an empty map says there is none (always sent, so an older copy of the
+    /// page's state never keeps a character the person has taken out): a row never carries it.
+    pub persona_characters: BTreeMap<String, String>,
     /// Whether the resident server serves this board, which is also what tells the page
     /// it lives under a path of its own.
     pub resident: bool,
@@ -185,6 +192,15 @@ pub struct TaskCard {
     /// `parent`. Absent when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_issue: Option<ParentIssue>,
+    /// The name and icon adjutant gave the session of this task, while persona mode is on and the
+    /// task has one. Only looked up, never assigned by a poll.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<PersonaCard>,
+    /// That persona's character, when its set gives one, for the task detail dialog. On the card
+    /// and not in a map of the document, so it is always from the response that supplied the
+    /// card and never older than the `persona` beside it. Not part of `PersonaCard`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona_character: Option<String>,
 }
 
 /// The parent-task hub a card on the repository's board belongs to.
@@ -466,6 +482,14 @@ pub fn state_with(
         },
     );
 
+    super::persona::attach_to_tasks(&mut tasks, &repo.slug, personas);
+    super::persona::attach_to_tasks(&mut hub_tasks, &repo.slug, personas);
+    let persona_characters = super::persona::characters_of(
+        personas,
+        hubs.iter()
+            .filter_map(|h| h.persona.as_ref().and_then(|p| p["key"].as_str())),
+    );
+
     let sessions = if with_sessions {
         sessions_of(
             server,
@@ -515,6 +539,7 @@ pub fn state_with(
             started_at: hub.started_at,
         },
         hubs,
+        persona_characters,
         resident: server.resident,
         pr_poll: server.pr_poll.as_ref().map(|p| p.health()),
         hub_start: Available {
@@ -709,7 +734,13 @@ pub fn with_records(
                 }
             }
             // Written on every card, finished ones too.
-            for key in ["waitsOnPerson", "ownerHub", "parentIssue"] {
+            for key in [
+                "waitsOnPerson",
+                "ownerHub",
+                "parentIssue",
+                "persona",
+                "personaCharacter",
+            ] {
                 t.extra.remove(key);
             }
             TaskCard {
@@ -719,6 +750,8 @@ pub fn with_records(
                 waits_on_person: false,
                 owner_hub: None,
                 parent_issue: None,
+                persona: None,
+                persona_character: None,
             }
         })
         .collect()

@@ -686,6 +686,7 @@ fn expected_work() -> Value {
       "now": "<now>",
       // The stub `gh` fails, so the owner is listed by name alone.
       "owners": [{"login": "acme"}],
+      "personaCharacters": {},
       "rateLimits": {
         "accounts": []
       },
@@ -1032,6 +1033,7 @@ fn expected_state(sessions: Value) -> Value {
       "ideConfigured": true,
       "main": "<tmp>/widget",
       "now": "<now>",
+      "personaCharacters": {},
       "prPoll": {
         "active": true,
         "error": null

@@ -25,6 +25,7 @@ const ctx = vm.createContext({
   STATE_LABEL: {}, permissionLabel: () => '',
   workHubWaitingHtml: () => '', hubTitleMarkHtml: () => '', hubTitleReadButtonHtml: () => '', hubTitleWhyHtml: () => '',
   hubPanelWakeBase: () => '',
+  personaAssigneeHtml: () => '', personaCharacterOf: () => '', personaOpenKeys: new Set(), boards: [], nav: { board: 'a' }, TOKEN: '',
   hubDetailHtml: (h, s, opts) => { detailCalls.push(opts); return '<p>before</p><button type="button" data-expand-open="lastmsg">x</button><p>after</p>'; },
 });
 vm.runInContext([

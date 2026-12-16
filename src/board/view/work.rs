@@ -9,7 +9,7 @@
 //! from several tabs at most, so the resident keeps the serialized document for a moment
 //! (`Resident::work_cache`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -23,7 +23,7 @@ use crate::task;
 
 use super::index::boards;
 use super::parents::ParentGroup;
-use super::persona::{PersonaCard, PersonaStatus, attach_to_work};
+use super::persona::{PersonaCard, PersonaStatus, attach_to_work, characters_of};
 use super::rate_limits::RateLimitsState;
 use super::state::{GateCard, Lines, TaskCard, state_with};
 
@@ -46,6 +46,10 @@ pub struct WorkState {
     /// person's folder cannot be read. Left out while the mode is off and nothing is wrong.
     #[serde(skip_serializing_if = "PersonaStatus::is_quiet")]
     pub personas: PersonaStatus,
+    /// The character of each hub persona this document shows (hub rows, parent-task hub sessions
+    /// and hubs), by the persona's `key`, for the parent dialog. Only those that have one; always
+    /// sent, so an empty map says there is none.
+    pub persona_characters: BTreeMap<String, String>,
 }
 
 /// One repository: the sessions that are listed with the task each is on, and what the page
@@ -269,6 +273,26 @@ pub fn work(resident: &Resident) -> WorkState {
         }
     }
     resident.owner_icons.want(&owners);
+    let persona_characters = characters_of(
+        &personas,
+        repos.iter().flat_map(|repo| {
+            let hubs = repo
+                .hubs
+                .iter()
+                .filter_map(|h| h.persona.as_ref().and_then(|p| p["key"].as_str()));
+            // Only the hubs' rows: a worker's character is on its task card, and the parent dialog reads a hub's.
+            let rows = repo
+                .rows
+                .iter()
+                .filter(|r| r.session.kind == "hub")
+                .filter_map(|r| r.persona.as_ref().map(|p| p.key.as_str()));
+            let sessions = repo
+                .hub_sessions
+                .iter()
+                .filter_map(|h| h.persona.as_ref().map(|p| p.key.as_str()));
+            hubs.chain(rows).chain(sessions)
+        }),
+    );
     WorkState {
         now: crate::infra::clock::now_secs(),
         rate_limits: rate_limits.unwrap_or_default(),
@@ -276,6 +300,7 @@ pub fn work(resident: &Resident) -> WorkState {
         owners: resident.owner_icons.look(&owners),
         running_emulators: running_emulators(resident.emulators_dir.as_deref()),
         personas: PersonaStatus::of(&personas),
+        persona_characters,
     }
 }
 
