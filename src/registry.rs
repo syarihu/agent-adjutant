@@ -72,9 +72,9 @@ pub use unregister::*;
 pub use whole_last_message::*;
 
 // For the tests outside `registry` that write record fixtures (the inbox tests,
-// `board/tests.rs`).
+// `board/tests.rs`, the watch tests).
 #[cfg(test)]
-pub(crate) use store::{boards_dir, hub_record_path, worker_record_path};
+pub(crate) use store::{boards_dir, hub_record_path, starting_marker_path, worker_record_path};
 
 #[cfg(test)]
 mod tests;
