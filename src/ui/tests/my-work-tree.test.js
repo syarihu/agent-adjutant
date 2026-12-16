@@ -1762,6 +1762,25 @@ test('a hub row with a persona carries the hub icon glyph as its badge', () => {
   assert.ok(lead.includes('ちくわ'));
 });
 
+test('a hub row with a persona has a crown and no 担当 tag, a worker row has the tag and no crown, and a row with none has neither', () => {
+  const persona = { key: 'builtin:3', name: 'やかん', nameEn: 'yakan', icon: { shape: 'hexagon', color: 'teal' } };
+  const hub = p => run('workRowHtml(r)', { r: { ...hubItem(), persona: p } });
+  const worker = p => run('workRowHtml(r)', { r: { ...hubItem({}, { isHub: false, id: 'k', key: 'k', st: 'working' }), task: { id: 't1', title: 'T' }, persona: p, s: { present: true, agent: 'claude', agentSession: {} } } });
+  const hubHtml = hub(persona);
+  assert.ok(hubHtml.includes('<span class="wk-ava-crown" aria-hidden="true"><span class="material-symbols-outlined">crown</span></span>'), hubHtml);
+  assert.ok(!hubHtml.includes('wk-ava-tag'));
+  const workerHtml = worker(persona);
+  assert.ok(workerHtml.includes('<span class="wk-ava-tag">担当</span>'), workerHtml);
+  assert.ok(!workerHtml.includes('wk-ava-crown'));
+  // The tag comes after the name, inside the avatar, and the crown is inside the ring.
+  assert.ok(workerHtml.indexOf('wk-ava-name') < workerHtml.indexOf('wk-ava-tag'));
+  assert.ok(hubHtml.indexOf('wk-ava-ring') < hubHtml.indexOf('wk-ava-crown') && hubHtml.indexOf('wk-ava-crown') < hubHtml.indexOf('wk-ava-name'));
+  // Neither is a control: a row stays one button.
+  for (const html of [hubHtml, workerHtml]) assert.strictEqual((html.match(/<button/g) || []).length, 1);
+  // With no persona the rows are as they were.
+  for (const html of [hub(null), worker(null)]) assert.ok(!html.includes('wk-ava-crown') && !html.includes('wk-ava-tag') && !html.includes('担当'), html);
+});
+
 test('the folded hub chip says the hub\'s name in its label as well as beside it', () => {
   const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
   const html = run('workHubChipsHtml([c], "acme/a", true)', { c: { ...chip('own', false), persona } });

@@ -69,6 +69,28 @@ test('a row with things beside it is toned as one container, so its count, fold 
   assert.ok([...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some(m => /^\.wk-hubhead > \.wk-band-row/.test(m[1].trim()) && /background:\s*transparent/.test(m[2])));
 });
 
+test('what a hub runs is indented by a fixed amount, not by the text column a persona widens, and hangs on a tree line', () => {
+  const kids = ruleOf('.wk-kids') || '';
+  assert.match(kids, /margin-left:\s*24px/);
+  assert.doesNotMatch(kids, /--wk-text-col/);
+  const card = ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)') || '';
+  assert.match(card, /border:\s*1px solid var\(--wk-rule\)/, 'each child is a card');
+  assert.ok(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::before'), 'each child draws its piece of the tree line');
+  assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::after') || '', /content:\s*none/, 'a card has no rule between rows');
+  assert.ok(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row):last-child::before'), 'the last child ends the line');
+  assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row):first-child::before') || '', /top:\s*-9px/, 'the first child\'s stroke reaches up onto the hub card\'s border');
+});
+
+test('the hub that heads a group is a card in the warning tone, and selection still tones it', () => {
+  assert.match(ruleOf('.wk-hubhead') || '', /border:\s*1px solid color-mix\(in srgb, var\(--md-sys-color-warning\) 60%, transparent\)/);
+  assert.match(ruleOf('#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"]))') || '', /background:\s*var\(--wk-hub-bg\)/);
+  assert.match(ruleOf('.wk-hubhead .wk-count') || '', /color:\s*var\(--md-sys-color-on-surface-variant\)/, 'the count reads on the tint');
+  assert.match(ruleOf('.wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count') || '', /color:\s*inherit/);
+  assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active))') || '', /transform:\s*none/, 'a pressed kid card does not scale, or its tree line would break');
+  assert.match(ruleOf('#wk-groups .wk-kids > .wk-band-row .wk-row:active') || '', /transform:\s*none/);
+  assert.match(ruleOf('#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active)') || '', /var\(--md-sys-state-pressed\)/, 'a selected hub still shows the press, with the shrink off');
+});
+
 test('the count of a hub that heads a group is as wide as the fold that takes its place on hover', () => {
   const count = ruleOf('.wk-hubhead .wk-count') || '';
   const fold = ruleOf('.wk-fold') || '';

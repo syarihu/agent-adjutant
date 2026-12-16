@@ -376,7 +376,11 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-clean-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 /* A hub that heads a group: its row, then its count and fold at the right end, in line with the row's first line (its icon), so lines
    under the row (unread requests, why a wake typed nothing) do not pull them down; the tasks it runs are indented under its text. */
-.wk-hubhead { display: flex; align-items: flex-start; min-width: 0; }
+.wk-hubhead {
+  display: flex; align-items: flex-start; min-width: 0;
+  --wk-hub-bg: color-mix(in srgb, var(--md-sys-color-warning) 8%, var(--md-sys-color-surface));
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-warning) 60%, transparent);
+}
 .wk-hubhead > .wk-head { display: contents; }
 .wk-hubhead .wk-fold { order: 4; margin: 8px 4px 0 0; }
 .wk-hubhead > :is(.wk-band-row, .wk-row) { order: 2; flex: 1; min-width: 0; }
@@ -385,10 +389,46 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 #wk-groups .wk-hubhead:not(:has(.wk-count)) > :is(.wk-band-row, .wk-row) { margin-right: 32px; }
 .wk-hubhead .wk-sum { order: 3; margin: 13px 6px 0 0; }
 /* The count is as wide as the fold, so the fold that takes its place on hover covers it and stays inside the head. */
-.wk-hubhead .wk-count { order: 3; margin: 12px 4px 0 0; padding: 0; min-width: 28px; background: transparent; font: var(--md-sys-typescale-label-large); color: var(--md-sys-color-outline); }
+.wk-hubhead .wk-count { order: 3; margin: 12px 4px 0 0; padding: 0; min-width: 28px; background: transparent; font: var(--md-sys-typescale-label-large); color: var(--md-sys-color-on-surface-variant); }
 /* On the selected head's tone the quiet outline colour would not read: the count takes the tone's text colour, as the row's text does. */
 .wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count { color: inherit; }
-.wk-kids { margin-left: calc(var(--wk-text-col) - 8px); }
+/* The hub that heads a group is a card with a gold edge and a light gold tint (the warning role, set on .wk-hubhead above), so it reads as
+   the head of what is under it. Hover, press and selection keep that tint under their tone (the selected head draws secondary-container, as every selected row does).
+   The ID outweighs the container rules above, which tone the head with a bare overlay. */
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])) { background: var(--wk-hub-bg); }
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), var(--wk-hub-bg)); }
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):has(.wk-row:active) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), var(--wk-hub-bg)); }
+/* The hub card keeps its size on press, so its bottom edge stays joined to the tree line hung under it; the tone says the press. */
+#wk-groups .wk-hubhead:has(.wk-row:active) { transform: none; }
+#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active) { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container)); }
+/* What a hub runs: a small fixed indent, the same with a persona and without (it does not follow the text column, which a persona widens),
+   and each child is a card hung on a thin tree line. The line is the child's ::before, left of its card: a vertical stroke the height of the
+   card and the gap around it, and a short branch to the card's middle (a gradient, so one pseudo-element draws both). The last child's
+   stroke stops at its branch, so the line ends there (an L). The card's own rule between rows (::after) is not drawn here: a card has its
+   edge. The line is the rule colour and sits outside the card, so the unread dot (inside the card's corner) and the card's tone are clear of it. */
+/* The line stands 12px in from the hub card's edge (the indent and the card's border, less the branch), on the flat of the card's bottom edge
+   rather than in its rounded corner, and the first child's stroke reaches 2px further up, over its own border and onto the hub card's, so the two meet. */
+.wk-kids { margin-left: 24px; padding-top: 6px; }
+#wk-groups .wk-kids > :is(.wk-row, .wk-band-row) {
+  position: relative; margin-bottom: 6px;
+  border: 1px solid var(--wk-rule); border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container);
+}
+#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::after { content: none; }
+#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::before {
+  content: ''; position: absolute; left: -13px; top: -7px; bottom: -7px; width: 13px; pointer-events: none;
+  border-left: 1px solid var(--wk-rule);
+  background: linear-gradient(var(--wk-rule), var(--wk-rule)) left center / 100% 1px no-repeat;
+}
+#wk-groups .wk-kids > :is(.wk-row, .wk-band-row):first-child::before { top: -9px; }
+#wk-groups .wk-kids > :is(.wk-row, .wk-band-row):last-child::before { bottom: calc(50% - 1px); background-position: left bottom; }
+#wk-groups .wk-kids > :is(.wk-row:hover, .wk-band-row:hover) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), var(--md-sys-color-surface-container)); }
+#wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active)) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), var(--md-sys-color-surface-container)); transform: none; }
+/* The press shrink would scale the card's ::before with it and break the tree line, so a kid card keeps its size and shows only the tone. */
+#wk-groups .wk-kids > .wk-band-row .wk-row:active { transform: none; }
+#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"])) { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-radius: var(--md-shape-corner-md); }
+#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"])):hover { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-hover), var(--md-sys-color-secondary-container)); }
+/* With the shrink off, the press on a selected card is told by its tone alone: the pressed state over the selection's colour. */
+#wk-groups .wk-kids > :is(.wk-row[aria-current="true"]:active, .wk-band-row:has(.wk-row[aria-current="true"]:active)) { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container)); }
 /* Requests waiting unread in a hub's inbox: a line of its own under the row, in the warning tone, with the button that starts the hub. */
 .wk-inbox-req { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 8px 4px 36px; padding: 4px 8px;
   border-radius: 8px; font-size: 11.5px; background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
@@ -838,15 +878,30 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 @media (prefers-reduced-motion: reduce) { .wk-ava .wk-glyph-in { animation: none !important; } }
 .wk-ava-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 12px; line-height: 1.2; color: var(--md-sys-color-on-surface); font-weight: 600; }
 .wk-row[aria-current="true"] .wk-ava-name { color: inherit; }
+/* A hub's crown, on the icon's top right (its badge is at the bottom right): a small gold disc edged in the surface colour, as the badge is. */
+.wk-ava-crown {
+  position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+  border: 2px solid var(--md-sys-color-surface); border-radius: 50%; box-sizing: content-box;
+  background: var(--md-sys-color-warning); color: var(--md-sys-color-on-warning); line-height: 1;
+}
+.wk-ava-crown .material-symbols-outlined { font-size: 14px; font-variation-settings: 'FILL' 1; }
+/* 担当 under a worker's name says whose work the row is; it is shown only under a hub, where the row hangs on its tree line. */
+.wk-ava-tag { display: none; padding: 0 6px; border-radius: var(--md-shape-corner-full, 999px); background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); font: var(--md-sys-typescale-label-small); line-height: 16px; white-space: nowrap; }
+.wk-kids .wk-ava-tag { display: inline-block; }
+.wk-row[aria-current="true"] .wk-ava-tag { background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); }
 /* The text beside an avatar has less room: the context reading may wrap and its bar shrink, and never reaches into the action column. */
 .wk-row.has-ava .wk-ctx { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; white-space: normal; }
 .wk-row.has-ava .wk-ctx-bar { width: 28px; }
 @container wklist (max-width: 290px) {
   .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
   .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-ava-crown { width: 16px; height: 16px; top: -5px; right: -5px; }
+  .wk-ava-crown .material-symbols-outlined { font-size: 11px; }
   .wk-row.has-ava .wk-ctx-bar { width: 20px; }
 }
 @media (max-width: 720px) {
   .wk-row.has-ava, .wk-band-row:has(> .wk-row.has-ava), .wk-hubgrp:has(.wk-hubhead .wk-row.has-ava) { --ava-col: 52px; --ava: 36px; }
   .wk-row .wk-ava .wk-glyph { width: 18px; height: 18px; font-size: 12px; right: -5px; bottom: -5px; }
+  .wk-ava-crown { width: 16px; height: 16px; top: -5px; right: -5px; }
+  .wk-ava-crown .material-symbols-outlined { font-size: 11px; }
 }
