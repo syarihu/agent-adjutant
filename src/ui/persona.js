@@ -57,11 +57,15 @@ const personaTip = persona => personaName(persona) ? `（${personaName(persona)}
 
 /* The big form on a 「いまの仕事」 row: the icon in a ring that the row's state colours (the stylesheet, by `state`), the status glyph
    (`badge`, markup the caller made, with its own label) as a badge on its corner, and the name under it as text. The icon is decoration
-   and the name is what reads, so the row's button keeps its name. '' for a session with no persona: its row is drawn as it was. */
-function personaAvatarHtml(persona, badge, token = '', state = '') {
+   and the name is what reads, so the row's button keeps its name. '' for a session with no persona: its row is drawn as it was.
+   `crown` puts a crown on the icon's other corner, which marks a hub; it is decoration like the icon. `tag` adds 担当 under the name,
+   which marks a worker: it is text the row's name reads out, and the stylesheet shows it only for a row under a hub. */
+function personaAvatarHtml(persona, badge, token = '', state = '', crown = false, tag = false) {
   const name = personaName(persona);
   if (!name) return '';
-  return `<span class="wk-ava ${esc(state)}" title="${esc(`${name} — ${PERSONA_TIP}`)}"><span class="wk-ava-ring">${personaIconHtml(persona, token)}${badge}</span><span class="wk-ava-name">${esc(name)}</span></span>`;
+  const crownHtml = crown ? '<span class="wk-ava-crown" aria-hidden="true"><span class="material-symbols-outlined">crown</span></span>' : '';
+  const tagHtml = tag ? '<span class="wk-ava-tag">担当</span>' : '';
+  return `<span class="wk-ava ${esc(state)}" title="${esc(`${name} — ${PERSONA_TIP}`)}"><span class="wk-ava-ring">${personaIconHtml(persona, token)}${badge}${crownHtml}</span><span class="wk-ava-name">${esc(name)}</span>${tagHtml}</span>`;
 }
 
 /* ── 担当者: the persona of a task or a hub, as the detail dialogs show it ──────────────────────────────────────────────────────────────

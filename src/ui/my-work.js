@@ -827,7 +827,7 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const glyph = r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind) : workGlyphHtml(st, '', null, pKind);
   // With a persona the avatar takes the glyph's place and carries it as a badge; without one the row is what it was.
   const badge = r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind, true) : workGlyphHtml(st, '', null, pKind, true);
-  const ava = personaAvatarHtml(r.persona, badge, TOKEN, st);
+  const ava = personaAvatarHtml(r.persona, badge, TOKEN, st, !!r.isHub, !r.isHub);
   return `<button type="button" class="wk-row ${st}${ava ? ' has-ava' : ''}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data))}">
     ${todoUnseenDot(r.cls === 'new')}${ava || glyph}<span class="wk-main">
       ${agentLine ? `<span class="wk-agent">${agentLine}</span>` : ''}
