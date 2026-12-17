@@ -626,3 +626,23 @@ fn talk_entry_without_notice_field_deserializes_with_none() {
     assert_eq!(entry.kind, TalkKind::Notice);
     assert_eq!(entry.notice, None);
 }
+
+#[test]
+fn a_notice_value_from_a_newer_binary_still_reads_and_survives_an_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let future = format!(
+        r#"{{"seq":1,"at":{T0},"kind":"notice","text":"Some later prompt","notice":"handedover"}}"#
+    );
+    std::fs::create_dir_all(agent_talk_path(root, "s1").parent().unwrap()).unwrap();
+    std::fs::write(agent_talk_path(root, "s1"), format!("{future}\n")).unwrap();
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].kind, TalkKind::Notice);
+    assert_eq!(read.entries[0].notice, Some(NoticeKind::Other));
+
+    record(root, &prompt_event("s1", true, Some("Next prompt"), T0 + 5));
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    assert_eq!(raw.lines().next(), Some(future.as_str()));
+}

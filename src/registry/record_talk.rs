@@ -41,6 +41,10 @@ pub enum NoticeKind {
     Started,
     /// A fixed resume or checkpoint prompt adjutant sent when resuming a session.
     Resumed,
+    /// A value written by a newer binary: the entry is still read, and its line is kept verbatim
+    /// on the next append (rule 10).
+    #[serde(other)]
+    Other,
 }
 
 /// One line of `agent-sessions/talk/<session id>.jsonl`.
