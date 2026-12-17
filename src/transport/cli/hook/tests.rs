@@ -1650,3 +1650,41 @@ fn claude_stop_keeps_pre_tool_text_when_final_message_is_not_flushed_yet() {
         }]
     );
 }
+
+#[test]
+fn a_stop_on_a_message_that_ran_a_tool_leaves_out_only_the_text_stop_carries() {
+    let dir = tempfile::tempdir().unwrap();
+    // The turn ends on the message that ran a tool (cut short): Stop's own message is that text.
+    let transcript = write_transcript(
+        dir.path(),
+        "cut-short.jsonl",
+        &[
+            serde_json::json!({"type": "user", "message": {"role": "user", "content": "Go."}}),
+            serde_json::json!({
+                "type": "assistant", "uuid": "u-1",
+                "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "First look."}]}
+            }),
+            serde_json::json!({
+                "type": "assistant", "uuid": "u-2",
+                "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}
+            }),
+            serde_json::json!({
+                "type": "assistant", "uuid": "u-3",
+                "message": {"id": "msg_2", "role": "assistant", "content": [{"type": "text", "text": "Trying once more."}]}
+            }),
+            serde_json::json!({
+                "type": "assistant", "uuid": "u-4",
+                "message": {"id": "msg_2", "role": "assistant", "content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {}}]}
+            }),
+        ],
+    );
+    let mut payload = claude_with_transcript("stop", &transcript);
+    payload["last_assistant_message"] = Value::from("Trying once more.");
+    let texts: Vec<String> = event(&payload)
+        .unwrap()
+        .turn_texts
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(texts, ["First look."]);
+}

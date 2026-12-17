@@ -225,10 +225,10 @@ fn claude_event(
     let agent_id = text(payload, "agent_id");
     let turn_texts = match (&hook, agent_id.is_none(), text(payload, "transcript_path")) {
         (HookEvent::Stop { .. }, true, Some(path)) => {
-            claude_transcript_turn_texts(Path::new(&path), true)
+            claude_transcript_turn_texts(Path::new(&path), true, last_message(payload).as_deref())
         }
         (HookEvent::PostToolUse | HookEvent::PostToolUseFailure, true, Some(path)) => {
-            claude_transcript_turn_texts(Path::new(&path), false)
+            claude_transcript_turn_texts(Path::new(&path), false, None)
         }
         _ => Vec::new(),
     };
@@ -914,8 +914,13 @@ fn is_real_user_entry(value: &Value) -> bool {
 /// message are omitted because `Stop` carries them in `last_assistant_message` — but only when
 /// that final message is actually present in the transcript: for a `message.id`-grouped message,
 /// none of its entries may hold a `tool_use` block; for the no-`message.id` fallback, the last
-/// assistant entry must itself be a text entry with no `tool_use`.
-fn claude_transcript_turn_texts(path: &Path, drop_final_message: bool) -> Vec<TurnText> {
+/// assistant entry must itself be a text entry with no `tool_use`. When the last message holds a
+/// `tool_use`, only its texts equal to `final_text` (the payload's last message) are omitted.
+fn claude_transcript_turn_texts(
+    path: &Path,
+    drop_final_message: bool,
+    final_text: Option<&str>,
+) -> Vec<TurnText> {
     let Some(tail) = read_transcript_tail(path) else {
         return Vec::new();
     };
@@ -1003,11 +1008,21 @@ fn claude_transcript_turn_texts(path: &Path, drop_final_message: bool) -> Vec<Tu
             Some(id) if !tool_use_msg_ids.contains(&id) => {
                 collected.retain(|(msg_id, _)| msg_id.as_deref() != Some(id.as_str()));
             }
-            Some(_) => {}
+            // The last message ran a tool, so the final one is not in the transcript yet, unless
+            // the turn ended on that message (cut short): then `Stop` carries its text itself.
+            Some(id) => collected.retain(|(msg_id, item)| {
+                msg_id.as_deref() != Some(id.as_str()) || Some(item.text.as_str()) != final_text
+            }),
             None if last.has_text && !last.has_tool_use => {
                 collected.pop();
             }
-            None => {}
+            None => {
+                if last.has_text
+                    && collected.last().map(|(_, item)| item.text.as_str()) == final_text
+                {
+                    collected.pop();
+                }
+            }
         }
     }
 
