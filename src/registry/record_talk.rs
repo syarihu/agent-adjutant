@@ -1,4 +1,4 @@
-//! Recording a session's conversation log (prompts, tool runs, and replies) alongside its row.
+//! Recording a session's conversation log (prompts, notices, tool runs, and replies) alongside its row.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -19,8 +19,13 @@ pub const TALK_MAX_BYTES: usize = 512 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TalkKind {
+    /// A prompt typed by the user.
     Prompt,
+    /// A system-injected notification prompt (sub-agent hand-back or background task completion).
+    Notice,
+    /// A tool invocation summary.
     Tool,
+    /// A reply from the agent.
     Reply,
 }
 
@@ -76,8 +81,17 @@ fn non_blank(text: Option<&str>) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// Append `event` to the session's conversation log when it carries a prompt, tool run, or reply
-/// of the session itself. Called from `record_agent_event_with` while the row's lock is held.
+/// Whether a `UserPromptSubmit` prompt text is a Claude Code injected notification
+/// (`<task-notification>` or `<agent-message ...>` / `<agent-message>`).
+pub(crate) fn is_notice_prompt(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("<task-notification>")
+        || trimmed.starts_with("<agent-message ")
+        || trimmed.starts_with("<agent-message>")
+}
+
+/// Append `event` to the session's conversation log when it carries a prompt, notice, tool run, or
+/// reply of the session itself. Called from `record_agent_event_with` while the row's lock is held.
 pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String> {
     if from_subagent(event) {
         return Ok(());
@@ -86,7 +100,14 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         HookEvent::UserPromptSubmit {
             typed: true,
             prompt,
-        } => non_blank(prompt.as_deref()).map(|text| (TalkKind::Prompt, text, false)),
+        } => non_blank(prompt.as_deref()).map(|text| {
+            let kind = if is_notice_prompt(&text) {
+                TalkKind::Notice
+            } else {
+                TalkKind::Prompt
+            };
+            (kind, text, false)
+        }),
         HookEvent::PostToolUse => {
             non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, false))
         }

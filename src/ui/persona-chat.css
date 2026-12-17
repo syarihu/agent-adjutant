@@ -369,6 +369,24 @@
 }
 .pc-tool-item.pc-tool-failed { color: var(--md-sys-color-error); }
 .pc-tool-item-text { min-width: 0; }
+.pc-notice-row .pc-tool-chev { margin-left: auto; }
+.pc-notice-full {
+  margin: 4px 0 2px;
+  padding: 6px 10px;
+  max-height: 320px;
+  overflow: auto;
+  border-left: 2px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: 0 var(--md-shape-corner-sm) var(--md-shape-corner-sm) 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.pc-notice-full[hidden] { display: none; }
 
 /* ── Empty / loading / error states ── */
 .pc-state-note {

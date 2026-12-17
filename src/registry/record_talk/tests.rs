@@ -493,3 +493,67 @@ fn sweep_removes_logs_older_than_seven_days_and_keeps_fresh_logs_of_removed_rows
     assert!(stray.exists());
     drop(held);
 }
+
+#[test]
+fn is_notice_prompt_matches_leading_notification_tags_only() {
+    assert!(is_notice_prompt(
+        "<task-notification>\n<status>completed</status>\n</task-notification>"
+    ));
+    assert!(is_notice_prompt(
+        "  \n\t<task-notification>done</task-notification>"
+    ));
+    assert!(is_notice_prompt(
+        r#"<agent-message from="worker-1">report</agent-message>"#
+    ));
+    assert!(is_notice_prompt("   <agent-message>report</agent-message>"));
+    assert!(!is_notice_prompt(
+        "<agent-messages>not a notice</agent-messages>"
+    ));
+    assert!(!is_notice_prompt(
+        "Check the <task-notification> output please"
+    ));
+    assert!(!is_notice_prompt("Plain user prompt"));
+    assert!(!is_notice_prompt("   "));
+}
+
+#[test]
+fn notification_prompts_are_logged_as_notice_while_mid_text_mentions_stay_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let task_notice = "<task-notification>\n<task-id>task-42</task-id>\n<status>completed</status>\n<summary>Background command \"run unit tests\" completed (exit code 0)</summary>\n</task-notification>";
+    let agent_notice =
+        "<agent-message from=\"sub-7\">\nFinal report from helper.\n</agent-message>";
+    let plain_mention = "Please parse <task-notification> entries in the log";
+
+    record(root, &prompt_event("s1", true, Some(task_notice), T0));
+    record(root, &prompt_event("s1", true, Some(agent_notice), T0 + 5));
+    record(
+        root,
+        &prompt_event("s1", true, Some(plain_mention), T0 + 10),
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str, bool)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str(), e.failed))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Notice, task_notice, false),
+            (TalkKind::Notice, agent_notice, false),
+            (TalkKind::Prompt, plain_mention, false),
+        ]
+    );
+
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains(r#""kind":"notice""#));
+    assert!(!lines[0].contains("failed"));
+    assert!(lines[1].contains(r#""kind":"notice""#));
+    assert!(!lines[1].contains("failed"));
+    assert!(lines[2].contains(r#""kind":"prompt""#));
+}
