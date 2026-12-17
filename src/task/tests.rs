@@ -3755,14 +3755,16 @@ fn note_persona_appends_once_in_order_and_leaves_updated_at_untouched() {
 }
 
 #[test]
-fn note_persona_rejects_missing_task_bad_id_and_empty_key() {
+fn note_persona_ignores_missing_task_and_rejects_bad_input_or_corrupt_record() {
     let (_sandbox, ctx) = hub();
     let task = saved_task(&ctx);
 
-    assert!(note_persona(&ctx.state, &ctx.repo.slug, "missing", "kuri").is_err());
+    assert!(!note_persona(&ctx.state, &ctx.repo.slug, "missing", "kuri").unwrap());
     assert!(note_persona(&ctx.state, &ctx.repo.slug, "../escape", "kuri").is_err());
     assert!(note_persona(&ctx.state, &ctx.repo.slug, &task.id, "").is_err());
     assert!(note_persona(&ctx.state, &ctx.repo.slug, &task.id, "   ").is_err());
+    std::fs::write(record_path(&ctx, "broken"), "{oops").unwrap();
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, "broken", "kuri").is_err());
     assert!(
         get(&ctx.state, &ctx.repo.slug, &task.id)
             .unwrap()

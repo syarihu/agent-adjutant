@@ -4,9 +4,9 @@ use super::*;
 
 /// Record `key` on task `id` under hub `slug` if it is not already listed.
 ///
-/// Returns whether the record was written. Leaves `updated_at` untouched so recording a persona
-/// does not reorder tasks by last activity. A missing task or bad input is an error; the caller
-/// decides whether to ignore it.
+/// Returns whether the record was written (`Ok(false)` if already listed or if the task record
+/// does not exist). Leaves `updated_at` untouched so recording a persona does not reorder tasks
+/// by last activity. Bad input or an unreadable/unwritable record is an error.
 pub fn note_persona(root: &Path, slug: &str, id: &str, key: &str) -> Result<bool, String> {
     if key.trim().is_empty() {
         return Err("persona key is empty".to_string());
@@ -22,11 +22,16 @@ pub fn note_persona(root: &Path, slug: &str, id: &str, key: &str) -> Result<bool
     if !crate::infra::fs::record_exists(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?
     {
-        return Err(format!("no such task: {id}"));
+        return Ok(false);
     }
     // Under the task's lock, like `task::update`: a whole-record write racing another would undo
     // whichever landed first.
     let _lock = store::lock_at(root, slug, id)?;
+    if !crate::infra::fs::record_exists(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+    {
+        return Ok(false);
+    }
     let mut task = store::load(root, slug, id)?;
     if task.personas.iter().any(|existing| existing == key) {
         return Ok(false);

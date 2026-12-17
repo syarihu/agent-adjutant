@@ -5,6 +5,7 @@
 //! that the names are kept whichever of them is up. Only one process acts on a state directory at a
 //! time: a round takes a lock without waiting and is skipped when another holds it.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::board::personas::{assign_live_personas, record_task_personas, sweep_personas};
@@ -44,19 +45,36 @@ pub fn round(root: &std::path::Path) -> Round {
         }
     }
     // The server's log is where a background job reports. Record before sweeping so a task that
-    // finished since the last round keeps its persona, and again after assigning so a name given
-    // in this round is recorded at once.
-    if let Err(e) = record_task_personas(root) {
-        eprintln!("personas: not recorded: {e}");
-    }
-    if let Err(e) = sweep_personas(root) {
-        eprintln!("personas: not swept: {e}");
+    // finished since the last round keeps its persona: if recording fails outright, skip the sweep
+    // so unrecorded assignments stay in the book; otherwise keep any individual owners whose
+    // record failed. Record again after assigning so a name given in this round is recorded at
+    // once.
+    match record_task_personas(root) {
+        Ok(recorded) => {
+            if !recorded.failed.is_empty() {
+                eprintln!("personas: not recorded: {}", recorded.errors.join("; "));
+            }
+            let keep: HashSet<String> = recorded.failed.into_iter().collect();
+            if let Err(e) = sweep_personas(root, &keep) {
+                eprintln!("personas: not swept: {e}");
+            }
+        }
+        Err(e) => {
+            eprintln!("personas: not recorded: {e}");
+        }
     }
     if let Err(e) = assign_live_personas(root) {
         eprintln!("personas: not assigned: {e}");
     }
-    if let Err(e) = record_task_personas(root) {
-        eprintln!("personas: not recorded: {e}");
+    match record_task_personas(root) {
+        Ok(recorded) => {
+            if !recorded.failed.is_empty() {
+                eprintln!("personas: not recorded: {}", recorded.errors.join("; "));
+            }
+        }
+        Err(e) => {
+            eprintln!("personas: not recorded: {e}");
+        }
     }
     Round::Done
 }
