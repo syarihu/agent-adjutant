@@ -46,9 +46,10 @@ pub struct WorkState {
     /// person's folder cannot be read. Left out while the mode is off and nothing is wrong.
     #[serde(skip_serializing_if = "PersonaStatus::is_quiet")]
     pub personas: PersonaStatus,
-    /// The character of each hub persona this document shows (hub rows, parent-task hub sessions
-    /// and hubs), by the persona's `key`, for the parent dialog. Only those that have one; always
-    /// sent, so an empty map says there is none.
+    /// The character of each persona this document shows (its rows, worker and hub alike,
+    /// parent-task hub sessions and hubs), by the persona's `key`, read by the parent dialog and
+    /// by the chat view. Only those that have one; always sent, so an empty map says there is
+    /// none.
     pub persona_characters: BTreeMap<String, String>,
 }
 
@@ -273,26 +274,7 @@ pub fn work(resident: &Resident) -> WorkState {
         }
     }
     resident.owner_icons.want(&owners);
-    let persona_characters = characters_of(
-        &personas,
-        repos.iter().flat_map(|repo| {
-            let hubs = repo
-                .hubs
-                .iter()
-                .filter_map(|h| h.persona.as_ref().and_then(|p| p["key"].as_str()));
-            // Only the hubs' rows: a worker's character is on its task card, and the parent dialog reads a hub's.
-            let rows = repo
-                .rows
-                .iter()
-                .filter(|r| r.session.kind == "hub")
-                .filter_map(|r| r.persona.as_ref().map(|p| p.key.as_str()));
-            let sessions = repo
-                .hub_sessions
-                .iter()
-                .filter_map(|h| h.persona.as_ref().map(|p| p.key.as_str()));
-            hubs.chain(rows).chain(sessions)
-        }),
-    );
+    let persona_characters = characters_of(&personas, shown_persona_keys(&repos));
     WorkState {
         now: crate::infra::clock::now_secs(),
         rate_limits: rate_limits.unwrap_or_default(),
@@ -302,6 +284,28 @@ pub fn work(resident: &Resident) -> WorkState {
         personas: PersonaStatus::of(&personas),
         persona_characters,
     }
+}
+
+/// The persona keys of everything the document shows: its hubs, every row (worker and hub alike)
+/// and its parent-task hub sessions.
+fn shown_persona_keys(repos: &[WorkRepo]) -> impl Iterator<Item = &str> {
+    repos.iter().flat_map(|repo| {
+        let hubs = repo
+            .hubs
+            .iter()
+            .filter_map(|h| h.persona.as_ref().and_then(|p| p["key"].as_str()));
+        // Every row the document shows, so the page can tell whether the selected session's
+        // persona has a character (the chat view), and the parent dialog reads a hub's.
+        let rows = repo
+            .rows
+            .iter()
+            .filter_map(|r| r.persona.as_ref().map(|p| p.key.as_str()));
+        let sessions = repo
+            .hub_sessions
+            .iter()
+            .filter_map(|h| h.persona.as_ref().map(|p| p.key.as_str()));
+        hubs.chain(rows).chain(sessions)
+    })
 }
 
 /// The number of emulators `dir` lists, the same set the emulator panel shows (those the board
