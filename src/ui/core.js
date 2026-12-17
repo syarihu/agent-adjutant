@@ -71,6 +71,7 @@ prefs.panelDialog = prefs.panelDialog === true;
 prefs.railHidden = prefs.railHidden === true;
 prefs.questionWide = prefs.questionWide === true;
 prefs.useReviews = prefs.useReviews !== false;
+prefs.personaChat = prefs.personaChat === true;
 // Not shrunk to the window here: that would be saved back. The panel's max-width bounds it.
 if (!(prefs.panelWidth >= 320)) prefs.panelWidth = 520;
 // What is in the browser's storage is not trusted: a width outside its range is the default, a fold

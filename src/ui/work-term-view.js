@@ -107,6 +107,7 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
   const askBox = workAskEl().getBoundingClientRect();
   ph.style.paddingTop = !ph.hidden && askBox.height ? `${Math.ceil(askBox.bottom - ph.getBoundingClientRect().top + 12)}px` : '';
   drawWorkFabs(own, hub, sel);
+  drawPersonaChat({ sel, hub, s: hub ? hubSessionOf(hub) : own, task, gates, merged, prompt });
   // Only the count is announced: the questions themselves are read where they are, and a redraw must not read the form out again.
   setWorkTermPart('askStatus', wk('wk-term-ask-status'), gates.length ? `確認待ちが ${gates.length} 件あります` : (prompt || merged?.a.ask === 'clean') ? '確認待ちが 1 件あります' : '');
 }
@@ -114,7 +115,10 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
 /* A press on the merged session's line: 「ターミナルで確かめる」 puts the cursor in the terminal; the other two are the TODO's, run on the same facts. */
 function workTermAskClick(b) {
   if (b.disabled) return;
-  if (b.dataset.wkAskAct === 'check') return workTerm.term?.focus();
+  if (b.dataset.wkAskAct === 'check') {
+    if (typeof personaChatClose === 'function') personaChatClose();
+    return workTerm.term?.focus();
+  }
   b.disabled = true;
   workAskPress(b.dataset.wkAskAct, b.dataset.wkAskBoard, b.dataset.wkAskSid)
     .then(() => refreshWork(true))

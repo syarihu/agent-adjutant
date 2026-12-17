@@ -1,0 +1,591 @@
+/* ── Experimental chat view for persona sessions: the page's half (the pure half is persona-chat.js) ─────────────────────────────
+   When `prefs.personaChat` is on and the selected session has a persona with a character, this view covers `.wk-term-stage` below
+   `#wk-term-ask` (leaving the terminal and PTY untouched, and keeping `#wk-term-host` inert while open). It polls
+   `GET /api/sessions/<id>/talk?after=<n>` every 3 seconds while open and visible, merges entries per `${board}/${sessionId}` key,
+   and sends messages through `workSendCore` (`work-term-view.js`). Loaded after `persona-talk-view.js`. */
+
+const PC_ID = 'pc';
+const PC_POLL_MS = 3000;
+const PC_MAX_KEYS = 8;
+const PC_STICK_PX = 40;
+
+/* Cached conversation state by `${board}/${sessionId}` (at most PC_MAX_KEYS keys, LRU order). */
+const pcCache = new Map();
+/* Keys with a `/talk` fetch currently in flight: never two requests at once for a key. */
+const pcInFlight = new Set();
+/* Per-key monotonic request token so a late answer from a superseded request is dropped. */
+const pcReqToken = new Map();
+/* Expanded long-reply `seq` strings per session key; kept while the page stays open. */
+const pcExpanded = new Map();
+/* Expanded multi-tool run keys per session key; kept while the page stays open. */
+const pcOpenTools = new Map();
+/* Optimistic pending prompt rows per session key: `[{ id, text, at }]`. */
+const pcPending = new Map();
+let pcPendingSeq = 0;
+
+/* State of the currently mounted chat shell, or null when the chat is closed or unavailable. */
+let pcShell = null;
+/* Latest available session context passed into `drawPersonaChat`, kept even while closed so pressing the persona bar reopens it. */
+let pcAvail = null;
+/* Session key the person explicitly closed; stays closed until another session is selected or the bar is pressed. */
+let pcClosedKey = null;
+/* Last selected session key (`${board}/${sessionId}`) observed by `drawPersonaChat`, independent of chat availability. */
+let pcLastKey = null;
+/* Active poll timeout id and generation counter incremented on close/clear/session switch. */
+let pcPollTimer = null;
+let pcPollGen = 0;
+
+/* Returns `#wk-term-chat`, creating it once inside `.wk-term-stage` if the template omitted it. */
+function pcEl() {
+  let el = wk('wk-term-chat');
+  if (!el) {
+    const stage = document.querySelector('.wk-term-stage');
+    if (stage) {
+      el = document.createElement('div');
+      el.className = 'wk-term-chat';
+      el.id = 'wk-term-chat';
+      stage.appendChild(el);
+    }
+  }
+  return el;
+}
+
+/* Whether the chat view is available for `(sel, s)` right now: pref on, persona has name and character, terminal mounted and session present. */
+function pcAvailability(sel, s) {
+  if (!prefs.personaChat) return null;
+  const persona = sel?.row?.persona || sel?.persona || null;
+  const name = personaName(persona);
+  if (!name || !workTerm.term || !workTerm.sessionId || !s?.present) return null;
+  // Only the work document's map, the one the selection's persona came from (persona.js: another document's copy can be stale).
+  const character = personaCharacterOf(persona, work.doc?.personaCharacters);
+  if (!character) return null;
+  return { persona, name, character };
+}
+
+/* Toggles `inert` on the hidden terminal host and the covered persona bar so neither clicks nor Tab reach them while the chat is open. */
+function pcSetInert(on) {
+  const host = wk('wk-term-host');
+  if (host) host.toggleAttribute('inert', on);
+  const bar = wk('wk-term-persona');
+  if (bar) bar.toggleAttribute('inert', on);
+}
+
+/* Keeps the chat header clear of `#wk-term-ask` when questions slide down over the stage. Never resizes `#wk-term-host`. */
+function pcSyncTopPad(el = pcEl()) {
+  if (!el) return;
+  if (!pcShell) {
+    el.style.paddingTop = '';
+    return;
+  }
+  const ask = workAskEl();
+  const h = ask ? ask.getBoundingClientRect().height : 0;
+  el.style.paddingTop = h > 0 ? `${Math.ceil(h)}px` : '';
+}
+
+function pcCacheGet(key) {
+  return pcCache.get(key) || personaChatEmptyHeld();
+}
+
+/* Stores a session's log cache entry in LRU order, evicting the oldest key past PC_MAX_KEYS. */
+function pcCachePut(key, entry) {
+  if (pcCache.has(key)) {
+    pcCache.delete(key);
+  } else if (pcCache.size >= PC_MAX_KEYS) {
+    const oldest = pcCache.keys().next().value;
+    if (oldest !== undefined) {
+      pcCache.delete(oldest);
+      pcExpanded.delete(oldest);
+      pcOpenTools.delete(oldest);
+      pcPending.delete(oldest);
+    }
+  }
+  pcCache.set(key, entry);
+}
+
+function pcAtBottom(list) {
+  if (!list) return true;
+  return list.scrollHeight - list.scrollTop - list.clientHeight <= PC_STICK_PX;
+}
+
+function pcStopPoll() {
+  clearTimeout(pcPollTimer);
+  pcPollTimer = null;
+}
+
+/* Schedules the next poll 3 seconds after the previous one settles, paused while the tab is hidden. */
+function pcSchedulePoll(gen) {
+  pcStopPoll();
+  if (!pcShell || gen !== pcPollGen || document.hidden) return;
+  pcPollTimer = setTimeout(() => {
+    pcPollTimer = null;
+    if (!pcShell || gen !== pcPollGen || document.hidden) return;
+    if (typeof workTermOn === 'function' && !workTermOn()) return void clearPersonaChat();
+    if (!workTerm.term || !workTerm.sessionId || `${workTerm.board}/${workTerm.sessionId}` !== pcShell.key) {
+      return void pcUnmountOnly();
+    }
+    pcPollNow();
+  }, PC_POLL_MS);
+}
+
+/* Starts an immediate read for the open chat's session if visible, still active, and none is already in flight for its key. */
+function pcPollNow() {
+  if (!pcShell || document.hidden) return;
+  if (typeof workTermOn === 'function' && !workTermOn()) return void clearPersonaChat();
+  if (!workTerm.term || !workTerm.sessionId || `${workTerm.board}/${workTerm.sessionId}` !== pcShell.key) {
+    return void pcUnmountOnly();
+  }
+  pcStopPoll();
+  const { key, sessionId } = pcShell;
+  if (pcInFlight.has(key)) return;
+  const held = pcCacheGet(key);
+  const after = held.loaded ? held.last : 0;
+  pcFetch(key, sessionId, after);
+}
+
+/* Announces a short status update to screen readers, clearing first so repeated messages are announced again. */
+function pcAnnounce(text) {
+  const status = pcEl()?.querySelector('.pc-status');
+  if (!status) return;
+  status.textContent = '';
+  if (!text) return;
+  setTimeout(() => {
+    if (status.isConnected) status.textContent = text;
+  }, 0);
+}
+
+/* Reads `/api/sessions/<id>/talk?after=<after>` once for `key`. Late answers from superseded tokens are dropped; answers for
+   a key that is no longer on screen are still stored in `pcCache` without touching another session's DOM. */
+function pcFetch(key, sessionId, after) {
+  if (pcInFlight.has(key)) return;
+  pcInFlight.add(key);
+  const token = (pcReqToken.get(key) || 0) + 1;
+  pcReqToken.set(key, token);
+
+  const cur = pcCacheGet(key);
+  if (!cur.loaded) {
+    pcCachePut(key, { ...cur, loading: true });
+    if (pcShell?.key === key) pcRenderList();
+  }
+
+  api(`/api/sessions/${enc(sessionId)}/talk?after=${after}`).then(answer => {
+    pcInFlight.delete(key);
+    if (pcReqToken.get(key) !== token) return;
+    const latestHeld = pcCacheGet(key);
+    const wasLoaded = latestHeld.loaded;
+    const prevLast = latestHeld.last;
+    const prevLen = latestHeld.entries.length;
+    const merged = personaChatMerge(latestHeld, answer, after, { maxEntries: PC_MAX_ENTRIES });
+    if (merged.reset) {
+      pcExpanded.delete(key);
+      pcOpenTools.delete(key);
+    }
+    pcCachePut(key, merged.state);
+    if (!pcShell || pcShell.key !== key) return;
+    if (merged.reset && after > 0) {
+      pcRenderList();
+      pcFetch(key, sessionId, 0);
+      return;
+    }
+    const grew = merged.state.last > prevLast || merged.state.entries.length > prevLen;
+    const sessionReset = Boolean(latestHeld.sessionId && merged.state.sessionId !== latestHeld.sessionId);
+    const hasNewReply = wasLoaded && !merged.reset && !sessionReset
+      && merged.state.entries.some(e => e.seq > prevLast && e.kind === 'reply');
+    pcRenderList({ grew });
+    if (hasNewReply) pcAnnounce(`${pcShell.name} から返事が来ました`);
+    pcSchedulePoll(pcPollGen);
+  }).catch(err => {
+    pcInFlight.delete(key);
+    if (pcReqToken.get(key) !== token) return;
+    const latestHeld = pcCacheGet(key);
+    pcCachePut(key, personaChatMergeError(latestHeld, err?.message || String(err)));
+    if (!pcShell || pcShell.key !== key) return;
+    pcRenderList();
+    pcSchedulePoll(pcPollGen);
+  });
+}
+
+/* Unmounts the chat DOM, stops polling, and restores `#wk-term-host` and `#wk-term-persona` interactivity. */
+function pcUnmountShell() {
+  pcStopPoll();
+  ++pcPollGen;
+  pcSetInert(false);
+  const el = pcEl();
+  if (el) {
+    el.innerHTML = '';
+    el.style.paddingTop = '';
+  }
+  pcShell = null;
+}
+
+/* Unmounts the chat while keeping `pcClosedKey` and `pcLastKey` so a brief unavailability does not reopen a closed chat. */
+function pcUnmountOnly() {
+  pcAvail = null;
+  if (pcShell) pcUnmountShell();
+  else pcSetInert(false);
+  return false;
+}
+
+/* Clears the chat view completely (setting turned off, leaving the work view, or switched to a PR read-through). */
+function clearPersonaChat() {
+  if (pcLastKey) pcPending.delete(pcLastKey);
+  if (pcAvail?.key) pcPending.delete(pcAvail.key);
+  pcAvail = null;
+  pcClosedKey = null;
+  pcLastKey = null;
+  if (pcShell) pcUnmountShell();
+  else pcSetInert(false);
+  return false;
+}
+
+/* Whether pressing the persona bar should open the chat view instead of the bar's slide-up panel. */
+function personaChatTakesBar() {
+  return !!pcAvail && !!prefs.personaChat && !!workTerm.term && `${workTerm.board}/${workTerm.sessionId}` === pcAvail.key;
+}
+
+/* Reopens the chat view for the currently selected session (called when pressing the persona bar). */
+function personaChatOpen() {
+  if (!personaChatTakesBar()) return false;
+  pcClosedKey = null;
+  return pcMountOrUpdate({ fromSelection: false, focusComposer: true });
+}
+
+/* Closes the chat view for the current session, keeping it closed until another session is selected or the bar is pressed,
+   and returns keyboard focus to the terminal when it is still connected. */
+function personaChatClose() {
+  if (!pcShell) return false;
+  pcClosedKey = pcShell.key;
+  pcUnmountShell();
+  if (workTerm.ended == null) workTerm.term?.focus();
+  return true;
+}
+
+/* Renders only the message list inside the open chat shell, preserving scroll position when scrolled up and restoring focus
+   on an interactive toggle button inside the list if one was active. */
+function pcRenderList({ forceScroll = false, grew = false, preserveScroll = false } = {}) {
+  const el = pcEl();
+  if (!el || !pcShell || !pcAvail) return;
+  const list = el.querySelector('.pc-list');
+  if (!list) return;
+
+  const key = pcShell.key;
+  const held = pcCacheGet(key);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rawPending = pcPending.get(key) || [];
+  const activePending = personaChatPrunePending(rawPending, held.entries, nowSec);
+  if (activePending.length) pcPending.set(key, activePending); else pcPending.delete(key);
+
+  const st = stateNow();
+  const s = pcAvail.s;
+  const thinking = !!s && restingState(s, st) === 'working' && sessionState(s, st) !== 'waiting';
+  const html = personaChatListHtml({
+    entries: held.entries,
+    pending: activePending,
+    persona: pcAvail.persona,
+    token: TOKEN,
+    loading: held.loading && !held.loaded,
+    error: held.error,
+    thinking,
+    expanded: pcExpanded.get(key) || new Set(),
+    openTools: pcOpenTools.get(key) || new Set(),
+  });
+
+  if (pcShell.listHtml === html) {
+    if (forceScroll) {
+      list.scrollTop = list.scrollHeight;
+      pcShell.stickBottom = true;
+      pcShell.hasNew = false;
+      const jump = el.querySelector('[data-pc-jump]');
+      if (jump) jump.hidden = true;
+    }
+    return;
+  }
+
+  const atBottom = pcAtBottom(list);
+  const shouldStick = !preserveScroll && (forceScroll || pcShell.stickBottom || atBottom);
+  const prevTop = list.scrollTop;
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const focusSel = active?.dataset?.pcMore != null ? `[data-pc-more="${CSS.escape(active.dataset.pcMore)}"]`
+    : active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]` : null;
+
+  list.innerHTML = html;
+  pcShell.listHtml = html;
+
+  if (shouldStick) {
+    list.scrollTop = list.scrollHeight;
+    pcShell.stickBottom = true;
+    pcShell.hasNew = false;
+  } else {
+    list.scrollTop = prevTop;
+    pcShell.stickBottom = pcAtBottom(list);
+    if (grew && !pcShell.stickBottom) pcShell.hasNew = true;
+  }
+
+  const jump = el.querySelector('[data-pc-jump]');
+  if (jump) jump.hidden = pcShell.stickBottom || !pcShell.hasNew;
+
+  if (focusSel && !list.contains(document.activeElement)) {
+    list.querySelector(focusSel)?.focus({ preventScroll: true });
+  }
+}
+
+/* Synchronises the composer's disabled state and notice banner. Left untouched while a send is in flight (`workSending`).
+   Renders the notice before disabling so focus leaving a disabled composer moves to 「ターミナルを開く」 (else the close button). */
+function pcSyncSend() {
+  const el = pcEl();
+  if (!el || !pcShell || !pcAvail || workSending) return;
+  const why = personaChatSendWhy({
+    sendWhy: workSendWhy(),
+    prompt: pcAvail.prompt,
+    merged: pcAvail.merged,
+    gates: pcAvail.gates,
+  });
+  const box = el.querySelector('.pc-input');
+  const sendBtn = el.querySelector('[data-pc-send]');
+  const notice = el.querySelector('.pc-notice');
+  if (notice) {
+    const html = personaChatNoticeHtml(why);
+    if (pcShell.noticeHtml !== html) {
+      pcShell.noticeHtml = html;
+      notice.innerHTML = html;
+    }
+    notice.hidden = !why;
+  }
+  const disable = !!why;
+  if (disable) {
+    const active = document.activeElement;
+    if ((box && !box.disabled && active === box) || (sendBtn && !sendBtn.disabled && active === sendBtn)) {
+      const target = notice?.querySelector('[data-pc-open-term]') || el.querySelector('[data-pc-close]');
+      target?.focus({ preventScroll: true });
+    }
+  }
+  if (box && box.disabled !== disable) box.disabled = disable;
+  if (sendBtn) {
+    if (sendBtn.disabled !== disable) sendBtn.disabled = disable;
+    sendBtn.title = why || '送る';
+  }
+}
+
+/* Mounts the chat shell once per session (starting polling and moving focus when appropriate), or updates only the changed parts. */
+function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) {
+  const el = pcEl();
+  if (!el || !pcAvail) return false;
+  const { key, board, sessionId, s, persona, name } = pcAvail;
+  let mountedNow = false;
+  let moveFocus = false;
+
+  if (el.querySelector('.pc')?.dataset.key !== key || !pcShell) {
+    const active = document.activeElement;
+    const host = wk('wk-term-host');
+    // The terminal is about to turn inert: a keyboard left in it would be lost, so it moves here whatever opened the chat.
+    moveFocus = focusComposer || !!host?.contains(active) || (fromSelection && (!active || active === document.body));
+    pcStopPoll();
+    ++pcPollGen;
+    el.innerHTML = personaChatShellHtml({ persona, token: TOKEN, key, id: PC_ID });
+    const box = el.querySelector('.pc-input');
+    if (box) box.value = workSendDrafts.get(key) || '';
+    pcShell = {
+      key,
+      board,
+      sessionId,
+      draftKey: key,
+      name,
+      iconHtml: null,
+      stateWord: '',
+      listHtml: null,
+      noticeHtml: null,
+      stickBottom: true,
+      hasNew: false,
+    };
+    mountedNow = true;
+  }
+
+  pcSetInert(true);
+
+  if (typeof ptUnread !== 'undefined' && ptUnread.has(key)) {
+    ptUnread.delete(key);
+    if (typeof ptSyncBar === 'function') ptSyncBar();
+  }
+
+  const pc = el.querySelector('.pc');
+  const st = stateNow();
+  const stateName = sessionState(s, st);
+  const stateWord = STATE_LABEL[stateName] || '';
+  if (pc.dataset.state !== stateName) pc.dataset.state = stateName;
+  const regionLabel = personaChatLabel(name, stateWord);
+  if (pc.getAttribute('aria-label') !== regionLabel) pc.setAttribute('aria-label', regionLabel);
+
+  const headName = pc.querySelector('.pc-head-name');
+  if (headName && headName.textContent !== name) headName.textContent = name;
+  const wordEl = pc.querySelector('.pc-state-word');
+  if (wordEl && wordEl.textContent !== stateWord) wordEl.textContent = stateWord;
+  const iconHtml = personaChatAgentAvatarHtml(persona, TOKEN, 28);
+  if (pcShell.iconHtml !== iconHtml) {
+    pcShell.iconHtml = iconHtml;
+    const avaEl = pc.querySelector('[data-pc-head-ava]');
+    if (avaEl) avaEl.innerHTML = iconHtml;
+  }
+  pcShell.name = name;
+  pcShell.stateWord = stateWord;
+
+  const box = pc.querySelector('.pc-input');
+  const hint = personaChatPlaceholder(name);
+  if (box) {
+    if (box.placeholder !== hint) box.placeholder = hint;
+    const draft = workSendDrafts.get(pcShell.draftKey) || '';
+    if (!workSending && document.activeElement !== box && box.value !== draft) box.value = draft;
+  }
+
+  pcSyncSend();
+  pcSyncTopPad(el);
+  pcRenderList({ forceScroll: mountedNow });
+
+  if (mountedNow) {
+    pcPollNow();
+    if (moveFocus) {
+      const target = box && !box.disabled ? box : pc.querySelector('[data-pc-close]');
+      target?.focus({ preventScroll: true });
+    }
+  }
+  return true;
+}
+
+/* Called from `renderWorkTermOverlays` right after `drawWorkFabs`: opens, updates, keeps closed, or clears the chat view. */
+function drawPersonaChat({ sel = null, hub = null, s = null, task = null, gates = [], merged = null, prompt = null } = {}) {
+  const el = pcEl();
+  if (!prefs.personaChat) return clearPersonaChat();
+
+  const curKey = workTerm.sessionId ? `${workTerm.board}/${workTerm.sessionId}` : null;
+  let selectionChanged = false;
+  if (curKey && curKey !== pcLastKey) {
+    if (pcLastKey) pcPending.delete(pcLastKey);
+    pcLastKey = curKey;
+    pcClosedKey = null;
+    selectionChanged = true;
+  }
+
+  const avail = pcAvailability(sel, s);
+  if (!el || !avail) return pcUnmountOnly();
+
+  const board = workTerm.board;
+  const sessionId = workTerm.sessionId;
+  const key = `${board}/${sessionId}`;
+  pcAvail = { key, board, sessionId, s, hub, task, persona: avail.persona, name: avail.name, gates, merged, prompt };
+
+  if (pcClosedKey === key) {
+    if (pcShell) pcUnmountShell();
+    return false;
+  }
+  return pcMountOrUpdate({ fromSelection: selectionChanged });
+}
+
+/* Sends the composer text through `workSendCore` (always with Enter), clears the box on success, and appends an immediate
+   optimistic pending row that stays until the server log records the prompt or 60 s pass. */
+async function personaChatSend() {
+  const shell = pcShell;
+  const el = pcEl();
+  const box = el?.querySelector('.pc-input');
+  const sendBtn = el?.querySelector('[data-pc-send]');
+  if (!shell || !box || !sendBtn || box.disabled || sendBtn.disabled || workSending) return;
+
+  const text = workSendBody(box.value);
+  const sentAt = Math.floor(Date.now() / 1000);
+  const target = { board: shell.board, sessionId: shell.sessionId, draftKey: shell.draftKey, sent: false };
+  const { went } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target });
+  if (!went) {
+    if (pcShell === shell) pcSyncSend();
+    return;
+  }
+  if (target.sent) {
+    if (box.isConnected) box.value = '';
+    const list = pcPending.get(shell.key) || [];
+    list.push({ id: ++pcPendingSeq, text, at: sentAt });
+    pcPending.set(shell.key, list);
+  }
+  if (pcShell === shell) {
+    pcSyncSend();
+    pcRenderList({ forceScroll: true });
+  }
+}
+
+const personaChatSendSafely = () => personaChatSend()
+  .catch(err => note('ターミナルに送る', true, `${err?.message || err}。下書きは残してあります`));
+
+/* Wire delegated listeners once onto `#wk-term-chat` and global visibility/ask-height observers. */
+(() => {
+  const root = pcEl();
+  if (!root) return;
+
+  root.addEventListener('click', e => {
+    if (e.target.closest('[data-pc-close], [data-pc-open-term]')) return void personaChatClose();
+    const sendBtn = e.target.closest('[data-pc-send]');
+    if (sendBtn && !sendBtn.disabled) return void personaChatSendSafely();
+    const jump = e.target.closest('[data-pc-jump]');
+    if (jump && pcShell) {
+      const list = root.querySelector('.pc-list');
+      if (list) list.scrollTop = list.scrollHeight;
+      pcShell.stickBottom = true;
+      pcShell.hasNew = false;
+      jump.hidden = true;
+      return;
+    }
+    const more = e.target.closest('[data-pc-more]');
+    if (more && pcShell) {
+      const seq = more.dataset.pcMore;
+      let set = pcExpanded.get(pcShell.key);
+      if (!set) { set = new Set(); pcExpanded.set(pcShell.key, set); }
+      if (set.has(seq)) set.delete(seq); else set.add(seq);
+      return void pcRenderList({ preserveScroll: true });
+    }
+    const tools = e.target.closest('[data-pc-tools]');
+    if (tools && pcShell) {
+      const tKey = tools.dataset.pcTools;
+      let set = pcOpenTools.get(pcShell.key);
+      if (!set) { set = new Set(); pcOpenTools.set(pcShell.key, set); }
+      if (set.has(tKey)) set.delete(tKey); else set.add(tKey);
+      return void pcRenderList({ preserveScroll: true });
+    }
+  });
+
+  root.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape' && pcShell) {
+      e.preventDefault();
+      e.stopPropagation();
+      return void personaChatClose();
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && e.target.matches?.('.pc-input')) {
+      e.preventDefault();
+      // Enter in an empty box sends nothing, quietly: the send button says why if pressed.
+      if (!e.target.value.trim()) return;
+      return void personaChatSendSafely();
+    }
+  });
+
+  root.addEventListener('input', e => {
+    if (!pcShell || !e.target.matches?.('.pc-input')) return;
+    if (e.target.value) workSendDrafts.set(pcShell.draftKey, e.target.value);
+    else workSendDrafts.delete(pcShell.draftKey);
+  });
+
+  root.addEventListener('scroll', e => {
+    if (!pcShell || !e.target?.matches?.('.pc-list')) return;
+    const atBottom = pcAtBottom(e.target);
+    pcShell.stickBottom = atBottom;
+    if (atBottom) {
+      pcShell.hasNew = false;
+      const jump = root.querySelector('[data-pc-jump]');
+      if (jump) jump.hidden = true;
+    }
+  }, { capture: true, passive: true });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!pcShell) return;
+    if (document.hidden) pcStopPoll();
+    else pcPollNow();
+  });
+
+  if (typeof ResizeObserver === 'function') {
+    const ask = workAskEl();
+    if (ask) new ResizeObserver(() => { if (pcShell) pcSyncTopPad(); }).observe(ask);
+  }
+})();

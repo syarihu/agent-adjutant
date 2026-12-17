@@ -1061,10 +1061,12 @@ async function requestNotifyFromDialog() {
   if (parkEl('notify-dialog').open) drawNotifyDialog();
 }
 
-/* The display settings dialog: whether review requests are used. */
+/* The display settings dialog: browser-local switches (review requests, experimental persona chat). */
 function drawDisplayDialog() {
   const cb = parkEl('display-use-reviews');
   if (cb) cb.checked = prefs.useReviews;
+  const pc = parkEl('display-persona-chat');
+  if (pc) pc.checked = prefs.personaChat;
 }
 
 function openDisplayDialog() {
@@ -1138,6 +1140,12 @@ parkEl('display-use-reviews')?.addEventListener('change', e => {
   prefs.useReviews = e.target.checked;
   savePrefs();
   applyReviewsPref();
+});
+
+parkEl('display-persona-chat')?.addEventListener('change', e => {
+  prefs.personaChat = e.target.checked;
+  savePrefs();
+  renderWorkTerm();
 });
 
 function openParkDialog(task, base) {

@@ -308,6 +308,7 @@ function renderWorkBadge() {
    page goes. */
 function workLeave() {
   closeOwnReadDialog();
+  if (typeof clearPersonaChat === 'function') clearPersonaChat();
   const open = work.open;
   work.open = null;
   if (open && work.doc) workWriteMarks(open.nwo, [[open.id, { left: workServerNow() }]]);
@@ -1580,6 +1581,7 @@ function syncBoardSide() {
   // The own-read dialog belongs to the sidebar's task: it does not outlive the sidebar (`workLeave` does the same for the work view).
   closeOwnReadDialog();
   if (view !== 'work') {
+    if (typeof clearPersonaChat === 'function') clearPersonaChat();
     disposeTermSlot(workTerm);
     workTerm.board = null;
   }
@@ -1706,7 +1708,10 @@ function renderWorkTerm() {
 }
 
 function drawWorkTerm() {
-  if (!workTermOn()) return void sideToolsSync();
+  if (!workTermOn()) {
+    if (typeof clearPersonaChat === 'function') clearPersonaChat();
+    return void sideToolsSync();
+  }
   const review = nav.list === 'review';
   // Review requests turned off in the display settings: the review list's middle says so, whatever PR the address names.
   const hiddenReview = review && !prefs.useReviews;
@@ -1717,13 +1722,18 @@ function drawWorkTerm() {
   wk('wk-mid-empty').hidden = !empty;
   // No session's terminal stays in the middle under the review list.
   if (empty && review) { disposeTermSlot(workTerm); workTerm.board = null; }
-  if (hiddenReview) { sideToolsSync(sideSelOf(null)); return; }
+  if (hiddenReview) {
+    if (typeof clearPersonaChat === 'function') clearPersonaChat();
+    sideToolsSync(sideSelOf(null));
+    return;
+  }
   // From the address, not `selectedTaskId`, which lags while the PR's record is still on its way (pr-panel.js).
   // A review request's middle is its read-through, with tabs of its own (pr-panel.js).
   if (isPrRef(nav.task)) {
     setWorkTermPart('ask', wk('wk-term-ask'), '');
     setWorkTermPart('fabs', wk('wk-term-fabs'), '');
     clearPersonaTalk();
+    clearPersonaChat();
     setWorkTermPart('askStatus', wk('wk-term-ask-status'), '');
     sideToolsSync(sideSelOf(null));
     return renderPrRead(othersById(prIdOfRef(nav.task)));
