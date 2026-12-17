@@ -875,3 +875,44 @@ fn a_turn_text_older_than_the_whole_log_is_not_appended_again() {
         ]
     );
 }
+
+#[test]
+fn the_same_words_said_twice_in_a_turn_are_both_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    record(root, &prompt_event("s1", true, Some("Try both"), T0));
+    let tool = AgentEvent {
+        turn_texts: vec![
+            turn_text("Checking.", Some(T0 + 10)),
+            turn_text("Checking.", Some(T0 + 20)),
+        ],
+        ..tool_event("s1", "Read: Cargo.toml", false, T0 + 21)
+    };
+    record(root, &tool);
+    // The next tool run carries both again: neither is appended a second time.
+    record(
+        root,
+        &AgentEvent {
+            at: T0 + 22,
+            summary: Some("Read: README.md".to_string()),
+            ..tool
+        },
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Prompt, "Try both"),
+            (TalkKind::Reply, "Checking."),
+            (TalkKind::Reply, "Checking."),
+            (TalkKind::Tool, "Read: Cargo.toml"),
+            (TalkKind::Tool, "Read: README.md"),
+        ]
+    );
+}

@@ -213,7 +213,9 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
             if already {
                 continue;
             }
-            seen_replies.push((text.clone(), event.at));
+            // Stamped with the text's own time, not the hook's: a later text with the same words in
+            // this call is a second saying, not this one again.
+            seen_replies.push((text.clone(), turn_text.at.unwrap_or(event.at)));
             pending.push((TalkKind::Reply, text, false, None));
         }
     }
