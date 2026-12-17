@@ -370,16 +370,16 @@ async function workSendCore({ box, buttons, withEnter, target }) {
   const text = workSendBody(box.value);
   if (!text.trim()) {
     note('ターミナルに送る', true, '送る内容が空です');
-    return { went: false };
+    return { went: false, entered: false };
   }
   if (workSendTooLong(text)) {
     note('ターミナルに送る', true, `長すぎるため送りませんでした（上限は ${WORK_SEND_MAX_BYTES / 1024} KiB）。下書きは残してあります`);
-    return { went: false };
+    return { went: false, entered: false };
   }
   const term = workTerm.term;
   if (!term || workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) {
     note('ターミナルに送る', true, '開いたときのセッションのターミナルではなくなったため、送りませんでした。下書きは残してあります');
-    return { went: false };
+    return { went: false, entered: false };
   }
   const held = buttons.filter(x => !x.disabled);
   held.forEach(x => { x.disabled = true; });
@@ -387,10 +387,11 @@ async function workSendCore({ box, buttons, withEnter, target }) {
   box.readOnly = true;
   workSending = true;
   let done = false;
+  let entered = false;
   try {
     if (!term.paste(text)) {
       note('ターミナルに送る', true, 'ターミナルがつながっていないため、送れませんでした。下書きは残してあります');
-      return { went: false };
+      return { went: false, entered: false };
     }
     target.sent = true;
     workSendDrafts.delete(target.draftKey);
@@ -399,6 +400,7 @@ async function workSendCore({ box, buttons, withEnter, target }) {
       if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) note('ターミナルに送る', true, '貼り付けは済みましたが、表示しているセッションが変わったため、Enter は押していません');
       else if (workTerm.term !== term) note('ターミナルに送る', true, '貼り付けは済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください');
       else if (!term.enter()) note('ターミナルに送る', true, '貼り付けは済みましたが、Enter を送れませんでした。ターミナルで押してください');
+      else entered = true;
     }
     done = true;
   } catch (err) {
@@ -410,7 +412,7 @@ async function workSendCore({ box, buttons, withEnter, target }) {
     box.readOnly = false;
     if (!done) held.forEach(x => { if (x.isConnected) x.disabled = false; });
   }
-  return { went: done, term };
+  return { went: done, entered, term };
 }
 
 /* The dialog's send: `workSendCore` for the box that is open, then the dialog's own ending. */

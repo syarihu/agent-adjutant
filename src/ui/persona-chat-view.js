@@ -6,6 +6,7 @@
 
 const PC_ID = 'pc';
 const PC_POLL_MS = 3000;
+const PC_FETCH_TIMEOUT_MS = 15000;
 const PC_MAX_KEYS = 8;
 const PC_STICK_PX = 40;
 
@@ -21,6 +22,8 @@ const pcExpanded = new Map();
 const pcOpenTools = new Map();
 /* Optimistic pending prompt rows per session key: `[{ id, text, at }]`. */
 const pcPending = new Map();
+/* The `seq` of logged prompts that already acknowledged a pending row, per session key, so one prompt never acknowledges two. */
+const pcAcked = new Map();
 let pcPendingSeq = 0;
 
 /* State of the currently mounted chat shell, or null when the chat is closed or unavailable. */
@@ -97,6 +100,7 @@ function pcCachePut(key, entry) {
       pcExpanded.delete(oldest);
       pcOpenTools.delete(oldest);
       pcPending.delete(oldest);
+      pcAcked.delete(oldest);
     }
   }
   pcCache.set(key, entry);
@@ -153,8 +157,9 @@ function pcAnnounce(text) {
   }, 0);
 }
 
-/* Reads `/api/sessions/<id>/talk?after=<after>` once for `key`. Late answers from superseded tokens are dropped; answers for
-   a key that is no longer on screen are still stored in `pcCache` without touching another session's DOM. */
+/* Reads `/api/sessions/<id>/talk?after=<after>` once for `key`, bounded by `PC_FETCH_TIMEOUT_MS`. Late answers from superseded
+   or expired tokens are dropped; answers for a key that is no longer on screen are still stored in `pcCache` without touching
+   another session's DOM. If an incremental read returns after its baseline was evicted or reset, discard and refetch from 0. */
 function pcFetch(key, sessionId, after) {
   if (pcInFlight.has(key)) return;
   pcInFlight.add(key);
@@ -167,10 +172,40 @@ function pcFetch(key, sessionId, after) {
     if (pcShell?.key === key) pcRenderList();
   }
 
-  api(`/api/sessions/${enc(sessionId)}/talk?after=${after}`).then(answer => {
-    pcInFlight.delete(key);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  let abortToken = null;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    if (pcReqToken.get(key) === token) {
+      abortToken = token + 1;
+      pcReqToken.set(key, abortToken);
+    }
+    controller?.abort();
+  }, PC_FETCH_TIMEOUT_MS);
+
+  const opts = controller ? { signal: controller.signal } : {};
+  api(`/api/sessions/${enc(sessionId)}/talk?after=${after}`, opts).then(answer => {
+    clearTimeout(timeoutId);
+    if (timedOut) {
+      if (abortToken != null && pcReqToken.get(key) === abortToken) {
+        pcInFlight.delete(key);
+        const latestHeld = pcCacheGet(key);
+        pcCachePut(key, personaChatMergeError(latestHeld, '時間内に応答がありませんでした'));
+        if (pcShell && pcShell.key === key) {
+          pcRenderList();
+          pcSchedulePoll(pcPollGen);
+        }
+      }
+      return;
+    }
     if (pcReqToken.get(key) !== token) return;
+    pcInFlight.delete(key);
     const latestHeld = pcCacheGet(key);
+    if (after > 0 && (!latestHeld.loaded || latestHeld.last < after)) {
+      if (pcShell && pcShell.key === key) pcFetch(key, sessionId, 0);
+      return;
+    }
     const wasLoaded = latestHeld.loaded;
     const prevLast = latestHeld.last;
     const prevLen = latestHeld.entries.length;
@@ -194,10 +229,15 @@ function pcFetch(key, sessionId, after) {
     if (hasNewReply) pcAnnounce(`${pcShell.name} から返事が来ました`);
     pcSchedulePoll(pcPollGen);
   }).catch(err => {
+    clearTimeout(timeoutId);
+    const expectedToken = timedOut ? abortToken : token;
+    if (expectedToken == null || pcReqToken.get(key) !== expectedToken) return;
     pcInFlight.delete(key);
-    if (pcReqToken.get(key) !== token) return;
     const latestHeld = pcCacheGet(key);
-    pcCachePut(key, personaChatMergeError(latestHeld, err?.message || String(err)));
+    const msg = (timedOut || err?.name === 'AbortError')
+      ? '時間内に応答がありませんでした'
+      : (err?.message || String(err));
+    pcCachePut(key, personaChatMergeError(latestHeld, msg));
     if (!pcShell || pcShell.key !== key) return;
     pcRenderList();
     pcSchedulePoll(pcPollGen);
@@ -227,8 +267,8 @@ function pcUnmountOnly() {
 
 /* Clears the chat view completely (setting turned off, leaving the work view, or switched to a PR read-through). */
 function clearPersonaChat() {
-  if (pcLastKey) pcPending.delete(pcLastKey);
-  if (pcAvail?.key) pcPending.delete(pcAvail.key);
+  if (pcLastKey) { pcPending.delete(pcLastKey); pcAcked.delete(pcLastKey); }
+  if (pcAvail?.key) { pcPending.delete(pcAvail.key); pcAcked.delete(pcAvail.key); }
   pcAvail = null;
   pcClosedKey = null;
   pcLastKey = null;
@@ -271,7 +311,9 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   const held = pcCacheGet(key);
   const nowSec = Math.floor(Date.now() / 1000);
   const rawPending = pcPending.get(key) || [];
-  const activePending = personaChatPrunePending(rawPending, held.entries, nowSec);
+  let acked = pcAcked.get(key);
+  if (!acked) { acked = new Set(); pcAcked.set(key, acked); }
+  const activePending = personaChatPrunePending(rawPending, held.entries, nowSec, { acked, onAck: seq => acked.add(seq) });
   if (activePending.length) pcPending.set(key, activePending); else pcPending.delete(key);
 
   const st = stateNow();
@@ -338,6 +380,7 @@ function pcSyncSend() {
     prompt: pcAvail.prompt,
     merged: pcAvail.merged,
     gates: pcAvail.gates,
+    permission: pcAvail.permission,
   });
   const box = el.querySelector('.pc-input');
   const sendBtn = el.querySelector('[data-pc-send]');
@@ -457,7 +500,7 @@ function drawPersonaChat({ sel = null, hub = null, s = null, task = null, gates 
   const curKey = workTerm.sessionId ? `${workTerm.board}/${workTerm.sessionId}` : null;
   let selectionChanged = false;
   if (curKey && curKey !== pcLastKey) {
-    if (pcLastKey) pcPending.delete(pcLastKey);
+    if (pcLastKey) { pcPending.delete(pcLastKey); pcAcked.delete(pcLastKey); }
     pcLastKey = curKey;
     pcClosedKey = null;
     selectionChanged = true;
@@ -469,7 +512,10 @@ function drawPersonaChat({ sel = null, hub = null, s = null, task = null, gates 
   const board = workTerm.board;
   const sessionId = workTerm.sessionId;
   const key = `${board}/${sessionId}`;
-  pcAvail = { key, board, sessionId, s, hub, task, persona: avail.persona, name: avail.name, gates, merged, prompt };
+  pcAvail = {
+    key, board, sessionId, s, hub, task, persona: avail.persona, name: avail.name,
+    gates, merged, prompt, permission: sessionState(s, stateNow()) === 'permission',
+  };
 
   if (pcClosedKey === key) {
     if (pcShell) pcUnmountShell();
@@ -490,19 +536,21 @@ async function personaChatSend() {
   const text = workSendBody(box.value);
   const sentAt = Math.floor(Date.now() / 1000);
   const target = { board: shell.board, sessionId: shell.sessionId, draftKey: shell.draftKey, sent: false };
-  const { went } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target });
+  const { went, entered } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target });
   if (!went) {
-    if (pcShell === shell) pcSyncSend();
+    pcSyncSend();
     return;
   }
-  if (target.sent) {
+  if (target.sent && entered) {
     if (box.isConnected) box.value = '';
     const list = pcPending.get(shell.key) || [];
     list.push({ id: ++pcPendingSeq, text, at: sentAt });
     pcPending.set(shell.key, list);
+  } else if (target.sent) {
+    if (box.value) workSendDrafts.set(shell.draftKey, box.value);
   }
-  if (pcShell === shell) {
-    pcSyncSend();
+  pcSyncSend();
+  if (pcShell === shell && target.sent && entered) {
     pcRenderList({ forceScroll: true });
   }
 }

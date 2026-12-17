@@ -267,34 +267,67 @@ test('all server-supplied text is escaped across prompts, replies, tool summarie
   assert.ok(!noticeHtml.includes('<img') && noticeHtml.includes('&lt;img') && noticeHtml.includes('ターミナルを開く'));
 });
 
-test('asking rule disables sending on prompt, merged ask, or gates, and disconnected terminal takes precedence', () => {
+test('asking rule disables sending on prompt, merged ask, gates, or permission wait, and disconnected terminal takes precedence', () => {
   assert.equal(personaChatAsking({}), false);
-  assert.equal(personaChatAsking({ gates: [] }), false);
+  assert.equal(personaChatAsking({ gates: [], permission: false }), false);
   assert.equal(personaChatAsking({ prompt: { id: 'p1' } }), true);
   assert.equal(personaChatAsking({ merged: { a: { ask: 'clean' } } }), true);
   assert.equal(personaChatAsking({ gates: [{ id: 'g1' }] }), true);
+  assert.equal(personaChatAsking({ permission: true }), true);
 
   assert.equal(personaChatSendWhy({}), '');
+  assert.equal(personaChatSendWhy({ permission: false }), '');
   assert.equal(personaChatSendWhy({ gates: [{ id: 'g1' }] }), 'ターミナルで確認を待っています。ターミナルで答えてください');
+  assert.equal(personaChatSendWhy({ permission: true }), 'ターミナルで確認を待っています。ターミナルで答えてください');
   assert.equal(
-    personaChatSendWhy({ sendWhy: 'ターミナルは切れています', gates: [{ id: 'g1' }] }),
+    personaChatSendWhy({ sendWhy: 'ターミナルは切れています', gates: [{ id: 'g1' }], permission: true }),
     'ターミナルは切れています',
   );
 });
 
-test('pending rows appear muted with 送信済み and are dropped once a matching prompt arrives or after 60 s', () => {
+test('pending rows appear muted with 送信済み and are acknowledged one-to-one by matching prompts or dropped after 60 s', () => {
   const t0 = localSec(2026, 12, 17, 16, 0, 0);
   const pending = [{ id: 1, text: 'hello\nline 2', at: t0 }];
 
-  // Kept when no prompt has arrived yet and under 60 s.
-  assert.equal(personaChatPrunePending(pending, [{ seq: 1, at: t0 - 5, kind: 'prompt', text: 'old' }], t0 + 59).length, 1);
-  // Dropped when a prompt with at >= send time arrives.
+  // Kept when no matching prompt has arrived yet and under 60 s.
+  assert.equal(personaChatPrunePending(pending, [{ seq: 1, at: t0 - 5, kind: 'prompt', text: 'hello\nline 2' }], t0 + 59).length, 1);
+  // Dropped when a prompt with matching text (after trimming and collapsing whitespace) arrives at >= at - 1.
   assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0, kind: 'prompt', text: 'hello\nline 2' }], t0 + 2).length, 0);
-  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 + 3, kind: 'prompt', text: 'hello' }], t0 + 4).length, 0);
-  // Dropped after 60 s even if no prompt arrived.
+  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 - 1, kind: 'prompt', text: '  hello   line 2 ' }], t0 + 2).length, 0);
+  // A prompt with different text does not drop a pending row.
+  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 + 3, kind: 'prompt', text: 'other text' }], t0 + 4).length, 1);
+  // Dropped after 60 s even if no matching prompt arrived.
   assert.equal(personaChatPrunePending(pending, [], t0 + 60).length, 0);
-  // Non-prompt entries with at >= send time do not drop a pending prompt.
-  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 + 5, kind: 'reply', text: 'reply' }], t0 + 10).length, 1);
+  // Non-prompt entries with matching text do not drop a pending prompt.
+  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 + 5, kind: 'reply', text: 'hello\nline 2' }], t0 + 10).length, 1);
+
+  // Two rows sent in the same second with only one prompt logged -> one row stays; two prompts drop both.
+  const two = [{ id: 1, text: 'same text', at: t0 }, { id: 2, text: 'same text', at: t0 }];
+  const oneLogged = personaChatPrunePending(two, [{ seq: 10, at: t0, kind: 'prompt', text: 'same text' }], t0 + 2);
+  assert.equal(oneLogged.length, 1);
+  assert.equal(oneLogged[0].id, 2);
+  const twoLogged = personaChatPrunePending(two, [
+    { seq: 10, at: t0, kind: 'prompt', text: 'same text' },
+    { seq: 11, at: t0, kind: 'prompt', text: 'same text' },
+  ], t0 + 2);
+  assert.equal(twoLogged.length, 0);
+
+  // Across calls: a prompt that acknowledged the first row is spent, so a second row with the same text sent a second later stays.
+  const acked = new Set();
+  const onAck = seq => acked.add(seq);
+  const logA = [{ seq: 20, at: t0, kind: 'prompt', text: 'はい' }];
+  assert.equal(personaChatPrunePending([{ id: 1, text: 'はい', at: t0 }], logA, t0 + 1, { acked, onAck }).length, 0);
+  assert.deepEqual([...acked], [20]);
+  const second = personaChatPrunePending([{ id: 2, text: 'はい', at: t0 + 1 }], logA, t0 + 1, { acked, onAck });
+  assert.equal(second.length, 1, 'the spent prompt does not acknowledge the second row');
+  const logB = logA.concat([{ seq: 21, at: t0 + 1, kind: 'prompt', text: 'はい' }]);
+  assert.equal(personaChatPrunePending(second, logB, t0 + 2, { acked, onAck }).length, 0);
+  assert.deepEqual([...acked], [20, 21]);
+
+  // A prompt the log cut (its first characters and …) acknowledges the long text it was cut from.
+  const long = 'x'.repeat(60) + ' tail';
+  assert.equal(personaChatPrunePending([{ id: 3, text: long, at: t0 }], [{ seq: 30, at: t0, kind: 'prompt', text: 'x'.repeat(60) + '…' }], t0 + 1).length, 0);
+  assert.equal(personaChatPrunePending([{ id: 4, text: 'y' + long, at: t0 }], [{ seq: 31, at: t0, kind: 'prompt', text: 'x'.repeat(60) + '…' }], t0 + 1).length, 1);
 
   const html = personaChatListHtml({ entries: [], pending, persona });
   assert.ok(html.includes('pc-pending') && html.includes('送信済み') && html.includes('あなた') && html.includes('hello\nline 2'));

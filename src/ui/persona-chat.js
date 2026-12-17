@@ -25,16 +25,16 @@ const personaChatPlaceholder = name => `${name} にメッセージを送る… (
 /* Accessible name for the chat region: who the chat is with, and the session's state when known. */
 const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
 
-/* Whether the session is currently asking for an answer in the terminal (a gate, merged-session line, or terminal prompt). */
-function personaChatAsking({ prompt = null, merged = null, gates = [] } = {}) {
-  return Boolean(prompt || merged || (Array.isArray(gates) && gates.length > 0));
+/* Whether the session is currently asking for an answer in the terminal (a gate, merged-session line, terminal prompt, or permission wait). */
+function personaChatAsking({ prompt = null, merged = null, gates = [], permission = false } = {}) {
+  return Boolean(prompt || merged || permission || (Array.isArray(gates) && gates.length > 0));
 }
 
 /* The reason sending from the chat composer is disabled right now, or '' when sending is allowed.
    A disconnected terminal (`sendWhy`) takes precedence over an asking state. */
-function personaChatSendWhy({ sendWhy = '', prompt = null, merged = null, gates = [] } = {}) {
+function personaChatSendWhy({ sendWhy = '', prompt = null, merged = null, gates = [], permission = false } = {}) {
   if (sendWhy) return String(sendWhy);
-  return personaChatAsking({ prompt, merged, gates }) ? PC_ASKING_TEXT : '';
+  return personaChatAsking({ prompt, merged, gates, permission }) ? PC_ASKING_TEXT : '';
 }
 
 /* Whether a reply is long enough (more than 16 lines or 1500 characters) to clamp with a toggle button. */
@@ -131,22 +131,50 @@ function personaChatMergeError(held, error) {
   };
 }
 
-/* Drops optimistic pending prompt rows once a server `prompt` entry at or after their send time arrives,
-   or once they are at least `ttlSec` (60 s) old. */
-function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING_TTL_SEC } = {}) {
+/* Normalises message text for matching a pending send against a logged prompt: trim and collapse whitespace. */
+const personaChatNormText = text => String(text ?? '').trim().replace(/\s+/g, ' ');
+
+/* Whether a logged prompt (normalised) is the pending text (normalised). The log keeps at most the first 50,000 characters of a
+   prompt and ends a cut one with …, so a cut prompt matches a pending text that begins with what was kept. */
+function personaChatSameText(logged, sent) {
+  if (logged === sent) return true;
+  if (!logged.endsWith('…')) return false;
+  const head = logged.slice(0, -1).trimEnd();
+  return head.length > 0 && sent.startsWith(head);
+}
+
+/* Drops optimistic pending prompt rows one-to-one once a distinct server `prompt` entry arrives
+   (searched in log order, `at >= p.at - 1`, matching text after trimming and collapsing whitespace),
+   or once they are at least `ttlSec` (60 s) old. `acked` holds the `seq` of prompts that acknowledged a row on an earlier call,
+   which are skipped; `onAck(seq)` is told each prompt this call uses, for the caller to add to it. */
+function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING_TTL_SEC, acked = null, onAck = null } = {}) {
   if (!Array.isArray(pending) || !pending.length) return [];
-  let latestPromptAt = -Infinity;
+  const prompts = [];
   for (const e of entries || []) {
-    if (e?.kind === 'prompt' && typeof e.at === 'number' && Number.isFinite(e.at) && e.at > latestPromptAt) {
-      latestPromptAt = e.at;
-    }
+    if (e?.kind !== 'prompt' || typeof e.at !== 'number' || !Number.isFinite(e.at)) continue;
+    // A prompt that acknowledged a row on an earlier call is spent: the row it took is gone, and it must not take another.
+    if (acked && acked.has(e.seq)) continue;
+    prompts.push({ seq: e.seq, at: e.at, norm: personaChatNormText(e.text) });
   }
-  return pending.filter(p => {
-    if (!p || typeof p.at !== 'number' || !Number.isFinite(p.at)) return false;
-    if (latestPromptAt >= p.at) return false;
-    if (typeof nowSec === 'number' && Number.isFinite(nowSec) && (nowSec - p.at) >= ttlSec) return false;
-    return true;
-  });
+  const used = new Set();
+  const kept = [];
+  for (const p of pending) {
+    if (!p || typeof p.at !== 'number' || !Number.isFinite(p.at)) continue;
+    if (typeof nowSec === 'number' && Number.isFinite(nowSec) && (nowSec - p.at) >= ttlSec) continue;
+    const pNorm = personaChatNormText(p.text);
+    let matched = false;
+    for (let i = 0; i < prompts.length; i++) {
+      if (used.has(i)) continue;
+      if (prompts[i].at >= p.at - 1 && personaChatSameText(prompts[i].norm, pNorm)) {
+        used.add(i);
+        if (typeof onAck === 'function') onAck(prompts[i].seq);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) kept.push(p);
+  }
+  return kept;
 }
 
 /* Transforms raw log entries (optionally followed by pending prompt rows) into display items:
