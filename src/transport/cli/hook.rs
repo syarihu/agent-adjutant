@@ -856,12 +856,14 @@ fn read_transcript_tail(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let cap = TRANSCRIPT_TAIL_BYTES as u64;
-    let start = len.saturating_sub(cap);
+    // One byte before the tail too: when that byte ends a line, the tail's first line is whole and
+    // dropping through the first line break keeps it.
+    let start = len.saturating_sub(cap + 1);
     if start > 0 {
         file.seek(SeekFrom::Start(start)).ok()?;
     }
     let mut buf = Vec::with_capacity((len - start) as usize);
-    file.take(cap).read_to_end(&mut buf).ok()?;
+    file.take(cap + 1).read_to_end(&mut buf).ok()?;
     let slice = if start > 0 {
         let newline = buf.iter().position(|&b| b == b'\n')?;
         &buf[newline + 1..]

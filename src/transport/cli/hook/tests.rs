@@ -1401,3 +1401,34 @@ fn claude_transcript_larger_than_cap_reads_tail_and_drops_partial_first_line() {
         ]
     );
 }
+
+#[test]
+fn a_transcript_tail_that_starts_on_a_line_boundary_keeps_its_first_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("boundary.jsonl");
+    // An earlier prompt outside the tail, then exactly `TRANSCRIPT_TAIL_BYTES` of whole lines, so
+    // the tail begins right after a line break and its first line is complete.
+    let mut content = format!(
+        "{}\n",
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": "Start."}})
+    );
+    let first = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "Whole first line."}]}
+        })
+    );
+    let padding = format!("{}\n", "x".repeat(TRANSCRIPT_TAIL_BYTES - first.len() - 1));
+    content.push_str(&first);
+    content.push_str(&padding);
+    std::fs::write(&path, content).unwrap();
+
+    let texts: Vec<String> = event(&claude_with_transcript("post-tool-use", &path))
+        .unwrap()
+        .turn_texts
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(texts, ["Whole first line."]);
+}

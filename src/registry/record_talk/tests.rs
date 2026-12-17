@@ -841,3 +841,37 @@ fn turn_text_dedup_respects_timestamp_window_and_stop_matching_last_turn_text() 
         ]
     );
 }
+
+#[test]
+fn a_turn_text_older_than_the_whole_log_is_not_appended_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // The log's oldest line is at T0 + 50: a text written at T0 + 10 was logged and trimmed away
+    // since (or came before the log began), so only the newer text is appended.
+    record(root, &prompt_event("s1", true, Some("Go on"), T0 + 50));
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![
+                turn_text("Said long ago.", Some(T0 + 10)),
+                turn_text("Said just now.", Some(T0 + 60)),
+            ],
+            ..tool_event("s1", "Read: Cargo.toml", false, T0 + 61)
+        },
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Prompt, "Go on"),
+            (TalkKind::Reply, "Said just now."),
+            (TalkKind::Tool, "Read: Cargo.toml"),
+        ]
+    );
+}

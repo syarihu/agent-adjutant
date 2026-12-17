@@ -194,10 +194,18 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
             .filter(|entry| entry.kind == TalkKind::Reply && !entry.failed)
             .map(|entry| (entry.text, entry.at))
             .collect();
+        // A text older than everything the log still holds was there and has been trimmed away
+        // (or came before the log began): appending it again would put it after newer lines.
+        let oldest = existing.iter().map(|line| line.meta.at).min();
         for turn_text in turn_texts {
             let Some(text) = non_blank(Some(&turn_text.text)) else {
                 continue;
             };
+            if let (Some(at), Some(oldest)) = (turn_text.at, oldest)
+                && at < oldest.saturating_sub(1)
+            {
+                continue;
+            }
             let min_at = turn_text.at.map(|at| at.saturating_sub(1));
             let already = seen_replies.iter().any(|(seen_text, seen_at)| {
                 seen_text == &text && min_at.is_none_or(|min| *seen_at >= min)
