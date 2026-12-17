@@ -14,6 +14,10 @@ use std::time::{Duration, SystemTime};
 /// by the transport (Claude Code only).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnText {
+    /// Occurrence identifier from the transcript entry's top-level `uuid`, suffixed with `#<n>`
+    /// (the block's index in `content`) when the entry holds more than one text block; `None`
+    /// when the entry has no `uuid`.
+    pub id: Option<String>,
     /// Trimmed assistant text, cut at `LAST_MESSAGE_WHOLE_CHARS`.
     pub text: String,
     /// When the transcript entry was written, in epoch seconds, when its timestamp parsed.

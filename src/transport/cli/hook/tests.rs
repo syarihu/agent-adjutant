@@ -1016,6 +1016,7 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
             }),
             serde_json::json!({
                 "type": "assistant",
+                "uuid": "u-a",
                 "isSidechain": false,
                 "timestamp": ts_a,
                 "message": {
@@ -1026,6 +1027,7 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
             }),
             serde_json::json!({
                 "type": "assistant",
+                "uuid": "u-a-tool",
                 "isSidechain": false,
                 "timestamp": ts_a,
                 "message": {
@@ -1043,6 +1045,7 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
             }),
             serde_json::json!({
                 "type": "assistant",
+                "uuid": "u-b",
                 "isSidechain": false,
                 "timestamp": ts_b,
                 "message": {
@@ -1056,6 +1059,7 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
             }),
             serde_json::json!({
                 "type": "assistant",
+                "uuid": "u-b-tool",
                 "isSidechain": false,
                 "timestamp": ts_b,
                 "message": {
@@ -1073,6 +1077,7 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
             }),
             serde_json::json!({
                 "type": "assistant",
+                "uuid": "u-c",
                 "isSidechain": false,
                 "timestamp": ts_c,
                 "message": {
@@ -1090,10 +1095,12 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
         stop_ev.turn_texts,
         vec![
             TurnText {
+                id: Some("u-a".to_string()),
                 text: "Looking at the parser first.".to_string(),
                 at: epoch_from_iso(ts_a),
             },
             TurnText {
+                id: Some("u-b".to_string()),
                 text: "Running the test suite next.".to_string(),
                 at: epoch_from_iso(ts_b),
             },
@@ -1107,14 +1114,17 @@ fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
             tool_ev.turn_texts,
             vec![
                 TurnText {
+                    id: Some("u-a".to_string()),
                     text: "Looking at the parser first.".to_string(),
                     at: epoch_from_iso(ts_a),
                 },
                 TurnText {
+                    id: Some("u-b".to_string()),
                     text: "Running the test suite next.".to_string(),
                     at: epoch_from_iso(ts_b),
                 },
                 TurnText {
+                    id: Some("u-c".to_string()),
                     text: "All tests pass now.".to_string(),
                     at: epoch_from_iso(ts_c),
                 },
@@ -1236,6 +1246,7 @@ fn claude_transcript_stops_at_last_real_user_prompt_and_ignores_sidechain_and_me
     assert_eq!(
         stop_ev.turn_texts,
         vec![TurnText {
+            id: None,
             text: "Inspecting the config.".to_string(),
             at: epoch_from_iso("2026-12-18T01:01:00Z"),
         }]
@@ -1260,6 +1271,7 @@ fn claude_transcript_stops_at_last_real_user_prompt_and_ignores_sidechain_and_me
     assert_eq!(
         stop_no_id.turn_texts,
         vec![TurnText {
+            id: None,
             text: "First step.".to_string(),
             at: None,
         }]
@@ -1381,6 +1393,7 @@ fn claude_transcript_larger_than_cap_reads_tail_and_drops_partial_first_line() {
     assert_eq!(
         stop_ev.turn_texts,
         vec![TurnText {
+            id: None,
             text: "Checking the tail.".to_string(),
             at: epoch_from_iso("2026-12-18T02:00:00Z"),
         }]
@@ -1391,10 +1404,12 @@ fn claude_transcript_larger_than_cap_reads_tail_and_drops_partial_first_line() {
         tool_ev.turn_texts,
         vec![
             TurnText {
+                id: None,
                 text: "Checking the tail.".to_string(),
                 at: epoch_from_iso("2026-12-18T02:00:00Z"),
             },
             TurnText {
+                id: None,
                 text: "Done.".to_string(),
                 at: epoch_from_iso("2026-12-18T02:00:05Z"),
             },
@@ -1431,4 +1446,207 @@ fn a_transcript_tail_that_starts_on_a_line_boundary_keeps_its_first_line() {
         .map(|t| t.text)
         .collect();
     assert_eq!(texts, ["Whole first line."]);
+}
+
+#[test]
+fn claude_transcript_assigns_ids_from_uuid_with_block_index_for_multi_text_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = write_transcript(
+        dir.path(),
+        "ids.jsonl",
+        &[
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": "Explain both steps."}
+            }),
+            // Single text block alongside a thinking block -> plain uuid with no suffix.
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "u-single",
+                "message": {
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": "hmm"},
+                        {"type": "text", "text": "Single text block."}
+                    ]
+                }
+            }),
+            // Multiple text blocks in one entry -> suffixed with content index `#<n>`.
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "u-multi",
+                "message": {
+                    "id": "msg_2",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": "more"},
+                        {"type": "text", "text": "First paragraph."},
+                        {"type": "text", "text": "Second paragraph."}
+                    ]
+                }
+            }),
+            // No uuid -> id is None.
+            serde_json::json!({
+                "type": "assistant",
+                "message": {
+                    "id": "msg_3",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Without uuid."}]
+                }
+            }),
+        ],
+    );
+
+    let tool_ev = event(&claude_with_transcript("post-tool-use", &transcript)).unwrap();
+    assert_eq!(
+        tool_ev.turn_texts,
+        vec![
+            TurnText {
+                id: Some("u-single".to_string()),
+                text: "Single text block.".to_string(),
+                at: None,
+            },
+            TurnText {
+                id: Some("u-multi#1".to_string()),
+                text: "First paragraph.".to_string(),
+                at: None,
+            },
+            TurnText {
+                id: Some("u-multi#2".to_string()),
+                text: "Second paragraph.".to_string(),
+                at: None,
+            },
+            TurnText {
+                id: None,
+                text: "Without uuid.".to_string(),
+                at: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn claude_stop_keeps_pre_tool_text_when_final_message_is_not_flushed_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let ts_a = "2026-12-18T03:00:00Z";
+    let ts_b = "2026-12-18T03:00:05Z";
+
+    // Grouped by message.id: the last assistant message (msg_2) holds a tool_use block, so the
+    // final text-only message has not been flushed yet and nothing is dropped.
+    let with_id = write_transcript(
+        dir.path(),
+        "unflushed-id.jsonl",
+        &[
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": "Run the checks."}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "u-1",
+                "timestamp": ts_a,
+                "message": {
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Reading the build file."}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "u-1-tool",
+                "timestamp": ts_a,
+                "message": {
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "tu_1", "name": "Read", "input": {}}]
+                }
+            }),
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "ok"}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "u-2",
+                "timestamp": ts_b,
+                "message": {
+                    "id": "msg_2",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Running cargo test now."}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "u-2-tool",
+                "timestamp": ts_b,
+                "message": {
+                    "id": "msg_2",
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "tu_2", "name": "Bash", "input": {}}]
+                }
+            }),
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_2", "content": "ok"}]
+                }
+            }),
+        ],
+    );
+    let stop_with_id = event(&claude_with_transcript("stop", &with_id)).unwrap();
+    assert_eq!(
+        stop_with_id.turn_texts,
+        vec![
+            TurnText {
+                id: Some("u-1".to_string()),
+                text: "Reading the build file.".to_string(),
+                at: epoch_from_iso(ts_a),
+            },
+            TurnText {
+                id: Some("u-2".to_string()),
+                text: "Running cargo test now.".to_string(),
+                at: epoch_from_iso(ts_b),
+            },
+        ]
+    );
+
+    // No-message.id fallback: when the last assistant entry is a tool_use, nothing is dropped.
+    let without_id = write_transcript(
+        dir.path(),
+        "unflushed-no-id.jsonl",
+        &[
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": "Check status."}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Checking git status."}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "tu_1", "name": "Bash", "input": {}}]
+                }
+            }),
+        ],
+    );
+    let stop_without_id = event(&claude_with_transcript("stop", &without_id)).unwrap();
+    assert_eq!(
+        stop_without_id.turn_texts,
+        vec![TurnText {
+            id: None,
+            text: "Checking git status.".to_string(),
+            at: None,
+        }]
+    );
 }

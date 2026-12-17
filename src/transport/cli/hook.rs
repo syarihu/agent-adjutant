@@ -10,7 +10,7 @@
 //! from the rollout its payload names (`codex_limits_event`).
 
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::panic::AssertUnwindSafe;
@@ -906,10 +906,15 @@ fn is_real_user_entry(value: &Value) -> bool {
 
 /// Collect the assistant text blocks of the current turn from the tail of a Claude Code
 /// transcript. The current turn starts after the last real user entry in the tail (or at the
-/// start of the tail when none appears). When `drop_final_message` is true (for `Stop`), texts
-/// belonging to the turn's final assistant message (sharing `message.id` with the last assistant
-/// entry, or just the last text when that entry has no `message.id`) are omitted because `Stop`
-/// carries them in `last_assistant_message`.
+/// start of the tail when none appears). Each text carries an `id` from the entry's top-level
+/// `uuid` (suffixed with `#<n>`, the block's index within `content`, when the entry holds more
+/// than one non-blank text block).
+///
+/// When `drop_final_message` is true (for `Stop`), texts belonging to the turn's final assistant
+/// message are omitted because `Stop` carries them in `last_assistant_message` — but only when
+/// that final message is actually present in the transcript: for a `message.id`-grouped message,
+/// none of its entries may hold a `tool_use` block; for the no-`message.id` fallback, the last
+/// assistant entry must itself be a text entry with no `tool_use`.
 fn claude_transcript_turn_texts(path: &Path, drop_final_message: bool) -> Vec<TurnText> {
     let Some(tail) = read_transcript_tail(path) else {
         return Vec::new();
@@ -923,8 +928,15 @@ fn claude_transcript_turn_texts(path: &Path, drop_final_message: bool) -> Vec<Tu
         .rposition(is_real_user_entry)
         .map_or(0, |pos| pos + 1);
 
+    struct LastAssistant {
+        msg_id: Option<String>,
+        has_text: bool,
+        has_tool_use: bool,
+    }
+
     let mut collected: Vec<(Option<String>, TurnText)> = Vec::new();
-    let mut last_assistant_msg_id: Option<Option<String>> = None;
+    let mut tool_use_msg_ids: HashSet<String> = HashSet::new();
+    let mut last_assistant: Option<LastAssistant> = None;
     for entry in &entries[start..] {
         if entry.get("type").and_then(Value::as_str) != Some("assistant") {
             continue;
@@ -936,41 +948,66 @@ fn claude_transcript_turn_texts(path: &Path, drop_final_message: bool) -> Vec<Tu
             continue;
         };
         let msg_id = text(message, "id");
-        last_assistant_msg_id = Some(msg_id.clone());
+        let uuid = text(entry, "uuid");
         let at = entry
             .get("timestamp")
             .and_then(Value::as_str)
             .and_then(epoch_from_iso);
         let Some(blocks) = message.get("content").and_then(Value::as_array) else {
+            last_assistant = Some(LastAssistant {
+                msg_id,
+                has_text: false,
+                has_tool_use: false,
+            });
             continue;
         };
-        for block in blocks {
-            if block.get("type").and_then(Value::as_str) != Some("text") {
-                continue;
-            }
-            let Some(raw_text) = block.get("text").and_then(Value::as_str) else {
-                continue;
-            };
-            let trimmed = raw_text.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            collected.push((
-                msg_id.clone(),
-                TurnText {
-                    text: registry::cut_last_message(trimmed, LAST_MESSAGE_WHOLE_CHARS),
-                    at,
-                },
-            ));
+        let has_tool_use = blocks
+            .iter()
+            .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"));
+        if has_tool_use && let Some(id) = &msg_id {
+            tool_use_msg_ids.insert(id.clone());
+        }
+        let entry_texts: Vec<(usize, String)> = blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, block)| {
+                if block.get("type").and_then(Value::as_str) != Some("text") {
+                    return None;
+                }
+                let trimmed = block.get("text").and_then(Value::as_str)?.trim();
+                (!trimmed.is_empty()).then(|| {
+                    (
+                        idx,
+                        registry::cut_last_message(trimmed, LAST_MESSAGE_WHOLE_CHARS),
+                    )
+                })
+            })
+            .collect();
+        last_assistant = Some(LastAssistant {
+            msg_id: msg_id.clone(),
+            has_text: !entry_texts.is_empty(),
+            has_tool_use,
+        });
+        let multi_text = entry_texts.len() > 1;
+        for (idx, text) in entry_texts {
+            let id = uuid.as_ref().map(|u| match multi_text {
+                true => format!("{u}#{idx}"),
+                false => u.clone(),
+            });
+            collected.push((msg_id.clone(), TurnText { id, text, at }));
         }
     }
 
-    if drop_final_message && let Some(last_id) = last_assistant_msg_id {
-        match last_id {
-            Some(id) => collected.retain(|(msg_id, _)| msg_id.as_deref() != Some(id.as_str())),
-            None => {
+    if drop_final_message && let Some(last) = last_assistant {
+        match last.msg_id {
+            Some(id) if !tool_use_msg_ids.contains(&id) => {
+                collected.retain(|(msg_id, _)| msg_id.as_deref() != Some(id.as_str()));
+            }
+            Some(_) => {}
+            None if last.has_text && !last.has_tool_use => {
                 collected.pop();
             }
+            None => {}
         }
     }
 
