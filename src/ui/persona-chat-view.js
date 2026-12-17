@@ -16,8 +16,6 @@ const pcCache = new Map();
 const pcInFlight = new Set();
 /* Per-key monotonic request token so a late answer from a superseded request is dropped. */
 const pcReqToken = new Map();
-/* Expanded long-reply `seq` strings per session key; kept while the page stays open. */
-const pcExpanded = new Map();
 /* Expanded multi-tool run keys per session key; kept while the page stays open. */
 const pcOpenTools = new Map();
 /* Optimistic pending prompt rows per session key: `[{ id, text, at }]`. */
@@ -97,7 +95,6 @@ function pcCachePut(key, entry) {
     const oldest = pcCache.keys().next().value;
     if (oldest !== undefined) {
       pcCache.delete(oldest);
-      pcExpanded.delete(oldest);
       pcOpenTools.delete(oldest);
       pcPending.delete(oldest);
       pcAcked.delete(oldest);
@@ -211,7 +208,6 @@ function pcFetch(key, sessionId, after) {
     const prevLen = latestHeld.entries.length;
     const merged = personaChatMerge(latestHeld, answer, after, { maxEntries: PC_MAX_ENTRIES });
     if (merged.reset) {
-      pcExpanded.delete(key);
       pcOpenTools.delete(key);
     }
     pcCachePut(key, merged.state);
@@ -327,7 +323,6 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     loading: held.loading && !held.loaded,
     error: held.error,
     thinking,
-    expanded: pcExpanded.get(key) || new Set(),
     openTools: pcOpenTools.get(key) || new Set(),
   });
 
@@ -346,8 +341,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   const shouldStick = !preserveScroll && (forceScroll || pcShell.stickBottom || atBottom);
   const prevTop = list.scrollTop;
   const active = list.contains(document.activeElement) ? document.activeElement : null;
-  const focusSel = active?.dataset?.pcMore != null ? `[data-pc-more="${CSS.escape(active.dataset.pcMore)}"]`
-    : active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]` : null;
+  const focusSel = active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]` : null;
 
   list.innerHTML = html;
   pcShell.listHtml = html;
@@ -575,14 +569,6 @@ const personaChatSendSafely = () => personaChatSend()
       pcShell.hasNew = false;
       jump.hidden = true;
       return;
-    }
-    const more = e.target.closest('[data-pc-more]');
-    if (more && pcShell) {
-      const seq = more.dataset.pcMore;
-      let set = pcExpanded.get(pcShell.key);
-      if (!set) { set = new Set(); pcExpanded.set(pcShell.key, set); }
-      if (set.has(seq)) set.delete(seq); else set.add(seq);
-      return void pcRenderList({ preserveScroll: true });
     }
     const tools = e.target.closest('[data-pc-tools]');
     if (tools && pcShell) {
