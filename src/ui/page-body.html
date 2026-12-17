@@ -208,13 +208,15 @@
                when it goes) and never in the flow above it, so a question coming or going does not resize the terminal (work-term-view.js).
                #wk-term-ask slides down from its top edge; #wk-term-fabs holds the two buttons at its bottom right. While persona mode is on,
                #wk-term-persona replaces the buttons with a one-row bar in the flow under the host (the terminal is one bar shorter), whose
-               panel slides up over the terminal's lower part (persona-talk-view.js). -->
+               panel slides up over the terminal's lower part (persona-talk-view.js); when the experimental chat view is on for a persona
+               with a character, #wk-term-chat covers the stage below #wk-term-ask (persona-chat-view.js). -->
           <div class="wk-term-stage">
             <div class="tp-term-host" id="wk-term-host"></div>
             <div class="wk-term-ask" id="wk-term-ask" role="region" aria-label="あなたの確認待ち"></div>
             <div class="sr-only" id="wk-term-ask-status" role="status"></div>
             <div class="wk-term-fabs" id="wk-term-fabs"></div>
             <div class="wk-term-persona" id="wk-term-persona"></div>
+            <div class="wk-term-chat" id="wk-term-chat"></div>
           </div>
           <div class="tp-term-ph" id="wk-term-ph"></div>
         </div>
@@ -319,6 +321,11 @@
         <label><input type="checkbox" id="display-personas" aria-describedby="display-personas-help" disabled> セッションに名前とアイコンをつける</label>
         <span class="note" id="display-personas-help">オンにすると、worker と hub に adjutant が名前とアイコンをつけて、ボードに出します。GitHub のユーザーではありません。エージェント同士もこの名前で呼び合いますが、宛先はこれまでどおり worktree と hub の id です。ほかの項目と違い、この設定はブラウザではなくこのマシン全体に保存されます</span>
         <span class="note err" id="display-personas-error" role="alert" hidden></span>
+      </fieldset>
+      <fieldset class="field notify-kinds" aria-describedby="display-persona-chat-help">
+        <legend>実験的な機能</legend>
+        <label><input type="checkbox" id="display-persona-chat" aria-describedby="display-persona-chat-help"> キャラクターのあるセッションとチャットで話す</label>
+        <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの上に会話と送信欄を出すチャット画面を開きます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
       </fieldset>
       <fieldset class="field notify-kinds" id="display-app" aria-describedby="display-app-help" hidden>
         <legend>アプリのウィンドウ</legend>

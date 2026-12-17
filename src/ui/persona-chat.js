@@ -1,0 +1,440 @@
+/* ── Experimental chat view for persona sessions: the pure half (persona-chat-view.js draws and wires it) ────────────────────────
+   When the experimental chat setting is on and the selected session's persona has a character, a team-style chat view covers the
+   terminal stage below the question strip. This file holds the log merging, message grouping, tool-run folding, long-reply clamping,
+   pending-send pruning and HTML builders as pure functions of their arguments; they touch neither the DOM nor the network, so
+   `src/ui/tests/persona-chat.test.js` runs them under `node --test`. Loaded after `persona-talk.js`; uses `esc`, `md` and `pad2`
+   (util.js) and `personaName` / `personaIconHtml` (persona.js) when called. */
+
+/* Maximum gap in seconds between consecutive messages from the same speaker to stay under one header. */
+const PC_GAP_SEC = 300;
+/* A reply longer than either threshold is shown clamped with a toggle button. */
+const PC_LONG_LINES = 16;
+const PC_LONG_CHARS = 1500;
+/* Maximum number of log entries retained in memory per session key. */
+const PC_MAX_ENTRIES = 500;
+/* Maximum age in seconds for an optimistic pending prompt row before it is dropped. */
+const PC_PENDING_TTL_SEC = 60;
+/* Composer notice shown while a gate, merged-session prompt, or terminal prompt waits in the terminal. */
+const PC_ASKING_TEXT = 'ターミナルで確認を待っています。ターミナルで答えてください';
+/* Entry kinds shown in the chat log; any other kind is ignored. */
+const PC_KINDS = new Set(['prompt', 'tool', 'reply']);
+
+/* Placeholder text for the composer, naming the persona and the Enter / Shift+Enter rule. */
+const personaChatPlaceholder = name => `${name} にメッセージを送る… (Enter で送信 / Shift+Enter で改行)`;
+
+/* Accessible name for the chat region: who the chat is with, and the session's state when known. */
+const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
+
+/* Whether the session is currently asking for an answer in the terminal (a gate, merged-session line, terminal prompt, or permission wait). */
+function personaChatAsking({ prompt = null, merged = null, gates = [], permission = false } = {}) {
+  return Boolean(prompt || merged || permission || (Array.isArray(gates) && gates.length > 0));
+}
+
+/* The reason sending from the chat composer is disabled right now, or '' when sending is allowed.
+   A disconnected terminal (`sendWhy`) takes precedence over an asking state. */
+function personaChatSendWhy({ sendWhy = '', prompt = null, merged = null, gates = [], permission = false } = {}) {
+  if (sendWhy) return String(sendWhy);
+  return personaChatAsking({ prompt, merged, gates, permission }) ? PC_ASKING_TEXT : '';
+}
+
+/* Whether a reply is long enough (more than 16 lines or 1500 characters) to clamp with a toggle button. */
+function personaChatIsLong(text) {
+  const s = String(text ?? '');
+  if (s.length > PC_LONG_CHARS) return true;
+  let lines = 1;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) === 10 && ++lines > PC_LONG_LINES) return true;
+  }
+  return false;
+}
+
+/* Local calendar date and HH:MM clock time for a unix-seconds timestamp, via the runtime's local Date. */
+function personaChatLocalDate(secs) {
+  if (typeof secs !== 'number' || !Number.isFinite(secs)) return { dayKey: '', dayLabel: '', time: '' };
+  const d = new Date(secs * 1000);
+  if (Number.isNaN(d.getTime())) return { dayKey: '', dayLabel: '', time: '' };
+  return {
+    dayKey: `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`,
+    dayLabel: `${d.getMonth() + 1}月${d.getDate()}日`,
+    time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+  };
+}
+
+/* Fresh cache record for a session key before any log response has arrived. */
+function personaChatEmptyHeld() {
+  return { sessionId: null, entries: [], last: 0, error: null, loading: false, loaded: false };
+}
+
+/* Merges one `/api/sessions/<id>/talk?after=<after>` response into the held cache record for a session.
+   Returns `{ reset: true, state }` when the conversation changed (`sessionId` differs) or the log restarted (`last < after`)
+   on an incremental read (`after > 0`), telling the caller to drop what was held and immediately read again from 0.
+   Otherwise returns `{ reset: false, state }` with new entries merged by rising `seq`, capped to `maxEntries`. */
+function personaChatMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENTRIES } = {}) {
+  const cur = held || personaChatEmptyHeld();
+  const prevSid = typeof cur.sessionId === 'string' && cur.sessionId ? cur.sessionId : null;
+  const nextSid = typeof answer?.sessionId === 'string' && answer.sessionId ? answer.sessionId : null;
+  const nextLast = typeof answer?.last === 'number' && Number.isFinite(answer.last) && answer.last >= 0 ? answer.last : 0;
+  const reqAfter = typeof after === 'number' && Number.isFinite(after) && after > 0 ? after : 0;
+  const sessionChanged = prevSid !== null && nextSid !== prevSid;
+  const restarted = reqAfter > 0 && nextLast < reqAfter;
+
+  if ((sessionChanged || restarted) && reqAfter > 0) {
+    return {
+      reset: true,
+      state: { sessionId: null, entries: [], last: 0, error: null, loading: false, loaded: false },
+    };
+  }
+
+  const replace = reqAfter === 0 || sessionChanged;
+  const baseEntries = replace ? [] : (Array.isArray(cur.entries) ? cur.entries : []);
+  const baseLast = replace ? 0 : (typeof cur.last === 'number' && Number.isFinite(cur.last) ? cur.last : 0);
+  const raw = Array.isArray(answer?.entries) ? answer.entries : [];
+  const seen = new Set();
+  const added = [];
+  let maxSeq = baseLast;
+
+  for (const e of raw) {
+    if (!e || typeof e !== 'object') continue;
+    if (typeof e.seq !== 'number' || !Number.isFinite(e.seq)) continue;
+    if (e.seq <= baseLast || seen.has(e.seq)) continue;
+    seen.add(e.seq);
+    if (e.seq > maxSeq) maxSeq = e.seq;
+    added.push(e);
+  }
+
+  let entries = added.length ? baseEntries.concat(added) : baseEntries.slice();
+  if (entries.length > maxEntries) entries = entries.slice(entries.length - maxEntries);
+
+  return {
+    reset: false,
+    state: {
+      sessionId: replace ? nextSid : (nextSid ?? prevSid),
+      entries,
+      last: Math.max(baseLast, nextLast, maxSeq),
+      error: null,
+      loading: false,
+      loaded: true,
+    },
+  };
+}
+
+/* Records a failed read while preserving whatever entries and cursor were already held. */
+function personaChatMergeError(held, error) {
+  const cur = held || personaChatEmptyHeld();
+  return {
+    sessionId: cur.sessionId ?? null,
+    entries: Array.isArray(cur.entries) ? cur.entries : [],
+    last: typeof cur.last === 'number' && Number.isFinite(cur.last) ? cur.last : 0,
+    error: String(error || '不明なエラー'),
+    loading: false,
+    loaded: Boolean(cur.loaded),
+  };
+}
+
+/* Normalises message text for matching a pending send against a logged prompt: trim and collapse whitespace. */
+const personaChatNormText = text => String(text ?? '').trim().replace(/\s+/g, ' ');
+
+/* Whether a logged prompt (normalised) is the pending text (normalised). The log keeps at most the first 50,000 characters of a
+   prompt and ends a cut one with …, so a cut prompt matches a pending text that begins with what was kept. */
+function personaChatSameText(logged, sent) {
+  if (logged === sent) return true;
+  if (!logged.endsWith('…')) return false;
+  const head = logged.slice(0, -1).trimEnd();
+  return head.length > 0 && sent.startsWith(head);
+}
+
+/* Drops optimistic pending prompt rows one-to-one once a distinct server `prompt` entry arrives
+   (searched in log order, `at >= p.at - 1`, matching text after trimming and collapsing whitespace),
+   or once they are at least `ttlSec` (60 s) old. `acked` holds the `seq` of prompts that acknowledged a row on an earlier call,
+   which are skipped; `onAck(seq)` is told each prompt this call uses, for the caller to add to it. */
+function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING_TTL_SEC, acked = null, onAck = null } = {}) {
+  if (!Array.isArray(pending) || !pending.length) return [];
+  const prompts = [];
+  for (const e of entries || []) {
+    if (e?.kind !== 'prompt' || typeof e.at !== 'number' || !Number.isFinite(e.at)) continue;
+    // A prompt that acknowledged a row on an earlier call is spent: the row it took is gone, and it must not take another.
+    if (acked && acked.has(e.seq)) continue;
+    prompts.push({ seq: e.seq, at: e.at, norm: personaChatNormText(e.text) });
+  }
+  const used = new Set();
+  const kept = [];
+  for (const p of pending) {
+    if (!p || typeof p.at !== 'number' || !Number.isFinite(p.at)) continue;
+    if (typeof nowSec === 'number' && Number.isFinite(nowSec) && (nowSec - p.at) >= ttlSec) continue;
+    const pNorm = personaChatNormText(p.text);
+    let matched = false;
+    for (let i = 0; i < prompts.length; i++) {
+      if (used.has(i)) continue;
+      if (prompts[i].at >= p.at - 1 && personaChatSameText(prompts[i].norm, pNorm)) {
+        used.add(i);
+        if (typeof onAck === 'function') onAck(prompts[i].seq);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) kept.push(p);
+  }
+  return kept;
+}
+
+/* Transforms raw log entries (optionally followed by pending prompt rows) into display items:
+   - `{ type: 'day', key, label }` when the local calendar date changes;
+   - `{ type: 'message', speaker: 'user' | 'agent', grouped, at, time, entry, pending }` for prompts and replies;
+   - `{ type: 'tools', key, entries, failedCount, latest }` folding each consecutive run of tool entries into one item.
+   Unknown entry kinds are ignored. Consecutive messages from the same speaker within `gapSec` (default 5 minutes) of the
+   previous message of that run are marked `grouped: true` so the speaker's avatar and name appear once; tool entries do not
+   break the grouping of the agent's replies around them, whereas a day change does. */
+function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
+  const items = [];
+  let prevDayKey = null;
+  let lastSpeaker = null;
+  let lastAt = null;
+  let openTools = null;
+
+  for (const e of entries || []) {
+    if (!e || typeof e !== 'object' || !PC_KINDS.has(e.kind)) continue;
+    const { dayKey, dayLabel, time } = personaChatLocalDate(e.at);
+    if (dayKey && dayKey !== prevDayKey) {
+      items.push({ type: 'day', key: dayKey, label: dayLabel });
+      prevDayKey = dayKey;
+      openTools = null;
+      lastSpeaker = null;
+      lastAt = null;
+    }
+
+    if (e.kind === 'tool') {
+      const failed = e.failed === true;
+      const text = String(e.text ?? '');
+      if (openTools) {
+        openTools.entries.push(e);
+        if (failed) openTools.failedCount++;
+        openTools.latest = text;
+      } else {
+        openTools = {
+          type: 'tools',
+          key: `t:${e.seq != null ? e.seq : items.length}`,
+          entries: [e],
+          failedCount: failed ? 1 : 0,
+          latest: text,
+        };
+        items.push(openTools);
+      }
+      // Tool runs belong to the agent's work: keep an agent reply group open across them,
+      // but do not merge a later user prompt into an earlier user prompt from before the tool run.
+      if (lastSpeaker !== 'agent') {
+        lastSpeaker = null;
+        lastAt = null;
+      }
+      continue;
+    }
+
+    openTools = null;
+    const speaker = e.kind === 'prompt' ? 'user' : 'agent';
+    const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
+    const grouped = lastSpeaker === speaker && lastAt !== null && hasAt && Math.abs(e.at - lastAt) <= gapSec;
+    items.push({
+      type: 'message',
+      speaker,
+      grouped,
+      at: hasAt ? e.at : null,
+      time,
+      entry: e,
+      pending: e.pending === true,
+    });
+    lastSpeaker = speaker;
+    lastAt = hasAt ? e.at : null;
+  }
+
+  return items;
+}
+
+/* Inner markup for the agent's avatar: the persona icon, or the first character of its name when no icon can be drawn. */
+function personaChatAgentAvatarHtml(persona, token = '', size = 32) {
+  const icon = personaIconHtml(persona, token, size);
+  if (icon) return icon;
+  const name = personaName(persona);
+  const initial = [...name][0] || '?';
+  return `<span class="pc-ava-initial" aria-hidden="true">${esc(initial)}</span>`;
+}
+
+/* Inner markup for the person's avatar: a plain neutral person glyph. */
+const personaChatUserAvatarHtml = () => '<span class="material-symbols-outlined" aria-hidden="true">person</span>';
+
+/* Collapses whitespace in a tool summary so it fits cleanly on one line. */
+const personaChatToolSummary = text => String(text ?? '').replace(/\s+/g, ' ').trim() || 'ツール実行';
+
+/* Markup for a folded tool run (compact system line indented to the text column, without avatar or speaker name).
+   A single tool renders as one line; two or more render as a button with `aria-expanded` and a list of every summary. */
+function personaChatToolsHtml(item, { open = false } = {}) {
+  const count = item.entries.length;
+  const hasFailed = item.failedCount > 0;
+  const latest = personaChatToolSummary(item.latest);
+  const failedBadge = hasFailed
+    ? `<span class="pc-failed">${item.failedCount > 1 ? `失敗 ${item.failedCount} 件` : '失敗'}</span>`
+    : '';
+
+  if (count === 1) {
+    return `<div class="pc-row pc-tools${hasFailed ? ' pc-tools-failed' : ''}">`
+      + `<div class="pc-tools-line" title="${esc(latest)}">`
+      + '<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">build</span>'
+      + `${failedBadge}<span class="pc-tool-text">${esc(latest)}</span>`
+      + '</div></div>';
+  }
+
+  const listItems = item.entries.map(e => {
+    const line = personaChatToolSummary(e.text);
+    const failed = e.failed === true;
+    return `<li class="pc-tool-item${failed ? ' pc-tool-failed' : ''}">`
+      + `${failed ? '<span class="pc-failed">失敗</span>' : ''}<span class="pc-tool-item-text">${esc(line)}</span></li>`;
+  }).join('');
+
+  return `<div class="pc-row pc-tools${hasFailed ? ' pc-tools-failed' : ''}">`
+    + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(latest)}">`
+    + '<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">build</span>'
+    + `<span class="pc-tool-count">ツール ${count} 件</span>${failedBadge}`
+    + `<span class="pc-tool-text">${esc(latest)}</span>`
+    + `<span class="material-symbols-outlined pc-tool-chev" aria-hidden="true">${open ? 'expand_less' : 'expand_more'}</span>`
+    + '</button>'
+    + `<ul class="pc-tools-list"${open ? '' : ' hidden'}>${listItems}</ul>`
+    + '</div>';
+}
+
+/* Markup for a single message row (either a header row with avatar, name and time, or an indented continuation row). */
+function personaChatMessageHtml(item, { persona, token = '', expanded = false } = {}) {
+  const e = item.entry;
+  const isUser = item.speaker === 'user';
+  const failed = !isUser && e.failed === true;
+  const name = isUser ? 'あなた' : personaName(persona);
+  let content = '';
+
+  if (isUser) {
+    content = `<div class="pc-prompt-text">${esc(e.text ?? '')}</div>`
+      + (item.pending ? '<div class="pc-pending-meta"><span class="pc-pending-tag">送信済み</span></div>' : '');
+  } else {
+    const body = `<div class="pc-reply-body body">${md(e.text ?? '')}</div>`;
+    if (personaChatIsLong(e.text)) {
+      content = `<div class="pc-reply-wrap${expanded ? ' expanded' : ' clamped'}">${body}</div>`
+        + `<button type="button" class="pc-more-btn" data-pc-more="${esc(String(e.seq))}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? 'たたむ' : '続きを読む'}</button>`;
+    } else {
+      content = body;
+    }
+  }
+
+  const rowCls = `pc-row pc-msg ${item.grouped ? 'pc-msg-cont' : 'pc-msg-head'} ${isUser ? 'pc-user' : 'pc-agent'}`
+    + `${item.pending ? ' pc-pending' : ''}${failed ? ' pc-failed-row' : ''}`;
+
+  if (!item.grouped) {
+    const avatar = isUser ? personaChatUserAvatarHtml() : personaChatAgentAvatarHtml(persona, token, 32);
+    return `<div class="${rowCls}">`
+      + `<div class="pc-ava${isUser ? ' pc-ava-user' : ''}">${avatar}</div>`
+      + '<div class="pc-col">'
+      + `<div class="pc-meta"><span class="pc-author">${esc(name)}</span>`
+      + `${item.time ? `<time class="pc-time">${esc(item.time)}</time>` : ''}`
+      + `${failed ? '<span class="pc-failed">失敗</span>' : ''}</div>`
+      + `<div class="pc-content">${content}</div>`
+      + '</div></div>';
+  }
+
+  return `<div class="${rowCls}">`
+    + `<div class="pc-gutter">${item.time ? `<time class="pc-time pc-time-hover">${esc(item.time)}</time>` : ''}</div>`
+    + '<div class="pc-col">'
+    + `${failed ? '<div class="pc-failed-head"><span class="pc-failed">失敗</span></div>' : ''}`
+    + `<div class="pc-content">${content}</div>`
+    + '</div></div>';
+}
+
+/* Typing indicator row at the bottom of the list while the agent is working. */
+function personaChatTypingHtml({ persona, token = '' } = {}) {
+  const name = personaName(persona);
+  return '<div class="pc-row pc-typing">'
+    + `<div class="pc-ava pc-ava-sm">${personaChatAgentAvatarHtml(persona, token, 24)}</div>`
+    + '<div class="pc-col pc-typing-col">'
+    + '<span class="pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
+    + `<span class="sr-only">${esc(name)} が考えています</span>`
+    + '</div></div>';
+}
+
+/* Full list markup: day separators, message groups, folded tool runs, empty/loading/error lines, and the typing row. */
+function personaChatListHtml({
+  entries = [],
+  pending = [],
+  persona = null,
+  token = '',
+  loading = false,
+  error = null,
+  thinking = false,
+  expanded = new Set(),
+  openTools = new Set(),
+  gapSec = PC_GAP_SEC,
+} = {}) {
+  const combined = (entries || []).concat((pending || []).map(p => ({
+    seq: -1,
+    at: p.at,
+    kind: 'prompt',
+    text: p.text,
+    failed: false,
+    pending: true,
+  })));
+  const items = personaChatItems(combined, { gapSec });
+  const parts = [];
+
+  if (!items.length) {
+    if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
+    else if (loading) parts.push('<p class="pc-state-note">読み込み中</p>');
+    else parts.push('<p class="pc-state-note">まだ会話がありません</p>');
+  } else {
+    for (const item of items) {
+      if (item.type === 'day') {
+        parts.push(`<div class="pc-day" role="separator"><span>${esc(item.label)}</span></div>`);
+      } else if (item.type === 'tools') {
+        parts.push(personaChatToolsHtml(item, { open: openTools.has(item.key) }));
+      } else {
+        const isExpanded = !item.pending && expanded.has(String(item.entry.seq));
+        parts.push(personaChatMessageHtml(item, { persona, token, expanded: isExpanded }));
+      }
+    }
+    if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
+  }
+
+  if (thinking) parts.push(personaChatTypingHtml({ persona, token }));
+  return parts.join('');
+}
+
+/* Composer notice shown above the input box when sending is disabled (disconnected terminal or waiting in terminal). */
+function personaChatNoticeHtml(reason) {
+  if (!reason) return '';
+  return '<span class="material-symbols-outlined pc-notice-ico" aria-hidden="true">terminal</span>'
+    + `<span class="pc-notice-text">${esc(reason)}</span>`
+    + '<button type="button" class="btn-m3-tonal pc-open-term" data-pc-open-term>ターミナルを開く</button>';
+}
+
+/* The chat shell, drawn once per session so later renders never replace the textarea or disturb focus and scroll. */
+function personaChatShellHtml({ persona = null, token = '', key = '', id = 'pc' } = {}) {
+  const name = personaName(persona);
+  const inputId = `${id}-input`;
+  return `<section class="pc" data-key="${esc(key)}" role="region" aria-label="${esc(personaChatLabel(name))}">`
+    + '<header class="pc-head">'
+    + `<span class="pc-head-ava" data-pc-head-ava>${personaChatAgentAvatarHtml(persona, token, 28)}</span>`
+    + `<span class="pc-head-name">${esc(name)}</span>`
+    + '<span class="pc-state"><i class="pc-dot" aria-hidden="true"></i><span class="pc-state-word"></span></span>'
+    + '<span class="qc-spacer"></span>'
+    + '<button type="button" class="pc-close" data-pc-close aria-label="ターミナルに戻る" title="ターミナルに戻る">'
+    + '<span class="material-symbols-outlined" aria-hidden="true">terminal</span></button>'
+    + '</header>'
+    + '<div class="pc-body">'
+    + '<div class="pc-list" tabindex="0" role="region" aria-label="会話"></div>'
+    + '<button type="button" class="pc-jump" data-pc-jump hidden>'
+    + '<span class="material-symbols-outlined" aria-hidden="true">arrow_downward</span>'
+    + '<span>新しいメッセージ</span></button>'
+    + '</div>'
+    + '<div class="pc-foot">'
+    + '<div class="pc-notice" hidden></div>'
+    + '<div class="pc-composer">'
+    + `<label class="sr-only" for="${esc(inputId)}">${esc(name)} にメッセージを送る</label>`
+    + `<textarea class="pc-input" id="${esc(inputId)}" rows="2" placeholder="${esc(personaChatPlaceholder(name))}"></textarea>`
+    + '<button type="button" class="btn-m3-primary pc-send" data-pc-send aria-label="送る" title="送る">'
+    + '<span class="material-symbols-outlined" aria-hidden="true">send</span></button>'
+    + '</div></div>'
+    + '<div class="sr-only pc-status" role="status"></div>'
+    + '</section>';
+}

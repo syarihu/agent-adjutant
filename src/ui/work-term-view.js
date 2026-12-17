@@ -107,6 +107,7 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
   const askBox = workAskEl().getBoundingClientRect();
   ph.style.paddingTop = !ph.hidden && askBox.height ? `${Math.ceil(askBox.bottom - ph.getBoundingClientRect().top + 12)}px` : '';
   drawWorkFabs(own, hub, sel);
+  drawPersonaChat({ sel, hub, s: hub ? hubSessionOf(hub) : own, task, gates, merged, prompt });
   // Only the count is announced: the questions themselves are read where they are, and a redraw must not read the form out again.
   setWorkTermPart('askStatus', wk('wk-term-ask-status'), gates.length ? `確認待ちが ${gates.length} 件あります` : (prompt || merged?.a.ask === 'clean') ? '確認待ちが 1 件あります' : '');
 }
@@ -114,7 +115,10 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
 /* A press on the merged session's line: 「ターミナルで確かめる」 puts the cursor in the terminal; the other two are the TODO's, run on the same facts. */
 function workTermAskClick(b) {
   if (b.disabled) return;
-  if (b.dataset.wkAskAct === 'check') return workTerm.term?.focus();
+  if (b.dataset.wkAskAct === 'check') {
+    if (typeof personaChatClose === 'function') personaChatClose();
+    return workTerm.term?.focus();
+  }
   b.disabled = true;
   workAskPress(b.dataset.wkAskAct, b.dataset.wkAskBoard, b.dataset.wkAskSid)
     .then(() => refreshWork(true))
@@ -366,16 +370,16 @@ async function workSendCore({ box, buttons, withEnter, target }) {
   const text = workSendBody(box.value);
   if (!text.trim()) {
     note('ターミナルに送る', true, '送る内容が空です');
-    return { went: false };
+    return { went: false, entered: false };
   }
   if (workSendTooLong(text)) {
     note('ターミナルに送る', true, `長すぎるため送りませんでした（上限は ${WORK_SEND_MAX_BYTES / 1024} KiB）。下書きは残してあります`);
-    return { went: false };
+    return { went: false, entered: false };
   }
   const term = workTerm.term;
   if (!term || workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) {
     note('ターミナルに送る', true, '開いたときのセッションのターミナルではなくなったため、送りませんでした。下書きは残してあります');
-    return { went: false };
+    return { went: false, entered: false };
   }
   const held = buttons.filter(x => !x.disabled);
   held.forEach(x => { x.disabled = true; });
@@ -383,10 +387,11 @@ async function workSendCore({ box, buttons, withEnter, target }) {
   box.readOnly = true;
   workSending = true;
   let done = false;
+  let entered = false;
   try {
     if (!term.paste(text)) {
       note('ターミナルに送る', true, 'ターミナルがつながっていないため、送れませんでした。下書きは残してあります');
-      return { went: false };
+      return { went: false, entered: false };
     }
     target.sent = true;
     workSendDrafts.delete(target.draftKey);
@@ -395,6 +400,7 @@ async function workSendCore({ box, buttons, withEnter, target }) {
       if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) note('ターミナルに送る', true, '貼り付けは済みましたが、表示しているセッションが変わったため、Enter は押していません');
       else if (workTerm.term !== term) note('ターミナルに送る', true, '貼り付けは済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください');
       else if (!term.enter()) note('ターミナルに送る', true, '貼り付けは済みましたが、Enter を送れませんでした。ターミナルで押してください');
+      else entered = true;
     }
     done = true;
   } catch (err) {
@@ -406,7 +412,7 @@ async function workSendCore({ box, buttons, withEnter, target }) {
     box.readOnly = false;
     if (!done) held.forEach(x => { if (x.isConnected) x.disabled = false; });
   }
-  return { went: done, term };
+  return { went: done, entered, term };
 }
 
 /* The dialog's send: `workSendCore` for the box that is open, then the dialog's own ending. */

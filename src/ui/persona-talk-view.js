@@ -355,7 +355,7 @@ const personaTalkSendSafely = withEnter => personaTalkSend(withEnter)
   .catch(err => note('ターミナルに送る', true, `${err?.message || err}。下書きは残してあります`));
 
 ptEl()?.addEventListener('click', e => {
-  if (e.target.closest('[data-pt-bar]')) return personaTalkToggle(true);
+  if (e.target.closest('[data-pt-bar]')) return (typeof personaChatTakesBar === 'function' && personaChatTakesBar()) ? personaChatOpen() : personaTalkToggle(true);
   if (e.target.closest('[data-pt-collapse]')) return personaTalkToggle(false);
   const b = e.target.closest('[data-pt-send]');
   if (b && !b.disabled) personaTalkSendSafely(b.dataset.ptSend === 'send' && ptEl().querySelector('[data-pt-send-enter]').checked);
