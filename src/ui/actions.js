@@ -1067,6 +1067,8 @@ function drawDisplayDialog() {
   if (cb) cb.checked = prefs.useReviews;
   const pc = parkEl('display-persona-chat');
   if (pc) pc.checked = prefs.personaChat;
+  const pcg = parkEl('display-persona-chat-github');
+  if (pcg) pcg.checked = prefs.personaChatGithub;
 }
 
 function openDisplayDialog() {
@@ -1146,6 +1148,13 @@ parkEl('display-persona-chat')?.addEventListener('change', e => {
   prefs.personaChat = e.target.checked;
   savePrefs();
   renderWorkTerm();
+});
+
+parkEl('display-persona-chat-github')?.addEventListener('change', e => {
+  prefs.personaChatGithub = e.target.checked;
+  savePrefs();
+  renderWorkTerm();
+  if (typeof pcRenderList === 'function') pcRenderList();
 });
 
 function openParkDialog(task, base) {

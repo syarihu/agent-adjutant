@@ -320,8 +320,23 @@ function personaChatAgentAvatarHtml(persona, token = '', size = 32) {
   return `<span class="pc-ava-initial" aria-hidden="true">${esc(initial)}</span>`;
 }
 
-/* Inner markup for the person's avatar: a plain neutral person glyph. */
-const personaChatUserAvatarHtml = () => '<span class="material-symbols-outlined" aria-hidden="true">person</span>';
+/* The person's GitHub login and avatar from the work document, or null when the setting is off or the login is not known. */
+function personaChatMe(doc, on, bad = new Set()) {
+  if (!on) return null;
+  const login = doc?.me?.login;
+  if (typeof login !== 'string' || !login.trim()) return null;
+  const url = doc?.me?.avatarUrl;
+  const avatarUrl = typeof url === 'string' && /^https:\/\//.test(url) && !(bad && bad.has(url)) ? url : null;
+  return { login, avatarUrl };
+}
+
+/* Inner markup for the person's avatar: the person glyph, with the GitHub avatar laid over it when known. */
+function personaChatUserAvatarHtml(me = null) {
+  const glyph = '<span class="material-symbols-outlined" aria-hidden="true">person</span>';
+  const url = me?.avatarUrl;
+  if (typeof url !== 'string' || !/^https:\/\//.test(url)) return glyph;
+  return `${glyph}<img class="pc-ava-img" src="${esc(url)}" referrerpolicy="no-referrer" alt="" data-pc-me-img>`;
+}
 
 /* Collapses whitespace in a tool summary so it fits cleanly on one line. */
 const personaChatToolSummary = text => String(text ?? '').replace(/\s+/g, ' ').trim() || 'ツール実行';
@@ -394,11 +409,11 @@ function personaChatHeadHtml(item, { persona, token = '' } = {}) {
 }
 
 /* Markup for a single message row (either a header row with avatar, name and time, or an indented continuation row). */
-function personaChatMessageHtml(item, { persona, token = '' } = {}) {
+function personaChatMessageHtml(item, { persona, token = '', me = null } = {}) {
   const e = item.entry;
   const isUser = item.speaker === 'user';
   const failed = !isUser && e.failed === true;
-  const name = isUser ? 'あなた' : personaName(persona);
+  const name = isUser ? (me?.login || 'あなた') : personaName(persona);
   let content = '';
 
   if (isUser) {
@@ -412,7 +427,7 @@ function personaChatMessageHtml(item, { persona, token = '' } = {}) {
     + `${item.pending ? ' pc-pending' : ''}${failed ? ' pc-failed-row' : ''}`;
 
   if (!item.grouped) {
-    const avatar = isUser ? personaChatUserAvatarHtml() : personaChatAgentAvatarHtml(persona, token, 32);
+    const avatar = isUser ? personaChatUserAvatarHtml(me) : personaChatAgentAvatarHtml(persona, token, 32);
     return `<div class="${rowCls}">`
       + `<div class="pc-ava${isUser ? ' pc-ava-user' : ''}">${avatar}</div>`
       + '<div class="pc-col">'
@@ -448,6 +463,7 @@ function personaChatListHtml({
   pending = [],
   persona = null,
   token = '',
+  me = null,
   loading = false,
   error = null,
   thinking = false,
@@ -480,7 +496,7 @@ function personaChatListHtml({
       } else if (item.type === 'notice') {
         parts.push(personaChatNoticeLineHtml(item, { open: openTools.has(item.key) }));
       } else {
-        parts.push(personaChatMessageHtml(item, { persona, token }));
+        parts.push(personaChatMessageHtml(item, { persona, token, me }));
       }
     }
     if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);

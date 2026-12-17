@@ -38,6 +38,10 @@ pub struct WorkState {
     /// The owners of the repositories, with their GitHub icon once read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub owners: Vec<OwnerIcon>,
+    /// The person `gh` is logged in as, with their GitHub avatar once read; left out until the
+    /// login is read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub me: Option<WorkMe>,
     /// How many emulators are listed as running, for the badge of the page's emulator icon while
     /// its panel is hidden. `null` when the directory they announce themselves in could not be
     /// read: not known, which is not the same as none.
@@ -51,6 +55,16 @@ pub struct WorkState {
     /// by the chat view. Only those that have one; always sent, so an empty map says there is
     /// none.
     pub persona_characters: BTreeMap<String, String>,
+}
+
+/// The person `gh` is logged in as, with their GitHub avatar once read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkMe {
+    pub login: String,
+    /// An `https://` URL of the avatar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
 }
 
 /// One repository: the sessions that are listed with the task each is on, and what the page
@@ -273,13 +287,34 @@ pub fn work(resident: &Resident) -> WorkState {
             owners.push(owner);
         }
     }
-    resident.owner_icons.want(&owners);
+    resident.viewer_login.want();
+    let viewer = resident.viewer_login.look();
+    // Ask `owner_icons` for the viewer's login alongside the repository owners so the avatar is
+    // read and refreshed the same way, without adding the viewer to `owners`.
+    let mut want_icons = owners.clone();
+    if let Some(ref login) = viewer {
+        let lower = login.to_ascii_lowercase();
+        if valid_login(&lower) && !want_icons.contains(&lower) {
+            want_icons.push(lower);
+        }
+    }
+    resident.owner_icons.want(&want_icons);
+    let me = viewer.map(|login| {
+        let avatar_url = resident
+            .owner_icons
+            .look(std::slice::from_ref(&login))
+            .into_iter()
+            .next()
+            .and_then(|icon| icon.avatar_url);
+        WorkMe { login, avatar_url }
+    });
     let persona_characters = characters_of(&personas, shown_persona_keys(&repos));
     WorkState {
         now: crate::infra::clock::now_secs(),
         rate_limits: rate_limits.unwrap_or_default(),
         repos,
         owners: resident.owner_icons.look(&owners),
+        me,
         running_emulators: running_emulators(resident.emulators_dir.as_deref()),
         personas: PersonaStatus::of(&personas),
         persona_characters,

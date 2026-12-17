@@ -21,7 +21,9 @@ const api = vm.runInContext(`({
   personaChatIsNotice,
   personaChatNoticeInfo,
   personaChatItems,
+  personaChatMe,
   personaChatAgentAvatarHtml,
+  personaChatUserAvatarHtml,
   personaChatToolsHtml,
   personaChatNoticeLineHtml,
   personaChatHeadHtml,
@@ -43,6 +45,7 @@ const {
   personaChatIsNotice,
   personaChatNoticeInfo,
   personaChatItems,
+  personaChatMe,
   personaChatNoticeLineHtml,
   personaChatHeadHtml,
   personaChatListHtml,
@@ -607,4 +610,83 @@ test('a tool run opens the agent header when no agent group is active and keeps 
   assert.ok(headHtml.includes('<time class="pc-time">20:00</time>'));
   assert.ok(!headHtml.includes('<img'), headHtml);
   assert.ok(!headHtml.includes('pc-content'));
+});
+
+test('personaChatMe checks the toggle, login, https avatar URL and bad-avatar set', () => {
+  const doc = { me: { login: 'OctoCat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' } };
+  assert.equal(personaChatMe(doc, false), null);
+  assert.equal(personaChatMe(null, true), null);
+  assert.equal(personaChatMe({}, true), null);
+  assert.equal(personaChatMe({ me: {} }, true), null);
+  assert.equal(personaChatMe({ me: { login: '' } }, true), null);
+  assert.equal(personaChatMe({ me: { login: '   ' } }, true), null);
+
+  assert.deepEqual(
+    { ...personaChatMe(doc, true) },
+    { login: 'OctoCat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' },
+  );
+  assert.deepEqual(
+    { ...personaChatMe({ me: { login: 'OctoCat', avatarUrl: 'http://avatars.githubusercontent.com/u/1' } }, true) },
+    { login: 'OctoCat', avatarUrl: null },
+  );
+  assert.deepEqual(
+    { ...personaChatMe({ me: { login: 'OctoCat', avatarUrl: 'javascript:alert(1)' } }, true) },
+    { login: 'OctoCat', avatarUrl: null },
+  );
+  assert.deepEqual(
+    { ...personaChatMe(doc, true, new Set(['https://avatars.githubusercontent.com/u/1'])) },
+    { login: 'OctoCat', avatarUrl: null },
+  );
+});
+
+test('personaChatListHtml shows the GitHub login and escaped avatar on user rows only, falling back to あなた and the glyph', () => {
+  const t0 = localSec(2026, 12, 17, 21, 0, 0);
+  const entries = [
+    { seq: 1, at: t0, kind: 'prompt', text: 'hello', failed: false },
+    { seq: 2, at: t0 + 10, kind: 'reply', text: 'hi back', failed: false },
+  ];
+
+  // With login and https avatar: login replaces あなた, img sits over the person glyph, agent row stays untouched.
+  const withAvatar = personaChatListHtml({
+    entries,
+    persona,
+    me: { login: 'OctoCat', avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4&s=64' },
+    thinking: true,
+  });
+  assert.equal((withAvatar.match(/class="pc-author">OctoCat</g) || []).length, 1);
+  assert.equal((withAvatar.match(/class="pc-author">きつね</g) || []).length, 1);
+  assert.ok(!withAvatar.includes('>あなた<'));
+  assert.ok(withAvatar.includes('>person<'));
+  assert.equal(
+    (withAvatar.match(/<img class="pc-ava-img" src="https:\/\/avatars\.githubusercontent\.com\/u\/1\?v=4&amp;s=64" referrerpolicy="no-referrer" alt="" data-pc-me-img>/g) || []).length,
+    1,
+  );
+  assert.ok(!withAvatar.includes('onerror='));
+
+  // With login and no avatar: login is shown with the person glyph and no img.
+  const withoutAvatar = personaChatListHtml({
+    entries,
+    persona,
+    me: { login: 'OctoCat', avatarUrl: null },
+  });
+  assert.equal((withoutAvatar.match(/class="pc-author">OctoCat</g) || []).length, 1);
+  assert.ok(withoutAvatar.includes('>person<'));
+  assert.ok(!withoutAvatar.includes('<img'));
+
+  // Without me: あなた and the person glyph, no img.
+  const plain = personaChatListHtml({ entries, persona });
+  assert.equal((plain.match(/class="pc-author">あなた</g) || []).length, 1);
+  assert.ok(plain.includes('>person<'));
+  assert.ok(!plain.includes('<img'));
+
+  // HTML characters in login and URL are escaped.
+  const evil = personaChatListHtml({
+    entries,
+    persona,
+    me: { login: 'me<script>"&', avatarUrl: 'https://a/x" onerror="alert(1)' },
+  });
+  assert.ok(evil.includes('class="pc-author">me&lt;script&gt;&quot;&amp;<'));
+  assert.ok(!evil.includes('<script>'));
+  assert.ok(evil.includes('src="https://a/x&quot; onerror=&quot;alert(1)"'));
+  assert.ok(!evil.includes(' onerror="alert(1)"'));
 });
