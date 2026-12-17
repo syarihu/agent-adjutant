@@ -13,8 +13,8 @@ use crate::task;
 
 use super::view::{
     GateCard, HumanCol, WorkerRow, WorkerSeen, board_counts, board_session, branch_of, cut_chars,
-    history_of, hub_task_cards, open_count, session_last_message, socket_key_in, state,
-    waits_on_person, with_records, worker_of, worker_session_ids,
+    history_of, hub_task_cards, open_count, session_last_message, session_talk_of, socket_key_in,
+    state, waits_on_person, with_records, worker_of, worker_session_ids,
 };
 use super::*;
 
@@ -1659,6 +1659,109 @@ fn the_last_message_of_a_session_is_read_through_the_boards_join() {
     assert_eq!(read.at, Some(at));
     assert_eq!(read.text.as_deref(), Some(whole.as_str()));
     assert!(read.whole);
+}
+
+#[test]
+fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
+    use crate::registry::{AgentEvent, HookEvent, TalkKind, record_agent_event};
+    let sandbox = crate::testing::Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(&main).unwrap();
+    crate::testing::init_repo(&main, "main");
+    let record = crate::registry::worker_record_path(&main);
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let me = std::process::id();
+    std::fs::write(&record, json!({"pid": me, "task": "WID-6"}).to_string()).unwrap();
+    std::fs::write(
+        main.join(".claude").join("adjutant-session.json"),
+        json!({"sessionId": "agent-talk-1"}).to_string(),
+    )
+    .unwrap();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: main.to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let server = Server {
+        ctx: crate::registry::context_of(repo).unwrap(),
+        token: String::new(),
+        port: 0,
+        resident: false,
+        jules: Arc::default(),
+        hub_titles: Arc::default(),
+        last_lines: Arc::default(),
+        prompts: Arc::default(),
+        diffs: Arc::default(),
+        machine: Default::default(),
+        terminals: Arc::default(),
+        pr_poll: None,
+        waits: Arc::default(),
+    };
+    let at = crate::infra::clock::now_secs();
+    let event = |hook: HookEvent, summary: Option<&str>| AgentEvent {
+        agent: "claude".to_string(),
+        session_id: "agent-talk-1".to_string(),
+        hook,
+        agent_id: None,
+        agent_type: None,
+        cwd: Some(main.to_string_lossy().to_string()),
+        summary: summary.map(str::to_string),
+        pid: Some(me),
+        config_dir: None,
+        at,
+    };
+
+    // Unknown session -> Err.
+    let err = session_talk_of(&server, "worker-nope", 0).unwrap_err();
+    assert!(err.contains("no such session"), "{err}");
+    // Session without an agent session -> Err.
+    let err = session_talk_of(&server, "worker-main", 0).unwrap_err();
+    assert!(err.contains("no agent session"), "{err}");
+
+    record_agent_event(
+        &sandbox.state(),
+        &event(
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("Fix it".to_string()),
+            },
+            None,
+        ),
+    )
+    .unwrap();
+    record_agent_event(
+        &sandbox.state(),
+        &event(HookEvent::PostToolUse, Some("Edit: src/lib.rs")),
+    )
+    .unwrap();
+    record_agent_event(
+        &sandbox.state(),
+        &event(
+            HookEvent::Stop {
+                message: Some("Fixed.".to_string()),
+            },
+            None,
+        ),
+    )
+    .unwrap();
+
+    let all = session_talk_of(&server, "worker-main", 0).unwrap();
+    assert_eq!(all.session_id, "agent-talk-1");
+    assert_eq!(all.last, 3);
+    assert_eq!(all.entries.len(), 3);
+    assert_eq!(all.entries[0].kind, TalkKind::Prompt);
+    assert_eq!(all.entries[1].kind, TalkKind::Tool);
+    assert_eq!(all.entries[2].kind, TalkKind::Reply);
+
+    let after_one = session_talk_of(&server, "worker-main", 1).unwrap();
+    assert_eq!(after_one.last, 3);
+    assert_eq!(after_one.entries.len(), 2);
+    assert_eq!(after_one.entries[0].seq, 2);
 }
 
 #[test]

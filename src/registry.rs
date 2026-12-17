@@ -15,7 +15,7 @@ use crate::infra::clock::{now_secs, utc_stamp};
 use crate::infra::env::HUB_ENV;
 use crate::infra::fs::{
     CreateError, create_new_json, read_json, record_exists, remove_if_present, write_json,
-    write_json_private,
+    write_json_private, write_text_private,
 };
 use crate::infra::paths::{default_state_dir, state_dir};
 use crate::kernel::identity::current_worktree;
@@ -36,9 +36,11 @@ mod notify_clients;
 mod notify_dispatch;
 mod persona;
 mod record_agent_event;
+mod record_talk;
 mod register;
 mod relink;
 mod saved_session;
+mod session_talk;
 mod set_phase;
 mod slot;
 mod status;
@@ -62,9 +64,13 @@ pub use notify_clients::*;
 pub use notify_dispatch::*;
 pub use persona::*;
 pub use record_agent_event::*;
+pub use record_talk::TalkEntry;
+#[cfg(test)]
+pub(crate) use record_talk::TalkKind;
 pub use register::*;
 pub use relink::*;
 pub use saved_session::*;
+pub use session_talk::*;
 pub use set_phase::*;
 pub use slot::*;
 pub use status::*;

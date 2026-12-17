@@ -12,7 +12,7 @@ use crate::board::session::{
     StartSession, answer_prompt, checkpoint_close, checkpoint_start, clean_up, inbox_name,
     keep_session, link, open, restart, resume, start,
 };
-use crate::board::view::{find_session, session_git, session_last_message};
+use crate::board::view::{find_session, session_git, session_last_message, session_talk_of};
 use crate::board::{Server, settings_now};
 use crate::infra::http::{self, Request};
 use crate::lifecycle::worker::LinkTo;
@@ -145,6 +145,47 @@ pub(super) fn last_message_of_session(server: &Server, id: &str) -> Result<Value
         "text": read.text,
         "whole": read.whole,
     }))
+}
+
+/// `after` of `/api/sessions/<id>/talk`: 0 when absent or blank, a whole number otherwise.
+fn parse_after(raw: Option<&str>) -> Result<u64, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(0);
+    };
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("after must be a whole number".to_string());
+    }
+    raw.parse::<u64>()
+        .map_err(|_| "after must be a whole number".to_string())
+}
+
+/// The conversation log of a session's agent after `after`, as
+/// `{sessionId, entries: [{seq, at, kind, text, failed}], last}`. `after` is validated before
+/// the session is looked up so bad input is refused without side effects.
+pub(super) fn talk_of_session(
+    server: &Server,
+    id: &str,
+    after: Option<&str>,
+) -> Result<Value, String> {
+    let after = parse_after(after)?;
+    let read = session_talk_of(server, id, after)?;
+    let entries: Vec<Value> = read.entries.iter().map(talk_entry_json).collect();
+    Ok(json!({
+        "sessionId": read.session_id,
+        "entries": entries,
+        "last": read.last,
+    }))
+}
+
+/// One log entry as the page reads it: `failed` is always there, unlike in the stored line.
+fn talk_entry_json(entry: &crate::registry::TalkEntry) -> Value {
+    json!({
+        "seq": entry.seq,
+        "at": entry.at,
+        "kind": entry.kind,
+        "text": entry.text,
+        "failed": entry.failed,
+    })
 }
 
 /// `GET /api/sessions/<id>/markdown?path=...`, as `{path, text, modified}`. The token has to

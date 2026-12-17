@@ -1,0 +1,420 @@
+use super::*;
+use crate::registry::store::{
+    agent_session_lock_path, agent_session_path, agent_talk_dir, agent_talk_path,
+    read_agent_session, write_agent_session,
+};
+use crate::registry::{
+    AgentSession, AgentStatus, ProcessTable, Recorded, record_agent_event_with, session_talk,
+};
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime};
+
+const T0: i64 = 1_760_000_000;
+
+fn no_processes() -> ProcessTable {
+    ProcessTable::fixed(Some(HashMap::new()))
+}
+
+fn event(id: &str, hook: HookEvent, at: i64) -> AgentEvent {
+    AgentEvent {
+        agent: "claude".to_string(),
+        session_id: id.to_string(),
+        hook,
+        agent_id: None,
+        agent_type: None,
+        cwd: None,
+        summary: None,
+        pid: None,
+        config_dir: None,
+        at,
+    }
+}
+
+fn prompt_event(id: &str, typed: bool, text: Option<&str>, at: i64) -> AgentEvent {
+    event(
+        id,
+        HookEvent::UserPromptSubmit {
+            typed,
+            prompt: text.map(str::to_string),
+        },
+        at,
+    )
+}
+
+fn tool_event(id: &str, summary: &str, failed: bool, at: i64) -> AgentEvent {
+    let hook = match failed {
+        true => HookEvent::PostToolUseFailure,
+        false => HookEvent::PostToolUse,
+    };
+    AgentEvent {
+        summary: Some(summary.to_string()),
+        ..event(id, hook, at)
+    }
+}
+
+fn reply_event(id: &str, message: &str, failed: bool, at: i64) -> AgentEvent {
+    let hook = match failed {
+        true => HookEvent::StopFailure {
+            message: Some(message.to_string()),
+        },
+        false => HookEvent::Stop {
+            message: Some(message.to_string()),
+        },
+    };
+    event(id, hook, at)
+}
+
+fn record(root: &Path, e: &AgentEvent) {
+    record_agent_event_with(root, e, &no_processes()).unwrap();
+}
+
+#[test]
+fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_seq_starting_at_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("Fix the test"), T0));
+    record(root, &tool_event("s1", "Edit: src/lib.rs", false, T0 + 5));
+    record(root, &tool_event("s1", "Bash: cargo test", true, T0 + 9));
+    record(root, &reply_event("s1", "All fixed.", false, T0 + 20));
+    record(
+        root,
+        &reply_event("s1", "API Error: rate limit", true, T0 + 25),
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.last, 5);
+    let summary: Vec<(u64, i64, TalkKind, &str, bool)> = read
+        .entries
+        .iter()
+        .map(|e| (e.seq, e.at, e.kind, e.text.as_str(), e.failed))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (1, T0, TalkKind::Prompt, "Fix the test", false),
+            (2, T0 + 5, TalkKind::Tool, "Edit: src/lib.rs", false),
+            (3, T0 + 9, TalkKind::Tool, "Bash: cargo test", true),
+            (4, T0 + 20, TalkKind::Reply, "All fixed.", false),
+            (5, T0 + 25, TalkKind::Reply, "API Error: rate limit", true),
+        ]
+    );
+
+    // Check on-disk JSONL: `failed` is omitted when false and written when true.
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert!(!lines[0].contains("failed"));
+    assert!(!lines[1].contains("failed"));
+    assert!(lines[2].contains(r#""failed":true"#));
+    assert!(!lines[3].contains("failed"));
+    assert!(lines[4].contains(r#""failed":true"#));
+}
+
+#[test]
+fn wake_line_blank_prompt_and_subagent_events_are_not_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Wake line (`typed: false`) creates the row, never logs.
+    record(root, &prompt_event("s1", false, None, T0));
+    // Blank prompt after trim is ignored.
+    record(root, &prompt_event("s1", true, Some("   \n\t "), T0 + 1));
+    // Sub-agent tool run and stop are not logged.
+    let sub_tool = AgentEvent {
+        agent_id: Some("a1".to_string()),
+        agent_type: Some("Explore".to_string()),
+        ..tool_event("s1", "Bash: ls", false, T0 + 2)
+    };
+    let sub_stop = AgentEvent {
+        agent_id: Some("a1".to_string()),
+        ..reply_event("s1", "Sub reply", false, T0 + 3)
+    };
+    record(root, &sub_tool);
+    record(root, &sub_stop);
+    assert!(!agent_talk_path(root, "s1").exists());
+    assert_eq!(session_talk(root, "s1", 0).unwrap().last, 0);
+}
+
+#[test]
+fn a_repeated_stop_with_the_same_text_is_logged_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("Check it"), T0));
+    record(root, &reply_event("s1", "Looks good.", false, T0 + 10));
+    // Same text and failed=false within and past heartbeat: skipped.
+    record(root, &reply_event("s1", "Looks good.", false, T0 + 20));
+    record(root, &reply_event("s1", "Looks good.", false, T0 + 120));
+    assert_eq!(session_talk(root, "s1", 0).unwrap().entries.len(), 2);
+
+    // Same text with a different `failed` flag is a distinct entry.
+    record(root, &reply_event("s1", "Looks good.", true, T0 + 130));
+    assert_eq!(session_talk(root, "s1", 0).unwrap().entries.len(), 3);
+
+    // Different text is logged.
+    record(
+        root,
+        &reply_event("s1", "Actually, one more.", false, T0 + 140),
+    );
+    assert_eq!(session_talk(root, "s1", 0).unwrap().entries.len(), 4);
+}
+
+#[test]
+fn entries_older_than_seven_days_are_dropped_on_the_next_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("old"), T0));
+    record(
+        root,
+        &prompt_event("s1", true, Some("at-boundary"), T0 + 100),
+    );
+    // T0 is older than TALK_KEPT_SECS relative to T0 + TALK_KEPT_SECS + 100;
+    // T0 + 100 is exactly TALK_KEPT_SECS old and stays.
+    let later = T0 + TALK_KEPT_SECS + 100;
+    record(root, &prompt_event("s1", true, Some("fresh"), later));
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let kept: Vec<(u64, &str)> = read
+        .entries
+        .iter()
+        .map(|e| (e.seq, e.text.as_str()))
+        .collect();
+    assert_eq!(kept, vec![(2, "at-boundary"), (3, "fresh")]);
+    assert_eq!(read.last, 3);
+}
+
+#[test]
+fn the_byte_cap_drops_oldest_entries_and_always_keeps_the_newest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Write enough entries (~50 KiB each) to push well past TALK_MAX_BYTES (512 KiB).
+    let chunk = "a".repeat(50_000);
+    for i in 0..14u64 {
+        let text = format!("{i:02}:{chunk}");
+        record(root, &prompt_event("s1", true, Some(&text), T0 + i as i64));
+    }
+    let path = agent_talk_path(root, "s1");
+    let size = std::fs::metadata(&path).unwrap().len() as usize;
+    assert!(size <= TALK_MAX_BYTES, "size {size} > {TALK_MAX_BYTES}");
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.last, 14);
+    assert!(read.entries.first().unwrap().seq > 1);
+    assert_eq!(read.entries.last().unwrap().seq, 14);
+    assert!(read.entries.last().unwrap().text.starts_with("13:"));
+
+    // Even an entry larger than the cap by itself is kept as the sole newest entry.
+    let huge = "b".repeat(TALK_MAX_BYTES + 1024);
+    record(root, &prompt_event("s1", true, Some(&huge), T0 + 100));
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].seq, 15);
+    assert_eq!(read.entries[0].text.len(), huge.len());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_log_file_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("secret prompt"), T0));
+    let mode = std::fs::metadata(agent_talk_path(root, "s1"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn an_unknown_key_on_a_stored_line_survives_an_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let path = agent_talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let stored = serde_json::json!({
+        "seq": 1,
+        "at": T0,
+        "kind": "prompt",
+        "text": "from newer binary",
+        "xFuture": {"v": 42}
+    });
+    std::fs::write(&path, format!("{stored}\n")).unwrap();
+
+    record(root, &tool_event("s1", "Edit: src/lib.rs", false, T0 + 5));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<Value> = raw
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["xFuture"], serde_json::json!({"v": 42}));
+    assert_eq!(lines[1]["seq"], 2);
+}
+
+#[test]
+fn a_line_with_an_unknown_kind_and_extra_key_survives_an_append_byte_for_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let path = agent_talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Deliberate key order and spacing so re-serialisation would change the bytes.
+    let unknown_line =
+        r#"{"extra": {"w": 800}, "kind": "image", "seq": 5, "at": 1760000000, "text": "shot.png"}"#;
+    std::fs::write(&path, format!("{unknown_line}\n")).unwrap();
+
+    // Before appending, the reader skips the unknown kind but counts its seq in `last`.
+    let before = session_talk(root, "s1", 0).unwrap();
+    assert!(before.entries.is_empty());
+    assert_eq!(before.last, 5);
+
+    // An append keeps the unknown line verbatim and assigns the next seq after it.
+    record(root, &tool_event("s1", "Read: src/lib.rs", false, T0 + 10));
+    record(root, &reply_event("s1", "Done.", false, T0 + 20));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], unknown_line);
+
+    let after = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(after.last, 7);
+    let seqs: Vec<(u64, TalkKind)> = after.entries.iter().map(|e| (e.seq, e.kind)).collect();
+    assert_eq!(seqs, vec![(6, TalkKind::Tool), (7, TalkKind::Reply)]);
+}
+
+#[test]
+fn an_invalid_utf8_byte_in_one_line_still_allows_append_and_keeps_other_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let path = agent_talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let line1 = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"first"}}"#);
+    let line3 = format!(
+        r#"{{"seq":3,"at":{},"kind":"reply","text":"third"}}"#,
+        T0 + 2
+    );
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(line1.as_bytes());
+    bytes.push(b'\n');
+    bytes.extend_from_slice(b"{\"seq\":2,\xff\"at\":1760000001}\n");
+    bytes.extend_from_slice(line3.as_bytes());
+    bytes.push(b'\n');
+    std::fs::write(&path, &bytes).unwrap();
+
+    record(root, &tool_event("s1", "Edit: src/lib.rs", false, T0 + 5));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], line1);
+    assert_eq!(lines[1], line3);
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.last, 4);
+    let seqs: Vec<(u64, &str)> = read
+        .entries
+        .iter()
+        .map(|e| (e.seq, e.text.as_str()))
+        .collect();
+    assert_eq!(
+        seqs,
+        vec![(1, "first"), (3, "third"), (4, "Edit: src/lib.rs")]
+    );
+}
+
+#[test]
+fn an_unreadable_log_returns_an_error_while_the_row_is_still_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Put a directory at the log path so reading it fails with an I/O error.
+    let path = agent_talk_path(root, "s1");
+    std::fs::create_dir_all(&path).unwrap();
+
+    let err = record_agent_event_with(
+        root,
+        &prompt_event("s1", true, Some("hello"), T0),
+        &no_processes(),
+    )
+    .unwrap_err();
+    assert!(err.contains("cannot read"), "{err}");
+
+    // The row itself was still written.
+    let Recorded::Found(row) = read_agent_session(&agent_session_path(root, "s1")) else {
+        panic!("row should have been written");
+    };
+    assert_eq!(row.status, Some(AgentStatus::Running));
+    assert_eq!(row.last_prompt_at, Some(T0));
+    assert!(path.is_dir());
+}
+
+#[test]
+fn sweep_removes_logs_older_than_seven_days_and_keeps_fresh_logs_of_removed_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Create a session, log something, then end it: row goes away, fresh log stays.
+    record(root, &prompt_event("ended", true, Some("kept"), T0));
+    record(root, &event("ended", HookEvent::SessionEnd, T0 + 1));
+    assert!(!agent_session_path(root, "ended").exists());
+    assert!(agent_talk_path(root, "ended").exists());
+
+    // Dead row swept by another session's SessionStart: row goes away, fresh log stays.
+    write_agent_session(
+        root,
+        &AgentSession {
+            session_id: "dead".to_string(),
+            status: Some(AgentStatus::Running),
+            pid: Some(999),
+            created_at: Some(T0),
+            last_event_at: Some(T0),
+            ..AgentSession::default()
+        },
+    )
+    .unwrap();
+    record(root, &prompt_event("dead", true, Some("still fresh"), T0));
+
+    // An old log (>7 days old) and a non-.jsonl file in talk/.
+    record(root, &prompt_event("stale", true, Some("old"), T0));
+    record(root, &event("stale", HookEvent::SessionEnd, T0 + 1));
+    let stale_path = agent_talk_path(root, "stale");
+    let eight_days_ago = SystemTime::now() - Duration::from_secs(8 * 86_400);
+    std::fs::File::options()
+        .write(true)
+        .open(&stale_path)
+        .unwrap()
+        .set_modified(eight_days_ago)
+        .unwrap();
+
+    // An old log whose row lock is busy stays for the next sweep.
+    record(root, &prompt_event("busy", true, Some("locked"), T0));
+    record(root, &event("busy", HookEvent::SessionEnd, T0 + 1));
+    let busy_path = agent_talk_path(root, "busy");
+    std::fs::File::options()
+        .write(true)
+        .open(&busy_path)
+        .unwrap()
+        .set_modified(eight_days_ago)
+        .unwrap();
+    let held = crate::infra::fs::lock(&agent_session_lock_path(root, "busy")).unwrap();
+
+    let stray = agent_talk_dir(root).join("notes.txt");
+    std::fs::write(&stray, "leave me").unwrap();
+
+    // Trigger sweep via SessionStart of another session.
+    record(root, &event("other", HookEvent::SessionStart, T0 + 10));
+
+    assert!(!stale_path.exists());
+    assert!(!agent_session_lock_path(root, "stale").exists());
+    assert!(busy_path.exists());
+    assert!(agent_talk_path(root, "ended").exists());
+    assert!(!agent_session_path(root, "dead").exists());
+    assert!(agent_talk_path(root, "dead").exists());
+    assert!(stray.exists());
+    drop(held);
+}

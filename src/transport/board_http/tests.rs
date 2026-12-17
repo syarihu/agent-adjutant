@@ -1191,7 +1191,7 @@ fn a_terminal_route_names_a_session_id() {
 #[test]
 fn a_session_route_names_a_session_id_and_an_action() {
     fn method(action: &str) -> &'static str {
-        if matches!(action, "git" | "message" | "markdown") {
+        if matches!(action, "git" | "message" | "talk" | "markdown") {
             "GET"
         } else {
             "POST"
@@ -1202,6 +1202,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
             "link" => Route::LinkSession(id),
             "git" => Route::SessionGit(id),
             "message" => Route::SessionMessage(id),
+            "talk" => Route::SessionTalk(id),
             "markdown" => Route::SessionMarkdown(id),
             "resume" => Route::Session(id, SessionAction::Resume),
             "restart" => Route::Session(id, SessionAction::Restart),
@@ -1217,6 +1218,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
         "link",
         "git",
         "message",
+        "talk",
         "markdown",
         "resume",
         "restart",
@@ -1268,6 +1270,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
     // An action is not another's route, and the terminal is not one of these.
     assert_eq!(parsed("POST", "/api/sessions/worker-x/git"), Ok(None));
     assert_eq!(parsed("POST", "/api/sessions/worker-x/message"), Ok(None));
+    assert_eq!(parsed("POST", "/api/sessions/worker-x/talk"), Ok(None));
     assert_eq!(parsed("POST", "/api/sessions/worker-x/markdown"), Ok(None));
     assert_eq!(
         parsed("POST", "/api/sessions/worker-x/terminal"),
@@ -1446,6 +1449,7 @@ fn only_the_resident_serves_what_reaches_outside_the_repository() {
         ("POST", "/api/sessions/x/link"),
         ("GET", "/api/sessions/x/git"),
         ("GET", "/api/sessions/x/message"),
+        ("GET", "/api/sessions/x/talk"),
         ("POST", "/api/hub/next"),
         ("POST", "/api/hub/wake"),
         ("POST", "/api/worktrees/focus"),
@@ -2654,6 +2658,91 @@ mod session_markdown {
         );
         assert_eq!(status, "HTTP/1.1 404 Not Found");
         assert!(body.contains("no such route"), "{body}");
+    }
+
+    #[test]
+    fn the_talk_route_refuses_bad_after_before_lookup_and_returns_entries_with_failed_bool() {
+        use crate::registry::{AgentEvent, HookEvent, record_agent_event};
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, main, _dir) = board_with_worker(&sandbox, false);
+        std::fs::write(
+            main.join(".claude").join("adjutant-session.json"),
+            serde_json::json!({"sessionId": "agent-http-1"}).to_string(),
+        )
+        .unwrap();
+
+        let talk_req = |id: &str, after: Option<&str>| {
+            let mut req = request("GET", &format!("/api/sessions/{id}/talk"), &TOKEN_HEADER);
+            if let Some(a) = after {
+                req.query = vec![("after".to_string(), a.to_string())];
+            }
+            req
+        };
+
+        // Invalid `after` is refused before any session lookup (even for a missing session).
+        for bad in ["abc", "-1", "+1", "1.5"] {
+            let (status, _, body) = answered(&server, &talk_req("worker-nope", Some(bad)));
+            assert_eq!(status, "HTTP/1.1 400 Bad Request", "{bad}");
+            assert!(
+                body.contains("after must be a whole number"),
+                "{bad}: {body}"
+            );
+        }
+
+        let at = crate::infra::clock::now_secs();
+        let ev = |hook: HookEvent, summary: Option<&str>| AgentEvent {
+            agent: "claude".to_string(),
+            session_id: "agent-http-1".to_string(),
+            hook,
+            agent_id: None,
+            agent_type: None,
+            cwd: Some(main.to_string_lossy().to_string()),
+            summary: summary.map(str::to_string),
+            pid: Some(std::process::id()),
+            config_dir: None,
+            at,
+        };
+        record_agent_event(
+            &sandbox.state(),
+            &ev(
+                HookEvent::UserPromptSubmit {
+                    typed: true,
+                    prompt: Some("Run tests".to_string()),
+                },
+                None,
+            ),
+        )
+        .unwrap();
+        record_agent_event(
+            &sandbox.state(),
+            &ev(HookEvent::PostToolUseFailure, Some("Bash: cargo test")),
+        )
+        .unwrap();
+
+        // Absent and blank `after` both read from 0; `failed` is always present as a bool.
+        for after in [None, Some(""), Some("  ")] {
+            let (status, _, body) = answered(&server, &talk_req("worker-main", after));
+            assert_eq!(status, "HTTP/1.1 200 OK", "{after:?}");
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(parsed["sessionId"], "agent-http-1");
+            assert_eq!(parsed["last"], 2);
+            let entries = parsed["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0]["seq"], 1);
+            assert_eq!(entries[0]["kind"], "prompt");
+            assert_eq!(entries[0]["text"], "Run tests");
+            assert_eq!(entries[0]["failed"], serde_json::json!(false));
+            assert_eq!(entries[1]["seq"], 2);
+            assert_eq!(entries[1]["kind"], "tool");
+            assert_eq!(entries[1]["failed"], serde_json::json!(true));
+        }
+
+        let (status, _, body) = answered(&server, &talk_req("worker-main", Some("1")));
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["last"], 2);
+        assert_eq!(parsed["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["entries"][0]["seq"], 2);
     }
 
     #[test]

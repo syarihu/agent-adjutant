@@ -191,9 +191,13 @@ fn claude_event(
     let name = text(payload, "hook_event_name").ok_or("the payload has no hook_event_name")?;
     let hook = match name.as_str() {
         "SessionStart" => HookEvent::SessionStart,
-        "UserPromptSubmit" => HookEvent::UserPromptSubmit {
-            typed: typed(payload),
-        },
+        "UserPromptSubmit" => {
+            let prompt = user_prompt(payload);
+            HookEvent::UserPromptSubmit {
+                typed: prompt.is_some(),
+                prompt,
+            }
+        }
         "PostToolUse" => HookEvent::PostToolUse,
         "PostToolUseFailure" => HookEvent::PostToolUseFailure,
         "PermissionRequest" => HookEvent::PermissionRequest,
@@ -247,9 +251,13 @@ fn codex_event(
     let name = text(payload, "hook_event_name").ok_or("the payload has no hook_event_name")?;
     let hook = match name.as_str() {
         "SessionStart" => HookEvent::SessionStart,
-        "UserPromptSubmit" => HookEvent::UserPromptSubmit {
-            typed: typed(payload),
-        },
+        "UserPromptSubmit" => {
+            let prompt = user_prompt(payload);
+            HookEvent::UserPromptSubmit {
+                typed: prompt.is_some(),
+                prompt,
+            }
+        }
         "PostToolUse" => HookEvent::PostToolUse,
         "PermissionRequest" => HookEvent::PermissionRequest,
         "Stop" => HookEvent::Stop {
@@ -354,9 +362,13 @@ fn agy_event(
             true => HookEvent::SubagentStart,
             false => HookEvent::SessionStart,
         },
-        "PreInvocation" => HookEvent::UserPromptSubmit {
-            typed: !is_subagent && agy_typed(payload),
-        },
+        "PreInvocation" => {
+            let prompt = (!is_subagent).then(|| agy_user_prompt(payload)).flatten();
+            HookEvent::UserPromptSubmit {
+                typed: prompt.is_some(),
+                prompt,
+            }
+        }
         "PreToolUse" => match agy_tool_name(payload).as_deref() {
             Some("ask_question") => HookEvent::PermissionRequest,
             _ => HookEvent::PostToolUse,
@@ -661,19 +673,29 @@ fn percent(value: Option<&Value>) -> Option<f64> {
         .filter(|percent| percent.is_finite() && *percent >= 0.0)
 }
 
-/// Whether a `UserPromptSubmit` payload's prompt is the person's: present, and not one of the
-/// wake lines adjutant types into a terminal. A payload with no `prompt` says nothing of who
-/// wrote it, so it is not counted.
-fn typed(payload: &Value) -> bool {
-    text(payload, "prompt").is_some_and(|prompt| !is_wake_line(&prompt))
+/// The prompt a person submitted in a `UserPromptSubmit` payload: present, trimmed, cut at
+/// `LAST_MESSAGE_WHOLE_CHARS`, and not one of the wake lines adjutant types into a terminal.
+/// A payload with no `prompt` says nothing of who wrote it, so it is `None`.
+fn user_prompt(payload: &Value) -> Option<String> {
+    let prompt = text(payload, "prompt").filter(|prompt| !is_wake_line(prompt))?;
+    Some(registry::cut_last_message(
+        prompt.trim(),
+        LAST_MESSAGE_WHOLE_CHARS,
+    ))
 }
 
-/// Whether an Antigravity `PreInvocation` starts a turn typed by the person: `invocationNum == 0`
+/// The prompt an Antigravity `PreInvocation` starts a turn with: `invocationNum == 0`
 /// (subsequent model calls inside the same turn carry `1, 2, ...` with the old `lastUserInput`)
-/// and `lastUserInput` is present and not a wake line.
-fn agy_typed(payload: &Value) -> bool {
-    payload.get("invocationNum").and_then(Value::as_u64) == Some(0)
-        && text(payload, "lastUserInput").is_some_and(|prompt| !is_wake_line(&prompt))
+/// and `lastUserInput` is present and not a wake line, trimmed and cut at `LAST_MESSAGE_WHOLE_CHARS`.
+fn agy_user_prompt(payload: &Value) -> Option<String> {
+    if payload.get("invocationNum").and_then(Value::as_u64) != Some(0) {
+        return None;
+    }
+    let prompt = text(payload, "lastUserInput").filter(|prompt| !is_wake_line(prompt))?;
+    Some(registry::cut_last_message(
+        prompt.trim(),
+        LAST_MESSAGE_WHOLE_CHARS,
+    ))
 }
 
 /// A string key, with blank the same as absent.

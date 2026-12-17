@@ -256,3 +256,37 @@ pub(super) fn write_agent_message(root: &Path, message: &WholeLastMessage) -> Re
     // Readable by its owner only, like the row: it is the same text. The write makes the directory.
     write_json_private(&agent_message_path(root, &message.session_id), message)
 }
+
+/// Where each session's conversation log lives. A directory of its own for the same reason as
+/// `messages/`: `agent-sessions/` is read and swept as one row per `*.json`.
+pub(super) fn agent_talk_dir(root: &Path) -> PathBuf {
+    agent_sessions_dir(root).join("talk")
+}
+
+pub(super) fn agent_talk_path(root: &Path, id: &str) -> PathBuf {
+    agent_talk_dir(root).join(format!("{id}.jsonl"))
+}
+
+/// Read the raw JSONL text of a session's conversation log, turning any stray non-UTF-8 byte
+/// into U+FFFD so it damages at most its own line instead of blocking the log. `Ok(None)` only
+/// when nothing is at `path`; any other I/O error (including a dangling symlink or a directory)
+/// is returned as `Err` rather than read as an empty log.
+pub(super) fn read_agent_talk(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match record_exists(path) {
+            Ok(false) => Ok(None),
+            Ok(true) | Err(_) => Err(format!("cannot read {}: {e}", path.display())),
+        },
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+/// Replace a session's conversation log in one atomic write, readable by its owner only (0600 on
+/// unix). `write_text_private` creates the `talk/` directory if it is not there yet.
+pub(super) fn write_agent_talk(root: &Path, id: &str, text: &str) -> Result<(), String> {
+    if !valid_session_id(id) {
+        return Err(format!("not a usable session id: {id:?}"));
+    }
+    write_text_private(&agent_talk_path(root, id), text)
+}

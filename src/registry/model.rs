@@ -1213,7 +1213,7 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
             None => set_status(row, AgentStatus::Idle),
             Some(_) => row.request = None,
         },
-        HookEvent::UserPromptSubmit { typed } => {
+        HookEvent::UserPromptSubmit { typed, .. } => {
             row.pending_status = None;
             set_status(row, AgentStatus::Running);
             if *typed {
