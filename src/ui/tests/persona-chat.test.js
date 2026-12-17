@@ -24,6 +24,7 @@ const api = vm.runInContext(`({
   personaChatAgentAvatarHtml,
   personaChatToolsHtml,
   personaChatNoticeLineHtml,
+  personaChatHeadHtml,
   personaChatMessageHtml,
   personaChatTypingHtml,
   personaChatListHtml,
@@ -43,6 +44,7 @@ const {
   personaChatNoticeInfo,
   personaChatItems,
   personaChatNoticeLineHtml,
+  personaChatHeadHtml,
   personaChatListHtml,
   personaChatNoticeHtml,
   personaChatShellHtml,
@@ -92,14 +94,14 @@ test('consecutive tool runs fold into one compact line and do not break agent re
     { seq: 4, at: t0 + 30, kind: 'tool', text: 'Run tests', failed: false },
     { seq: 5, at: t0 + 60, kind: 'reply', text: 'done within 5m', failed: false },
     { seq: 6, at: t0 + 100, kind: 'tool', text: 'Single tool', failed: false },
-    { seq: 7, at: t0 + 400, kind: 'reply', text: 'after 5m gap', failed: false },
+    { seq: 7, at: t0 + 401, kind: 'reply', text: 'after 5m gap', failed: false },
   ];
   const items = personaChatItems(entries);
   assert.deepEqual(items.map(i => i.type), ['day', 'message', 'tools', 'message', 'tools', 'message']);
   assert.equal(items[2].entries.length, 3);
   assert.equal(items[3].grouped, true, 'reply within 5m of previous agent reply stays grouped across tools');
   assert.equal(items[4].entries.length, 1);
-  assert.equal(items[5].grouped, false, 'reply over 5m after previous agent reply starts a new header');
+  assert.equal(items[5].grouped, false, 'reply over 5m after previous tool run starts a new header');
 
   const closedHtml = personaChatListHtml({ entries, persona });
   assert.ok(closedHtml.includes('ツール 3 件'));
@@ -492,4 +494,117 @@ test('notice HTML renders folded button with data-pc-tools, icon, escaped text, 
   assert.ok(listClosed.includes('data-pc-tools="n:101"') && listClosed.includes('<pre class="pc-notice-full" hidden>'));
   const listOpen = personaChatListHtml({ entries, persona, openTools: new Set(['n:101']) });
   assert.ok(listOpen.includes('data-pc-tools="n:101" aria-expanded="true"'));
+});
+
+test('started and resumed notice entries get dedicated labels and icons while unknown notice values fall back to text', () => {
+  const t0 = localSec(2026, 12, 17, 19, 30, 0);
+  const xss = '<img src=x onerror=alert(1)>';
+  const entries = [
+    { seq: 1, at: t0, kind: 'notice', notice: 'started', text: `Start prompt ${xss}`, failed: false },
+    { seq: 2, at: t0 + 5, kind: 'notice', notice: 'resumed', text: `Resume prompt ${xss}`, failed: false },
+    { seq: 3, at: t0 + 10, kind: 'notice', notice: 'future_kind', text: 'Plain notice body', failed: false },
+  ];
+  const items = personaChatItems(entries).filter(i => i.type === 'notice');
+  assert.deepEqual(
+    items.map(n => [n.label, n.detail, n.failed, n.icon]),
+    [
+      ['adjutant がセッションを始めました', '', false, 'play_circle'],
+      ['adjutant がセッションを再開しました', '', false, 'replay'],
+      ['通知', '', false, 'notifications'],
+    ],
+  );
+
+  const startedHtml = personaChatNoticeLineHtml(items[0], { open: true });
+  assert.ok(startedHtml.includes('>play_circle<'));
+  assert.ok(startedHtml.includes('adjutant がセッションを始めました'));
+  assert.ok(startedHtml.includes('<pre class="pc-notice-full">Start prompt &lt;img src=x onerror=alert(1)&gt;</pre>'));
+  assert.ok(!startedHtml.includes('<img'), startedHtml);
+
+  const resumedHtml = personaChatNoticeLineHtml(items[1], { open: false });
+  assert.ok(resumedHtml.includes('>replay<'));
+  assert.ok(resumedHtml.includes('adjutant がセッションを再開しました'));
+  assert.ok(resumedHtml.includes('<pre class="pc-notice-full" hidden>Resume prompt &lt;img src=x onerror=alert(1)&gt;</pre>'));
+});
+
+test('a tool run opens the agent header when no agent group is active and keeps following replies grouped', () => {
+  const t0 = localSec(2026, 12, 17, 20, 0, 0);
+
+  // prompt -> tool -> tool -> reply
+  const afterPrompt = personaChatItems([
+    { seq: 1, at: t0, kind: 'prompt', text: 'Fix this', failed: false },
+    { seq: 2, at: t0 + 5, kind: 'tool', text: 'Read a.rs', failed: false },
+    { seq: 3, at: t0 + 10, kind: 'tool', text: 'Edit a.rs', failed: false },
+    { seq: 4, at: t0 + 20, kind: 'reply', text: 'Done.', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    afterPrompt.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type, i.speaker ?? null]),
+    [
+      ['message', 'user', false],
+      ['head', 'agent'],
+      ['tools', null],
+      ['message', 'agent', true],
+    ],
+  );
+  assert.equal(afterPrompt[1].key, 'h:2');
+  assert.equal(afterPrompt[1].time, '20:00');
+  assert.equal(afterPrompt[2].entries.length, 2);
+
+  // prompt -> notice -> tool -> reply
+  const afterNotice = personaChatItems([
+    { seq: 10, at: t0, kind: 'prompt', text: 'Check', failed: false },
+    { seq: 11, at: t0 + 2, kind: 'notice', notice: 'started', text: 'Start prompt', failed: false },
+    { seq: 12, at: t0 + 5, kind: 'tool', text: 'Read b.rs', failed: false },
+    { seq: 13, at: t0 + 10, kind: 'reply', text: 'All set.', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    afterNotice.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type]),
+    [
+      ['message', 'user', false],
+      ['notice'],
+      ['head'],
+      ['tools'],
+      ['message', 'agent', true],
+    ],
+  );
+
+  // reply -> tool -> reply (within gapSec): no head, second reply grouped
+  const betweenReplies = personaChatItems([
+    { seq: 20, at: t0, kind: 'reply', text: 'Checking', failed: false },
+    { seq: 21, at: t0 + 10, kind: 'tool', text: 'Read c.rs', failed: false },
+    { seq: 22, at: t0 + 20, kind: 'reply', text: 'Checked', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    betweenReplies.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type]),
+    [
+      ['message', 'agent', false],
+      ['tools'],
+      ['message', 'agent', true],
+    ],
+  );
+
+  // reply -> tool (> gapSec later) -> reply: opens a new head before the tool run
+  const afterGap = personaChatItems([
+    { seq: 30, at: t0, kind: 'reply', text: 'Earlier', failed: false },
+    { seq: 31, at: t0 + 301, kind: 'tool', text: 'Read d.rs', failed: false },
+    { seq: 32, at: t0 + 310, kind: 'reply', text: 'Later', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    afterGap.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type]),
+    [
+      ['message', 'agent', false],
+      ['head'],
+      ['tools'],
+      ['message', 'agent', true],
+    ],
+  );
+
+  // Head markup has avatar, escaped name and time, and no pc-content.
+  const evilPersona = { key: 'file:x', name: 'fox <img src=x>', icon: {} };
+  const headHtml = personaChatHeadHtml(afterPrompt[1], { persona: evilPersona });
+  assert.ok(headHtml.includes('pc-row pc-msg pc-msg-head pc-agent pc-head-only'));
+  assert.ok(headHtml.includes('class="pc-ava"'));
+  assert.ok(headHtml.includes('class="pc-author">fox &lt;img src=x&gt;<'));
+  assert.ok(headHtml.includes('<time class="pc-time">20:00</time>'));
+  assert.ok(!headHtml.includes('<img'), headHtml);
+  assert.ok(!headHtml.includes('pc-content'));
 });

@@ -553,7 +553,76 @@ fn notification_prompts_are_logged_as_notice_while_mid_text_mentions_stay_prompt
     assert_eq!(lines.len(), 3);
     assert!(lines[0].contains(r#""kind":"notice""#));
     assert!(!lines[0].contains("failed"));
+    assert!(!lines[0].contains(r#""notice":"#));
     assert!(lines[1].contains(r#""kind":"notice""#));
     assert!(!lines[1].contains("failed"));
+    assert!(!lines[1].contains(r#""notice":"#));
     assert!(lines[2].contains(r#""kind":"prompt""#));
+    assert!(!lines[2].contains(r#""notice""#));
+    assert!(read.entries.iter().all(|e| e.notice.is_none()));
+}
+
+#[test]
+fn adjutant_fixed_prompts_are_logged_as_typed_notices_on_exact_match_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let cases: &[(&str, NoticeKind, &str)] = &[
+        (HUB_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (REVIEW_HUB_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (WORKER_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (REVIEW_HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (WORKER_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (WORKER_CHECKPOINT_PROMPT, NoticeKind::Resumed, "resumed"),
+    ];
+
+    for (idx, (prompt, _, _)) in cases.iter().enumerate() {
+        record(
+            root,
+            &prompt_event("s1", true, Some(prompt), T0 + idx as i64),
+        );
+    }
+    let extended = format!("{WORKER_STARTUP_PROMPT} Also check the docs.");
+    record(
+        root,
+        &prompt_event("s1", true, Some(&extended), T0 + cases.len() as i64),
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), cases.len() + 1);
+
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), cases.len() + 1);
+
+    for (idx, (prompt, expected_notice, expected_wire)) in cases.iter().enumerate() {
+        let entry = &read.entries[idx];
+        assert_eq!(entry.kind, TalkKind::Notice);
+        assert_eq!(entry.notice, Some(*expected_notice));
+        assert_eq!(entry.text, prompt.trim());
+        assert!(!entry.failed);
+        assert!(lines[idx].contains(r#""kind":"notice""#));
+        assert!(
+            lines[idx].contains(&format!(r#""notice":"{expected_wire}""#)),
+            "line {idx}: {}",
+            lines[idx]
+        );
+    }
+
+    let last = read.entries.last().unwrap();
+    assert_eq!(last.kind, TalkKind::Prompt);
+    assert_eq!(last.notice, None);
+    assert_eq!(last.text, extended);
+    assert!(!lines.last().unwrap().contains(r#""notice""#));
+}
+
+#[test]
+fn talk_entry_without_notice_field_deserializes_with_none() {
+    let raw = format!(
+        r#"{{"seq":1,"at":{T0},"kind":"notice","text":"<task-notification>done</task-notification>"}}"#
+    );
+    let entry: TalkEntry = serde_json::from_str(&raw).unwrap();
+    assert_eq!(entry.kind, TalkKind::Notice);
+    assert_eq!(entry.notice, None);
 }
