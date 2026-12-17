@@ -57,7 +57,7 @@ pub(crate) fn persona_tasks_with(
     // The worktrees are listed here and not by `all_repo_hubs`, which reads a failed listing as no
     // worktrees: the hubs it would then miss would make a partial list look like the whole one.
     let worktrees = crate::kernel::identity::linked_worktrees(&ctx.repo.main)
-        .map_err(|e| PersonaTasksError::Read(format!("cannot list the worktrees: {e}")))?;
+        .map_err(PersonaTasksError::Read)?;
     let hubs = mail::all_repo_hubs_among(&ctx.state, &ctx.repo, &worktrees);
     let mut rows = Vec::new();
     for hub in hubs {

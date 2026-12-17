@@ -13,7 +13,8 @@ fn parse_task_owner(owner: &str) -> Option<(&str, &str)> {
 }
 
 /// `(slug, task id, record key)` for every assignment in the book whose owner is `task:<slug>/<id>`
-/// and whose pool item is a custom persona (`PoolItem::record_key` is `Some`).
+/// and whose item is a custom persona (`PoolItem::record_key` is `Some`, or a `file:` item the pool
+/// no longer has, recorded under that key).
 ///
 /// The assignments in the book are what was shown while the mode was on, and turning the mode off
 /// keeps them, so this reads them regardless of whether the mode is on. A book that cannot be read
@@ -40,8 +41,8 @@ pub fn task_persona_records(
 }
 
 /// The record key of a single owner's current persona assignment, regardless of whether the mode
-/// is on, or `None` when the owner has no assignment, or the assigned item is built-in or absent
-/// from the pool.
+/// is on, or `None` when the owner has no assignment or the assigned item is built-in. A `file:` item
+/// the pool no longer has is recorded under that key.
 pub fn task_persona_record(
     root: &Path,
     dir: Option<&str>,
