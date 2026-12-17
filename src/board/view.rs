@@ -9,6 +9,7 @@ mod others;
 mod parents;
 mod persona;
 mod persona_roster;
+mod persona_tasks;
 mod rate_limits;
 #[cfg(unix)]
 mod session_markdown;
@@ -28,6 +29,7 @@ pub use others::*;
 #[cfg(test)]
 pub use parents::Progress;
 pub use persona_roster::*;
+pub use persona_tasks::*;
 #[cfg(unix)]
 pub use session_markdown::*;
 pub use session_talk::*;

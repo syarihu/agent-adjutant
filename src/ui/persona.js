@@ -98,13 +98,18 @@ function personaRepoParts(nwo) {
 }
 
 /* The block for a dialog, or '' for a session with no persona (the dialog is drawn as it was). `nwo` is the repository's `owner/name`,
-   `character` the text of the set's `character`, `token` the board's, and `open` whether the character was left open. */
-function personaAssigneeHtml(persona, { nwo = '', character = '', token = '', open = false } = {}) {
+   `character` the text of the set's `character`, `token` the board's, `open` whether the character was left open, and `history`
+   whether to add a 「担当したタスク」 button for a custom persona (`file:` key). */
+function personaAssigneeHtml(persona, { nwo = '', character = '', token = '', open = false, history = false } = {}) {
   const name = personaName(persona);
   if (!name) return '';
   const { owner, repo } = personaRepoParts(nwo);
   const where = [owner ? `<span class="persona-assignee-where"><span class="persona-assignee-key">所属</span> ${esc(owner)}</span>` : '',
     repo ? `<span class="persona-assignee-where"><span class="persona-assignee-key">部署</span> ${esc(repo)}</span>` : ''].join('');
+  const key = typeof persona?.key === 'string' ? persona.key : '';
+  const historyBtn = history && key.startsWith('file:')
+    ? `<button type="button" class="persona-history" data-persona-history="${esc(key)}"><span class="material-symbols-outlined" aria-hidden="true">history</span>担当したタスク</button>`
+    : '';
   const text = typeof character === 'string' ? character.trim() : '';
   const more = text
     ? `<p class="persona-character">${esc(text)}</p><button type="button" class="persona-more" data-persona-more aria-expanded="${open ? 'true' : 'false'}"${open ? '' : ' hidden'}>${open ? '閉じる' : 'もっと見る'}</button>`
@@ -112,8 +117,45 @@ function personaAssigneeHtml(persona, { nwo = '', character = '', token = '', op
   return `<section class="persona-assignee${text && open ? ' open' : ''}" aria-label="担当者" title="${esc(PERSONA_TIP)}">`
     + '<span class="persona-assignee-heading">担当者</span>'
     + `<div class="persona-assignee-body"><span class="persona-assignee-icon">${personaIconHtml(persona, token, 56)}</span>`
-    + `<div class="persona-assignee-text"><p class="persona-assignee-name">${esc(name)}</p>${where ? `<p class="persona-assignee-meta">${where}</p>` : ''}${more}</div></div>`
+    + `<div class="persona-assignee-text"><p class="persona-assignee-name">${esc(name)}</p>${where ? `<p class="persona-assignee-meta">${where}</p>` : ''}${historyBtn}${more}</div></div>`
     + '</section>';
+}
+
+/* Status word for the persona task history list. */
+function personaHistoryStatus(status) {
+  if (status === 'done') return '完了';
+  if (status === 'cancelled') return '取り消し';
+  return '進行中';
+}
+
+/* Updated-at label for the persona task history list: uses `when` when available on the page,
+   otherwise the date part of the timestamp so tests without util.js still produce readable text. */
+function personaHistoryTime(stamp) {
+  if (typeof stamp !== 'string' || !stamp) return '';
+  if (typeof when === 'function') return when(stamp);
+  const m = /^(\d{4})(\d{2})(\d{2})T/.exec(stamp);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : stamp.split('T')[0];
+}
+
+/* The list of tasks a custom persona worked on, for the dialog opened from 「担当したタスク」.
+   When `known(task)` is true the title is a button that opens the task detail; otherwise plain text. */
+function personaHistoryHtml(tasks, known) {
+  if (!Array.isArray(tasks) || !tasks.length) {
+    return '<p class="tp-muted">担当したタスクの記録はまだありません</p>';
+  }
+  const isKnown = typeof known === 'function' ? known : () => false;
+  const items = tasks.map(t => {
+    const slug = typeof t?.slug === 'string' ? t.slug : '';
+    const id = typeof t?.id === 'string' ? t.id : '';
+    const title = typeof t?.title === 'string' && t.title.trim() ? t.title : id;
+    const status = personaHistoryStatus(t?.status);
+    const time = personaHistoryTime(t?.updatedAt);
+    const label = isKnown(t)
+      ? `<button type="button" class="persona-history-task" data-persona-history-task="${esc(slug)}/${esc(id)}">${esc(title)}</button>`
+      : `<span class="persona-history-title">${esc(title)}</span>`;
+    return `<li class="persona-history-item">${label}<span class="persona-history-meta"><span class="persona-history-status">${esc(status)}</span>${time ? `<span class="persona-history-time">${esc(time)}</span>` : ''}</span></li>`;
+  }).join('');
+  return `<ul class="persona-history-list">${items}</ul>`;
 }
 
 /* Shows the button of a block that has something to open: the character is cut (it does not fit in its three lines) or it is open

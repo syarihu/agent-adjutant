@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::board::personas::{assign_live_personas, sweep_personas};
+use crate::board::personas::{assign_live_personas, record_task_personas, sweep_personas};
 use crate::registry::{personas_idle, try_persona_round};
 
 /// Often enough that a name is back in the pool within a minute of its session going, and the
@@ -24,7 +24,8 @@ pub enum Round {
     Done,
 }
 
-/// One round: sweep, then give names. `Skipped` while another process holds the round.
+/// One round: record, sweep, give names, then record again. `Skipped` while another process holds
+/// the round.
 pub fn round(root: &std::path::Path) -> Round {
     let _turn = match try_persona_round(root) {
         Ok(Some(turn)) => turn,
@@ -42,12 +43,20 @@ pub fn round(root: &std::path::Path) -> Round {
             return Round::Skipped;
         }
     }
-    // The server's log is where a background job reports.
+    // The server's log is where a background job reports. Record before sweeping so a task that
+    // finished since the last round keeps its persona, and again after assigning so a name given
+    // in this round is recorded at once.
+    if let Err(e) = record_task_personas(root) {
+        eprintln!("personas: not recorded: {e}");
+    }
     if let Err(e) = sweep_personas(root) {
         eprintln!("personas: not swept: {e}");
     }
     if let Err(e) = assign_live_personas(root) {
         eprintln!("personas: not assigned: {e}");
+    }
+    if let Err(e) = record_task_personas(root) {
+        eprintln!("personas: not recorded: {e}");
     }
     Round::Done
 }

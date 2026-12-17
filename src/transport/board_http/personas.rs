@@ -74,6 +74,26 @@ pub(super) fn icon(key: &str, out: &mut impl Write) -> std::io::Result<()> {
     }
 }
 
+/// `GET /api/personas/tasks?key=<key>`: the tasks across every hub of this board's repository
+/// that record the custom persona named by `key`.
+pub(super) fn tasks(
+    ctx: &crate::registry::Context,
+    key: &str,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    match crate::board::view::persona_tasks(ctx, key) {
+        Ok(tasks) => http::json(out, 200, &json!({ "tasks": tasks }).to_string()),
+        Err(crate::board::view::PersonaTasksError::BuiltIn) => http::json(
+            out,
+            400,
+            &json!({ "error": "built-in personas are not recorded" }).to_string(),
+        ),
+        Err(crate::board::view::PersonaTasksError::Read(e)) => {
+            http::json(out, 500, &json!({ "error": e }).to_string())
+        }
+    }
+}
+
 fn not_found(out: &mut impl Write) -> std::io::Result<()> {
     http::json(
         out,

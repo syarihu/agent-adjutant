@@ -9,12 +9,14 @@
 mod ask;
 mod assign;
 mod live;
+mod record;
 mod sweep;
 mod switch;
 
 pub use ask::*;
 pub use assign::*;
 pub use live::*;
+pub use record::*;
 pub use sweep::*;
 pub use switch::*;
 

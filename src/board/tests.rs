@@ -327,6 +327,7 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         instruction: None,
         plan: None,
         gate_answered_at: None,
+        personas: Vec::new(),
         issue_snapshot: None,
         picked_up: None,
         title_pending: false,

@@ -47,3 +47,15 @@ pub fn machine_persona_icon(key: &str) -> Result<Option<(Vec<u8>, &'static str)>
 pub fn machine_persona_dir_is_set() -> bool {
     matches!(crate::kernel::config::persona_dir(), Ok(Some(_)) | Err(_))
 }
+
+/// `task_persona_records` for the machine's folder.
+pub fn machine_task_persona_records(root: &Path) -> Result<Vec<(String, String, String)>, String> {
+    let dir = crate::kernel::config::persona_dir()?;
+    super::record::task_persona_records(root, dir.as_deref())
+}
+
+/// `task_persona_record` for the machine's folder.
+pub fn machine_task_persona_record(root: &Path, owner: &str) -> Result<Option<String>, String> {
+    let dir = crate::kernel::config::persona_dir()?;
+    super::record::task_persona_record(root, dir.as_deref(), owner)
+}

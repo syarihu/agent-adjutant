@@ -258,3 +258,47 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .persona-more[hidden] { display: none; }
 .persona-more:hover { background: var(--md-sys-color-surface-container-high); }
 .persona-more:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.persona-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 4px;
+  border: 0;
+  border-radius: var(--md-shape-corner-sm, 6px);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+}
+.persona-history .material-symbols-outlined { font-size: 16px; }
+.persona-history:hover { background: var(--md-sys-color-surface-container-high); }
+.persona-history:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.persona-history-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.persona-history-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-shape-corner-sm, 6px);
+  background: var(--md-sys-color-surface-container-low);
+}
+.persona-history-task {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.persona-history-task:hover { text-decoration: underline; }
+.persona-history-task:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 3px; }
+.persona-history-title { font-size: 13px; color: var(--md-sys-color-on-surface); overflow-wrap: anywhere; }
+.persona-history-meta { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+.persona-history-status { font-weight: 700; }
+.persona-history-time { font-variant-numeric: tabular-nums; }

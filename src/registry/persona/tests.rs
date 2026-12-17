@@ -631,3 +631,161 @@ fn a_taskless_worker_in_a_clone_the_sweep_does_not_visit_is_not_eligible() {
     // A task's owner is seen through its board, wherever the worker stands.
     assert!(persona_board_known(root.path(), &slug, b.path(), true).unwrap());
 }
+
+#[test]
+fn persona_ids_are_kept_when_valid_and_bad_or_duplicate_ones_warn_without_dropping_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+        "01.png", "02.png", "03.png", "04.png", "05.png", "06.png", "07.png", "08.png", "09.png",
+        "10.png",
+    ] {
+        std::fs::write(dir.path().join(file), png()).unwrap();
+    }
+    let list = serde_json::json!([
+        {"file": "01.png", "id": "kuri.01_a-b", "name": "くり"},
+        {"file": "02.png", "id": "kuri.01_a-b", "name": "かや"},
+        {"file": "03.png", "id": " has-space", "name": "みの"},
+        {"file": "04.png", "id": "bad:colon", "name": "ほし"},
+        {"file": "05.png", "id": "", "name": "うみ"},
+        {"file": "06.png", "id": "a".repeat(65), "name": "そら"},
+        {"file": "07.png", "id": 123, "name": "かぜ"},
+        {"file": "08.png", "id": null, "name": "ゆき"},
+        {"file": "09.png", "id": "a".repeat(64), "name": "あめ"},
+        {"file": "10.png", "name": "つゆ"},
+    ]);
+    std::fs::write(dir.path().join("personas.json"), list.to_string()).unwrap();
+
+    let pool = persona_pool(dir.path().to_str());
+    assert_eq!(pool.error, None);
+    let max_id = "a".repeat(64);
+    let listed: Vec<(&str, Option<&str>, Option<String>)> = pool
+        .items
+        .iter()
+        .map(|p| (p.name.as_str(), p.id.as_deref(), p.record_key()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            ("くり", Some("kuri.01_a-b"), Some("kuri.01_a-b".to_string())),
+            ("かや", None, Some("file:02.png".to_string())),
+            ("みの", None, Some("file:03.png".to_string())),
+            ("ほし", None, Some("file:04.png".to_string())),
+            ("うみ", None, Some("file:05.png".to_string())),
+            ("そら", None, Some("file:06.png".to_string())),
+            ("かぜ", None, Some("file:07.png".to_string())),
+            ("ゆき", None, Some("file:08.png".to_string())),
+            ("あめ", Some(max_id.as_str()), Some(max_id.clone())),
+            ("つゆ", None, Some("file:10.png".to_string())),
+        ]
+    );
+    assert_eq!(
+        pool.warnings,
+        vec![
+            "personas.json: the id kuri.01_a-b is used more than once",
+            "personas.json: 03.png has an unusable `id`",
+            "personas.json: 04.png has an unusable `id`",
+            "personas.json: 05.png has an unusable `id`",
+            "personas.json: 06.png has an unusable `id`",
+            "personas.json: 07.png has an unusable `id`",
+        ]
+    );
+    // Built-in items never have an id or a record key.
+    assert!(
+        persona_pool(None)
+            .items
+            .iter()
+            .all(|p| p.id.is_none() && p.record_key().is_none())
+    );
+}
+
+#[test]
+fn task_persona_records_returns_custom_task_assignments_only_and_errors_on_unreadable_input() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("01.png"), png()).unwrap();
+    std::fs::write(dir.path().join("02.png"), png()).unwrap();
+    std::fs::write(
+        dir.path().join("personas.json"),
+        json!([
+            {"file": "01.png", "id": "kuri", "name": "くり"},
+            {"file": "02.png", "name": "かや"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("personas.json"),
+        json!({
+            "enabled": true,
+            "assignments": {
+                "task:acme-widget/t1": "file:01.png",
+                "task:acme-widget/t2": "file:02.png",
+                "task:acme-widget/t3": "builtin:0",
+                "hub:acme-widget": "file:01.png",
+                "worker:deadbeef": "file:02.png",
+                "task:acme-widget/": "file:01.png",
+                "task:/t4": "file:01.png",
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let records = task_persona_records(root.path(), dir.path().to_str()).unwrap();
+    assert_eq!(
+        records,
+        vec![
+            (
+                "acme-widget".to_string(),
+                "t1".to_string(),
+                "kuri".to_string()
+            ),
+            (
+                "acme-widget".to_string(),
+                "t2".to_string(),
+                "file:02.png".to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/t1").unwrap(),
+        Some("kuri".to_string())
+    );
+    assert_eq!(
+        task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/t2").unwrap(),
+        Some("file:02.png".to_string())
+    );
+    assert_eq!(
+        task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/t3").unwrap(),
+        None
+    );
+    assert_eq!(
+        task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/none").unwrap(),
+        None
+    );
+
+    // Built-in pool records nothing.
+    assert!(task_persona_records(root.path(), None).unwrap().is_empty());
+
+    // Mode off returns empty without error.
+    set_personas_enabled(root.path(), false).unwrap();
+    assert!(
+        task_persona_records(root.path(), dir.path().to_str())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/t1").unwrap(),
+        None
+    );
+
+    // Unreadable pool or book is an error, not empty.
+    set_personas_enabled(root.path(), true).unwrap();
+    let missing_dir = root.path().join("no-such-dir");
+    assert!(task_persona_records(root.path(), missing_dir.to_str()).is_err());
+    assert!(task_persona_record(root.path(), missing_dir.to_str(), "task:acme-widget/t1").is_err());
+
+    std::fs::write(root.path().join("personas.json"), "{oops").unwrap();
+    assert!(task_persona_records(root.path(), dir.path().to_str()).is_err());
+    assert!(task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/t1").is_err());
+}

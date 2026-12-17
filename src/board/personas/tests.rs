@@ -478,3 +478,77 @@ fn resuming_a_named_taskless_worker_on_a_task_moves_its_name_to_the_task() {
         .count();
     assert_eq!(on_task, 1);
 }
+
+#[test]
+fn record_task_personas_writes_custom_key_and_it_survives_done_and_sweep() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&[0; 16]);
+    std::fs::write(dir.path().join("01.png"), &png).unwrap();
+    std::fs::write(
+        dir.path().join("personas.json"),
+        json!([{"file": "01.png", "id": "kuri", "name": "くり"}]).to_string(),
+    )
+    .unwrap();
+
+    let sandbox = crate::testing::Sandbox::new(&json!({"personaDir": dir.path()}).to_string());
+    let root = Root(sandbox.state());
+    std::fs::create_dir_all(root.path()).unwrap();
+    let main = tempfile::tempdir().unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(main.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let slug = crate::kernel::identity::slug_for("acme/widget", None);
+    std::fs::create_dir_all(root.path().join("boards")).unwrap();
+    std::fs::write(
+        root.path().join("boards").join(format!("{slug}.json")),
+        json!({"main": main.path(), "nwo": "acme/widget", "hub": null}).to_string(),
+    )
+    .unwrap();
+    let w = World {
+        root,
+        main,
+        _sandbox: sandbox,
+    };
+
+    w.task("t1", task::Status::Dispatched);
+    set_personas_enabled(w.root.path(), true).unwrap();
+    let owner = persona_task_owner(&slug, "t1");
+    ensure_personas(
+        w.root.path(),
+        dir.path().to_str(),
+        std::slice::from_ref(&owner),
+    )
+    .unwrap();
+
+    assert_eq!(record_task_personas(w.root.path()).unwrap(), 1);
+    assert_eq!(record_task_personas(w.root.path()).unwrap(), 0);
+    assert_eq!(
+        task::get(w.root.path(), &slug, "t1").unwrap().personas,
+        vec!["kuri"]
+    );
+
+    // Mark the task done and sweep: the live assignment is freed, while the recorded persona stays.
+    let mut done = task::get(w.root.path(), &slug, "t1").unwrap();
+    done.status = task::Status::Done;
+    std::fs::write(
+        w.root.path().join("tasks").join(&slug).join("t1.json"),
+        serde_json::to_string(&done).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sweep_personas(w.root.path()).unwrap(), 1);
+    assert!(
+        read_personas(w.root.path(), dir.path().to_str())
+            .of(&owner)
+            .is_none()
+    );
+    assert_eq!(
+        task::get(w.root.path(), &slug, "t1").unwrap().personas,
+        vec!["kuri"]
+    );
+}

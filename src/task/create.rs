@@ -327,6 +327,7 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
         instruction: None,
         plan: None,
         gate_answered_at: None,
+        personas: Vec::new(),
         // Only a fetch writes the snapshot, and only `create` knows the title came from the
         // issue URL because the issue could not be read.
         issue_snapshot: snapshot,

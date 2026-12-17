@@ -2,13 +2,14 @@
 
 use super::pool::{Icon, Pool, PoolItem};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
 /// At most this many bytes per image, and this many images: a pool is read on every board poll.
 pub const MAX_IMAGE_BYTES: u64 = 1024 * 1024;
 pub const MAX_IMAGES: usize = 200;
+const MAX_ID_CHARS: usize = 64;
 const MAX_NAME_CHARS: usize = 32;
 /// A character is a few lines of how to talk, and it is sent to an agent on every ask.
 const MAX_CHARACTER_CHARS: usize = 400;
@@ -141,8 +142,9 @@ fn read(dir: &Path) -> Result<Pool, String> {
             .and_then(|s| s.to_str())
             .unwrap_or(&file)
             .to_string();
-        let (name, name_en, character) = match names.get(&file) {
+        let (id, name, name_en, character) = match names.get(&file) {
             Some(listed) => (
+                listed.id.clone(),
                 listed.name.clone(),
                 listed
                     .name_en
@@ -150,10 +152,11 @@ fn read(dir: &Path) -> Result<Pool, String> {
                     .unwrap_or_else(|| listed.name.clone()),
                 listed.character.clone(),
             ),
-            None => (stem.clone(), stem, None),
+            None => (None, stem.clone(), stem, None),
         };
         items.push(PoolItem {
             key: format!("file:{file}"),
+            id,
             name,
             name_en,
             character,
@@ -172,12 +175,24 @@ fn read(dir: &Path) -> Result<Pool, String> {
 
 /// What `personas.json` says about one image.
 struct Listed {
+    id: Option<String>,
     name: String,
     name_en: Option<String>,
     character: Option<String>,
 }
 
 type Names = HashMap<String, Listed>;
+
+/// A stable persona id: 1 to 64 ASCII letters, digits, `.`, `_` or `-`, never trimmed so a value
+/// with spaces is rejected. Cannot contain `:`, so it never collides with `file:` keys.
+fn clean_id(v: &Value) -> Option<String> {
+    let s = v.as_str()?;
+    (!s.is_empty()
+        && s.len() <= MAX_ID_CHARS
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+    .then(|| s.to_string())
+}
 
 /// A `character` the agent can be given: text of 1 to 400 characters once trimmed, with no control
 /// character but a line break or a tab. A Windows line break (`\r\n`) is stored as `\n`; a lone
@@ -194,11 +209,10 @@ fn clean_character(v: &Value) -> Option<String> {
     .then(|| text.to_string())
 }
 
-/// `personas.json` of the folder: `[{"file", "name", "nameEn", "character"}]`. Absent is fine; one
-/// that is there and cannot be parsed is an error, so a typo is not read as "no names". An entry
-/// that does not name a plain file, or has no usable name, is skipped and said. A `character` that
-/// is there and not usable is dropped and said, and the entry keeps its name: a style is a
-/// bonus, and a bad one is no reason to lose the name.
+/// `personas.json` of the folder: `[{"file", "id", "name", "nameEn", "character"}]`. Absent is
+/// fine; one that is there and cannot be parsed is an error, so a typo is not read as "no names".
+/// An entry that does not name a plain file, or has no usable name, is skipped and said. An `id`
+/// or `character` that is there and not usable is dropped and said, and the entry keeps its name.
 fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
     let path = dir.join("personas.json");
     let text = match std::fs::read_to_string(&path) {
@@ -233,6 +247,7 @@ fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
             .map(str::to_string)
     };
     let mut names = Names::new();
+    let mut seen_ids = HashSet::new();
     for entry in list {
         let Some(file) = entry.get("file").and_then(Value::as_str) else {
             warnings.push("personas.json: an entry has no `file`".to_string());
@@ -245,6 +260,23 @@ fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
         let Some(name) = entry.get("name").and_then(clean) else {
             warnings.push(format!("personas.json: {file} has no usable `name`"));
             continue;
+        };
+        let id = match entry.get("id") {
+            None | Some(Value::Null) => None,
+            Some(v) => match clean_id(v) {
+                Some(id) => {
+                    if seen_ids.insert(id.clone()) {
+                        Some(id)
+                    } else {
+                        warnings.push(format!("personas.json: the id {id} is used more than once"));
+                        None
+                    }
+                }
+                None => {
+                    warnings.push(format!("personas.json: {file} has an unusable `id`"));
+                    None
+                }
+            },
         };
         let character = match entry.get("character") {
             None | Some(Value::Null) => None,
@@ -259,6 +291,7 @@ fn read_names(dir: &Path, warnings: &mut Vec<String>) -> Result<Names, String> {
         names.insert(
             file.to_string(),
             Listed {
+                id,
                 name,
                 name_en: entry.get("nameEn").and_then(clean),
                 character,

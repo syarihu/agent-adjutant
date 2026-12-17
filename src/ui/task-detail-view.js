@@ -82,6 +82,7 @@ function taskDetailParts(task, pick = {}) {
       nwo: board?.nwo || stateNow()?.repo || '', token: TOKEN, open: personaOpenKeys.has(key),
       // On the card itself: from the response that supplied it, so never older than its persona.
       character: typeof task.personaCharacter === 'string' ? task.personaCharacter : '',
+      history: true,
     }),
     sub: taskDetailSub(task, { repo: workRepoName(board?.nwo || ''), phase: agentLabel(agentColOf(task)) }),
     title: task.title || task.id,
@@ -360,5 +361,67 @@ questionDialogEl().addEventListener('click', e => withPanelState(() => onTaskDet
 
 /* The button of the 担当者 block, in any dialog: it opens and closes the character where it is (persona.js). */
 questionDialogEl().addEventListener('click', personaMoreClick);
+
+/* Finding a task returned by `/api/personas/tasks` in the current board state. A task with no
+   `_slug` belongs to this board's own slug. */
+function findPersonaHistoryTask(slug, id) {
+  const ownSlug = (nav.board && nav.board !== 'all') ? nav.board : boardSlug;
+  return (stateNow().tasks || []).find(t => t.id === id && (t._slug ? t._slug === slug : (!slug || slug === ownSlug))) || null;
+}
+
+/* Opening the list of tasks a custom persona worked on, and jumping from an entry to its detail. */
+let personaHistoryInFlight = false;
+async function onPersonaHistoryClick(e) {
+  const historyBtn = e.target.closest?.('[data-persona-history]');
+  if (historyBtn) {
+    const info = taskDetail;
+    const key = historyBtn.dataset.personaHistory;
+    if (!key || !info || personaHistoryInFlight) return;
+    const layerKey = `persona-history:${key}`;
+    if (dialogStack.has(layerKey)) return;
+    const originKey = info.key;
+    const name = personaName(info.task?.persona) || key;
+    const path = `/api/personas/tasks?key=${encodeURIComponent(key)}`;
+    // The task's own board (any board of the repository answers for all of its hubs).
+    const fetchTasks = () => boardApi(baseOf(info.task), path);
+    personaHistoryInFlight = true;
+    try {
+      const data = await fetchTasks();
+      // Ignore the response if the dialog closed or switched to another task while it was in flight.
+      if (!dialogStack.isOpen() || taskDetail?.key !== originKey) return;
+      const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+      const body = withPanelState(() => personaHistoryHtml(tasks, t => !!findPersonaHistoryTask(t.slug, t.id)));
+      dialogStack.push({
+        key: layerKey,
+        title: `${name} が担当したタスク`,
+        body,
+        opener: historyBtn,
+        onClose: () => setTimeout(taskDetailFollow),
+      });
+    } catch (err) {
+      note('担当したタスク', true, err?.message || String(err));
+    } finally {
+      personaHistoryInFlight = false;
+    }
+    return;
+  }
+  const taskBtn = e.target.closest?.('[data-persona-history-task]');
+  if (!taskBtn) return;
+  const raw = taskBtn.dataset.personaHistoryTask || '';
+  const slash = raw.indexOf('/');
+  const slug = slash < 0 ? '' : raw.slice(0, slash);
+  const id = slash < 0 ? raw : raw.slice(slash + 1);
+  const found = findPersonaHistoryTask(slug, id);
+  if (!found) {
+    note('担当したタスク', true, 'このタスクはいまのボードの一覧にありません');
+    return;
+  }
+  if (taskDetail && taskDetail.id === found.id && (!taskDetail.slug || taskDetail.slug === (found._slug || ''))) {
+    dialogStack.pop();
+    return;
+  }
+  openTaskDetail(found, taskBtn);
+}
+questionDialogEl().addEventListener('click', e => withPanelState(() => { void onPersonaHistoryClick(e); }));
 
 registerView('task-detail', { render: () => taskDetailFollow() });
