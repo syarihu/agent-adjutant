@@ -527,3 +527,110 @@ fn running_emulators_are_counted_from_the_directory_and_unknown_when_it_cannot_b
     std::fs::write(&file, "").unwrap();
     assert_eq!(running_emulators(Some(&file)), None);
 }
+
+fn persona_card(key: &str) -> PersonaCard {
+    PersonaCard {
+        key: key.to_string(),
+        name: key.to_string(),
+        name_en: key.to_string(),
+        icon: crate::board::view::persona::PersonaIcon::Shape {
+            shape: "circle",
+            color: "red",
+        },
+    }
+}
+
+#[test]
+fn shown_persona_keys_includes_worker_and_hub_rows_and_skips_rows_without_a_persona() {
+    let mut c = carried(REPO);
+    c.sessions = vec![
+        session("hub", "hub", None, None, None),
+        session("hub-wid-957", "hub", None, Some("wid-957"), None),
+        session(
+            "worker-with-persona",
+            "worker",
+            Some("hub"),
+            None,
+            Some("1"),
+        ),
+        session(
+            "worker-without-persona",
+            "worker",
+            Some("hub"),
+            None,
+            Some("2"),
+        ),
+    ];
+    c.tasks = vec![card("1", "Task 1"), card("2", "Task 2")];
+    let mut repo = repo_of("acme/widget".to_string(), vec![c]);
+    repo.hubs[0].persona = Some(json!({"key": "file:hub-meta.png"}));
+    repo.rows[0].persona = Some(persona_card("file:hub-row.png"));
+    repo.rows[1].persona = Some(persona_card("file:worker.png"));
+    repo.hub_sessions[0].persona = Some(persona_card("file:parent-hub.png"));
+
+    let repos = [repo];
+    let keys: Vec<&str> = shown_persona_keys(&repos).collect();
+    assert_eq!(
+        keys,
+        [
+            "file:hub-meta.png",
+            "file:hub-row.png",
+            "file:worker.png",
+            "file:parent-hub.png",
+        ]
+    );
+}
+
+#[test]
+fn persona_characters_includes_worker_rows_that_have_a_character_and_leaves_out_those_without() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(64, 0);
+    for file in ["01.png", "02.png", "03.png", "04.png"] {
+        std::fs::write(dir.path().join(file), &png).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("personas.json"),
+        json!([
+            {"file": "01.png", "name": "くり", "character": "calm and brief"},
+            {"file": "02.png", "name": "かや"},
+            {"file": "03.png", "name": "みの", "character": "steady hub"},
+            {"file": "04.png", "name": "ほし", "character": "not shown"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("personas.json"),
+        json!({
+            "enabled": true,
+            "assignments": {
+                "task:acme-widget/t1": "file:01.png",
+                "task:acme-widget/t2": "file:02.png",
+                "hub:acme-widget": "file:03.png",
+                "task:acme-widget/t9": "file:04.png",
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let personas = crate::registry::read_personas(root.path(), dir.path().to_str());
+
+    let mut c = carried(REPO);
+    c.sessions = vec![
+        session("hub", "hub", None, None, None),
+        session("worker-char", "worker", Some("hub"), None, Some("t1")),
+        session("worker-plain", "worker", Some("hub"), None, Some("t2")),
+    ];
+    c.tasks = vec![card("t1", "With character"), card("t2", "No character")];
+    let mut repo = repo_of("acme/widget".to_string(), vec![c]);
+    attach_to_work(&mut repo, &personas);
+
+    let map = characters_of(&personas, shown_persona_keys(&[repo]));
+    assert_eq!(map.len(), 2, "{map:?}");
+    assert_eq!(map["file:01.png"], "calm and brief");
+    assert_eq!(map["file:03.png"], "steady hub");
+    assert!(!map.contains_key("file:02.png"));
+    assert!(!map.contains_key("file:04.png"));
+}
