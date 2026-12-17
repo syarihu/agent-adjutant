@@ -767,16 +767,37 @@ fn task_persona_records_returns_custom_task_assignments_only_and_errors_on_unrea
     // Built-in pool records nothing.
     assert!(task_persona_records(root.path(), None).unwrap().is_empty());
 
-    // Mode off returns empty without error.
+    // Mode off still returns the kept assignments so a task finishing while off is recorded.
     set_personas_enabled(root.path(), false).unwrap();
-    assert!(
-        task_persona_records(root.path(), dir.path().to_str())
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        task_persona_records(root.path(), dir.path().to_str()).unwrap(),
+        records
     );
     assert_eq!(
         task_persona_record(root.path(), dir.path().to_str(), "task:acme-widget/t1").unwrap(),
-        None
+        Some("kuri".to_string())
+    );
+
+    // Resolving record keys reads the folder pool directly, without consulting the mode.
+    assert_eq!(
+        persona_record_keys(dir.path().to_str(), "file:01.png").unwrap(),
+        vec!["file:01.png".to_string(), "kuri".to_string()]
+    );
+    assert_eq!(
+        persona_record_keys(dir.path().to_str(), "kuri").unwrap(),
+        vec!["file:01.png".to_string(), "kuri".to_string()]
+    );
+    assert_eq!(
+        persona_record_keys(dir.path().to_str(), "file:02.png").unwrap(),
+        vec!["file:02.png".to_string()]
+    );
+    assert_eq!(
+        persona_record_keys(dir.path().to_str(), "unknown").unwrap(),
+        vec!["unknown".to_string()]
+    );
+    assert_eq!(
+        persona_record_keys(dir.path().to_str(), "builtin:0").unwrap(),
+        vec!["builtin:0".to_string()]
     );
 
     // Unreadable pool or book is an error, not empty.
@@ -784,6 +805,7 @@ fn task_persona_records_returns_custom_task_assignments_only_and_errors_on_unrea
     let missing_dir = root.path().join("no-such-dir");
     assert!(task_persona_records(root.path(), missing_dir.to_str()).is_err());
     assert!(task_persona_record(root.path(), missing_dir.to_str(), "task:acme-widget/t1").is_err());
+    assert!(persona_record_keys(missing_dir.to_str(), "file:01.png").is_err());
 
     std::fs::write(root.path().join("personas.json"), "{oops").unwrap();
     assert!(task_persona_records(root.path(), dir.path().to_str()).is_err());

@@ -59,3 +59,9 @@ pub fn machine_task_persona_record(root: &Path, owner: &str) -> Result<Option<St
     let dir = crate::kernel::config::persona_dir()?;
     super::record::task_persona_record(root, dir.as_deref(), owner)
 }
+
+/// `persona_record_keys` for the machine's folder.
+pub fn machine_persona_record_keys(key: &str) -> Result<Vec<String>, String> {
+    let dir = crate::kernel::config::persona_dir()?;
+    super::record::persona_record_keys(dir.as_deref(), key)
+}

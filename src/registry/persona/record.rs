@@ -15,16 +15,14 @@ fn parse_task_owner(owner: &str) -> Option<(&str, &str)> {
 /// `(slug, task id, record key)` for every assignment in the book whose owner is `task:<slug>/<id>`
 /// and whose pool item is a custom persona (`PoolItem::record_key` is `Some`).
 ///
-/// Mode off returns empty. A book that cannot be read or a pool with an error is an `Err`, never
-/// read as "nothing".
+/// The assignments in the book are what was shown while the mode was on, and turning the mode off
+/// keeps them, so this reads them regardless of whether the mode is on. A book that cannot be read
+/// or a pool with an error is an `Err`, never read as "nothing".
 pub fn task_persona_records(
     root: &Path,
     dir: Option<&str>,
 ) -> Result<Vec<(String, String, String)>, String> {
     let book = Book::load(root)?;
-    if !book.enabled {
-        return Ok(Vec::new());
-    }
     let pool = persona_pool(dir);
     if let Some(error) = pool.error {
         return Err(error);
@@ -44,17 +42,15 @@ pub fn task_persona_records(
     Ok(records)
 }
 
-/// The record key of a single owner's current persona assignment, or `None` when the mode is off,
-/// the owner has no assignment, or the assigned item is built-in or absent from the pool.
+/// The record key of a single owner's current persona assignment, regardless of whether the mode
+/// is on, or `None` when the owner has no assignment, or the assigned item is built-in or absent
+/// from the pool.
 pub fn task_persona_record(
     root: &Path,
     dir: Option<&str>,
     owner: &str,
 ) -> Result<Option<String>, String> {
     let book = Book::load(root)?;
-    if !book.enabled {
-        return Ok(None);
-    }
     let pool = persona_pool(dir);
     if let Some(error) = pool.error {
         return Err(error);
@@ -67,4 +63,35 @@ pub fn task_persona_record(
         .iter()
         .find(|p| &p.key == item_key)
         .and_then(PoolItem::record_key))
+}
+
+/// Resolve `key` (a `file:` pool key or a custom `id`) against the pool at `dir` into the set of
+/// record keys to match: both the item's `file:` key and its `id` (when set) if found, otherwise
+/// `vec![key.to_string()]`. Does not depend on whether persona mode is on. A pool that cannot be
+/// read is an `Err`. A `builtin:` key never matches a pool item.
+pub fn persona_record_keys(dir: Option<&str>, key: &str) -> Result<Vec<String>, String> {
+    let pool = persona_pool(dir);
+    if let Some(error) = pool.error {
+        return Err(error);
+    }
+    if key.starts_with("builtin:") {
+        return Ok(vec![key.to_string()]);
+    }
+    let found = if key.starts_with("file:") {
+        pool.items.iter().find(|item| item.key == key)
+    } else {
+        pool.items
+            .iter()
+            .find(|item| item.id.as_deref() == Some(key))
+    };
+    Ok(match found {
+        Some(item) => {
+            let mut keys = vec![item.key.clone()];
+            if let Some(id) = &item.id {
+                keys.push(id.clone());
+            }
+            keys
+        }
+        None => vec![key.to_string()],
+    })
 }

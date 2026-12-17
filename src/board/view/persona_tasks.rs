@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::mail;
-use crate::registry::{Context, Personas, read_machine_personas};
+use crate::registry::{Context, machine_persona_record_keys};
 use crate::task;
 
 /// The most tasks returned by `GET /api/personas/tasks`.
@@ -30,29 +30,30 @@ pub struct PersonaTaskRow {
 pub enum PersonaTasksError {
     /// Built-in personas are not recorded on tasks (HTTP 400).
     BuiltIn,
-    /// A hub's task directory could not be read (HTTP 500).
+    /// The persona folder or a hub's task directory could not be read (HTTP 500).
     Read(String),
 }
 
 /// The tasks across every hub of `ctx`'s repository that record the custom persona named by `key`
 /// (either a pool key `file:<name>` or a record key `id`), newest `updatedAt` first, at most
-/// `PERSONA_TASKS_LIMIT`.
+/// `PERSONA_TASKS_LIMIT`. Does not depend on whether persona mode is on.
 pub fn persona_tasks(ctx: &Context, key: &str) -> Result<Vec<PersonaTaskRow>, PersonaTasksError> {
-    let personas = read_machine_personas(&ctx.state);
-    persona_tasks_with(ctx, key, &personas)
-}
-
-/// `persona_tasks` against an already-loaded `Personas`, so tests do not have to touch the
-/// machine's config.
-pub(crate) fn persona_tasks_with(
-    ctx: &Context,
-    key: &str,
-    personas: &Personas,
-) -> Result<Vec<PersonaTaskRow>, PersonaTasksError> {
     if key.starts_with("builtin:") {
         return Err(PersonaTasksError::BuiltIn);
     }
-    let keys = matching_keys(key, personas);
+    let keys = machine_persona_record_keys(key).map_err(PersonaTasksError::Read)?;
+    persona_tasks_with(ctx, &keys)
+}
+
+/// `persona_tasks` against already-resolved record keys, so tests do not have to touch the
+/// machine's config.
+pub(crate) fn persona_tasks_with(
+    ctx: &Context,
+    keys: &[String],
+) -> Result<Vec<PersonaTaskRow>, PersonaTasksError> {
+    if keys.iter().any(|key| key.starts_with("builtin:")) {
+        return Err(PersonaTasksError::BuiltIn);
+    }
     let hubs = mail::all_repo_hubs(&ctx.state, &ctx.repo);
     let mut rows = Vec::new();
     for hub in hubs {
@@ -82,28 +83,11 @@ pub(crate) fn persona_tasks_with(
     Ok(rows)
 }
 
-/// Resolve `key` into the set of recorded keys to match: if the pool knows an item for `key`,
-/// match both its `id` (when set) and its `file:` pool key so history survives adding an `id` or
-/// renaming the file; otherwise match `key` literally.
-fn matching_keys(key: &str, personas: &Personas) -> Vec<String> {
-    if let Some(item) = personas.of_record(key) {
-        let mut keys = vec![item.key.clone()];
-        if let Some(id) = &item.id
-            && !keys.contains(id)
-        {
-            keys.push(id.clone());
-        }
-        keys
-    } else {
-        vec![key.to_string()]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::identity::RepoInfo;
-    use crate::registry::read_personas;
+    use crate::registry::persona_record_keys;
     use serde_json::json;
 
     fn ctx_for(root: &std::path::Path) -> Context {
@@ -146,7 +130,7 @@ mod tests {
         .unwrap();
     }
 
-    fn custom_personas(root: &std::path::Path) -> (tempfile::TempDir, Personas) {
+    fn custom_folder() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         png.resize(64, 0);
@@ -162,22 +146,16 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        std::fs::write(
-            root.join("personas.json"),
-            json!({"enabled": true, "assignments": {}}).to_string(),
-        )
-        .unwrap();
-        let personas = read_personas(root, dir.path().to_str());
-        (dir, personas)
+        dir
     }
 
     #[test]
     fn matches_both_id_and_file_key_sorts_newest_first_and_refuses_builtins() {
-        let _sandbox = crate::testing::Sandbox::empty();
-        let root = _sandbox.state();
+        let sandbox = crate::testing::Sandbox::empty();
+        let root = sandbox.state();
         std::fs::create_dir_all(&root).unwrap();
         let ctx = ctx_for(&root);
-        let (_dir, personas) = custom_personas(&root);
+        let dir = custom_folder();
 
         write_task(
             &root,
@@ -213,12 +191,14 @@ mod tests {
         );
 
         // Looking up by file key matches both `file:01.png` and `kuri`.
-        let by_file = persona_tasks_with(&ctx, "file:01.png", &personas).unwrap();
+        let file_keys = persona_record_keys(dir.path().to_str(), "file:01.png").unwrap();
+        let by_file = persona_tasks_with(&ctx, &file_keys).unwrap();
         let ids: Vec<&str> = by_file.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["t-a", "t-b", "t-old"]);
 
         // Looking up by id yields the exact same tasks.
-        let by_id = persona_tasks_with(&ctx, "kuri", &personas).unwrap();
+        let id_keys = persona_record_keys(dir.path().to_str(), "kuri").unwrap();
+        let by_id = persona_tasks_with(&ctx, &id_keys).unwrap();
         assert_eq!(by_id, by_file);
 
         // An unknown key still matches literally.
@@ -230,24 +210,31 @@ mod tests {
             task::Status::Done,
             &["retired"],
         );
-        let literal = persona_tasks_with(&ctx, "retired", &personas).unwrap();
+        let literal_keys = persona_record_keys(dir.path().to_str(), "retired").unwrap();
+        let literal = persona_tasks_with(&ctx, &literal_keys).unwrap();
         assert_eq!(literal.len(), 1);
         assert_eq!(literal[0].id, "t-retired");
 
         // Built-in keys are refused with BuiltIn.
+        let builtin_keys = persona_record_keys(dir.path().to_str(), "builtin:0").unwrap();
         assert_eq!(
-            persona_tasks_with(&ctx, "builtin:0", &personas),
+            persona_tasks_with(&ctx, &builtin_keys),
+            Err(PersonaTasksError::BuiltIn)
+        );
+        assert_eq!(
+            persona_tasks(&ctx, "builtin:0"),
             Err(PersonaTasksError::BuiltIn)
         );
     }
 
     #[test]
     fn truncates_to_the_limit_and_errors_on_corrupt_task_files() {
-        let _sandbox = crate::testing::Sandbox::empty();
-        let root = _sandbox.state();
+        let sandbox = crate::testing::Sandbox::empty();
+        let root = sandbox.state();
         std::fs::create_dir_all(&root).unwrap();
         let ctx = ctx_for(&root);
-        let (_dir, personas) = custom_personas(&root);
+        let dir = custom_folder();
+        let keys = persona_record_keys(dir.path().to_str(), "kuri").unwrap();
 
         for i in 0..(PERSONA_TASKS_LIMIT + 10) {
             write_task(
@@ -259,15 +246,62 @@ mod tests {
                 &["kuri"],
             );
         }
-        let rows = persona_tasks_with(&ctx, "kuri", &personas).unwrap();
+        let rows = persona_tasks_with(&ctx, &keys).unwrap();
         assert_eq!(rows.len(), PERSONA_TASKS_LIMIT);
         assert_eq!(rows[0].id, format!("t{:03}", PERSONA_TASKS_LIMIT + 9));
 
         // Corrupt task file must error (500), never return an empty list.
         std::fs::write(root.join("tasks/acme-widget/broken.json"), "{oops").unwrap();
         assert!(matches!(
-            persona_tasks_with(&ctx, "kuri", &personas),
+            persona_tasks_with(&ctx, &keys),
             Err(PersonaTasksError::Read(_))
         ));
+    }
+
+    #[test]
+    fn resolves_while_mode_is_off_and_errors_when_persona_dir_cannot_be_read() {
+        let dir = custom_folder();
+        let sandbox = crate::testing::Sandbox::new(&json!({"personaDir": dir.path()}).to_string());
+        let root = sandbox.state();
+        std::fs::create_dir_all(&root).unwrap();
+        // No `personas.json` in the state root at all: mode is off, yet key resolution still works.
+        assert!(!root.join("personas.json").exists());
+        let ctx = ctx_for(&root);
+        write_task(
+            &root,
+            "acme-widget",
+            "t1",
+            "20261001T010000Z",
+            task::Status::Done,
+            &["file:01.png"],
+        );
+        write_task(
+            &root,
+            "acme-widget",
+            "t2",
+            "20261002T010000Z",
+            task::Status::Done,
+            &["kuri"],
+        );
+        let rows = persona_tasks(&ctx, "file:01.png").unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["t2", "t1"]);
+        drop(sandbox);
+
+        // A configured personaDir that does not exist must return Read (500), not 200.
+        let missing = tempfile::tempdir().unwrap().path().join("missing-personas");
+        let sandbox = crate::testing::Sandbox::new(&json!({"personaDir": missing}).to_string());
+        let root = sandbox.state();
+        std::fs::create_dir_all(&root).unwrap();
+        let ctx = ctx_for(&root);
+        assert!(matches!(
+            persona_tasks(&ctx, "file:01.png"),
+            Err(PersonaTasksError::Read(_))
+        ));
+        // Built-in refusal still runs before touching the folder.
+        assert_eq!(
+            persona_tasks(&ctx, "builtin:0"),
+            Err(PersonaTasksError::BuiltIn)
+        );
     }
 }
