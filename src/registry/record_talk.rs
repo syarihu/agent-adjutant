@@ -21,7 +21,7 @@ pub const TALK_MAX_BYTES: usize = 512 * 1024;
 pub enum TalkKind {
     /// A prompt typed by the user.
     Prompt,
-    /// A system-injected notification prompt (sub-agent hand-back or background task completion).
+    /// A system-injected notification prompt (sub-agent hand-back or background task notice).
     Notice,
     /// A tool invocation summary.
     Tool,

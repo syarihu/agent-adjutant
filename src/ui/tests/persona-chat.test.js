@@ -383,14 +383,21 @@ test('notice entries and legacy notification prompts classify by shape, status a
         ['n:1', 'バックグラウンドタスクが終わりました', 'Background command "run tests" completed (exit code 0)', false],
         ['n:2', 'バックグラウンドタスクが失敗しました', 'Build failed', true],
         ['n:3', 'バックグラウンドタスクが止められました', 'Stopped by user', true],
-        ['n:4', 'バックグラウンドタスクが終わりました', '', false],
+        ['n:4', 'バックグラウンドタスクの通知', '', false],
         ['n:5', 'サブエージェントの報告が届きました', '', false],
         ['n:6', 'サブエージェントの報告が届きました', '', false],
       ],
     );
   }
 
-  assert.deepEqual(personaChatNoticeInfo(genericNotice), { label: '通知', detail: '', failed: false });
+  assert.deepEqual({ ...personaChatNoticeInfo(genericNotice) }, { label: '通知', detail: '', failed: false, icon: 'notifications' });
+  assert.deepEqual(
+    { ...personaChatNoticeInfo('<task-notification>\n<summary>Done?</summary>\n</task-notification>') },
+    { label: 'バックグラウンドタスクの通知', detail: 'Done?', failed: false, icon: 'notifications' },
+    'a notice without a status is not taken as finished',
+  );
+  assert.equal(personaChatNoticeInfo(unknownStatusTask).icon, 'notifications');
+  assert.equal(personaChatNoticeInfo(completedTask).icon, 'task_alt');
   assert.equal(personaChatIsNotice({ kind: 'notice', text: genericNotice }), true);
   assert.equal(personaChatIsNotice({ kind: 'prompt', text: completedTask, pending: true }), false);
 

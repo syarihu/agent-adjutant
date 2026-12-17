@@ -93,7 +93,7 @@ keys this binary does not know are kept in `other`, as `WorkerRecord.other` does
 
 The conversation log `agent-sessions/talk/<session id>.jsonl` (prompts that are not wake lines,
 tool runs and replies of the session itself, never from sub-agents, plus the sub-agent hand-backs
-and background task completions Claude Code hands it as a prompt, logged as `notice`; mode 0600) is not a row field
+and background task notices Claude Code hands it as a prompt, logged as `notice`; mode 0600) is not a row field
 and does not follow the row: it is kept through `SessionEnd` and the row's sweep so a session
 resumed under the same id keeps its history, trimmed to 7 days and 512 KiB on each append, removed
 by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>/talk?after=<n>`

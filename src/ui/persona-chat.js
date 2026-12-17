@@ -31,12 +31,13 @@ function personaChatIsNotice(entry) {
   return entry.kind === 'prompt' && !entry.pending && Boolean(personaChatNoticeTag(entry.text));
 }
 
-/* Summarises a notification entry's raw text into `{ label, detail, failed }` for its folded system line. */
+/* Summarises a notification entry's raw text into `{ label, detail, failed, icon }` for its folded system line.
+   Only a completed task gets the check mark; a missing or unknown status is not taken as finished. */
 function personaChatNoticeInfo(text) {
   const raw = String(text ?? '');
   const tag = personaChatNoticeTag(raw);
   if (tag === 'agent') {
-    return { label: 'サブエージェントの報告が届きました', detail: '', failed: false };
+    return { label: 'サブエージェントの報告が届きました', detail: '', failed: false, icon: 'smart_toy' };
   }
   if (tag === 'task') {
     const statusMatch = raw.match(/<status>([\s\S]*?)<\/status>/);
@@ -44,14 +45,17 @@ function personaChatNoticeInfo(text) {
     const summaryMatch = raw.match(/<summary>([\s\S]*?)<\/summary>/);
     const detail = summaryMatch ? summaryMatch[1].replace(/\s+/g, ' ').trim() : '';
     if (status === 'failed') {
-      return { label: 'バックグラウンドタスクが失敗しました', detail, failed: true };
+      return { label: 'バックグラウンドタスクが失敗しました', detail, failed: true, icon: 'error' };
     }
     if (status === 'killed') {
-      return { label: 'バックグラウンドタスクが止められました', detail, failed: true };
+      return { label: 'バックグラウンドタスクが止められました', detail, failed: true, icon: 'error' };
     }
-    return { label: 'バックグラウンドタスクが終わりました', detail, failed: false };
+    if (status === 'completed') {
+      return { label: 'バックグラウンドタスクが終わりました', detail, failed: false, icon: 'task_alt' };
+    }
+    return { label: 'バックグラウンドタスクの通知', detail, failed: false, icon: 'notifications' };
   }
-  return { label: '通知', detail: '', failed: false };
+  return { label: '通知', detail: '', failed: false, icon: 'notifications' };
 }
 
 /* Placeholder text for the composer, naming the persona and the Enter / Shift+Enter rule. */
@@ -204,7 +208,7 @@ function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING
 /* Transforms raw log entries (optionally followed by pending prompt rows) into display items:
    - `{ type: 'day', key, label }` when the local calendar date changes;
    - `{ type: 'message', speaker: 'user' | 'agent', grouped, at, time, entry, pending }` for prompts and replies;
-   - `{ type: 'notice', key, entry, at, time, label, detail, failed }` for system-injected notifications;
+   - `{ type: 'notice', key, entry, at, time, label, detail, failed, icon }` for system-injected notifications;
    - `{ type: 'tools', key, entries, failedCount, latest }` folding each consecutive run of tool entries into one item.
    Unknown entry kinds are ignored. Consecutive messages from the same speaker within `gapSec` (default 5 minutes) of the
    previous message of that run are marked `grouped: true` so the speaker's avatar and name appear once; tool entries and
@@ -344,19 +348,18 @@ function personaChatToolsHtml(item, { open = false } = {}) {
     + '</div>';
 }
 
-/* Markup for a folded system-injected notification line (sub-agent hand-back or background task completion).
+/* Markup for a folded system-injected notification line (sub-agent hand-back or background task notice).
    Reuses `data-pc-tools` so clicking toggles the full raw text in `<pre>` via the existing open-set handler. */
 function personaChatNoticeLineHtml(item, { open = false } = {}) {
   const fullText = String(item.entry?.text ?? '');
   const failed = item.failed === true;
-  const tag = personaChatNoticeTag(fullText);
-  const icon = failed ? 'error' : (tag === 'agent' ? 'smart_toy' : (tag === 'task' ? 'task_alt' : 'notifications'));
+  const icon = item.icon || 'notifications';
   const label = item.label || '通知';
   const detail = item.detail || '';
   const tip = detail || label;
   return `<div class="pc-row pc-tools pc-notice-row${failed ? ' pc-tools-failed' : ''}">`
     + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(tip)}">`
-    + `<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">${icon}</span>`
+    + `<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">${esc(icon)}</span>`
     + `<span class="pc-tool-count">${esc(label)}</span>`
     + (detail ? `<span class="pc-tool-text">${esc(detail)}</span>` : '')
     + `<span class="material-symbols-outlined pc-tool-chev" aria-hidden="true">${open ? 'expand_less' : 'expand_more'}</span>`
