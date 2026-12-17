@@ -914,8 +914,9 @@ fn is_real_user_entry(value: &Value) -> bool {
 /// message are omitted because `Stop` carries them in `last_assistant_message` — but only when
 /// that final message is actually present in the transcript: for a `message.id`-grouped message,
 /// none of its entries may hold a `tool_use` block; for the no-`message.id` fallback, the last
-/// assistant entry must itself be a text entry with no `tool_use`. When the last message holds a
-/// `tool_use`, only its texts equal to `final_text` (the payload's last message) are omitted.
+/// assistant entry must itself be a text entry with no `tool_use`. When the last message (or, without
+/// `message.id`, the last entry) holds a `tool_use`, only its texts equal to `final_text` (the
+/// payload's last message) are omitted.
 fn claude_transcript_turn_texts(
     path: &Path,
     drop_final_message: bool,

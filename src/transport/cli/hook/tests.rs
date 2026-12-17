@@ -1670,6 +1670,10 @@ fn a_stop_on_a_message_that_ran_a_tool_leaves_out_only_the_text_stop_carries() {
             }),
             serde_json::json!({
                 "type": "assistant", "uuid": "u-3",
+                "message": {"id": "msg_2", "role": "assistant", "content": [{"type": "text", "text": "Before the retry."}]}
+            }),
+            serde_json::json!({
+                "type": "assistant", "uuid": "u-3b",
                 "message": {"id": "msg_2", "role": "assistant", "content": [{"type": "text", "text": "Trying once more."}]}
             }),
             serde_json::json!({
@@ -1686,5 +1690,5 @@ fn a_stop_on_a_message_that_ran_a_tool_leaves_out_only_the_text_stop_carries() {
         .into_iter()
         .map(|t| t.text)
         .collect();
-    assert_eq!(texts, ["First look."]);
+    assert_eq!(texts, ["First look.", "Before the retry."]);
 }
