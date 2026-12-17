@@ -54,7 +54,11 @@ pub(crate) fn persona_tasks_with(
     if keys.iter().any(|key| key.starts_with("builtin:")) {
         return Err(PersonaTasksError::BuiltIn);
     }
-    let hubs = mail::all_repo_hubs(&ctx.state, &ctx.repo);
+    // The worktrees are listed here and not by `all_repo_hubs`, which reads a failed listing as no
+    // worktrees: the hubs it would then miss would make a partial list look like the whole one.
+    let worktrees = crate::kernel::identity::linked_worktrees(&ctx.repo.main)
+        .map_err(|e| PersonaTasksError::Read(format!("cannot list the worktrees: {e}")))?;
+    let hubs = mail::all_repo_hubs_among(&ctx.state, &ctx.repo, &worktrees);
     let mut rows = Vec::new();
     for hub in hubs {
         let tasks = task::list_checked(&ctx.state, &hub.slug).map_err(PersonaTasksError::Read)?;
@@ -91,8 +95,19 @@ mod tests {
     use serde_json::json;
 
     fn ctx_for(root: &std::path::Path) -> Context {
+        // A real checkout: the worktrees are listed, and a listing that fails is an error.
+        let main = root.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&main)
+                .status()
+                .unwrap()
+                .success()
+        );
         let repo = RepoInfo {
-            main: "/tmp/acme-widget".to_string(),
+            main: main.to_string_lossy().to_string(),
             nwo: "acme/widget".to_string(),
             repo: "widget".to_string(),
             hub: None,
@@ -303,5 +318,18 @@ mod tests {
             persona_tasks(&ctx, "builtin:0"),
             Err(PersonaTasksError::BuiltIn)
         );
+    }
+
+    #[test]
+    fn a_checkout_whose_worktrees_cannot_be_listed_is_an_error_not_a_partial_list() {
+        let _sandbox = crate::testing::Sandbox::empty();
+        let root = _sandbox.state();
+        std::fs::create_dir_all(&root).unwrap();
+        let mut ctx = ctx_for(&root);
+        ctx.repo.main = root.join("not-a-checkout").to_string_lossy().to_string();
+        assert!(matches!(
+            persona_tasks_with(&ctx, &["kuri".to_string()]),
+            Err(PersonaTasksError::Read(_))
+        ));
     }
 }

@@ -764,8 +764,23 @@ fn task_persona_records_returns_custom_task_assignments_only_and_errors_on_unrea
         None
     );
 
-    // Built-in pool records nothing.
-    assert!(task_persona_records(root.path(), None).unwrap().is_empty());
+    // An item the pool no longer has (here the folder is unset, so the pool is the built-in one) is
+    // recorded under the `file:` key the assignment holds; a built-in item still is not.
+    assert_eq!(
+        task_persona_records(root.path(), None).unwrap(),
+        vec![
+            (
+                "acme-widget".to_string(),
+                "t1".to_string(),
+                "file:01.png".to_string()
+            ),
+            (
+                "acme-widget".to_string(),
+                "t2".to_string(),
+                "file:02.png".to_string()
+            ),
+        ]
+    );
 
     // Mode off still returns the kept assignments so a task finishing while off is recorded.
     set_personas_enabled(root.path(), false).unwrap();

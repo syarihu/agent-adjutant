@@ -32,10 +32,7 @@ pub fn task_persona_records(
         let Some((slug, id)) = parse_task_owner(&owner) else {
             continue;
         };
-        let Some(item) = pool.items.iter().find(|p| p.key == item_key) else {
-            continue;
-        };
-        if let Some(record_key) = item.record_key() {
+        if let Some(record_key) = record_key_of(&pool.items, &item_key) {
             records.push((slug.to_string(), id.to_string(), record_key));
         }
     }
@@ -58,11 +55,17 @@ pub fn task_persona_record(
     let Some(item_key) = book.assignments.get(owner) else {
         return Ok(None);
     };
-    Ok(pool
-        .items
-        .iter()
-        .find(|p| &p.key == item_key)
-        .and_then(PoolItem::record_key))
+    Ok(record_key_of(&pool.items, item_key))
+}
+
+/// The record key of the pool item an assignment holds. An item the folder no longer has (its
+/// image was removed or renamed while it was held) is still recorded under its `file:` key, which
+/// is all the assignment says of it: dropping it would free the name with nothing recorded.
+fn record_key_of(items: &[PoolItem], item_key: &str) -> Option<String> {
+    match items.iter().find(|p| p.key == item_key) {
+        Some(item) => item.record_key(),
+        None => item_key.starts_with("file:").then(|| item_key.to_string()),
+    }
 }
 
 /// Resolve `key` (a `file:` pool key or a custom `id`) against the pool at `dir` into the set of
