@@ -11,8 +11,9 @@ use super::valid_session_id;
 pub struct TalkRead {
     pub session_id: String,
     pub entries: Vec<TalkEntry>,
-    /// The highest sequence number currently in the log (0 when empty or absent), so a caller
-    /// seeing `last < after` knows the log started over and can read again from 0.
+    /// The highest sequence number currently in the log (0 when empty or absent). Sequence
+    /// numbers increase but are not contiguous; seeing `last < after` still means the log started
+    /// over (for example after the clock moved back) and the caller can read again from 0.
     pub last: u64,
 }
 

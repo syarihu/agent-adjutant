@@ -2719,30 +2719,34 @@ mod session_markdown {
         )
         .unwrap();
 
+        let seq1 = (at.max(0) as u64).max(1);
+        let seq2 = seq1 + 1;
+
         // Absent and blank `after` both read from 0; `failed` is always present as a bool.
         for after in [None, Some(""), Some("  ")] {
             let (status, _, body) = answered(&server, &talk_req("worker-main", after));
             assert_eq!(status, "HTTP/1.1 200 OK", "{after:?}");
             let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(parsed["sessionId"], "agent-http-1");
-            assert_eq!(parsed["last"], 2);
+            assert_eq!(parsed["last"], seq2);
             let entries = parsed["entries"].as_array().unwrap();
             assert_eq!(entries.len(), 2);
-            assert_eq!(entries[0]["seq"], 1);
+            assert_eq!(entries[0]["seq"], seq1);
             assert_eq!(entries[0]["kind"], "prompt");
             assert_eq!(entries[0]["text"], "Run tests");
             assert_eq!(entries[0]["failed"], serde_json::json!(false));
-            assert_eq!(entries[1]["seq"], 2);
+            assert_eq!(entries[1]["seq"], seq2);
             assert_eq!(entries[1]["kind"], "tool");
             assert_eq!(entries[1]["failed"], serde_json::json!(true));
         }
 
-        let (status, _, body) = answered(&server, &talk_req("worker-main", Some("1")));
+        let after_first = seq1.to_string();
+        let (status, _, body) = answered(&server, &talk_req("worker-main", Some(&after_first)));
         assert_eq!(status, "HTTP/1.1 200 OK");
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(parsed["last"], 2);
+        assert_eq!(parsed["last"], seq2);
         assert_eq!(parsed["entries"].as_array().unwrap().len(), 1);
-        assert_eq!(parsed["entries"][0]["seq"], 2);
+        assert_eq!(parsed["entries"][0]["seq"], seq2);
     }
 
     #[test]

@@ -69,13 +69,13 @@ fn record(root: &Path, e: &AgentEvent) {
 }
 
 #[test]
-fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_seq_starting_at_one() {
+fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_increasing_seq() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
     record(root, &prompt_event("s1", true, Some("Fix the test"), T0));
     record(root, &tool_event("s1", "Edit: src/lib.rs", false, T0 + 5));
-    record(root, &tool_event("s1", "Bash: cargo test", true, T0 + 9));
+    record(root, &tool_event("s1", "Bash: cargo test", true, T0 + 5));
     record(root, &reply_event("s1", "All fixed.", false, T0 + 20));
     record(
         root,
@@ -83,7 +83,12 @@ fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_seq_starting_at_on
     );
 
     let read = session_talk(root, "s1", 0).unwrap();
-    assert_eq!(read.last, 5);
+    let s0 = T0 as u64;
+    let s1 = (T0 + 5) as u64;
+    let s2 = s1 + 1;
+    let s3 = (T0 + 20) as u64;
+    let s4 = (T0 + 25) as u64;
+    assert_eq!(read.last, s4);
     let summary: Vec<(u64, i64, TalkKind, &str, bool)> = read
         .entries
         .iter()
@@ -92,11 +97,11 @@ fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_seq_starting_at_on
     assert_eq!(
         summary,
         vec![
-            (1, T0, TalkKind::Prompt, "Fix the test", false),
-            (2, T0 + 5, TalkKind::Tool, "Edit: src/lib.rs", false),
-            (3, T0 + 9, TalkKind::Tool, "Bash: cargo test", true),
-            (4, T0 + 20, TalkKind::Reply, "All fixed.", false),
-            (5, T0 + 25, TalkKind::Reply, "API Error: rate limit", true),
+            (s0, T0, TalkKind::Prompt, "Fix the test", false),
+            (s1, T0 + 5, TalkKind::Tool, "Edit: src/lib.rs", false),
+            (s2, T0 + 5, TalkKind::Tool, "Bash: cargo test", true),
+            (s3, T0 + 20, TalkKind::Reply, "All fixed.", false),
+            (s4, T0 + 25, TalkKind::Reply, "API Error: rate limit", true),
         ]
     );
 
@@ -109,6 +114,38 @@ fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_seq_starting_at_on
     assert!(lines[2].contains(r#""failed":true"#));
     assert!(!lines[3].contains("failed"));
     assert!(lines[4].contains(r#""failed":true"#));
+}
+
+#[test]
+fn pre_tool_use_then_post_tool_use_logs_one_tool_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let pre = AgentEvent {
+        agent: "agy".to_string(),
+        summary: Some("run_command: cargo test".to_string()),
+        ..event("s1", HookEvent::PreToolUse, T0)
+    };
+    let post = AgentEvent {
+        agent: "agy".to_string(),
+        summary: Some("run_command: cargo test".to_string()),
+        ..event("s1", HookEvent::PostToolUse, T0 + 3)
+    };
+    record(root, &pre);
+    // Row is updated as running with activity, while nothing is written to the talk log yet.
+    let Recorded::Found(row) = read_agent_session(&agent_session_path(root, "s1")) else {
+        panic!("PreToolUse should create the row");
+    };
+    assert_eq!(row.status, Some(AgentStatus::Running));
+    assert_eq!(row.activity.as_deref(), Some("run_command: cargo test"));
+    assert!(!agent_talk_path(root, "s1").exists());
+
+    record(root, &post);
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].kind, TalkKind::Tool);
+    assert_eq!(read.entries[0].text, "run_command: cargo test");
+    assert_eq!(read.entries[0].seq, (T0 + 3) as u64);
 }
 
 #[test]
@@ -181,8 +218,11 @@ fn entries_older_than_seven_days_are_dropped_on_the_next_append() {
         .iter()
         .map(|e| (e.seq, e.text.as_str()))
         .collect();
-    assert_eq!(kept, vec![(2, "at-boundary"), (3, "fresh")]);
-    assert_eq!(read.last, 3);
+    assert_eq!(
+        kept,
+        vec![((T0 + 100) as u64, "at-boundary"), (later as u64, "fresh")]
+    );
+    assert_eq!(read.last, later as u64);
 }
 
 #[test]
@@ -200,9 +240,10 @@ fn the_byte_cap_drops_oldest_entries_and_always_keeps_the_newest() {
     let size = std::fs::metadata(&path).unwrap().len() as usize;
     assert!(size <= TALK_MAX_BYTES, "size {size} > {TALK_MAX_BYTES}");
     let read = session_talk(root, "s1", 0).unwrap();
-    assert_eq!(read.last, 14);
-    assert!(read.entries.first().unwrap().seq > 1);
-    assert_eq!(read.entries.last().unwrap().seq, 14);
+    let last_chunk_seq = (T0 + 13) as u64;
+    assert_eq!(read.last, last_chunk_seq);
+    assert!(read.entries.first().unwrap().seq > T0 as u64);
+    assert_eq!(read.entries.last().unwrap().seq, last_chunk_seq);
     assert!(read.entries.last().unwrap().text.starts_with("13:"));
 
     // Even an entry larger than the cap by itself is kept as the sole newest entry.
@@ -210,7 +251,7 @@ fn the_byte_cap_drops_oldest_entries_and_always_keeps_the_newest() {
     record(root, &prompt_event("s1", true, Some(&huge), T0 + 100));
     let read = session_talk(root, "s1", 0).unwrap();
     assert_eq!(read.entries.len(), 1);
-    assert_eq!(read.entries[0].seq, 15);
+    assert_eq!(read.entries[0].seq, (T0 + 100) as u64);
     assert_eq!(read.entries[0].text.len(), huge.len());
 }
 
@@ -253,7 +294,7 @@ fn an_unknown_key_on_a_stored_line_survives_an_append() {
         .collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["xFuture"], serde_json::json!({"v": 42}));
-    assert_eq!(lines[1]["seq"], 2);
+    assert_eq!(lines[1]["seq"], (T0 + 5) as u64);
 }
 
 #[test]
@@ -264,14 +305,17 @@ fn a_line_with_an_unknown_kind_and_extra_key_survives_an_append_byte_for_byte() 
     let path = agent_talk_path(root, "s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     // Deliberate key order and spacing so re-serialisation would change the bytes.
-    let unknown_line =
-        r#"{"extra": {"w": 800}, "kind": "image", "seq": 5, "at": 1760000000, "text": "shot.png"}"#;
+    // Use a seq above the next event's `at` so the test also proves `seq` follows it (`+ 1`).
+    let unknown_seq = (T0 + 500) as u64;
+    let unknown_line = format!(
+        r#"{{"extra": {{"w": 800}}, "kind": "image", "seq": {unknown_seq}, "at": {T0}, "text": "shot.png"}}"#
+    );
     std::fs::write(&path, format!("{unknown_line}\n")).unwrap();
 
     // Before appending, the reader skips the unknown kind but counts its seq in `last`.
     let before = session_talk(root, "s1", 0).unwrap();
     assert!(before.entries.is_empty());
-    assert_eq!(before.last, 5);
+    assert_eq!(before.last, unknown_seq);
 
     // An append keeps the unknown line verbatim and assigns the next seq after it.
     record(root, &tool_event("s1", "Read: src/lib.rs", false, T0 + 10));
@@ -282,9 +326,15 @@ fn a_line_with_an_unknown_kind_and_extra_key_survives_an_append_byte_for_byte() 
     assert_eq!(lines[0], unknown_line);
 
     let after = session_talk(root, "s1", 0).unwrap();
-    assert_eq!(after.last, 7);
+    assert_eq!(after.last, unknown_seq + 2);
     let seqs: Vec<(u64, TalkKind)> = after.entries.iter().map(|e| (e.seq, e.kind)).collect();
-    assert_eq!(seqs, vec![(6, TalkKind::Tool), (7, TalkKind::Reply)]);
+    assert_eq!(
+        seqs,
+        vec![
+            (unknown_seq + 1, TalkKind::Tool),
+            (unknown_seq + 2, TalkKind::Reply)
+        ]
+    );
 }
 
 #[test]
@@ -315,7 +365,8 @@ fn an_invalid_utf8_byte_in_one_line_still_allows_append_and_keeps_other_lines() 
     assert_eq!(lines[1], line3);
 
     let read = session_talk(root, "s1", 0).unwrap();
-    assert_eq!(read.last, 4);
+    let next_seq = (T0 + 5) as u64;
+    assert_eq!(read.last, next_seq);
     let seqs: Vec<(u64, &str)> = read
         .entries
         .iter()
@@ -323,8 +374,32 @@ fn an_invalid_utf8_byte_in_one_line_still_allows_append_and_keeps_other_lines() 
         .collect();
     assert_eq!(
         seqs,
-        vec![(1, "first"), (3, "third"), (4, "Edit: src/lib.rs")]
+        vec![(1, "first"), (3, "third"), (next_seq, "Edit: src/lib.rs")]
     );
+}
+
+#[test]
+fn removing_and_restarting_a_log_keeps_seq_greater_than_the_old_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("before sweep"), T0));
+    let old_last = session_talk(root, "s1", 0).unwrap().last;
+    assert_eq!(old_last, T0 as u64);
+
+    // Log removed (e.g. swept after 7 days), then the session resumes later and logs again.
+    std::fs::remove_file(agent_talk_path(root, "s1")).unwrap();
+    let resumed_at = T0 + TALK_KEPT_SECS + 10;
+    record(
+        root,
+        &prompt_event("s1", true, Some("after restart"), resumed_at),
+    );
+
+    let after_old = session_talk(root, "s1", old_last).unwrap();
+    assert_eq!(after_old.entries.len(), 1);
+    assert_eq!(after_old.entries[0].text, "after restart");
+    assert!(after_old.entries[0].seq > old_last);
+    assert_eq!(after_old.last, after_old.entries[0].seq);
 }
 
 #[test]

@@ -1673,11 +1673,6 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     let me = std::process::id();
     std::fs::write(&record, json!({"pid": me, "task": "WID-6"}).to_string()).unwrap();
-    std::fs::write(
-        main.join(".claude").join("adjutant-session.json"),
-        json!({"sessionId": "agent-talk-1"}).to_string(),
-    )
-    .unwrap();
     let repo = crate::kernel::identity::RepoInfo {
         main: main.to_string_lossy().to_string(),
         nwo: "acme/widget".to_string(),
@@ -1703,9 +1698,9 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
         waits: Arc::default(),
     };
     let at = crate::infra::clock::now_secs();
-    let event = |hook: HookEvent, summary: Option<&str>| AgentEvent {
+    let event = |session_id: &str, hook: HookEvent, summary: Option<&str>| AgentEvent {
         agent: "claude".to_string(),
-        session_id: "agent-talk-1".to_string(),
+        session_id: session_id.to_string(),
         hook,
         agent_id: None,
         agent_type: None,
@@ -1719,13 +1714,45 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
     // Unknown session -> Err.
     let err = session_talk_of(&server, "worker-nope", 0).unwrap_err();
     assert!(err.contains("no such session"), "{err}");
-    // Session without an agent session -> Err.
+    // Session with neither a live row nor a saved conversation -> Err.
     let err = session_talk_of(&server, "worker-main", 0).unwrap_err();
     assert!(err.contains("no agent session"), "{err}");
 
+    // Save a conversation id on disk, write its log, and end its row so the session has no live row.
+    std::fs::write(
+        main.join(".claude").join("adjutant-session.json"),
+        json!({"sessionId": "agent-talk-saved"}).to_string(),
+    )
+    .unwrap();
     record_agent_event(
         &sandbox.state(),
         &event(
+            "agent-talk-saved",
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("Earlier prompt".to_string()),
+            },
+            None,
+        ),
+    )
+    .unwrap();
+    record_agent_event(
+        &sandbox.state(),
+        &event("agent-talk-saved", HookEvent::SessionEnd, None),
+    )
+    .unwrap();
+
+    // Stopped/rowless session falls back to its saved conversation and still reads its kept log.
+    let stopped = session_talk_of(&server, "worker-main", 0).unwrap();
+    assert_eq!(stopped.session_id, "agent-talk-saved");
+    assert_eq!(stopped.entries.len(), 1);
+    assert_eq!(stopped.entries[0].text, "Earlier prompt");
+
+    // Once the session runs again under the same id, its live row is joined and the log carries on.
+    record_agent_event(
+        &sandbox.state(),
+        &event(
+            "agent-talk-saved",
             HookEvent::UserPromptSubmit {
                 typed: true,
                 prompt: Some("Fix it".to_string()),
@@ -1736,12 +1763,17 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
     .unwrap();
     record_agent_event(
         &sandbox.state(),
-        &event(HookEvent::PostToolUse, Some("Edit: src/lib.rs")),
+        &event(
+            "agent-talk-saved",
+            HookEvent::PostToolUse,
+            Some("Edit: src/lib.rs"),
+        ),
     )
     .unwrap();
     record_agent_event(
         &sandbox.state(),
         &event(
+            "agent-talk-saved",
             HookEvent::Stop {
                 message: Some("Fixed.".to_string()),
             },
@@ -1751,17 +1783,19 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
     .unwrap();
 
     let all = session_talk_of(&server, "worker-main", 0).unwrap();
-    assert_eq!(all.session_id, "agent-talk-1");
-    assert_eq!(all.last, 3);
-    assert_eq!(all.entries.len(), 3);
-    assert_eq!(all.entries[0].kind, TalkKind::Prompt);
-    assert_eq!(all.entries[1].kind, TalkKind::Tool);
-    assert_eq!(all.entries[2].kind, TalkKind::Reply);
+    assert_eq!(all.session_id, "agent-talk-saved");
+    assert_eq!(all.entries.len(), 4);
+    assert!(all.entries.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+    assert_eq!(all.last, all.entries[3].seq);
+    assert_eq!(all.entries[0].text, "Earlier prompt");
+    assert_eq!(all.entries[1].kind, TalkKind::Prompt);
+    assert_eq!(all.entries[2].kind, TalkKind::Tool);
+    assert_eq!(all.entries[3].kind, TalkKind::Reply);
 
-    let after_one = session_talk_of(&server, "worker-main", 1).unwrap();
-    assert_eq!(after_one.last, 3);
-    assert_eq!(after_one.entries.len(), 2);
-    assert_eq!(after_one.entries[0].seq, 2);
+    let after_two = session_talk_of(&server, "worker-main", all.entries[1].seq).unwrap();
+    assert_eq!(after_two.last, all.last);
+    assert_eq!(after_two.entries.len(), 2);
+    assert_eq!(after_two.entries[0].seq, all.entries[2].seq);
 }
 
 #[test]

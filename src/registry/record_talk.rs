@@ -30,6 +30,8 @@ pub enum TalkKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TalkEntry {
+    /// Strictly increasing sequence number, seeded from `at` so numbers stay increasing across a
+    /// log that is swept and started again (not contiguous).
     pub seq: u64,
     pub at: i64,
     pub kind: TalkKind,
@@ -119,11 +121,12 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         return Ok(());
     }
 
+    let floor = (event.at.max(0) as u64).max(1);
     let seq = existing
         .iter()
         .map(|line| line.meta.seq)
         .max()
-        .map_or(1, |max| max.saturating_add(1));
+        .map_or(floor, |max| max.saturating_add(1).max(floor));
     let entry = TalkEntry {
         seq,
         at: event.at,

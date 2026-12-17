@@ -75,6 +75,10 @@ pub enum HookEvent {
         typed: bool,
         prompt: Option<String>,
     },
+    /// A tool is about to run; only Antigravity sends one. The row treats it as `PostToolUse`
+    /// (running, activity from `summary`), while the conversation log records a tool run only
+    /// once it has finished.
+    PreToolUse,
     PostToolUse,
     PostToolUseFailure,
     PermissionRequest,

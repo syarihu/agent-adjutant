@@ -61,26 +61,31 @@ fn after_filters_entries_and_last_reports_the_highest_seq() {
         ),
     );
 
+    let s0 = T0 as u64;
+    let s1 = (T0 + 1) as u64;
+    let s2 = (T0 + 2) as u64;
+
     let all = session_talk(root, "s1", 0).unwrap();
     assert_eq!(all.session_id, "s1");
-    assert_eq!(all.last, 3);
+    assert_eq!(all.last, s2);
     assert_eq!(all.entries.len(), 3);
     assert_eq!(all.entries[0].kind, TalkKind::Prompt);
     assert_eq!(all.entries[1].kind, TalkKind::Tool);
     assert_eq!(all.entries[2].kind, TalkKind::Reply);
 
-    let tail = session_talk(root, "s1", 1).unwrap();
-    assert_eq!(tail.last, 3);
+    let tail = session_talk(root, "s1", s0).unwrap();
+    assert_eq!(tail.last, s2);
     let seqs: Vec<u64> = tail.entries.iter().map(|e| e.seq).collect();
-    assert_eq!(seqs, vec![2, 3]);
+    assert_eq!(seqs, vec![s1, s2]);
 
-    let none_new = session_talk(root, "s1", 3).unwrap();
-    assert_eq!(none_new.last, 3);
+    let none_new = session_talk(root, "s1", s2).unwrap();
+    assert_eq!(none_new.last, s2);
     assert!(none_new.entries.is_empty());
 
-    // Caller ahead of log (e.g. log restarted): `last < after` tells it to read from 0.
-    let reset = session_talk(root, "s1", 99).unwrap();
-    assert_eq!(reset.last, 3);
+    // Caller ahead of log (e.g. log restarted after clock went back): `last < after` tells it
+    // to read from 0.
+    let reset = session_talk(root, "s1", s2 + 99).unwrap();
+    assert_eq!(reset.last, s2);
     assert!(reset.entries.is_empty());
 }
 
@@ -170,7 +175,7 @@ fn the_log_is_still_readable_after_the_row_is_gone() {
     assert!(!agent_session_path(root, "s1").exists());
 
     let read = session_talk(root, "s1", 0).unwrap();
-    assert_eq!(read.last, 1);
+    assert_eq!(read.last, T0 as u64);
     assert_eq!(read.entries.len(), 1);
     assert_eq!(read.entries[0].text, "Remember this");
 }

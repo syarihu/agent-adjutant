@@ -822,12 +822,16 @@ pub(super) fn can_create(event: &AgentEvent) -> bool {
     if from_subagent(event) {
         return matches!(
             event.hook,
-            HookEvent::PostToolUse | HookEvent::PostToolUseFailure | HookEvent::PermissionRequest
+            HookEvent::PreToolUse
+                | HookEvent::PostToolUse
+                | HookEvent::PostToolUseFailure
+                | HookEvent::PermissionRequest
         );
     }
     match &event.hook {
         HookEvent::SessionStart
         | HookEvent::UserPromptSubmit { .. }
+        | HookEvent::PreToolUse
         | HookEvent::PostToolUse
         | HookEvent::PostToolUseFailure
         | HookEvent::PermissionRequest => true,
@@ -1045,7 +1049,8 @@ pub(super) fn apply(row: Option<AgentSession>, event: &AgentEvent, lookups: &Loo
             (Some(id), true) => {
                 if matches!(
                     event.hook,
-                    HookEvent::PostToolUse
+                    HookEvent::PreToolUse
+                        | HookEvent::PostToolUse
                         | HookEvent::PostToolUseFailure
                         | HookEvent::PermissionRequest
                 ) {
@@ -1087,7 +1092,7 @@ fn apply_from_subagent(row: &mut AgentSession, id: &str, event: &AgentEvent) {
             set_status(row, AgentStatus::Waiting);
             row.request = event.summary.clone();
         }
-        HookEvent::PostToolUse | HookEvent::PostToolUseFailure => {
+        HookEvent::PreToolUse | HookEvent::PostToolUse | HookEvent::PostToolUseFailure => {
             match row.status {
                 // The prompt was answered, or the sub-agent would not be running tools.
                 Some(AgentStatus::Waiting) | None => set_status(row, AgentStatus::Running),
@@ -1220,7 +1225,7 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
                 row.last_prompt_at = Some(now);
             }
         }
-        HookEvent::PostToolUse | HookEvent::PostToolUseFailure => {
+        HookEvent::PreToolUse | HookEvent::PostToolUse | HookEvent::PostToolUseFailure => {
             // A new turn: what was held from the last one is not for this one.
             row.pending_status = None;
             set_status(row, AgentStatus::Running);

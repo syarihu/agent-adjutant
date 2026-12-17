@@ -371,7 +371,7 @@ fn agy_event(
         }
         "PreToolUse" => match agy_tool_name(payload).as_deref() {
             Some("ask_question") => HookEvent::PermissionRequest,
-            _ => HookEvent::PostToolUse,
+            _ => HookEvent::PreToolUse,
         },
         "PostToolUse" => match text(payload, "error").is_some() {
             true => HookEvent::PostToolUseFailure,

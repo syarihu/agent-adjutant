@@ -686,7 +686,7 @@ fn each_agy_hook_maps_to_its_ledger_event_and_routes_subagents_via_root_conversa
             prompt: Some("Run the tests".to_string()),
         }
     );
-    assert_eq!(hook("pre-tool-use"), HookEvent::PostToolUse);
+    assert_eq!(hook("pre-tool-use"), HookEvent::PreToolUse);
     assert_eq!(
         hook("pre-tool-use-ask-question"),
         HookEvent::PermissionRequest

@@ -95,7 +95,9 @@ The conversation log `agent-sessions/talk/<session id>.jsonl` (prompts that are 
 tool runs and replies of the session itself, never from sub-agents; mode 0600) is not a row field
 and does not follow the row: it is kept through `SessionEnd` and the row's sweep so a session
 resumed under the same id keeps its history, trimmed to 7 days and 512 KiB on each append, removed
-by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>/talk?after=<n>`.
+by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>/talk?after=<n>`
+(which reads the live row's log, or the saved conversation's log when the session has stopped).
+Entry `seq` numbers are strictly increasing (seeded from the event timestamp) and not contiguous.
 
 Every other record stays where it is. The worker record keeps its phase, and the task its status;
 the ledger says what the agent is doing right now, and neither of the others does. `adj phase` is
