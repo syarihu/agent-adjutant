@@ -24,6 +24,7 @@ fn event(id: &str, hook: HookEvent, summary: Option<&str>, at: i64) -> AgentEven
         summary: summary.map(str::to_string),
         pid: None,
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     }
 }

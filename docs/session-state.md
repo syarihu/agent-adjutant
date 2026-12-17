@@ -100,6 +100,8 @@ resumed under the same id keeps its history, trimmed to 7 days and 512 KiB on ea
 by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>/talk?after=<n>`
 (which reads the live row's log, or the saved conversation's log when the session has stopped).
 Entry `seq` numbers are strictly increasing (seeded from the event timestamp) and not contiguous.
+Replies include the texts the agent wrote earlier in the turn, read from the tail of Claude Code's
+transcript at each tool run and at `Stop`.
 
 Every other record stays where it is. The worker record keeps its phase, and the task its status;
 the ledger says what the agent is doing right now, and neither of the others does. `adj phase` is

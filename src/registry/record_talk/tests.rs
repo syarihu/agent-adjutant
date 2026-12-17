@@ -26,6 +26,7 @@ fn event(id: &str, hook: HookEvent, at: i64) -> AgentEvent {
         summary: None,
         pid: None,
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     }
 }
@@ -645,4 +646,198 @@ fn a_notice_value_from_a_newer_binary_still_reads_and_survives_an_append() {
     record(root, &prompt_event("s1", true, Some("Next prompt"), T0 + 5));
     let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
     assert_eq!(raw.lines().next(), Some(future.as_str()));
+}
+
+fn turn_text(text: &str, at: Option<i64>) -> crate::registry::TurnText {
+    crate::registry::TurnText {
+        text: text.to_string(),
+        at,
+    }
+}
+
+#[test]
+fn turn_texts_at_tool_runs_and_stop_are_logged_in_order_without_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let text_a = turn_text("Looking at the parser first.", Some(T0 + 2));
+    let text_b = turn_text("Running the tests next.", Some(T0 + 10));
+
+    record(root, &prompt_event("s1", true, Some("Fix the parser"), T0));
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![text_a.clone()],
+            ..tool_event("s1", "Read: src/parser.rs", false, T0 + 5)
+        },
+    );
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![text_a.clone(), text_b.clone()],
+            ..tool_event("s1", "Bash: cargo test", false, T0 + 12)
+        },
+    );
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![text_a, text_b],
+            ..reply_event("s1", "All tests pass.", false, T0 + 20)
+        },
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert!(
+        read.entries
+            .windows(2)
+            .all(|pair| pair[0].seq < pair[1].seq)
+    );
+    let summary: Vec<(TalkKind, &str, bool)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str(), e.failed))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Prompt, "Fix the parser", false),
+            (TalkKind::Reply, "Looking at the parser first.", false),
+            (TalkKind::Tool, "Read: src/parser.rs", false),
+            (TalkKind::Reply, "Running the tests next.", false),
+            (TalkKind::Tool, "Bash: cargo test", false),
+            (TalkKind::Reply, "All tests pass.", false),
+        ]
+    );
+}
+
+#[test]
+fn turn_texts_arriving_only_at_stop_log_all_replies_and_repeated_stop_adds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("Investigate"), T0));
+    let stop = AgentEvent {
+        turn_texts: vec![
+            turn_text("Reading the config.", Some(T0 + 2)),
+            turn_text("Checking the logs.", Some(T0 + 8)),
+        ],
+        ..reply_event("s1", "Found the cause.", false, T0 + 15)
+    };
+    record(root, &stop);
+
+    let after_first = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str)> = after_first
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Prompt, "Investigate"),
+            (TalkKind::Reply, "Reading the config."),
+            (TalkKind::Reply, "Checking the logs."),
+            (TalkKind::Reply, "Found the cause."),
+        ]
+    );
+    assert!(
+        after_first
+            .entries
+            .windows(2)
+            .all(|pair| pair[0].seq < pair[1].seq)
+    );
+
+    // A second identical Stop (with the same turn_texts and message) adds nothing.
+    let second_stop = AgentEvent {
+        at: T0 + 25,
+        ..stop
+    };
+    record(root, &second_stop);
+    let after_second = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(after_second.entries, after_first.entries);
+    assert_eq!(after_second.last, after_first.last);
+}
+
+#[test]
+fn empty_turn_texts_logs_only_last_message_and_subagent_turn_texts_log_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Unreadable transcript yields empty turn_texts: Stop still logs last_assistant_message.
+    record(root, &prompt_event("s1", true, Some("Hello"), T0));
+    record(root, &reply_event("s1", "Done.", false, T0 + 5));
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert_eq!(read.entries[1].kind, TalkKind::Reply);
+    assert_eq!(read.entries[1].text, "Done.");
+
+    // A sub-agent's event carrying turn_texts logs nothing at all.
+    let sub_tool = AgentEvent {
+        agent_id: Some("sub-1".to_string()),
+        agent_type: Some("Explore".to_string()),
+        turn_texts: vec![turn_text("Sub-agent thinking aloud.", Some(T0 + 6))],
+        ..tool_event("s1", "Read: src/lib.rs", false, T0 + 7)
+    };
+    let sub_stop = AgentEvent {
+        agent_id: Some("sub-1".to_string()),
+        turn_texts: vec![turn_text("Sub-agent wrap-up.", Some(T0 + 8))],
+        ..reply_event("s1", "Sub-agent final.", false, T0 + 9)
+    };
+    record(root, &sub_tool);
+    record(root, &sub_stop);
+    assert_eq!(session_talk(root, "s1", 0).unwrap().entries.len(), 2);
+}
+
+#[test]
+fn turn_text_dedup_respects_timestamp_window_and_stop_matching_last_turn_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Earlier turn said "Checking now." at T0 + 10.
+    record(root, &prompt_event("s1", true, Some("Turn 1"), T0));
+    record(root, &reply_event("s1", "Checking now.", false, T0 + 10));
+
+    // New turn at T0 + 100 says the same text at T0 + 102: existing entry at T0 + 10 is older
+    // than 102 - 1, so it is not treated as a duplicate and is logged again.
+    record(root, &prompt_event("s1", true, Some("Turn 2"), T0 + 100));
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![turn_text("Checking now.", Some(T0 + 102))],
+            ..tool_event("s1", "Read: Cargo.toml", false, T0 + 103)
+        },
+    );
+    // Re-sent with at = Some(T0 + 104): existing reply at T0 + 103 >= 104 - 1 -> skipped.
+    // Also a turn_text with at = None matches any existing non-failed Reply with that text.
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![
+                turn_text("Checking now.", Some(T0 + 104)),
+                turn_text("Checking now.", None),
+                turn_text("Wrapping up.", Some(T0 + 105)),
+            ],
+            // Stop's own message matches the just-appended turn text: judged after turn texts, so
+            // it is not duplicated.
+            ..reply_event("s1", "Wrapping up.", false, T0 + 106)
+        },
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Prompt, "Turn 1"),
+            (TalkKind::Reply, "Checking now."),
+            (TalkKind::Prompt, "Turn 2"),
+            (TalkKind::Reply, "Checking now."),
+            (TalkKind::Tool, "Read: Cargo.toml"),
+            (TalkKind::Reply, "Wrapping up."),
+        ]
+    );
 }

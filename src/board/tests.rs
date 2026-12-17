@@ -1636,6 +1636,7 @@ fn the_last_message_of_a_session_is_read_through_the_boards_join() {
         summary: None,
         pid: Some(me),
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     };
 
@@ -1709,6 +1710,7 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
         summary: summary.map(str::to_string),
         pid: Some(me),
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     };
 
@@ -1869,6 +1871,7 @@ fn board_session_resolves_model_from_ledger_saved_session_and_runner() {
         summary: None,
         pid: Some(me),
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     };
     record_agent_event(&sandbox.state(), &event(HookEvent::SessionStart)).unwrap();

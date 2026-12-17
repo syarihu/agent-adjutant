@@ -982,3 +982,422 @@ fn an_agy_draw_with_only_its_quota_still_records_the_windows() {
         None
     );
 }
+
+fn write_transcript(dir: &Path, name: &str, lines: &[Value]) -> std::path::PathBuf {
+    let path = dir.join(name);
+    let mut body = String::new();
+    for line in lines {
+        body.push_str(&line.to_string());
+        body.push('\n');
+    }
+    std::fs::write(&path, body).unwrap();
+    path
+}
+
+fn claude_with_transcript(fixture_name: &str, transcript: &Path) -> Value {
+    let mut payload = fixture(fixture_name);
+    payload["transcript_path"] = Value::String(transcript.to_string_lossy().into_owned());
+    payload
+}
+
+#[test]
+fn claude_stop_and_post_tool_use_collect_turn_texts_from_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let ts_a = "2026-12-18T01:02:03.456Z";
+    let ts_b = "2026-12-18T01:02:10.000Z";
+    let ts_c = "2026-12-18T01:02:20.000Z";
+    let transcript = write_transcript(
+        dir.path(),
+        "turn.jsonl",
+        &[
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": "Check the parser."}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "isSidechain": false,
+                "timestamp": ts_a,
+                "message": {
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "  Looking at the parser first.\n"}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "isSidechain": false,
+                "timestamp": ts_a,
+                "message": {
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "tu_1", "name": "Read", "input": {}}]
+                }
+            }),
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "ok"}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "isSidechain": false,
+                "timestamp": ts_b,
+                "message": {
+                    "id": "msg_2",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": "pondering"},
+                        {"type": "text", "text": "Running the test suite next."}
+                    ]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "isSidechain": false,
+                "timestamp": ts_b,
+                "message": {
+                    "id": "msg_2",
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "tu_2", "name": "Bash", "input": {}}]
+                }
+            }),
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_2", "content": "passed"}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "isSidechain": false,
+                "timestamp": ts_c,
+                "message": {
+                    "id": "msg_3",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "All tests pass now."}]
+                }
+            }),
+        ],
+    );
+
+    // Stop drops the final assistant message (msg_3) and returns [A, B].
+    let stop_ev = event(&claude_with_transcript("stop", &transcript)).unwrap();
+    assert_eq!(
+        stop_ev.turn_texts,
+        vec![
+            TurnText {
+                text: "Looking at the parser first.".to_string(),
+                at: epoch_from_iso(ts_a),
+            },
+            TurnText {
+                text: "Running the test suite next.".to_string(),
+                at: epoch_from_iso(ts_b),
+            },
+        ]
+    );
+
+    // PostToolUse and PostToolUseFailure keep every assistant text after the last prompt.
+    for name in ["post-tool-use", "post-tool-use-failure"] {
+        let tool_ev = event(&claude_with_transcript(name, &transcript)).unwrap();
+        assert_eq!(
+            tool_ev.turn_texts,
+            vec![
+                TurnText {
+                    text: "Looking at the parser first.".to_string(),
+                    at: epoch_from_iso(ts_a),
+                },
+                TurnText {
+                    text: "Running the test suite next.".to_string(),
+                    at: epoch_from_iso(ts_b),
+                },
+                TurnText {
+                    text: "All tests pass now.".to_string(),
+                    at: epoch_from_iso(ts_c),
+                },
+            ],
+            "{name}"
+        );
+    }
+
+    // StopFailure and non-tool/stop events never read the transcript.
+    for name in ["stop-failure", "user-prompt-submit", "session-start"] {
+        assert!(
+            event(&claude_with_transcript(name, &transcript))
+                .unwrap()
+                .turn_texts
+                .is_empty(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn claude_transcript_stops_at_last_real_user_prompt_and_ignores_sidechain_and_meta() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = write_transcript(
+        dir.path(),
+        "multi-turn.jsonl",
+        &[
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": "First turn prompt"}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-12-18T01:00:00Z",
+                "message": {
+                    "id": "msg_old",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Old turn reply."}]
+                }
+            }),
+            // Real prompt as an array of text blocks with no tool_result.
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Second turn prompt"}]
+                }
+            }),
+            // Sidechain user entry must not reset the turn boundary.
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-12-18T01:01:00Z",
+                "message": {
+                    "id": "msg_cur_1",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "text", "text": "   "},
+                        {"type": "text", "text": "Inspecting the config."}
+                    ]
+                }
+            }),
+            serde_json::json!({
+                "type": "user",
+                "isMeta": true,
+                "message": {"role": "user", "content": "Injected meta note"}
+            }),
+            serde_json::json!({
+                "type": "user",
+                "isSidechain": true,
+                "message": {"role": "user", "content": "Sub-agent prompt"}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "isSidechain": true,
+                "timestamp": "2026-12-18T01:01:05Z",
+                "message": {
+                    "id": "msg_side",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Sidechain text."}]
+                }
+            }),
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "tu_1", "content": "out"},
+                        {"type": "text", "text": "System note alongside tool result"}
+                    ]
+                }
+            }),
+            serde_json::json!({
+                "type": "progress",
+                "data": {"step": 1}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-12-18T01:01:10Z",
+                "message": {
+                    "id": "msg_cur_2",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Finished part one."}]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-12-18T01:01:11Z",
+                "message": {
+                    "id": "msg_cur_2",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Finished part two."}]
+                }
+            }),
+        ],
+    );
+
+    // Stop drops both blocks sharing msg_cur_2 and leaves only Inspecting the config.
+    let stop_ev = event(&claude_with_transcript("stop", &transcript)).unwrap();
+    assert_eq!(
+        stop_ev.turn_texts,
+        vec![TurnText {
+            text: "Inspecting the config.".to_string(),
+            at: epoch_from_iso("2026-12-18T01:01:00Z"),
+        }]
+    );
+
+    // When the final assistant entry has no message.id, Stop drops only the last text.
+    let no_id = write_transcript(
+        dir.path(),
+        "no-id.jsonl",
+        &[
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "First step."}]}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "Final answer."}]}
+            }),
+        ],
+    );
+    let stop_no_id = event(&claude_with_transcript("stop", &no_id)).unwrap();
+    assert_eq!(
+        stop_no_id.turn_texts,
+        vec![TurnText {
+            text: "First step.".to_string(),
+            at: None,
+        }]
+    );
+}
+
+#[test]
+fn claude_transcript_missing_unreadable_and_subagent_give_empty_turn_texts_and_a_broken_line_is_skipped()
+ {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Missing file.
+    let missing = dir.path().join("does-not-exist.jsonl");
+    assert!(
+        event(&claude_with_transcript("stop", &missing))
+            .unwrap()
+            .turn_texts
+            .is_empty()
+    );
+
+    // Directory instead of a regular file.
+    assert!(
+        event(&claude_with_transcript("stop", dir.path()))
+            .unwrap()
+            .turn_texts
+            .is_empty()
+    );
+
+    // A line that is not UTF-8 (one still being written, say) is skipped; the rest is read.
+    let bad_utf8 = dir.path().join("bad.jsonl");
+    let mut bytes = serde_json::to_vec(&serde_json::json!({
+        "type": "assistant",
+        "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "Still readable."}]}
+    }))
+    .unwrap();
+    bytes.extend_from_slice(b"\n{\"type\":\"assistant\",\"x\":\"\xff\xfe");
+    std::fs::write(&bad_utf8, bytes).unwrap();
+    let texts: Vec<String> = event(&claude_with_transcript("post-tool-use", &bad_utf8))
+        .unwrap()
+        .turn_texts
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(texts, ["Still readable."]);
+
+    // Payload with agent_id (sub-agent) does not read the transcript.
+    let valid = write_transcript(
+        dir.path(),
+        "valid.jsonl",
+        &[serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "Hello."}]}
+        })],
+    );
+    assert!(
+        event(&claude_with_transcript("subagent-post-tool-use", &valid))
+            .unwrap()
+            .turn_texts
+            .is_empty()
+    );
+}
+
+#[test]
+fn claude_transcript_larger_than_cap_reads_tail_and_drops_partial_first_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.jsonl");
+
+    // Write > TRANSCRIPT_TAIL_BYTES of multi-byte UTF-8 lines so the tail starts mid-line.
+    let mut content = String::with_capacity(TRANSCRIPT_TAIL_BYTES + 4096);
+    let filler_line = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "id": "msg_old",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "あ".repeat(500)}]
+            }
+        })
+    );
+    while content.len() <= TRANSCRIPT_TAIL_BYTES + 1024 {
+        content.push_str(&filler_line);
+    }
+    content.push_str(&format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "user",
+            "message": {"role": "user", "content": "Now fix the bug."}
+        })
+    ));
+    content.push_str("not valid json at all\n");
+    content.push_str(&format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "assistant",
+            "timestamp": "2026-12-18T02:00:00Z",
+            "message": {
+                "id": "msg_tail_1",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Checking the tail."}]
+            }
+        })
+    ));
+    content.push_str(&format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "assistant",
+            "timestamp": "2026-12-18T02:00:05Z",
+            "message": {
+                "id": "msg_tail_2",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Done."}]
+            }
+        })
+    ));
+    std::fs::write(&path, content).unwrap();
+
+    let stop_ev = event(&claude_with_transcript("stop", &path)).unwrap();
+    assert_eq!(
+        stop_ev.turn_texts,
+        vec![TurnText {
+            text: "Checking the tail.".to_string(),
+            at: epoch_from_iso("2026-12-18T02:00:00Z"),
+        }]
+    );
+
+    let tool_ev = event(&claude_with_transcript("post-tool-use", &path)).unwrap();
+    assert_eq!(
+        tool_ev.turn_texts,
+        vec![
+            TurnText {
+                text: "Checking the tail.".to_string(),
+                at: epoch_from_iso("2026-12-18T02:00:00Z"),
+            },
+            TurnText {
+                text: "Done.".to_string(),
+                at: epoch_from_iso("2026-12-18T02:00:05Z"),
+            },
+        ]
+    );
+}

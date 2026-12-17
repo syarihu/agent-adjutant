@@ -10,6 +10,16 @@ use super::*;
 use crate::infra::fs::{lock_checked, try_lock_checked};
 use std::time::{Duration, SystemTime};
 
+/// One assistant text block written earlier in the current turn, read from the agent's transcript
+/// by the transport (Claude Code only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnText {
+    /// Trimmed assistant text, cut at `LAST_MESSAGE_WHOLE_CHARS`.
+    pub text: String,
+    /// When the transcript entry was written, in epoch seconds, when its timestamp parsed.
+    pub at: Option<i64>,
+}
+
 /// One hook call, as the receiver parsed it. The agent's own payload shape stays in the
 /// transport; this is what the ledger needs from it.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +38,9 @@ pub struct AgentEvent {
     /// process; Codex has none).
     pub pid: Option<u32>,
     pub config_dir: Option<String>,
+    /// Texts the agent wrote earlier in the current turn, read from the transcript by the
+    /// transport (Claude Code only); empty for every other agent and event.
+    pub turn_texts: Vec<TurnText>,
     /// When it was received, epoch seconds: the only clock `apply` reads.
     pub at: i64,
 }
