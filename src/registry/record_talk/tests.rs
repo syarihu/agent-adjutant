@@ -493,3 +493,156 @@ fn sweep_removes_logs_older_than_seven_days_and_keeps_fresh_logs_of_removed_rows
     assert!(stray.exists());
     drop(held);
 }
+
+#[test]
+fn is_notice_prompt_matches_leading_notification_tags_only() {
+    assert!(is_notice_prompt(
+        "<task-notification>\n<status>completed</status>\n</task-notification>"
+    ));
+    assert!(is_notice_prompt(
+        "  \n\t<task-notification>done</task-notification>"
+    ));
+    assert!(is_notice_prompt(
+        r#"<agent-message from="worker-1">report</agent-message>"#
+    ));
+    assert!(is_notice_prompt("   <agent-message>report</agent-message>"));
+    assert!(!is_notice_prompt(
+        "<agent-messages>not a notice</agent-messages>"
+    ));
+    assert!(!is_notice_prompt(
+        "Check the <task-notification> output please"
+    ));
+    assert!(!is_notice_prompt("Plain user prompt"));
+    assert!(!is_notice_prompt("   "));
+}
+
+#[test]
+fn notification_prompts_are_logged_as_notice_while_mid_text_mentions_stay_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let task_notice = "<task-notification>\n<task-id>task-42</task-id>\n<status>completed</status>\n<summary>Background command \"run unit tests\" completed (exit code 0)</summary>\n</task-notification>";
+    let agent_notice =
+        "<agent-message from=\"sub-7\">\nFinal report from helper.\n</agent-message>";
+    let plain_mention = "Please parse <task-notification> entries in the log";
+
+    record(root, &prompt_event("s1", true, Some(task_notice), T0));
+    record(root, &prompt_event("s1", true, Some(agent_notice), T0 + 5));
+    record(
+        root,
+        &prompt_event("s1", true, Some(plain_mention), T0 + 10),
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str, bool)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str(), e.failed))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Notice, task_notice, false),
+            (TalkKind::Notice, agent_notice, false),
+            (TalkKind::Prompt, plain_mention, false),
+        ]
+    );
+
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains(r#""kind":"notice""#));
+    assert!(!lines[0].contains("failed"));
+    assert!(!lines[0].contains(r#""notice":"#));
+    assert!(lines[1].contains(r#""kind":"notice""#));
+    assert!(!lines[1].contains("failed"));
+    assert!(!lines[1].contains(r#""notice":"#));
+    assert!(lines[2].contains(r#""kind":"prompt""#));
+    assert!(!lines[2].contains(r#""notice""#));
+    assert!(read.entries.iter().all(|e| e.notice.is_none()));
+}
+
+#[test]
+fn adjutant_fixed_prompts_are_logged_as_typed_notices_on_exact_match_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let cases: &[(&str, NoticeKind, &str)] = &[
+        (HUB_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (REVIEW_HUB_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (WORKER_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (REVIEW_HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (WORKER_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (WORKER_CHECKPOINT_PROMPT, NoticeKind::Resumed, "resumed"),
+    ];
+
+    for (idx, (prompt, _, _)) in cases.iter().enumerate() {
+        record(
+            root,
+            &prompt_event("s1", true, Some(prompt), T0 + idx as i64),
+        );
+    }
+    let extended = format!("{WORKER_STARTUP_PROMPT} Also check the docs.");
+    record(
+        root,
+        &prompt_event("s1", true, Some(&extended), T0 + cases.len() as i64),
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), cases.len() + 1);
+
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), cases.len() + 1);
+
+    for (idx, (prompt, expected_notice, expected_wire)) in cases.iter().enumerate() {
+        let entry = &read.entries[idx];
+        assert_eq!(entry.kind, TalkKind::Notice);
+        assert_eq!(entry.notice, Some(*expected_notice));
+        assert_eq!(entry.text, prompt.trim());
+        assert!(!entry.failed);
+        assert!(lines[idx].contains(r#""kind":"notice""#));
+        assert!(
+            lines[idx].contains(&format!(r#""notice":"{expected_wire}""#)),
+            "line {idx}: {}",
+            lines[idx]
+        );
+    }
+
+    let last = read.entries.last().unwrap();
+    assert_eq!(last.kind, TalkKind::Prompt);
+    assert_eq!(last.notice, None);
+    assert_eq!(last.text, extended);
+    assert!(!lines.last().unwrap().contains(r#""notice""#));
+}
+
+#[test]
+fn talk_entry_without_notice_field_deserializes_with_none() {
+    let raw = format!(
+        r#"{{"seq":1,"at":{T0},"kind":"notice","text":"<task-notification>done</task-notification>"}}"#
+    );
+    let entry: TalkEntry = serde_json::from_str(&raw).unwrap();
+    assert_eq!(entry.kind, TalkKind::Notice);
+    assert_eq!(entry.notice, None);
+}
+
+#[test]
+fn a_notice_value_from_a_newer_binary_still_reads_and_survives_an_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let future = format!(
+        r#"{{"seq":1,"at":{T0},"kind":"notice","text":"Some later prompt","notice":"handedover"}}"#
+    );
+    std::fs::create_dir_all(agent_talk_path(root, "s1").parent().unwrap()).unwrap();
+    std::fs::write(agent_talk_path(root, "s1"), format!("{future}\n")).unwrap();
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].kind, TalkKind::Notice);
+    assert_eq!(read.entries[0].notice, Some(NoticeKind::Other));
+
+    record(root, &prompt_event("s1", true, Some("Next prompt"), T0 + 5));
+    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    assert_eq!(raw.lines().next(), Some(future.as_str()));
+}

@@ -18,9 +18,13 @@ const api = vm.runInContext(`({
   personaChatMerge,
   personaChatMergeError,
   personaChatPrunePending,
+  personaChatIsNotice,
+  personaChatNoticeInfo,
   personaChatItems,
   personaChatAgentAvatarHtml,
   personaChatToolsHtml,
+  personaChatNoticeLineHtml,
+  personaChatHeadHtml,
   personaChatMessageHtml,
   personaChatTypingHtml,
   personaChatListHtml,
@@ -36,7 +40,11 @@ const {
   personaChatMerge,
   personaChatMergeError,
   personaChatPrunePending,
+  personaChatIsNotice,
+  personaChatNoticeInfo,
   personaChatItems,
+  personaChatNoticeLineHtml,
+  personaChatHeadHtml,
   personaChatListHtml,
   personaChatNoticeHtml,
   personaChatShellHtml,
@@ -86,14 +94,14 @@ test('consecutive tool runs fold into one compact line and do not break agent re
     { seq: 4, at: t0 + 30, kind: 'tool', text: 'Run tests', failed: false },
     { seq: 5, at: t0 + 60, kind: 'reply', text: 'done within 5m', failed: false },
     { seq: 6, at: t0 + 100, kind: 'tool', text: 'Single tool', failed: false },
-    { seq: 7, at: t0 + 400, kind: 'reply', text: 'after 5m gap', failed: false },
+    { seq: 7, at: t0 + 401, kind: 'reply', text: 'after 5m gap', failed: false },
   ];
   const items = personaChatItems(entries);
   assert.deepEqual(items.map(i => i.type), ['day', 'message', 'tools', 'message', 'tools', 'message']);
   assert.equal(items[2].entries.length, 3);
   assert.equal(items[3].grouped, true, 'reply within 5m of previous agent reply stays grouped across tools');
   assert.equal(items[4].entries.length, 1);
-  assert.equal(items[5].grouped, false, 'reply over 5m after previous agent reply starts a new header');
+  assert.equal(items[5].grouped, false, 'reply over 5m after previous tool run starts a new header');
 
   const closedHtml = personaChatListHtml({ entries, persona });
   assert.ok(closedHtml.includes('ツール 3 件'));
@@ -348,4 +356,255 @@ test('empty, loading, typing, placeholder, label, and icon-less avatar fallback 
   // Invalid timestamps return empty date strings without throwing.
   assert.deepEqual({ ...personaChatLocalDate(null) }, { dayKey: '', dayLabel: '', time: '' });
   assert.deepEqual({ ...personaChatLocalDate(NaN) }, { dayKey: '', dayLabel: '', time: '' });
+});
+
+test('notice entries and legacy notification prompts classify by shape, status and summary while mid-text mentions stay user messages', () => {
+  const t0 = localSec(2026, 12, 17, 17, 0, 0);
+  const completedTask = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "run\n  tests" completed (exit code 0)</summary>\n</task-notification>';
+  const failedTask = '<task-notification>\n<status>failed</status>\n<summary>Build failed</summary>\n</task-notification>';
+  const killedTask = '<task-notification>\n<status>killed</status>\n<summary>Stopped by user</summary>\n</task-notification>';
+  const unknownStatusTask = '<task-notification>\n<status>paused</status>\n</task-notification>';
+  const agentMsg = '<agent-message from="worker-9">\nFinished checking files.\n</agent-message>';
+  const bareAgentMsg = '  <agent-message>Report body</agent-message>';
+  const genericNotice = 'Custom runtime notice';
+
+  for (const kind of ['notice', 'prompt']) {
+    const entries = [
+      { seq: 1, at: t0, kind, text: completedTask, failed: false },
+      { seq: 2, at: t0 + 1, kind, text: failedTask, failed: false },
+      { seq: 3, at: t0 + 2, kind, text: killedTask, failed: false },
+      { seq: 4, at: t0 + 3, kind, text: unknownStatusTask, failed: false },
+      { seq: 5, at: t0 + 4, kind, text: agentMsg, failed: false },
+      { seq: 6, at: t0 + 5, kind, text: bareAgentMsg, failed: false },
+    ];
+    const notices = personaChatItems(entries).filter(i => i.type === 'notice');
+    assert.equal(notices.length, 6, `all six shapes become notice items for kind=${kind}`);
+    assert.deepEqual(
+      notices.map(n => [n.key, n.label, n.detail, n.failed]),
+      [
+        ['n:1', 'バックグラウンドタスクが終わりました', 'Background command "run tests" completed (exit code 0)', false],
+        ['n:2', 'バックグラウンドタスクが失敗しました', 'Build failed', true],
+        ['n:3', 'バックグラウンドタスクが止められました', 'Stopped by user', true],
+        ['n:4', 'バックグラウンドタスクの通知', '', false],
+        ['n:5', 'サブエージェントの報告が届きました', '', false],
+        ['n:6', 'サブエージェントの報告が届きました', '', false],
+      ],
+    );
+  }
+
+  assert.deepEqual({ ...personaChatNoticeInfo(genericNotice) }, { label: '通知', detail: '', failed: false, icon: 'notifications' });
+  assert.deepEqual(
+    { ...personaChatNoticeInfo('<task-notification>\n<summary>Done?</summary>\n</task-notification>') },
+    { label: 'バックグラウンドタスクの通知', detail: 'Done?', failed: false, icon: 'notifications' },
+    'a notice without a status is not taken as finished',
+  );
+  assert.equal(personaChatNoticeInfo(unknownStatusTask).icon, 'notifications');
+  assert.equal(personaChatNoticeInfo(completedTask).icon, 'task_alt');
+  assert.equal(personaChatIsNotice({ kind: 'notice', text: genericNotice }), true);
+  assert.equal(personaChatIsNotice({ kind: 'prompt', text: completedTask, pending: true }), false);
+
+  // Mid-text mentions and near-miss tags stay regular user messages.
+  const stayUser = [
+    { seq: 10, at: t0, kind: 'prompt', text: 'Please check <task-notification> handling', failed: false },
+    { seq: 11, at: t0 + 5, kind: 'prompt', text: '<agent-messages>plural tag</agent-messages>', failed: false },
+    { seq: 12, at: t0 + 10, kind: 'prompt', text: completedTask, failed: false, pending: true },
+  ];
+  const userItems = personaChatItems(stayUser).filter(i => i.type !== 'day');
+  assert.deepEqual(userItems.map(i => [i.type, i.speaker]), [
+    ['message', 'user'],
+    ['message', 'user'],
+    ['message', 'user'],
+  ]);
+});
+
+test('notices keep agent reply grouping, reset user grouping, split tool runs, and never prune pending prompts', () => {
+  const t0 = localSec(2026, 12, 17, 18, 0, 0);
+  const taskNotice = '<task-notification>\n<status>completed</status>\n<summary>Tests done</summary>\n</task-notification>';
+  const agentNotice = '<agent-message from="a1">\nReport ready\n</agent-message>';
+
+  const entries = [
+    { seq: 1, at: t0, kind: 'reply', text: 'starting work', failed: false },
+    { seq: 2, at: t0 + 5, kind: 'tool', text: 'Read a.rs', failed: false },
+    { seq: 3, at: t0 + 10, kind: 'notice', text: taskNotice, failed: false },
+    { seq: 4, at: t0 + 15, kind: 'tool', text: 'Edit a.rs', failed: false },
+    { seq: 5, at: t0 + 20, kind: 'reply', text: 'finished work', failed: false },
+    { seq: 6, at: t0 + 30, kind: 'prompt', text: 'user first', failed: false },
+    { seq: 7, at: t0 + 35, kind: 'notice', text: agentNotice, failed: false },
+    { seq: 8, at: t0 + 40, kind: 'prompt', text: 'user second', failed: false },
+    { seq: 9, at: t0 + 45, kind: 'unknown_future_kind', text: 'ignored', failed: false },
+  ];
+  const items = personaChatItems(entries);
+  assert.deepEqual(items.map(i => i.type), ['day', 'message', 'tools', 'notice', 'tools', 'message', 'message', 'notice', 'message']);
+  assert.equal(items[5].grouped, true, 'agent reply after a notice stays grouped');
+  assert.equal(items[8].grouped, false, 'user prompt after a notice starts a new header');
+
+  // Neither a notice entry nor a legacy notice prompt acknowledges a pending prompt with matching text.
+  const pending = [{ id: 1, text: taskNotice, at: t0 }];
+  assert.equal(
+    personaChatPrunePending(pending, [{ seq: 20, at: t0, kind: 'notice', text: taskNotice }], t0 + 2).length,
+    1,
+  );
+  assert.equal(
+    personaChatPrunePending(pending, [{ seq: 21, at: t0, kind: 'prompt', text: taskNotice }], t0 + 2).length,
+    1,
+  );
+});
+
+test('notice HTML renders folded button with data-pc-tools, icon, escaped text, and toggles open state', () => {
+  const t0 = localSec(2026, 12, 17, 19, 0, 0);
+  const xss = '<img src=x onerror=alert(1)>';
+  const taskRaw = `<task-notification>\n<status>failed</status>\n<summary>Job ${xss}</summary>\n</task-notification>`;
+  const agentRaw = `<agent-message from="a1">\nReport ${xss}\n</agent-message>`;
+  const okRaw = '<task-notification>\n<status>completed</status>\n<summary>All green</summary>\n</task-notification>';
+
+  const entries = [
+    { seq: 101, at: t0, kind: 'notice', text: taskRaw, failed: false },
+    { seq: 102, at: t0 + 5, kind: 'notice', text: agentRaw, failed: false },
+    { seq: 103, at: t0 + 10, kind: 'notice', text: okRaw, failed: false },
+  ];
+  const items = personaChatItems(entries).filter(i => i.type === 'notice');
+
+  const closedFailed = personaChatNoticeLineHtml(items[0], { open: false });
+  assert.ok(closedFailed.includes('pc-row pc-tools pc-notice-row pc-tools-failed'));
+  assert.ok(closedFailed.includes('data-pc-tools="n:101"'));
+  assert.ok(closedFailed.includes('aria-expanded="false"'));
+  assert.ok(closedFailed.includes('>error<'));
+  assert.ok(closedFailed.includes('バックグラウンドタスクが失敗しました'));
+  assert.ok(closedFailed.includes('<span class="pc-tool-text">Job &lt;img src=x onerror=alert(1)&gt;</span>'));
+  assert.ok(closedFailed.includes('<pre class="pc-notice-full" hidden>&lt;task-notification&gt;'));
+  assert.ok(!closedFailed.includes('<img'), closedFailed);
+
+  const openFailed = personaChatNoticeLineHtml(items[0], { open: true });
+  assert.ok(openFailed.includes('aria-expanded="true"'));
+  assert.ok(openFailed.includes('>expand_less<'));
+  assert.ok(openFailed.includes('<pre class="pc-notice-full">&lt;task-notification&gt;'));
+
+  const agentHtml = personaChatNoticeLineHtml(items[1], { open: false });
+  assert.ok(agentHtml.includes('>smart_toy<'));
+  assert.ok(agentHtml.includes('サブエージェントの報告が届きました'));
+  assert.ok(!agentHtml.includes('pc-tool-text'), 'agent notice without detail omits pc-tool-text');
+  assert.ok(!agentHtml.includes('pc-tools-failed'));
+  assert.ok(!agentHtml.includes('<img'), agentHtml);
+
+  const okHtml = personaChatNoticeLineHtml(items[2], { open: false });
+  assert.ok(okHtml.includes('>task_alt<'));
+  assert.ok(!okHtml.includes('pc-tools-failed'));
+
+  const listClosed = personaChatListHtml({ entries, persona });
+  assert.ok(listClosed.includes('data-pc-tools="n:101"') && listClosed.includes('<pre class="pc-notice-full" hidden>'));
+  const listOpen = personaChatListHtml({ entries, persona, openTools: new Set(['n:101']) });
+  assert.ok(listOpen.includes('data-pc-tools="n:101" aria-expanded="true"'));
+});
+
+test('started and resumed notice entries get dedicated labels and icons while unknown notice values fall back to text', () => {
+  const t0 = localSec(2026, 12, 17, 19, 30, 0);
+  const xss = '<img src=x onerror=alert(1)>';
+  const entries = [
+    { seq: 1, at: t0, kind: 'notice', notice: 'started', text: `Start prompt ${xss}`, failed: false },
+    { seq: 2, at: t0 + 5, kind: 'notice', notice: 'resumed', text: `Resume prompt ${xss}`, failed: false },
+    { seq: 3, at: t0 + 10, kind: 'notice', notice: 'future_kind', text: 'Plain notice body', failed: false },
+  ];
+  const items = personaChatItems(entries).filter(i => i.type === 'notice');
+  assert.deepEqual(
+    items.map(n => [n.label, n.detail, n.failed, n.icon]),
+    [
+      ['adjutant がセッションを始めました', '', false, 'play_circle'],
+      ['adjutant がセッションを再開しました', '', false, 'replay'],
+      ['通知', '', false, 'notifications'],
+    ],
+  );
+
+  const startedHtml = personaChatNoticeLineHtml(items[0], { open: true });
+  assert.ok(startedHtml.includes('>play_circle<'));
+  assert.ok(startedHtml.includes('adjutant がセッションを始めました'));
+  assert.ok(startedHtml.includes('<pre class="pc-notice-full">Start prompt &lt;img src=x onerror=alert(1)&gt;</pre>'));
+  assert.ok(!startedHtml.includes('<img'), startedHtml);
+
+  const resumedHtml = personaChatNoticeLineHtml(items[1], { open: false });
+  assert.ok(resumedHtml.includes('>replay<'));
+  assert.ok(resumedHtml.includes('adjutant がセッションを再開しました'));
+  assert.ok(resumedHtml.includes('<pre class="pc-notice-full" hidden>Resume prompt &lt;img src=x onerror=alert(1)&gt;</pre>'));
+});
+
+test('a tool run opens the agent header when no agent group is active and keeps following replies grouped', () => {
+  const t0 = localSec(2026, 12, 17, 20, 0, 0);
+
+  // prompt -> tool -> tool -> reply
+  const afterPrompt = personaChatItems([
+    { seq: 1, at: t0, kind: 'prompt', text: 'Fix this', failed: false },
+    { seq: 2, at: t0 + 5, kind: 'tool', text: 'Read a.rs', failed: false },
+    { seq: 3, at: t0 + 10, kind: 'tool', text: 'Edit a.rs', failed: false },
+    { seq: 4, at: t0 + 20, kind: 'reply', text: 'Done.', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    afterPrompt.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type, i.speaker ?? null]),
+    [
+      ['message', 'user', false],
+      ['head', 'agent'],
+      ['tools', null],
+      ['message', 'agent', true],
+    ],
+  );
+  assert.equal(afterPrompt[1].key, 'h:2');
+  assert.equal(afterPrompt[1].time, '20:00');
+  assert.equal(afterPrompt[2].entries.length, 2);
+
+  // prompt -> notice -> tool -> reply
+  const afterNotice = personaChatItems([
+    { seq: 10, at: t0, kind: 'prompt', text: 'Check', failed: false },
+    { seq: 11, at: t0 + 2, kind: 'notice', notice: 'started', text: 'Start prompt', failed: false },
+    { seq: 12, at: t0 + 5, kind: 'tool', text: 'Read b.rs', failed: false },
+    { seq: 13, at: t0 + 10, kind: 'reply', text: 'All set.', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    afterNotice.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type]),
+    [
+      ['message', 'user', false],
+      ['notice'],
+      ['head'],
+      ['tools'],
+      ['message', 'agent', true],
+    ],
+  );
+
+  // reply -> tool -> reply (within gapSec): no head, second reply grouped
+  const betweenReplies = personaChatItems([
+    { seq: 20, at: t0, kind: 'reply', text: 'Checking', failed: false },
+    { seq: 21, at: t0 + 10, kind: 'tool', text: 'Read c.rs', failed: false },
+    { seq: 22, at: t0 + 20, kind: 'reply', text: 'Checked', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    betweenReplies.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type]),
+    [
+      ['message', 'agent', false],
+      ['tools'],
+      ['message', 'agent', true],
+    ],
+  );
+
+  // reply -> tool (> gapSec later) -> reply: opens a new head before the tool run
+  const afterGap = personaChatItems([
+    { seq: 30, at: t0, kind: 'reply', text: 'Earlier', failed: false },
+    { seq: 31, at: t0 + 301, kind: 'tool', text: 'Read d.rs', failed: false },
+    { seq: 32, at: t0 + 310, kind: 'reply', text: 'Later', failed: false },
+  ]).filter(i => i.type !== 'day');
+  assert.deepEqual(
+    afterGap.map(i => i.type === 'message' ? ['message', i.speaker, i.grouped] : [i.type]),
+    [
+      ['message', 'agent', false],
+      ['head'],
+      ['tools'],
+      ['message', 'agent', true],
+    ],
+  );
+
+  // Head markup has avatar, escaped name and time, and no pc-content.
+  const evilPersona = { key: 'file:x', name: 'fox <img src=x>', icon: {} };
+  const headHtml = personaChatHeadHtml(afterPrompt[1], { persona: evilPersona });
+  assert.ok(headHtml.includes('pc-row pc-msg pc-msg-head pc-agent pc-head-only'));
+  assert.ok(headHtml.includes('class="pc-ava"'));
+  assert.ok(headHtml.includes('class="pc-author">fox &lt;img src=x&gt;<'));
+  assert.ok(headHtml.includes('<time class="pc-time">20:00</time>'));
+  assert.ok(!headHtml.includes('<img'), headHtml);
+  assert.ok(!headHtml.includes('pc-content'));
 });

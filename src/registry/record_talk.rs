@@ -1,4 +1,4 @@
-//! Recording a session's conversation log (prompts, tool runs, and replies) alongside its row.
+//! Recording a session's conversation log (prompts, notices, tool runs, and replies) alongside its row.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -6,6 +6,10 @@ use std::path::Path;
 
 use super::store::{agent_talk_path, read_agent_talk, write_agent_talk};
 use super::{AgentEvent, HookEvent, from_subagent};
+use crate::kernel::runner::{
+    HUB_RESUME_PROMPT, HUB_STARTUP_PROMPT, REVIEW_HUB_RESUME_PROMPT, REVIEW_HUB_STARTUP_PROMPT,
+    WORKER_CHECKPOINT_PROMPT, WORKER_RESUME_PROMPT, WORKER_STARTUP_PROMPT,
+};
 
 /// How long entries in a session's conversation log are kept before an append drops them or the
 /// sweep removes an untouched log file.
@@ -19,9 +23,28 @@ pub const TALK_MAX_BYTES: usize = 512 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TalkKind {
+    /// A prompt typed by the user.
     Prompt,
+    /// A system-injected notification or adjutant's own fixed startup/resume prompt.
+    Notice,
+    /// A tool invocation summary.
     Tool,
+    /// A reply from the agent.
     Reply,
+}
+
+/// Sub-kind of a [`TalkKind::Notice`] entry for adjutant's own fixed startup and resume prompts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NoticeKind {
+    /// A fixed startup prompt adjutant sent when launching a session.
+    Started,
+    /// A fixed resume or checkpoint prompt adjutant sent when resuming a session.
+    Resumed,
+    /// A value written by a newer binary: the entry is still read, and an append keeps its line
+    /// as it is (it ages out like any other line). `record_talk` never writes it.
+    #[serde(other)]
+    Other,
 }
 
 /// One line of `agent-sessions/talk/<session id>.jsonl`.
@@ -38,6 +61,8 @@ pub struct TalkEntry {
     pub text: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<NoticeKind>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -76,28 +101,70 @@ fn non_blank(text: Option<&str>) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// Append `event` to the session's conversation log when it carries a prompt, tool run, or reply
-/// of the session itself. Called from `record_agent_event_with` while the row's lock is held.
+const STARTED_PROMPTS: &[&str] = &[
+    HUB_STARTUP_PROMPT,
+    REVIEW_HUB_STARTUP_PROMPT,
+    WORKER_STARTUP_PROMPT,
+];
+
+const RESUMED_PROMPTS: &[&str] = &[
+    HUB_RESUME_PROMPT,
+    REVIEW_HUB_RESUME_PROMPT,
+    WORKER_RESUME_PROMPT,
+    WORKER_CHECKPOINT_PROMPT,
+];
+
+/// Whether `text` matches one of adjutant's own fixed startup or resume prompts exactly.
+fn fixed_prompt_notice(text: &str) -> Option<NoticeKind> {
+    let trimmed = text.trim();
+    if STARTED_PROMPTS.iter().any(|p| trimmed == p.trim()) {
+        return Some(NoticeKind::Started);
+    }
+    if RESUMED_PROMPTS.iter().any(|p| trimmed == p.trim()) {
+        return Some(NoticeKind::Resumed);
+    }
+    None
+}
+
+/// Whether a `UserPromptSubmit` prompt text is a Claude Code injected notification
+/// (`<task-notification>` or `<agent-message ...>` / `<agent-message>`).
+pub(crate) fn is_notice_prompt(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("<task-notification>")
+        || trimmed.starts_with("<agent-message ")
+        || trimmed.starts_with("<agent-message>")
+}
+
+/// Append `event` to the session's conversation log when it carries a prompt, notice, tool run, or
+/// reply of the session itself. Called from `record_agent_event_with` while the row's lock is held.
 pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String> {
     if from_subagent(event) {
         return Ok(());
     }
-    let Some((kind, text, failed)) = (match &event.hook {
+    let Some((kind, text, failed, notice)) = (match &event.hook {
         HookEvent::UserPromptSubmit {
             typed: true,
             prompt,
-        } => non_blank(prompt.as_deref()).map(|text| (TalkKind::Prompt, text, false)),
+        } => non_blank(prompt.as_deref()).map(|text| {
+            if let Some(notice_kind) = fixed_prompt_notice(&text) {
+                (TalkKind::Notice, text, false, Some(notice_kind))
+            } else if is_notice_prompt(&text) {
+                (TalkKind::Notice, text, false, None)
+            } else {
+                (TalkKind::Prompt, text, false, None)
+            }
+        }),
         HookEvent::PostToolUse => {
-            non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, false))
+            non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, false, None))
         }
         HookEvent::PostToolUseFailure => {
-            non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, true))
+            non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, true, None))
         }
         HookEvent::Stop { message } => {
-            non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, false))
+            non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, false, None))
         }
         HookEvent::StopFailure { message } => {
-            non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, true))
+            non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, true, None))
         }
         _ => None,
     }) else {
@@ -133,6 +200,7 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         kind,
         text,
         failed,
+        notice,
         other: Map::new(),
     };
     let new_line =

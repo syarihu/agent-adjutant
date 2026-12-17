@@ -92,7 +92,9 @@ keys this binary does not know are kept in `other`, as `WorkerRecord.other` does
 | `lastMessage`, `lastMessageAt` | What the agent said at the end of its last turn (`last_assistant_message` of `Stop` and `StopFailure`), cut to 1000 characters with its line breaks kept, and when it was received. The whole text, capped at 50,000 characters, goes to a side file `agent-sessions/messages/<session id>.json` (`{sessionId, at, text}`, owner-only like the row) only when the row had to cut it: it is replaced or removed with each message, removed with the row on `SessionEnd` and by the sweep, and a side file with no row is swept too. `at` is the row's `lastMessageAt`, so a reader knows which message it holds. It lives in a subdirectory because the ledger reads every `*.json` beside it as a row. The board's expanded view reads it through `GET /api/sessions/<id>/message`; the poll still carries the cut text. Only the latest is kept, until the next one replaces it: a turn with no message, a new prompt and a sub-agent's events leave it. The same words again within a minute leave `lastMessageAt` alone, so that a repeated `Stop` is not a write. It goes with the row on `SessionEnd`. Held `done` records it too, since it was said. On `StopFailure` it is the error text Claude Code puts there (such as the rate-limit message), and it replaces what the agent said before |
 
 The conversation log `agent-sessions/talk/<session id>.jsonl` (prompts that are not wake lines,
-tool runs and replies of the session itself, never from sub-agents; mode 0600) is not a row field
+tool runs and replies of the session itself, never from sub-agents, plus the sub-agent hand-backs
+and background task notices Claude Code hands it as a prompt, logged as `notice`, as are adjutant's
+own fixed startup and resume prompts, with `notice` set to `started` or `resumed`; mode 0600) is not a row field
 and does not follow the row: it is kept through `SessionEnd` and the row's sweep so a session
 resumed under the same id keeps its history, trimmed to 7 days and 512 KiB on each append, removed
 by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>/talk?after=<n>`

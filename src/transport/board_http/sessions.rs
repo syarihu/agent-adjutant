@@ -160,7 +160,7 @@ fn parse_after(raw: Option<&str>) -> Result<u64, String> {
 }
 
 /// The conversation log of a session's agent after `after`, as
-/// `{sessionId, entries: [{seq, at, kind, text, failed}], last}`. `after` is validated before
+/// `{sessionId, entries: [{seq, at, kind, text, failed, notice?}], last}`. `after` is validated before
 /// the session is looked up so bad input is refused without side effects.
 pub(super) fn talk_of_session(
     server: &Server,
@@ -177,15 +177,21 @@ pub(super) fn talk_of_session(
     }))
 }
 
-/// One log entry as the page reads it: `failed` is always there, unlike in the stored line.
+/// One log entry as the page reads it: `failed` is always there, unlike in the stored line;
+/// `notice` (`started` / `resumed`, or `other` for a value from a newer binary) only when the
+/// entry has one.
 fn talk_entry_json(entry: &crate::registry::TalkEntry) -> Value {
-    json!({
+    let mut value = json!({
         "seq": entry.seq,
         "at": entry.at,
         "kind": entry.kind,
         "text": entry.text,
         "failed": entry.failed,
-    })
+    });
+    if let Some(notice) = entry.notice {
+        value["notice"] = json!(notice);
+    }
+    value
 }
 
 /// `GET /api/sessions/<id>/markdown?path=...`, as `{path, text, modified}`. The token has to

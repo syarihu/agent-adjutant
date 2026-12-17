@@ -14,7 +14,55 @@ const PC_PENDING_TTL_SEC = 60;
 /* Composer notice shown while a gate, merged-session prompt, or terminal prompt waits in the terminal. */
 const PC_ASKING_TEXT = 'ターミナルで確認を待っています。ターミナルで答えてください';
 /* Entry kinds shown in the chat log; any other kind is ignored. */
-const PC_KINDS = new Set(['prompt', 'tool', 'reply']);
+const PC_KINDS = new Set(['prompt', 'notice', 'tool', 'reply']);
+
+/* Identifies the Claude Code notification wrapper at the start of `text` ('task', 'agent', or ''). */
+function personaChatNoticeTag(text) {
+  const trimmed = String(text ?? '').trimStart();
+  if (trimmed.startsWith('<task-notification>')) return 'task';
+  if (trimmed.startsWith('<agent-message ') || trimmed.startsWith('<agent-message>')) return 'agent';
+  return '';
+}
+
+/* Whether a log entry is a system-injected notification (logged as `notice`, or a legacy non-pending `prompt` starting with a notice tag). */
+function personaChatIsNotice(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.kind === 'notice') return true;
+  return entry.kind === 'prompt' && !entry.pending && Boolean(personaChatNoticeTag(entry.text));
+}
+
+/* Summarises a notification entry's raw text (and optional `notice` sub-kind) into `{ label, detail, failed, icon }`
+   for its folded system line. Only a completed task gets the check mark; a missing or unknown status is not taken as finished. */
+function personaChatNoticeInfo(text, notice = null) {
+  if (notice === 'started') {
+    return { label: 'adjutant がセッションを始めました', detail: '', failed: false, icon: 'play_circle' };
+  }
+  if (notice === 'resumed') {
+    return { label: 'adjutant がセッションを再開しました', detail: '', failed: false, icon: 'replay' };
+  }
+  const raw = String(text ?? '');
+  const tag = personaChatNoticeTag(raw);
+  if (tag === 'agent') {
+    return { label: 'サブエージェントの報告が届きました', detail: '', failed: false, icon: 'smart_toy' };
+  }
+  if (tag === 'task') {
+    const statusMatch = raw.match(/<status>([\s\S]*?)<\/status>/);
+    const status = statusMatch ? statusMatch[1].trim() : '';
+    const summaryMatch = raw.match(/<summary>([\s\S]*?)<\/summary>/);
+    const detail = summaryMatch ? summaryMatch[1].replace(/\s+/g, ' ').trim() : '';
+    if (status === 'failed') {
+      return { label: 'バックグラウンドタスクが失敗しました', detail, failed: true, icon: 'error' };
+    }
+    if (status === 'killed') {
+      return { label: 'バックグラウンドタスクが止められました', detail, failed: true, icon: 'error' };
+    }
+    if (status === 'completed') {
+      return { label: 'バックグラウンドタスクが終わりました', detail, failed: false, icon: 'task_alt' };
+    }
+    return { label: 'バックグラウンドタスクの通知', detail, failed: false, icon: 'notifications' };
+  }
+  return { label: '通知', detail: '', failed: false, icon: 'notifications' };
+}
 
 /* Placeholder text for the composer, naming the persona and the Enter / Shift+Enter rule. */
 const personaChatPlaceholder = name => `${name} にメッセージを送る… (Enter で送信 / Shift+Enter で改行)`;
@@ -137,7 +185,7 @@ function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING
   if (!Array.isArray(pending) || !pending.length) return [];
   const prompts = [];
   for (const e of entries || []) {
-    if (e?.kind !== 'prompt' || typeof e.at !== 'number' || !Number.isFinite(e.at)) continue;
+    if (e?.kind !== 'prompt' || personaChatIsNotice(e) || typeof e.at !== 'number' || !Number.isFinite(e.at)) continue;
     // A prompt that acknowledged a row on an earlier call is spent: the row it took is gone, and it must not take another.
     if (acked && acked.has(e.seq)) continue;
     prompts.push({ seq: e.seq, at: e.at, norm: personaChatNormText(e.text) });
@@ -165,11 +213,13 @@ function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING
 
 /* Transforms raw log entries (optionally followed by pending prompt rows) into display items:
    - `{ type: 'day', key, label }` when the local calendar date changes;
+   - `{ type: 'head', speaker: 'agent', key, at, time }` opening the agent's header before a tool run when no agent group is open;
    - `{ type: 'message', speaker: 'user' | 'agent', grouped, at, time, entry, pending }` for prompts and replies;
+   - `{ type: 'notice', key, entry, at, time, label, detail, failed, icon }` for system-injected notifications;
    - `{ type: 'tools', key, entries, failedCount, latest }` folding each consecutive run of tool entries into one item.
    Unknown entry kinds are ignored. Consecutive messages from the same speaker within `gapSec` (default 5 minutes) of the
-   previous message of that run are marked `grouped: true` so the speaker's avatar and name appear once; tool entries do not
-   break the grouping of the agent's replies around them, whereas a day change does. */
+   previous message of that run are marked `grouped: true` so the speaker's avatar and name appear once; tool entries open
+   or continue the agent's group and advance its timestamp, notices keep an open agent group, and a day change resets grouping. */
 function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
   const items = [];
   let prevDayKey = null;
@@ -191,11 +241,22 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
     if (e.kind === 'tool') {
       const failed = e.failed === true;
       const text = String(e.text ?? '');
+      const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
       if (openTools) {
         openTools.entries.push(e);
         if (failed) openTools.failedCount++;
         openTools.latest = text;
       } else {
+        const gapExceeded = lastAt !== null && hasAt && Math.abs(e.at - lastAt) > gapSec;
+        if (lastSpeaker !== 'agent' || gapExceeded) {
+          items.push({
+            type: 'head',
+            speaker: 'agent',
+            key: `h:${e.seq != null ? e.seq : items.length}`,
+            at: hasAt ? e.at : null,
+            time,
+          });
+        }
         openTools = {
           type: 'tools',
           key: `t:${e.seq != null ? e.seq : items.length}`,
@@ -205,8 +266,24 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
         };
         items.push(openTools);
       }
-      // Tool runs belong to the agent's work: keep an agent reply group open across them,
-      // but do not merge a later user prompt into an earlier user prompt from before the tool run.
+      lastSpeaker = 'agent';
+      if (hasAt) lastAt = e.at;
+      continue;
+    }
+
+    if (personaChatIsNotice(e)) {
+      openTools = null;
+      const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
+      items.push({
+        type: 'notice',
+        key: `n:${e.seq != null ? e.seq : items.length}`,
+        entry: e,
+        at: hasAt ? e.at : null,
+        time,
+        ...personaChatNoticeInfo(e.text, e.notice),
+      });
+      // Notices are injected by the runtime during the agent's work: keep an agent reply group open across them,
+      // but reset a user group so the person's next prompt starts with its own header.
       if (lastSpeaker !== 'agent') {
         lastSpeaker = null;
         lastAt = null;
@@ -285,6 +362,37 @@ function personaChatToolsHtml(item, { open = false } = {}) {
     + '</div>';
 }
 
+/* Markup for a folded system-injected notification line (sub-agent hand-back or background task notice).
+   Reuses `data-pc-tools` so clicking toggles the full raw text in `<pre>` via the existing open-set handler. */
+function personaChatNoticeLineHtml(item, { open = false } = {}) {
+  const fullText = String(item.entry?.text ?? '');
+  const failed = item.failed === true;
+  const icon = item.icon || 'notifications';
+  const label = item.label || '通知';
+  const detail = item.detail || '';
+  const tip = detail || label;
+  return `<div class="pc-row pc-tools pc-notice-row${failed ? ' pc-tools-failed' : ''}">`
+    + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(tip)}">`
+    + `<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">${esc(icon)}</span>`
+    + `<span class="pc-tool-count">${esc(label)}</span>`
+    + (detail ? `<span class="pc-tool-text">${esc(detail)}</span>` : '')
+    + `<span class="material-symbols-outlined pc-tool-chev" aria-hidden="true">${open ? 'expand_less' : 'expand_more'}</span>`
+    + '</button>'
+    + `<pre class="pc-notice-full"${open ? '' : ' hidden'}>${esc(fullText)}</pre>`
+    + '</div>';
+}
+
+/* Markup for an agent header row that opens a tool run before any reply text has arrived (avatar, name and time, no content). */
+function personaChatHeadHtml(item, { persona, token = '' } = {}) {
+  const name = personaName(persona);
+  return '<div class="pc-row pc-msg pc-msg-head pc-agent pc-head-only">'
+    + `<div class="pc-ava">${personaChatAgentAvatarHtml(persona, token, 32)}</div>`
+    + '<div class="pc-col">'
+    + `<div class="pc-meta"><span class="pc-author">${esc(name)}</span>`
+    + `${item.time ? `<time class="pc-time">${esc(item.time)}</time>` : ''}</div>`
+    + '</div></div>';
+}
+
 /* Markup for a single message row (either a header row with avatar, name and time, or an indented continuation row). */
 function personaChatMessageHtml(item, { persona, token = '' } = {}) {
   const e = item.entry;
@@ -334,7 +442,7 @@ function personaChatTypingHtml({ persona, token = '' } = {}) {
     + '</div></div>';
 }
 
-/* Full list markup: day separators, message groups, folded tool runs, empty/loading/error lines, and the typing row. */
+/* Full list markup: day separators, message groups, folded tool runs and notices, empty/loading/error lines, and the typing row. */
 function personaChatListHtml({
   entries = [],
   pending = [],
@@ -365,8 +473,12 @@ function personaChatListHtml({
     for (const item of items) {
       if (item.type === 'day') {
         parts.push(`<div class="pc-day" role="separator"><span>${esc(item.label)}</span></div>`);
+      } else if (item.type === 'head') {
+        parts.push(personaChatHeadHtml(item, { persona, token }));
       } else if (item.type === 'tools') {
         parts.push(personaChatToolsHtml(item, { open: openTools.has(item.key) }));
+      } else if (item.type === 'notice') {
+        parts.push(personaChatNoticeLineHtml(item, { open: openTools.has(item.key) }));
       } else {
         parts.push(personaChatMessageHtml(item, { persona, token }));
       }
