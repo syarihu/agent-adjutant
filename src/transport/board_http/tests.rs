@@ -2735,6 +2735,7 @@ mod session_markdown {
             assert_eq!(entries[0]["kind"], "prompt");
             assert_eq!(entries[0]["text"], "Run tests");
             assert_eq!(entries[0]["failed"], serde_json::json!(false));
+            assert!(entries[0].get("notice").is_none());
             assert_eq!(entries[1]["seq"], seq2);
             assert_eq!(entries[1]["kind"], "tool");
             assert_eq!(entries[1]["failed"], serde_json::json!(true));
@@ -2747,6 +2748,27 @@ mod session_markdown {
         assert_eq!(parsed["last"], seq2);
         assert_eq!(parsed["entries"].as_array().unwrap().len(), 1);
         assert_eq!(parsed["entries"][0]["seq"], seq2);
+
+        // adjutant's own startup prompt comes back as a notice that says so.
+        record_agent_event(
+            &sandbox.state(),
+            &ev(
+                HookEvent::UserPromptSubmit {
+                    typed: true,
+                    prompt: Some(crate::kernel::runner::WORKER_STARTUP_PROMPT.to_string()),
+                },
+                None,
+            ),
+        )
+        .unwrap();
+        let after_second = seq2.to_string();
+        let (status, _, body) = answered(&server, &talk_req("worker-main", Some(&after_second)));
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let entries = parsed["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["kind"], "notice");
+        assert_eq!(entries[0]["notice"], "started");
     }
 
     #[test]

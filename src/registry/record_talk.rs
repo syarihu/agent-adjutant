@@ -41,8 +41,8 @@ pub enum NoticeKind {
     Started,
     /// A fixed resume or checkpoint prompt adjutant sent when resuming a session.
     Resumed,
-    /// A value written by a newer binary: the entry is still read, and its line is kept verbatim
-    /// on the next append (rule 10).
+    /// A value written by a newer binary: the entry is still read, and since `scan_talk` keeps
+    /// existing lines as they are, its line survives the next append. `record_talk` never writes it.
     #[serde(other)]
     Other,
 }
