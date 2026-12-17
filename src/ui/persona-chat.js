@@ -1,15 +1,12 @@
 /* ── Experimental chat view for persona sessions: the pure half (persona-chat-view.js draws and wires it) ────────────────────────
    When the experimental chat setting is on and the selected session's persona has a character, a team-style chat view covers the
-   terminal stage below the question strip. This file holds the log merging, message grouping, tool-run folding, long-reply clamping,
+   terminal stage below the question strip. This file holds the log merging, message grouping, tool-run folding,
    pending-send pruning and HTML builders as pure functions of their arguments; they touch neither the DOM nor the network, so
    `src/ui/tests/persona-chat.test.js` runs them under `node --test`. Loaded after `persona-talk.js`; uses `esc`, `md` and `pad2`
    (util.js) and `personaName` / `personaIconHtml` (persona.js) when called. */
 
 /* Maximum gap in seconds between consecutive messages from the same speaker to stay under one header. */
 const PC_GAP_SEC = 300;
-/* A reply longer than either threshold is shown clamped with a toggle button. */
-const PC_LONG_LINES = 16;
-const PC_LONG_CHARS = 1500;
 /* Maximum number of log entries retained in memory per session key. */
 const PC_MAX_ENTRIES = 500;
 /* Maximum age in seconds for an optimistic pending prompt row before it is dropped. */
@@ -35,17 +32,6 @@ function personaChatAsking({ prompt = null, merged = null, gates = [], permissio
 function personaChatSendWhy({ sendWhy = '', prompt = null, merged = null, gates = [], permission = false } = {}) {
   if (sendWhy) return String(sendWhy);
   return personaChatAsking({ prompt, merged, gates, permission }) ? PC_ASKING_TEXT : '';
-}
-
-/* Whether a reply is long enough (more than 16 lines or 1500 characters) to clamp with a toggle button. */
-function personaChatIsLong(text) {
-  const s = String(text ?? '');
-  if (s.length > PC_LONG_CHARS) return true;
-  let lines = 1;
-  for (let i = 0; i < s.length; i++) {
-    if (s.charCodeAt(i) === 10 && ++lines > PC_LONG_LINES) return true;
-  }
-  return false;
 }
 
 /* Local calendar date and HH:MM clock time for a unix-seconds timestamp, via the runtime's local Date. */
@@ -300,7 +286,7 @@ function personaChatToolsHtml(item, { open = false } = {}) {
 }
 
 /* Markup for a single message row (either a header row with avatar, name and time, or an indented continuation row). */
-function personaChatMessageHtml(item, { persona, token = '', expanded = false } = {}) {
+function personaChatMessageHtml(item, { persona, token = '' } = {}) {
   const e = item.entry;
   const isUser = item.speaker === 'user';
   const failed = !isUser && e.failed === true;
@@ -311,13 +297,7 @@ function personaChatMessageHtml(item, { persona, token = '', expanded = false } 
     content = `<div class="pc-prompt-text">${esc(e.text ?? '')}</div>`
       + (item.pending ? '<div class="pc-pending-meta"><span class="pc-pending-tag">送信済み</span></div>' : '');
   } else {
-    const body = `<div class="pc-reply-body body">${md(e.text ?? '')}</div>`;
-    if (personaChatIsLong(e.text)) {
-      content = `<div class="pc-reply-wrap${expanded ? ' expanded' : ' clamped'}">${body}</div>`
-        + `<button type="button" class="pc-more-btn" data-pc-more="${esc(String(e.seq))}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? 'たたむ' : '続きを読む'}</button>`;
-    } else {
-      content = body;
-    }
+    content = `<div class="pc-reply-body body">${md(e.text ?? '')}</div>`;
   }
 
   const rowCls = `pc-row pc-msg ${item.grouped ? 'pc-msg-cont' : 'pc-msg-head'} ${isUser ? 'pc-user' : 'pc-agent'}`
@@ -363,7 +343,6 @@ function personaChatListHtml({
   loading = false,
   error = null,
   thinking = false,
-  expanded = new Set(),
   openTools = new Set(),
   gapSec = PC_GAP_SEC,
 } = {}) {
@@ -389,8 +368,7 @@ function personaChatListHtml({
       } else if (item.type === 'tools') {
         parts.push(personaChatToolsHtml(item, { open: openTools.has(item.key) }));
       } else {
-        const isExpanded = !item.pending && expanded.has(String(item.entry.seq));
-        parts.push(personaChatMessageHtml(item, { persona, token, expanded: isExpanded }));
+        parts.push(personaChatMessageHtml(item, { persona, token }));
       }
     }
     if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);

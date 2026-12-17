@@ -13,7 +13,6 @@ const api = vm.runInContext(`({
   personaChatLabel,
   personaChatAsking,
   personaChatSendWhy,
-  personaChatIsLong,
   personaChatLocalDate,
   personaChatEmptyHeld,
   personaChatMerge,
@@ -33,7 +32,6 @@ const {
   personaChatLabel,
   personaChatAsking,
   personaChatSendWhy,
-  personaChatIsLong,
   personaChatLocalDate,
   personaChatMerge,
   personaChatMergeError,
@@ -220,23 +218,23 @@ test('merge appends rising seqs, ignores old/duplicate seqs, caps entries, reset
   assert.ok(htmlEmptyErr.includes('会話を読めませんでした: HTTP 500') && !htmlEmptyErr.includes('まだ会話がありません'));
 });
 
-test('long replies (>16 lines or >1500 chars) are detected, clamped, and preserve expanded state', () => {
-  assert.equal(personaChatIsLong('a'.repeat(1500)), false);
-  assert.equal(personaChatIsLong('a'.repeat(1501)), true);
-  assert.equal(personaChatIsLong(Array(16).fill('line').join('\n')), false);
-  assert.equal(personaChatIsLong(Array(17).fill('line').join('\n')), true);
-
+test('long replies (>16 lines or >1500 chars) are rendered in full without clamping or toggle controls', () => {
   const t0 = localSec(2026, 12, 17, 14, 0, 0);
-  const longText = Array(20).fill('row').join('\n');
-  const entries = [{ seq: 42, at: t0, kind: 'reply', text: longText, failed: false }];
+  const manyLines = Array.from({ length: 40 }, (_, i) => `row-${i + 1}`).join('\n');
+  const manyChars = `${'a'.repeat(1600)} tail-marker`;
+  const entries = [
+    { seq: 42, at: t0, kind: 'reply', text: manyLines, failed: false },
+    { seq: 43, at: t0 + 10, kind: 'reply', text: manyChars, failed: false },
+  ];
 
-  const clamped = personaChatListHtml({ entries, persona });
-  assert.ok(clamped.includes('pc-reply-wrap clamped'));
-  assert.ok(clamped.includes('data-pc-more="42"') && clamped.includes('aria-expanded="false"') && clamped.includes('>続きを読む<'));
-
-  const expanded = personaChatListHtml({ entries, persona, expanded: new Set(['42']) });
-  assert.ok(expanded.includes('pc-reply-wrap expanded'));
-  assert.ok(expanded.includes('data-pc-more="42"') && expanded.includes('aria-expanded="true"') && expanded.includes('>たたむ<'));
+  const html = personaChatListHtml({ entries, persona });
+  for (let i = 1; i <= 40; i++) assert.match(html, new RegExp(`row-${i}(?!\\d)`));
+  assert.ok(html.includes(manyChars));
+  assert.ok(!html.includes('pc-reply-wrap'));
+  assert.ok(!html.includes('pc-more-btn'));
+  assert.ok(!html.includes('data-pc-more'));
+  assert.ok(!html.includes('続きを読む'));
+  assert.ok(!html.includes('たたむ'));
 });
 
 test('all server-supplied text is escaped across prompts, replies, tool summaries, persona names, errors and notices', () => {
