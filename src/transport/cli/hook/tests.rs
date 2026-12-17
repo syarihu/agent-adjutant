@@ -47,7 +47,10 @@ fn each_hook_name_is_the_event_it_says() {
     assert_eq!(hook("session-start"), HookEvent::SessionStart);
     assert_eq!(
         hook("user-prompt-submit"),
-        HookEvent::UserPromptSubmit { typed: true }
+        HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some("Fix the failing test in src/lib.rs".to_string()),
+        }
     );
     assert_eq!(hook("post-tool-use"), HookEvent::PostToolUse);
     assert_eq!(hook("post-tool-use-failure"), HookEvent::PostToolUseFailure);
@@ -414,7 +417,10 @@ fn each_codex_hook_name_is_the_event_it_says_and_an_interrupt_is_a_stop() {
     assert_eq!(hook("session-start"), HookEvent::SessionStart);
     assert_eq!(
         hook("user-prompt-submit"),
-        HookEvent::UserPromptSubmit { typed: true }
+        HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some("Make the test pass".to_string()),
+        }
     );
     assert_eq!(hook("post-tool-use"), HookEvent::PostToolUse);
     assert_eq!(hook("permission-request"), HookEvent::PermissionRequest);
@@ -595,21 +601,46 @@ fn a_prompt_is_typed_unless_it_is_a_wake_line_or_absent() {
             }
             event(&payload).unwrap().hook
         };
-        assert_eq!(hook(None), HookEvent::UserPromptSubmit { typed: false });
         assert_eq!(
-            hook(Some("  ")),
-            HookEvent::UserPromptSubmit { typed: false }
+            hook(None),
+            HookEvent::UserPromptSubmit {
+                typed: false,
+                prompt: None,
+            }
         );
         assert_eq!(
-            hook(Some("hello")),
-            HookEvent::UserPromptSubmit { typed: true }
+            hook(Some("  ")),
+            HookEvent::UserPromptSubmit {
+                typed: false,
+                prompt: None,
+            }
+        );
+        assert_eq!(
+            hook(Some("  hello \n")),
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("hello".to_string()),
+            }
         );
         for line in [WORKER_WAKE_LINE, HUB_WAKE_LINE] {
             assert_eq!(
                 hook(Some(line)),
-                HookEvent::UserPromptSubmit { typed: false }
+                HookEvent::UserPromptSubmit {
+                    typed: false,
+                    prompt: None,
+                }
             );
         }
+        let huge = format!("start\n{}", "あ".repeat(LAST_MESSAGE_WHOLE_CHARS));
+        let HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some(cut),
+        } = hook(Some(&huge))
+        else {
+            panic!("long prompt should be carried");
+        };
+        assert_eq!(cut.chars().count(), LAST_MESSAGE_WHOLE_CHARS + 1);
+        assert!(cut.ends_with('…'));
     }
 }
 
@@ -650,9 +681,12 @@ fn each_agy_hook_maps_to_its_ledger_event_and_routes_subagents_via_root_conversa
     assert_eq!(hook("session-start"), HookEvent::SessionStart);
     assert_eq!(
         hook("pre-invocation"),
-        HookEvent::UserPromptSubmit { typed: true }
+        HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some("Run the tests".to_string()),
+        }
     );
-    assert_eq!(hook("pre-tool-use"), HookEvent::PostToolUse);
+    assert_eq!(hook("pre-tool-use"), HookEvent::PreToolUse);
     assert_eq!(
         hook("pre-tool-use-ask-question"),
         HookEvent::PermissionRequest
@@ -697,16 +731,31 @@ fn agy_pre_invocation_marks_typed_only_at_turn_start_and_never_for_wake_lines() 
     mid_turn["invocationNum"] = serde_json::json!(2);
     assert_eq!(
         agy(&mid_turn).unwrap().hook,
-        HookEvent::UserPromptSubmit { typed: false }
+        HookEvent::UserPromptSubmit {
+            typed: false,
+            prompt: None,
+        }
     );
     for wake in [WORKER_WAKE_LINE, HUB_WAKE_LINE] {
         let mut p = agy_fixture("pre-invocation");
         p["lastUserInput"] = Value::from(wake);
         assert_eq!(
             agy(&p).unwrap().hook,
-            HookEvent::UserPromptSubmit { typed: false }
+            HookEvent::UserPromptSubmit {
+                typed: false,
+                prompt: None,
+            }
         );
     }
+    let mut sub = agy_fixture("pre-invocation");
+    sub["conversationId"] = serde_json::json!("11223344-5566-4788-99aa-bbccddeeff00");
+    assert_eq!(
+        agy(&sub).unwrap().hook,
+        HookEvent::UserPromptSubmit {
+            typed: false,
+            prompt: None,
+        }
+    );
 }
 
 #[test]

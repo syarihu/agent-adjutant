@@ -1,9 +1,10 @@
 //! What an agent's hook says about its session, written into the session's row.
 
+use super::record_talk::{TALK_KEPT_SECS, record_talk};
 use super::store::{
     agent_message_path, agent_messages_dir, agent_session_broken_path, agent_session_lock_path,
-    agent_session_path, agent_sessions_dir, read_agent_session, write_agent_message,
-    write_agent_session,
+    agent_session_path, agent_sessions_dir, agent_talk_dir, agent_talk_path, read_agent_session,
+    write_agent_message, write_agent_session,
 };
 use super::*;
 use crate::infra::fs::{lock_checked, try_lock_checked};
@@ -68,9 +69,16 @@ pub enum HookEvent {
     SessionStart,
     /// A prompt was submitted. `typed` is whether a person wrote it: the text adjutant types
     /// into a terminal to wake a session arrives as a prompt too, and is not the person.
+    /// `prompt` is the text the person submitted, cut at `LAST_MESSAGE_WHOLE_CHARS`, and is
+    /// present only when `typed` is true (the fixed wake line is never kept).
     UserPromptSubmit {
         typed: bool,
+        prompt: Option<String>,
     },
+    /// A tool is about to run; only Antigravity sends one. The row treats it as `PostToolUse`
+    /// (running, activity from `summary`), while the conversation log records a tool run only
+    /// once it has finished.
+    PreToolUse,
     PostToolUse,
     PostToolUseFailure,
     PermissionRequest,
@@ -111,6 +119,9 @@ const ROUNDS: usize = 3;
 
 /// A `.json.broken` this old is not going to be looked at.
 const BROKEN_KEPT: Duration = Duration::from_secs(7 * 86_400);
+
+/// A conversation log file untouched for this long is removed by the sweep.
+const TALK_KEPT: Duration = Duration::from_secs(TALK_KEPT_SECS as u64);
 
 /// Apply `event` to its session's row under the row's lock, and sweep rows whose process has
 /// gone when the event is one that comes seldom enough to pay for it.
@@ -194,12 +205,15 @@ pub fn record_agent_event_with(
                 None => Ok(()),
             },
         };
+        // Only here, once the event has a row: an event for a session with no row that cannot
+        // make one (a stray `Stop`) logs nothing, since the board reaches a log only through a row.
+        let talk = record_talk(root, event);
         drop(guard);
         let swept = match event.hook {
             HookEvent::SessionStart | HookEvent::Stop { .. } => sweep(root, table, event.at, id),
             _ => Ok(()),
         };
-        return join_errors([side, swept]);
+        return join_errors([side, talk, swept]);
     }
     Err(format!("cannot settle the row for session {id}"))
 }
@@ -293,8 +307,9 @@ fn answer_with_nothing(wanted: &Wanted, lookups: &mut Lookups) {
     }
 }
 
-/// Remove the rows of sessions whose process has gone, the locks nobody has a row for, and
-/// `.json.broken` files a week old. `except` is the session whose event this is.
+/// Remove the rows of sessions whose process has gone, the locks nobody has a row for,
+/// `.json.broken` files a week old, and conversation logs untouched for a week. `except` is the
+/// session whose event this is.
 ///
 /// Another session's row that cannot be read is left alone: it is not shown to be dead. Every
 /// failure is collected rather than stopping the sweep, and goes back after the rest is done.
@@ -330,9 +345,43 @@ fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<()
             agent_messages_dir(root).display()
         )),
     }
+    // Conversation logs older than the age limit. Also before the directory is listed, because
+    // sweeping one takes the row's lock and the lock sweep below removes any orphan lock it made.
+    match std::fs::read_dir(agent_talk_dir(root)) {
+        Ok(entries) => {
+            for entry in entries {
+                let name = match entry {
+                    Ok(entry) => entry.file_name().to_string_lossy().to_string(),
+                    Err(e) => {
+                        errors.push(format!(
+                            "cannot list {}: {e}",
+                            agent_talk_dir(root).display()
+                        ));
+                        continue;
+                    }
+                };
+                if let Some(id) = name.strip_suffix(".jsonl")
+                    && valid_session_id(id)
+                    && let Err(e) = sweep_talk(root, id)
+                {
+                    errors.push(e);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => errors.push(format!(
+            "cannot list {}: {e}",
+            agent_talk_dir(root).display()
+        )),
+    }
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return match errors.is_empty() {
+                true => Ok(()),
+                false => Err(errors.join("; ")),
+            };
+        }
         Err(e) => {
             errors.push(format!("cannot list {}: {e}", dir.display()));
             return Err(errors.join("; "));
@@ -423,6 +472,33 @@ fn sweep_message(root: &Path, id: &str) -> Result<(), String> {
     match agent_session_path(root, id).exists() {
         true => Ok(()),
         false => remove_if_present(&agent_message_path(root, id)),
+    }
+}
+
+/// Whether the conversation log at `path` has not been modified for more than `TALK_KEPT`.
+/// An unreadable or missing file answers false so the sweep fails closed.
+fn talk_expired(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age > TALK_KEPT)
+}
+
+/// Remove a conversation log whose file is older than `TALK_KEPT`, judged again under the row's
+/// lock so an event appending to it just now is not undone. Unlike a side file, a fresh log stays
+/// even after its row is gone so a resumed session keeps its history.
+fn sweep_talk(root: &Path, id: &str) -> Result<(), String> {
+    let path = agent_talk_path(root, id);
+    if !talk_expired(&path) {
+        return Ok(());
+    }
+    let Some(_held) = try_lock_checked(&agent_session_lock_path(root, id))? else {
+        return Ok(());
+    };
+    match talk_expired(&path) {
+        true => remove_if_present(&path),
+        false => Ok(()),
     }
 }
 

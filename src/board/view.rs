@@ -12,6 +12,7 @@ mod persona_roster;
 mod rate_limits;
 #[cfg(unix)]
 mod session_markdown;
+mod session_talk;
 mod sessions;
 mod state;
 mod waiting;
@@ -29,6 +30,7 @@ pub use parents::Progress;
 pub use persona_roster::*;
 #[cfg(unix)]
 pub use session_markdown::*;
+pub use session_talk::*;
 pub use sessions::*;
 pub use state::*;
 #[cfg(test)]
