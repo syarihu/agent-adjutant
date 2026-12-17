@@ -7,8 +7,8 @@ const vm = require('node:vm');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ctx = vm.createContext({ esc });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8') + '\nthis.api = { personaAvatarHtml, personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP, personaAssigneeHtml, personaCharacterOf, personaMoreWire, personaMoreClick, personaOpenKeys };', ctx, { filename: 'persona.js' });
-const { personaAvatarHtml, personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP, personaAssigneeHtml, personaCharacterOf, personaMoreWire, personaMoreClick, personaOpenKeys } = ctx.api;
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8') + '\nthis.api = { personaAvatarHtml, personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP, personaAssigneeHtml, personaHistoryHtml, personaCharacterOf, personaMoreWire, personaMoreClick, personaOpenKeys };', ctx, { filename: 'persona.js' });
+const { personaAvatarHtml, personaHtml, personaIconHtml, personaName, personaTip, PERSONA_TIP, personaAssigneeHtml, personaHistoryHtml, personaCharacterOf, personaMoreWire, personaMoreClick, personaOpenKeys } = ctx.api;
 
 const builtin = { key: 'builtin:3', name: 'やかん', nameEn: 'yakan', icon: { shape: 'hexagon', color: 'teal' } };
 
@@ -200,4 +200,49 @@ test('a text is watched for a change of size once, and the block is measured aga
   callback([{ target: b.text }]);
   assert.equal(b.button.hidden, false);
   delete ctx.ResizeObserver;
+});
+
+test('the history button appears only for custom personas when history is enabled, and escapes the key', () => {
+  const custom = { key: 'file:01.png', name: 'くり', icon: { url: '/api/personas/icon/file:01.png' } };
+  assert.ok(!personaAssigneeHtml(custom, { nwo: 'acme/widget' }).includes('persona-history'));
+  assert.ok(!personaAssigneeHtml(builtin, { nwo: 'acme/widget', history: true }).includes('persona-history'));
+
+  const html = personaAssigneeHtml(custom, { nwo: 'acme/widget', history: true });
+  assert.ok(html.includes('<button type="button" class="persona-history" data-persona-history="file:01.png"><span class="material-symbols-outlined" aria-hidden="true">history</span>担当したタスク</button>'), html);
+  // Uses none of the attributes taskDetailClean strips.
+  for (const a of ['data-act', 'data-focus', 'id=', 'for=', 'aria-controls=']) assert.ok(!html.includes(a), a);
+
+  const evil = { key: 'file:a"b<c>.png', name: 'くり', icon: { shape: 'circle', color: 'red' } };
+  const escaped = personaAssigneeHtml(evil, { history: true });
+  assert.ok(escaped.includes('data-persona-history="file:a&quot;b&lt;c&gt;.png"'), escaped);
+  assert.ok(!escaped.includes('<c>'));
+});
+
+test('personaHistoryHtml renders empty message, known buttons, unknown plain text, status words and escapes server data', () => {
+  assert.equal(personaHistoryHtml([], () => true), '<p class="tp-muted">担当したタスクの記録はまだありません</p>');
+  assert.equal(personaHistoryHtml(null, () => true), '<p class="tp-muted">担当したタスクの記録はまだありません</p>');
+
+  const tasks = [
+    { id: 't1', slug: 'acme-widget', title: 'Fix <bug>', status: 'done', updatedAt: '20261001T010203Z' },
+    { id: 't2', slug: 'other-hub', title: '', status: 'cancelled', updatedAt: '20261002T010203Z' },
+    { id: 't3', slug: 'acme-widget', title: 'Active', status: 'dispatched', updatedAt: '20261003T010203Z' },
+  ];
+  const html = personaHistoryHtml(tasks, t => t.slug === 'acme-widget');
+  assert.ok(html.includes('<ul class="persona-history-list">'));
+  assert.ok(html.includes('data-persona-history-task="acme-widget/t1">Fix &lt;bug&gt;</button>'), html);
+  assert.ok(!html.includes('<bug>'));
+  assert.ok(html.includes('<span class="persona-history-status">完了</span>'));
+  assert.ok(html.includes('2026-10-01'));
+  // Unknown task is plain text (and falls back to id when title is empty).
+  assert.ok(!html.includes('data-persona-history-task="other-hub/t2"'));
+  assert.ok(html.includes('<span class="persona-history-title">t2</span>'));
+  assert.ok(html.includes('<span class="persona-history-status">取り消し</span>'));
+  // Non-done/cancelled status is 進行中.
+  assert.ok(html.includes('data-persona-history-task="acme-widget/t3">Active</button>'));
+  assert.ok(html.includes('<span class="persona-history-status">進行中</span>'));
+
+  // Escapes slug and id in data attribute too.
+  const injected = personaHistoryHtml([{ id: 'x"y', slug: 's<1>', title: 'ok', status: 'done', updatedAt: '<b>' }], () => true);
+  assert.ok(injected.includes('data-persona-history-task="s&lt;1&gt;/x&quot;y"'), injected);
+  assert.ok(!injected.includes('<b>') && injected.includes('&lt;b&gt;'));
 });

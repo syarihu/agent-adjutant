@@ -5,6 +5,7 @@ use crate::registry::{
 };
 use crate::task;
 use serde_json::json;
+use std::collections::HashSet;
 
 /// The state directory of the sandbox: the one a launch reads and writes, so a fixture, a launch and
 /// the assertions are all about one book.
@@ -170,7 +171,7 @@ fn a_sweep_frees_the_names_of_what_is_gone_and_keeps_the_rest() {
         persona_task_owner(&slug, "removed"),
     ];
     ensure_personas(w.root.path(), None, &owners).unwrap();
-    assert_eq!(sweep_personas(w.root.path()).unwrap(), 2);
+    assert_eq!(sweep_personas(w.root.path(), &HashSet::new()).unwrap(), 2);
     let read = read_personas(w.root.path(), None);
     assert!(read.of(&owners[0]).is_some());
     assert!(read.of(&owners[1]).is_none() && read.of(&owners[2]).is_none());
@@ -221,7 +222,10 @@ fn a_sweep_that_cannot_read_what_it_needs_frees_nothing() {
         let owner = persona_task_owner(&w.slug(), "open");
         ensure_personas(w.root.path(), None, std::slice::from_ref(&owner)).unwrap();
         spoil(&w);
-        assert!(sweep_personas(w.root.path()).is_err(), "{what}");
+        assert!(
+            sweep_personas(w.root.path(), &HashSet::new()).is_err(),
+            "{what}"
+        );
         assert!(
             read_personas(w.root.path(), None).of(&owner).is_some(),
             "{what}"
@@ -315,7 +319,10 @@ fn a_worker_launched_where_no_board_is_known_is_not_named_so_the_sweep_has_nothi
         crate::registry::persona_owner_of_worker("acme/widget", dir.path())
             .is_none_or(|owner| read.of(&owner).is_none())
     );
-    assert_eq!(sweep_personas(&launch.ctx.state).unwrap(), 0);
+    assert_eq!(
+        sweep_personas(&launch.ctx.state, &HashSet::new()).unwrap(),
+        0
+    );
     assert!(held(&launch.ctx.state).is_empty());
 }
 
@@ -347,12 +354,12 @@ fn a_sweep_between_a_links_session_rewrite_and_its_rekey_frees_the_old_key_and_t
     let live = live_personas(w.root.path()).unwrap();
     assert!(!live.retain.contains(&key));
     assert!(live.targets.contains(&task_owner) && !live.targets.contains(&key));
-    sweep_personas(w.root.path()).unwrap();
+    sweep_personas(w.root.path(), &HashSet::new()).unwrap();
     assert!(!held(w.root.path()).contains_key(&key));
     assign_live_personas(w.root.path()).unwrap();
     assert!(read_personas(w.root.path(), None).of(&task_owner).is_some());
     // The key is held by nothing, and the sweep that follows keeps the task's name.
-    assert_eq!(sweep_personas(w.root.path()).unwrap(), 0);
+    assert_eq!(sweep_personas(w.root.path(), &HashSet::new()).unwrap(), 0);
 }
 
 /// Stopping the code-review hub removes its record and keeps the session a resume reopens.
@@ -374,7 +381,7 @@ fn the_code_review_hub_keeps_its_name_from_stop_to_resume() {
         None,
     )
     .unwrap();
-    assert_eq!(sweep_personas(w.root.path()).unwrap(), 0);
+    assert_eq!(sweep_personas(w.root.path(), &HashSet::new()).unwrap(), 0);
     assert!(read_personas(w.root.path(), None).of(&hub).is_some());
     // A session that cannot be read stops the sweep rather than freeing the name.
     std::fs::write(
@@ -385,10 +392,10 @@ fn the_code_review_hub_keeps_its_name_from_stop_to_resume() {
         "{oops",
     )
     .unwrap();
-    assert!(sweep_personas(w.root.path()).is_err());
+    assert!(sweep_personas(w.root.path(), &HashSet::new()).is_err());
     // Closed for good (no record, no session): the name goes.
     crate::registry::forget_hub_session(w.root.path(), review).unwrap();
-    assert_eq!(sweep_personas(w.root.path()).unwrap(), 1);
+    assert_eq!(sweep_personas(w.root.path(), &HashSet::new()).unwrap(), 1);
 }
 
 /// A worker started before its board is registered: the key is in its session from the first write, the
@@ -467,7 +474,7 @@ fn resuming_a_named_taskless_worker_on_a_task_moves_its_name_to_the_task() {
             .as_deref(),
         Some("t1")
     );
-    sweep_personas(w.root.path()).unwrap();
+    sweep_personas(w.root.path(), &HashSet::new()).unwrap();
     let read = read_personas(w.root.path(), None);
     assert_eq!(read.of(&persona_task_owner(&w.slug(), "t1")), Some(&item));
     assert!(read.of(&key).is_none());
@@ -477,4 +484,166 @@ fn resuming_a_named_taskless_worker_on_a_task_moves_its_name_to_the_task() {
         .filter(|v| v.as_str() == Some(item.key.as_str()))
         .count();
     assert_eq!(on_task, 1);
+}
+
+fn custom_world() -> (tempfile::TempDir, World) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&[0; 16]);
+    std::fs::write(dir.path().join("01.png"), &png).unwrap();
+    std::fs::write(
+        dir.path().join("personas.json"),
+        json!([{"file": "01.png", "id": "kuri", "name": "くり"}]).to_string(),
+    )
+    .unwrap();
+
+    let sandbox = crate::testing::Sandbox::new(&json!({"personaDir": dir.path()}).to_string());
+    let root = Root(sandbox.state());
+    std::fs::create_dir_all(root.path()).unwrap();
+    let main = tempfile::tempdir().unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(main.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let slug = crate::kernel::identity::slug_for("acme/widget", None);
+    std::fs::create_dir_all(root.path().join("boards")).unwrap();
+    std::fs::write(
+        root.path().join("boards").join(format!("{slug}.json")),
+        json!({"main": main.path(), "nwo": "acme/widget", "hub": null}).to_string(),
+    )
+    .unwrap();
+    (
+        dir,
+        World {
+            root,
+            main,
+            _sandbox: sandbox,
+        },
+    )
+}
+
+#[test]
+fn record_task_personas_writes_custom_key_and_it_survives_done_and_sweep() {
+    let (dir, w) = custom_world();
+    let slug = w.slug();
+
+    w.task("t1", task::Status::Dispatched);
+    set_personas_enabled(w.root.path(), true).unwrap();
+    let owner = persona_task_owner(&slug, "t1");
+    ensure_personas(
+        w.root.path(),
+        dir.path().to_str(),
+        std::slice::from_ref(&owner),
+    )
+    .unwrap();
+
+    assert_eq!(
+        record_task_personas(w.root.path()).unwrap(),
+        Recorded::default()
+    );
+    assert_eq!(
+        record_task_personas(w.root.path()).unwrap(),
+        Recorded::default()
+    );
+    assert_eq!(
+        task::get(w.root.path(), &slug, "t1").unwrap().personas,
+        vec!["kuri"]
+    );
+
+    // Mark the task done and sweep: the live assignment is freed, while the recorded persona stays.
+    let mut done = task::get(w.root.path(), &slug, "t1").unwrap();
+    done.status = task::Status::Done;
+    std::fs::write(
+        w.root.path().join("tasks").join(&slug).join("t1.json"),
+        serde_json::to_string(&done).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sweep_personas(w.root.path(), &HashSet::new()).unwrap(), 1);
+    assert!(
+        read_personas(w.root.path(), dir.path().to_str())
+            .of(&owner)
+            .is_none()
+    );
+    assert_eq!(
+        task::get(w.root.path(), &slug, "t1").unwrap().personas,
+        vec!["kuri"]
+    );
+}
+
+#[test]
+fn a_sweep_keeps_owners_passed_in_keep() {
+    let w = World::new();
+    w.task("done-kept", task::Status::Done);
+    w.task("done-freed", task::Status::Done);
+    set_personas_enabled(w.root.path(), true).unwrap();
+    let slug = w.slug();
+    let kept = persona_task_owner(&slug, "done-kept");
+    let freed = persona_task_owner(&slug, "done-freed");
+    ensure_personas(w.root.path(), None, &[kept.clone(), freed.clone()]).unwrap();
+    let keep = HashSet::from([kept.clone()]);
+    assert_eq!(sweep_personas(w.root.path(), &keep).unwrap(), 1);
+    let read = read_personas(w.root.path(), None);
+    assert!(read.of(&kept).is_some());
+    assert!(read.of(&freed).is_none());
+}
+
+#[test]
+fn a_round_keeps_a_done_tasks_assignment_when_the_persona_folder_cannot_be_read() {
+    let (dir, w) = custom_world();
+    let slug = w.slug();
+    w.task("t1", task::Status::Done);
+    set_personas_enabled(w.root.path(), true).unwrap();
+    let owner = persona_task_owner(&slug, "t1");
+    ensure_personas(
+        w.root.path(),
+        dir.path().to_str(),
+        std::slice::from_ref(&owner),
+    )
+    .unwrap();
+
+    // Remove the persona folder so recording cannot read it: the round must skip the sweep and
+    // keep the unrecorded assignment.
+    drop(dir);
+    assert_eq!(
+        crate::board::jobs::personas::round(w.root.path()),
+        crate::board::jobs::personas::Round::Done
+    );
+    assert_eq!(
+        held(w.root.path()).get(&owner).and_then(|v| v.as_str()),
+        Some("file:01.png")
+    );
+    assert!(
+        task::get(w.root.path(), &slug, "t1")
+            .unwrap()
+            .personas
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_round_frees_the_assignment_of_a_task_whose_record_is_missing() {
+    let (dir, w) = custom_world();
+    let slug = w.slug();
+    set_personas_enabled(w.root.path(), true).unwrap();
+    let owner = persona_task_owner(&slug, "gone");
+    ensure_personas(
+        w.root.path(),
+        dir.path().to_str(),
+        std::slice::from_ref(&owner),
+    )
+    .unwrap();
+
+    assert_eq!(
+        record_task_personas(w.root.path()).unwrap(),
+        Recorded::default()
+    );
+    assert_eq!(
+        crate::board::jobs::personas::round(w.root.path()),
+        crate::board::jobs::personas::Round::Done
+    );
+    assert!(!held(w.root.path()).contains_key(&owner));
 }

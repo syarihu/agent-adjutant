@@ -512,18 +512,41 @@ pub fn clean_up_worktree(
         match task::update(&task_ctx, &t.id, &done_patch, false) {
             Ok(_) => {
                 done.push(t.id.clone());
-                finished_owners.push(registry::persona_task_owner(slug, &t.id));
+                finished_owners.push((
+                    slug.clone(),
+                    t.id.clone(),
+                    registry::persona_task_owner(slug, &t.id),
+                ));
             }
             Err(e) => task_errors.push((t.id.clone(), e)),
         }
     }
+    // Record each finished task's custom persona before releasing its assignment. An owner whose
+    // lookup or write fails is left in the book rather than released: the board's round records it
+    // before it sweeps and frees the name.
+    let mut warnings = Vec::new();
+    let mut freed: Vec<String> = session_owner.into_iter().collect();
+    for (slug, id, owner) in finished_owners {
+        let recorded = match registry::machine_task_persona_record(&ctx.state, &owner) {
+            Ok(Some(key)) => match task::note_persona(&ctx.state, &slug, &id, &key) {
+                Ok(_) => true,
+                Err(e) => {
+                    warnings.push(format!("a persona was not recorded on {id}: {e}"));
+                    false
+                }
+            },
+            Ok(None) => true,
+            Err(e) => {
+                warnings.push(format!("a persona was not recorded on {id}: {e}"));
+                false
+            }
+        };
+        if recorded {
+            freed.push(owner);
+        }
+    }
     // The names go back to the pool at once rather than at the next sweep of the board. A failure
     // is the removal's warning: the sweep frees them later.
-    let mut warnings = Vec::new();
-    let freed = session_owner
-        .into_iter()
-        .chain(finished_owners)
-        .collect::<Vec<_>>();
     for owner in freed {
         if let Err(e) = registry::release_persona(&ctx.state, &owner) {
             warnings.push(format!("a persona was not freed: {e}"));

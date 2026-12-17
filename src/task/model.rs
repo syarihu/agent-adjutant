@@ -568,6 +568,10 @@ pub struct Task {
     /// the board does not have to read the whole archive of answered gates on every poll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_answered_at: Option<String>,
+    /// The keys of the custom personas that worked on the task, oldest first, each once
+    /// (`PoolItem::record_key`). Written by `note_persona`; never by `update`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personas: Vec<String>,
     /// The issue's title and body as read when the task started; see `IssueSnapshot`. Written
     /// only by a fetch, never taken from a caller's JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -108,6 +108,8 @@ pub(super) enum Route<Id = String> {
     SetPersonas,
     /// `GET /api/personas/icon/<key>`: the image of a custom persona.
     PersonaIcon(String),
+    /// `GET /api/personas/tasks?key=<key>`: the tasks a custom persona worked on.
+    PersonaTasks(String),
     /// `GET /api/watches/<owner>/<repo>`: the watch and its issues. The repository is as
     /// `normalize_repo` keys it.
     Watch(String),
@@ -220,6 +222,9 @@ impl<'a> Route<&'a str> {
                 },
             },
             ("GET", "/api/personas") => Route::Personas,
+            ("GET", "/api/personas/tasks") => {
+                Route::PersonaTasks(persona_tasks_key(req.param("key"))?)
+            }
             ("POST", "/api/personas") => Route::SetPersonas,
             ("GET", "/api/emulators")
             | (
@@ -374,6 +379,7 @@ impl<'a> Route<&'a str> {
             Route::Personas => Route::Personas,
             Route::SetPersonas => Route::SetPersonas,
             Route::PersonaIcon(key) => Route::PersonaIcon(key),
+            Route::PersonaTasks(key) => Route::PersonaTasks(key),
             Route::Watch(repo) => Route::Watch(repo),
             Route::AddWatch => Route::AddWatch,
             Route::ActOnWatch(repo) => Route::ActOnWatch(repo),
@@ -488,12 +494,24 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
             http::json(out, status, &answer.to_string())
         }
         Route::PersonaIcon(key) => personas::icon(&key, out),
+        Route::PersonaTasks(key) => personas::tasks(&server.ctx, &key, out),
         Route::Terminal(_) | Route::Emulators => no_such_route(out),
     }
 }
 
 pub(super) fn no_such_route(out: &mut impl Write) -> std::io::Result<()> {
     http::json(out, 404, &json!({ "error": "no such route" }).to_string())
+}
+
+/// `key` of `/api/personas/tasks`: required, non-blank and at most 128 bytes.
+fn persona_tasks_key(raw: Option<&str>) -> Result<String, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err("key is required".to_string());
+    };
+    if raw.len() > 128 {
+        return Err("key is too long".to_string());
+    }
+    Ok(raw.to_string())
 }
 
 /// `days` of `/api/gates/answered`: 7 when absent, a whole number otherwise (not a word, which is

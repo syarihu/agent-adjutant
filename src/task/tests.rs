@@ -37,6 +37,7 @@ impl Task {
             instruction: None,
             plan: None,
             gate_answered_at: None,
+            personas: Vec::new(),
             issue_snapshot: None,
             picked_up: None,
             title_pending: false,
@@ -3735,4 +3736,39 @@ fn a_null_files_reads_as_none_and_null_keys_are_absent() {
     .unwrap();
     assert!(note.files.is_empty());
     assert!(note.phase.is_none() && note.section.is_none() && note.waiting_on.is_none());
+}
+
+#[test]
+fn note_persona_appends_once_in_order_and_leaves_updated_at_untouched() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+    let original_updated = task.updated_at.clone();
+
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, &task.id, "kuri").unwrap());
+    assert!(!note_persona(&ctx.state, &ctx.repo.slug, &task.id, "kuri").unwrap());
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, &task.id, "file:02.png").unwrap());
+    assert!(!note_persona(&ctx.state, &ctx.repo.slug, &task.id, "kuri").unwrap());
+
+    let loaded = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    assert_eq!(loaded.personas, vec!["kuri", "file:02.png"]);
+    assert_eq!(loaded.updated_at, original_updated);
+}
+
+#[test]
+fn note_persona_ignores_missing_task_and_rejects_bad_input_or_corrupt_record() {
+    let (_sandbox, ctx) = hub();
+    let task = saved_task(&ctx);
+
+    assert!(!note_persona(&ctx.state, &ctx.repo.slug, "missing", "kuri").unwrap());
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, "../escape", "kuri").is_err());
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, &task.id, "").is_err());
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, &task.id, "   ").is_err());
+    std::fs::write(record_path(&ctx, "broken"), "{oops").unwrap();
+    assert!(note_persona(&ctx.state, &ctx.repo.slug, "broken", "kuri").is_err());
+    assert!(
+        get(&ctx.state, &ctx.repo.slug, &task.id)
+            .unwrap()
+            .personas
+            .is_empty()
+    );
 }

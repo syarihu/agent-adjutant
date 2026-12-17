@@ -22,6 +22,7 @@ mod machine;
 mod owner;
 mod pool;
 mod read;
+mod record;
 mod rekey;
 mod release;
 mod retain;
@@ -42,6 +43,8 @@ pub use machine::*;
 pub use owner::*;
 pub use pool::*;
 pub use read::*;
+#[cfg(test)]
+pub use record::*;
 pub use rekey::*;
 pub use release::*;
 pub use retain::*;

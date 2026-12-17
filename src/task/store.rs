@@ -59,7 +59,8 @@ pub fn claim_id(ctx: &Context, stamp: &str, title: &str) -> Result<String, Strin
     Err(format!("no free task id for {base}"))
 }
 
-/// Write the record, creating the directory if this is the first one.
+/// Write the record into `root`'s task directory for `slug`, creating the directory if this is
+/// the first one.
 ///
 /// Written whole each time rather than patched: every caller already holds the struct it
 /// wants on disk, and a partial write is how two writers end up with a record neither of
@@ -69,10 +70,15 @@ pub fn claim_id(ctx: &Context, stamp: &str, title: &str) -> Result<String, Strin
 /// server's PR poll writes records while `adj task show` and the board read them: a plain
 /// write truncates first, and a reader in between sees an empty file. `list` skips the
 /// staged name, so it never picks one up.
-pub fn save(ctx: &Context, task: &Task) -> Result<PathBuf, String> {
-    let path = path_of(&dir_of(ctx), &task.id);
+pub(crate) fn save_at(root: &Path, slug: &str, task: &Task) -> Result<PathBuf, String> {
+    let path = path_of(&dir(root, slug), &task.id);
     crate::infra::fs::write_json(&path, task)?;
     Ok(path)
+}
+
+/// Write the record of `ctx`'s hub.
+pub fn save(ctx: &Context, task: &Task) -> Result<PathBuf, String> {
+    save_at(&ctx.state, &ctx.repo.slug, task)
 }
 
 /// Write the issue a picked-up task is to be briefed from, staged and renamed like a record.
@@ -185,7 +191,8 @@ pub(super) fn list_checked(root: &Path, slug: &str) -> Result<Vec<Task>, String>
     Ok(tasks)
 }
 
-/// Hold the write lock of one task record until the returned handle is dropped.
+/// Hold the write lock of one task record in `root`'s task directory for `slug` until the
+/// returned handle is dropped.
 ///
 /// A change is a read of the whole record and a write of the whole record, and two of them
 /// at once — the hub updating a task while a gate for it is answered on the board — would
@@ -193,12 +200,17 @@ pub(super) fn list_checked(root: &Path, slug: &str) -> Result<Vec<Task>, String>
 /// on an open file, like the dispatch lock: the system lets it go if its holder dies, so
 /// there is nothing to clear by hand. Held only across a load and a save, so waiting on it
 /// is short.
-pub fn lock(ctx: &Context, id: &str) -> Result<std::fs::File, String> {
+pub(crate) fn lock_at(root: &Path, slug: &str, id: &str) -> Result<std::fs::File, String> {
     if !is_plain_id(id) {
         return Err(format!("no such task: {id}"));
     }
     // Beside the record, and not named `.json`, so the listing never reads it as a task.
-    crate::infra::fs::lock(&dir_of(ctx).join(format!("{id}.lock")))
+    crate::infra::fs::lock(&dir(root, slug).join(format!("{id}.lock")))
+}
+
+/// Hold the write lock of one task record of `ctx`'s hub.
+pub fn lock(ctx: &Context, id: &str) -> Result<std::fs::File, String> {
+    lock_at(&ctx.state, &ctx.repo.slug, id)
 }
 
 pub fn stamp() -> String {

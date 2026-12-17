@@ -19,12 +19,28 @@ pub enum Icon {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolItem {
     pub key: String,
+    /// Optional stable identifier from the person's `personas.json`, kept across file renames.
+    /// Never set for the built-in set.
+    pub id: Option<String>,
     pub name: String,
     pub name_en: String,
     /// How the person wants the agent to talk to them (first person, tone, personality), from
     /// their own `personas.json`. Never set for the built-in set.
     pub character: Option<String>,
     pub icon: Icon,
+}
+
+impl PoolItem {
+    /// The key a task records this persona under, or `None` for a built-in item (built-in names
+    /// are not recorded). Uses `id` when present so renaming the image file keeps its history;
+    /// otherwise the pool `key` (`file:<name>`). Ids cannot contain `:`, so they never collide
+    /// with `file:` keys.
+    pub fn record_key(&self) -> Option<String> {
+        if self.key.starts_with("builtin:") {
+            return None;
+        }
+        Some(self.id.clone().unwrap_or_else(|| self.key.clone()))
+    }
 }
 
 /// What a pool is made of right now. `error` is set when the person's folder is configured but
@@ -104,6 +120,7 @@ pub(super) fn built_in() -> Vec<PoolItem> {
         .enumerate()
         .map(|(n, (name, name_en))| PoolItem {
             key: format!("builtin:{n}"),
+            id: None,
             name: (*name).to_string(),
             name_en: (*name_en).to_string(),
             character: None,

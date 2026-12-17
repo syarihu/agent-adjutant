@@ -5,9 +5,10 @@
 //! that the names are kept whichever of them is up. Only one process acts on a state directory at a
 //! time: a round takes a lock without waiting and is skipped when another holds it.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::board::personas::{assign_live_personas, sweep_personas};
+use crate::board::personas::{assign_live_personas, record_task_personas, sweep_personas};
 use crate::registry::{personas_idle, try_persona_round};
 
 /// Often enough that a name is back in the pool within a minute of its session going, and the
@@ -24,7 +25,8 @@ pub enum Round {
     Done,
 }
 
-/// One round: sweep, then give names. `Skipped` while another process holds the round.
+/// One round: record, sweep, give names, then record again. `Skipped` while another process holds
+/// the round.
 pub fn round(root: &std::path::Path) -> Round {
     let _turn = match try_persona_round(root) {
         Ok(Some(turn)) => turn,
@@ -42,12 +44,37 @@ pub fn round(root: &std::path::Path) -> Round {
             return Round::Skipped;
         }
     }
-    // The server's log is where a background job reports.
-    if let Err(e) = sweep_personas(root) {
-        eprintln!("personas: not swept: {e}");
+    // The server's log is where a background job reports. Record before sweeping so a task that
+    // finished since the last round keeps its persona: if recording fails outright, skip the sweep
+    // so unrecorded assignments stay in the book; otherwise keep any individual owners whose
+    // record failed. Record again after assigning so a name given in this round is recorded at
+    // once.
+    match record_task_personas(root) {
+        Ok(recorded) => {
+            if !recorded.failed.is_empty() {
+                eprintln!("personas: not recorded: {}", recorded.errors.join("; "));
+            }
+            let keep: HashSet<String> = recorded.failed.into_iter().collect();
+            if let Err(e) = sweep_personas(root, &keep) {
+                eprintln!("personas: not swept: {e}");
+            }
+        }
+        Err(e) => {
+            eprintln!("personas: not recorded: {e}");
+        }
     }
     if let Err(e) = assign_live_personas(root) {
         eprintln!("personas: not assigned: {e}");
+    }
+    match record_task_personas(root) {
+        Ok(recorded) => {
+            if !recorded.failed.is_empty() {
+                eprintln!("personas: not recorded: {}", recorded.errors.join("; "));
+            }
+        }
+        Err(e) => {
+            eprintln!("personas: not recorded: {e}");
+        }
     }
     Round::Done
 }

@@ -15,12 +15,15 @@ pub struct Personas {
     pub error: Option<String>,
     pub warnings: Vec<String>,
     by_owner: HashMap<String, PoolItem>,
+    /// The pool's items while the mode is on, for looking up recorded custom personas.
+    pool: Vec<PoolItem>,
 }
 
 impl Personas {
     /// No names, and `error` said: for a setting that cannot be used.
     pub(super) fn hide_names(&mut self, error: String) {
         self.by_owner.clear();
+        self.pool.clear();
         self.error = Some(error);
     }
 
@@ -37,6 +40,21 @@ impl Personas {
     /// The persona of `owner`; always `None` while the mode is off.
     pub fn of(&self, owner: &str) -> Option<&PoolItem> {
         self.by_owner.get(owner)
+    }
+
+    /// The custom persona matching a recorded key (`file:<name>` by `key`, or any other non-built-in
+    /// key by `id`). Built-in keys never match; always `None` while the mode is off.
+    pub fn of_record(&self, key: &str) -> Option<&PoolItem> {
+        if !self.enabled || key.starts_with("builtin:") {
+            return None;
+        }
+        if key.starts_with("file:") {
+            self.pool.iter().find(|item| item.key == key)
+        } else {
+            self.pool
+                .iter()
+                .find(|item| item.id.as_deref() == Some(key))
+        }
     }
 }
 
@@ -67,5 +85,6 @@ pub fn read_personas(root: &Path, dir: Option<&str>) -> Personas {
             out.by_owner.insert(owner, found.clone());
         }
     }
+    out.pool = pool.items;
     out
 }

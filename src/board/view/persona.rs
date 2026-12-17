@@ -109,6 +109,8 @@ pub(super) fn attach_to_hubs(hubs: &mut [RepoHub], personas: &Personas) {
 
 /// The personas of task cards. A card of a parent-task hub on the repository's board is keyed by
 /// the hub that owns it (`owner_hub`), the others by `board_slug`: task ids are unique only per hub.
+/// A done or cancelled card with no live assignment falls back to the last recorded custom persona
+/// that the current pool still recognises, without a character.
 pub(super) fn attach_to_tasks(cards: &mut [TaskCard], board_slug: &str, personas: &Personas) {
     if !personas.enabled {
         return;
@@ -118,12 +120,30 @@ pub(super) fn attach_to_tasks(cards: &mut [TaskCard], board_slug: &str, personas
             .owner_hub
             .as_ref()
             .map_or(board_slug, |hub| hub.slug.as_str());
-        let item = personas.of(&persona_task_owner(slug, &card.task.id));
-        card.persona = item.map(PersonaCard::of);
-        card.persona_character = item
-            .and_then(|i| i.character.as_deref())
-            .filter(|c| !c.trim().is_empty())
-            .map(str::to_string);
+        if let Some(item) = personas.of(&persona_task_owner(slug, &card.task.id)) {
+            card.persona = Some(PersonaCard::of(item));
+            card.persona_character = item
+                .character
+                .as_deref()
+                .filter(|c| !c.trim().is_empty())
+                .map(str::to_string);
+        } else if matches!(
+            card.task.status,
+            crate::task::Status::Done | crate::task::Status::Cancelled
+        ) && !card.task.personas.is_empty()
+        {
+            card.persona = card
+                .task
+                .personas
+                .iter()
+                .rev()
+                .find_map(|key| personas.of_record(key))
+                .map(PersonaCard::of);
+            card.persona_character = None;
+        } else {
+            card.persona = None;
+            card.persona_character = None;
+        }
     }
 }
 
@@ -417,6 +437,7 @@ mod tests {
     fn a_custom_image_is_an_url_under_the_icon_route_and_a_built_in_one_is_a_shape() {
         let custom = PoolItem {
             key: "file:01.png".to_string(),
+            id: None,
             name: "くり".to_string(),
             name_en: "Kuri".to_string(),
             character: None,
@@ -432,5 +453,77 @@ mod tests {
         let built_in = crate::registry::persona_pool(None).items.remove(0);
         let card = serde_json::to_value(PersonaCard::of(&built_in)).unwrap();
         assert_eq!(card["icon"], json!({"shape": "circle", "color": "red"}));
+    }
+
+    #[test]
+    fn done_and_cancelled_cards_fall_back_to_the_last_matching_recorded_persona_without_character()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(64, 0);
+        for file in ["01.png", "02.png"] {
+            std::fs::write(dir.path().join(file), &png).unwrap();
+        }
+        std::fs::write(
+            dir.path().join("personas.json"),
+            json!([
+                {"file": "01.png", "id": "kuri", "name": "くり", "character": "calm"},
+                {"file": "02.png", "name": "かや", "character": "brisk"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("personas.json"),
+            json!({"enabled": true, "assignments": {
+                "task:acme-widget/live": "file:02.png",
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let read = read_personas(root.path(), dir.path().to_str());
+
+        let card_with = |id: &str, status: crate::task::Status, recorded: &[&str]| {
+            let mut card = card_of(id, None);
+            card.task.status = status;
+            card.task.personas = recorded.iter().map(|s| s.to_string()).collect();
+            card
+        };
+        let mut cards = vec![
+            // Done: last matching key wins (skipping an unknown trailing key).
+            card_with(
+                "done1",
+                crate::task::Status::Done,
+                &["kuri", "file:02.png", "gone"],
+            ),
+            // Cancelled: falls back to id key too.
+            card_with("canc1", crate::task::Status::Cancelled, &["kuri"]),
+            // Still in progress with no live assignment: does not use recorded personas.
+            card_with("open1", crate::task::Status::Dispatched, &["kuri"]),
+            // Built-in record key never matches.
+            card_with("done2", crate::task::Status::Done, &["builtin:0"]),
+            // Live assignment still wins even on a done card, and keeps its character.
+            card_with("live", crate::task::Status::Done, &["kuri"]),
+        ];
+        attach_to_tasks(&mut cards, "acme-widget", &read);
+
+        assert_eq!(
+            cards[0].persona.as_ref().map(|p| p.name.as_str()),
+            Some("かや")
+        );
+        assert_eq!(cards[0].persona_character, None);
+        assert_eq!(
+            cards[1].persona.as_ref().map(|p| p.name.as_str()),
+            Some("くり")
+        );
+        assert_eq!(cards[1].persona_character, None);
+        assert!(cards[2].persona.is_none());
+        assert!(cards[3].persona.is_none());
+        assert_eq!(
+            cards[4].persona.as_ref().map(|p| p.name.as_str()),
+            Some("かや")
+        );
+        assert_eq!(cards[4].persona_character.as_deref(), Some("brisk"));
     }
 }
