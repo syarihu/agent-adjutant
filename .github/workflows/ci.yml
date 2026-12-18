@@ -42,6 +42,9 @@ jobs:
       # it merged into and the diff is exactly what the merge brings in.
       - name: Check changed paths
         id: paths
+        # An explicit bash runs with pipefail, so a failing git diff fails the step instead of
+        # reading as no change.
+        shell: bash
         env:
           EVENT: ${{ github.event_name }}
         run: |
@@ -50,9 +53,11 @@ jobs:
             exit 0
           fi
           # --no-renames lists both sides of a move, so moving a file out of app/ still counts.
+          # -z prints raw paths: without it git quotes a path with non-ASCII or control characters
+          # ("app/caf\303\251.rs"), which ^app/ would not match.
           # Kept in a variable: piping git diff into grep -q can kill git with SIGPIPE, which
           # pipefail would turn into a failed match.
-          changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
+          changed=$(git diff -z --no-renames --name-only HEAD^1 HEAD | tr '\0' '\n')
           if grep -qE '^(app/|rustfmt\.toml$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
             echo app=true >> "$GITHUB_OUTPUT"
           else
