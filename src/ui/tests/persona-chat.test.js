@@ -12,7 +12,7 @@ const api = vm.runInContext(`({
   personaChatPlaceholder,
   personaChatLabel,
   personaChatAsking,
-  personaChatSendWhy,
+  personaChatComposer,
   personaChatLocalDate,
   personaChatEmptyHeld,
   personaChatMerge,
@@ -37,7 +37,7 @@ const {
   personaChatPlaceholder,
   personaChatLabel,
   personaChatAsking,
-  personaChatSendWhy,
+  personaChatComposer,
   personaChatLocalDate,
   personaChatMerge,
   personaChatMergeError,
@@ -276,21 +276,28 @@ test('all server-supplied text is escaped across prompts, replies, tool summarie
   assert.ok(!noticeHtml.includes('<img') && noticeHtml.includes('&lt;img') && noticeHtml.includes('ターミナルを開く'));
 });
 
-test('asking rule disables sending on prompt, merged ask, gates, or permission wait, and disconnected terminal takes precedence', () => {
+test('only the terminal asking counts as asking; an open gate does not', () => {
   assert.equal(personaChatAsking({}), false);
-  assert.equal(personaChatAsking({ gates: [], permission: false }), false);
+  assert.equal(personaChatAsking({ permission: false }), false);
   assert.equal(personaChatAsking({ prompt: { id: 'p1' } }), true);
   assert.equal(personaChatAsking({ merged: { a: { ask: 'clean' } } }), true);
-  assert.equal(personaChatAsking({ gates: [{ id: 'g1' }] }), true);
   assert.equal(personaChatAsking({ permission: true }), true);
+  assert.equal(personaChatAsking({ gates: [{ id: 'g1' }] }), false);
+});
 
-  assert.equal(personaChatSendWhy({}), '');
-  assert.equal(personaChatSendWhy({ permission: false }), '');
-  assert.equal(personaChatSendWhy({ gates: [{ id: 'g1' }] }), 'ターミナルで確認を待っています。ターミナルで答えてください');
-  assert.equal(personaChatSendWhy({ permission: true }), 'ターミナルで確認を待っています。ターミナルで答えてください');
-  assert.equal(
-    personaChatSendWhy({ sendWhy: 'ターミナルは切れています', gates: [{ id: 'g1' }], permission: true }),
-    'ターミナルは切れています',
+test('composer: a gate alone leaves typing and sending open, the terminal asking stops only sending, a disconnected terminal locks both', () => {
+  const open = { why: '', lockInput: false };
+  assert.deepEqual({ ...personaChatComposer({}) }, open);
+  assert.deepEqual({ ...personaChatComposer({ gates: [{ id: 'g1' }] }) }, open);
+
+  const asking = { why: 'ターミナルが答えを待っています。ターミナルで答えるまで送れません（書いておくことはできます）', lockInput: false };
+  assert.deepEqual({ ...personaChatComposer({ prompt: { id: 'p1' } }) }, asking);
+  assert.deepEqual({ ...personaChatComposer({ merged: { a: { ask: 'clean' } } }) }, asking);
+  assert.deepEqual({ ...personaChatComposer({ permission: true, gates: [{ id: 'g1' }] }) }, asking);
+
+  assert.deepEqual(
+    { ...personaChatComposer({ sendWhy: 'ターミナルは切れています', prompt: { id: 'p1' }, permission: true }) },
+    { why: 'ターミナルは切れています', lockInput: true },
   );
 });
 

@@ -11,8 +11,8 @@ const PC_GAP_SEC = 300;
 const PC_MAX_ENTRIES = 500;
 /* Maximum age in seconds for an optimistic pending prompt row before it is dropped. */
 const PC_PENDING_TTL_SEC = 60;
-/* Composer notice shown while a gate, merged-session prompt, or terminal prompt waits in the terminal. */
-const PC_ASKING_TEXT = 'ターミナルで確認を待っています。ターミナルで答えてください';
+/* Composer notice shown while the terminal itself asks (a terminal prompt, merged-session line, or permission wait): typing stays open, sending stops. */
+const PC_ASKING_TEXT = 'ターミナルが答えを待っています。ターミナルで答えるまで送れません（書いておくことはできます）';
 /* Entry kinds shown in the chat log; any other kind is ignored. */
 const PC_KINDS = new Set(['prompt', 'notice', 'tool', 'reply']);
 
@@ -70,16 +70,19 @@ const personaChatPlaceholder = name => `${name} にメッセージを送る… (
 /* Accessible name for the chat region: who the chat is with, and the session's state when known. */
 const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
 
-/* Whether the session is currently asking for an answer in the terminal (a gate, merged-session line, terminal prompt, or permission wait). */
-function personaChatAsking({ prompt = null, merged = null, gates = [], permission = false } = {}) {
-  return Boolean(prompt || merged || permission || (Array.isArray(gates) && gates.length > 0));
+/* Whether the terminal itself is asking for an answer right now (a terminal prompt, merged-session line, or permission wait).
+   An open gate on the board is not counted and does not stop sending: the terminal is not asking for it. */
+function personaChatAsking({ prompt = null, merged = null, permission = false } = {}) {
+  return Boolean(prompt || merged || permission);
 }
 
-/* The reason sending from the chat composer is disabled right now, or '' when sending is allowed.
-   A disconnected terminal (`sendWhy`) takes precedence over an asking state. */
-function personaChatSendWhy({ sendWhy = '', prompt = null, merged = null, gates = [], permission = false } = {}) {
-  if (sendWhy) return String(sendWhy);
-  return personaChatAsking({ prompt, merged, gates, permission }) ? PC_ASKING_TEXT : '';
+/* The composer's state right now: `why` is the reason sending is stopped ('' when it is allowed), and `lockInput` whether
+   the input box is disabled too. A disconnected terminal (`sendWhy`) locks both and takes precedence; while the terminal is
+   asking, typing stays open so a draft can be written, and only sending is stopped (text and Enter could pick an option). */
+function personaChatComposer({ sendWhy = '', prompt = null, merged = null, permission = false } = {}) {
+  if (sendWhy) return { why: String(sendWhy), lockInput: true };
+  if (personaChatAsking({ prompt, merged, permission })) return { why: PC_ASKING_TEXT, lockInput: false };
+  return { why: '', lockInput: false };
 }
 
 /* Local calendar date and HH:MM clock time for a unix-seconds timestamp, via the runtime's local Date. */

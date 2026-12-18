@@ -384,15 +384,17 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
 }
 
 /* Synchronises the composer's disabled state and notice banner. Left untouched while a send is in flight (`workSending`).
-   Renders the notice before disabling so focus leaving a disabled composer moves to 「ターミナルを開く」 (else the close button). */
+   A disconnected terminal disables the input box and the send button; while the terminal is asking only the send button is
+   disabled, so a draft can still be written (Enter then sends nothing: `personaChatSend` checks the button).
+   Renders the notice before disabling so focus leaving a disabled control has somewhere to go: the input box when it stays
+   enabled, else 「ターミナルを開く」 (else the close button). */
 function pcSyncSend() {
   const el = pcEl();
   if (!el || !pcShell || !pcAvail || workSending) return;
-  const why = personaChatSendWhy({
+  const { why, lockInput } = personaChatComposer({
     sendWhy: workSendWhy(),
     prompt: pcAvail.prompt,
     merged: pcAvail.merged,
-    gates: pcAvail.gates,
     permission: pcAvail.permission,
   });
   const box = el.querySelector('.pc-input');
@@ -406,17 +408,17 @@ function pcSyncSend() {
     }
     notice.hidden = !why;
   }
-  const disable = !!why;
-  if (disable) {
-    const active = document.activeElement;
-    if ((box && !box.disabled && active === box) || (sendBtn && !sendBtn.disabled && active === sendBtn)) {
-      const target = notice?.querySelector('[data-pc-open-term]') || el.querySelector('[data-pc-close]');
-      target?.focus({ preventScroll: true });
-    }
+  const disableSend = !!why;
+  const active = document.activeElement;
+  const losing = (box && !box.disabled && lockInput && active === box)
+    || (sendBtn && !sendBtn.disabled && disableSend && active === sendBtn);
+  if (losing) {
+    const target = (!lockInput && box) || notice?.querySelector('[data-pc-open-term]') || el.querySelector('[data-pc-close]');
+    target?.focus({ preventScroll: true });
   }
-  if (box && box.disabled !== disable) box.disabled = disable;
+  if (box && box.disabled !== lockInput) box.disabled = lockInput;
   if (sendBtn) {
-    if (sendBtn.disabled !== disable) sendBtn.disabled = disable;
+    if (sendBtn.disabled !== disableSend) sendBtn.disabled = disableSend;
     sendBtn.title = why || '送る';
   }
 }
@@ -506,7 +508,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
 }
 
 /* Called from `renderWorkTermOverlays` right after `drawWorkFabs`: opens, updates, keeps closed, or clears the chat view. */
-function drawPersonaChat({ sel = null, hub = null, s = null, task = null, gates = [], merged = null, prompt = null } = {}) {
+function drawPersonaChat({ sel = null, hub = null, s = null, task = null, merged = null, prompt = null } = {}) {
   const el = pcEl();
   if (!prefs.personaChat) return clearPersonaChat();
 
@@ -527,7 +529,8 @@ function drawPersonaChat({ sel = null, hub = null, s = null, task = null, gates 
   const key = `${board}/${sessionId}`;
   pcAvail = {
     key, board, sessionId, s, hub, task, persona: avail.persona, name: avail.name,
-    gates, merged, prompt, permission: sessionState(s, stateNow()) === 'permission',
+    // `restingState`, not `sessionState`: an open gate makes the latter read `waiting` and would hide a permission wait.
+    merged, prompt, permission: restingState(s, stateNow()) === 'permission',
   };
 
   if (pcClosedKey === key) {
@@ -608,7 +611,7 @@ const personaChatSendSafely = () => personaChatSend()
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && e.target.matches?.('.pc-input')) {
       e.preventDefault();
-      // Enter in an empty box sends nothing, quietly: the send button says why if pressed.
+      // Enter in an empty box sends nothing, quietly. While sending is stopped, `personaChatSend` returns and the notice says why.
       if (!e.target.value.trim()) return;
       return void personaChatSendSafely();
     }
