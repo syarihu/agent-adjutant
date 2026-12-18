@@ -366,9 +366,12 @@
 .agent-morph-icon { display: inline-block; flex-shrink: 0; animation: agent-morph-spin 6s linear infinite; }
 @keyframes agent-morph-spin { to { transform: rotate(360deg); } }
 @keyframes agent-morph-pulse { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
-/* The morph itself is SMIL, which CSS cannot stop: persona-chat.js leaves the <animate> out when motion is reduced. */
+/* The morph is SMIL, which CSS cannot stop: with reduced motion the morphing outline is hidden and the still one shown instead. */
+.agent-morph-still { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .agent-morph-icon { animation: agent-morph-pulse 2s ease-in-out infinite; }
+  .agent-morph-live { display: none; }
+  .agent-morph-still { display: inline; }
 }
 
 /* ── Composer & disabled notice ── */

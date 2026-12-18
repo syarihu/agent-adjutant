@@ -362,9 +362,10 @@ test('empty, loading, typing, placeholder, label, and icon-less avatar fallback 
   assert.ok(typingHtml.includes('<span class="pc-typing-status"><span class="sr-only">きつね が</span>考え中…</span>'));
   assert.ok(!personaChatListHtml({ entries: [], persona, thinking: false }).includes('pc-typing'));
 
-  // With reduced motion the SMIL morph is left out (CSS cannot stop it); the still outline stays.
-  const calm = personaChatTypingHtml({ persona, reducedMotion: true });
-  assert.ok(calm.includes('class="agent-morph-icon"') && !calm.includes('<animate'));
+  // The icon carries a still outline with no <animate> beside the morphing one, for the CSS to swap in under reduced motion.
+  const row = personaChatTypingHtml({ persona });
+  assert.ok(/<path class="agent-morph-live"[^>]*><animate /.test(row));
+  assert.ok(/<path class="agent-morph-still"[^>]*\/><\/svg>/.test(row));
 
   assert.ok(personaChatPlaceholder('きつね').includes('きつね'));
   assert.equal(personaChatLabel('きつね', '作業中'), 'きつね とのチャット（作業中）');
