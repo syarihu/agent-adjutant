@@ -517,19 +517,12 @@ function personaChatNoticeHtml(reason) {
     + '<button type="button" class="btn-m3-tonal pc-open-term" data-pc-open-term>ターミナルを開く</button>';
 }
 
-/* The chat shell, drawn once per session so later renders never replace the textarea or disturb focus and scroll. */
-function personaChatShellHtml({ persona = null, token = '', key = '', id = 'pc' } = {}) {
+/* The chat shell, drawn once per session so later renders never replace the textarea or disturb focus and scroll. It has no heading of
+   its own: the session's heading over the middle (`#wk-term-head`) names the session, and ends with the way back to the terminal. */
+function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
   const name = personaName(persona);
   const inputId = `${id}-input`;
   return `<section class="pc" data-key="${esc(key)}" role="region" aria-label="${esc(personaChatLabel(name))}">`
-    + '<header class="pc-head">'
-    + `<span class="pc-head-ava" data-pc-head-ava>${personaChatAgentAvatarHtml(persona, token, 28)}</span>`
-    + `<span class="pc-head-name">${esc(name)}</span>`
-    + '<span class="pc-state"><i class="pc-dot" aria-hidden="true"></i><span class="pc-state-word"></span></span>'
-    + '<span class="qc-spacer"></span>'
-    + '<button type="button" class="pc-close" data-pc-close aria-label="ターミナルに戻る" title="ターミナルに戻る">'
-    + '<span class="material-symbols-outlined" aria-hidden="true">terminal</span></button>'
-    + '</header>'
     + '<div class="pc-body">'
     + '<div class="pc-list" tabindex="0" role="region" aria-label="会話"></div>'
     + '<button type="button" class="pc-jump" data-pc-jump hidden>'

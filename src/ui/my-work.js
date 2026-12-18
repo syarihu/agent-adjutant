@@ -1682,7 +1682,9 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
     checkpointWait: own && checkpointPending(own) ? checkpointWaitTitle(own) : '',
   })
     // The ⋯ menu is the last item of the row.
-    + workTermMoreHtml(workTermMoreItems(own));
+    + workTermMoreHtml(workTermMoreItems(own))
+    // While the chat view is shown in the terminal's place, the way back to the terminal ends the row.
+    + (typeof personaChatShown === 'function' && personaChatShown() ? workTermBackToTermHtml() : '');
   return acts ? `<div class="wk-head-main">${main}</div><span class="wk-head-acts">${acts}</span>` : main;
 }
 
@@ -1757,13 +1759,21 @@ function drawWorkTerm() {
   const moreOpen = !!moreMenu && !moreMenu.hidden && workHeadFor === headFor;
   workHeadFor = headFor;
   const moreFocus = moreOpen ? document.activeElement?.closest?.('#wk-term-head [data-wk-more-act]')?.dataset.wkMoreAct : null;
-  // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button) is put back on the
+  // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button, 「ターミナル」) is put back on the
   // same button of the new heading, if it has one. (A choice in the ⋯ menu is put back below.)
   const held = document.activeElement?.closest?.('#wk-term-head button');
   const heldAt = !held ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
-    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : null;
-  setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
-  if (heldAt && !held.isConnected) wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
+    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcClose != null ? '[data-pc-close]' : null;
+  const drawHead = () => setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
+  const chatShown = () => typeof personaChatShown === 'function' && personaChatShown();
+  const chatAtHead = chatShown();
+  const restoreHeld = () => {
+    if (heldAt && !held.isConnected && !wk('wk-term-head').contains(document.activeElement)) {
+      wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
+    }
+  };
+  drawHead();
+  restoreHeld();
   // The strip's panels are told the selection: the open one draws it, and a hidden one keeps its count.
   sideToolsSync(sideSelOf(task, ds || free));
   if (moreOpen && typeof openWorkMore === 'function' && wk('wk-term-head').querySelector('.wk-more-menu')?.hidden) {
@@ -1797,6 +1807,12 @@ function drawWorkTerm() {
               : workPlaceholderHtml(own);
   setWorkTermPart('ph', ph, stopped ? workHubStoppedBlock(hub) : text);
   renderWorkTermOverlays({ sel, own, task, hub, stopped });
+  // The overlays open or close the chat view (a selection that opens it, a session that went away): the heading's way back to the
+  // terminal follows.
+  if (chatShown() !== chatAtHead) {
+    drawHead();
+    restoreHeld();
+  }
   // Sized while it was hidden, which a terminal skips: asked again now that it has a size.
   if (revealed) workTerm.term?.fit();
   ownReadDialogFollow();

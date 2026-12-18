@@ -265,7 +265,9 @@ test('all server-supplied text is escaped across prompts, replies, tool summarie
   const shellHtml = personaChatShellHtml({ persona: evilPersona, key: 'b/"x"', id: 'pc' });
   assert.ok(!shellHtml.includes('<img'), shellHtml);
   assert.ok(shellHtml.includes('data-key="b/&quot;x&quot;"'));
-  assert.ok(shellHtml.includes('aria-label="ターミナルに戻る"'));
+  // The way back to the terminal is in the session's heading (work-term.js), not in the shell.
+  assert.ok(!shellHtml.includes('data-pc-close'));
+  assert.ok(shellHtml.includes('&lt;img src=x onerror=alert(1)&gt; とのチャット"'), 'the region is named after the persona, escaped');
   assert.ok(shellHtml.includes('></textarea>'), 'shell textarea starts empty so redraws never bake drafts into markup');
   assert.ok(!shellHtml.includes('aria-live'), 'list does not use aria-live so poll renders do not re-announce it');
   assert.ok(shellHtml.includes('<div class="sr-only pc-status" role="status"></div>'), 'shell carries one status live region outside the list');
@@ -360,7 +362,7 @@ test('empty, loading, typing, placeholder, label, and icon-less avatar fallback 
   assert.equal(personaChatLabel('きつね'), 'きつね とのチャット');
 
   // Icon-less persona falls back to the first character of its name.
-  const noIcon = personaChatShellHtml({ persona: { name: 'やかん', icon: {} }, key: 'k' });
+  const noIcon = personaChatListHtml({ entries: [{ seq: 1, at: localSec(2026, 12, 17, 9, 0, 0), kind: 'reply', text: 'はい', failed: false }], persona: { name: 'やかん', icon: {} } });
   assert.ok(noIcon.includes('class="pc-ava-initial" aria-hidden="true">や<'));
 
   // Invalid timestamps return empty date strings without throwing.

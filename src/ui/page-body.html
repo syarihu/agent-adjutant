@@ -208,8 +208,10 @@
                when it goes) and never in the flow above it, so a question coming or going does not resize the terminal (work-term-view.js).
                #wk-term-ask slides down from its top edge; #wk-term-fabs holds the two buttons at its bottom right. While persona mode is on,
                #wk-term-persona replaces the buttons with a one-row bar in the flow under the host (the terminal is one bar shorter), whose
-               panel slides up over the terminal's lower part (persona-talk-view.js); when the experimental chat view is on for a persona
-               with a character, #wk-term-chat covers the stage below #wk-term-ask (persona-chat-view.js). -->
+               panel slides up over the terminal's lower part (persona-talk-view.js). When the experimental chat view is on for a persona
+               with a character, #wk-term-chat is shown in the terminal's place: it fills the stage below #wk-term-ask, while the host, the
+               buttons and the bar are hidden but keep their boxes, so the terminal and its PTY keep their size; 「ターミナル」 at the end of
+               #wk-term-head switches back (persona-chat-view.js). -->
           <div class="wk-term-stage">
             <div class="tp-term-host" id="wk-term-host"></div>
             <div class="wk-term-ask" id="wk-term-ask" role="region" aria-label="あなたの確認待ち"></div>
@@ -325,7 +327,7 @@
       <fieldset class="field notify-kinds">
         <legend>実験的な機能</legend>
         <label><input type="checkbox" id="display-persona-chat" aria-describedby="display-persona-chat-help"> キャラクターのあるセッションとチャットで話す</label>
-        <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの上に会話と送信欄を出すチャット画面を開きます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
+        <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの代わりに会話と送信欄のチャット画面を出します。見出しの「ターミナル」でターミナルに戻れます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
         <label><input type="checkbox" id="display-persona-chat-github" aria-describedby="display-persona-chat-github-help"> チャットで自分を GitHub のアカウントで表示する</label>
         <span class="note" id="display-persona-chat-github-help">オンにすると、チャット画面のあなたの発言に、gh でログインしている GitHub アカウントの名前とアイコンを出します。アカウントを読めるまでは「あなた」と人のマークのままで、アイコンを読めなかったときは名前だけを出して人のマークを使います。設定はこのブラウザにのみ保存されます</span>
       </fieldset>
