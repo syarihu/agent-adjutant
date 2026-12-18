@@ -368,11 +368,14 @@ function openWorkSend(opener) {
   dialogStack.layerEl(key)?.querySelector('.wk-send-text')?.focus();
 }
 
-/* Sends what is written in `box` as one paste, and presses Enter after it when asked. It goes to the terminal `target` was made for
-   (the board and the session as they were when the box was drawn), and only while that is the one in the middle and open: otherwise
-   nothing is sent and the draft stays. A refused or failed send keeps the draft. `buttons` are held while it goes. Says whether it
-   went through (`went`: false for a refusal or a paste that did not go in, which the person has been told) and the terminal it used, for the caller's own ending. */
-async function workSendCore({ box, buttons, withEnter, target }) {
+/* Sends what is written in `box` as one paste — or, when `typed` is true and the text fits (`workTypeFits`), as typed chunks
+   (`workTypeChunks`) spaced by `WORK_TYPE_GAP_MS` so the agent reads it as typed input rather than pasted material — and presses
+   Enter after it when asked. It goes to the terminal `target` was made for (the board and the session as they were when the box
+   was drawn), and only while that is the one in the middle and open: otherwise nothing is sent (or a partial typed send stops)
+   and the draft stays. A refused or failed send keeps the draft. `buttons` are held while it goes. Says whether it went through
+   (`went`: false for a refusal or a send that did not finish going in, which the person has been told) and the terminal it used,
+   for the caller's own ending. */
+async function workSendCore({ box, buttons, withEnter, target, typed = false }) {
   const text = workSendBody(box.value);
   if (!text.trim()) {
     note('ターミナルに送る', true, '送る内容が空です');
@@ -392,10 +395,33 @@ async function workSendCore({ box, buttons, withEnter, target }) {
   // Read-only while it goes: what is typed meanwhile would be kept as a draft of text that was sent.
   box.readOnly = true;
   workSending = true;
+  const asTyped = typed && workTypeFits(text);
+  const actWord = asTyped ? '入力' : '貼り付け';
+  // Too long to type in a reasonable time: it goes as a paste, and an `@path` in it is not attached.
+  if (typed && !asTyped) note('ターミナルに送る', false, `長いため貼り付けで送ります（${WORK_TYPE_MAX_CHARS} 文字まで入力として送ります）。@ で書いたファイルは添付されません`);
+  // What a typed send that stopped partway says: the chunks that went in sit on the agent's prompt, and sending the draft again would repeat them.
+  const partly = '途中までしか入力できませんでした。入った分はセッションの入力欄に残っているので、消してから送り直してください。下書きは残してあります';
   let done = false;
   let entered = false;
+  let typedSome = false;
   try {
-    if (!term.paste(text)) {
+    if (asTyped) {
+      const chunks = workTypeChunks(text);
+      for (let i = 0; i < chunks.length; i++) {
+        if (i > 0) {
+          await new Promise(resolve => setTimeout(resolve, WORK_TYPE_GAP_MS));
+          if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId || workTerm.term !== term) {
+            note('ターミナルに送る', true, partly);
+            return { went: false, entered: false, term };
+          }
+        }
+        if (!term.type(chunks[i])) {
+          note('ターミナルに送る', true, i === 0 ? 'ターミナルがつながっていないため、送れませんでした。下書きは残してあります' : partly);
+          return i === 0 ? { went: false, entered: false } : { went: false, entered: false, term };
+        }
+        typedSome = true;
+      }
+    } else if (!term.paste(text)) {
       note('ターミナルに送る', true, 'ターミナルがつながっていないため、送れませんでした。下書きは残してあります');
       return { went: false, entered: false };
     }
@@ -403,15 +429,16 @@ async function workSendCore({ box, buttons, withEnter, target }) {
     workSendDrafts.delete(target.draftKey);
     if (withEnter) {
       await new Promise(resolve => setTimeout(resolve, WORK_SEND_ENTER_MS));
-      if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) note('ターミナルに送る', true, '貼り付けは済みましたが、表示しているセッションが変わったため、Enter は押していません');
-      else if (workTerm.term !== term) note('ターミナルに送る', true, '貼り付けは済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください');
-      else if (!term.enter()) note('ターミナルに送る', true, '貼り付けは済みましたが、Enter を送れませんでした。ターミナルで押してください');
+      if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) note('ターミナルに送る', true, `${actWord}は済みましたが、表示しているセッションが変わったため、Enter は押していません`);
+      else if (workTerm.term !== term) note('ターミナルに送る', true, `${actWord}は済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください`);
+      else if (!term.enter()) note('ターミナルに送る', true, `${actWord}は済みましたが、Enter を送れませんでした。ターミナルで押してください`);
       else entered = true;
     }
     done = true;
   } catch (err) {
-    // A throw from the terminal: nothing is known to have gone in unless `sent` says so, and the draft stays otherwise.
-    note('ターミナルに送る', true, `${err?.message || err}${target.sent ? '' : '。下書きは残してあります'}`);
+    // A throw from the terminal: nothing is known to have gone in unless `sent` (or, partway through a typed send, `typedSome`) says so, and the draft stays otherwise.
+    const after = target.sent ? '' : typedSome ? `。${partly}` : '。下書きは残してあります';
+    note('ターミナルに送る', true, `${err?.message || err}${after}`);
     done = target.sent;
   } finally {
     workSending = false;

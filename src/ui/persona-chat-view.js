@@ -564,8 +564,8 @@ function drawPersonaChat({ sel = null, hub = null, s = null, task = null, merged
   return pcMountOrUpdate({ fromSelection: selectionChanged });
 }
 
-/* Sends the composer text through `workSendCore` (always with Enter), clears the box on success, and appends an immediate
-   optimistic pending row that stays until the server log records the prompt or 60 s pass. */
+/* Sends the composer text through `workSendCore` (as typed input when it fits, always with Enter), clears the box on success, and
+   appends an immediate optimistic pending row that stays until the server log records the prompt or 60 s pass. */
 async function personaChatSend() {
   const shell = pcShell;
   const el = pcEl();
@@ -576,7 +576,7 @@ async function personaChatSend() {
   const text = workSendBody(box.value);
   const sentAt = Math.floor(Date.now() / 1000);
   const target = { board: shell.board, sessionId: shell.sessionId, draftKey: shell.draftKey, sent: false };
-  const { went, entered } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target });
+  const { went, entered } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target, typed: true });
   if (!went) {
     pcSyncSend();
     return;
