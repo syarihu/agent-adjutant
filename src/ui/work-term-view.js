@@ -374,8 +374,10 @@ function openWorkSend(opener) {
    was drawn), and only while that is the one in the middle and open: otherwise nothing is sent (or a partial typed send stops)
    and the draft stays. A refused or failed send keeps the draft. `buttons` are held while it goes. Says whether it went through
    (`went`: false for a refusal or a send that did not finish going in, which the person has been told) and the terminal it used,
-   for the caller's own ending. */
-async function workSendCore({ box, buttons, withEnter, target, typed = false }) {
+   for the caller's own ending. `stillOn` says whether the place that sent it is still there: once it is not (the chat view was closed,
+   which hands the keyboard to the terminal), the rest of a typed send and the Enter are not sent, so they do not mix with what the
+   person types there. */
+async function workSendCore({ box, buttons, withEnter, target, typed = false, stillOn = () => true }) {
   const text = workSendBody(box.value);
   if (!text.trim()) {
     note('ターミナルに送る', true, '送る内容が空です');
@@ -410,7 +412,7 @@ async function workSendCore({ box, buttons, withEnter, target, typed = false }) 
       for (let i = 0; i < chunks.length; i++) {
         if (i > 0) {
           await new Promise(resolve => setTimeout(resolve, WORK_TYPE_GAP_MS));
-          if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId || workTerm.term !== term) {
+          if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId || workTerm.term !== term || !stillOn()) {
             note('ターミナルに送る', true, partly);
             return { went: false, entered: false, term };
           }
@@ -430,6 +432,7 @@ async function workSendCore({ box, buttons, withEnter, target, typed = false }) 
     if (withEnter) {
       await new Promise(resolve => setTimeout(resolve, WORK_SEND_ENTER_MS));
       if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) note('ターミナルに送る', true, `${actWord}は済みましたが、表示しているセッションが変わったため、Enter は押していません`);
+      else if (!stillOn()) note('ターミナルに送る', true, `${actWord}は済みましたが、送った画面が閉じられたため、Enter は押していません。必要ならターミナルで押してください`);
       else if (workTerm.term !== term) note('ターミナルに送る', true, `${actWord}は済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください`);
       else if (!term.enter()) note('ターミナルに送る', true, `${actWord}は済みましたが、Enter を送れませんでした。ターミナルで押してください`);
       else entered = true;

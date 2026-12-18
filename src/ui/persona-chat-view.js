@@ -576,7 +576,7 @@ async function personaChatSend() {
   const text = workSendBody(box.value);
   const sentAt = Math.floor(Date.now() / 1000);
   const target = { board: shell.board, sessionId: shell.sessionId, draftKey: shell.draftKey, sent: false };
-  const { went, entered } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target, typed: true });
+  const { went, entered } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target, typed: true, stillOn: () => pcShell === shell });
   if (!went) {
     pcSyncSend();
     return;
