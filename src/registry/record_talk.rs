@@ -116,6 +116,57 @@ const RESUMED_PROMPTS: &[&str] = &[
     WORKER_CHECKPOINT_PROMPT,
 ];
 
+/// The id of a `<pasted_content id="X">` opening marker that fills `line` on its own.
+fn paste_open_id(line: &str) -> Option<&str> {
+    let id = line
+        .trim()
+        .strip_prefix("<pasted_content id=\"")?
+        .strip_suffix("\">")?;
+    (!id.is_empty() && !id.contains('"')).then_some(id)
+}
+
+/// Remove the paste markers Claude Code wraps a folded paste in before handing the prompt to
+/// `UserPromptSubmit`: each `<pasted_content id="X">` line and the next
+/// `</pasted_content id="X">` line with the same id, keeping the text between and around them in
+/// order. A marker without its matching pair is kept as written, except an opening marker left
+/// after the last pair of a prompt the hook cut at `LAST_MESSAGE_WHOLE_CHARS` (it ends with `…`):
+/// its closing marker was cut away with the rest of the paste.
+fn strip_paste_markers(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut drop = vec![false; lines.len()];
+    let mut cut_open = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(id) = paste_open_id(lines[i]) else {
+            i += 1;
+            continue;
+        };
+        let close = format!("</pasted_content id=\"{id}\">");
+        match (i + 1..lines.len()).find(|&j| lines[j].trim() == close) {
+            Some(j) => {
+                drop[i] = true;
+                drop[j] = true;
+                cut_open = None;
+                i = j + 1;
+            }
+            None => {
+                cut_open = Some(i);
+                i += 1;
+            }
+        }
+    }
+    if let Some(open) = cut_open.filter(|_| text.ends_with('…')) {
+        drop[open] = true;
+    }
+    lines
+        .iter()
+        .zip(&drop)
+        .filter(|(_, dropped)| !**dropped)
+        .map(|(line, _)| *line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether `text` matches one of adjutant's own fixed startup or resume prompts exactly.
 fn fixed_prompt_notice(text: &str) -> Option<NoticeKind> {
     let trimmed = text.trim();
@@ -157,7 +208,7 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         HookEvent::UserPromptSubmit {
             typed: true,
             prompt,
-        } => non_blank(prompt.as_deref()).map(|text| {
+        } => non_blank(prompt.as_deref().map(strip_paste_markers).as_deref()).map(|text| {
             if let Some(notice_kind) = fixed_prompt_notice(&text) {
                 (TalkKind::Notice, text, false, Some(notice_kind))
             } else if is_notice_prompt(&text) {

@@ -619,6 +619,136 @@ fn adjutant_fixed_prompts_are_logged_as_typed_notices_on_exact_match_only() {
 }
 
 #[test]
+fn strip_paste_markers_removes_matching_pairs_and_keeps_the_text_in_order() {
+    let wrapped = "<pasted_content id=\"4a26\">\nline one\nline two\n</pasted_content id=\"4a26\">";
+    assert_eq!(strip_paste_markers(wrapped), "line one\nline two");
+
+    let mixed = "Please look at this:\n<pasted_content id=\"a1\">\npasted body\n</pasted_content id=\"a1\">\nThanks.";
+    assert_eq!(
+        strip_paste_markers(mixed),
+        "Please look at this:\npasted body\nThanks."
+    );
+
+    let two = "first\n<pasted_content id=\"a1\">\none\n</pasted_content id=\"a1\">\nmiddle\n<pasted_content id=\"b2\">\ntwo\n</pasted_content id=\"b2\">\nlast";
+    assert_eq!(strip_paste_markers(two), "first\none\nmiddle\ntwo\nlast");
+
+    let crlf = "<pasted_content id=\"c3\">\r\nbody\r\n</pasted_content id=\"c3\">\r\n";
+    assert_eq!(strip_paste_markers(crlf), "body\r\n");
+}
+
+#[test]
+fn strip_paste_markers_keeps_unmatched_or_malformed_markers_as_written() {
+    let cases = [
+        // ids differ
+        "<pasted_content id=\"a1\">\nbody\n</pasted_content id=\"b2\">",
+        // no closing marker
+        "<pasted_content id=\"a1\">\nbody",
+        // closing marker only
+        "body\n</pasted_content id=\"a1\">",
+        // closing before opening
+        "</pasted_content id=\"a1\">\nbody\n<pasted_content id=\"a1\">",
+        // empty id
+        "<pasted_content id=\"\">\nbody\n</pasted_content id=\"\">",
+        // marker shares its line with other text
+        "<pasted_content id=\"a1\">body\n</pasted_content id=\"a1\">",
+        "see <pasted_content id=\"a1\">\nbody\n</pasted_content id=\"a1\">",
+        // no id attribute
+        "<pasted_content>\nbody\n</pasted_content>",
+        "plain prompt",
+    ];
+    for text in cases {
+        assert_eq!(strip_paste_markers(text), text, "{text:?}");
+    }
+
+    // an unpaired opening in a prompt that was not cut
+    let unpaired_then_pair = "<pasted_content id=\"a1\">\nbody\n<pasted_content id=\"b2\">\ntwo\n</pasted_content id=\"b2\">\nend…";
+    assert_eq!(
+        strip_paste_markers(unpaired_then_pair),
+        "<pasted_content id=\"a1\">\nbody\ntwo\nend…"
+    );
+
+    let one_closed =
+        "<pasted_content id=\"a1\">\n<pasted_content id=\"b2\">\nbody\n</pasted_content id=\"b2\">";
+    assert_eq!(
+        strip_paste_markers(one_closed),
+        "<pasted_content id=\"a1\">\nbody"
+    );
+}
+
+#[test]
+fn strip_paste_markers_drops_the_opening_whose_closing_was_cut_off() {
+    let cut = "Please read:\n<pasted_content id=\"a1\">\nline one\nline tw…";
+    assert_eq!(strip_paste_markers(cut), "Please read:\nline one\nline tw…");
+
+    let cut_after_pair = "<pasted_content id=\"a1\">\none\n</pasted_content id=\"a1\">\nand\n<pasted_content id=\"b2\">\ntw…";
+    assert_eq!(strip_paste_markers(cut_after_pair), "one\nand\ntw…");
+
+    let two_unpaired = "<pasted_content id=\"a1\">\ntyped\n<pasted_content id=\"b2\">\ntw…";
+    assert_eq!(
+        strip_paste_markers(two_unpaired),
+        "<pasted_content id=\"a1\">\ntyped\ntw…"
+    );
+}
+
+#[test]
+fn a_paste_longer_than_the_prompt_cut_is_logged_without_its_opening_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let body = "x".repeat(crate::registry::LAST_MESSAGE_WHOLE_CHARS + 100);
+    let whole = format!("<pasted_content id=\"a1\">\n{body}\n</pasted_content id=\"a1\">");
+    let cut = crate::registry::cut_last_message(&whole, crate::registry::LAST_MESSAGE_WHOLE_CHARS);
+    record(root, &prompt_event("s1", true, Some(&cut), T0));
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].kind, TalkKind::Prompt);
+    assert!(!read.entries[0].text.contains("pasted_content"));
+    assert!(read.entries[0].text.starts_with("xxx"));
+    assert!(read.entries[0].text.ends_with('…'));
+}
+
+#[test]
+fn a_pasted_prompt_is_logged_without_its_markers_and_classified_by_the_stripped_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let pasted = "<pasted_content id=\"4a26\">\nline one\nline two\n</pasted_content id=\"4a26\">";
+    let pasted_fixed =
+        format!("<pasted_content id=\"f1\">\n{WORKER_RESUME_PROMPT}\n</pasted_content id=\"f1\">");
+    let pasted_notice = "<pasted_content id=\"n1\">\n<task-notification>done</task-notification>\n</pasted_content id=\"n1\">";
+    let only_markers = "<pasted_content id=\"e1\">\n\n</pasted_content id=\"e1\">";
+
+    record(root, &prompt_event("s1", true, Some(pasted), T0));
+    record(root, &prompt_event("s1", true, Some(&pasted_fixed), T0 + 1));
+    record(root, &prompt_event("s1", true, Some(pasted_notice), T0 + 2));
+    record(root, &prompt_event("s1", true, Some(only_markers), T0 + 3));
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, &str, Option<NoticeKind>)> = read
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.text.as_str(), e.notice))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Prompt, "line one\nline two", None),
+            (
+                TalkKind::Notice,
+                WORKER_RESUME_PROMPT.trim(),
+                Some(NoticeKind::Resumed)
+            ),
+            (
+                TalkKind::Notice,
+                "<task-notification>done</task-notification>",
+                None
+            ),
+        ]
+    );
+}
+
+#[test]
 fn talk_entry_without_notice_field_deserializes_with_none() {
     let raw = format!(
         r#"{{"seq":1,"at":{T0},"kind":"notice","text":"<task-notification>done</task-notification>"}}"#
