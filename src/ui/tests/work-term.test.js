@@ -31,7 +31,7 @@ run(read('my-work-clean.js'), 'my-work-clean.js');
 run(read('my-work-prompt.js'), 'my-work-prompt.js');
 run(read('work-term.js'), 'work-term.js');
 const api = vm.runInContext(
-  '({ workSendableText, workSendBody, workSendTooLong, workTermGatesOf, workTermAskHtml, workTermMergedHtml, workTermHeadActsHtml, workTermViewSwitchHtml, workTermMoreHtml, workHubStatusLineHtml, workHubStoppedHtml, workStoppedHubShown, workTermFabsHtml, workSendParts })', ctx);
+  '({ workSendableText, workSendBody, workSendTooLong, WORK_TYPE_CHUNK, WORK_TYPE_GAP_MS, WORK_TYPE_MAX_CHARS, workTypeChunks, workTypeFits, workTermGatesOf, workTermAskHtml, workTermMergedHtml, workTermHeadActsHtml, workTermViewSwitchHtml, workTermMoreHtml, workHubStatusLineHtml, workHubStoppedHtml, workStoppedHubShown, workTermFabsHtml, workSendParts })', ctx);
 
 const keyOf = g => `s/${g.id}`;
 const ctxOf = g => ({ task: null, nwo: 'acme/widget', key: keyOf(g), issue: { number: '', url: '', hasBody: false } });
@@ -286,4 +286,46 @@ test('the heading switch between the terminal and the chat says where a press go
   const open = api.workTermViewSwitchHtml('term');
   assert.ok(open.includes('data-pc-view="chat"') && open.includes('チャット'));
   assert.ok(![back, open].some(h => h.includes('data-wk-term-act')));
+});
+
+test('typed chunks convert line breaks to ESC CR, tabs to four spaces, and return none for empty text', () => {
+  assert.equal(api.WORK_TYPE_CHUNK, 200);
+  assert.equal(api.WORK_TYPE_GAP_MS, 20);
+  assert.equal(api.WORK_TYPE_MAX_CHARS, 20000);
+  assert.deepEqual(api.workTypeChunks(''), []);
+  assert.deepEqual(api.workTypeChunks('first\nsecond\nthird'), ['first\x1b\rsecond\x1b\rthird']);
+  assert.deepEqual(api.workTypeChunks('a\tb\tc'), ['a    b    c']);
+});
+
+test('typed chunks stay within the chunk size limit and join back to the converted text', () => {
+  const input = `${'あ'.repeat(120)}\n\t${'x'.repeat(250)}\n😀${'y'.repeat(180)}\tend`;
+  const chunks = api.workTypeChunks(input);
+  assert.ok(chunks.length > 1);
+  for (const c of chunks) {
+    assert.ok(c.length > 0 && c.length <= api.WORK_TYPE_CHUNK);
+  }
+  const expected = input.replace(/\n/g, '\x1b\r').replace(/\t/g, '    ');
+  assert.equal(chunks.join(''), expected);
+});
+
+test('typed chunks never split an ESC CR pair or a surrogate pair across chunks', () => {
+  const nlBoundary = `${'a'.repeat(api.WORK_TYPE_CHUNK - 1)}\nb`;
+  const nlChunks = api.workTypeChunks(nlBoundary);
+  assert.deepEqual(nlChunks, ['a'.repeat(api.WORK_TYPE_CHUNK - 1), '\x1b\rb']);
+
+  const nlExact = `${'a'.repeat(api.WORK_TYPE_CHUNK - 2)}\nb`;
+  assert.deepEqual(api.workTypeChunks(nlExact), [`${'a'.repeat(api.WORK_TYPE_CHUNK - 2)}\x1b\r`, 'b']);
+
+  const emojiBoundary = `${'a'.repeat(api.WORK_TYPE_CHUNK - 1)}😀b`;
+  const emojiChunks = api.workTypeChunks(emojiBoundary);
+  assert.deepEqual(emojiChunks, ['a'.repeat(api.WORK_TYPE_CHUNK - 1), '😀b']);
+
+  const emojiExact = `${'a'.repeat(api.WORK_TYPE_CHUNK - 2)}😀b`;
+  assert.deepEqual(api.workTypeChunks(emojiExact), [`${'a'.repeat(api.WORK_TYPE_CHUNK - 2)}😀`, 'b']);
+});
+
+test('workTypeFits checks the character limit inclusive', () => {
+  assert.equal(api.workTypeFits(''), true);
+  assert.equal(api.workTypeFits('a'.repeat(api.WORK_TYPE_MAX_CHARS)), true);
+  assert.equal(api.workTypeFits('a'.repeat(api.WORK_TYPE_MAX_CHARS + 1)), false);
 });

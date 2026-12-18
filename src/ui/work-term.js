@@ -24,6 +24,39 @@ const workSendBody = text => workSendableText(text).replace(/^(?:[ \t]*\n)+/, ''
 const WORK_SEND_MAX_BYTES = 512 * 1024;
 const workSendTooLong = text => new TextEncoder().encode(text).length > WORK_SEND_MAX_BYTES;
 
+/* The most UTF-16 code units written in one typed chunk: a single write of around 1000 characters is taken as a paste by
+   Claude Code even without bracketed-paste markers, while 200 stays typed input. */
+const WORK_TYPE_CHUNK = 200;
+
+/* The pause in milliseconds between consecutive typed chunks so the agent reads them as typed input rather than one paste. */
+const WORK_TYPE_GAP_MS = 20;
+
+/* The longest text sent as typed input, in UTF-16 code units: anything longer would take too long to drip in and falls back
+   to a single paste. */
+const WORK_TYPE_MAX_CHARS = 20000;
+
+/* Whether `text` is short enough to send as typed input rather than falling back to a paste. */
+const workTypeFits = text => String(text ?? '').length <= WORK_TYPE_MAX_CHARS;
+
+/* Splits `workSendBody` text into typed chunks of at most `WORK_TYPE_CHUNK` UTF-16 code units. A line break becomes ESC CR
+   (Shift+Enter, so it adds a line without submitting) and a tab becomes four spaces (a real Tab triggers completion); neither
+   an ESC CR pair nor a surrogate pair is split across chunks. */
+function workTypeChunks(text) {
+  const chunks = [];
+  let cur = '';
+  for (const ch of String(text ?? '')) {
+    const piece = ch === '\n' ? '\x1b\r' : ch === '\t' ? '    ' : ch;
+    if (cur && cur.length + piece.length > WORK_TYPE_CHUNK) {
+      chunks.push(cur);
+      cur = piece;
+    } else {
+      cur += piece;
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks;
+}
+
 /* The gates that slide down over the terminal of what is selected. For a task, the ones it owns, on its board and not answered
    here; for a hub, or a session with no task, `sessGates` (what it waits on, which the page reads only for a session of the board
    it is on) without the ones a task card shows (but a hub's dispatch gates, its start checks, whoever's task they name). `taskOfGate` and `keyOf` are the page's. */
