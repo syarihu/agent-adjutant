@@ -111,7 +111,9 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
   // asking: text and Enter sent there could pick an option. So it reads the prompt the pane shows directly, gate or not.
   const paneSess = sel?.session;
   const termPrompt = prompt || (paneSess?.prompt && paneSess.present ? { p: paneSess.prompt } : null);
-  drawPersonaChat({ sel, hub, s: hub ? hubSessionOf(hub) : own, task, merged, prompt: termPrompt });
+  // The same for a merged-session ask, which the strip leaves to a gate.
+  const chatMerged = merged || (gates.length ? workTermMergedAsk(sel, []) : null);
+  drawPersonaChat({ sel, hub, s: hub ? hubSessionOf(hub) : own, task, merged: chatMerged, prompt: termPrompt });
   // Only the count is announced: the questions themselves are read where they are, and a redraw must not read the form out again.
   setWorkTermPart('askStatus', wk('wk-term-ask-status'), gates.length ? `確認待ちが ${gates.length} 件あります` : (prompt || merged?.a.ask === 'clean') ? '確認待ちが 1 件あります' : '');
 }

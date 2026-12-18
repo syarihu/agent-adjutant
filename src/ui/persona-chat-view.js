@@ -529,7 +529,8 @@ function drawPersonaChat({ sel = null, hub = null, s = null, task = null, merged
   const key = `${board}/${sessionId}`;
   pcAvail = {
     key, board, sessionId, s, hub, task, persona: avail.persona, name: avail.name,
-    merged, prompt, permission: sessionState(s, stateNow()) === 'permission',
+    // `restingState`, not `sessionState`: an open gate makes the latter read `waiting` and would hide a permission wait.
+    merged, prompt, permission: restingState(s, stateNow()) === 'permission',
   };
 
   if (pcClosedKey === key) {
