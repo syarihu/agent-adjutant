@@ -150,6 +150,49 @@ body.board-side .wk-term-head { padding-right: 44px; }
 .wk-list-scroll[hidden] { display: none; }
 /* The text column of a row (its icon and gap): where the rule between rows starts and where a hub's tasks are indented to. */
 .wk-list-scroll { container: wklist / inline-size; --wk-text-col: 46px; --wk-rule: var(--md-sys-color-outline-variant); flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
+/* The colours of 「すべてのリポジトリ」's headings and session cards: neutral glass over the window, gold only on the hub's left edge, blue for
+   the selected card. One set of rules for the opaque and the translucent window: `--wk-glass` is how see-through the window is (0 in a
+   browser, which has no `--app-alpha`), and the thin edges and quiet text gain contrast as it grows, so they do not sink into what is behind.
+   The card bases follow the opacity the other way, thinning with the window. Only the values differ by theme (the selectors are tokens.css's). */
+#wk-groups {
+  --wk-glass: calc(1 - var(--app-alpha, 1));
+  --wk-g-head: rgb(26 28 32 / calc(0.78 + var(--wk-glass) * 0.14));
+  --wk-g-hub: rgb(255 255 255 / calc(0.46 + var(--app-alpha, 1) * 0.40));
+  --wk-g-kid: rgb(255 255 255 / calc(0.30 + var(--app-alpha, 1) * 0.34));
+  --wk-g-hover: rgb(0 0 0 / calc(0.04 + var(--wk-glass) * 0.03));
+  --wk-g-edge: rgb(0 0 0 / calc(0.08 + var(--wk-glass) * 0.08));
+  --wk-g-gold: rgb(166 116 0 / calc(0.70 + var(--wk-glass) * 0.20));
+  --wk-g-sel: rgb(0 90 193 / calc(0.10 + var(--wk-glass) * 0.06));
+  --wk-g-sel-edge: rgb(0 90 193 / calc(0.32 + var(--wk-glass) * 0.16));
+  --wk-g-sub: rgb(68 71 79 / calc(0.80 + var(--wk-glass) * 0.14));
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) #wk-groups {
+    --wk-g-head: rgb(226 232 240 / calc(0.68 + var(--wk-glass) * 0.16));
+    --wk-g-hub: rgb(18 20 26 / calc(0.32 + var(--app-alpha, 1) * 0.44));
+    --wk-g-kid: rgb(18 20 26 / calc(0.22 + var(--app-alpha, 1) * 0.38));
+    --wk-g-hover: rgb(255 255 255 / calc(0.04 + var(--wk-glass) * 0.04));
+    --wk-g-edge: rgb(255 255 255 / calc(0.07 + var(--wk-glass) * 0.08));
+    --wk-g-gold: rgb(245 196 81 / calc(0.58 + var(--wk-glass) * 0.20));
+    --wk-g-sel: rgb(104 148 242 / calc(0.18 + var(--wk-glass) * 0.10));
+    --wk-g-sel-edge: rgb(147 188 255 / calc(0.36 + var(--wk-glass) * 0.18));
+    --wk-g-sub: rgb(203 213 225 / calc(0.56 + var(--wk-glass) * 0.16));
+  }
+}
+:root[data-theme="dark"] #wk-groups {
+  --wk-g-head: rgb(226 232 240 / calc(0.68 + var(--wk-glass) * 0.16));
+  --wk-g-hub: rgb(18 20 26 / calc(0.32 + var(--app-alpha, 1) * 0.44));
+  --wk-g-kid: rgb(18 20 26 / calc(0.22 + var(--app-alpha, 1) * 0.38));
+  --wk-g-hover: rgb(255 255 255 / calc(0.04 + var(--wk-glass) * 0.04));
+  --wk-g-edge: rgb(255 255 255 / calc(0.07 + var(--wk-glass) * 0.08));
+  --wk-g-gold: rgb(245 196 81 / calc(0.58 + var(--wk-glass) * 0.20));
+  --wk-g-sel: rgb(104 148 242 / calc(0.18 + var(--wk-glass) * 0.10));
+  --wk-g-sel-edge: rgb(147 188 255 / calc(0.36 + var(--wk-glass) * 0.18));
+  --wk-g-sub: rgb(203 213 225 / calc(0.56 + var(--wk-glass) * 0.16));
+}
+/* The repository heading's text and count; its background is the page's (app-shell.css makes it see-through in the app). */
+#wk-groups > .wk-group > .wk-head.repo .wk-head-name { color: var(--wk-g-head); }
+#wk-groups > .wk-group > .wk-head.repo .wk-count { color: var(--wk-g-sub); }
 .wk-empty { padding: 14px 8px; font-size: 12.5px; color: var(--md-sys-color-outline); }
 .wk-empty-none { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 12px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
 .wk-empty-none .material-symbols-outlined { font-size: 32px; }
@@ -164,7 +207,7 @@ body.board-side .wk-term-head { padding-right: 44px; }
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px;
   background: var(--md-sys-color-surface);
 }
-/* Opaque, so the rows scrolling under a stuck heading do not show through. */
+/* Opaque in a browser, so the rows scrolling under a stuck heading do not show through; in the app, app-shell.css gives it the fill of the board's stuck heads instead. */
 .wk-head.repo { position: sticky; top: 0; z-index: 2; padding: 4px 4px 8px 8px; margin-bottom: 4px; box-shadow: inset 0 -1px 0 var(--wk-rule); }
 .wk-head.owner .wk-head-name { font-weight: 900; }
 .wk-fold {
@@ -381,8 +424,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
    under the row (unread requests, why a wake typed nothing) do not pull them down; the tasks it runs are indented under its text. */
 .wk-hubhead {
   display: flex; align-items: flex-start; min-width: 0;
-  --wk-hub-bg: color-mix(in srgb, var(--md-sys-color-warning) 8%, var(--md-sys-color-surface));
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-warning) 60%, transparent);
+  border: 1px solid var(--wk-g-edge);
 }
 .wk-hubhead > .wk-head { display: contents; }
 .wk-hubhead .wk-fold { order: 4; margin: 8px 4px 0 0; }
@@ -395,15 +437,25 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-hubhead .wk-count { order: 3; margin: 12px 4px 0 0; padding: 0; min-width: 28px; background: transparent; font: var(--md-sys-typescale-label-large); color: var(--md-sys-color-on-surface-variant); }
 /* On the selected head's tone the quiet outline colour would not read: the count takes the tone's text colour, as the row's text does. */
 .wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count { color: inherit; }
-/* The hub that heads a group is a card with a gold edge and a light gold tint (the warning role, set on .wk-hubhead above), so it reads as
-   the head of what is under it. Hover, press and selection keep that tint under their tone (the selected head draws secondary-container, as every selected row does).
-   The ID outweighs the container rules above, which tone the head with a bare overlay. */
-#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])) { background: var(--wk-hub-bg); }
-#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), var(--wk-hub-bg)); }
-#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):has(.wk-row:active) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), var(--wk-hub-bg)); }
+/* The hub that heads a group is a glass card (the glass colours, set on #wk-groups above), a step denser than the cards under it, so it reads
+   as the head of what is under it; its crown, its label and a 2px gold line on its left edge (an inset shadow, so nothing moves) say it is a hub.
+   Hover and press lay the glass's hover tone over the base, the press twice. Selected, it is blue like a selected task card, a stronger tone
+   than the unselected hub, and its gold line fades back. The ID outweighs the container rules above, which tone the head with a bare overlay. */
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])) { background: var(--wk-g-hub); box-shadow: inset 2px 0 0 var(--wk-g-gold); }
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):hover { background: linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-hub); }
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):has(.wk-row:active) { background: linear-gradient(var(--wk-g-hover) 0 0), linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-hub); }
+#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]) {
+  background: var(--wk-g-sel); border-color: var(--wk-g-sel-edge);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--wk-g-gold) 35%, transparent);
+}
+#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]):hover { background: linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-sel); }
 /* The hub card keeps its size on press, so its bottom edge stays joined to the tree line hung under it; the tone says the press. */
 #wk-groups .wk-hubhead:has(.wk-row:active) { transform: none; }
-#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active) { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container)); }
+#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active) { background: linear-gradient(var(--wk-g-hover) 0 0), linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-sel); }
+/* The quiet text of an unselected card (the agent line, the meta line, what it last said, its progress, the hub's count) is the glass's quiet
+   ink, which gains contrast as the window clears; a selected card's text takes the selection's colour, as everywhere. The chips keep theirs. */
+#wk-groups :is(.wk-hubhead, .wk-kids) .wk-row:not([aria-current="true"]) :is(.wk-agent, .wk-meta, .wk-progress, .wk-line:not(.ask, .tree, .parked)),
+#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])) .wk-count { color: var(--wk-g-sub); }
 /* What a hub runs: a small fixed indent, the same with a persona and without (it does not follow the text column, which a persona widens),
    and each child is a card hung on a thin tree line. The line is the child's ::before, left of its card: a vertical stroke the height of the
    card and the gap around it, and a short branch to the card's middle (a gradient, so one pseudo-element draws both). The last child's
@@ -414,7 +466,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-kids { margin-left: 24px; padding-top: 6px; }
 #wk-groups .wk-kids > :is(.wk-row, .wk-band-row) {
   position: relative; margin-bottom: 6px;
-  border: 1px solid var(--wk-rule); border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--wk-g-edge); border-radius: var(--md-shape-corner-md); background: var(--wk-g-kid);
 }
 #wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::after { content: none; }
 #wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::before {
@@ -424,14 +476,14 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 }
 #wk-groups .wk-kids > :is(.wk-row, .wk-band-row):first-child::before { top: -9px; }
 #wk-groups .wk-kids > :is(.wk-row, .wk-band-row):last-child::before { bottom: calc(50% - 1px); background-position: left bottom; }
-#wk-groups .wk-kids > :is(.wk-row:hover, .wk-band-row:hover) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), var(--md-sys-color-surface-container)); }
-#wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active)) { background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), var(--md-sys-color-surface-container)); transform: none; }
+#wk-groups .wk-kids > :is(.wk-row:hover, .wk-band-row:hover) { background: linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-kid); }
+#wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active)) { background: linear-gradient(var(--wk-g-hover) 0 0), linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-kid); transform: none; }
 /* The press shrink would scale the card's ::before with it and break the tree line, so a kid card keeps its size and shows only the tone. */
 #wk-groups .wk-kids > .wk-band-row .wk-row:active { transform: none; }
-#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"])) { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-radius: var(--md-shape-corner-md); }
-#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"])):hover { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-hover), var(--md-sys-color-secondary-container)); }
+#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"])) { background: var(--wk-g-sel); border-color: var(--wk-g-sel-edge); color: var(--md-sys-color-on-secondary-container); border-radius: var(--md-shape-corner-md); }
+#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"])):hover { background: linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-sel); }
 /* With the shrink off, the press on a selected card is told by its tone alone: the pressed state over the selection's colour. */
-#wk-groups .wk-kids > :is(.wk-row[aria-current="true"]:active, .wk-band-row:has(.wk-row[aria-current="true"]:active)) { background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container)); }
+#wk-groups .wk-kids > :is(.wk-row[aria-current="true"]:active, .wk-band-row:has(.wk-row[aria-current="true"]:active)) { background: linear-gradient(var(--wk-g-hover) 0 0), linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-sel); }
 /* Requests waiting unread in a hub's inbox: a line of its own under the row, in the warning tone, with the button that starts the hub. */
 .wk-inbox-req { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 8px 4px 36px; padding: 4px 8px;
   border-radius: 8px; font-size: 11.5px; background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }

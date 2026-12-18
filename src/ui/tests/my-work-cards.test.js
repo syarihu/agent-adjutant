@@ -74,21 +74,56 @@ test('what a hub runs is indented by a fixed amount, not by the text column a pe
   assert.match(kids, /margin-left:\s*24px/);
   assert.doesNotMatch(kids, /--wk-text-col/);
   const card = ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)') || '';
-  assert.match(card, /border:\s*1px solid var\(--wk-rule\)/, 'each child is a card');
+  assert.match(card, /border:\s*1px solid var\(--wk-g-edge\)/, 'each child is a card with the glass edge');
+  assert.match(card, /background:\s*var\(--wk-g-kid\)/, 'on the glass base a step lighter than the hub\'s');
   assert.ok(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::before'), 'each child draws its piece of the tree line');
   assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row)::after') || '', /content:\s*none/, 'a card has no rule between rows');
   assert.ok(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row):last-child::before'), 'the last child ends the line');
   assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row, .wk-band-row):first-child::before') || '', /top:\s*-9px/, 'the first child\'s stroke reaches up onto the hub card\'s border');
 });
 
-test('the hub that heads a group is a card in the warning tone, and selection still tones it', () => {
-  assert.match(ruleOf('.wk-hubhead') || '', /border:\s*1px solid color-mix\(in srgb, var\(--md-sys-color-warning\) 60%, transparent\)/);
-  assert.match(ruleOf('#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"]))') || '', /background:\s*var\(--wk-hub-bg\)/);
-  assert.match(ruleOf('.wk-hubhead .wk-count') || '', /color:\s*var\(--md-sys-color-on-surface-variant\)/, 'the count reads on the tint');
+test('the hub that heads a group is a glass card with a gold line on its left edge, and selection tones it blue', () => {
+  assert.match(ruleOf('.wk-hubhead') || '', /border:\s*1px solid var\(--wk-g-edge\)/);
+  const hub = ruleOf('#wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"]))') || '';
+  assert.match(hub, /background:\s*var\(--wk-g-hub\)/);
+  assert.match(hub, /box-shadow:\s*inset 2px 0 0 var\(--wk-g-gold\)/, 'the gold line is an inset shadow, so the layout does not move');
+  assert.doesNotMatch(css, /--wk-hub-bg/, 'the warm fill is gone');
+  const selected = ruleOf('#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"])') || '';
+  assert.match(selected, /background:\s*var\(--wk-g-sel\)/);
+  assert.match(selected, /border-color:\s*var\(--wk-g-sel-edge\)/);
+  const kid = ruleOf('#wk-groups .wk-kids > :is(.wk-row[aria-current="true"], .wk-band-row:has(.wk-row[aria-current="true"]))') || '';
+  assert.match(kid, /background:\s*var\(--wk-g-sel\)/, 'a selected task card is the same blue');
+  assert.match(kid, /border-color:\s*var\(--wk-g-sel-edge\)/);
+  assert.match(ruleOf('.wk-hubhead .wk-count') || '', /color:\s*var\(--md-sys-color-on-surface-variant\)/);
   assert.match(ruleOf('.wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count') || '', /color:\s*inherit/);
   assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active))') || '', /transform:\s*none/, 'a pressed kid card does not scale, or its tree line would break');
   assert.match(ruleOf('#wk-groups .wk-kids > .wk-band-row .wk-row:active') || '', /transform:\s*none/);
-  assert.match(ruleOf('#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active)') || '', /var\(--md-sys-state-pressed\)/, 'a selected hub still shows the press, with the shrink off');
+  assert.match(ruleOf('#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active)') || '', /linear-gradient\(var\(--wk-g-hover\) 0 0\), linear-gradient\(var\(--wk-g-hover\) 0 0\), var\(--wk-g-sel\)/, 'a selected hub still shows the press, with the shrink off');
+});
+
+test('the glass colours follow the window opacity, with one value per theme and none for translucent or opaque alone', () => {
+  const names = ['--wk-g-head', '--wk-g-hub', '--wk-g-kid', '--wk-g-hover', '--wk-g-edge', '--wk-g-gold', '--wk-g-sel', '--wk-g-sel-edge', '--wk-g-sub'];
+  const light = ruleOf('#wk-groups') || '';
+  assert.match(light, /--wk-glass:\s*calc\(1 - var\(--app-alpha, 1\)\)/, 'a browser, with no --app-alpha, reads as opaque');
+  const dark = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /data-theme="(light|dark)"\]\)*\s+#wk-groups$/.test(m[1].trim())).map(m => m[2]);
+  assert.strictEqual(dark.length, 2, 'the system dark theme and the chosen dark theme');
+  for (const body of [light, ...dark]) {
+    for (const name of names) assert.match(body, new RegExp(`${name}:\\s*rgb\\(`), `${name} is set`);
+  }
+  const flat = body => body.replace(/\s+/g, ' ').trim();
+  assert.strictEqual(flat(dark[0]), flat(dark[1]), 'both dark selectors carry the same values');
+  for (const name of ['--wk-g-edge', '--wk-g-sub', '--wk-g-head']) {
+    assert.match(light, new RegExp(`${name}:[^;]*var\\(--wk-glass\\)`), `${name} gains contrast as the window clears`);
+  }
+});
+
+test('in the app, the repository heading lets the window through as the board\'s heads do', () => {
+  const shell = strip(fs.readFileSync(path.join(__dirname, '..', 'app-shell.css'), 'utf8'));
+  const head = '#wk-groups > .wk-group > .wk-head.repo';
+  assert.match(ruleOf(`[data-shell="app"] ${head}`, shell) || '', /var\(--app-head-fill\)/);
+  const material = ruleOf(`[data-shell="app"][data-app-background="material"] ${head}`, shell) || '';
+  assert.match(material, /var\(--app-solid\)/);
+  assert.match(material, /backdrop-filter:\s*var\(--app-blur\)/);
 });
 
 test('the count of a hub that heads a group is as wide as the fold that takes its place on hover', () => {

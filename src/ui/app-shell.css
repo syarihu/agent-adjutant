@@ -112,6 +112,16 @@
     color-mix(in srgb, var(--md-sys-color-warning-container) 18%, var(--md-sys-color-surface)) calc(var(--app-solid) * 100%),
     color-mix(in srgb, var(--md-sys-color-warning-container) 18%, transparent));
 }
+/* 「いまの仕事」's repository heading stays put over its rows in the same way. It sits in the list column, a veil over the window's fill,
+   so the column's veil is laid over its own fill and the heading reads as the column at rest. */
+[data-shell="app"] #wk-groups > .wk-group > .wk-head.repo {
+  background: linear-gradient(var(--app-veil) 0 0), color-mix(in srgb, var(--md-sys-color-surface) var(--app-head-fill), transparent);
+}
+[data-shell="app"][data-app-background="material"] #wk-groups > .wk-group > .wk-head.repo {
+  background: linear-gradient(var(--app-veil) 0 0), color-mix(in srgb, var(--md-sys-color-surface) calc(var(--app-solid) * 100%), transparent);
+  -webkit-backdrop-filter: var(--app-blur);
+  backdrop-filter: var(--app-blur);
+}
 [data-shell="app"][data-app-background="material"] .parent-head {
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) calc(var(--app-solid) * 100%), var(--app-veil));
   -webkit-backdrop-filter: var(--app-blur);
