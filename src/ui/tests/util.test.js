@@ -259,3 +259,54 @@ test('a link with a bracketed host, state[]=open in a line and nested brackets a
     assert.ok(Date.now() - started < 5000, `${line.slice(0, 12)}: ${Date.now() - started} ms`);
   }
 });
+
+test('md with autolink makes a bare http(s) address a link that opens outside the board, and md without it does not', () => {
+  const a = url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+  assert.strictEqual(md('see https://github.com/o/r/pull/12', { autolink: true }), `<p>see ${a('https://github.com/o/r/pull/12')}</p>`);
+  assert.strictEqual(md('see https://github.com/o/r/pull/12'), '<p>see https://github.com/o/r/pull/12</p>');
+  assert.ok(md('- http://localhost:8080/x?a=1&b=2', { autolink: true }).includes(a('http://localhost:8080/x?a=1&amp;b=2')));
+});
+
+test('autolink leaves out the punctuation that ends a sentence after an address', () => {
+  const { mdAutoLinks } = ctx;
+  const a = url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+  const u = 'https://example.com/a';
+  for (const tail of ['.', ',', ':', ';', '!', '?', ')', '。', '、', '）', '」', '』', '】']) {
+    assert.strictEqual(mdAutoLinks(`${u}${tail} next`), `${a(u)}${tail} next`, tail);
+  }
+  assert.strictEqual(mdAutoLinks(`(${u}).`), `(${a(u)}).`);
+  assert.strictEqual(mdAutoLinks(`${u}を見て`), `${a(u)}を見て`);
+  assert.strictEqual(mdAutoLinks('https://en.wikipedia.org/wiki/Foo_(bar)'), a('https://en.wikipedia.org/wiki/Foo_(bar)'));
+  assert.strictEqual(mdAutoLinks(`&quot;${u}&quot;`), `&quot;${a(u)}&quot;`);
+});
+
+test('autolink keeps an address in a code span, a code block or a link already made from [text](url) as it is', () => {
+  const a = url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+  assert.strictEqual(md('run `curl https://example.com/x`', { autolink: true }), '<p>run <code>curl https://example.com/x</code></p>');
+  assert.strictEqual(md('```\nhttps://example.com/x\n```', { autolink: true }), '<pre><code class="">https://example.com/x</code></pre>');
+  assert.strictEqual(md('[PR](https://example.com/p/1) and https://example.com/p/2', { autolink: true }),
+    `<p><a href="https://example.com/p/1" target="_blank" rel="noopener noreferrer">PR</a> and ${a('https://example.com/p/2')}</p>`);
+  assert.strictEqual(md('[https://example.com/p/1](https://example.com/p/1)', { autolink: true }),
+    '<p><a href="https://example.com/p/1" target="_blank" rel="noopener noreferrer">https://example.com/p/1</a></p>');
+});
+
+test('autolink makes only http and https links', () => {
+  const { mdAutoLinks } = ctx;
+  for (const s of ['ftp://example.com/x', 'javascript:alert(1)', 'file:///etc/passwd', 'mailto:a@example.com', 'xhttps://example.com',
+    'https://', 'https://.', 'data:text/html,https']) {
+    assert.strictEqual(mdAutoLinks(s), s, s);
+  }
+});
+
+test('autolink keeps the ; of an address ending in &, and a long run of ) after an address takes time in proportion to its length', () => {
+  const { mdAutoLinks } = ctx;
+  const esc = vm.runInContext('esc', ctx);
+  assert.strictEqual(mdAutoLinks(esc('https://x.com/?a=1&')), '<a href="https://x.com/?a=1&amp;" target="_blank" rel="noopener noreferrer">https://x.com/?a=1&amp;</a>');
+  assert.strictEqual(mdAutoLinks(esc('https://x.com/?a=1&.')), '<a href="https://x.com/?a=1&amp;" target="_blank" rel="noopener noreferrer">https://x.com/?a=1&amp;</a>.');
+  for (const tail of [')', ']', '.', ').']) {
+    const started = Date.now();
+    const out = mdAutoLinks(`https://a${tail.repeat(200000)}`);
+    assert.ok(out.startsWith('<a href="https://a"'), out.slice(0, 40));
+    assert.ok(Date.now() - started < 2000, `${tail}: ${Date.now() - started} ms`);
+  }
+});
