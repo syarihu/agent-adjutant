@@ -420,10 +420,10 @@ function personaChatMessageHtml(item, { persona, token = '', me = null } = {}) {
   let content = '';
 
   if (isUser) {
-    content = `<div class="pc-prompt-text">${esc(e.text ?? '')}</div>`
+    content = `<div class="pc-prompt-text">${mdAutoLinks(esc(e.text ?? ''))}</div>`
       + (item.pending ? '<div class="pc-pending-meta"><span class="pc-pending-tag">送信済み</span></div>' : '');
   } else {
-    content = `<div class="pc-reply-body body">${md(e.text ?? '')}</div>`;
+    content = `<div class="pc-reply-body body">${md(e.text ?? '', { autolink: true })}</div>`;
   }
 
   const rowCls = `pc-row pc-msg ${item.grouped ? 'pc-msg-cont' : 'pc-msg-head'} ${isUser ? 'pc-user' : 'pc-agent'}`

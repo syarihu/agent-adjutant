@@ -699,3 +699,14 @@ test('personaChatListHtml shows the GitHub login and escaped avatar on user rows
   assert.ok(evil.includes('src="https://a/x&quot; onerror=&quot;alert(1)"'));
   assert.ok(!evil.includes(' onerror="alert(1)"'));
 });
+
+test('a bare http(s) address in a reply or in a message the person sent, the pending one included, is a link that opens outside the board', () => {
+  const link = '<a href="https://github.com/o/r/issues/1" target="_blank" rel="noopener noreferrer">https://github.com/o/r/issues/1</a>';
+  const msg = (speaker, text, extra = {}) => api.personaChatMessageHtml({ speaker, entry: { text }, time: '10:00', ...extra }, { persona });
+  assert.ok(msg('agent', 'filed https://github.com/o/r/issues/1.').includes(`${link}.`));
+  assert.ok(msg('user', 'look at https://github.com/o/r/issues/1。').includes(`${link}。`));
+  assert.ok(msg('user', 'look at https://github.com/o/r/issues/1', { pending: true }).includes(link));
+  assert.ok(msg('agent', '`https://github.com/o/r/issues/1`').includes('<code>https://github.com/o/r/issues/1</code>'));
+  const unsafe = msg('user', '<b>https://example.com/"onmouseover="x</b>');
+  assert.ok(!unsafe.includes('<b>') && !/href="[^"]*"onmouseover/.test(unsafe), unsafe);
+});

@@ -97,6 +97,36 @@ function mdLinks(text) {
   return out + text.slice(from);
 }
 
+/* A bare `http://` or `https://` address in escaped HTML made into a link that opens outside the board. Only the text between tags is read:
+   a tag, and what an `<a>` or a `<code>` holds (a code span, a code block, a link already made from `[text](url)`), are kept as they are. The
+   address runs over the characters an address is written with in ASCII (`&amp;` stands for `&`; `&lt;`, `&quot;` and `&#39;` end it, as a
+   character outside ASCII does, so the Japanese full stop or a closing bracket right after it is not taken). A `.`, `,`, `:`, `;`, `!` or
+   `?` at its end, and a `)` or `]` there that closes nothing opened inside it, end the sentence rather than the address and are left out. */
+const AUTO_LINK_SKIP_RE = /(<a\b[^>]*>[\s\S]*?<\/a>|<code\b[^>]*>[\s\S]*?<\/code>|<[^>]*>)/;
+const AUTO_LINK_URL_RE = /(?<![A-Za-z0-9])https?:\/\/(?:[A-Za-z0-9\-._~:/?#[\]@!$*+,;=%()]|&amp;)+/g;
+// The brackets are counted once and the end walked back in one pass, so a long run of `)` costs no more than its length. The `;` of a
+// trailing `&amp;` belongs to the `&`, not to the sentence.
+function mdAutoLinkTrim(url) {
+  const count = c => url.split(c).length - 1;
+  const left = { ')': count(')') - count('('), ']': count(']') - count('[') };
+  let end = url.length;
+  for (;;) {
+    const last = url[end - 1];
+    if (last === ';' && url.endsWith('&amp;', end)) return url.slice(0, end);
+    if ('.,:;!?'.includes(last)) { end--; continue; }
+    if (left[last] > 0) { left[last]--; end--; continue; }
+    return url.slice(0, end);
+  }
+}
+function mdAutoLinks(html) {
+  if (!html.includes('http')) return html;
+  return html.split(AUTO_LINK_SKIP_RE).map((part, i) => i % 2 ? part : part.replace(AUTO_LINK_URL_RE, (found) => {
+    const url = mdAutoLinkTrim(found);
+    if (!/^https?:\/\/[A-Za-z0-9]/.test(url)) return found;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${found.slice(url.length)}`;
+  })).join('');
+}
+
 /* Whether `raw` closes a fenced code block opened with `n` backticks: a run of at least as many and nothing else, as CommonMark has it. */
 function mdFenceCloses(raw, n) {
   const m = /^[ \t]*(`{3,})[ \t]*$/.exec(raw);
@@ -135,7 +165,8 @@ function mdCells(inner) {
    horizontal rules, links, and inline decorations (bold, italic, strikethrough, inline code).
    Escaping happens before parsing so untrusted HTML is never executed.
    `opts.labelItems` (off by default, so every other caller draws what it always did) splits a list item that reads `label: text` or
-   `**label** text` into a label and a description on its own line, so a list of long explanations does not read as one wall of text. */
+   `**label** text` into a label and a description on its own line, so a list of long explanations does not read as one wall of text.
+   `opts.autolink` (off by default) also makes a bare `http://` or `https://` address a link (mdAutoLinks), as a chat message wants. */
 function md(src, opts = {}) {
   if (!src) return '';
   const lines = esc(src).split('\n');
@@ -359,7 +390,7 @@ function md(src, opts = {}) {
   // A fence left open (a message cut short) is drawn where it began, inside its list item when it is in one.
   if (inCode) html += `<pre><code class="${codeLang}">${codeContent.join('\n')}</code></pre>`;
   closeAll();
-  return html;
+  return opts.autolink ? mdAutoLinks(html) : html;
 }
 
 /* What md() would draw, as plain text for places that show one line: the markers it reads are dropped, lines that only
