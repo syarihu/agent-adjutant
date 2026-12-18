@@ -1,6 +1,9 @@
 /* ── Experimental chat view for persona sessions: the page's half (the pure half is persona-chat.js) ─────────────────────────────
-   When `prefs.personaChat` is on and the selected session has a persona with a character, this view covers `.wk-term-stage` below
-   `#wk-term-ask` (leaving the terminal and PTY untouched, and keeping `#wk-term-host` inert while open). It polls
+   When `prefs.personaChat` is on and the selected session has a persona with a character, this view is shown in the terminal's place
+   in the middle pane: it fills `.wk-term-stage` below `#wk-term-ask`, and the terminal, its buttons and the persona bar under it are
+   hidden but keep their boxes (persona-chat.css), so the terminal and its PTY keep running at the same size; `#wk-term-host` is inert
+   while it is shown. The session's heading (`#wk-term-head`) is the chat's heading too: the right end of its first row switches
+   between the two (「ターミナル」 while the chat is shown, 「チャット」 while the terminal is, when the chat is available). It polls
    `GET /api/sessions/<id>/talk?after=<n>` every 3 seconds while open and visible, merges entries per `${board}/${sessionId}` key,
    and sends messages through `workSendCore` (`work-term-view.js`). Loaded after `persona-talk-view.js`. */
 
@@ -65,12 +68,10 @@ function pcAvailability(sel, s) {
   return { persona, name, character };
 }
 
-/* Toggles `inert` on the hidden terminal host and the covered persona bar so neither clicks nor Tab reach them while the chat is open. */
+/* Toggles `inert` on the hidden terminal host, its buttons and the persona bar so neither clicks nor Tab reach them while the chat is
+   shown in their place. */
 function pcSetInert(on) {
-  const host = wk('wk-term-host');
-  if (host) host.toggleAttribute('inert', on);
-  const bar = wk('wk-term-persona');
-  if (bar) bar.toggleAttribute('inert', on);
+  for (const id of ['wk-term-host', 'wk-term-fabs', 'wk-term-persona']) wk(id)?.toggleAttribute('inert', on);
 }
 
 /* Keeps the chat header clear of `#wk-term-ask` when questions slide down over the stage. Never resizes `#wk-term-host`. */
@@ -275,6 +276,39 @@ function clearPersonaChat() {
   return false;
 }
 
+/* What the heading's switch between the terminal and the chat says (my-work.js): 'chat' while the chat is shown, 'term' while the
+   terminal is and the chat could be opened for this session, '' when there is no chat to switch to. */
+function personaChatHeadMode() {
+  if (pcShell) return 'chat';
+  return personaChatTakesBar() ? 'term' : '';
+}
+
+/* The switch between the terminal and the chat when a press makes it (not a selection, whose whole middle changes anyway). Going to
+   the chat, the chat rises in while the terminal fades out under it: the terminal is already `visibility: hidden` by then, and the
+   keyframes hold it visible until they end. Only the conversation fades in: the composer, which takes the keyboard as the chat opens,
+   only moves, so its focus ring is never under the fade (motion.js). Going back, the terminal, its buttons and the persona bar fade in
+   together; the chat goes at once, as closing does elsewhere (motion.css). A decelerating curve (M3's emphasized decelerate, as the menus in motion.css) over 420ms, so the change is followed
+   by the eye. `motionAnimate` does nothing with reduced motion asked for. Neither changes a box, so the terminal keeps its size. */
+const PC_SWITCH_MS = 420;
+function pcSwitchMotion(toChat) {
+  if (typeof motionAnimate !== 'function') return;
+  const host = wk('wk-term-host');
+  const opts = { duration: PC_SWITCH_MS, easing: 'cubic-bezier(.05, .7, .1, 1)' };
+  if (toChat) {
+    motionAnimate(pcEl()?.querySelector('.pc'), [{ transform: 'translateY(16px)' }, { transform: 'none' }], opts);
+    motionAnimate(pcEl()?.querySelector('.pc-body'), [{ opacity: 0 }, { opacity: 1 }], opts);
+    motionAnimate(host, [{ visibility: 'visible', opacity: 1 }, { visibility: 'visible', opacity: 0 }], opts);
+  } else {
+    motionAnimate(host, [{ opacity: 0, transform: 'translateY(-12px)' }, { opacity: 1, transform: 'none' }], opts);
+    for (const id of ['wk-term-fabs', 'wk-term-persona']) motionAnimate(wk(id), [{ opacity: 0 }, { opacity: 1 }], opts);
+  }
+}
+
+/* Draws the middle again after the chat was opened or closed from a press, so the heading's switch follows. */
+function pcRedrawHead() {
+  if (typeof renderWorkTerm === 'function') renderWorkTerm();
+}
+
 /* Whether pressing the persona bar should open the chat view instead of the bar's slide-up panel. */
 function personaChatTakesBar() {
   return !!pcAvail && !!prefs.personaChat && !!workTerm.term && `${workTerm.board}/${workTerm.sessionId}` === pcAvail.key;
@@ -284,7 +318,11 @@ function personaChatTakesBar() {
 function personaChatOpen() {
   if (!personaChatTakesBar()) return false;
   pcClosedKey = null;
-  return pcMountOrUpdate({ fromSelection: false, focusComposer: true });
+  const was = !!pcShell;
+  const opened = pcMountOrUpdate({ fromSelection: false, focusComposer: true });
+  pcRedrawHead();
+  if (opened && !was) pcSwitchMotion(true);
+  return opened;
 }
 
 /* Closes the chat view for the current session, keeping it closed until another session is selected or the bar is pressed,
@@ -293,6 +331,8 @@ function personaChatClose() {
   if (!pcShell) return false;
   pcClosedKey = pcShell.key;
   pcUnmountShell();
+  pcRedrawHead();
+  pcSwitchMotion(false);
   if (workTerm.ended == null) workTerm.term?.focus();
   return true;
 }
@@ -387,7 +427,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
    A disconnected terminal disables the input box and the send button; while the terminal is asking only the send button is
    disabled, so a draft can still be written (Enter then sends nothing: `personaChatSend` checks the button).
    Renders the notice before disabling so focus leaving a disabled control has somewhere to go: the input box when it stays
-   enabled, else 「ターミナルを開く」 (else the close button). */
+   enabled, else 「ターミナルを開く」 (else the conversation). */
 function pcSyncSend() {
   const el = pcEl();
   if (!el || !pcShell || !pcAvail || workSending) return;
@@ -413,7 +453,7 @@ function pcSyncSend() {
   const losing = (box && !box.disabled && lockInput && active === box)
     || (sendBtn && !sendBtn.disabled && disableSend && active === sendBtn);
   if (losing) {
-    const target = (!lockInput && box) || notice?.querySelector('[data-pc-open-term]') || el.querySelector('[data-pc-close]');
+    const target = (!lockInput && box) || notice?.querySelector('[data-pc-open-term]') || el.querySelector('.pc-list');
     target?.focus({ preventScroll: true });
   }
   if (box && box.disabled !== lockInput) box.disabled = lockInput;
@@ -438,7 +478,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
     moveFocus = focusComposer || !!host?.contains(active) || (fromSelection && (!active || active === document.body));
     pcStopPoll();
     ++pcPollGen;
-    el.innerHTML = personaChatShellHtml({ persona, token: TOKEN, key, id: PC_ID });
+    el.innerHTML = personaChatShellHtml({ persona, key, id: PC_ID });
     const box = el.querySelector('.pc-input');
     if (box) box.value = workSendDrafts.get(key) || '';
     pcShell = {
@@ -447,8 +487,6 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       sessionId,
       draftKey: key,
       name,
-      iconHtml: null,
-      stateWord: '',
       listHtml: null,
       noticeHtml: null,
       stickBottom: true,
@@ -466,24 +504,10 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
 
   const pc = el.querySelector('.pc');
   const st = stateNow();
-  const stateName = sessionState(s, st);
-  const stateWord = STATE_LABEL[stateName] || '';
-  if (pc.dataset.state !== stateName) pc.dataset.state = stateName;
+  const stateWord = STATE_LABEL[sessionState(s, st)] || '';
   const regionLabel = personaChatLabel(name, stateWord);
   if (pc.getAttribute('aria-label') !== regionLabel) pc.setAttribute('aria-label', regionLabel);
-
-  const headName = pc.querySelector('.pc-head-name');
-  if (headName && headName.textContent !== name) headName.textContent = name;
-  const wordEl = pc.querySelector('.pc-state-word');
-  if (wordEl && wordEl.textContent !== stateWord) wordEl.textContent = stateWord;
-  const iconHtml = personaChatAgentAvatarHtml(persona, TOKEN, 28);
-  if (pcShell.iconHtml !== iconHtml) {
-    pcShell.iconHtml = iconHtml;
-    const avaEl = pc.querySelector('[data-pc-head-ava]');
-    if (avaEl) avaEl.innerHTML = iconHtml;
-  }
   pcShell.name = name;
-  pcShell.stateWord = stateWord;
 
   const box = pc.querySelector('.pc-input');
   const hint = personaChatPlaceholder(name);
@@ -500,7 +524,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
   if (mountedNow) {
     pcPollNow();
     if (moveFocus) {
-      const target = box && !box.disabled ? box : pc.querySelector('[data-pc-close]');
+      const target = box && !box.disabled ? box : pc.querySelector('.pc-list');
       target?.focus({ preventScroll: true });
     }
   }
@@ -574,13 +598,22 @@ async function personaChatSend() {
 const personaChatSendSafely = () => personaChatSend()
   .catch(err => note('ターミナルに送る', true, `${err?.message || err}。下書きは残してあります`));
 
-/* Wire delegated listeners once onto `#wk-term-chat` and global visibility/ask-height observers. */
+/* Wire delegated listeners once onto `#wk-term-chat` and the heading's way back to the terminal, and global visibility/ask-height observers. */
 (() => {
   const root = pcEl();
   if (!root) return;
 
+  // The switch at the right end of the session's heading. A chat that went away on its own (a poll found the session gone) has
+  // already left the heading to be drawn again: a press that finds nothing to switch then only does that.
+  wk('wk-term-head')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-pc-view]');
+    if (!b) return;
+    const done = b.dataset.pcView === 'chat' ? personaChatOpen() : personaChatClose();
+    if (!done) pcRedrawHead();
+  });
+
   root.addEventListener('click', e => {
-    if (e.target.closest('[data-pc-close], [data-pc-open-term]')) return void personaChatClose();
+    if (e.target.closest('[data-pc-open-term]')) return void personaChatClose();
     const sendBtn = e.target.closest('[data-pc-send]');
     if (sendBtn && !sendBtn.disabled) return void personaChatSendSafely();
     const jump = e.target.closest('[data-pc-jump]');

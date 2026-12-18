@@ -1596,30 +1596,44 @@ function setWorkTermPart(name, el, html) {
   el.innerHTML = html;
 }
 
-/* The title and the line under it. A worker's line says its branch, agent and model, its state in one word, and the task; `agent` is
-   that session as the board lists it, and `stateWord` its state ('' for none, and for a hub, whose status line says it). */
-function workTermTitleHtml(sel, free = null, agent = '', stateWord = '', agentTip = '') {
+/* The heading's parts for what is selected, or null when there is nothing to head: `ava`, the persona's icon ('' with none); `title`, the
+   title (`.wk-term-title`, whose text dialogs reuse, so nothing else goes in it); `line`, the persona's name under the title; `picked`, the
+   拾った pill, which follows the state on that line; `meta`, the mono line of the second row (the repository, the branch, the agent and model, the task id; for a session
+   with no task its worktree; for a parent's hub its key). `agent` is the session as the board lists it, `agentTip` its long form. The
+   state is not here: workTermHeadHtml puts it on the line. */
+function workTermTitleHtml(sel, free = null, agent = '', agentTip = '') {
   const agentHtml = agent
     ? (agentTip && agentTip !== agent ? `<span title="${esc(agentTip)}">${esc(agent)}</span>` : esc(agent))
     : '';
   const joinSub = parts => parts.filter(Boolean).join(' · ');
+  const ava = persona => {
+    const icon = personaIconHtml(persona, TOKEN, 44);
+    return icon ? `<span class="wk-hd-ava" title="${esc(PERSONA_TIP)}">${icon}</span>` : '';
+  };
+  const nameOf = persona => personaName(persona) ? `<span class="persona-name wk-hd-name">${esc(personaName(persona))}</span>` : '';
   if (!sel && free) {
     const label = sessionLabel(free);
-    const sub = joinSub([free.branch && esc(free.branch), agentHtml, stateWord && esc(stateWord), free.worktree && esc(baseName(free.worktree))]);
-    return `<div class="wk-term-title">${esc(label.text)}</div><div class="wk-term-sub">${sub}</div>`;
+    const meta = joinSub([free.branch && esc(free.branch), agentHtml, free.worktree && esc(baseName(free.worktree))]);
+    return { ava: '', title: `<div class="wk-term-title">${esc(label.text)}</div>`, line: '', picked: '', meta };
   }
-  if (!sel) return '';
+  if (!sel) return null;
   if (sel.parent) {
     const p = sel.parent;
-    return `<div class="wk-term-title">${esc(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`)}</div><div class="wk-term-sub">${personaHtml(sel.persona, TOKEN)}${esc(p.key)} · この親 Issue を動かしている hub</div>`;
+    return {
+      ava: ava(sel.persona),
+      title: `<div class="wk-term-title">${esc(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`)}</div>`,
+      line: nameOf(sel.persona),
+      picked: '',
+      meta: joinSub([sel.repo?.nwo && esc(sel.repo.nwo), esc(p.key), 'この親 Issue を動かしている hub']),
+    };
   }
   const r = sel.row;
   const data = { now: work.doc?.now, repo: sel.repo.nwo, hubs: sel.repo.hubs || [], sessions: [] };
   const title = r.task?.title || (r.session ? sessionLabel(r.session, false, data).text : r.task?.id || '');
-  const sub = joinSub([personaHtml(r.persona, TOKEN), r.session?.branch && esc(r.session.branch), agentHtml, stateWord && esc(stateWord), r.task?.id && esc(r.task.id), sel.repo.nwo && esc(sel.repo.nwo)]);
-  // In the sub line: the title's text is reused as the title of dialogs (work-term-view.js), which must not read 拾った.
+  const meta = joinSub([sel.repo.nwo && esc(sel.repo.nwo), r.session?.branch && esc(r.session.branch), agentHtml, r.task?.id && esc(r.task.id)]);
+  // On the line, not in the title: the title's text is reused as the title of dialogs (work-term-view.js), which must not read 拾った.
   const picked = r.task ? pickedUpPillHtml(r.task) : '';
-  return `<div class="wk-term-title">${esc(title)}</div><div class="wk-term-sub">${picked}${sub}</div>`;
+  return { ava: ava(r.persona), title: `<div class="wk-term-title">${esc(title)}</div>`, line: nameOf(r.persona), picked, meta };
 }
 
 /* The parent a selection is about, with its repository, or null: the parent itself (`parent:<key>`), or a hub's row when that hub is a
@@ -1662,20 +1676,21 @@ function workTermMoreItems(s) {
    clicked in work-term-view.js; the answered questions are the strip's, side-tools-view.js). `own` is the session as the board lists it, `hub` the hub when the row is one. */
 function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null) {
   const headSession = own || sel?.session || free;
-  const agent = sessionAgentLabel(headSession);
-  const agentTip = sessionAgentTip(headSession);
-  const stateWord = own && own.kind !== 'hub' ? STATE_LABEL[sessionState(own)] || '' : '';
-  let main = workTermTitleHtml(sel, free, agent, stateWord, agentTip);
-  if (!main) return '';
+  const parts = workTermTitleHtml(sel, free, sessionAgentLabel(headSession), sessionAgentTip(headSession));
+  if (!parts) return '';
+  const stateName = own && own.kind !== 'hub' ? sessionState(own) : '';
+  const stateWord = STATE_LABEL[stateName] || '';
+  const state = stateWord ? `<span class="wk-hd-state" data-state="${esc(stateName)}"><i aria-hidden="true"></i>${esc(stateWord)}</span>` : '';
+  let main = parts.title + `<div class="wk-hd-line">${parts.line}${state}${parts.picked}${task ? ghHeadLinksHtml(task) : ''}</div>`;
   if (hub) {
     const hs = hubSessionOf(hub);
     const [text, cls] = hubStatusOf(hub, hs);
     main += workHubStatusLineHtml(text, cls, hubCountsOf(hub));
   }
   const linked = !!own && linkedWorktree(own);
-  // A task's Issue and PR open on GitHub, as the panel's head has them.
+  // The panel's AI 下読み: whether the heading offers to ask for it or to see it.
   taskRead.headMode = task ? taskReadHeadMode(task, taskRead.key === taskReadKey(task) ? taskRead.doc : null, othersNowEst(), prStateOf(task)) : '';
-  const acts = (task ? ghHeadLinksHtml(task) : '') + workTermHeadActsHtml({
+  const acts = workTermHeadActsHtml({
     task: !!task, ownRead: taskRead.headMode, parent: !!workSelectedParent(sel), hub: !!hub, ide: linked,
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
@@ -1683,7 +1698,13 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
   })
     // The ⋯ menu is the last item of the row.
     + workTermMoreHtml(workTermMoreItems(own));
-  return acts ? `<div class="wk-head-main">${main}</div><span class="wk-head-acts">${acts}</span>` : main;
+  // The switch between the terminal and the persona chat view, at the right end of the first row (persona-chat-view.js).
+  const view = typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '';
+  const top = `<div class="wk-hd-top">${parts.ava}<div class="wk-hd-main">${main}</div>${view ? workTermViewSwitchHtml(view) : ''}</div>`;
+  const second = parts.meta || acts
+    ? `<div class="wk-hd-meta"><div class="wk-term-sub">${parts.meta}</div>${acts ? `<span class="wk-hd-acts">${acts}</span>` : ''}</div>`
+    : '';
+  return `<div class="wk-hd">${top}${second}</div>`;
 }
 
 /* Over the terminal whose connection ended while its session is still there: why it is covered, and the way back. */
@@ -1757,13 +1778,21 @@ function drawWorkTerm() {
   const moreOpen = !!moreMenu && !moreMenu.hidden && workHeadFor === headFor;
   workHeadFor = headFor;
   const moreFocus = moreOpen ? document.activeElement?.closest?.('#wk-term-head [data-wk-more-act]')?.dataset.wkMoreAct : null;
-  // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button) is put back on the
+  // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button, 「ターミナル」 / 「チャット」) is put back on the
   // same button of the new heading, if it has one. (A choice in the ⋯ menu is put back below.)
   const held = document.activeElement?.closest?.('#wk-term-head button');
   const heldAt = !held ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
-    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : null;
-  setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
-  if (heldAt && !held.isConnected) wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
+    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcView != null ? '[data-pc-view]' : null;
+  const drawHead = () => setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
+  const chatMode = () => (typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '');
+  const chatAtHead = chatMode();
+  const restoreHeld = () => {
+    if (heldAt && !held.isConnected && !wk('wk-term-head').contains(document.activeElement)) {
+      wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
+    }
+  };
+  drawHead();
+  restoreHeld();
   // The strip's panels are told the selection: the open one draws it, and a hidden one keeps its count.
   sideToolsSync(sideSelOf(task, ds || free));
   if (moreOpen && typeof openWorkMore === 'function' && wk('wk-term-head').querySelector('.wk-more-menu')?.hidden) {
@@ -1797,6 +1826,12 @@ function drawWorkTerm() {
               : workPlaceholderHtml(own);
   setWorkTermPart('ph', ph, stopped ? workHubStoppedBlock(hub) : text);
   renderWorkTermOverlays({ sel, own, task, hub, stopped });
+  // The overlays open or close the chat view, or make it available (a selection that opens it, a session that went away): the
+  // heading's switch between the terminal and the chat follows.
+  if (chatMode() !== chatAtHead) {
+    drawHead();
+    restoreHeld();
+  }
   // Sized while it was hidden, which a terminal skips: asked again now that it has a size.
   if (revealed) workTerm.term?.fit();
   ownReadDialogFollow();

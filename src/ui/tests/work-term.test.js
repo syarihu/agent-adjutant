@@ -31,7 +31,7 @@ run(read('my-work-clean.js'), 'my-work-clean.js');
 run(read('my-work-prompt.js'), 'my-work-prompt.js');
 run(read('work-term.js'), 'work-term.js');
 const api = vm.runInContext(
-  '({ workSendableText, workSendBody, workSendTooLong, workTermGatesOf, workTermAskHtml, workTermMergedHtml, workTermHeadActsHtml, workTermMoreHtml, workHubStatusLineHtml, workHubStoppedHtml, workStoppedHubShown, workTermFabsHtml, workSendParts })', ctx);
+  '({ workSendableText, workSendBody, workSendTooLong, workTermGatesOf, workTermAskHtml, workTermMergedHtml, workTermHeadActsHtml, workTermViewSwitchHtml, workTermMoreHtml, workHubStatusLineHtml, workHubStoppedHtml, workStoppedHubShown, workTermFabsHtml, workSendParts })', ctx);
 
 const keyOf = g => `s/${g.id}`;
 const ctxOf = g => ({ task: null, nwo: 'acme/widget', key: keyOf(g), issue: { number: '', url: '', hasBody: false } });
@@ -278,4 +278,12 @@ test('every line over the terminal has all its buttons in one group at its end, 
 test('a start check folded with nothing to press has no empty button group to leave a blank line under it', () => {
   const html = api.workTermAskHtml([dispatch], { ctxOf, keyOf, hub: true, foldAll: true, draftOf: () => 'wait' });
   assert.ok(html.includes('wk-ask-folded') && !html.includes('qc-quick-btns') && !html.includes('<button'));
+});
+
+test('the heading switch between the terminal and the chat says where a press goes, and is not a heading act', () => {
+  const back = api.workTermViewSwitchHtml('chat');
+  assert.ok(back.includes('data-pc-view="term"') && back.includes('ターミナル'));
+  const open = api.workTermViewSwitchHtml('term');
+  assert.ok(open.includes('data-pc-view="chat"') && open.includes('チャット'));
+  assert.ok(![back, open].some(h => h.includes('data-wk-term-act')));
 });

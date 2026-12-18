@@ -539,6 +539,62 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-term-sub { font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); font-family: var(--font-mono); overflow-wrap: anywhere; }
 /* The 拾った pill leads the sub line, which is mono: the pill keeps the page's own font and a gap from the text after it. */
 .wk-term-sub .m3-pill { font-family: var(--font-sans); margin-right: 6px; vertical-align: middle; }
+/* A session's heading in 「いまの仕事」 (my-work.js workTermHeadHtml) is two rows. The first: the persona's icon, the title with the line
+   under it (the name, the state, 拾った, the Issue and PR chips, a hub's status), and the switch between the terminal and the persona chat
+   at its right end. The second, under a rule: the mono line (the repository, the branch, the agent, the task id), cut to one line, and the
+   buttons at its right end, wrapping under it when the middle is narrow. */
+/* The heading is a step apart from the middle, as the tool window strip and the chat's composer are (`surface-container-low`; the
+   veil in the desktop app, app-shell.css). */
+.wk-term-head:has(> .wk-hd) { padding: 0; background: var(--md-sys-color-surface-container-low); }
+.wk-hd { display: flex; flex-direction: column; min-width: 0; }
+.wk-hd-top { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 12px 16px; }
+.wk-hd-ava {
+  flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; background: var(--md-sys-color-surface-container-highest);
+}
+.wk-hd-ava .persona-icon { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.wk-hd-ava svg.persona-icon { padding: 18%; box-sizing: border-box; }
+.wk-hd-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.wk-hd .wk-term-title { font-size: 15px; line-height: 1.35; }
+.wk-hd-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; color: var(--md-sys-color-on-surface-variant); }
+.wk-hd-line:empty { display: none; }
+.wk-hd-name { font-weight: 700; }
+.wk-hd-line .m3-pill { margin: 0; }
+/* The state as a pill with a dot, coloured as the state is elsewhere. */
+.wk-hd-state {
+  --wk-hd-tone: var(--md-sys-color-on-surface-variant);
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: var(--md-shape-corner-full);
+  font-size: 12px; font-weight: 700; color: var(--wk-hd-tone); background: color-mix(in srgb, var(--wk-hd-tone) 14%, transparent);
+}
+.wk-hd-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--wk-hd-tone); }
+.wk-hd-state:is([data-state="working"], [data-state="restarting"], [data-state="pending"]) { --wk-hd-tone: var(--md-sys-color-primary); }
+.wk-hd-state[data-state="waiting"] { --wk-hd-tone: var(--md-sys-color-warning); }
+.wk-hd-state:is([data-state="permission"], [data-state="failed"], [data-state="stopped"]) { --wk-hd-tone: var(--md-sys-color-error); }
+.wk-hd-state:is([data-state="done"], [data-state="idle"]) { --wk-hd-tone: var(--md-sys-color-success); }
+/* The Issue and PR links as chips on the line. */
+.wk-hd-line .tp-head-link {
+  padding: 2px 10px; font-size: 12px; font-weight: 600; gap: 4px;
+  background: transparent; color: var(--md-sys-color-on-surface-variant); border: 1px solid var(--md-sys-color-outline-variant);
+}
+.wk-hd-line .tp-head-link:hover { background: var(--wk-hover); color: var(--md-sys-color-on-surface); }
+.wk-hd-line .tp-head-link .material-symbols-outlined { font-size: 14px; }
+.wk-hd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px; border-top: 1px solid var(--md-sys-color-outline-variant); }
+.wk-hd-meta .wk-term-sub { flex: 1 1 240px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wk-hd-acts { flex: none; margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+/* The buttons of both rows are outlined, so they read as buttons over a translucent window as well. */
+:is(.wk-hd-acts, .wk-hd-top) .btn-m3-text {
+  padding: 5px 12px; font-size: 12.5px; border-radius: var(--md-shape-corner-sm);
+  border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);
+}
+:is(.wk-hd-acts, .wk-hd-top) .btn-m3-text:hover { background: var(--wk-hover); }
+:is(.wk-hd-acts, .wk-hd-top) .btn-m3-text .material-symbols-outlined { font-size: 16px; }
+.wk-hd-acts .wk-more-btn { padding: 5px 8px; }
+/* A rule between what opens something and closing the session. */
+.wk-hd-acts [data-wk-term-act="close"] { position: relative; margin-left: 9px; }
+.wk-hd-acts [data-wk-term-act="close"]::before {
+  content: ''; position: absolute; left: -9px; top: 15%; bottom: 15%; width: 1px; background: var(--md-sys-color-outline-variant);
+}
+.wk-view-switch { flex: none; }
 .wk-term-pane { flex: 1; min-height: 0; }
 /* What is laid over the terminal sits in the stage, over the host and out of the flow, so that the terminal's size is never theirs
    to change (work-term-view.js). The one thing in the flow is the persona bar's strip under the host (persona mode, below): it takes
