@@ -22,9 +22,50 @@ jobs:
       - name: Check
         run: make check
 
+  # Decides whether `app` runs. A macOS runner is often slow to come, so a pull request runs `app`
+  # only when it changes a file the app job reads, or this workflow. A push to main always runs it,
+  # to catch a break that comes from outside the tree (a new stable toolchain, for one).
+  # app/src-tauri is its own workspace with its own Cargo.lock; the one file outside app/ it reads
+  # is the root rustfmt.toml, which `cargo fmt` finds by walking up from app/src-tauri.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.paths.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The checkout is GitHub's merge of the PR into its base, so its first parent is the base
+      # it merged into and the diff is exactly what the merge brings in.
+      - name: Check changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo app=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # --no-renames lists both sides of a move, so moving a file out of app/ still counts.
+          # Kept in a variable: piping git diff into grep -q can kill git with SIGPIPE, which
+          # pipefail would turn into a failed match.
+          changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
+          if grep -qE '^(app/|rustfmt\.toml$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+            echo app=true >> "$GITHUB_OUTPUT"
+          else
+            echo app=false >> "$GITHUB_OUTPUT"
+          fi
+
   # The macOS app (app/src-tauri) is not part of the root package, so `make check` never sees it.
   # Lint only: bundling the .app is a local `make app`.
+  # Skipped by `if:` rather than left out by a paths filter, so the check reports as skipped,
+  # which branch protection counts as passing.
   app:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
