@@ -10,8 +10,9 @@
 //! from the rollout its payload names (`codex_limits_event`).
 
 use serde_json::Value;
-use std::collections::HashMap;
-use std::io::Read;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
@@ -22,13 +23,18 @@ use crate::infra::paths::{agy_config_dir_from, claude_config_dir_from, codex_hom
 use crate::infra::terminal::{ancestor_pid_matching, is_wake_line};
 use crate::registry::{
     self, AgentEvent, DrawnLimits, HookEvent, LAST_MESSAGE_WHOLE_CHARS, RateWindow,
-    StatusLineState, StatusLineSubagent,
+    StatusLineState, StatusLineSubagent, TurnText,
 };
 use crate::task::codex_rollout_limits;
 
 /// What is shown of a tool call or a notification: enough to tell what is going on, and a
 /// bounded size for the row that keeps it.
 const SHOWN_CHARS: usize = 80;
+
+/// How much of a Claude Code transcript is read from its end when collecting earlier assistant
+/// texts of the current turn. A long session's transcript can grow to many megabytes; the current
+/// turn sits at the tail, and reading a bounded suffix keeps every tool hook fast.
+const TRANSCRIPT_TAIL_BYTES: usize = 1024 * 1024;
 
 /// Process basenames considered an Antigravity agent when walking ancestors from `adj hook agy`.
 const AGY_PROCESS_NAMES: [&str; 2] = ["agy", "antigravity"];
@@ -216,6 +222,16 @@ fn claude_event(
         "SubagentStop" => HookEvent::SubagentStop,
         _ => HookEvent::Other(name),
     };
+    let agent_id = text(payload, "agent_id");
+    let turn_texts = match (&hook, agent_id.is_none(), text(payload, "transcript_path")) {
+        (HookEvent::Stop { .. }, true, Some(path)) => {
+            claude_transcript_turn_texts(Path::new(&path), true, last_message(payload).as_deref())
+        }
+        (HookEvent::PostToolUse | HookEvent::PostToolUseFailure, true, Some(path)) => {
+            claude_transcript_turn_texts(Path::new(&path), false, None)
+        }
+        _ => Vec::new(),
+    };
     let config_dir = claude_config_dir_from(config_dir, home)
         .to_string_lossy()
         .into_owned();
@@ -223,7 +239,7 @@ fn claude_event(
         agent: "claude".to_string(),
         session_id,
         hook,
-        agent_id: text(payload, "agent_id"),
+        agent_id,
         agent_type: text(payload, "agent_type"),
         cwd: text(payload, "cwd"),
         summary: tool_summary(payload),
@@ -231,6 +247,7 @@ fn claude_event(
             .and_then(|pid| pid.trim().parse::<u32>().ok())
             .filter(|pid| *pid > 0),
         config_dir: Some(config_dir),
+        turn_texts,
         at,
     })
 }
@@ -283,6 +300,7 @@ fn codex_event(
         summary: tool_summary(payload),
         pid: None,
         config_dir: Some(config_dir),
+        turn_texts: Vec::new(),
         at,
     })
 }
@@ -418,6 +436,7 @@ fn agy_event(
         summary: agy_tool_summary(payload),
         pid: pid.filter(|pid| *pid > 0),
         config_dir: Some(config_dir),
+        turn_texts: Vec::new(),
         at,
     })
 }
@@ -513,6 +532,7 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
         summary: None,
         pid: None,
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     }))
 }
@@ -597,6 +617,7 @@ fn agy_status_line(
         summary: None,
         pid: pid.filter(|pid| *pid > 0),
         config_dir: Some(config_dir),
+        turn_texts: Vec::new(),
         at,
     }))
 }
@@ -820,6 +841,193 @@ fn first_line(text: &str) -> String {
         .chars()
         .take(SHOWN_CHARS)
         .collect()
+}
+
+/// Read at most `TRANSCRIPT_TAIL_BYTES` from the end of `path` as UTF-8 text. When the read did
+/// not start at byte 0, drop the first (partial) line.
+/// Bytes that are not UTF-8 (such as a line still being written, cut inside a character) are
+/// replaced, so only the line holding them fails to parse. Returns `None` for missing,
+/// non-regular or unreadable files.
+fn read_transcript_tail(path: &Path) -> Option<String> {
+    // Not a FIFO or a device: opening one could block the hook that asked.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let cap = TRANSCRIPT_TAIL_BYTES as u64;
+    // One byte before the tail too: when that byte ends a line, the tail's first line is whole and
+    // dropping through the first line break keeps it.
+    let start = len.saturating_sub(cap + 1);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut buf = Vec::with_capacity((len - start) as usize);
+    file.take(cap + 1).read_to_end(&mut buf).ok()?;
+    let slice = if start > 0 {
+        let newline = buf.iter().position(|&b| b == b'\n')?;
+        &buf[newline + 1..]
+    } else {
+        &buf[..]
+    };
+    Some(String::from_utf8_lossy(slice).into_owned())
+}
+
+/// Whether a parsed Claude Code transcript line is a real user prompt (which starts a turn).
+/// Tool results, meta entries, and sidechain entries are not prompts.
+fn is_real_user_entry(value: &Value) -> bool {
+    if value.get("type").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    if value.get("isMeta").and_then(Value::as_bool) == Some(true)
+        || value.get("isSidechain").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    let Some(message) = value.get("message") else {
+        return false;
+    };
+    if message.get("role").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    match message.get("content") {
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Array(blocks)) => {
+            !blocks
+                .iter()
+                .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+                && blocks
+                    .iter()
+                    .any(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+        }
+        _ => false,
+    }
+}
+
+/// Collect the assistant text blocks of the current turn from the tail of a Claude Code
+/// transcript. The current turn starts after the last real user entry in the tail (or at the
+/// start of the tail when none appears). Each text carries an `id` from the entry's top-level
+/// `uuid` (suffixed with `#<n>`, the block's index within `content`, when the entry holds more
+/// than one non-blank text block).
+///
+/// When `drop_final_message` is true (for `Stop`), texts belonging to the turn's final assistant
+/// message are omitted because `Stop` carries them in `last_assistant_message` — but only when
+/// that final message is actually present in the transcript: for a `message.id`-grouped message,
+/// none of its entries may hold a `tool_use` block; for the no-`message.id` fallback, the last
+/// assistant entry must itself be a text entry with no `tool_use`. When the last message (or, without
+/// `message.id`, the last entry) holds a `tool_use`, only its texts equal to `final_text` (the
+/// payload's last message) are omitted.
+fn claude_transcript_turn_texts(
+    path: &Path,
+    drop_final_message: bool,
+    final_text: Option<&str>,
+) -> Vec<TurnText> {
+    let Some(tail) = read_transcript_tail(path) else {
+        return Vec::new();
+    };
+    let entries: Vec<Value> = tail
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let start = entries
+        .iter()
+        .rposition(is_real_user_entry)
+        .map_or(0, |pos| pos + 1);
+
+    struct LastAssistant {
+        msg_id: Option<String>,
+        has_text: bool,
+        has_tool_use: bool,
+    }
+
+    let mut collected: Vec<(Option<String>, TurnText)> = Vec::new();
+    let mut tool_use_msg_ids: HashSet<String> = HashSet::new();
+    let mut last_assistant: Option<LastAssistant> = None;
+    for entry in &entries[start..] {
+        if entry.get("type").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(message) = entry.get("message") else {
+            continue;
+        };
+        let msg_id = text(message, "id");
+        let uuid = text(entry, "uuid");
+        let at = entry
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(epoch_from_iso);
+        let Some(blocks) = message.get("content").and_then(Value::as_array) else {
+            last_assistant = Some(LastAssistant {
+                msg_id,
+                has_text: false,
+                has_tool_use: false,
+            });
+            continue;
+        };
+        let has_tool_use = blocks
+            .iter()
+            .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"));
+        if has_tool_use && let Some(id) = &msg_id {
+            tool_use_msg_ids.insert(id.clone());
+        }
+        let entry_texts: Vec<(usize, String)> = blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, block)| {
+                if block.get("type").and_then(Value::as_str) != Some("text") {
+                    return None;
+                }
+                let trimmed = block.get("text").and_then(Value::as_str)?.trim();
+                (!trimmed.is_empty()).then(|| {
+                    (
+                        idx,
+                        registry::cut_last_message(trimmed, LAST_MESSAGE_WHOLE_CHARS),
+                    )
+                })
+            })
+            .collect();
+        last_assistant = Some(LastAssistant {
+            msg_id: msg_id.clone(),
+            has_text: !entry_texts.is_empty(),
+            has_tool_use,
+        });
+        let multi_text = entry_texts.len() > 1;
+        for (idx, text) in entry_texts {
+            let id = uuid.as_ref().map(|u| match multi_text {
+                true => format!("{u}#{idx}"),
+                false => u.clone(),
+            });
+            collected.push((msg_id.clone(), TurnText { id, text, at }));
+        }
+    }
+
+    if drop_final_message && let Some(last) = last_assistant {
+        match last.msg_id {
+            Some(id) if !tool_use_msg_ids.contains(&id) => {
+                collected.retain(|(msg_id, _)| msg_id.as_deref() != Some(id.as_str()));
+            }
+            // The last message ran a tool, so the final one is not in the transcript yet, unless
+            // the turn ended on that message (cut short): then `Stop` carries its text itself.
+            Some(id) => collected.retain(|(msg_id, item)| {
+                msg_id.as_deref() != Some(id.as_str()) || Some(item.text.as_str()) != final_text
+            }),
+            None if last.has_text && !last.has_tool_use => {
+                collected.pop();
+            }
+            None => {
+                if last.has_text
+                    && collected.last().map(|(_, item)| item.text.as_str()) == final_text
+                {
+                    collected.pop();
+                }
+            }
+        }
+    }
+
+    collected.into_iter().map(|(_, item)| item).collect()
 }
 
 #[cfg(test)]

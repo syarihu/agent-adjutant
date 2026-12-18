@@ -15,6 +15,7 @@ fn event(hook: HookEvent, at: i64) -> AgentEvent {
         summary: None,
         pid: None,
         config_dir: None,
+        turn_texts: Vec::new(),
         at,
     }
 }

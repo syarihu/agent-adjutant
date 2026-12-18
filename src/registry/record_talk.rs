@@ -1,7 +1,9 @@
-//! Recording a session's conversation log (prompts, notices, tool runs, and replies) alongside its row.
+//! Recording a session's conversation log (prompts, notices, tool runs, and replies — including
+//! earlier assistant texts of the turn carried on tool and stop events) alongside its row.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use std::path::Path;
 
 use super::store::{agent_talk_path, read_agent_talk, write_agent_talk};
@@ -135,13 +137,23 @@ pub(crate) fn is_notice_prompt(text: &str) -> bool {
         || trimmed.starts_with("<agent-message>")
 }
 
-/// Append `event` to the session's conversation log when it carries a prompt, notice, tool run, or
-/// reply of the session itself. Called from `record_agent_event_with` while the row's lock is held.
+/// Append `event` to the session's conversation log when it carries earlier turn texts, a prompt,
+/// a notice, a tool run, or a reply of the session itself. For `PostToolUse`, `PostToolUseFailure`
+/// and `Stop`, any unseen `turn_texts` are appended as `Reply` entries ahead of the event's own
+/// entry in one write (deduped by `"source"` in `other` when the text carries an `id`, or by
+/// non-failed reply text and timestamp window otherwise). Called from `record_agent_event_with`
+/// while the row's lock is held.
 pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String> {
     if from_subagent(event) {
         return Ok(());
     }
-    let Some((kind, text, failed, notice)) = (match &event.hook {
+    let turn_texts = match &event.hook {
+        HookEvent::PostToolUse | HookEvent::PostToolUseFailure | HookEvent::Stop { .. } => {
+            event.turn_texts.as_slice()
+        }
+        _ => &[],
+    };
+    let own = match &event.hook {
         HookEvent::UserPromptSubmit {
             typed: true,
             prompt,
@@ -167,44 +179,135 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
             non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, true, None))
         }
         _ => None,
-    }) else {
-        return Ok(());
     };
+    let has_turn_texts = turn_texts.iter().any(|item| !item.text.trim().is_empty());
+    if !has_turn_texts && own.is_none() {
+        return Ok(());
+    }
 
     let path = agent_talk_path(root, &event.session_id);
     let raw_existing = read_agent_talk(&path)?;
+    let existing_bytes = raw_existing.as_deref().map_or(0, str::len);
     let existing = raw_existing.as_deref().map_or_else(Vec::new, scan_talk);
 
-    // A repeated Stop for the same turn carries the same reply text and failure flag.
-    // Parse only the last kept line as a full `TalkEntry`; an unknown kind is simply not a match.
-    if kind == TalkKind::Reply
-        && existing
-            .last()
-            .and_then(|last| serde_json::from_str::<TalkEntry>(last.raw).ok())
-            .is_some_and(|last| {
-                last.kind == TalkKind::Reply && last.text == text && last.failed == failed
-            })
-    {
+    struct PendingEntry {
+        kind: TalkKind,
+        text: String,
+        failed: bool,
+        notice: Option<NoticeKind>,
+        source: Option<String>,
+    }
+
+    let mut pending: Vec<PendingEntry> = Vec::new();
+    if has_turn_texts {
+        let mut seen_sources: HashSet<String> = HashSet::new();
+        let mut seen_replies: Vec<(String, i64)> = Vec::new();
+        for line in &existing {
+            let Ok(entry) = serde_json::from_str::<TalkEntry>(line.raw) else {
+                continue;
+            };
+            if let Some(source) = entry.other.get("source").and_then(Value::as_str) {
+                seen_sources.insert(source.to_string());
+            }
+            if entry.kind == TalkKind::Reply && !entry.failed {
+                seen_replies.push((entry.text, entry.at));
+            }
+        }
+        // Only when the log is large enough to have been trimmed by size could an older text have
+        // been dropped from the front; a small or absent log never trims, so an unseen earlier
+        // text (e.g. flushed to the transcript after an earlier tool hook ran) must still append.
+        let trimmed_oldest = (existing_bytes >= TALK_MAX_BYTES / 2)
+            .then(|| existing.iter().map(|line| line.meta.at).min())
+            .flatten();
+        for turn_text in turn_texts {
+            let Some(text) = non_blank(Some(&turn_text.text)) else {
+                continue;
+            };
+            if let (Some(at), Some(oldest)) = (turn_text.at, trimmed_oldest)
+                && at < oldest.saturating_sub(1)
+            {
+                continue;
+            }
+            let source = non_blank(turn_text.id.as_deref());
+            if let Some(id) = &source {
+                if seen_sources.contains(id) {
+                    continue;
+                }
+                seen_sources.insert(id.clone());
+            } else {
+                let min_at = turn_text.at.map(|at| at.saturating_sub(1));
+                let already = seen_replies.iter().any(|(seen_text, seen_at)| {
+                    seen_text == &text && min_at.is_none_or(|min| *seen_at >= min)
+                });
+                if already {
+                    continue;
+                }
+            }
+            // Stamped with the text's own time, not the hook's: a later id-less text with the
+            // same words in this call is a second saying, not this one again.
+            seen_replies.push((text.clone(), turn_text.at.unwrap_or(event.at)));
+            pending.push(PendingEntry {
+                kind: TalkKind::Reply,
+                text,
+                failed: false,
+                notice: None,
+                source,
+            });
+        }
+    }
+
+    if let Some((kind, text, failed, notice)) = own {
+        // A repeated Stop for the same turn carries the same reply text and failure flag,
+        // compared only against the last line the log held before this call.
+        // Parse only the last kept line as a full `TalkEntry`; an unknown kind is simply not a match.
+        let repeated_reply = kind == TalkKind::Reply
+            && existing
+                .last()
+                .and_then(|last| serde_json::from_str::<TalkEntry>(last.raw).ok())
+                .is_some_and(|last| {
+                    last.kind == TalkKind::Reply && last.text == text && last.failed == failed
+                });
+        if !repeated_reply {
+            pending.push(PendingEntry {
+                kind,
+                text,
+                failed,
+                notice,
+                source: None,
+            });
+        }
+    }
+
+    if pending.is_empty() {
         return Ok(());
     }
 
     let floor = (event.at.max(0) as u64).max(1);
-    let seq = existing
+    let mut next_seq = existing
         .iter()
         .map(|line| line.meta.seq)
         .max()
         .map_or(floor, |max| max.saturating_add(1).max(floor));
-    let entry = TalkEntry {
-        seq,
-        at: event.at,
-        kind,
-        text,
-        failed,
-        notice,
-        other: Map::new(),
-    };
-    let new_line =
-        serde_json::to_string(&entry).map_err(|e| format!("cannot render talk entry: {e}"))?;
+    let mut new_lines = Vec::with_capacity(pending.len());
+    for item in pending {
+        let mut other = Map::new();
+        if let Some(id) = item.source {
+            other.insert("source".to_string(), Value::String(id));
+        }
+        let entry = TalkEntry {
+            seq: next_seq,
+            at: event.at,
+            kind: item.kind,
+            text: item.text,
+            failed: item.failed,
+            notice: item.notice,
+            other,
+        };
+        next_seq = next_seq.saturating_add(1);
+        new_lines.push(
+            serde_json::to_string(&entry).map_err(|e| format!("cannot render talk entry: {e}"))?,
+        );
+    }
 
     let cutoff = event.at.saturating_sub(TALK_KEPT_SECS);
     let mut lines: Vec<&str> = existing
@@ -212,7 +315,7 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         .filter(|line| line.meta.at >= cutoff)
         .map(|line| line.raw)
         .collect();
-    lines.push(&new_line);
+    lines.extend(new_lines.iter().map(String::as_str));
 
     let mut total: usize = lines.iter().map(|line| line.len() + 1).sum();
     let mut start = 0;

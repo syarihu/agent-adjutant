@@ -1445,6 +1445,7 @@ fn a_session_with_a_row_is_held_by_it_on_any_terminal_and_one_without_is_not() {
         summary: None,
         pid: Some(std::process::id()),
         config_dir: None,
+        turn_texts: Vec::new(),
         at: now_secs(),
     };
     record_agent_event_with(&ctx.state, &event, &ProcessTable::fixed(None)).unwrap();

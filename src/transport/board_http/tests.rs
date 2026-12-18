@@ -2701,6 +2701,7 @@ mod session_markdown {
             summary: summary.map(str::to_string),
             pid: Some(std::process::id()),
             config_dir: None,
+            turn_texts: Vec::new(),
             at,
         };
         record_agent_event(
