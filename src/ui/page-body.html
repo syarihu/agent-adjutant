@@ -197,8 +197,9 @@
       <div class="board-side-resize" id="board-side-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="サイドバーの幅" title="ドラッグで幅を変える（矢印キーでも変えられます。ダブルクリックで元に戻します）"></div>
       <button type="button" class="tool-btn board-side-close" id="board-side-close" aria-label="閉じる" title="閉じる"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
       <section class="wk-term" id="wk-term" aria-label="選んだ仕事のターミナル">
-        <!-- The row over the middle is always shown in this view. #wk-mid-lead holds the toggle that hides and shows the list column
-             (core.js applyLayout); #task-read, the read-through of a review request (the groups and the annotated diff, with the person's
+        <!-- The row over the middle. #wk-mid-lead holds the toggle that hides and shows the list column (core.js applyLayout). While no
+             tabs are shown and a session's heading is, the row takes no room: the toggle is laid at the left of the heading's first
+             row (task-read.css); #task-read, the read-through of a review request (the groups and the annotated diff, with the person's
              comments on its lines), is shown in place of the terminal's pane for one (pr-panel.js). -->
         <div class="wk-mid-row" id="wk-mid-row"><div class="wk-mid-lead" id="wk-mid-lead"><button type="button" class="tool-btn rail-toggle" id="rail-toggle" data-action="rail-toggle" aria-controls="side-list" aria-expanded="true" aria-label="一覧を隠す" title="一覧を隠す"><span class="material-symbols-outlined" aria-hidden="true">left_panel_close</span><span class="rail-badge zero" id="rail-toggle-count" title="新着の数">0</span></button></div><div class="wk-mid-tabs" id="wk-mid-tabs" role="tablist" aria-label="真ん中の表示" hidden></div></div>
         <div class="wk-mid-empty" id="wk-mid-empty" hidden></div>
@@ -210,8 +211,8 @@
                #wk-term-persona replaces the buttons with a one-row bar in the flow under the host (the terminal is one bar shorter), whose
                panel slides up over the terminal's lower part (persona-talk-view.js). When the experimental chat view is on for a persona
                with a character, #wk-term-chat is shown in the terminal's place: it fills the stage below #wk-term-ask, while the host, the
-               buttons and the bar are hidden but keep their boxes, so the terminal and its PTY keep their size; 「ターミナル」 at the end of
-               #wk-term-head switches back (persona-chat-view.js). -->
+               buttons and the bar are hidden but keep their boxes, so the terminal and its PTY keep their size; the switch at the right end of
+               #wk-term-head's first row goes between the two (persona-chat-view.js). -->
           <div class="wk-term-stage">
             <div class="tp-term-host" id="wk-term-host"></div>
             <div class="wk-term-ask" id="wk-term-ask" role="region" aria-label="あなたの確認待ち"></div>
@@ -327,7 +328,7 @@
       <fieldset class="field notify-kinds">
         <legend>実験的な機能</legend>
         <label><input type="checkbox" id="display-persona-chat" aria-describedby="display-persona-chat-help"> キャラクターのあるセッションとチャットで話す</label>
-        <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの代わりに会話と送信欄のチャット画面を出します。見出しの「ターミナル」でターミナルに戻れます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
+        <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの代わりに会話と送信欄のチャット画面を出します。見出しの右端のボタンで、ターミナルとチャットを切り替えられます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
         <label><input type="checkbox" id="display-persona-chat-github" aria-describedby="display-persona-chat-github-help"> チャットで自分を GitHub のアカウントで表示する</label>
         <span class="note" id="display-persona-chat-github-help">オンにすると、チャット画面のあなたの発言に、gh でログインしている GitHub アカウントの名前とアイコンを出します。アカウントを読めるまでは「あなた」と人のマークのままで、アイコンを読めなかったときは名前だけを出して人のマークを使います。設定はこのブラウザにのみ保存されます</span>
       </fieldset>

@@ -2,8 +2,8 @@
    When `prefs.personaChat` is on and the selected session has a persona with a character, this view is shown in the terminal's place
    in the middle pane: it fills `.wk-term-stage` below `#wk-term-ask`, and the terminal, its buttons and the persona bar under it are
    hidden but keep their boxes (persona-chat.css), so the terminal and its PTY keep running at the same size; `#wk-term-host` is inert
-   while it is shown. The session's heading (`#wk-term-head`) is the chat's heading too, and ends with 「ターミナル」, which switches
-   back. It polls
+   while it is shown. The session's heading (`#wk-term-head`) is the chat's heading too: the right end of its first row switches
+   between the two (「ターミナル」 while the chat is shown, 「チャット」 while the terminal is, when the chat is available). It polls
    `GET /api/sessions/<id>/talk?after=<n>` every 3 seconds while open and visible, merges entries per `${board}/${sessionId}` key,
    and sends messages through `workSendCore` (`work-term-view.js`). Loaded after `persona-talk-view.js`. */
 
@@ -276,12 +276,35 @@ function clearPersonaChat() {
   return false;
 }
 
-/* Whether the chat view is shown in the terminal's place now (the session's heading then ends with the way back, my-work.js). */
-function personaChatShown() {
-  return !!pcShell;
+/* What the heading's switch between the terminal and the chat says (my-work.js): 'chat' while the chat is shown, 'term' while the
+   terminal is and the chat could be opened for this session, '' when there is no chat to switch to. */
+function personaChatHeadMode() {
+  if (pcShell) return 'chat';
+  return personaChatTakesBar() ? 'term' : '';
 }
 
-/* Draws the middle again after the chat was opened or closed from a press, so the heading's way back to the terminal follows. */
+/* The switch between the terminal and the chat when a press makes it (not a selection, whose whole middle changes anyway). Going to
+   the chat, the chat rises in while the terminal fades out under it: the terminal is already `visibility: hidden` by then, and the
+   keyframes hold it visible until they end. Only the conversation fades in: the composer, which takes the keyboard as the chat opens,
+   only moves, so its focus ring is never under the fade (motion.js). Going back, the terminal, its buttons and the persona bar fade in
+   together; the chat goes at once, as closing does elsewhere (motion.css). A decelerating curve (M3's emphasized decelerate, as the menus in motion.css) over 420ms, so the change is followed
+   by the eye. `motionAnimate` does nothing with reduced motion asked for. Neither changes a box, so the terminal keeps its size. */
+const PC_SWITCH_MS = 420;
+function pcSwitchMotion(toChat) {
+  if (typeof motionAnimate !== 'function') return;
+  const host = wk('wk-term-host');
+  const opts = { duration: PC_SWITCH_MS, easing: 'cubic-bezier(.05, .7, .1, 1)' };
+  if (toChat) {
+    motionAnimate(pcEl()?.querySelector('.pc'), [{ transform: 'translateY(16px)' }, { transform: 'none' }], opts);
+    motionAnimate(pcEl()?.querySelector('.pc-body'), [{ opacity: 0 }, { opacity: 1 }], opts);
+    motionAnimate(host, [{ visibility: 'visible', opacity: 1 }, { visibility: 'visible', opacity: 0 }], opts);
+  } else {
+    motionAnimate(host, [{ opacity: 0, transform: 'translateY(-12px)' }, { opacity: 1, transform: 'none' }], opts);
+    for (const id of ['wk-term-fabs', 'wk-term-persona']) motionAnimate(wk(id), [{ opacity: 0 }, { opacity: 1 }], opts);
+  }
+}
+
+/* Draws the middle again after the chat was opened or closed from a press, so the heading's switch follows. */
 function pcRedrawHead() {
   if (typeof renderWorkTerm === 'function') renderWorkTerm();
 }
@@ -295,8 +318,10 @@ function personaChatTakesBar() {
 function personaChatOpen() {
   if (!personaChatTakesBar()) return false;
   pcClosedKey = null;
+  const was = !!pcShell;
   const opened = pcMountOrUpdate({ fromSelection: false, focusComposer: true });
   pcRedrawHead();
+  if (opened && !was) pcSwitchMotion(true);
   return opened;
 }
 
@@ -307,6 +332,7 @@ function personaChatClose() {
   pcClosedKey = pcShell.key;
   pcUnmountShell();
   pcRedrawHead();
+  pcSwitchMotion(false);
   if (workTerm.ended == null) workTerm.term?.focus();
   return true;
 }
@@ -577,11 +603,13 @@ const personaChatSendSafely = () => personaChatSend()
   const root = pcEl();
   if (!root) return;
 
-  // 「ターミナル」 at the end of the session's heading. A chat that went away on its own (a poll found the session gone) has already
-  // left the heading to be drawn again: the press then only does that.
+  // The switch at the right end of the session's heading. A chat that went away on its own (a poll found the session gone) has
+  // already left the heading to be drawn again: a press that finds nothing to switch then only does that.
   wk('wk-term-head')?.addEventListener('click', e => {
-    if (!e.target.closest('[data-pc-close]')) return;
-    if (!personaChatClose()) pcRedrawHead();
+    const b = e.target.closest('[data-pc-view]');
+    if (!b) return;
+    const done = b.dataset.pcView === 'chat' ? personaChatOpen() : personaChatClose();
+    if (!done) pcRedrawHead();
   });
 
   root.addEventListener('click', e => {

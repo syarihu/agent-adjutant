@@ -91,10 +91,14 @@ function workTermHeadActsHtml({ task = false, ownRead = '', parent = false, ide 
     + (checkpointWait ? `<span class="m3-pill pill-warn" title="${esc(checkpointWait)}">${esc('保存して閉じる待ち')}</span>` : '');
 }
 
-/* The last item of the heading's row while the persona chat view is shown in the terminal's place (persona-chat-view.js): it switches
-   the middle back to the terminal. Not a `data-wk-term-act`: the chat's own listener hears it. */
-const workTermBackToTermHtml = () => '<button type="button" class="btn-m3-text wk-back-term" data-pc-close title="ターミナルに戻る">'
-  + `${qcIcon('terminal')}<span>ターミナル</span></button>`;
+/* The switch between the terminal and the persona chat view at the right end of the heading's first row (persona-chat-view.js):
+   `view` is what the middle shows, 'chat' (the button goes back to the terminal) or 'term' (the chat can be opened). Not a
+   `data-wk-term-act`: the chat's own listener hears it, by `data-pc-view`, which names where the press goes. */
+function workTermViewSwitchHtml(view) {
+  const to = view === 'chat' ? 'term' : 'chat';
+  const [icon, label, title] = to === 'term' ? ['terminal', 'ターミナル', 'ターミナルに切り替える'] : ['forum', 'チャット', 'チャットに切り替える'];
+  return `<button type="button" class="btn-m3-text wk-view-switch" data-pc-view="${to}" title="${title}">${qcIcon(icon)}<span>${label}</span></button>`;
+}
 
 /* The ⋯ button at the right end of the heading's button row and the small menu under it, for a worker's less common operations. `items` are
    { act, icon, label, title, disabled, attrs }: a click on one is heard by work-term-view.js through `data-wk-more-act` (`attrs` is

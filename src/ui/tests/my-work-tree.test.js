@@ -663,10 +663,10 @@ test('a session row shows agent / model from ledger or fallback, keeps one-line 
 
   // Terminal heading carries the raw model id in a title tooltip when shortened, escaped.
   const sel = { repo: { nwo: 'acme/w', hubs: [] }, row: { session: { branch: 'feat/x' }, task: { id: 't1', title: 'T' } } };
-  const head = run('workTermTitleHtml(sel, null, "claude / Sonnet 4.5", "作業中", "claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)")', { sel });
-  assert.ok(head.includes('<span title="claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)">claude / Sonnet 4.5</span>'), head);
-  const headPlain = run('workTermTitleHtml(sel, null, "codex / gpt-5-codex", "作業中", "codex / gpt-5-codex")', { sel });
-  assert.ok(!headPlain.includes('<span title='), headPlain);
+  const head = run('workTermTitleHtml(sel, null, "claude / Sonnet 4.5", "claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)")', { sel });
+  assert.ok(head.meta.includes('<span title="claude / Sonnet 4.5 (claude-sonnet-4-5-20250929)">claude / Sonnet 4.5</span>'), head.meta);
+  const headPlain = run('workTermTitleHtml(sel, null, "codex / gpt-5-codex", "codex / gpt-5-codex")', { sel });
+  assert.ok(!headPlain.meta.includes('<span title='), headPlain.meta);
 });
 
 test('a row whose worker went on past its gate keeps the gate line, marked, and is not in the waiting state', () => {
@@ -1717,7 +1717,7 @@ test('the chips of dissolved parents stay in the order of the repository chips',
   assert.deepStrictEqual(none.items.map(i => [i.row.id, !!i.named]), [['p2', true], ['p5', true], ['t1', false]]);
 });
 
-test('a picked-up task says so on its row\'s meta line and in the terminal heading\'s sub line, never in a title', () => {
+test('a picked-up task says so on its row\'s meta line and on the line under the terminal heading\'s title, never in a title', () => {
   const task = extra => ({ id: 't1', title: 'T', ...extra });
   const rowOf = t => ({ ...hubItem({}, { isHub: false, id: 'k', key: 'k', st: 'working' }), task: t, s: { present: true, agent: 'claude', agentSession: {} } });
   // The row's task is the board's WorkTask, which sends `pickedUp: true`, not the record's marker.
@@ -1732,11 +1732,10 @@ test('a picked-up task says so on its row\'s meta line and in the terminal headi
   const pickedTurn = turn(task({ pickedUp: true }));
   assert.ok(meta(pickedTurn).includes('拾った') && !before(pickedTurn).includes('拾った'), pickedTurn);
   assert.ok(!turn(task()).includes('拾った'));
-  const head = t => run('workTermTitleHtml(sel, null, "", "", "")', { sel: { repo: { nwo: 'acme/w', hubs: [] }, row: { session: { branch: 'b' }, task: t } } });
+  const head = t => run('workTermTitleHtml(sel, null, "", "")', { sel: { repo: { nwo: 'acme/w', hubs: [] }, row: { session: { branch: 'b' }, task: t } } });
   const withPill = head(task({ pickedUp: true }));
-  const [title, sub] = withPill.split('<div class="wk-term-sub">');
-  assert.ok(sub.includes('拾った') && !title.includes('拾った'), withPill);
-  assert.ok(!head(task()).includes('拾った'));
+  assert.ok(withPill.picked.includes('拾った') && !withPill.title.includes('拾った'), withPill.picked);
+  assert.ok(!head(task()).picked.includes('拾った'));
 });
 
 test('a row with a persona draws the avatar in place of the glyph, with the glyph as its badge and the name under it, and not in the agent line', () => {
@@ -1797,12 +1796,13 @@ test('the folded hub chip says the hub\'s name in its label as well as beside it
   assert.ok(!run('workHubChipsHtml([c], "acme/a", true)', { c: chip('own', false) }).includes('persona'));
 });
 
-test('the terminal heading puts the persona in the sub line, outside the title that dialogs reuse', () => {
+test('the terminal heading puts the persona on the line under the title, outside the title that dialogs reuse', () => {
   const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
   const sel = { repo: { nwo: 'acme/a' }, row: { task: { id: 't1', title: 'T' }, session: { branch: 'b' }, persona } };
   const html = run('workTermTitleHtml(sel, null, "", "")', { sel });
-  const [title, sub] = html.split('<div class="wk-term-sub">');
-  assert.ok(!title.includes('ちくわ') && sub.includes('ちくわ'));
+  assert.ok(!html.title.includes('ちくわ') && html.line.includes('ちくわ'));
+  // The icon leads the heading's first row, beside the title.
+  assert.ok(html.ava.includes('persona-icon') && !html.title.includes('persona-icon'));
 });
 
 test('selecting a parent-task hub carries its persona to the heading, by the row and by the parent', () => {
@@ -1829,5 +1829,5 @@ test('selecting a parent-task hub carries its persona to the heading, by the row
   const byParent = select({ board: 'b-p1', task: 'parent:#2' });
   assert.strictEqual(byParent.persona.name, 'ちくわ');
   const html = run('workTermTitleHtml(sel, null, "", "")', { sel: { ...byParent, parent: { number: 2, title: 'P', key: '#2' } } });
-  assert.ok(html.includes('persona-name') && html.indexOf('persona-name') > html.indexOf('wk-term-sub'));
+  assert.ok(html.line.includes('persona-name') && !html.title.includes('persona-name'));
 });

@@ -39,6 +39,8 @@
 
 /* いまの仕事 and レビュー: the middle column is the page's colour. */
 [data-shell="app"] .wk-term { background: transparent; }
+/* A session's heading over the middle is a step apart from it (my-work.css), as the tool window strip is. */
+[data-shell="app"] .wk-term-head:has(> .wk-hd) { background: var(--app-veil); }
 /* What stands in for a terminal not running yet: a step apart in the middle column, the panel's own colour in the panel. */
 [data-shell="app"] .tp-term-ph { background: var(--app-veil); }
 [data-shell="app"] #task-panel .tp-term-ph { background: transparent; }
