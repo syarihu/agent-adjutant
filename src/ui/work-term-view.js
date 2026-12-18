@@ -107,7 +107,11 @@ function renderWorkTermOverlays({ sel = null, own, task, hub, stopped = false })
   const askBox = workAskEl().getBoundingClientRect();
   ph.style.paddingTop = !ph.hidden && askBox.height ? `${Math.ceil(askBox.bottom - ph.getBoundingClientRect().top + 12)}px` : '';
   drawWorkFabs(own, hub, sel);
-  drawPersonaChat({ sel, hub, s: hub ? hubSessionOf(hub) : own, task, gates, merged, prompt });
+  // The strip (and `workPromptOf`) let a gate hide a terminal prompt, but the chat's composer must still know the terminal is
+  // asking: text and Enter sent there could pick an option. So it reads the prompt the pane shows directly, gate or not.
+  const paneSess = sel?.session;
+  const termPrompt = prompt || (paneSess?.prompt && paneSess.present ? { p: paneSess.prompt } : null);
+  drawPersonaChat({ sel, hub, s: hub ? hubSessionOf(hub) : own, task, merged, prompt: termPrompt });
   // Only the count is announced: the questions themselves are read where they are, and a redraw must not read the form out again.
   setWorkTermPart('askStatus', wk('wk-term-ask-status'), gates.length ? `確認待ちが ${gates.length} 件あります` : (prompt || merged?.a.ask === 'clean') ? '確認待ちが 1 件あります' : '');
 }
