@@ -98,11 +98,11 @@ test('the hub that heads a group is a glass card with a gold line on its left ed
   assert.match(ruleOf('.wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count') || '', /color:\s*inherit/);
   assert.match(ruleOf('#wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active))') || '', /transform:\s*none/, 'a pressed kid card does not scale, or its tree line would break');
   assert.match(ruleOf('#wk-groups .wk-kids > .wk-band-row .wk-row:active') || '', /transform:\s*none/);
-  assert.match(ruleOf('#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active)') || '', /linear-gradient\(var\(--wk-g-hover\) 0 0\), linear-gradient\(var\(--wk-g-hover\) 0 0\), var\(--wk-g-sel\)/, 'a selected hub still shows the press, with the shrink off');
+  assert.match(ruleOf('#wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]:active)') || '', /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) calc\(var\(--wk-g-hover\) \* 2\), var\(--wk-g-sel\)\)/, 'a selected hub still shows the press, with the shrink off');
 });
 
 test('the glass colours follow the window opacity, with one value per theme and none for translucent or opaque alone', () => {
-  const names = ['--wk-g-head', '--wk-g-hub', '--wk-g-kid', '--wk-g-hover', '--wk-g-edge', '--wk-g-gold', '--wk-g-sel', '--wk-g-sel-edge', '--wk-g-sub'];
+  const names = ['--wk-g-head', '--wk-g-hub', '--wk-g-kid', '--wk-g-ink', '--wk-g-edge', '--wk-g-gold', '--wk-g-sel', '--wk-g-sel-edge', '--wk-g-sub'];
   const light = ruleOf('#wk-groups') || '';
   assert.match(light, /--wk-glass:\s*calc\(1 - var\(--app-alpha, 1\)\)/, 'a browser, with no --app-alpha, reads as opaque');
   const dark = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /data-theme="(light|dark)"\]\)*\s+#wk-groups$/.test(m[1].trim())).map(m => m[2]);
@@ -112,6 +112,11 @@ test('the glass colours follow the window opacity, with one value per theme and 
   }
   const flat = body => body.replace(/\s+/g, ' ').trim();
   assert.strictEqual(flat(dark[0]), flat(dark[1]), 'both dark selectors carry the same values');
+  for (const body of [light, ...dark]) assert.match(body, /--wk-g-hover:\s*calc\(/, 'the hover is a share of the ink');
+  // A hover or press tone that is a layer (background-image) does not fade: the cards' transition is on background-color.
+  const toned = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].includes('#wk-groups') && /var\(--wk-g-hover\)/.test(m[2]));
+  assert.ok(toned.length >= 8, 'the hover and press rules are found');
+  for (const [, selector, body] of toned) assert.doesNotMatch(body, /linear-gradient/, `${selector.trim()} mixes its tone into the colour`);
   for (const name of ['--wk-g-edge', '--wk-g-sub', '--wk-g-head']) {
     assert.match(light, new RegExp(`${name}:[^;]*var\\(--wk-glass\\)`), `${name} gains contrast as the window clears`);
   }
@@ -123,8 +128,8 @@ test('a parent issue\'s heading is the same glass as a hub card, and blue when s
   const selected = ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"])') || '';
   assert.match(selected, /background:\s*var\(--wk-g-sel\)/);
   assert.match(selected, /box-shadow:\s*inset 0 0 0 1px var\(--wk-g-sel-edge\)/);
-  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> button.wk-head-main):hover') || '', /var\(--wk-g-hover\) 0 0\), var\(--wk-g-hub\)/);
-  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]):hover') || '', /var\(--wk-g-hover\) 0 0\), var\(--wk-g-sel\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> button.wk-head-main):hover') || '', /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) var\(--wk-g-hover\), var\(--wk-g-hub\)\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]):hover') || '', /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) var\(--wk-g-hover\), var\(--wk-g-sel\)\)/);
   assert.match(ruleOf('#wk-groups .wk-head.parent .wk-head-sub') || '', /color:\s*var\(--wk-g-sub\)/);
   assert.match(ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]) .wk-head-sub') || '', /color:\s*inherit/);
   assert.match(ruleOf('#wk-groups .wk-head:not(.repo, .parent)') || '', /background:\s*transparent/);
