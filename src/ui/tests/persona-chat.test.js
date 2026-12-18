@@ -360,6 +360,7 @@ test('empty, loading, typing, placeholder, label, and icon-less avatar fallback 
   assert.ok(typingHtml.includes('aria-hidden="true"') && typingHtml.includes('fill="currentColor"'));
   assert.ok(typingHtml.includes('<animate attributeName="d"'), 'the icon morphs when motion is not reduced');
   assert.ok(typingHtml.includes('<span class="pc-typing-status"><span class="sr-only">きつね が</span>考え中…</span>'));
+  assert.ok(typingHtml.indexOf('class="pc-typing-status"') < typingHtml.indexOf('class="agent-morph-icon"'), 'the icon follows the status text');
   assert.ok(!personaChatListHtml({ entries: [], persona, thinking: false }).includes('pc-typing'));
 
   // The icon carries a still outline with no <animate> beside the morphing one, for the CSS to swap in under reduced motion.

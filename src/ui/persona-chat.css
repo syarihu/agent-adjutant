@@ -358,7 +358,7 @@
 .pc-typing-col {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 24px;
   color: var(--md-sys-color-on-surface-variant);
   font-size: 13.5px;
