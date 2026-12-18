@@ -117,6 +117,19 @@ test('the glass colours follow the window opacity, with one value per theme and 
   }
 });
 
+test('a parent issue\'s heading is the same glass as a hub card, and blue when selected', () => {
+  assert.match(ruleOf('#wk-groups .wk-head.parent') || '', /background:\s*var\(--wk-g-hub\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent') || '', /box-shadow:\s*inset 0 0 0 1px var\(--wk-g-edge\)/, 'its edge is a ring, so no border width is added');
+  const selected = ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"])') || '';
+  assert.match(selected, /background:\s*var\(--wk-g-sel\)/);
+  assert.match(selected, /box-shadow:\s*inset 0 0 0 1px var\(--wk-g-sel-edge\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> button.wk-head-main):hover') || '', /var\(--wk-g-hover\) 0 0\), var\(--wk-g-hub\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]):hover') || '', /var\(--wk-g-hover\) 0 0\), var\(--wk-g-sel\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent .wk-head-sub') || '', /color:\s*var\(--wk-g-sub\)/);
+  assert.match(ruleOf('#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]) .wk-head-sub') || '', /color:\s*inherit/);
+  assert.match(ruleOf('#wk-groups .wk-head:not(.repo, .parent)') || '', /background:\s*transparent/);
+});
+
 test('in the app, the repository heading lets the window through as the board\'s heads do', () => {
   const shell = strip(fs.readFileSync(path.join(__dirname, '..', 'app-shell.css'), 'utf8'));
   const head = '#wk-groups > .wk-group > .wk-head.repo';

@@ -193,6 +193,15 @@ body.board-side .wk-term-head { padding-right: 44px; }
 /* The repository heading's text and count; its background is the page's (app-shell.css makes it see-through in the app). */
 #wk-groups > .wk-group > .wk-head.repo .wk-head-name { color: var(--wk-g-head); }
 #wk-groups > .wk-group > .wk-head.repo .wk-count { color: var(--wk-g-sub); }
+/* A parent issue's heading heads its group as a hub card does, so it is the same glass, and blue when selected; its edge is an inset
+   ring, as it has no border to colour. The other headings that do not stick (a hub's, when the hub does not head a card) draw nothing over the window. */
+#wk-groups .wk-head:not(.repo, .parent) { background: transparent; }
+#wk-groups .wk-head.parent { background: var(--wk-g-hub); box-shadow: inset 0 0 0 1px var(--wk-g-edge); }
+#wk-groups .wk-head.parent:has(> button.wk-head-main):hover { background: linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-hub); }
+#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]) { background: var(--wk-g-sel); box-shadow: inset 0 0 0 1px var(--wk-g-sel-edge); }
+#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]):hover { background: linear-gradient(var(--wk-g-hover) 0 0), var(--wk-g-sel); }
+#wk-groups .wk-head.parent .wk-head-sub { color: var(--wk-g-sub); }
+#wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]) .wk-head-sub { color: inherit; }
 .wk-empty { padding: 14px 8px; font-size: 12.5px; color: var(--md-sys-color-outline); }
 .wk-empty-none { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 12px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
 .wk-empty-none .material-symbols-outlined { font-size: 32px; }
