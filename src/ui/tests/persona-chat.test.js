@@ -48,6 +48,7 @@ const {
   personaChatMe,
   personaChatNoticeLineHtml,
   personaChatHeadHtml,
+  personaChatTypingHtml,
   personaChatListHtml,
   personaChatNoticeHtml,
   personaChatShellHtml,
@@ -355,7 +356,16 @@ test('empty, loading, typing, placeholder, label, and icon-less avatar fallback 
   assert.ok(personaChatListHtml({ entries: [], persona, loading: true }).includes('読み込み中'));
   assert.ok(personaChatListHtml({ entries: [], persona, loading: false }).includes('まだ会話がありません'));
   const typingHtml = personaChatListHtml({ entries: [], persona, thinking: true });
-  assert.ok(typingHtml.includes('pc-typing') && (typingHtml.match(/<i><\/i>/g) || []).length === 3);
+  assert.ok(typingHtml.includes('pc-typing') && typingHtml.includes('class="agent-morph-icon"'));
+  assert.ok(typingHtml.includes('aria-hidden="true"') && typingHtml.includes('fill="currentColor"'));
+  assert.ok(typingHtml.includes('<animate attributeName="d"'), 'the icon morphs when motion is not reduced');
+  assert.ok(typingHtml.includes('<span class="pc-typing-status"><span class="sr-only">きつね が</span>考え中…</span>'));
+  assert.ok(!personaChatListHtml({ entries: [], persona, thinking: false }).includes('pc-typing'));
+
+  // The icon carries a still outline with no <animate> beside the morphing one, for the CSS to swap in under reduced motion.
+  const row = personaChatTypingHtml({ persona });
+  assert.ok(/<path class="agent-morph-live"[^>]*><animate /.test(row));
+  assert.ok(/<path class="agent-morph-still"[^>]*\/><\/svg>/.test(row));
 
   assert.ok(personaChatPlaceholder('きつね').includes('きつね'));
   assert.equal(personaChatLabel('きつね', '作業中'), 'きつね とのチャット（作業中）');

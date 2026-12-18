@@ -449,14 +449,33 @@ function personaChatMessageHtml(item, { persona, token = '', me = null } = {}) {
     + '</div></div>';
 }
 
-/* Typing indicator row at the bottom of the list while the agent is working. */
+/* The outlines the working icon morphs through, in order: a rounded four-pointed sparkle, a circle, and a rounded star turned 45 degrees.
+   They share the same path commands so SMIL can interpolate between them. */
+const PC_MORPH_SPARKLE = 'M 20.0 3.5 C 22.2 3.5 22.3 12.4 24.9 15.1 C 27.6 17.7 36.5 17.8 36.5 20.0 C 36.5 22.2 27.6 22.3 24.9 24.9 C 22.3 27.6 22.2 36.5 20.0 36.5 C 17.8 36.5 17.7 27.6 15.1 24.9 C 12.4 22.3 3.5 22.2 3.5 20.0 C 3.5 17.8 12.4 17.7 15.1 15.1 C 17.7 12.4 17.8 3.5 20.0 3.5 Z';
+const PC_MORPH_CIRCLE = 'M 20.0 7.5 C 23.3 7.5 26.5 8.8 28.8 11.2 C 31.2 13.5 32.5 16.7 32.5 20.0 C 32.5 23.3 31.2 26.5 28.8 28.8 C 26.5 31.2 23.3 32.5 20.0 32.5 C 16.7 32.5 13.5 31.2 11.2 28.8 C 8.8 26.5 7.5 23.3 7.5 20.0 C 7.5 16.7 8.8 13.5 11.2 11.2 C 13.5 8.8 16.7 7.5 20.0 7.5 Z';
+const PC_MORPH_STAR = 'M 20.0 11.5 C 23.6 11.5 28.8 7.6 30.6 9.4 C 32.4 11.2 28.5 16.4 28.5 20.0 C 28.5 23.6 32.4 28.8 30.6 30.6 C 28.8 32.4 23.6 28.5 20.0 28.5 C 16.4 28.5 11.2 32.4 9.4 30.6 C 7.6 28.8 11.5 23.6 11.5 20.0 C 11.5 16.4 7.6 11.2 9.4 9.4 C 11.2 7.6 16.4 11.5 20.0 11.5 Z';
+
+/* The working icon: an 18px outline filled with currentColor that morphs (SMIL, so it runs in WKWebView too) while CSS turns it.
+   CSS cannot stop SMIL, so the icon carries a second, still outline: with reduced motion the CSS shows that one in place of the
+   morphing one and fades it in and out. Done in CSS, it follows the setting at once, also while the row is shown. */
+function personaChatWorkingIconHtml() {
+  const morph = '<animate attributeName="d" dur="2.4s" repeatCount="indefinite" calcMode="spline"'
+    + ' keyTimes="0;0.25;0.5;0.75;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1"'
+    + ` values="${[PC_MORPH_SPARKLE, PC_MORPH_CIRCLE, PC_MORPH_STAR, PC_MORPH_CIRCLE, PC_MORPH_SPARKLE].join(';')}" />`;
+  return '<svg class="agent-morph-icon" viewBox="0 0 40 40" width="18" height="18" aria-hidden="true" focusable="false">'
+    + `<path class="agent-morph-live" fill="currentColor" d="${PC_MORPH_SPARKLE}">${morph}</path>`
+    + `<path class="agent-morph-still" fill="currentColor" d="${PC_MORPH_SPARKLE}" /></svg>`;
+}
+
+/* Typing indicator row at the bottom of the list while the agent is working: the avatar, the working icon and a visible status.
+   The status does not tell thinking from running a tool: the log records a tool only once it has finished, so it cannot say which. */
 function personaChatTypingHtml({ persona, token = '' } = {}) {
   const name = personaName(persona);
   return '<div class="pc-row pc-typing">'
     + `<div class="pc-ava pc-ava-sm">${personaChatAgentAvatarHtml(persona, token, 24)}</div>`
     + '<div class="pc-col pc-typing-col">'
-    + '<span class="pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
-    + `<span class="sr-only">${esc(name)} が考えています</span>`
+    + personaChatWorkingIconHtml()
+    + `<span class="pc-typing-status"><span class="sr-only">${esc(name)} が</span>考え中…</span>`
     + '</div></div>';
 }
 
