@@ -467,15 +467,15 @@ function personaChatWorkingIconHtml() {
     + `<path class="agent-morph-still" fill="currentColor" d="${PC_MORPH_SPARKLE}" /></svg>`;
 }
 
-/* Typing indicator row at the bottom of the list while the agent is working: the avatar, the working icon and a visible status.
+/* Typing indicator row at the bottom of the list while the agent is working: the avatar, a visible status and the working icon after it.
    The status does not tell thinking from running a tool: the log records a tool only once it has finished, so it cannot say which. */
 function personaChatTypingHtml({ persona, token = '' } = {}) {
   const name = personaName(persona);
   return '<div class="pc-row pc-typing">'
     + `<div class="pc-ava pc-ava-sm">${personaChatAgentAvatarHtml(persona, token, 24)}</div>`
     + '<div class="pc-col pc-typing-col">'
-    + personaChatWorkingIconHtml()
     + `<span class="pc-typing-status"><span class="sr-only">${esc(name)} が</span>考え中…</span>`
+    + personaChatWorkingIconHtml()
     + '</div></div>';
 }
 
