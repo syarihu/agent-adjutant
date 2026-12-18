@@ -29,7 +29,7 @@ type Gh<'a> = &'a dyn Fn(&[&str], Instant) -> Result<GhRun, String>;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn retry_after(failures: u32) -> Duration {
+pub(super) fn retry_after(failures: u32) -> Duration {
     RETRY_AFTER[(failures.saturating_sub(1) as usize).min(RETRY_AFTER.len() - 1)]
 }
 

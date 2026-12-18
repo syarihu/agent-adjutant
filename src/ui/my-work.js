@@ -712,6 +712,8 @@ async function refreshWork(force = false) {
     renderWorkBadge();
     // The emulator icon's badge is this document's, so it is kept whether or not the list is drawn.
     if (typeof emuFollowWork === 'function') emuFollowWork(doc);
+    // The open chat view reads `work.doc.me`, which can arrive after the first render without changing `workSig`.
+    if (typeof pcRenderList === 'function') pcRenderList();
     // The rail's レビュー count is narrowed by the organisations this document lists.
     renderOthersCount();
     if (pendingGate && view === 'work') openPendingGate();

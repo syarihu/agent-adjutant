@@ -22,6 +22,8 @@ const pcOpenTools = new Map();
 const pcPending = new Map();
 /* The `seq` of logged prompts that already acknowledged a pending row, per session key, so one prompt never acknowledges two. */
 const pcAcked = new Map();
+/* User avatar URLs that failed to load: not asked for again when the list is drawn again. */
+const pcBadMeAvatars = new Set();
 let pcPendingSeq = 0;
 
 /* State of the currently mounted chat shell, or null when the chat is closed or unavailable. */
@@ -295,6 +297,20 @@ function personaChatClose() {
   return true;
 }
 
+/* Attaches a one-shot `error` listener to each user avatar image (no inline handler); one that already failed is removed at once,
+   leaving the glyph underneath. */
+function pcWatchMeAvatars(root) {
+  for (const img of root.querySelectorAll('img[data-pc-me-img]')) {
+    const drop = () => {
+      const src = img.getAttribute('src');
+      if (src) pcBadMeAvatars.add(src);
+      img.remove();
+    };
+    img.addEventListener('error', drop, { once: true });
+    if (img.complete && !img.naturalWidth) drop();
+  }
+}
+
 /* Renders only the message list inside the open chat shell, preserving scroll position when scrolled up and restoring focus
    on an interactive toggle button inside the list if one was active. */
 function pcRenderList({ forceScroll = false, grew = false, preserveScroll = false } = {}) {
@@ -315,11 +331,13 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   const st = stateNow();
   const s = pcAvail.s;
   const thinking = !!s && restingState(s, st) === 'working' && sessionState(s, st) !== 'waiting';
+  const me = personaChatMe(typeof work !== 'undefined' ? work?.doc : null, prefs.personaChatGithub, pcBadMeAvatars);
   const html = personaChatListHtml({
     entries: held.entries,
     pending: activePending,
     persona: pcAvail.persona,
     token: TOKEN,
+    me,
     loading: held.loading && !held.loaded,
     error: held.error,
     thinking,
@@ -345,6 +363,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
 
   list.innerHTML = html;
   pcShell.listHtml = html;
+  pcWatchMeAvatars(list);
 
   if (shouldStick) {
     list.scrollTop = list.scrollHeight;

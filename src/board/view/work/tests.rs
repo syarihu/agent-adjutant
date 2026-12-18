@@ -461,6 +461,7 @@ fn owners_are_left_out_of_the_document_until_there_is_one() {
         rate_limits: Default::default(),
         repos: Vec::new(),
         owners: Vec::new(),
+        me: None,
         running_emulators: Some(0),
         personas: Default::default(),
         persona_characters: Default::default(),
@@ -483,12 +484,46 @@ fn owners_are_left_out_of_the_document_until_there_is_one() {
 }
 
 #[test]
+fn me_is_left_out_until_known_and_serialises_login_and_optional_avatar_url() {
+    let mut state = WorkState {
+        now: 1,
+        rate_limits: Default::default(),
+        repos: Vec::new(),
+        owners: Vec::new(),
+        me: None,
+        running_emulators: Some(0),
+        personas: Default::default(),
+        persona_characters: Default::default(),
+    };
+    assert!(serde_json::to_value(&state).unwrap().get("me").is_none());
+
+    state.me = Some(WorkMe {
+        login: "OctoCat".to_string(),
+        avatar_url: None,
+    });
+    assert_eq!(
+        serde_json::to_value(&state).unwrap()["me"],
+        json!({"login": "OctoCat"})
+    );
+
+    state.me = Some(WorkMe {
+        login: "OctoCat".to_string(),
+        avatar_url: Some("https://avatars.githubusercontent.com/u/1".to_string()),
+    });
+    assert_eq!(
+        serde_json::to_value(&state).unwrap()["me"],
+        json!({"login": "OctoCat", "avatarUrl": "https://avatars.githubusercontent.com/u/1"})
+    );
+}
+
+#[test]
 fn the_emulator_count_is_a_number_or_null_when_it_is_not_known() {
     let mut state = WorkState {
         now: 1,
         rate_limits: Default::default(),
         repos: Vec::new(),
         owners: Vec::new(),
+        me: None,
         running_emulators: Some(2),
         personas: Default::default(),
         persona_characters: Default::default(),

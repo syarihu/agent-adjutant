@@ -55,6 +55,8 @@ pub struct Resident {
     pub waits: Arc<crate::board::jobs::WaitWatch>,
     /// The GitHub icon of each repository owner, read in the background for the work document.
     pub owner_icons: Arc<crate::board::jobs::OwnerIcons>,
+    /// The GitHub login `gh` is logged in as, read once in the background for the work document.
+    pub viewer_login: Arc<crate::board::jobs::ViewerLogin>,
     /// The serialized `/api/work` document and when it was built, reused for 1500 ms so that
     /// several open pages polling every couple of seconds read the boards once between them.
     pub work_cache: Mutex<Option<(std::time::Instant, String)>>,
