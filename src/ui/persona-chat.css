@@ -355,24 +355,20 @@
   align-items: center;
   margin-top: 10px;
 }
-.pc-typing-col { display: flex; align-items: center; min-height: 24px; }
-.pc-dots { display: inline-flex; align-items: center; gap: 5px; height: 1.5em; }
-.pc-dots i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--md-sys-color-on-surface-variant);
-  opacity: .4;
-  animation: pc-dot 1.2s ease-in-out infinite;
+.pc-typing-col {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13.5px;
 }
-.pc-dots i:nth-child(2) { animation-delay: .2s; }
-.pc-dots i:nth-child(3) { animation-delay: .4s; }
-@keyframes pc-dot {
-  0%, 70%, 100% { opacity: .35; transform: none; }
-  35% { opacity: 1; transform: translateY(-3px); }
-}
+.agent-morph-icon { display: inline-block; flex-shrink: 0; animation: agent-morph-spin 6s linear infinite; }
+@keyframes agent-morph-spin { to { transform: rotate(360deg); } }
+@keyframes agent-morph-pulse { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
+/* The morph itself is SMIL, which CSS cannot stop: persona-chat.js leaves the <animate> out when motion is reduced. */
 @media (prefers-reduced-motion: reduce) {
-  .pc-dots i { animation: none; opacity: .7; }
+  .agent-morph-icon { animation: agent-morph-pulse 2s ease-in-out infinite; }
 }
 
 /* ── Composer & disabled notice ── */
