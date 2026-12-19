@@ -485,21 +485,38 @@ pub(super) fn stop_given(
     }
     let deadline = std::time::Instant::now() + STOP_WAIT;
     // The process this record named, not whatever the record names by now: a supervisor may
-    // already have started the next one.
-    let still_there = || match &started {
-        // A start time that cannot be told apart or an unanswered `ps` counts as still there:
-        // the wait then ends in the timeout below rather than in a claim that a live server
-        // stopped.
-        Some(started) => recorded_process(pid, Some(started)) != Liveness::Gone,
-        None => matches!(
-            resident_state(root),
-            RecordState::Live(p, _) | RecordState::CannotTell(p) if p == pid
-        ),
+    // already have started the next one. A start time that cannot be told apart counts as still
+    // there, and an unanswered `ps` as not known to be gone: the wait then ends in a timeout
+    // below rather than in a claim that a live server stopped.
+    let probe = || match &started {
+        Some(started) => recorded_process(pid, Some(started)),
+        None => match resident_state(root) {
+            RecordState::Live(p, _) if p == pid => Liveness::Alive,
+            RecordState::CannotTell(p) if p == pid => Liveness::CannotTell,
+            _ => Liveness::Gone,
+        },
     };
-    while still_there() {
+    loop {
+        let now = probe();
+        if now == Liveness::Gone {
+            break;
+        }
         if std::time::Instant::now() >= deadline {
+            let not_restarting = if restarting {
+                "; not starting another"
+            } else {
+                ""
+            };
+            if now == Liveness::CannotTell {
+                // The server may have exited and its pid been reused, so forcing a kill on that
+                // pid is not offered.
+                return Err(format!(
+                    "cannot tell whether adj server (pid {pid}) stopped within {}s because ps did not answer; leaving server.json in place{not_restarting}",
+                    STOP_WAIT.as_secs()
+                ));
+            }
             let tail = if restarting {
-                format!("; not starting another (kill -KILL {pid} to force)")
+                format!("{not_restarting} (kill -KILL {pid} to force)")
             } else {
                 String::new()
             };

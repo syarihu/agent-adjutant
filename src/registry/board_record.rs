@@ -117,11 +117,17 @@ pub fn dashboards_running(root: &Path, slug: &str) -> Option<u16> {
 /// A second board (for instance one started in a worktree to check a UI change) must not
 /// take the record from a live board, because once it stops the record would name a dead
 /// process and the live board would read as absent.
+///
+/// A record whose process `ps` cannot answer for is left alone as well: it may name a live
+/// board, and taking it on a guess is the mistake this check exists to prevent.
 pub(crate) fn record(root: &Path, slug: &str, port: u16) -> Result<bool, String> {
-    if live_record(root, slug).is_some_and(|(pid, _)| pid != std::process::id()) {
-        return Ok(false);
-    }
     let path = record_path(root, slug);
+    match state_at(&path) {
+        RecordState::Live(pid, _) | RecordState::CannotTell(pid) if pid != std::process::id() => {
+            return Ok(false);
+        }
+        _ => {}
+    }
     let pid = std::process::id();
     let record = json!({ "pid": pid, "port": port, "psStarted": ps_started(pid) });
     crate::infra::fs::write_json(&path, &record)?;
