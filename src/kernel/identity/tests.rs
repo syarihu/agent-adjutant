@@ -24,13 +24,14 @@ fn a_hub_key_is_read_back_from_its_slug_only_when_it_hashes_back() {
 
 #[test]
 fn parse_worktrees_reads_path_and_branch_of_each_entry() {
-    let porcelain = "worktree /repo/main\nHEAD 1111\nbranch refs/heads/main\n\n\
-        worktree /repo/wt/with space\nHEAD 2222\nbranch refs/heads/feature/login-form\n\n\
-        worktree /repo/wt/detached\nHEAD 3333\ndetached\n\n\
-        worktree /repo/wt/locked\nHEAD 4444\nbranch refs/heads/locked-one\nlocked in use\n\n\
-        worktree /repo/wt/gone\nHEAD 5555\ndetached\nprunable gitdir file points to non-existent location\n\n\
-        worktree /repo/bare\nbare\n";
+    let porcelain = b"worktree /repo/main\0HEAD 1111\0branch refs/heads/main\0\0\
+        worktree /repo/wt/with space\0HEAD 2222\0branch refs/heads/feature/login-form\0\0\
+        worktree /repo/wt/detached\0HEAD 3333\0detached\0\0\
+        worktree /repo/wt/locked\0HEAD 4444\0branch refs/heads/locked-one\0locked in use\0\0\
+        worktree /repo/wt/gone\0HEAD 5555\0detached\0prunable gitdir file points to non-existent location\0\0\
+        worktree /repo/bare\0bare\0\0";
     let found: Vec<(String, Option<String>)> = parse_worktrees(porcelain)
+        .unwrap()
         .into_iter()
         .map(|w| (w.path, w.branch))
         .collect();
@@ -46,7 +47,140 @@ fn parse_worktrees_reads_path_and_branch_of_each_entry() {
             want("/repo/bare", None),
         ]
     );
-    assert!(parse_worktrees("").is_empty());
+    assert!(parse_worktrees(b"").unwrap().is_empty());
+}
+
+#[test]
+fn parse_worktrees_keeps_newlines_in_paths_and_ignores_multiline_locked_reasons() {
+    let porcelain = b"worktree /repo/main\0HEAD 1111\0branch refs/heads/main\0\0\
+        worktree /repo/wt/team\nblue\0HEAD 2222\0branch refs/heads/blue\0\
+        locked held by worker\nworktree /repo/wt/spurious\0\0";
+    let found = parse_worktrees(porcelain).unwrap();
+    assert_eq!(
+        found,
+        [
+            Worktree {
+                path: "/repo/main".to_string(),
+                branch: Some("main".to_string()),
+            },
+            Worktree {
+                path: "/repo/wt/team\nblue".to_string(),
+                branch: Some("blue".to_string()),
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_main_checkout_is_read_from_the_first_entry_s_path_alone() {
+    // Neither a non-UTF-8 branch of the main checkout nor a non-UTF-8 linked path matters.
+    let porcelain = b"worktree /repo/main\0HEAD 1111\0branch refs/heads/\xffodd\0\0\
+        worktree /repo/wt/\xffbad\0HEAD 2222\0detached\0\0";
+    assert!(parse_worktrees(porcelain).is_err());
+    assert_eq!(
+        first_worktree_path(porcelain).unwrap().as_deref(),
+        Some("/repo/main")
+    );
+    assert_eq!(
+        first_worktree_path(b"worktree /repo/team\nblue\0bare\0\0")
+            .unwrap()
+            .as_deref(),
+        Some("/repo/team\nblue")
+    );
+    assert!(first_worktree_path(b"worktree /repo/\xffmain\0bare\0\0").is_err());
+    assert_eq!(first_worktree_path(b"").unwrap(), None);
+}
+
+#[test]
+fn parse_worktrees_rejects_non_utf8_paths_and_branches() {
+    let bad_path = b"worktree /repo/wt/\xffbad\0HEAD 1111\0detached\0\0";
+    let err = parse_worktrees(bad_path).unwrap_err();
+    assert!(err.contains("UTF-8"), "{err}");
+
+    let bad_branch = b"worktree /repo/main\0HEAD 1111\0branch refs/heads/\xffbad\0\0";
+    let err = parse_worktrees(bad_branch).unwrap_err();
+    assert!(err.contains("UTF-8"), "{err}");
+}
+
+#[test]
+fn worktrees_keeps_a_linked_worktree_whose_path_holds_a_newline() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    // git reports the resolved path, and macOS puts tempdirs behind /private.
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+    let main_dir = root_dir.join("main");
+    std::fs::create_dir(&main_dir).unwrap();
+    crate::testing::init_repo(&main_dir, "main");
+
+    let git_cmd = || {
+        let mut cmd = std::process::Command::new("git");
+        for name in REPOSITORY_LOCATION_ENV {
+            cmd.env_remove(name);
+        }
+        cmd.current_dir(&main_dir);
+        cmd
+    };
+
+    let commit = git_cmd()
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--no-verify",
+            "-m",
+            "init",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        commit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&commit.stderr)
+    );
+
+    let worktree_dir = root_dir.join("team\nblue");
+    let decoy_dir = root_dir.join("team");
+    std::fs::create_dir(&decoy_dir).unwrap();
+
+    let add = git_cmd()
+        .args(["worktree", "add", "-q", "-b", "blue"])
+        .arg(&worktree_dir)
+        .output()
+        .unwrap();
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+
+    let main_str = main_dir.to_string_lossy().to_string();
+    let worktree_str = worktree_dir.to_string_lossy().to_string();
+    let decoy_str = decoy_dir.to_string_lossy().to_string();
+
+    let listed = worktrees(&main_str).unwrap();
+    let paths: Vec<&str> = listed.iter().map(|w| w.path.as_str()).collect();
+    assert!(
+        paths.contains(&worktree_str.as_str()),
+        "expected {worktree_str:?} in {paths:?}"
+    );
+    assert!(
+        !paths.contains(&decoy_str.as_str()),
+        "unexpected {decoy_str:?} in {paths:?}"
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .find(|w| w.path == worktree_str)
+            .and_then(|w| w.branch.as_deref()),
+        Some("blue")
+    );
+    assert_eq!(main_worktree(Some(&worktree_dir)).unwrap(), main_str);
 }
 
 #[test]

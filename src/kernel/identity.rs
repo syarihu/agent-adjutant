@@ -107,21 +107,39 @@ pub fn current_worktree(start: Option<&Path>) -> Option<String> {
 
 /// The main checkout. `git worktree list` always prints it first, so this answers the same
 /// way from inside a worktree — which is where the hub is usually launched from.
+///
+/// Read with `-z`, as `worktrees` does, so a path holding a newline is not cut short. Only the
+/// first entry's path is read: a linked worktree whose path is not UTF-8, or a branch name that
+/// is not, has nothing to do with where the main checkout is, and must not stop this answering.
 pub fn main_worktree(start: Option<&Path>) -> Result<String, String> {
-    let out = git(&["worktree", "list", "--porcelain"], start)?;
+    let out = git(&["worktree", "list", "--porcelain", "-z"], start)?;
     if !out.status.success() {
         return Err("run this inside a git repository".to_string());
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in stdout.lines() {
-        if let Some(path) = line.strip_prefix("worktree ") {
-            if Path::new(path).is_dir() {
-                return Ok(path.to_string());
-            }
-            return Err(format!("cannot locate the main checkout ({path})"));
-        }
+    let Some(path) = first_worktree_path(&out.stdout)? else {
+        return Err("cannot locate the main checkout".to_string());
+    };
+    if Path::new(&path).is_dir() {
+        return Ok(path);
     }
-    Err("cannot locate the main checkout".to_string())
+    Err(format!("cannot locate the main checkout ({path})"))
+}
+
+/// The path of the first entry of `git worktree list --porcelain -z` output, which is the
+/// main checkout. An error when that path is not UTF-8, for the reason `parse_worktrees` gives.
+fn first_worktree_path(porcelain: &[u8]) -> Result<Option<String>, String> {
+    let Some(path) = porcelain
+        .split(|&b| b == b'\0')
+        .find_map(|field| field.strip_prefix(b"worktree "))
+    else {
+        return Ok(None);
+    };
+    std::str::from_utf8(path)
+        .map(|path| Some(path.to_string()))
+        .map_err(|_| {
+            let lossy = String::from_utf8_lossy(path);
+            format!("a worktree path is not UTF-8: {lossy}")
+        })
 }
 
 /// The worktrees hanging off `main`, the main checkout itself left out, as absolute paths.
@@ -150,35 +168,55 @@ pub struct Worktree {
 
 /// Every worktree of `main`, the main checkout included, with the branch each has checked out.
 ///
-/// An error when git cannot answer, for the reason `linked_worktrees` gives.
+/// Uses `git worktree list --porcelain -z` so a path containing a newline is kept whole rather
+/// than split into a shorter path that may name another directory. An error when git cannot
+/// answer, or when any worktree path or branch is not UTF-8, for the reason `linked_worktrees`
+/// gives.
 pub fn worktrees(main: &str) -> Result<Vec<Worktree>, String> {
-    let out = git(&["worktree", "list", "--porcelain"], Some(Path::new(main)))?;
+    let out = git(
+        &["worktree", "list", "--porcelain", "-z"],
+        Some(Path::new(main)),
+    )?;
     if !out.status.success() {
         return Err(format!(
             "cannot list the worktrees of {main}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(parse_worktrees(&String::from_utf8_lossy(&out.stdout)))
+    parse_worktrees(&out.stdout).map_err(|e| format!("cannot list the worktrees of {main}: {e}"))
 }
 
-/// The entries of `git worktree list --porcelain`: blocks of `key value` lines, each opening
-/// with `worktree <path>` and separated by a blank line.
+/// The entries of `git worktree list --porcelain -z`: records of NUL-terminated `key value`
+/// fields, each opening with `worktree <path>` and separated by an empty field (an extra NUL).
+/// Paths are emitted verbatim with no quoting, so newlines and trailing spaces in a path stay
+/// intact.
 ///
-/// Only `worktree` and `branch` are read. `locked` and `prunable` (with or without a reason),
-/// `bare`, `detached` and `HEAD` say nothing a caller of this needs, and a path is the rest
-/// of its line, so one with spaces is whole.
-pub fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
+/// Only `worktree` and `branch` are read. `locked` and `prunable` (with or without a reason,
+/// which may itself contain newlines), `bare`, `detached` and `HEAD` say nothing a caller of
+/// this needs.
+///
+/// Worktree paths and branch names are decoded strictly as UTF-8 and fail closed on invalid
+/// bytes: dropping a non-UTF-8 entry silently would undercount busy worktrees, and keeping a
+/// lossy replacement would name another directory.
+pub fn parse_worktrees(porcelain: &[u8]) -> Result<Vec<Worktree>, String> {
     let mut found: Vec<Worktree> = Vec::new();
-    for line in porcelain.lines() {
-        if let Some(path) = line.strip_prefix("worktree ") {
+    for field in porcelain.split(|&b| b == b'\0') {
+        if let Some(path) = field.strip_prefix(b"worktree ") {
+            let path = std::str::from_utf8(path).map_err(|_| {
+                let lossy = String::from_utf8_lossy(path);
+                format!("a worktree path is not UTF-8: {lossy}")
+            })?;
             found.push(Worktree {
                 path: path.to_string(),
                 branch: None,
             });
-        } else if let Some(branch) = line.strip_prefix("branch ")
+        } else if let Some(branch) = field.strip_prefix(b"branch ")
             && let Some(last) = found.last_mut()
         {
+            let branch = std::str::from_utf8(branch).map_err(|_| {
+                let lossy = String::from_utf8_lossy(branch);
+                format!("a worktree branch is not UTF-8: {lossy}")
+            })?;
             last.branch = Some(
                 branch
                     .strip_prefix("refs/heads/")
@@ -188,7 +226,7 @@ pub fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
             .filter(|b| !b.is_empty());
         }
     }
-    found
+    Ok(found)
 }
 
 /// `owner/name` from a remote URL.
