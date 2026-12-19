@@ -529,7 +529,9 @@ is listed so the ledger carries what it will need.
 - **The board** (landed, #506). The session cards (and, until #558 folded it into 「いまの仕事」, a sessions tab) read
   `agent_sessions` on the existing 2-second poll of `/api/state`. No push channel is added. The 「いまの仕事」 view reads the
   same ledger fields through `GET /api/work` on the same 2-second clock: one document for every
-  repository, built from one carrier board each, and still no push channel.
+  repository, built from one carrier board each, and still no push channel. While the page is hidden
+  (`document.hidden`), the 2-second poll stops and a 10-second tick reads only what rings a notification
+  (`src/ui/poll-pace.js`); the page reads again as soon as it is shown.
 - **新着** (#554, #604). The 「いまの仕事」 view marks what waits on the person as new until it is read. A row
   is read as of the latest of `read` (the row's 既読 button or mark-all-read; `cleared`, the ✓ of an earlier
   version, counts as `read`) and the time the person acted on it anywhere: the answer to a gate of its task

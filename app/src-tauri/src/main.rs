@@ -481,7 +481,8 @@ fn create_window(app: &AppHandle, appearance: Appearance, zoom: f64) -> tauri::R
         builder = builder.effects(effects);
     }
     let window = builder
-        // A board in a window nobody is looking at must go on reading the server's events.
+        // WebKit's throttling would slow the page's timers in a hidden window and leave it late in
+        // finding notifications; the page slows its own polls while hidden (src/ui/poll-pace.js).
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .initialization_script(script)
         .on_navigation(move |url| {

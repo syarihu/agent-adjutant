@@ -204,10 +204,32 @@ async function boot() {
   updateNotifyButton();
   applyReviewsPref(false);
   // The server holds no clock, so the page carries one: it asks, nothing pushes.
-  setInterval(refresh, 2000);
+  // While hidden, the 2-second poll pauses and the 10-second tick keeps only what can ring a
+  // notification (poll-pace.js); showing the page again reads once right away.
+  function slowTick() {
+    const hidden = document.hidden;
+    const reads = pollSlowReads(hidden, view, multiBoard);
+    if (reads.boards) refreshBoards();
+    if (reads.others) refreshOthers();
+    // Skip todoPoll while hidden because the TODO badge is not drawn for a hidden page.
+    if (reads.work) {
+      if (hidden) refreshWork();
+      else refreshWork().then(todoPoll);
+    }
+    if (reads.state) refresh();
+  }
+  setInterval(() => { if (pollFastRuns(document.hidden)) refresh(); }, POLL_FAST_MS);
   // The sidebar's count of what is new is the work document's, so the views that do not poll it ask now and then.
   refreshOthers();
   refreshWork().then(todoPoll);
-  setInterval(() => { refreshBoards(); if (view !== 'work') { refreshOthers(); refreshWork().then(todoPoll); } }, 10000);
+  setInterval(slowTick, POLL_SLOW_MS);
+  // Not forced: a forced read redraws the page even when nothing changed. The watch list, which stops while
+  // hidden, is read here too.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    refresh();
+    slowTick();
+    if (watchOn()) watchPoll();
+  });
 }
 boot();
