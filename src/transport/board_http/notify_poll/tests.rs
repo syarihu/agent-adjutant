@@ -181,7 +181,7 @@ fn not_modified_with_writes_304_with_zero_length_and_etag() {
     .unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.starts_with("HTTP/1.1 304 Not Modified\r\n"), "{text}");
-    assert!(text.contains("Content-Length: 0\r\n"), "{text}");
+    assert!(!text.contains("Content-Length"), "{text}");
     assert!(text.contains("ETag: \"fedcba9876543210\"\r\n"), "{text}");
     assert!(text.contains("X-Adjutant-Now: 1700000042\r\n"), "{text}");
     assert!(text.ends_with("\r\n\r\n"), "{text}");

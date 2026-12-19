@@ -3641,6 +3641,8 @@ fn state_etag_and_matches_etag_handle_exact_lists_weak_and_missing() {
     assert!(!matches_etag(Some(&b), &a));
     assert!(!matches_etag(Some(""), &a));
     assert!(!matches_etag(None, &a));
+    assert!(matches_etag(Some("*"), &a));
+    assert!(matches_etag(Some(" * "), &a));
 }
 
 #[test]
@@ -3683,7 +3685,7 @@ fn api_state_returns_etag_and_answers_304_when_if_none_match_matches() {
     assert_eq!(status304, "HTTP/1.1 304 Not Modified");
     assert_eq!(body304, "");
     assert!(
-        headers304.lines().any(|l| l == "Content-Length: 0"),
+        !headers304.to_ascii_lowercase().contains("content-length"),
         "{headers304}"
     );
     assert!(

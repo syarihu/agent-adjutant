@@ -77,3 +77,27 @@ test('a panel judging a gate of the task is drawn again when its text arrives; o
     assert.deepStrictEqual(ctx.draws, drawn ? [selected] : [], selected);
   }
 });
+
+test('after the card changes, the text read for its old state is not merged until the new read is back', async () => {
+  let release;
+  const ctx = world(null);
+  let n = 0;
+  ctx.boardApi = async (base, url) => {
+    ctx.reads.push(url);
+    n++;
+    if (n === 1) return { answered: [], records: [], text: { instruction: 'old' } };
+    await new Promise(r => { release = r; });
+    return { answered: [], records: [], text: { instruction: 'new' } };
+  };
+  const card = { id: 't1', status: 'done', updatedAt: '20261219T000000Z', textOmitted: true };
+  ctx.withText(card);
+  await settle();
+  assert.strictEqual(ctx.withText(card).instruction, 'old');
+  const changed = { ...card, updatedAt: '20261219T000100Z' };
+  const pending = ctx.withText(changed);
+  assert.strictEqual(pending, changed, 'still loading: the card as it is, not the old text');
+  assert.strictEqual(pending.textOmitted, true);
+  release();
+  await settle();
+  assert.strictEqual(ctx.withText(changed).instruction, 'new');
+});

@@ -531,17 +531,19 @@ pub(super) fn state_etag(document_with_now_zeroed_json: &str) -> String {
     format!("\"{:016x}\"", hasher.finish())
 }
 
-/// Whether an `If-None-Match` header matches `etag`, accepting a comma-separated list and weak
-/// (`W/`) tags.
+/// Whether an `If-None-Match` header matches `etag`, accepting `*`, a comma-separated list and
+/// weak (`W/`) tags.
 pub(super) fn matches_etag(header: Option<&str>, etag: &str) -> bool {
     let Some(header) = header else {
         return false;
     };
-    header.split(',').any(|raw| {
-        let tag = raw.trim();
-        let tag = tag.strip_prefix("W/").unwrap_or(tag);
-        tag == etag
-    })
+    // `*` matches any current answer (RFC 9110, 13.1.2), and `/api/state` always has one.
+    header.trim() == "*"
+        || header.split(',').any(|raw| {
+            let tag = raw.trim();
+            let tag = tag.strip_prefix("W/").unwrap_or(tag);
+            tag == etag
+        })
 }
 
 /// `key` of `/api/personas/tasks`: required, non-blank and at most 128 bytes.

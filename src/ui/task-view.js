@@ -82,7 +82,8 @@ function redrawHistoryOf(id) {
 function withText(task, base = baseOf(task), data = stateNow()) {
   if (!task?.textOmitted) return task;
   const entry = historyOf(task, base, data);
-  if (!entry.loaded) return task;
+  // `loaded` stays true from the first read on; only a read for the key asked now says the text is current.
+  if (entry.okKey !== entry.key) return task;
   const out = { ...task };
   delete out.textOmitted;
   out.textLoaded = true;
