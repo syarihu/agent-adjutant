@@ -6,7 +6,7 @@ use crate::infra::http::{self, Request};
 use super::assets::{UI_HTML, vendor_asset};
 use super::auth::{is_own_origin, page_rings, refuse};
 use super::resident::split_board_path;
-use super::routes::{HubAction, Route, SessionAction};
+use super::routes::{HubAction, Route, SessionAction, matches_etag, state_etag};
 
 #[test]
 fn the_page_pieces_join_into_one_document() {
@@ -3614,4 +3614,90 @@ fn the_persona_routes_are_every_boards_and_the_icon_takes_a_key_and_never_a_path
     ] {
         assert!(!route.resident_only());
     }
+}
+
+#[test]
+fn state_etag_and_matches_etag_handle_exact_lists_weak_and_missing() {
+    let a = state_etag("{\"now\":0,\"tasks\":[]}");
+    let a_again = state_etag("{\"now\":0,\"tasks\":[]}");
+    let b = state_etag("{\"now\":0,\"tasks\":[{\"id\":\"t1\"}]}");
+    assert_eq!(a, a_again);
+    assert_ne!(a, b);
+    assert!(a.starts_with('"') && a.ends_with('"'), "{a}");
+    let hex = &a[1..a.len() - 1];
+    assert_eq!(hex.len(), 16, "{a}");
+    assert!(hex.bytes().all(|c| c.is_ascii_hexdigit()), "{a}");
+
+    assert!(matches_etag(Some(&a), &a));
+    assert!(matches_etag(
+        Some(&format!("\"0000000000000000\", {a}")),
+        &a
+    ));
+    assert!(matches_etag(Some(&format!("W/{a}")), &a));
+    assert!(matches_etag(
+        Some(&format!(
+            "\"0000000000000000\", W/{a}, \"ffffffffffffffff\""
+        )),
+        &a
+    ));
+    assert!(!matches_etag(Some(&b), &a));
+    assert!(!matches_etag(Some(""), &a));
+    assert!(!matches_etag(None, &a));
+    assert!(matches_etag(Some("*"), &a));
+    assert!(matches_etag(Some(" * "), &a));
+}
+
+#[test]
+fn the_page_sends_if_none_match_and_reads_the_server_clock_header() {
+    for piece in [
+        "function boardStateApi(",
+        "'If-None-Match'",
+        "'X-Adjutant-Now'",
+        "function withText(",
+    ] {
+        assert!(UI_HTML.contains(piece), "{piece}");
+    }
+}
+
+#[test]
+fn api_state_returns_etag_and_answers_304_when_if_none_match_matches() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let (server, _id) = board_with_report(&sandbox, "<p>x</p>");
+    let mut first = request("GET", "/api/state", &TOKEN_HEADER);
+    first.query = vec![("sessions".to_string(), "0".to_string())];
+    let (status, headers, body) = answered(&server, &first);
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    assert!(!body.is_empty());
+    let etag = headers
+        .lines()
+        .find_map(|l| l.strip_prefix("ETag: "))
+        .expect("ETag header on 200");
+    assert!(
+        headers.lines().any(|l| l.starts_with("X-Adjutant-Now: ")),
+        "{headers}"
+    );
+
+    let mut second = request(
+        "GET",
+        "/api/state",
+        &[("X-Adjutant-Token", "secret"), ("If-None-Match", etag)],
+    );
+    second.query = vec![("sessions".to_string(), "0".to_string())];
+    let (status304, headers304, body304) = answered(&server, &second);
+    assert_eq!(status304, "HTTP/1.1 304 Not Modified");
+    assert_eq!(body304, "");
+    assert!(
+        !headers304.to_ascii_lowercase().contains("content-length"),
+        "{headers304}"
+    );
+    assert!(
+        headers304.lines().any(|l| l == format!("ETag: {etag}")),
+        "{headers304}"
+    );
+    assert!(
+        headers304
+            .lines()
+            .any(|l| l.starts_with("X-Adjutant-Now: ")),
+        "{headers304}"
+    );
 }

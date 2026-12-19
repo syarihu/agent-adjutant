@@ -17,14 +17,14 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
   // The polled records leave their diffs out and say how big each is, so a record that was
   // written or rewritten since shows as a different key here and its diff is read again.
   const sizes = (task.records || []).map(r => `${r.id}:${r.diffSize ?? ''}`).join(',');
-  const key = `${task.gateAnsweredAt || ''}|${openGate(task, data)?.id || ''}|${task.status}|${sizes}`;
+  const key = `${task.gateAnsweredAt || ''}|${openGate(task, data)?.id || ''}|${task.status}|${sizes}${task.textOmitted || task.textLoaded ? `|${task.updatedAt || ''}` : ''}`;
   const hk = historyKey(task, base);
   let entry = histories[hk];
   // After a failure the entry waits out `retryAt`: every poll redraws, and each would ask again.
   if (entry && entry.key !== key && entry.retryAt > Date.now() && entry.failedKey === key) return entry;
   if (!entry || entry.key !== key) {
     // `okKey` is the key the last successful read was for, kept across keys: `loaded` is true from the first read on, and says nothing about the current key.
-    entry = histories[hk] = { key, answered: entry?.answered || [], records: entry?.records || [], loaded: !!entry?.loaded, okKey: entry?.okKey ?? null };
+    entry = histories[hk] = { key, answered: entry?.answered || [], records: entry?.records || [], text: entry?.text ?? null, loaded: !!entry?.loaded, okKey: entry?.okKey ?? null };
     const mine = entry;
     boardApi(base, `/api/tasks/${encodeURIComponent(task.id)}/history`).then(data => {
       if (histories[hk] !== mine) return;
@@ -33,6 +33,7 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
       if (!Array.isArray(data?.answered) || !Array.isArray(data?.records)) throw new Error('経過の応答の形が正しくありません');
       mine.answered = data.answered;
       mine.records = data.records;
+      mine.text = data.text && typeof data.text === 'object' ? data.text : null;
       mine.loaded = true;
       mine.okKey = key;
       historyFailed.delete(hk);
@@ -61,10 +62,38 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
 /* Redraws what shows a task's history: the task panel open on it, and the task detail dialog (the work view draws no panel for a task).
    The panel keeps what is being typed into its instruction box across a redraw (renderHandForm). */
 function redrawHistoryOf(id) {
-  if ((view === 'board' || view === 'work') && selectedTaskId === id) renderTaskPanel();
+  // A panel on a gate, a session or a hub has no task card of its own but can judge a gate of this
+  // task, whose text (a finished task's) comes with the history: that panel is drawn again too.
+  const judges = selectedTaskId && selectedTaskId !== id && typeof taskById === 'function' && !taskById(selectedTaskId);
+  if ((view === 'board' || view === 'work') && (selectedTaskId === id || judges)) renderTaskPanel();
   if (typeof taskDetailFollow === 'function') taskDetailFollow();
   // The heading's 「質問と回答」 and the sidebar of answered questions count what the history holds.
   if (typeof renderWorkTerm === 'function') renderWorkTerm();
+  if (typeof questionDialogFollow === 'function') questionDialogFollow();
+  if (view === 'todo' && typeof todoFollow === 'function') todoFollow();
+}
+
+/* A finished task's card leaves its instruction, issue snapshot and plan out of /api/state; the
+   history carries them, read when the task is opened. Returns the task unchanged when nothing was
+   omitted; otherwise reads the history and, once loaded, returns a shallow copy with the present
+   text fields merged and `textOmitted` cleared so views stop treating absent fields as loading.
+   The copy says `textLoaded` instead, so `historyOf` keys it as it keys the card it came from:
+   without it the two keys differ, and each read of one sets off a read of the other. */
+function withText(task, base = baseOf(task), data = stateNow()) {
+  if (!task?.textOmitted) return task;
+  const entry = historyOf(task, base, data);
+  // `loaded` stays true from the first read on; only a read for the key asked now says the text is
+  // current. A failed read sets `key` to null and a first one leaves `okKey` null, hence both.
+  if (!entry.loaded || entry.okKey !== entry.key) return task;
+  const out = { ...task };
+  delete out.textOmitted;
+  out.textLoaded = true;
+  if (entry.text) {
+    for (const key of ['instruction', 'issueSnapshot', 'plan']) {
+      if (entry.text[key] !== undefined) out[key] = entry.text[key];
+    }
+  }
+  return out;
 }
 
 /* A record from /api/state has no diff, only `diffSize`; the diff is the history's copy of the
@@ -446,6 +475,7 @@ function problemCardHtml(task, plan) {
   let h = `<div class="panel"${hasProblem ? expandAttrs('problem', plan?.problem ? gateOfPlan(plan) : null) : ''}>${hasProblem ? expandBtnHtml('問題') : ''}<h3>問題</h3>`;
   if (plan?.problem) h += `<div class="body">${md(plan.problem)}</div><div class="source">出典: ${fromPlan}</div>`;
   else if (task.body) h += `<div class="body">${md(task.body)}</div><div class="source">出典: 渡したときの依頼文（計画に problem がまだ無い）</div>`;
+  else if (task.textOmitted) h += `<div class="source">読み込み中…</div>`;
   else h += `<div style="color:var(--muted)">まだ書かれていない${task.issueUrl ? ` — ${source}` : ''}</div>`;
   return h + `</div>`;
 }
@@ -466,6 +496,7 @@ function issueBodyCardHtml(task) {
 function goalCardHtml(task, plan) {
   let h = `<div class="panel"${plan?.goal ? expandAttrs('goal', gateOfPlan(plan)) : ''}>${plan?.goal ? expandBtnHtml('ゴール') : ''}<h3>ゴール</h3>`;
   if (plan?.goal) h += `<div class="body">${md(plan.goal)}</div><div class="source">出典: ${planSourceOf(task, plan).fromPlan}</div>`;
+  else if (task.textOmitted) h += `<div class="source">読み込み中…</div>`;
   else h += `<div style="color:var(--muted)">計画に goal がまだ無い</div>`;
   return h + `</div>`;
 }
@@ -482,7 +513,7 @@ function instructionCardHtml(task) {
    when none has come out yet. */
 function planHeadCardHtml(plan, plans, opts = {}) {
   let h = `<div class="panel"${plan ? expandAttrs('plan', plan) : ''}>${plan ? expandBtnHtml('計画') : ''}<h3>${esc(opts.heading || '計画')}</h3>`;
-  if (!plan) return h + `<div style="color:var(--muted)">計画はまだ出ていない</div></div>`;
+  if (!plan) return h + (opts.loading ? `<div class="source">読み込み中…</div></div>` : `<div style="color:var(--muted)">計画はまだ出ていない</div></div>`);
   // Who approved it: a plan gate is answered only by a person, on the board or with
   // `adj gate answer`; the gate does not record which one.
   const approved = ['approve', 'choice'].includes(plan.decision);
@@ -536,7 +567,7 @@ function detailsKvHtml(task, opts = {}) {
   const link = u => httpUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${esc(u)}</a>` : esc(u);
   const issueRef = task.issueUrl || task.issue;
   if (issueRef) {
-    const fetchButton = !task.issueSnapshot && !task.pickedUp && isGithubIssue(issueRef)
+    const fetchButton = !task.issueSnapshot && !task.textOmitted && !task.pickedUp && isGithubIssue(issueRef)
       ? ` <button type="button" class="iconbtn" data-fetch-issue="${esc(task.id)}">本文を取得</button>` : '';
     // The panel's top has the link; the button to read the body stays.
     if (refRows) rows.push(['Issue', link(issueRef) + fetchButton]);
@@ -628,7 +659,7 @@ function overviewTab(task, all, pick, opts = {}) {
   return problemCardHtml(task, own || gate) + issueBodyCardHtml(task) + goalCardHtml(task, own || gate) +
     (opts.handForm ? '' : instructionCardHtml(task)) +
     taskPlanCardHtml(task, all) +
-    (own && !gate ? '' : planHeadCardHtml(gate, plans, own ? { heading: '計画のゲート' } : {})) +
+    (own && !gate ? '' : planHeadCardHtml(gate, plans, { ...(own ? { heading: '計画のゲート' } : {}), ...(task.textOmitted ? { loading: true } : {}) })) +
     planGateCardsHtml(gate, { body: !same }) + detailsKvHtml(task, opts);
 }
 

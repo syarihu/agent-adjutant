@@ -143,6 +143,7 @@ function taskOverviewHtml(task, all, ctx = {}) {
   // 依頼
   let req = task.body ? `<div class="qc-quote">${md(task.body)}</div>`
     : task.issueSnapshot?.title ? `<div class="qc-quote"><b>${esc(task.issueSnapshot.title)}</b></div>`
+    : task.textOmitted ? '<span class="tp-muted">読み込み中…</span>'
     : '<span class="tp-muted">依頼文はありません</span>';
   if (task.issueSnapshot?.body) {
     req += `<div><button type="button" class="btn-m3-text" data-td-issue>${esc(ctx.issueNumber ? `Issue #${ctx.issueNumber} の本文` : 'Issue の本文')}</button></div>`;
@@ -151,6 +152,8 @@ function taskOverviewHtml(task, all, ctx = {}) {
   if (plan) {
     if (plan.goal) rows.push(tdRow('flag', 'ゴール', `<div class="body">${md(plan.goal)}</div>`));
     rows.push(tdRow('format_list_numbered', '計画', tdPlanHtml(plan, isWaiting(plan))));
+  } else if (task.textOmitted) {
+    rows.push(tdRow('format_list_numbered', '計画', '<span class="tp-muted">読み込み中…</span>'));
   } else {
     const result = [...all].reverse().find(g => g.kind === 'result');
     const found = result ? tdFoundHtml(result) : '';

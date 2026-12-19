@@ -176,6 +176,7 @@ pub fn respond_with(
     let reason = match status {
         200 => "OK",
         204 => "No Content",
+        304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -190,12 +191,18 @@ pub fn respond_with(
     write!(
         out,
         "HTTP/1.1 {status} {reason}\r\n\
-         Content-Type: {content_type}\r\n\
-         Content-Length: {}\r\n\
-         Cache-Control: no-store\r\n\
+         Content-Type: {content_type}\r\n"
+    )?;
+    // A 304 has no body, and a length it did send would have to be that of the full answer
+    // (RFC 9110, 8.6), which it does not know.
+    if status != 304 {
+        write!(out, "Content-Length: {}\r\n", body.len())?;
+    }
+    write!(
+        out,
+        "Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         Connection: close\r\n",
-        body.len()
+         Connection: close\r\n"
     )?;
     for (name, value) in extra {
         write!(out, "{name}: {value}\r\n")?;
@@ -389,6 +396,29 @@ mod tests {
         assert!(text.contains("Content-Length: 11"), "{text}");
         assert!(text.contains("X-Content-Type-Options: nosniff"), "{text}");
         assert!(text.ends_with("{\"ok\":true}"), "{text}");
+    }
+
+    #[test]
+    fn a_not_modified_response_carries_status_zero_length_and_etag() {
+        let mut out = Vec::new();
+        respond_with(
+            &mut out,
+            304,
+            "application/json; charset=utf-8",
+            &[
+                ("ETag", "\"0123456789abcdef\""),
+                ("X-Adjutant-Now", "1700000000"),
+            ],
+            b"",
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("HTTP/1.1 304 Not Modified\r\n"), "{text}");
+        assert!(!text.contains("Content-Length"), "{text}");
+        assert!(text.contains("ETag: \"0123456789abcdef\"\r\n"), "{text}");
+        assert!(text.contains("X-Adjutant-Now: 1700000000\r\n"), "{text}");
+        assert!(text.contains("Cache-Control: no-store\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\n"), "{text}");
     }
 
     /// The server answers through `respond`; so does this test, which is what keeps `get` honest

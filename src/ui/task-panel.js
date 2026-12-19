@@ -288,7 +288,8 @@ function drawTaskPanelNow() {
     return renderWorkTerm();
   }
   const hub = hubOfRef(selectedTaskId);
-  const task = selectedTaskId && !isHubRef(selectedTaskId) ? taskById(selectedTaskId) : null;
+  const rawTask = selectedTaskId && !isHubRef(selectedTaskId) ? taskById(selectedTaskId) : null;
+  const task = rawTask ? withText(rawTask) : null;
   const sess = !hub && !task ? sessOfRef(selectedTaskId) : null;
   const parent = view === 'work' ? parentOfRef(selectedTaskId) : null;
   // A gate with no task card is judged in a panel of its own.
@@ -487,7 +488,7 @@ function sessJudgeOf(s, hub) {
   const others = more.length
     ? `<div class="m3-filled-card">${secTitle('ほかの確認待ち')}<ul class="sess-side-list">${more.map(g =>
       `<li><button type="button" class="linkish" data-tp-gate="${esc(gateRef(g))}">${esc(g.title)}</button><span class="who">${esc(kindOf(g.kind)[0])}</span></li>`).join('')}</ul></div>` : '';
-  return { gate: first, banner, html: gateJudgeHtml(first, taskForGate(first)) + others };
+  return { gate: first, banner, html: gateJudgeHtml(first, withText(taskForGate(first))) + others };
 }
 
 /* A gate with no task card, in the panel: its head and the judge, with no tabs. */
@@ -513,7 +514,7 @@ function renderGatePanel(g) {
   setPanelPart('tabs', tp('tp-tabs'), '');
   setPanelPart('links', tp('tp-links'), '');
   setPanelPart('gate', tp('tp-gate'), '');
-  setPanelPart('rest', rest, gateJudgeHtml(g, taskForGate(g)));
+  setPanelPart('rest', rest, gateJudgeHtml(g, withText(taskForGate(g))));
   renderHandForm(null);
   tp('tp-form').hidden = true;
   if (same) {

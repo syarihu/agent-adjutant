@@ -25,7 +25,7 @@ const CARD_DIALOG_GATE_GONE = 'この gate への答えはパネルから消え�
 const CARD_DIALOG_TASK_GONE = 'パネルからこのタスクがなくなりました（最後に表示した内容です）';
 const CARD_DIALOG_NONE_LEFT = '判断待ちはもうありません';
 const cardDialogDrafts = new Map(); // gate ref -> a comment typed in the dialog, kept past a close: the panel has a box for one gate only
-const cdTaskById = id => (state.tasks || []).find(t => t.id === id);
+const cdTaskById = id => withText((state.tasks || []).find(t => t.id === id), undefined, state);
 const cardDialogEl = () => document.getElementById('card-dialog');
 const cardDialogDockEl = () => cardDialogEl().querySelector('.card-dialog-dock');
 /* A whole task and a whole PR (pr-dialog.js) are read under the index; a single card is not. A task's own read-through
@@ -427,7 +427,10 @@ cardDialogEl().addEventListener('close', () => {
 /* ---- The whole task ---- */
 
 /* The task the panel shows, if it shows one; what has none keeps the single-card path. */
-const cardDialogTask = () => selectedTaskId && !isHubRef(selectedTaskId) ? taskById(selectedTaskId) : null;
+const cardDialogTask = () => {
+  const t = selectedTaskId && !isHubRef(selectedTaskId) ? taskById(selectedTaskId) : null;
+  return t?.textOmitted ? withText(t) : t;
+};
 
 /* The waiting gates of the task, oldest first, with their open time as `gatesOf` orders them. */
 const cardDialogWaiting = all => all.filter(g => g.wait !== false && isWaiting(g, state));
@@ -528,7 +531,7 @@ function cardDialogTaskGroups(task, all) {
     card('plan:goal', 'ゴール', goalCardHtml(task, source), { expand: ['goal', !own && plan?.goal ? gateRef(plan) : null] }),
     // The task's plan with its approval mark; the gate's head stays as what was asked and answered.
     card('plan:own', '計画', taskPlanCardHtml(task, all), { wide: true }),
-    own && !plan ? null : card('plan:head', own ? '計画のゲート' : '計画', planHeadCardHtml(plan, all.filter(g => g.kind === 'plan'), { chips: false, focus: false, ...(own ? { heading: '計画のゲート' } : {}) }), { expand: at('plan', plan) }),
+    own && !plan ? null : card('plan:head', own ? '計画のゲート' : '計画', planHeadCardHtml(plan, all.filter(g => g.kind === 'plan'), { chips: false, focus: false, ...(own ? { heading: '計画のゲート' } : {}), ...(task.textOmitted ? { loading: true } : {}) }), { expand: at('plan', plan) }),
     // The plan card has them when this gate wrote the plan.
     card('plan:steps', '計画の手順', plan && !written ? stepsCardHtml(plan) : '', { expand: at('steps', plan) }),
     card('plan:decided', '決定事項', plan && !written ? decidedHtml(plan) : '', { expand: at('decided', plan) }),
