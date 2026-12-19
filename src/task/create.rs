@@ -29,11 +29,8 @@ pub fn check_worktree_name(name: &str) -> Result<(), String> {
     // Whether it can name a branch is git's to say, not a list kept here: saved, a name git
     // refuses would sit in the queue until the hub failed to create its branch. Asked with
     // the name alone, which `branchPattern` puts after a prefix — a name that fails on its
-    // own fails there too. A leading '-' is refused first so git cannot read it as a flag.
-    let branchable = !name.starts_with('-')
-        && crate::infra::git::git(&["check-ref-format", "--branch", name], None)
-            .is_ok_and(|out| out.status.success());
-    if !branchable {
+    // own fails there too.
+    if !crate::infra::git::branchable(name) {
         return Err(format!(
             "git cannot name a branch after this worktree name: {name}"
         ));
@@ -48,10 +45,7 @@ pub(super) fn check_base(base: &str) -> Result<(), String> {
     let charset = base
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
-    let branchable = charset
-        && !base.starts_with('-')
-        && crate::infra::git::git(&["check-ref-format", "--branch", base], None)
-            .is_ok_and(|out| out.status.success());
+    let branchable = charset && crate::infra::git::branchable(base);
     if !branchable {
         return Err(format!("not a base branch git can name: {base}"));
     }

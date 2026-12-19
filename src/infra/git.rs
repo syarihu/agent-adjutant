@@ -146,3 +146,35 @@ pub(crate) fn git_until(
         stdout: String::from_utf8_lossy(&out.stdout).to_string(),
     })
 }
+
+/// Whether git can name a branch after `name`.
+///
+/// Asked in the root directory rather than the process's current one: checking a plain branch name
+/// needs no repository, and the current directory may be one another thread is about to remove
+/// (the git child inherits it and fails to start, which would read as a refusal). A leading `-` is
+/// refused first so git cannot read it as a flag.
+pub(crate) fn branchable(name: &str) -> bool {
+    !name.starts_with('-')
+        && run(
+            &["check-ref-format", "--branch", name],
+            Some(Path::new("/")),
+            None,
+            false,
+        )
+        .is_ok_and(|out| out.status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_git_refuses_or_one_that_reads_as_a_flag_is_not_branchable() {
+        assert!(branchable("adj-1063"));
+        assert!(branchable("feature.x"));
+
+        for bad in ["-x", "a..b", "a b", ""] {
+            assert!(!branchable(bad), "expected {bad:?} not to be branchable");
+        }
+    }
+}
