@@ -226,7 +226,27 @@ fn spawn_into(binary: &Path, name: &str, out: std::fs::File) -> std::io::Result<
             });
         }
     }
-    command.spawn()
+    retry_busy(|| command.spawn())
+}
+
+const BUSY_TRIES: usize = 5;
+const BUSY_WAIT: Duration = Duration::from_millis(50);
+
+/// Retry a launch briefly when the executable is busy (`ETXTBSY`). The tests write a script and
+/// start it at once, and another thread of the same process may fork while the script is still
+/// open for writing: the forked child holds the write descriptor until it execs. A real emulator
+/// is not written by this process, but one an SDK update is replacing fails the same way.
+fn retry_busy<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match attempt() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < BUSY_TRIES => {
+                std::thread::sleep(BUSY_WAIT);
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 /// The end of a log: the last few lines, each cut, with no empty ones.
@@ -2793,5 +2813,44 @@ mod tests {
             launches.ended_text_of("A", first).as_deref(),
             Some("the first one's")
         );
+    }
+
+    #[test]
+    fn a_retry_on_a_busy_executable_succeeds_once_the_file_is_free() {
+        let mut calls = 0;
+        let outcome = retry_busy(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(outcome.unwrap(), 42);
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn a_retry_on_a_busy_executable_stops_at_once_for_any_other_error() {
+        let mut calls = 0;
+        let err = retry_busy::<()>(|| {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_retry_on_a_busy_executable_gives_up_after_the_limit() {
+        let mut calls = 0;
+        let err = retry_busy::<()>(|| {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy);
+        assert_eq!(calls, BUSY_TRIES);
     }
 }
