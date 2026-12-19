@@ -67,14 +67,10 @@ pub fn add(ctx: &Context, request: AddRequest) -> Result<AddOutcome, String> {
     if let Some(ref n) = name {
         task::check_worktree_name(n)?;
     }
-    if let Some(ref b) = branch {
-        if b.starts_with('-') {
-            return Err(format!("git cannot name a branch: {b}"));
-        }
-        let out = crate::infra::git::git(&["check-ref-format", "--branch", b], None)?;
-        if !out.status.success() {
-            return Err(format!("git cannot name a branch: {b}"));
-        }
+    if let Some(ref b) = branch
+        && !crate::infra::git::branchable(b)
+    {
+        return Err(format!("git cannot name a branch: {b}"));
     }
 
     // The branch the conventions build from the name. It also places the worktree when a
