@@ -14,7 +14,7 @@ use crate::task;
 use super::view::{
     GateCard, HumanCol, WorkerRow, WorkerSeen, board_counts, board_session, branch_of, cut_chars,
     history_of, hub_task_cards, open_count, session_last_message, session_talk_of, socket_key_in,
-    state, waits_on_person, with_records, worker_of, worker_session_ids,
+    state, task_for_history, waits_on_person, with_records, worker_of, worker_session_ids,
 };
 use super::*;
 
@@ -967,6 +967,163 @@ fn a_task_with_no_approved_plan_says_so_and_a_finished_one_carries_nothing() {
     assert_eq!(tasks[0]["records"], json!([]));
     assert!(tasks[0]["approvedPlan"].is_null());
     assert!(tasks[1].get("records").is_none(), "{}", tasks[1]);
+}
+
+#[test]
+fn finished_tasks_omit_heavy_text_and_mark_text_omitted_only_when_present() {
+    let snapshot = task::IssueSnapshot {
+        url: "https://github.com/acme/widget/issues/1".to_string(),
+        title: "Fix latency".to_string(),
+        body: "The poll is slow.".to_string(),
+        truncated: false,
+        fetched_at: "20260922T010000Z".to_string(),
+    };
+    let plan = task::TaskPlan {
+        problem: Some("State payload is large".to_string()),
+        goal: Some("Make polls cheap".to_string()),
+        steps: vec![task::PlanStep {
+            text: "Omit archived text".to_string(),
+            detail: None,
+            extra: Default::default(),
+        }],
+        decided: None,
+        unsure: None,
+        revision: 1,
+        gate: Some("g1".to_string()),
+        updated_at: "20260922T020000Z".to_string(),
+        extra: Default::default(),
+    };
+    let with_heavy = |id: &str, status: task::Status| {
+        let mut t = a_task(id, status);
+        t.instruction = Some("handover note".to_string());
+        t.issue_snapshot = Some(snapshot.clone());
+        t.plan = Some(plan.clone());
+        t
+    };
+
+    let mut done_with_text = with_heavy("t-done", task::Status::Done);
+    done_with_text
+        .extra
+        .insert("textOmitted".to_string(), json!("stale"));
+    let cancelled_with_text = with_heavy("t-cancelled", task::Status::Cancelled);
+    let live_with_text = with_heavy("t-live", task::Status::Dispatched);
+    let mut done_without_text = a_task("t-empty", task::Status::Done);
+    for key in ["instruction", "issueSnapshot", "plan", "textOmitted"] {
+        done_without_text
+            .extra
+            .insert(key.to_string(), json!("from-disk"));
+    }
+
+    let cards = with_records(
+        vec![
+            done_with_text,
+            cancelled_with_text,
+            live_with_text,
+            done_without_text,
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let body = serde_json::to_string(&cards).unwrap();
+    // `textOmitted` is written once each for the two finished cards that had text, never duplicated
+    // from `extra`.
+    assert_eq!(body.matches("\"textOmitted\"").count(), 2, "{body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+
+    // Done and cancelled cards with text omit all three fields and set `textOmitted: true`.
+    for (idx, label) in [(0, "done"), (1, "cancelled")] {
+        assert_eq!(parsed[idx]["textOmitted"], true, "{label}: {}", parsed[idx]);
+        for key in ["instruction", "issueSnapshot", "plan"] {
+            assert!(
+                parsed[idx].get(key).is_none(),
+                "{label} kept {key}: {}",
+                parsed[idx]
+            );
+        }
+    }
+    // Live card keeps all three fields and does not set `textOmitted`.
+    assert!(parsed[2].get("textOmitted").is_none(), "{}", parsed[2]);
+    assert_eq!(parsed[2]["instruction"], "handover note");
+    assert_eq!(parsed[2]["issueSnapshot"]["title"], "Fix latency");
+    assert_eq!(parsed[2]["plan"]["goal"], "Make polls cheap");
+    // Finished card with none of the three does not set `textOmitted`, and stale `extra` keys
+    // cannot bring any of them back.
+    for key in ["instruction", "issueSnapshot", "plan", "textOmitted"] {
+        assert!(
+            parsed[3].get(key).is_none(),
+            "empty finished card kept {key}: {}",
+            parsed[3]
+        );
+    }
+}
+
+#[test]
+fn a_task_s_history_carries_its_text_when_present() {
+    let mut full = a_task("t1", task::Status::Done);
+    full.instruction = Some("be careful".to_string());
+    full.issue_snapshot = Some(task::IssueSnapshot {
+        url: "https://github.com/acme/widget/issues/2".to_string(),
+        title: "Issue title".to_string(),
+        body: "Issue body".to_string(),
+        truncated: false,
+        fetched_at: "20260922T010000Z".to_string(),
+    });
+    full.plan = Some(task::TaskPlan {
+        problem: Some("Slow".to_string()),
+        goal: Some("Fast".to_string()),
+        steps: Vec::new(),
+        decided: None,
+        unsure: None,
+        revision: 2,
+        gate: None,
+        updated_at: "20260922T020000Z".to_string(),
+        extra: Default::default(),
+    });
+
+    let with_full =
+        serde_json::to_value(history_of("t1", Vec::new(), Vec::new()).with_text(Some(&full)))
+            .unwrap();
+    assert_eq!(with_full["text"]["instruction"], "be careful");
+    assert_eq!(with_full["text"]["issueSnapshot"]["body"], "Issue body");
+    assert_eq!(with_full["text"]["plan"]["revision"], 2);
+
+    let mut partial = a_task("t2", task::Status::Done);
+    partial.instruction = Some("only instruction".to_string());
+    let with_partial =
+        serde_json::to_value(history_of("t2", Vec::new(), Vec::new()).with_text(Some(&partial)))
+            .unwrap();
+    assert_eq!(with_partial["text"]["instruction"], "only instruction");
+    assert!(with_partial["text"].get("issueSnapshot").is_none());
+    assert!(with_partial["text"].get("plan").is_none());
+
+    let empty = a_task("t3", task::Status::Done);
+    let with_empty =
+        serde_json::to_value(history_of("t3", Vec::new(), Vec::new()).with_text(Some(&empty)))
+            .unwrap();
+    assert!(with_empty.get("text").is_none(), "{with_empty}");
+
+    let with_none =
+        serde_json::to_value(history_of("t4", Vec::new(), Vec::new()).with_text(None)).unwrap();
+    assert!(with_none.get("text").is_none(), "{with_none}");
+}
+
+#[test]
+fn task_for_history_returns_none_for_missing_and_err_for_unreadable() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let slug = "acme-widget";
+
+    let missing = task::get(&sandbox.state(), slug, "missing");
+    assert_eq!(task_for_history(missing), Ok(None));
+
+    let dir = sandbox.state().join("tasks").join(slug);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("broken.json"), "{half-written").unwrap();
+    let unreadable = task::get(&sandbox.state(), slug, "broken");
+    let err = task_for_history(unreadable).unwrap_err();
+    assert!(err.contains("cannot read"), "{err}");
+
+    let ok_task = a_task("t1", task::Status::Done);
+    assert_eq!(task_for_history(Ok(ok_task.clone())), Ok(Some(ok_task)));
 }
 
 #[test]

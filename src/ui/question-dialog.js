@@ -144,7 +144,8 @@ function questionReadRedraw(key) {
 
 /* What the card is given besides the gate: its task, the plan it carries out, where it comes from. */
 function questionCtxOf(g) {
-  const task = taskForGate(g) || null;
+  const rawTask = taskForGate(g) || null;
+  const task = rawTask?.textOmitted ? withText(rawTask, g._base || baseOf(rawTask), stateNow()) : rawTask;
   const board = g._slug ? boards.find(b => b.slug === g._slug) : null;
   const snap = task?.issueSnapshot;
   const url = task?.issueUrl || snap?.url || '';
@@ -167,7 +168,8 @@ function questionCtxOf(g) {
    gate names on its own board (never found by worktree, which may be a later task's), and what comes from the task's latest approved plan, the
    AI 下読み of its current PR and the earlier-plan note are left out. With no state of the board read, or no such task, it is the gate alone. */
 function questionCtxHistorical(g, data) {
-  const task = (data && withViewState(data, () => (g.task ? taskOfGate(g) : null))) || null;
+  const rawTask = (data && withViewState(data, () => (g.task ? taskOfGate(g) : null))) || null;
+  const task = rawTask?.textOmitted ? withText(rawTask, g._base || baseOf(rawTask), data) : rawTask;
   const board = g._slug ? boards.find(b => b.slug === g._slug) : null;
   const snap = task?.issueSnapshot;
   const url = task?.issueUrl || snap?.url || '';
@@ -231,6 +233,7 @@ function questionDiffBodyHtml(diff) {
 
 /* The title and the body of the layer that reads a task's Issue, or null when no body is kept. `number` is the Issue's number, or ''. */
 function issueLayerOf(task, number) {
+  if (task?.textOmitted) task = withText(task);
   const snap = task?.issueSnapshot;
   if (!snap?.body) return null;
   const url = httpUrl(snap.url || task.issueUrl);

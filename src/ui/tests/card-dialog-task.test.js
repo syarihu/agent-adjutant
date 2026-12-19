@@ -116,7 +116,7 @@ function taskWorld({ waiting = ['A'], drafts = {}, focused = false } = {}) {
   const world = { waiting, subject: 't1', exists: true, hidden: false, nowKnown: true, html: 'v1', groups: [], dockMark: '', title: 'T',
     sent: [], goGate: [], closed: 0, shown: [], marks: 0, recorded: [], pruned: 0 };
   const c = vm.createContext({
-    selectedTaskId: 't1', tp: () => ({ hidden: world.hidden }), state: { get now() { return world.nowKnown ? 1 : null; }, get tasks() { return world.exists ? [{ id: 't1', title: world.title }] : []; } },
+    selectedTaskId: 't1', withText: t => t, tp: () => ({ hidden: world.hidden }), state: { get now() { return world.nowKnown ? 1 : null; }, get tasks() { return world.exists ? [{ id: 't1', title: world.title }] : []; } },
     sentComment: (g, d, ch, c) => c || (d === 'choice' ? (g.choices || []).find(x => x.id === ch)?.comment : '') || '', deciding: new Set(), withViewState: (d, f) => f(), answerGate: async () => true, closeGateOf: async () => true, refresh() {}, refreshBoards() {},
     document: { activeElement: focused ? { matches: () => true } : null },
     taskById: () => world.exists ? { id: 't1', title: world.title } : undefined, cardDialogFocusTarget: () => null, Date,

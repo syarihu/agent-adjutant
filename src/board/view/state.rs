@@ -201,6 +201,11 @@ pub struct TaskCard {
     /// card and never older than the `persona` beside it. Not part of `PersonaCard`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persona_character: Option<String>,
+    /// Whether `instruction`, `issue_snapshot` or `plan` was left out of this finished card so
+    /// `/api/state` does not carry archived text on every poll; the page reads them from
+    /// `/api/tasks/{id}/history` when the task is opened.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_omitted: bool,
 }
 
 /// The parent-task hub a card on the repository's board belongs to.
@@ -696,7 +701,9 @@ pub(super) fn split_main(main: &str, listed: Vec<Worktree>) -> (Option<String>, 
 /// Still joined, though the plan of record is the task's own `plan`: the gate keeps its own copy
 /// of what the person was shown and answered, and a record belongs to the gate directory, so
 /// the task does not carry a second copy of it that can disagree.
-/// A finished task gets neither — nobody reads its card for them, and the archive only grows.
+/// A finished task gets neither, and leaves out its `instruction`, `issue_snapshot` and `plan`
+/// (marking `text_omitted` when any was present) — nobody reads its card for them until it is
+/// opened, and the archive only grows.
 pub fn with_records(
     tasks: Vec<task::Task>,
     records: Vec<gate::Gate>,
@@ -727,12 +734,22 @@ pub fn with_records(
                     }
                 });
             let mut t = t;
-            if live.is_some() {
+            let text_omitted = if live.is_some() {
                 // Keys kept from disk that the card writes itself: the card's value wins.
                 for key in ["records", "approvedPlan", "prTurn"] {
                     t.extra.remove(key);
                 }
-            }
+                false
+            } else {
+                let had_instruction = t.instruction.take().is_some();
+                let had_snapshot = t.issue_snapshot.take().is_some();
+                let had_plan = t.plan.take().is_some();
+                // Keys kept from disk must not bring omitted text back onto a finished card.
+                for key in ["instruction", "issueSnapshot", "plan"] {
+                    t.extra.remove(key);
+                }
+                had_instruction || had_snapshot || had_plan
+            };
             // Written on every card, finished ones too.
             for key in [
                 "waitsOnPerson",
@@ -740,6 +757,7 @@ pub fn with_records(
                 "parentIssue",
                 "persona",
                 "personaCharacter",
+                "textOmitted",
             ] {
                 t.extra.remove(key);
             }
@@ -752,6 +770,7 @@ pub fn with_records(
                 parent_issue: None,
                 persona: None,
                 persona_character: None,
+                text_omitted,
             }
         })
         .collect()
