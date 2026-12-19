@@ -1545,11 +1545,17 @@ fn a_workers_uncommitted_work_is_read_in_the_background_and_a_hub_has_none() {
     std::fs::write(worktree.join("new.txt"), "untracked\n").unwrap();
     let resident = Resident::start(&fixture);
 
-    // The first poll asks for it and the thread answers a moment later.
-    let one = wait_until("the diff of worker-one", || {
+    // The first poll asks for it and the thread answers a moment later. Under load one part of
+    // a read (the counts or the unpushed commits) can miss its git deadline, leaving the error
+    // beside the values until the next read 10 s later; wait until the error is gone too. A
+    // real failure that never clears still fails at the wait's deadline, showing the last state.
+    let one = wait_until("the diff of worker-one without an error", || {
         let state = state_of(&resident);
         let one = session_of(&state, "worker-one").clone();
-        (one.get("uncommitted").is_some(), one)
+        (
+            one.get("uncommitted").is_some() && one.get("uncommittedError").is_none(),
+            one,
+        )
     });
     assert_eq!(
         one["uncommitted"],

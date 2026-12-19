@@ -162,7 +162,9 @@ fn read_all(weak: &Weak<WorktreeDiffs>, paths: &[String]) {
             return;
         }
         // Each read has its own time: a slow count of the files does not time out the other.
-        let deadline = || Instant::now() + Duration::from_secs(DIFF_GIT_SECS);
+        // The deadline floor the integration tests set raises it on a loaded machine.
+        let deadline =
+            || Instant::now() + crate::infra::env::deadline(Duration::from_secs(DIFF_GIT_SECS));
         let counts = uncommitted_of(Path::new(path), deadline());
         let unpushed = unpushed_of(Path::new(path), deadline());
         match weak.upgrade() {
