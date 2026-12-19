@@ -28,8 +28,11 @@ function historyOf(task, base = baseOf(task), data = stateNow()) {
     const mine = entry;
     boardApi(base, `/api/tasks/${encodeURIComponent(task.id)}/history`).then(data => {
       if (histories[hk] !== mine) return;
-      mine.answered = data.answered || [];
-      mine.records = data.records || [];
+      // A 200 whose body is not the history (cut off midway, say) comes from `boardApi` as `{}`: that is a failed read, not a task
+      // with nothing answered, so it goes to the retry below rather than being kept as read.
+      if (!Array.isArray(data?.answered) || !Array.isArray(data?.records)) throw new Error('経過の応答の形が正しくありません');
+      mine.answered = data.answered;
+      mine.records = data.records;
       mine.loaded = true;
       mine.okKey = key;
       historyFailed.delete(hk);
