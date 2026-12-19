@@ -66,8 +66,26 @@ pub(crate) struct ProcessInfo {
     pub(crate) started: String,
 }
 
-/// Where a check for "when did this pid start" gets its answer: one `ps` per pid, or one `ps`
-/// for the whole process table, asked the first time it is needed and kept after.
+/// How long the process-wide `ps -A` snapshot is reused before running `ps` again.
+///
+/// The board page polls every 2 s, so a session's state is at most one poll late, and the
+/// snapshot is shared across boards and requests of the resident.
+pub(crate) const SHARED_SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
+
+type SharedSnapshot = std::sync::Arc<HashMap<u32, ProcessInfo>>;
+type SnapshotCache = std::sync::Mutex<Option<(std::time::Instant, SharedSnapshot)>>;
+
+static SHARED_SNAPSHOT: SnapshotCache = std::sync::Mutex::new(None);
+
+enum ProcessSource {
+    Each,
+    Snapshot,
+    Shared,
+}
+
+/// Where a check for "when did this pid start" gets its answer: one `ps` per pid, one `ps`
+/// for the whole process table asked the first time it is needed and kept for this value, or
+/// the process-wide snapshot kept for `SHARED_SNAPSHOT_MAX_AGE`.
 ///
 /// The table is for a caller that checks many records in one go, such as the board's poll,
 /// where one `ps` per worker made the cost grow with the number of worktrees.
@@ -76,15 +94,15 @@ pub(crate) struct ProcessInfo {
 /// purpose: a failure of the whole table says nothing about one pid. The per-pid call reads a
 /// silent non-zero exit as "no such process", which is how `ps -p` answers for a pid that is gone.
 pub struct ProcessTable {
-    all: bool,
-    snapshot: std::cell::OnceCell<Option<HashMap<u32, ProcessInfo>>>,
+    source: ProcessSource,
+    snapshot: std::cell::OnceCell<Option<SharedSnapshot>>,
 }
 
 impl ProcessTable {
     /// Asks `ps` about each pid on its own.
     pub fn each() -> Self {
         ProcessTable {
-            all: false,
+            source: ProcessSource::Each,
             snapshot: std::cell::OnceCell::new(),
         }
     }
@@ -92,7 +110,19 @@ impl ProcessTable {
     /// Asks `ps` once, and only when a pid is first looked up.
     pub fn snapshot() -> Self {
         ProcessTable {
-            all: true,
+            source: ProcessSource::Snapshot,
+            snapshot: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Answers from the process-wide `ps -A` snapshot, reused for `SHARED_SNAPSHOT_MAX_AGE`.
+    ///
+    /// The page polls every 2 s, so a session's state is at most one poll late, and the
+    /// snapshot is shared across boards and requests of the resident. Like `snapshot()`, it
+    /// reads lazily: no `ps` unless a pid is looked up.
+    pub fn shared() -> Self {
+        ProcessTable {
+            source: ProcessSource::Shared,
             snapshot: std::cell::OnceCell::new(),
         }
     }
@@ -101,19 +131,21 @@ impl ProcessTable {
     #[cfg(test)]
     pub(crate) fn fixed(starts: Option<HashMap<u32, String>>) -> Self {
         ProcessTable {
-            all: true,
+            source: ProcessSource::Snapshot,
             snapshot: std::cell::OnceCell::from(starts.map(|map| {
-                map.into_iter()
-                    .map(|(pid, started)| {
-                        (
-                            pid,
-                            ProcessInfo {
-                                ppid: None,
-                                started,
-                            },
-                        )
-                    })
-                    .collect()
+                std::sync::Arc::new(
+                    map.into_iter()
+                        .map(|(pid, started)| {
+                            (
+                                pid,
+                                ProcessInfo {
+                                    ppid: None,
+                                    started,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
             })),
         }
     }
@@ -122,28 +154,42 @@ impl ProcessTable {
     #[cfg(test)]
     pub(crate) fn fixed_with_parents(entries: Option<HashMap<u32, (u32, String)>>) -> Self {
         ProcessTable {
-            all: true,
+            source: ProcessSource::Snapshot,
             snapshot: std::cell::OnceCell::from(entries.map(|map| {
-                map.into_iter()
-                    .map(|(pid, (ppid, started))| {
-                        (
-                            pid,
-                            ProcessInfo {
-                                ppid: Some(ppid),
-                                started,
-                            },
-                        )
-                    })
-                    .collect()
+                std::sync::Arc::new(
+                    map.into_iter()
+                        .map(|(pid, (ppid, started))| {
+                            (
+                                pid,
+                                ProcessInfo {
+                                    ppid: Some(ppid),
+                                    started,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
             })),
         }
     }
 
+    fn table(&self) -> Option<&SharedSnapshot> {
+        self.snapshot
+            .get_or_init(|| match self.source {
+                ProcessSource::Each => None,
+                ProcessSource::Snapshot => process_table().map(std::sync::Arc::new),
+                ProcessSource::Shared => {
+                    shared_from(&SHARED_SNAPSHOT, std::time::Instant::now(), process_table)
+                }
+            })
+            .as_ref()
+    }
+
     pub(super) fn lstart(&self, pid: u32) -> Answer {
-        if !self.all {
+        if matches!(self.source, ProcessSource::Each) {
             return ps_answer(pid, "lstart");
         }
-        match self.snapshot.get_or_init(process_table) {
+        match self.table() {
             // `ps` could not be run: the answer the single call gives for every pid.
             None => Answer::CannotTell,
             Some(entries) => match entries.get(&pid) {
@@ -161,15 +207,33 @@ impl ProcessTable {
     }
 
     pub(super) fn parent(&self, pid: u32) -> Option<u32> {
-        if !self.all {
+        if matches!(self.source, ProcessSource::Each) {
             return crate::infra::terminal::parent_of(pid);
         }
-        self.snapshot
-            .get_or_init(process_table)
-            .as_ref()?
-            .get(&pid)
-            .and_then(|info| info.ppid)
+        self.table()?.get(&pid).and_then(|info| info.ppid)
     }
+}
+
+/// Reads the shared snapshot from `cache`, refreshing it with `fetch` if absent or at least
+/// `SHARED_SNAPSHOT_MAX_AGE` old at `now`.
+///
+/// The mutex is held while `fetch` runs so concurrent callers wait for one `ps` instead of
+/// each running their own. A failed `fetch` (`None`) is not stored, so the next call tries
+/// again.
+fn shared_from(
+    cache: &SnapshotCache,
+    now: std::time::Instant,
+    fetch: impl FnOnce() -> Option<HashMap<u32, ProcessInfo>>,
+) -> Option<SharedSnapshot> {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, entries)) = guard.as_ref()
+        && now.saturating_duration_since(*at) < SHARED_SNAPSHOT_MAX_AGE
+    {
+        return Some(std::sync::Arc::clone(entries));
+    }
+    let entries = std::sync::Arc::new(fetch()?);
+    *guard = Some((now, std::sync::Arc::clone(&entries)));
+    Some(entries)
 }
 
 /// Every process's parent pid and start time, from one `ps`. `None` when `ps` cannot be run or
@@ -700,6 +764,106 @@ mod worker_liveness_tests {
         assert_eq!(parsed[&68390].ppid, Some(67064));
         assert_eq!(parsed[&68390].started, "Sun Dec  6 21:33:42 2026");
         assert_eq!(parsed[&1].ppid, Some(0));
+    }
+
+    fn one_entry(pid: u32, started: &str) -> HashMap<u32, ProcessInfo> {
+        HashMap::from([(
+            pid,
+            ProcessInfo {
+                ppid: Some(1),
+                started: started.to_string(),
+            },
+        )])
+    }
+
+    #[test]
+    fn shared_snapshot_reuses_within_max_age_without_fetching_again() {
+        let cache = SnapshotCache::new(None);
+        let base = std::time::Instant::now();
+        let mut fetches = 0;
+
+        let first = shared_from(&cache, base, || {
+            fetches += 1;
+            Some(one_entry(10, C))
+        })
+        .unwrap();
+        let second = shared_from(&cache, base + std::time::Duration::from_millis(999), || {
+            fetches += 1;
+            Some(one_entry(20, C))
+        })
+        .unwrap();
+
+        assert_eq!(fetches, 1);
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        assert!(second.contains_key(&10));
+    }
+
+    #[test]
+    fn shared_snapshot_refetches_after_max_age() {
+        let cache = SnapshotCache::new(None);
+        let base = std::time::Instant::now();
+        let mut fetches = 0;
+
+        let first = shared_from(&cache, base, || {
+            fetches += 1;
+            Some(one_entry(10, C))
+        })
+        .unwrap();
+        let second = shared_from(&cache, base + SHARED_SNAPSHOT_MAX_AGE, || {
+            fetches += 1;
+            Some(one_entry(20, C))
+        })
+        .unwrap();
+
+        assert_eq!(fetches, 2);
+        assert!(!std::sync::Arc::ptr_eq(&first, &second));
+        assert!(second.contains_key(&20));
+    }
+
+    #[test]
+    fn shared_snapshot_does_not_keep_a_failed_fetch() {
+        let cache = SnapshotCache::new(None);
+        let base = std::time::Instant::now();
+        let mut fetches = 0;
+
+        let first = shared_from(&cache, base, || {
+            fetches += 1;
+            None
+        });
+        assert!(first.is_none());
+        assert_eq!(fetches, 1);
+
+        let second = shared_from(&cache, base + std::time::Duration::from_millis(100), || {
+            fetches += 1;
+            Some(one_entry(10, C))
+        })
+        .unwrap();
+        assert_eq!(fetches, 2);
+        assert!(second.contains_key(&10));
+
+        // After expiry, a failure is also not stored so the next call tries again.
+        let third = shared_from(
+            &cache,
+            base + SHARED_SNAPSHOT_MAX_AGE + std::time::Duration::from_millis(100),
+            || {
+                fetches += 1;
+                None
+            },
+        );
+        assert!(third.is_none());
+        assert_eq!(fetches, 3);
+
+        let fourth = shared_from(
+            &cache,
+            base + SHARED_SNAPSHOT_MAX_AGE + std::time::Duration::from_millis(200),
+            || {
+                fetches += 1;
+                Some(one_entry(20, C))
+            },
+        )
+        .unwrap();
+        assert_eq!(fetches, 4);
+        assert!(fourth.contains_key(&20));
     }
 }
 

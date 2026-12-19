@@ -57,7 +57,10 @@ pub struct Resident {
     pub owner_icons: Arc<crate::board::jobs::OwnerIcons>,
     /// The GitHub login `gh` is logged in as, read once in the background for the work document.
     pub viewer_login: Arc<crate::board::jobs::ViewerLogin>,
-    /// The serialized `/api/work` document and when it was built, reused for 1500 ms so that
+    /// The uncommitted files and lines of the worktrees, shared across every board of the
+    /// resident so a worktree listed by several boards of one repository is read once.
+    pub diffs: Arc<super::WorktreeDiffs>,
+    /// The serialized `/api/work` document and when it was built, reused for 2500 ms so that
     /// several open pages polling every couple of seconds read the boards once between them.
     pub work_cache: Mutex<Option<(std::time::Instant, String)>>,
     /// The directory the emulators announce themselves in, which the work document counts the
@@ -107,16 +110,14 @@ impl Resident {
                 Err(_) => return old_server,
             };
 
-            let (jules, hub_titles, last_lines, prompts, diffs) = match &old_server {
+            let (jules, hub_titles, last_lines, prompts) = match &old_server {
                 Some(old) => (
                     Arc::clone(&old.jules),
                     Arc::clone(&old.hub_titles),
                     Arc::clone(&old.last_lines),
                     Arc::clone(&old.prompts),
-                    Arc::clone(&old.diffs),
                 ),
                 None => (
-                    Arc::default(),
                     Arc::default(),
                     Arc::default(),
                     Arc::default(),
@@ -133,7 +134,7 @@ impl Resident {
                 hub_titles,
                 last_lines,
                 prompts,
-                diffs,
+                diffs: Arc::clone(&self.diffs),
                 machine: Arc::clone(&self.machine),
                 terminals: Arc::clone(&self.terminals),
                 pr_poll: Some(Arc::clone(&self.pr_poll)),

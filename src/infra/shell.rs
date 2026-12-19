@@ -17,6 +17,36 @@ pub fn run_shell(command: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Why `run_program_outcome` did not return stdout: either the program could not be started
+/// at all (for example, it is not on `PATH`), or it ran and exited non-zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramError {
+    Spawn(String),
+    Failed(String),
+}
+
+/// Runs `program` directly with `args` without spawning a shell, keeping a failure to start
+/// the program distinct from a non-zero exit status.
+pub fn run_program_outcome(program: &str, args: &[&str]) -> Result<String, ProgramError> {
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| ProgramError::Spawn(format!("cannot run the command: {e}")))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(ProgramError::Failed(if err.is_empty() {
+            let line = std::iter::once(program)
+                .chain(args.iter().copied())
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("command failed: {line}")
+        } else {
+            err
+        }));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// Answers whether an executable file is on `PATH`. `adj review-engine` asks it about `codex` too.
 pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| in_path(&path, program))

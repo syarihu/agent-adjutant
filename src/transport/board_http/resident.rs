@@ -574,8 +574,10 @@ fn push_pending(resident: &Resident, req: &Request, out: &mut impl Write) -> std
     http::json(out, status, &answer.to_string())
 }
 
-/// How long a built `/api/work` document answers the next requests.
-const WORK_CACHE: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long a built `/api/work` document answers the next requests. At 2.5 s a page polling
+/// every 2 s finds it fresh on every other poll instead of on none, and several open pages share
+/// one build.
+const WORK_CACHE: std::time::Duration = std::time::Duration::from_millis(2500);
 
 /// The work document, from the resident's cache while it is fresh. Built outside the lock: it
 /// reads every repository's board, and a request that finds it stale builds its own rather than
