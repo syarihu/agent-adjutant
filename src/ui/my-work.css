@@ -591,9 +591,10 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 /* The rate limits, pinned to the bottom of the list column. */
 .wk-rate { flex: none; padding: 8px 14px; border-top: 1px solid var(--md-sys-color-outline-variant); font-size: 11px; color: var(--md-sys-color-on-surface-variant); display: flex; flex-direction: column; gap: 4px; }
 .wk-rate:empty { display: none; }
-.wk-rate-acct { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.wk-rate-acct { display: flex; flex-direction: column; gap: 2px; }
 .wk-rate-acct b { font-weight: 800; color: var(--md-sys-color-on-surface); }
-.wk-rate-win { display: inline-flex; align-items: center; gap: 4px; }
+.wk-rate-wins { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.wk-rate-win { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .wk-rate-win .wk-ctx-bar { width: 44px; }
 .wk-rate-err { color: var(--md-sys-color-error); }
 
