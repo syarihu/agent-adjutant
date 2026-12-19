@@ -172,3 +172,30 @@ test('a codex account with only a seven-day window is one line named by its agen
   assert.strictEqual(wins.length, 1);
   assert.strictEqual(wins[0].text, '7日13% · 12/9 19:26');
 });
+
+test('an account name is a line of its own and both of its windows share the line under it', () => {
+  const now = localSecs(2026, 12, 7, 2, 0);
+  const win = used => ({ usedPercent: used, resetsAt: localSecs(2026, 12, 7, 4, 0) });
+  const html = workRateHtml({
+    accounts: [
+      { agent: 'claude', configDir: '/home/u/.claude', lastEventAt: now - 120, fiveHour: win(31), sevenDay: win(44) },
+      { agent: 'agy', configDir: '/home/u/.gemini/config', pool: 'gemini', fiveHour: win(92) },
+      { agent: 'agy', configDir: '/home/u/.gemini/config', pool: 'thirdParty', fiveHour: win(12) },
+    ],
+  }, now);
+
+  const accts = [...html.matchAll(/<div class="wk-rate-acct" title="([^"]*)"><b>([^<]*)<\/b><div class="wk-rate-wins">([\s\S]*?)<\/div><\/div>/g)]
+    .map(([, title, name, wins]) => ({ title, name, wins: (wins.match(/class="wk-rate-win"/g) || []).length }));
+  assert.deepStrictEqual(accts, [
+    { title: '最後に聞いたのは2分前', name: 'claude', wins: 2 },
+    { title: '', name: 'agy · Gemini', wins: 1 },
+    { title: '', name: 'agy · 他社モデル', wins: 1 },
+  ]);
+});
+
+test('an account with no usable window is left out', () => {
+  const html = workRateHtml({
+    accounts: [{ agent: 'claude', configDir: '/home/u/.claude', fiveHour: { usedPercent: null } }],
+  }, localSecs(2026, 12, 7, 2, 0));
+  assert.strictEqual(html, '');
+});

@@ -1527,9 +1527,13 @@ function workRateHtml(rl, now) {
       RATE_POOLS[a.pool] || a.pool,
       dirsOf(a.agent) > 1 ? baseName(a.configDir) || a.configDir : null,
     ].filter(Boolean).join(' · ');
+    const wins = win('5時間', a.fiveHour, false) + win('7日', a.sevenDay, true);
+    if (!wins) return '';
     const seen = a.lastEventAt != null && now != null ? `最後に聞いたのは${agoLabel(minutesSince(a.lastEventAt, now))}` : '';
-    return `<div class="wk-rate-acct" title="${esc(seen)}"><b>${esc(name)}</b>${win('5時間', a.fiveHour, false)}${win('7日', a.sevenDay, true)}</div>`;
-  }).filter(x => x.includes('wk-rate-win'));
+    // The name is a line of its own and the windows go under it, so a narrow column never splits
+    // one account's windows between the name's line and the next.
+    return `<div class="wk-rate-acct" title="${esc(seen)}"><b>${esc(name)}</b><div class="wk-rate-wins">${wins}</div></div>`;
+  }).filter(Boolean);
   const error = rl.error ? `<div class="wk-rate-err">${esc(`レート制限を読めません: ${rl.error}`)}</div>` : '';
   return lines.join('') + error;
 }
