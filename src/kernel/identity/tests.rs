@@ -498,7 +498,7 @@ fn worktrees_shared_reuses_within_max_age_without_fetching_again() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    let first = worktrees_shared_from(&cache, "/repo/a", base, || {
+    let first = worktrees_shared_from(&cache, "/repo/a", base, 0, || {
         fetches += 1;
         Ok(one_worktree("/repo/a"))
     })
@@ -507,6 +507,7 @@ fn worktrees_shared_reuses_within_max_age_without_fetching_again() {
         &cache,
         "/repo/a",
         base + std::time::Duration::from_millis(999),
+        0,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/b"))
@@ -524,15 +525,21 @@ fn worktrees_shared_refetches_after_max_age() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    let first = worktrees_shared_from(&cache, "/repo/a", base, || {
+    let first = worktrees_shared_from(&cache, "/repo/a", base, 0, || {
         fetches += 1;
         Ok(one_worktree("/repo/a"))
     })
     .unwrap();
-    let second = worktrees_shared_from(&cache, "/repo/a", base + SHARED_WORKTREES_MAX_AGE, || {
-        fetches += 1;
-        Ok(one_worktree("/repo/b"))
-    })
+    let second = worktrees_shared_from(
+        &cache,
+        "/repo/a",
+        base + SHARED_WORKTREES_MAX_AGE,
+        0,
+        || {
+            fetches += 1;
+            Ok(one_worktree("/repo/b"))
+        },
+    )
     .unwrap();
 
     assert_eq!(fetches, 2);
@@ -546,7 +553,7 @@ fn worktrees_shared_does_not_cache_errors() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    let first = worktrees_shared_from(&cache, "/repo/a", base, || {
+    let first = worktrees_shared_from(&cache, "/repo/a", base, 0, || {
         fetches += 1;
         Err("git failed".to_string())
     });
@@ -557,6 +564,7 @@ fn worktrees_shared_does_not_cache_errors() {
         &cache,
         "/repo/a",
         base + std::time::Duration::from_millis(100),
+        0,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/a"))
@@ -570,6 +578,7 @@ fn worktrees_shared_does_not_cache_errors() {
         &cache,
         "/repo/a",
         base + SHARED_WORKTREES_MAX_AGE + std::time::Duration::from_millis(100),
+        0,
         || {
             fetches += 1;
             Err("git failed again".to_string())
@@ -582,6 +591,7 @@ fn worktrees_shared_does_not_cache_errors() {
         &cache,
         "/repo/a",
         base + SHARED_WORKTREES_MAX_AGE + std::time::Duration::from_millis(200),
+        0,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/b"))
@@ -590,4 +600,31 @@ fn worktrees_shared_does_not_cache_errors() {
     .unwrap();
     assert_eq!(fetches, 4);
     assert_eq!(fourth, one_worktree("/repo/b"));
+}
+
+#[test]
+fn worktrees_shared_refetches_after_this_process_changed_the_worktrees() {
+    let cache = WorktreesCache::new(None);
+    let base = std::time::Instant::now();
+    let mut fetches = 0;
+
+    worktrees_shared_from(&cache, "/repo/a", base, 0, || {
+        fetches += 1;
+        Ok(one_worktree("/repo/a"))
+    })
+    .unwrap();
+    let after_change = worktrees_shared_from(
+        &cache,
+        "/repo/a",
+        base + std::time::Duration::from_millis(10),
+        1,
+        || {
+            fetches += 1;
+            Ok(one_worktree("/repo/b"))
+        },
+    )
+    .unwrap();
+
+    assert_eq!(fetches, 2);
+    assert_eq!(after_change, one_worktree("/repo/b"));
 }

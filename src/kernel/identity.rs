@@ -145,10 +145,12 @@ fn first_worktree_path(porcelain: &[u8]) -> Result<Option<String>, String> {
 /// How long a repository's `git worktree list` is reused for board reads before running git again.
 ///
 /// The board page polls every 2 s, so a worktree list is at most one poll late, and the result
-/// is shared across boards and requests of the resident.
+/// is shared across boards and requests of the resident. A listing taken before this process
+/// last added or removed a worktree (`git::worktree_changes`) is not reused at all.
 pub(crate) const SHARED_WORKTREES_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
-type WorktreesEntry = (std::time::Instant, Vec<Worktree>);
+/// When a listing was taken, the count of worktree changes then, and the listing.
+type WorktreesEntry = (std::time::Instant, u64, Vec<Worktree>);
 type WorktreesCache = std::sync::Mutex<
     Option<
         std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<Option<WorktreesEntry>>>>,
@@ -217,13 +219,18 @@ pub fn worktrees(main: &str) -> Result<Vec<Worktree>, String> {
 /// so the listing is at most one poll late and shared across boards and requests of the
 /// resident.
 pub fn worktrees_shared(main: &str) -> Result<Vec<Worktree>, String> {
-    worktrees_shared_from(&SHARED_WORKTREES, main, std::time::Instant::now(), || {
-        worktrees(main)
-    })
+    worktrees_shared_from(
+        &SHARED_WORKTREES,
+        main,
+        std::time::Instant::now(),
+        crate::infra::git::worktree_changes(),
+        || worktrees(main),
+    )
 }
 
 /// Reads `main`'s worktree list from `cache`, refreshing it with `fetch` if absent or at least
-/// `SHARED_WORKTREES_MAX_AGE` old at `now`.
+/// `SHARED_WORKTREES_MAX_AGE` old at `now`, or taken under another count of worktree changes
+/// than `changes`: a board that just removed a worktree must not list it again on its next read.
 ///
 /// A per-key lock is held while `fetch` runs so concurrent callers for the same repository wait
 /// for one git call while different repositories run in parallel. Errors are not cached.
@@ -231,6 +238,7 @@ fn worktrees_shared_from(
     cache: &WorktreesCache,
     main: &str,
     now: std::time::Instant,
+    changes: u64,
     fetch: impl FnOnce() -> Result<Vec<Worktree>, String>,
 ) -> Result<Vec<Worktree>, String> {
     let slot = {
@@ -242,13 +250,14 @@ fn worktrees_shared_from(
         )
     };
     let mut entry = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, list)) = entry.as_ref()
+    if let Some((at, taken_under, list)) = entry.as_ref()
+        && *taken_under == changes
         && now.saturating_duration_since(*at) < SHARED_WORKTREES_MAX_AGE
     {
         return Ok(list.clone());
     }
     let list = fetch()?;
-    *entry = Some((now, list.clone()));
+    *entry = Some((now, changes, list.clone()));
     Ok(list)
 }
 
