@@ -45,7 +45,7 @@ fn old_addresses_are_read_through_nav_legacy_before_the_page_parses_its_own() {
     }
     let at = |piece: &str| UI_HTML.find(piece).unwrap();
     assert!(at("function legacyNav") < at("function parseUrl"));
-    assert!(at("function parseUrl") < at("setInterval(refresh, 2000)"));
+    assert!(at("function parseUrl") < at("setInterval(slowTick"));
     // The server still answers the old path with the page, so that the page can redirect it.
     assert!(UI_HTML.contains("path === '/review'"));
 }
@@ -389,7 +389,7 @@ fn a_session_opens_in_the_panel_and_the_sessions_tab_is_gone() {
     // The script uses what `terminal.js` and `actions.js` define, and `main.js` calls it.
     let at = |piece: &str| UI_HTML.find(piece).unwrap();
     assert!(at("function mountSessionTerminal") < at("function sessionState"));
-    assert!(at("function sessionState") < at("setInterval(refresh, 2000)"));
+    assert!(at("function sessionState") < at("setInterval(slowTick"));
 }
 
 #[test]
@@ -516,7 +516,7 @@ fn a_session_with_no_task_opens_in_the_task_panel() {
     }
     // The panel's detail is defined before `main.js` starts polling.
     let at = |piece: &str| UI_HTML.find(piece).unwrap();
-    assert!(at("function sessDetailHtml") < at("setInterval(refresh, 2000)"));
+    assert!(at("function sessDetailHtml") < at("setInterval(slowTick"));
 }
 
 #[test]
@@ -551,7 +551,7 @@ fn the_hub_panel_can_start_and_link_sessions() {
     // is defined after it and before `main.js` starts polling.
     let at = |piece: &str| UI_HTML.find(piece).unwrap();
     assert!(at("function sessDetailHtml") < at("function sessionPendingRows"));
-    assert!(at("function sessionPendingRows") < at("setInterval(refresh, 2000)"));
+    assert!(at("function sessionPendingRows") < at("setInterval(slowTick"));
 }
 
 #[test]

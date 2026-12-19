@@ -125,7 +125,8 @@ async function watchPoll(force = false) {
   await run;
   if (watchPolling === run) watchPolling = null;
 }
-setInterval(() => { if (watchOn()) watchPoll(); }, 10000);
+// The watch list rings nothing, so skip polling while the page is hidden; the next tick after it is shown reads again.
+setInterval(() => { if (!document.hidden && watchOn()) watchPoll(); }, 10000);
 
 /* ── the list column ── */
 function watchRowHtml(r, shared) {
