@@ -22,6 +22,13 @@
     if (value === 'granted' || value === 'denied' || value === 'default') permission = value;
     return permission;
   };
+  // A read the page did not ask for (at load, on focus, after a refused notification) can finish
+  // after the answer to requestPermission, and right after the person allows the app macOS can
+  // still report the status from before: such a read never takes "granted" back to "default".
+  const reread = () => invoke('notification_permission').then(
+    value => (value === 'default' && permission === 'granted' ? permission : remember(value)),
+    () => {},
+  );
 
   class AppNotification extends EventTarget {
     constructor(title, options = {}) {
@@ -46,7 +53,7 @@
           this._fire('error');
           // Most often the person blocked the app in System Settings: read the answer again, so
           // the page stops saying it rings and the server speaks instead.
-          invoke('notification_permission').then(remember, () => {});
+          reread();
         },
       );
     }
@@ -75,8 +82,8 @@
 
   // The system can change the answer while the app runs: read it at load, and again when the window
   // comes back while it is not granted (the person may have just allowed the app in System Settings).
-  invoke('notification_permission').then(remember, () => {});
+  reread();
   window.addEventListener('focus', () => {
-    if (permission !== 'granted') invoke('notification_permission').then(remember, () => {});
+    if (permission !== 'granted') reread();
   });
 })();
