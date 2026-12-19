@@ -101,3 +101,14 @@ test('after the card changes, the text read for its old state is not merged unti
   await settle();
   assert.strictEqual(ctx.withText(changed).instruction, 'new');
 });
+
+test('a failed first read leaves the card loading, not loaded with nothing', async () => {
+  const ctx = world(null);
+  ctx.boardApi = async url => { ctx.reads.push(url); throw new Error('down'); };
+  const card = { id: 't1', status: 'done', updatedAt: '20261219T000000Z', textOmitted: true };
+  ctx.withText(card);
+  await settle();
+  const after = ctx.withText(card);
+  assert.strictEqual(after, card);
+  assert.strictEqual(after.textOmitted, true);
+});
