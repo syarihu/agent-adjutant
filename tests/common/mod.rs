@@ -1012,6 +1012,11 @@ pub fn forge_worker_record(worktree: &Path, pid: u32) -> PathBuf {
 /// and the process exits on its own. `cat <&3` rather than plain `cat` because a shell
 /// points a background job's stdin at `/dev/null` unless the redirect is written out, and
 /// `cat` on `/dev/null` is a stand-in that exits immediately.
+///
+/// It runs in a session of its own so that it has no controlling terminal whatever ran
+/// `cargo test`. One that inherited the runner's terminal is a worker with a TTY the server
+/// can wake, and the wake goes to iTerm2 through `osascript`, so the linking tests would
+/// depend on whether `cargo test` was typed in a terminal.
 pub struct Sleeper {
     shell: std::process::Child,
     /// `None` only while `new` is still assembling one. The value exists before the pid is
@@ -1022,15 +1027,25 @@ pub struct Sleeper {
 
 impl Sleeper {
     pub fn new() -> Sleeper {
-        let shell = Command::new("sh")
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new("sh");
+        command
             .args(["-c", "exec 3<&0; cat <&3 >/dev/null & echo $!; wait"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // The shell announces the kill on stderr, which is this test's own doing and
             // not something a reader of the suite's output should have to explain.
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        // SAFETY: `setsid` is async-signal-safe and the closure allocates nothing.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let shell = command.spawn().unwrap();
         let mut sleeper = Sleeper { shell, pid: None };
         let mut line = String::new();
         std::io::BufReader::new(sleeper.shell.stdout.as_mut().unwrap())
