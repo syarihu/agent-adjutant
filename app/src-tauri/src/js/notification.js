@@ -42,7 +42,12 @@
           if (shown.size > 50) shown.delete(shown.keys().next().value);
           this._fire('show');
         },
-        () => this._fire('error'),
+        () => {
+          this._fire('error');
+          // Most often the person blocked the app in System Settings: read the answer again, so
+          // the page stops saying it rings and the server speaks instead.
+          invoke('notification_permission').then(remember, () => {});
+        },
       );
     }
 
@@ -68,6 +73,10 @@
 
   Object.defineProperty(window, 'Notification', { value: AppNotification, writable: true, configurable: true });
 
-  // The system can change the answer while the app runs.
+  // The system can change the answer while the app runs: read it at load, and again when the window
+  // comes back while it is not granted (the person may have just allowed the app in System Settings).
   invoke('notification_permission').then(remember, () => {});
+  window.addEventListener('focus', () => {
+    if (permission !== 'granted') invoke('notification_permission').then(remember, () => {});
+  });
 })();
