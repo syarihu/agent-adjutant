@@ -497,6 +497,14 @@
   0%, 40% { box-shadow: 0 0 0 3px var(--md-sys-color-primary), var(--md-elevation-3); }
   100% { box-shadow: var(--md-elevation-1); }
 }
+/* With reduced motion the ring does not fade: it stays still for the same time and then goes. jump() never removes the
+   class, so the ring is an animation that ends rather than a style that would stay on. */
+@media (prefers-reduced-motion: reduce) {
+  .flash { animation: flash-still 1.6s step-end; }
+}
+@keyframes flash-still {
+  from { box-shadow: 0 0 0 3px var(--md-sys-color-primary), var(--md-elevation-3); }
+}
 
 /* ── The board's two drawings: the list (the default) and the columns, and the switch between them in the head ── */
 /* 「リスト / 列」 in the board's head, beside the title (reuses .m3-segmented-tabs / .m3-seg-tab). */
