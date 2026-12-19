@@ -1357,8 +1357,8 @@ fn task_json(fixture: &Fixture, resident: &Resident, id: &str) -> Value {
 }
 
 fn parked_turn_of(fixture: &Fixture, resident: &Resident, id: &str) -> Option<Value> {
-    // The resident keeps the work document for 1500 ms.
-    std::thread::sleep(std::time::Duration::from_millis(1600));
+    // The resident keeps the work document for 2500 ms.
+    std::thread::sleep(std::time::Duration::from_millis(2600));
     let work = read(fixture, resident, "/api/work", "");
     work["repos"][0]["turns"]
         .as_array()

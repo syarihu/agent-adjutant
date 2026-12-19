@@ -784,11 +784,84 @@ fn attached_counts_leave_out_the_board_and_follow_the_kind_of_client() {
 }
 
 #[test]
-fn listing_clients_of_no_server_is_nobody() {
-    let none = list_tmux_clients_with(|_| Err("no server running on /tmp/x".to_string()), None);
+fn listing_clients_of_no_server_or_failure_is_nobody() {
+    use crate::infra::shell::ProgramError;
+    let fmt = "#{client_session}\t#{client_control_mode}\t#{window_id}";
+    let none = list_tmux_clients_argv_with(
+        |args| {
+            assert_eq!(args, ["list-clients", "-F", fmt]);
+            Err(ProgramError::Failed(
+                "no server running on /tmp/x".to_string(),
+            ))
+        },
+        None,
+    );
     assert!(none.is_empty());
-    let one = list_tmux_clients_with(|_| Ok("s\t0\t@1\n".to_string()), None);
+
+    let spawn_err = list_tmux_clients_argv_with(
+        |args| {
+            assert_eq!(args, ["-S", "/tmp/tmux.sock", "list-clients", "-F", fmt]);
+            Err(ProgramError::Spawn(
+                "cannot run the command: No such file or directory (os error 2)".to_string(),
+            ))
+        },
+        Some("/tmp/tmux.sock"),
+    );
+    assert!(spawn_err.is_empty());
+
+    let one = list_tmux_clients_argv_with(
+        |args| {
+            assert_eq!(args, ["-L", "work", "list-clients", "-F", fmt]);
+            Ok("s\t0\t@1\n".to_string())
+        },
+        Some("work"),
+    );
     assert_eq!(one.len(), 1);
+}
+
+#[test]
+fn listing_panes_argv_passes_expected_args_and_keeps_spawn_error() {
+    use crate::infra::shell::ProgramError;
+    let fmt = "#{pane_id}\t#{pane_pid}\t#{pane_tty}\t#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{window_activity}";
+
+    let no_server = list_tmux_panes_argv_with(
+        |args| {
+            assert_eq!(args, ["list-panes", "-a", "-F", fmt]);
+            Err(ProgramError::Failed(
+                "no server running on /tmp/tmux-501/default".to_string(),
+            ))
+        },
+        None,
+    );
+    assert_eq!(no_server, Ok(Vec::new()));
+
+    let missing_socket = list_tmux_panes_argv_with(
+        |args| {
+            assert_eq!(
+                args,
+                ["-S", "/tmp/tmux.sock", "list-panes", "-a", "-F", fmt]
+            );
+            Err(ProgramError::Failed(
+                "error connecting to /tmp/tmux.sock (No such file or directory)".to_string(),
+            ))
+        },
+        Some("/tmp/tmux.sock"),
+    );
+    assert_eq!(missing_socket, Ok(Vec::new()));
+
+    let spawn_err = list_tmux_panes_argv_with(
+        |args| {
+            assert_eq!(args, ["-L", "work", "list-panes", "-a", "-F", fmt]);
+            Err(ProgramError::Spawn(
+                "cannot run the command: No such file or directory (os error 2)".to_string(),
+            ))
+        },
+        Some("work"),
+    );
+    assert_eq!(
+        spawn_err,
+        Err("cannot run the command: No such file or directory (os error 2)".to_string())
+    );
 }
 
 #[test]
@@ -2293,4 +2366,48 @@ fn a_missing_tmux_is_one_line_naming_both_ways_out() {
     );
     assert!(!err.contains('\n'));
     assert_eq!(require_tmux(|| true), Ok(()));
+}
+
+#[test]
+fn tmux_list_panes_args_handles_socket_forms() {
+    let fmt = "#{pane_id}\t#{pane_pid}\t#{pane_tty}\t#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{window_activity}";
+    assert_eq!(tmux_list_panes_args(None), ["list-panes", "-a", "-F", fmt]);
+    assert_eq!(
+        tmux_list_panes_args(Some("")),
+        ["list-panes", "-a", "-F", fmt]
+    );
+    assert_eq!(
+        tmux_list_panes_args(Some("  ")),
+        ["list-panes", "-a", "-F", fmt]
+    );
+    assert_eq!(
+        tmux_list_panes_args(Some("work")),
+        ["-L", "work", "list-panes", "-a", "-F", fmt]
+    );
+    assert_eq!(
+        tmux_list_panes_args(Some("/tmp/tmux.sock")),
+        ["-S", "/tmp/tmux.sock", "list-panes", "-a", "-F", fmt]
+    );
+}
+
+#[test]
+fn tmux_list_clients_args_handles_socket_forms() {
+    let fmt = "#{client_session}\t#{client_control_mode}\t#{window_id}";
+    assert_eq!(tmux_list_clients_args(None), ["list-clients", "-F", fmt]);
+    assert_eq!(
+        tmux_list_clients_args(Some("")),
+        ["list-clients", "-F", fmt]
+    );
+    assert_eq!(
+        tmux_list_clients_args(Some("  ")),
+        ["list-clients", "-F", fmt]
+    );
+    assert_eq!(
+        tmux_list_clients_args(Some("work")),
+        ["-L", "work", "list-clients", "-F", fmt]
+    );
+    assert_eq!(
+        tmux_list_clients_args(Some("/tmp/tmux.sock")),
+        ["-S", "/tmp/tmux.sock", "list-clients", "-F", fmt]
+    );
 }

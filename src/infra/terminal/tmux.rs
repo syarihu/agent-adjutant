@@ -108,15 +108,31 @@ pub fn find_matching_pane<'a>(
     None
 }
 
-pub fn list_tmux_panes_with(
-    run: impl Fn(&str) -> Result<String, String>,
-    socket: Option<&str>,
-) -> Result<Vec<TmuxPane>, String> {
-    let prefix = tmux_cmd_prefix(socket);
-    let cmd = format!(
-        "{prefix} list-panes -a -F '#{{pane_id}}\t#{{pane_pid}}\t#{{pane_tty}}\t#{{window_id}}\t#{{session_name}}\t#{{window_index}}\t#{{window_name}}\t#{{window_activity}}'"
-    );
-    match run(&cmd) {
+const TMUX_PANES_FORMAT: &str = "#{pane_id}\t#{pane_pid}\t#{pane_tty}\t#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{window_activity}";
+const TMUX_CLIENTS_FORMAT: &str = "#{client_session}\t#{client_control_mode}\t#{window_id}";
+
+fn tmux_socket_args(socket: Option<&str>) -> Vec<&str> {
+    match socket.filter(|s| !s.trim().is_empty()) {
+        Some(s) if s.contains('/') => vec!["-S", s],
+        Some(s) => vec!["-L", s],
+        None => Vec::new(),
+    }
+}
+
+pub(super) fn tmux_list_panes_args(socket: Option<&str>) -> Vec<&str> {
+    let mut args = tmux_socket_args(socket);
+    args.extend(["list-panes", "-a", "-F", TMUX_PANES_FORMAT]);
+    args
+}
+
+pub(super) fn tmux_list_clients_args(socket: Option<&str>) -> Vec<&str> {
+    let mut args = tmux_socket_args(socket);
+    args.extend(["list-clients", "-F", TMUX_CLIENTS_FORMAT]);
+    args
+}
+
+fn panes_from_result(result: Result<String, String>) -> Result<Vec<TmuxPane>, String> {
+    match result {
         Ok(out) => Ok(parse_tmux_panes(&out)),
         Err(err) => {
             let lower = err.to_ascii_lowercase();
@@ -133,8 +149,34 @@ pub fn list_tmux_panes_with(
     }
 }
 
+pub fn list_tmux_panes_with(
+    run: impl Fn(&str) -> Result<String, String>,
+    socket: Option<&str>,
+) -> Result<Vec<TmuxPane>, String> {
+    let prefix = tmux_cmd_prefix(socket);
+    let cmd = format!("{prefix} list-panes -a -F '{TMUX_PANES_FORMAT}'");
+    panes_from_result(run(&cmd))
+}
+
+pub fn list_tmux_panes_argv_with(
+    run: impl Fn(&[&str]) -> Result<String, crate::infra::shell::ProgramError>,
+    socket: Option<&str>,
+) -> Result<Vec<TmuxPane>, String> {
+    let args = tmux_list_panes_args(socket);
+    match run(&args) {
+        Ok(out) => Ok(parse_tmux_panes(&out)),
+        // A spawn failure (for example, tmux not on PATH) must stay an error: its OS text can
+        // say "No such file or directory", which means tmux itself is missing, not the socket.
+        Err(crate::infra::shell::ProgramError::Spawn(err)) => Err(err),
+        Err(crate::infra::shell::ProgramError::Failed(err)) => panes_from_result(Err(err)),
+    }
+}
+
 pub fn list_tmux_panes(socket: Option<&str>) -> Result<Vec<TmuxPane>, String> {
-    list_tmux_panes_with(run_shell, socket)
+    list_tmux_panes_argv_with(
+        |args| crate::infra::shell::run_program_outcome("tmux", args),
+        socket,
+    )
 }
 
 pub fn parse_tmux_clients(output: &str) -> Vec<TmuxClient> {
@@ -157,21 +199,21 @@ pub fn parse_tmux_clients(output: &str) -> Vec<TmuxClient> {
 /// The clients attached to the server. A separate command from the pane listing, so a tmux
 /// that does not know `list-clients` cannot take the panes down with it; every failure reads
 /// as nobody attached.
-pub fn list_tmux_clients_with(
-    run: impl Fn(&str) -> Result<String, String>,
+pub fn list_tmux_clients_argv_with(
+    run: impl Fn(&[&str]) -> Result<String, crate::infra::shell::ProgramError>,
     socket: Option<&str>,
 ) -> Vec<TmuxClient> {
-    let prefix = tmux_cmd_prefix(socket);
-    let cmd = format!(
-        "{prefix} list-clients -F '#{{client_session}}\t#{{client_control_mode}}\t#{{window_id}}'"
-    );
-    run(&cmd)
+    let args = tmux_list_clients_args(socket);
+    run(&args)
         .map(|out| parse_tmux_clients(&out))
         .unwrap_or_default()
 }
 
 pub fn list_tmux_clients(socket: Option<&str>) -> Vec<TmuxClient> {
-    list_tmux_clients_with(run_shell, socket)
+    list_tmux_clients_argv_with(
+        |args| crate::infra::shell::run_program_outcome("tmux", args),
+        socket,
+    )
 }
 
 /// How many clients are attached to each window, by window id, for the windows in `panes`.

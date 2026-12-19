@@ -568,7 +568,7 @@ pub(super) fn sessions_of(
     }
     // The same for the diffs, and the reading of what is due starts here, off this thread.
     if poll.listing.diffs && poll.listing.listed && only.is_none() {
-        server.diffs.keep_only(&poll.diffs);
+        server.diffs.keep_only(&server.ctx.repo.slug, &poll.diffs);
         server.diffs.refresh(Instant::now());
     }
     sessions
@@ -803,7 +803,9 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
     // Asked for on a poll that lists the sessions, and read in the background: what the poll
     // shows is what an earlier one asked for.
     if poll.listing.diffs {
-        poll.server.diffs.want(&worktree, status.present);
+        poll.server
+            .diffs
+            .want(&poll.server.ctx.repo.slug, &worktree, status.present);
         poll.diffs.insert(worktree.clone());
     }
     let (uncommitted, unpushed, uncommitted_error) = poll.server.diffs.look(&worktree);
@@ -1056,7 +1058,12 @@ fn board_sessions_of(
     let repo = &server.ctx.repo;
     // Whether the worktrees could be listed: a failure leaves the main checkout alone, which is
     // not the same as the repository having no other.
-    let listed = crate::kernel::identity::worktrees(&repo.main);
+    // Background polls (`None`) share the cached listing; single-session lookups (`Some`) serve
+    // action routes such as resume and read git fresh so a worktree just created is found.
+    let listed = match only {
+        None => crate::kernel::identity::worktrees_shared(&repo.main),
+        Some(_) => crate::kernel::identity::worktrees(&repo.main),
+    };
     let complete = listed.is_ok();
     let listed = listed.unwrap_or_default();
     let (main_branch, linked) = split_main(&repo.main, listed);

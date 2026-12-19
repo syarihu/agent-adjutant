@@ -145,7 +145,7 @@ pub struct BoardSummary {
 /// repository serve every board.
 pub fn boards(root: &Path, port: u16, token: &str) -> Vec<BoardSummary> {
     let addresses = addresses(root);
-    let table = crate::registry::ProcessTable::snapshot();
+    let table = crate::registry::ProcessTable::shared();
     // Workers per parent-task hub, counted by the hub their record reports to. Only asked of
     // a repository that has a parent-task hub listed.
     let mut children: HashMap<String, usize> = HashMap::new();
@@ -158,10 +158,11 @@ pub fn boards(root: &Path, port: u16, token: &str) -> Vec<BoardSummary> {
             continue;
         }
         seen_mains.push(&a.main);
-        let listed = crate::kernel::identity::linked_worktrees(&a.main).unwrap_or_else(|_| {
-            unlisted.push(&a.main);
-            Vec::new()
-        });
+        let listed =
+            crate::kernel::identity::linked_worktrees_shared(&a.main).unwrap_or_else(|_| {
+                unlisted.push(&a.main);
+                Vec::new()
+            });
         for w in listed {
             if let Some(key) = crate::registry::worker_hub_key(Path::new(&w)) {
                 *children
