@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adj;
+mod notifications;
 mod settings;
 mod title_bar;
 
@@ -34,7 +35,6 @@ use tauri::{
     window::{Color, Effect, EffectState, EffectsBuilder},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
@@ -71,8 +71,7 @@ struct AppState {
     /// Whether the board's page has finished loading since the window was last sent to it, and when it was sent.
     loaded: AtomicBool,
     navigated_at: Mutex<Instant>,
-    /// Notifications shown and not yet clicked (see `MAX_WAITING`), and the next number to give.
-    waiting: Mutex<Vec<(i32, Instant)>>,
+    /// The next notification number to give; counts for the whole app run.
     next_notification: AtomicI32,
     /// Whether the window was last seen in full screen, so that only a change is put on the page.
     fullscreen: AtomicBool,
@@ -130,92 +129,48 @@ fn retry(app: AppHandle) {
     connect(&app);
 }
 
-/// The notification plugin answers "granted" on desktop whatever macOS says: it does not read the
-/// app's authorization in System Settings, and the plugin's backend has no call for it. So a person
-/// who blocked the app there silences its notifications and, because the page still reports that
-/// it rings, the server's own fallback too while the app is open.
-fn permission_word(state: PermissionState) -> &'static str {
-    match state {
-        PermissionState::Granted => "granted",
-        PermissionState::Denied => "denied",
-        _ => "default",
-    }
-}
-
+/// The app's notification authorization in macOS System Settings ("granted", "denied" or
+/// "default"), or "denied" outside an app bundle so the board leaves notifications to the server.
+/// Async, so that waiting for the center's answer stays off the main thread.
 #[tauri::command]
-fn notification_permission(app: AppHandle) -> &'static str {
-    app.notification()
-        .permission_state()
-        .map(permission_word)
+async fn notification_permission() -> &'static str {
+    tauri::async_runtime::spawn_blocking(notifications::permission)
+        .await
         .unwrap_or("default")
 }
 
+/// Prompts macOS for notification authorization if it has not been decided yet, then returns the
+/// resulting state. Async so waiting on the system prompt stays off the main thread.
 #[tauri::command]
-fn request_notification_permission(app: AppHandle) -> Result<&'static str, String> {
-    app.notification()
-        .request_permission()
-        .map(permission_word)
-        .map_err(|e| e.to_string())
+async fn request_notification_permission() -> &'static str {
+    tauri::async_runtime::spawn_blocking(notifications::request_permission)
+        .await
+        .unwrap_or("default")
 }
-
-/// How many notifications may be waiting for a click at once, and for how long one counts as
-/// waiting. With a click handler registered the plugin keeps a thread (and, on macOS, a poll of
-/// Notification Center) per notification, until it is clicked or leaves Notification Center; a
-/// dismissal is not reported, so the end of that thread cannot be seen. This bounds how fast they
-/// can pile up: a notification that was not clicked within the time is no longer counted.
-const MAX_WAITING: usize = 20;
-const WAITING_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// Shows a native notification and returns its number, from a counter that lives as long as the
 /// app: a click comes back with it, so the page can run that notification's `onclick`, and a
 /// number from an earlier document matches nothing in a new one.
+/// Async, so that waiting for the center to take it stays off the main thread.
 #[tauri::command]
-fn notify(app: AppHandle, title: String, body: String) -> Result<i32, String> {
-    let state = app.state::<AppState>();
-    let id = {
-        let mut waiting = state.waiting.lock().unwrap();
-        waiting.retain(|(_, at)| at.elapsed() < WAITING_FOR);
-        if waiting.len() >= MAX_WAITING {
-            return Err("too many notifications are waiting".into());
-        }
-        let id = state.next_notification.fetch_add(1, Ordering::SeqCst);
-        waiting.push((id, Instant::now()));
-        id
-    };
-    app.notification()
-        .builder()
-        .id(id)
-        .title(title)
-        .body(body)
-        .show()
-        .map_err(|e| {
-            state.waiting.lock().unwrap().retain(|(n, _)| *n != id);
-            e.to_string()
-        })?;
+async fn notify(app: AppHandle, title: String, body: String) -> Result<i32, String> {
+    let id = app
+        .state::<AppState>()
+        .next_notification
+        .fetch_add(1, Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || notifications::show(id, &title, &body))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(id)
 }
 
 /// A click on a native notification: the window comes to the front even if it was hidden, and
 /// the page hears which notification it was.
-fn on_notification_action(app: &AppHandle, performed: &tauri_plugin_notification::ActionPerformed) {
-    if performed.action_id() != "tap" {
-        return;
-    }
-    if let Some(notification) = performed.notification() {
-        let id = notification.id();
-        app.state::<AppState>()
-            .waiting
-            .lock()
-            .unwrap()
-            .retain(|(n, _)| *n != id);
-    }
+fn on_notification_click(app: &AppHandle, id: i32) {
     show_main(app);
-    if let (Some(window), Some(notification)) =
-        (app.get_webview_window(MAIN), performed.notification())
-    {
+    if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.eval(format!(
-            "window.__adjNotificationClicked && window.__adjNotificationClicked({})",
-            notification.id()
+            "window.__adjNotificationClicked && window.__adjNotificationClicked({id})"
         ));
     }
 }
@@ -499,13 +454,7 @@ fn badge_count(title: &str) -> Option<i64> {
 }
 
 fn create_window(app: &AppHandle, appearance: Appearance, zoom: f64) -> tauri::Result<()> {
-    let notification = NOTIFICATION_JS.replace(
-        "__PERMISSION__",
-        app.notification()
-            .permission_state()
-            .map(permission_word)
-            .unwrap_or("default"),
-    );
+    let notification = NOTIFICATION_JS.replace("__PERMISSION__", notifications::permission());
     let frame = Frame {
         fullscreen: false,
         zoom,
@@ -792,7 +741,6 @@ fn main() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             get_status,
             retry,
@@ -874,15 +822,12 @@ fn main() {
                 discovering: AtomicBool::new(false),
                 loaded: AtomicBool::new(false),
                 navigated_at: Mutex::new(Instant::now()),
-                waiting: Mutex::new(vec![]),
                 next_notification: AtomicI32::new(1),
                 fullscreen: AtomicBool::new(false),
             });
-            // Before any notification is shown: only those shown after a handler exists report clicks.
+            // Before any notification is shown, so the delegate handles clicks and foreground display.
             let for_clicks = handle.clone();
-            handle
-                .notification()
-                .on_action(move |performed| on_notification_action(&for_clicks, performed))?;
+            notifications::init(move |id| on_notification_click(&for_clicks, id));
             handle.set_menu(build_menu(&handle, loaded.background)?)?;
             create_window(
                 &handle,
