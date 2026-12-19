@@ -2028,7 +2028,11 @@ fn session_dirs_handles_owner_named_talk_coexisting_with_legacy_talk_files() {
     let talk_owner_repo = SessionDir::repo(&root, "talk", "app").unwrap();
 
     std::fs::create_dir_all(talk_owner_repo.path()).unwrap();
-    std::fs::write(legacy.talk("old-s"), "{\"seq\":1,\"at\":1}\n").unwrap();
+    std::fs::write(
+        legacy.talk("old-s"),
+        "{\"seq\":7,\"at\":1,\"kind\":\"prompt\",\"text\":\"legacy hello\"}\n",
+    )
+    .unwrap();
     write_agent_session(
         &talk_owner_repo,
         &AgentSession {
@@ -2047,7 +2051,11 @@ fn session_dirs_handles_owner_named_talk_coexisting_with_legacy_talk_files() {
     assert!(dirs.contains(&legacy));
 
     // Legacy talk file is readable and the repo owned by `talk` is read as a scope.
-    assert_eq!(session_talk(&root, "old-s", 0).unwrap().entries.len(), 0);
+    let talk = session_talk(&root, "old-s", 0).unwrap();
+    assert_eq!(talk.entries.len(), 1);
+    assert_eq!(talk.entries[0].text, "legacy hello");
+    assert_eq!(talk.entries[0].seq, 7);
+    assert_eq!(talk.last, 7);
     assert!(matches!(agent_session(&root, "talk-s"), Recorded::Found(_)));
     let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
     let rows = agent_sessions_with(&root, &table).unwrap();
@@ -2130,4 +2138,30 @@ fn session_end_removes_row_from_the_dir_it_moved_to_under_the_lock() {
     .unwrap();
     assert!(!acme.row("s1").exists());
     assert!(!acme.message("s1").exists());
+}
+
+#[test]
+fn unreadable_scoped_row_hides_readable_flat_copy_of_the_same_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let legacy = SessionDir::legacy(&root);
+    let scoped = SessionDir::repo(&root, "acme", "app").unwrap();
+    std::fs::create_dir_all(scoped.path()).unwrap();
+    std::fs::write(scoped.row("dup"), "not json").unwrap();
+    write_agent_session(
+        &legacy,
+        &AgentSession {
+            session_id: "dup".to_string(),
+            status: Some(AgentStatus::Running),
+            pid: Some(5),
+            ps_started: Some("A".to_string()),
+            last_event_at: Some(T0),
+            ..AgentSession::default()
+        },
+    )
+    .unwrap();
+
+    let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
+    let rows = agent_sessions_with(&root, &table).unwrap();
+    assert!(rows.iter().all(|row| row.session_id != "dup"), "{rows:?}");
 }

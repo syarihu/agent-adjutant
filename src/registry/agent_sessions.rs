@@ -53,10 +53,12 @@ pub fn waiting_agent_sessions(root: &Path) -> Result<Vec<(String, i64)>, String>
 }
 
 /// Every row that can be read, in no order. Rows that cannot be read are skipped; a directory
-/// that is not there is no rows. When the same session id exists in both a scoped directory and
-/// the legacy flat directory, the non-legacy copy wins.
+/// that is not there is no rows. An id is claimed by the file name (valid ids only) in
+/// `session_dirs` order before parsing, so an unreadable row in a higher-priority directory
+/// hides any copy in a later directory (matching `locate_session`).
 fn every_row(root: &Path) -> Result<Vec<AgentSession>, String> {
-    let mut by_id: HashMap<String, AgentSession> = HashMap::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rows = Vec::new();
     for dir in session_dirs(root)? {
         let entries = match std::fs::read_dir(dir.path()) {
             Ok(entries) => entries,
@@ -65,21 +67,22 @@ fn every_row(root: &Path) -> Result<Vec<AgentSession>, String> {
         };
         for entry in entries {
             let entry = entry.map_err(|e| format!("cannot list {}: {e}", dir.path().display()))?;
-            if !is_regular_file(&entry) {
-                continue;
-            }
             let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(id) = name.strip_suffix(".json") else {
+                continue;
+            };
+            // Claimed whatever the entry is, as `locate_session` takes any `<id>.json` for the
+            // row; only a regular file is read.
+            if !valid_session_id(id) || !seen.insert(id.to_string()) || !is_regular_file(&entry)? {
                 continue;
             }
             if let Recorded::Found(row) = read_agent_session(&path) {
-                // The same choice as `locate_session`: the first directory in `session_dirs`
-                // order, with the legacy one (listed last) only when no other holds the id.
-                if !by_id.contains_key(&row.session_id) {
-                    by_id.insert(row.session_id.clone(), row);
-                }
+                rows.push(row);
             }
         }
     }
-    Ok(by_id.into_values().collect())
+    Ok(rows)
 }

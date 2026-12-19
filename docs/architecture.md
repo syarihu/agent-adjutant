@@ -296,10 +296,11 @@ fixtures.
     review ([review-checklist.md](review-checklist.md)).
     One exception moved paths: `agent-sessions/` went from the flat layout to
     `agent-sessions/<owner>/<repo>/`, `_unscoped/` and `_unsorted/`. A binary from before that
-    change writes only the flat layout, so install the new binary (and restart the resident server)
-    before running `adj agent-sessions --migrate`. The flat directory stays readable and writable
-    for sessions already in it, so files an older binary writes afterwards are still shown, and a
-    later `--migrate` moves them.
+    change writes only the flat layout. Before running `adj agent-sessions --migrate`, install the new
+    binary and restart the resident server and the agents whose hooks still run an older `adj` (the
+    hook settings name the executable path). A file an older binary writes into the flat layout for
+    a session not yet moved is still read and moved by a later run. One written for a session
+    already moved is shadowed by the moved copy, and a re-run reports it as a conflict.
 
 ## How the board gets its handler
 

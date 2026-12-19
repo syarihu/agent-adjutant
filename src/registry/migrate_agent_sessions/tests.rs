@@ -228,3 +228,71 @@ fn broken_row_conflict_leaves_both_files_untouched() {
         "{ existing broken"
     );
 }
+
+#[test]
+fn talk_log_conflict_moves_nothing_for_that_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let repo = dir.path().join("acme-app");
+    init_repo_with_origin(&repo, "https://example.com/Acme/App.git");
+
+    let legacy = SessionDir::legacy(&root);
+    let acme = SessionDir::repo(&root, "acme", "app").unwrap();
+    write_agent_session(
+        &legacy,
+        &legacy_row("talky", Some(&repo.to_string_lossy()), None),
+    )
+    .unwrap();
+    write_agent_message(
+        &legacy,
+        &WholeLastMessage {
+            session_id: "talky".to_string(),
+            at: 1_000,
+            text: "full reply".to_string(),
+            other: Default::default(),
+        },
+    )
+    .unwrap();
+    write_agent_talk(&legacy, "talky", "{\"seq\":1,\"at\":1000}\n").unwrap();
+    write_agent_talk(&acme, "talky", "existing talk\n").unwrap();
+
+    let report = migrate_agent_sessions(&root).unwrap();
+    assert!(report.moved.is_empty(), "{:?}", report.moved);
+    assert_eq!(report.conflicts.len(), 1, "{:?}", report.conflicts);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(legacy.row("talky").exists());
+    assert!(legacy.message("talky").exists());
+    assert!(legacy.talk("talky").exists());
+    assert!(!acme.row("talky").exists());
+    assert!(!acme.message("talky").exists());
+    assert_eq!(
+        std::fs::read_to_string(acme.talk("talky")).unwrap(),
+        "existing talk\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn destination_that_is_a_hard_link_of_the_source_completes_the_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let repo = dir.path().join("acme-app");
+    init_repo_with_origin(&repo, "https://example.com/Acme/App.git");
+
+    let legacy = SessionDir::legacy(&root);
+    let acme = SessionDir::repo(&root, "acme", "app").unwrap();
+    write_agent_session(
+        &legacy,
+        &legacy_row("linked", Some(&repo.to_string_lossy()), None),
+    )
+    .unwrap();
+    std::fs::create_dir_all(acme.path()).unwrap();
+    std::fs::hard_link(legacy.row("linked"), acme.row("linked")).unwrap();
+
+    let report = migrate_agent_sessions(&root).unwrap();
+    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.moved.get("acme/app"), Some(&1));
+    assert!(!legacy.row("linked").exists());
+    assert!(acme.row("linked").exists());
+}

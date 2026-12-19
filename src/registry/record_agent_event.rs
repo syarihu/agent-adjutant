@@ -383,8 +383,13 @@ fn sweep_dir(dir: &SessionDir, table: &ProcessTable, now: i64, except: &str) -> 
                         continue;
                     }
                 };
-                if !is_regular_file(&entry) {
-                    continue;
+                match is_regular_file(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        errors.push(e);
+                        continue;
+                    }
                 }
                 let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(id) = name.strip_suffix(".json")
@@ -411,8 +416,13 @@ fn sweep_dir(dir: &SessionDir, table: &ProcessTable, now: i64, except: &str) -> 
                         continue;
                     }
                 };
-                if !is_regular_file(&entry) {
-                    continue;
+                match is_regular_file(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        errors.push(e);
+                        continue;
+                    }
                 }
                 let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(id) = name.strip_suffix(".jsonl")
@@ -448,8 +458,13 @@ fn sweep_dir(dir: &SessionDir, table: &ProcessTable, now: i64, except: &str) -> 
                 continue;
             }
         };
-        if !is_regular_file(&entry) {
-            continue;
+        match is_regular_file(&entry) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
         }
         let path = entry.path();
         let Some(name) = path

@@ -294,13 +294,22 @@ impl SessionDir {
     }
 }
 
-/// Whether `entry` is a regular file (not a directory or symlink).
-pub(super) fn is_regular_file(entry: &std::fs::DirEntry) -> bool {
-    entry.file_type().is_ok_and(|ft| ft.is_file())
+/// Whether `entry` is a regular file (not a directory or symlink). Returns `Ok(false)` when it
+/// disappeared before inspection, and `Err` for any other error.
+pub(super) fn is_regular_file(entry: &std::fs::DirEntry) -> Result<bool, String> {
+    match entry.file_type() {
+        Ok(ft) => Ok(ft.is_file()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("cannot inspect {}: {e}", entry.path().display())),
+    }
 }
 
-fn is_real_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+fn is_real_dir(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_dir()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("cannot inspect {}: {e}", path.display())),
+    }
 }
 
 /// The scoped session directory for a session whose working directory is `cwd`, or `_unscoped`
@@ -371,7 +380,7 @@ pub(super) fn session_dirs(root: &Path) -> Result<Vec<SessionDir>, String> {
     }
     dirs.sort_by(|a, b| a.path().cmp(b.path()));
     for special in [SessionDir::unscoped(root), SessionDir::unsorted(root)] {
-        if is_real_dir(special.path()) {
+        if is_real_dir(special.path())? {
             dirs.push(special);
         }
     }

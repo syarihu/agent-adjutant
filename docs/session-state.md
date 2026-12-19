@@ -58,18 +58,22 @@ included); anything else, a conversation
 log or side file with no row, and every `*.json.broken`, goes to `agent-sessions/_unsorted/`. A
 removed path is not traced up to whatever ancestor is in a repository, since that could file
 another organisation's session under an enclosing repository. `_unsorted/` is kept apart from
-`_unscoped/` because it may hold any organisation's sessions, while `_unscoped/` holds only
-sessions that ran outside a repository: a rule that keeps an agent out of other organisations'
+`_unscoped/` because it holds files of unknown origin that may belong to any organisation, while
+`_unscoped/` holds sessions with no repository with a usable `origin`: a rule that keeps an agent out of other organisations'
 records blocks `_unsorted/` as one path. It is swept like the others, so its logs go within the
 week. A destination file is never overwritten: the legacy file stays and the run reports it. A
-second run moves nothing. The legacy `messages/` and `talk/` directories are left in place, even
+session is moved whole or not at all: a conflict on any of its files leaves all of them in the flat
+directory. An error part way is reported and the command exits non-zero, and a re-run finishes a
+move whose source could not be removed. Once a session has moved, a later run moves nothing more for it. The legacy `messages/` and `talk/` directories are left in place, even
 when empty: a hook writing a session still in the flat layout could otherwise lose its directory
 between making it and writing into it.
 
-A binary from before this change writes only the flat layout, so install the new binary (and
-restart the resident server) before running `adj agent-sessions --migrate`. Because the flat
-directory stays readable, files written by an older binary afterwards are still shown, and running
-`--migrate` again moves them.
+A binary from before this change writes only the flat layout. Before running
+`adj agent-sessions --migrate`, install the new binary and restart the resident server and the
+agents whose hooks still run an older `adj` (the hook settings name the executable path). A file an
+older binary writes into the flat layout for a session not yet moved is still read and moved by a
+later run. One written for a session already moved is shadowed by the moved copy, and a re-run
+reports it as a conflict.
 
 proctor's single file under one `flock` serialises every agent
 on the machine; `PostToolUse` fires after every tool call, so the per-session lock keeps one busy

@@ -40,8 +40,13 @@ pub fn migrate_agent_sessions(root: &Path) -> Result<MigrationReport, String> {
             for entry in entries {
                 let entry =
                     entry.map_err(|e| format!("cannot list {}: {e}", legacy.path().display()))?;
-                if !is_regular_file(&entry) {
-                    continue;
+                match is_regular_file(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        report.errors.push(e);
+                        continue;
+                    }
                 }
                 let Some(name) = entry.file_name().to_str().map(str::to_string) else {
                     continue;
@@ -73,10 +78,23 @@ pub fn migrate_agent_sessions(root: &Path) -> Result<MigrationReport, String> {
             }
         };
 
-        let has_legacy = [legacy.talk(&id), legacy.message(&id), legacy.row(&id)]
-            .iter()
-            .any(|path| is_regular_path(path));
-        if !has_legacy {
+        let candidates = [legacy.talk(&id), legacy.message(&id), legacy.row(&id)];
+        let mut present = [false; 3];
+        let mut inspect_err = None;
+        for (idx, path) in candidates.iter().enumerate() {
+            match is_regular_path(path) {
+                Ok(is_file) => present[idx] = is_file,
+                Err(e) => {
+                    inspect_err = Some(e);
+                    break;
+                }
+            }
+        }
+        if let Some(err) = inspect_err {
+            report.errors.push(err);
+            continue;
+        }
+        if !present.iter().any(|&p| p) {
             continue;
         }
 
@@ -99,22 +117,63 @@ pub fn migrate_agent_sessions(root: &Path) -> Result<MigrationReport, String> {
             }
         };
 
-        // Move talk log, then side file, then row so a reader never sees a row pointing past
-        // files that have not arrived yet.
-        let moves = [
+        // Keep talk log, side file, and row ordered so a reader never sees a row pointing past
+        // files that have not arrived yet, and check every destination first so a conflict never
+        // splits a session across two directories.
+        let moves: Vec<(PathBuf, PathBuf)> = [
             (legacy.talk(&id), dest.talk(&id)),
             (legacy.message(&id), dest.message(&id)),
             (legacy.row(&id), dest.row(&id)),
-        ];
+        ]
+        .into_iter()
+        .zip(present)
+        .filter_map(|(pair, is_present)| is_present.then_some(pair))
+        .collect();
+
+        let mut conflicts = Vec::new();
+        let mut inspect_err = None;
+        for (src, dst) in &moves {
+            match std::fs::symlink_metadata(dst) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => match same_file(src, dst) {
+                    Ok(true) => {}
+                    Ok(false) => conflicts.push(format!(
+                        "left {} in place: {} already exists",
+                        src.display(),
+                        dst.display()
+                    )),
+                    Err(e) => {
+                        inspect_err = Some(e);
+                        break;
+                    }
+                },
+                Err(e) => {
+                    inspect_err = Some(format!("cannot inspect {}: {e}", dst.display()));
+                    break;
+                }
+            }
+        }
+        if let Some(err) = inspect_err {
+            report.errors.push(err);
+            continue;
+        }
+        if !conflicts.is_empty() {
+            report.conflicts.extend(conflicts);
+            continue;
+        }
+
         let mut moved_any = false;
         for (src, dst) in moves {
-            if !is_regular_path(&src) {
-                continue;
-            }
             match move_file_without_overwrite(&src, &dst) {
                 MoveOutcome::Moved => moved_any = true,
-                MoveOutcome::Conflict(msg) => report.conflicts.push(msg),
-                MoveOutcome::Error(msg) => report.errors.push(msg),
+                MoveOutcome::Conflict(msg) => {
+                    report.conflicts.push(msg);
+                    break;
+                }
+                MoveOutcome::Error(msg) => {
+                    report.errors.push(msg);
+                    break;
+                }
             }
         }
         if moved_any {
@@ -124,8 +183,13 @@ pub fn migrate_agent_sessions(root: &Path) -> Result<MigrationReport, String> {
 
     for name in broken {
         let src = legacy.path().join(&name);
-        if !is_regular_path(&src) {
-            continue;
+        match is_regular_path(&src) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                report.errors.push(e);
+                continue;
+            }
         }
         let dst = unsorted.path().join(&name);
         match move_file_without_overwrite(&src, &dst) {
@@ -155,8 +219,13 @@ fn collect_ids(dir: &Path, suffix: &str, ids: &mut BTreeSet<String>, errors: &mu
                 continue;
             }
         };
-        if !is_regular_file(&entry) {
-            continue;
+        match is_regular_file(&entry) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
         }
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
@@ -169,8 +238,32 @@ fn collect_ids(dir: &Path, suffix: &str, ids: &mut BTreeSet<String>, errors: &mu
     }
 }
 
-fn is_regular_path(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+fn is_regular_path(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_file()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("cannot inspect {}: {e}", path.display())),
+    }
+}
+
+fn same_file(src: &Path, dst: &Path) -> Result<bool, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let src_meta = std::fs::symlink_metadata(src)
+            .map_err(|e| format!("cannot inspect {}: {e}", src.display()))?;
+        let dst_meta = match std::fs::symlink_metadata(dst) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("cannot inspect {}: {e}", dst.display())),
+        };
+        Ok(src_meta.dev() == dst_meta.dev() && src_meta.ino() == dst_meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (src, dst);
+        Ok(false)
+    }
 }
 
 /// Where a legacy session goes, decided from its row's `worktree`, else its `cwd`.
@@ -231,23 +324,32 @@ fn move_file_without_overwrite(src: &Path, dst: &Path) -> MoveOutcome {
         return MoveOutcome::Error(format!("cannot create {}: {e}", parent.display()));
     }
     // `hard_link` refuses an existing destination atomically, so a concurrent writer can never
-    // be overwritten between a check and a rename.
+    // be overwritten between a check and a rename. When the destination is already the same file
+    // (an earlier run linked it but failed to remove the source), finish by removing the source.
     match std::fs::hard_link(src, dst) {
-        Ok(()) => match std::fs::remove_file(src) {
-            Ok(()) => MoveOutcome::Moved,
-            Err(e) => MoveOutcome::Error(format!(
-                "linked {} to {} but cannot remove source: {e}",
+        Ok(()) => remove_linked_source(src, dst),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match same_file(src, dst) {
+            Ok(true) => remove_linked_source(src, dst),
+            Ok(false) => MoveOutcome::Conflict(format!(
+                "left {} in place: {} already exists",
                 src.display(),
                 dst.display()
             )),
+            Err(err) => MoveOutcome::Error(err),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => MoveOutcome::Conflict(format!(
-            "left {} in place: {} already exists",
+        Err(e) => MoveOutcome::Error(format!(
+            "cannot move {} to {}: {e}",
             src.display(),
             dst.display()
         )),
+    }
+}
+
+fn remove_linked_source(src: &Path, dst: &Path) -> MoveOutcome {
+    match std::fs::remove_file(src) {
+        Ok(()) => MoveOutcome::Moved,
         Err(e) => MoveOutcome::Error(format!(
-            "cannot move {} to {}: {e}",
+            "linked {} to {} but cannot remove source: {e}",
             src.display(),
             dst.display()
         )),
