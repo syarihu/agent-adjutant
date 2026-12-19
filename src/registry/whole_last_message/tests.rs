@@ -1,5 +1,5 @@
 use super::*;
-use crate::registry::store::{agent_message_path, write_agent_message, write_agent_session};
+use crate::registry::store::{SessionDir, write_agent_message, write_agent_session};
 
 const T0: i64 = 1_000_000;
 
@@ -21,7 +21,7 @@ fn cut_row(id: &str) -> AgentSession {
 
 fn side(root: &Path, id: &str, at: i64, text: &str) {
     write_agent_message(
-        root,
+        &SessionDir::unscoped(root),
         &WholeLastMessage {
             session_id: id.to_string(),
             at,
@@ -36,7 +36,7 @@ fn side(root: &Path, id: &str, at: i64, text: &str) {
 fn a_side_file_of_the_rows_turn_is_the_whole_text() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write_agent_session(root, &cut_row("s1")).unwrap();
+    write_agent_session(&SessionDir::unscoped(root), &cut_row("s1")).unwrap();
     side(root, "s1", T0, &"あ".repeat(3000));
     let read = whole_last_message(root, "s1").unwrap().unwrap();
     assert_eq!(read.text.unwrap().chars().count(), 3000);
@@ -49,7 +49,7 @@ fn a_side_file_of_the_rows_turn_is_the_whole_text() {
 fn a_side_file_of_another_turn_is_not_used_and_the_cut_text_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write_agent_session(root, &cut_row("s1")).unwrap();
+    write_agent_session(&SessionDir::unscoped(root), &cut_row("s1")).unwrap();
     side(root, "s1", T0 - 60, &"old ".repeat(2000));
     let read = whole_last_message(root, "s1").unwrap().unwrap();
     assert!(!read.whole);
@@ -60,9 +60,10 @@ fn a_side_file_of_another_turn_is_not_used_and_the_cut_text_says_so() {
 fn an_unreadable_side_file_is_a_fallback_and_not_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write_agent_session(root, &cut_row("s1")).unwrap();
-    std::fs::create_dir_all(agent_message_path(root, "s1").parent().unwrap()).unwrap();
-    std::fs::write(agent_message_path(root, "s1"), "not json").unwrap();
+    let dir_s = SessionDir::unscoped(root);
+    write_agent_session(&dir_s, &cut_row("s1")).unwrap();
+    std::fs::create_dir_all(dir_s.message("s1").parent().unwrap()).unwrap();
+    std::fs::write(dir_s.message("s1"), "not json").unwrap();
     let read = whole_last_message(root, "s1").unwrap().unwrap();
     assert!(!read.whole);
     assert!(read.text.is_some());
@@ -72,11 +73,12 @@ fn an_unreadable_side_file_is_a_fallback_and_not_an_error() {
 fn a_short_row_with_no_side_file_is_whole_and_a_row_without_a_message_has_no_text() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write_agent_session(root, &row("short", Some("Done."))).unwrap();
+    let dir_s = SessionDir::unscoped(root);
+    write_agent_session(&dir_s, &row("short", Some("Done."))).unwrap();
     let read = whole_last_message(root, "short").unwrap().unwrap();
     assert_eq!(read.text.as_deref(), Some("Done."));
     assert!(read.whole);
-    write_agent_session(root, &row("none", None)).unwrap();
+    write_agent_session(&dir_s, &row("none", None)).unwrap();
     let read = whole_last_message(root, "none").unwrap().unwrap();
     assert_eq!((read.text, read.whole), (None, true));
 }
@@ -87,7 +89,7 @@ fn a_row_cut_before_this_version_has_no_whole_text_to_show() {
     let root = dir.path();
     // As the old hook wrote it: 1000 characters and an ellipsis.
     let old = format!("{}…", "x".repeat(LAST_MESSAGE_CHARS));
-    write_agent_session(root, &row("s1", Some(&old))).unwrap();
+    write_agent_session(&SessionDir::unscoped(root), &row("s1", Some(&old))).unwrap();
     let read = whole_last_message(root, "s1").unwrap().unwrap();
     assert!(!read.whole);
 }

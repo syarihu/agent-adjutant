@@ -284,7 +284,8 @@ fixtures.
     (`Task.extra`, `Gate.extra`, `WorkerRecord.other`, `HubRecord.other`, `SavedSession.other` (`personaKey` is one), `personas.json`'s unknown keys (`keys_this_binary_does_not_know_survive_a_write`),
     `Watch.extra`, `IssueRecord.extra`),
     and so does the board address book entry. A new key must be optional to the new binary (`serde(default)` or `Option`), because records
-    the old one wrote lack it; the new binary never requires a key the old one does not write. Checked by the unit tests
+    the old one wrote lack it; the new binary never requires a key the old one does not write.
+    Checked by the unit tests
     `a_key_this_binary_does_not_know_survives_a_load_and_save` (`task`),
     `a_key_this_binary_does_not_know_survives_a_load_save_and_archive` (`gate`) and
     `a_worker_record_rewrite_keeps_unknown_keys_and_unreadable_phases`,
@@ -293,6 +294,12 @@ fixtures.
     `a_board_address_keeps_keys_it_does_not_write` (`registry`) and
     `records_keep_keys_this_binary_does_not_know` (`watch`); the rest is by
     review ([review-checklist.md](review-checklist.md)).
+    One exception moved paths: `agent-sessions/` went from the flat layout to
+    `agent-sessions/<owner>/<repo>/`, `_unscoped/` and `_unsorted/`. A binary from before that
+    change writes only the flat layout, so install the new binary (and restart the resident server)
+    before running `adj agent-sessions --migrate`. The flat directory stays readable and writable
+    for sessions already in it, so files an older binary writes afterwards are still shown, and a
+    later `--migrate` moves them.
 
 ## How the board gets its handler
 
@@ -462,9 +469,9 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `sessions/<slug>.json`, `sessions/<slug>.alive` | saved hub session | registry (`store.rs`) |
 | `dashboards/<slug>.json` | a hub's or `adj serve`'s own board | registry (`store.rs`) |
 | `boards/<slug>.json`, `server.json` | the resident's address book and record | registry (`store.rs`) |
-| `agent-sessions/<session id>.json` (+ `.lock`, `.json.broken`) | what one agent session's hooks last said | registry (`store.rs`) |
-| `agent-sessions/messages/<session id>.json` | the whole last message of a session, when the row had to cut it | registry (`store.rs`) |
-| `agent-sessions/talk/<session id>.jsonl` | a session's conversation log (the person's prompts, notices of sub-agent hand-backs, background tasks and adjutant's startup / resume prompts, tool runs, replies; 0600; kept 7 days / 512 KiB) | registry (`store.rs`) |
+| `agent-sessions/<owner>/<repo>/<session id>.json` (+ `.lock`, `.json.broken`) | what one agent session's hooks last said, scoped by the lowercased `origin` repository (or `_unscoped/` outside a repo with a usable `origin`; `_unsorted/` for unassignable legacy files; the legacy flat `agent-sessions/` is still read and written for sessions already there until `adj agent-sessions --migrate` runs) | registry (`store.rs`) |
+| `agent-sessions/<owner>/<repo>/messages/<session id>.json` | the whole last message of a session, when the row had to cut it (same scope directories as the row) | registry (`store.rs`) |
+| `agent-sessions/<owner>/<repo>/talk/<session id>.jsonl` | a session's conversation log (the person's prompts, notices of sub-agent hand-backs, background tasks and adjutant's startup / resume prompts, tool runs, replies; 0600; kept 7 days / 512 KiB; same scope directories as the row) | registry (`store.rs`) |
 | `emulator-logs/<AVD>-<pid>-<attempt>.log` | the output of an emulator the board, `adj emulator launch` or the MCP tool started (the last attempt of each AVD is kept) | `board::emulator` (`infra::avd`) |
 | `emulator-launches/<AVD>.json` | the claim of a start (launcher pid, child pid, start time, log path, whether the emulator was seen up), so that the processes that start emulators see each other's starts (the limit of 4 starts at once is shared among those that use the same state directory, as a best effort without a lock); replaced by the next start of that AVD (and put back if that start is refused), removed when its failure is dismissed (a start of another process that is shown as taking too long is only hidden in the process that dismissed it, and keeps its place), marked `up` by the waiter that saw it come up or by whoever finds the AVD running, never removed by a reader; a file that cannot be read holds its AVD's place until it is dismissed | `board::emulator` (`infra::avd`) |
 | `agent-hooks/claude-<digest>.json` | the hook settings passed with `--settings`, one per `adj` binary | lifecycle (`write_agent_hooks.rs`) |

@@ -190,21 +190,242 @@ pub(super) fn unreadable_worker_record(worktree: &Path) -> String {
 
 // ── what each agent session is doing ─────────────────────────────────
 
-pub(super) fn agent_sessions_dir(root: &Path) -> PathBuf {
+const UNSCOPED_DIR: &str = "_unscoped";
+const UNSORTED_DIR: &str = "_unsorted";
+
+fn agent_sessions_root(root: &Path) -> PathBuf {
     root.join("agent-sessions")
 }
 
-pub(super) fn agent_session_path(root: &Path, id: &str) -> PathBuf {
-    agent_sessions_dir(root).join(format!("{id}.json"))
+/// Whether a repository owner or name segment is safe to use as one directory level under
+/// `agent-sessions/`. Owners additionally cannot start with `_`, which marks reserved directories
+/// such as `_unscoped` and `_unsorted`.
+fn valid_scope_component(part: &str, allow_leading_underscore: bool) -> bool {
+    !part.is_empty()
+        && part != "."
+        && part != ".."
+        && (allow_leading_underscore || !part.starts_with('_'))
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-pub(super) fn agent_session_lock_path(root: &Path, id: &str) -> PathBuf {
-    agent_sessions_dir(root).join(format!("{id}.lock"))
+/// One directory that holds agent session records in the ledger layout (`<id>.json`, `<id>.lock`,
+/// `<id>.json.broken`, `messages/<id>.json`, `talk/<id>.jsonl`).
+///
+/// Wrapping the path keeps a state root from being passed where a scoped session directory is
+/// expected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SessionDir(PathBuf);
+
+impl SessionDir {
+    /// The legacy flat directory `agent-sessions/` itself.
+    pub(super) fn legacy(root: &Path) -> Self {
+        Self(agent_sessions_root(root))
+    }
+
+    /// `agent-sessions/_unscoped/`, for sessions that belong to no git repository with a usable
+    /// `origin`.
+    pub(super) fn unscoped(root: &Path) -> Self {
+        Self(agent_sessions_root(root).join(UNSCOPED_DIR))
+    }
+
+    /// `agent-sessions/_unsorted/`, for legacy files the migration cannot assign to a repository
+    /// or confirm as running outside one.
+    pub(super) fn unsorted(root: &Path) -> Self {
+        Self(agent_sessions_root(root).join(UNSORTED_DIR))
+    }
+
+    /// `agent-sessions/<owner>/<repo>/` with both components lowercased, or `None` when either
+    /// component fails validation.
+    pub(super) fn repo(root: &Path, owner: &str, repo: &str) -> Option<Self> {
+        let owner = owner.to_ascii_lowercase();
+        let repo = repo.to_ascii_lowercase();
+        if !valid_scope_component(&owner, false) || !valid_scope_component(&repo, true) {
+            return None;
+        }
+        Some(Self(agent_sessions_root(root).join(owner).join(repo)))
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(super) fn row(&self, id: &str) -> PathBuf {
+        self.0.join(format!("{id}.json"))
+    }
+
+    pub(super) fn lock(&self, id: &str) -> PathBuf {
+        self.0.join(format!("{id}.lock"))
+    }
+
+    /// Where a row that cannot be read is moved to, so a new one can be started.
+    pub(super) fn broken(&self, id: &str) -> PathBuf {
+        self.0.join(format!("{id}.json.broken"))
+    }
+
+    /// Where the whole last message of a session is kept. A directory of its own, because each
+    /// session directory is read as one row per `*.json` and swept by the same suffix.
+    pub(super) fn messages(&self) -> PathBuf {
+        self.0.join("messages")
+    }
+
+    pub(super) fn message(&self, id: &str) -> PathBuf {
+        self.messages().join(format!("{id}.json"))
+    }
+
+    /// Where each session's conversation log lives. A directory of its own for the same reason as
+    /// `messages/`: each session directory is read and swept as one row per `*.json`.
+    pub(super) fn talk_dir(&self) -> PathBuf {
+        self.0.join("talk")
+    }
+
+    pub(super) fn talk(&self, id: &str) -> PathBuf {
+        self.talk_dir().join(format!("{id}.jsonl"))
+    }
+
+    /// The path of this session directory relative to `agent-sessions/`, used in migration reports.
+    pub(super) fn relative_label(&self, root: &Path) -> String {
+        let base = agent_sessions_root(root);
+        self.0
+            .strip_prefix(&base)
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| self.0.to_string_lossy().to_string())
+    }
 }
 
-/// Where a row that cannot be read is moved to, so a new one can be started.
-pub(super) fn agent_session_broken_path(root: &Path, id: &str) -> PathBuf {
-    agent_sessions_dir(root).join(format!("{id}.json.broken"))
+/// Whether `entry` is a regular file (not a directory or symlink).
+pub(super) fn is_regular_file(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|ft| ft.is_file())
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
+/// The scoped session directory for a session whose working directory is `cwd`, or `_unscoped`
+/// when `cwd` is absent, outside git, or in a repository without a usable `origin`.
+pub(super) fn session_scope_for_cwd(root: &Path, cwd: Option<&str>) -> SessionDir {
+    let Some(cwd) = cwd.filter(|c| !c.is_empty()) else {
+        return SessionDir::unscoped(root);
+    };
+    let Ok(main) = crate::kernel::identity::main_worktree(Some(Path::new(cwd))) else {
+        return SessionDir::unscoped(root);
+    };
+    let (nwo, source) = crate::kernel::identity::name_with_owner(&main);
+    if source != "origin" {
+        return SessionDir::unscoped(root);
+    }
+    let Some((owner, repo)) = nwo.split_once('/') else {
+        return SessionDir::unscoped(root);
+    };
+    SessionDir::repo(root, owner, repo).unwrap_or_else(|| SessionDir::unscoped(root))
+}
+
+/// Every session directory that exists under `agent-sessions/`: each `<owner>/<repo>/` (two
+/// levels of real directories where `owner` does not start with `_`), `_unscoped`, `_unsorted`,
+/// and the legacy flat directory itself. Returns an empty list when `agent-sessions/` does not
+/// exist, and an error when a directory listing fails.
+///
+/// Legacy `messages/` and `talk/` subdirectories hold only files unless an owner is genuinely
+/// named `messages` or `talk`, so listing directories at both levels handles both layouts.
+pub(super) fn session_dirs(root: &Path) -> Result<Vec<SessionDir>, String> {
+    let base = agent_sessions_root(root);
+    let entries = match std::fs::read_dir(&base) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot list {}: {e}", base.display())),
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot list {}: {e}", base.display()))?;
+        let ft = entry
+            .file_type()
+            .map_err(|e| format!("cannot inspect {}: {e}", entry.path().display()))?;
+        if !ft.is_dir() {
+            continue;
+        }
+        let Some(owner) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if owner.starts_with('_') {
+            continue;
+        }
+        let owner_path = entry.path();
+        let repo_entries = match std::fs::read_dir(&owner_path) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot list {}: {e}", owner_path.display())),
+        };
+        for repo_entry in repo_entries {
+            let repo_entry =
+                repo_entry.map_err(|e| format!("cannot list {}: {e}", owner_path.display()))?;
+            let repo_ft = repo_entry
+                .file_type()
+                .map_err(|e| format!("cannot inspect {}: {e}", repo_entry.path().display()))?;
+            if !repo_ft.is_dir() {
+                continue;
+            }
+            dirs.push(SessionDir(repo_entry.path()));
+        }
+    }
+    dirs.sort_by(|a, b| a.path().cmp(b.path()));
+    for special in [SessionDir::unscoped(root), SessionDir::unsorted(root)] {
+        if is_real_dir(special.path()) {
+            dirs.push(special);
+        }
+    }
+    dirs.push(SessionDir::legacy(root));
+    Ok(dirs)
+}
+
+fn entry_exists(path: &Path) -> Result<bool, String> {
+    match record_exists(path) {
+        Ok(exists) => Ok(exists),
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => Ok(false),
+        Err(e) => Err(format!("cannot inspect {}: {e}", path.display())),
+    }
+}
+
+/// The session directory that already holds `id`, preferring one that holds the row over one that
+/// only holds the talk log or side file, and preferring a scoped, `_unscoped`, or `_unsorted`
+/// directory (in `session_dirs` order) over the legacy flat directory:
+///
+/// 1. First non-legacy directory holding `row(id)`
+/// 2. Legacy directory holding `row(id)`
+/// 3. First non-legacy directory holding `talk(id)` or `message(id)`
+/// 4. Legacy directory holding `talk(id)` or `message(id)`
+///
+/// Returns `Err` when listing or inspecting a directory fails, so a failure is never read as an
+/// absent session.
+pub(super) fn locate_session(root: &Path, id: &str) -> Result<Option<SessionDir>, String> {
+    let legacy = SessionDir::legacy(root);
+    let dirs = session_dirs(root)?;
+    let (non_legacy, legacy_dirs): (Vec<SessionDir>, Vec<SessionDir>) =
+        dirs.into_iter().partition(|dir| *dir != legacy);
+    let mut legacy_row = None;
+    let mut scoped_side = None;
+    let mut legacy_side = None;
+    for dir in non_legacy {
+        if entry_exists(&dir.row(id))? {
+            return Ok(Some(dir));
+        }
+        if scoped_side.is_none()
+            && (entry_exists(&dir.talk(id))? || entry_exists(&dir.message(id))?)
+        {
+            scoped_side = Some(dir);
+        }
+    }
+    for dir in legacy_dirs {
+        if entry_exists(&dir.row(id))? {
+            legacy_row = Some(dir);
+        } else if legacy_side.is_none()
+            && (entry_exists(&dir.talk(id))? || entry_exists(&dir.message(id))?)
+        {
+            legacy_side = Some(dir);
+        }
+    }
+    Ok(legacy_row.or(scoped_side).or(legacy_side))
 }
 
 /// A row, with the session id filled in from the file name when the file does not say.
@@ -226,21 +447,11 @@ pub(super) fn read_agent_session(path: &Path) -> Recorded<AgentSession> {
     }
 }
 
-pub(super) fn write_agent_session(root: &Path, row: &AgentSession) -> Result<(), String> {
+pub(super) fn write_agent_session(dir: &SessionDir, row: &AgentSession) -> Result<(), String> {
     if !valid_session_id(&row.session_id) {
         return Err(format!("not a usable session id: {:?}", row.session_id));
     }
-    write_json_private(&agent_session_path(root, &row.session_id), row)
-}
-
-/// Where the whole last message of a session is kept. A directory of its own, because
-/// `agent-sessions/` is read as one row per `*.json` and swept by the same suffix.
-pub(super) fn agent_messages_dir(root: &Path) -> PathBuf {
-    agent_sessions_dir(root).join("messages")
-}
-
-pub(super) fn agent_message_path(root: &Path, id: &str) -> PathBuf {
-    agent_messages_dir(root).join(format!("{id}.json"))
+    write_json_private(&dir.row(&row.session_id), row)
 }
 
 pub(super) fn read_agent_message(path: &Path) -> Recorded<WholeLastMessage> {
@@ -249,22 +460,15 @@ pub(super) fn read_agent_message(path: &Path) -> Recorded<WholeLastMessage> {
     })
 }
 
-pub(super) fn write_agent_message(root: &Path, message: &WholeLastMessage) -> Result<(), String> {
+pub(super) fn write_agent_message(
+    dir: &SessionDir,
+    message: &WholeLastMessage,
+) -> Result<(), String> {
     if !valid_session_id(&message.session_id) {
         return Err(format!("not a usable session id: {:?}", message.session_id));
     }
     // Readable by its owner only, like the row: it is the same text. The write makes the directory.
-    write_json_private(&agent_message_path(root, &message.session_id), message)
-}
-
-/// Where each session's conversation log lives. A directory of its own for the same reason as
-/// `messages/`: `agent-sessions/` is read and swept as one row per `*.json`.
-pub(super) fn agent_talk_dir(root: &Path) -> PathBuf {
-    agent_sessions_dir(root).join("talk")
-}
-
-pub(super) fn agent_talk_path(root: &Path, id: &str) -> PathBuf {
-    agent_talk_dir(root).join(format!("{id}.jsonl"))
+    write_json_private(&dir.message(&message.session_id), message)
 }
 
 /// Read the raw JSONL text of a session's conversation log, turning any stray non-UTF-8 byte
@@ -284,9 +488,9 @@ pub(super) fn read_agent_talk(path: &Path) -> Result<Option<String>, String> {
 
 /// Replace a session's conversation log in one atomic write, readable by its owner only (0600 on
 /// unix). `write_text_private` creates the `talk/` directory if it is not there yet.
-pub(super) fn write_agent_talk(root: &Path, id: &str, text: &str) -> Result<(), String> {
+pub(super) fn write_agent_talk(dir: &SessionDir, id: &str, text: &str) -> Result<(), String> {
     if !valid_session_id(id) {
         return Err(format!("not a usable session id: {id:?}"));
     }
-    write_text_private(&agent_talk_path(root, id), text)
+    write_text_private(&dir.talk(id), text)
 }

@@ -406,6 +406,8 @@ fn row_file(fixture: &Fixture) -> std::path::PathBuf {
     fixture
         .state
         .join("agent-sessions")
+        .join("acme")
+        .join("widget")
         .join(format!("{SESSION}.json"))
 }
 

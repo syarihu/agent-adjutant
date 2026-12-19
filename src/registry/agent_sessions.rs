@@ -1,6 +1,6 @@
 //! Reading the agent session ledger.
 
-use super::store::{agent_session_path, agent_sessions_dir, read_agent_session};
+use super::store::{is_regular_file, locate_session, read_agent_session, session_dirs};
 use super::*;
 
 /// The row of one session, with nothing judged about whether its process is still there.
@@ -9,7 +9,12 @@ pub fn agent_session(root: &Path, session_id: &str) -> Recorded<AgentSession> {
     if !valid_session_id(session_id) {
         return Recorded::Absent;
     }
-    read_agent_session(&agent_session_path(root, session_id))
+    let dir = match locate_session(root, session_id) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return Recorded::Absent,
+        Err(_) => return Recorded::Unreadable,
+    };
+    read_agent_session(&dir.row(session_id))
 }
 
 /// Every row whose process is not known to be gone, the most recently seen first. An error when
@@ -48,25 +53,33 @@ pub fn waiting_agent_sessions(root: &Path) -> Result<Vec<(String, i64)>, String>
 }
 
 /// Every row that can be read, in no order. Rows that cannot be read are skipped; a directory
-/// that is not there is no rows.
+/// that is not there is no rows. When the same session id exists in both a scoped directory and
+/// the legacy flat directory, the non-legacy copy wins.
 fn every_row(root: &Path) -> Result<Vec<AgentSession>, String> {
-    let dir = agent_sessions_dir(root);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("cannot list {}: {e}", dir.display())),
-    };
-    let mut rows = Vec::new();
-    for entry in entries {
-        let path = entry
-            .map_err(|e| format!("cannot list {}: {e}", dir.display()))?
-            .path();
-        if path.extension().is_none_or(|ext| ext != "json") {
-            continue;
-        }
-        if let Recorded::Found(row) = read_agent_session(&path) {
-            rows.push(row);
+    let mut by_id: HashMap<String, AgentSession> = HashMap::new();
+    for dir in session_dirs(root)? {
+        let entries = match std::fs::read_dir(dir.path()) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot list {}: {e}", dir.path().display())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("cannot list {}: {e}", dir.path().display()))?;
+            if !is_regular_file(&entry) {
+                continue;
+            }
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            if let Recorded::Found(row) = read_agent_session(&path) {
+                // The same choice as `locate_session`: the first directory in `session_dirs`
+                // order, with the legacy one (listed last) only when no other holds the id.
+                if !by_id.contains_key(&row.session_id) {
+                    by_id.insert(row.session_id.clone(), row);
+                }
+            }
         }
     }
-    Ok(rows)
+    Ok(by_id.into_values().collect())
 }

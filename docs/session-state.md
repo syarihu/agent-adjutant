@@ -40,8 +40,38 @@ practice:
 
 ## The ledger
 
-**Where.** One JSON file per agent session under the state dir: `agent-sessions/<session id>.json`,
-with `<session id>.lock` beside it. proctor's single file under one `flock` serialises every agent
+**Where.** One JSON file per agent session under the state dir, in a directory scoped to its
+repository: `agent-sessions/<owner>/<repo>/<session id>.json`, with `<session id>.lock` beside it.
+`<owner>` and `<repo>` are taken from the repository's `origin` remote and lowercased (accepted
+only when non-empty, not `.` or `..`, and made of ASCII alphanumerics, `-`, `_` and `.`; `<owner>`
+cannot start with `_`). A session with no `cwd`, a `cwd` outside git, or a repository without a
+usable `origin` goes under `agent-sessions/_unscoped/`. A session stays in the directory where it
+was first written even if its `cwd` changes later.
+
+The flat layout of earlier versions (rows directly in `agent-sessions/`, with `messages/` and
+`talk/` beside them) is read and written as one more session directory, for the sessions already
+in it, until the one-time `adj agent-sessions --migrate` (`--json` for a JSON report) moves them.
+The migration decides each session from its row's `worktree`, else its `cwd`: a path that still
+exists goes where a new session there would go; a removed worktree under
+`<main>/.claude/worktrees/` goes where a new session in its main checkout would go (`_unscoped/`
+included); anything else, a conversation
+log or side file with no row, and every `*.json.broken`, goes to `agent-sessions/_unsorted/`. A
+removed path is not traced up to whatever ancestor is in a repository, since that could file
+another organisation's session under an enclosing repository. `_unsorted/` is kept apart from
+`_unscoped/` because it may hold any organisation's sessions, while `_unscoped/` holds only
+sessions that ran outside a repository: a rule that keeps an agent out of other organisations'
+records blocks `_unsorted/` as one path. It is swept like the others, so its logs go within the
+week. A destination file is never overwritten: the legacy file stays and the run reports it. A
+second run moves nothing. The legacy `messages/` and `talk/` directories are left in place, even
+when empty: a hook writing a session still in the flat layout could otherwise lose its directory
+between making it and writing into it.
+
+A binary from before this change writes only the flat layout, so install the new binary (and
+restart the resident server) before running `adj agent-sessions --migrate`. Because the flat
+directory stays readable, files written by an older binary afterwards are still shown, and running
+`--migrate` again moves them.
+
+proctor's single file under one `flock` serialises every agent
 on the machine; `PostToolUse` fires after every tool call, so the per-session lock keeps one busy
 worker from slowing the others. The owner is `registry` (rank 3), whose charter is "who is running
 and where": the receiver writes only this record, so the operation sits in the lowest module that
@@ -89,9 +119,9 @@ keys this binary does not know are kept in `other`, as `WorkerRecord.other` does
 | `finishedSubagents` | `{ agent_id: time }` for five minutes after each stop, so a late event cannot bring one back |
 | `model`, `contextPercent`, `rateLimits` | From the status line relay, when wired in. A Codex row gets `rateLimits` from its rollout when a turn ends, see [Codex](#codex) |
 | `lastPromptAt` | When the person last typed into the session: the last `UserPromptSubmit` whose prompt is not one of adjutant's wake lines (the sentences it types into a terminal, which reach the session as a prompt too; recognised by their fixed start, `Something arrived in the inbox` and `The hub sent you something`). A prompt the payload does not carry does not count. A custom `wake` / `workerWake` / `hubWake` line that types other text is not recognised, so it counts as typing. Codex's payload carries `prompt` too, so it is recorded for both agents. Nothing else changes it, and it goes with the row on `SessionEnd` |
-| `lastMessage`, `lastMessageAt` | What the agent said at the end of its last turn (`last_assistant_message` of `Stop` and `StopFailure`), cut to 1000 characters with its line breaks kept, and when it was received. The whole text, capped at 50,000 characters, goes to a side file `agent-sessions/messages/<session id>.json` (`{sessionId, at, text}`, owner-only like the row) only when the row had to cut it: it is replaced or removed with each message, removed with the row on `SessionEnd` and by the sweep, and a side file with no row is swept too. `at` is the row's `lastMessageAt`, so a reader knows which message it holds. It lives in a subdirectory because the ledger reads every `*.json` beside it as a row. The board's expanded view reads it through `GET /api/sessions/<id>/message`; the poll still carries the cut text. Only the latest is kept, until the next one replaces it: a turn with no message, a new prompt and a sub-agent's events leave it. The same words again within a minute leave `lastMessageAt` alone, so that a repeated `Stop` is not a write. It goes with the row on `SessionEnd`. Held `done` records it too, since it was said. On `StopFailure` it is the error text Claude Code puts there (such as the rate-limit message), and it replaces what the agent said before |
+| `lastMessage`, `lastMessageAt` | What the agent said at the end of its last turn (`last_assistant_message` of `Stop` and `StopFailure`), cut to 1000 characters with its line breaks kept, and when it was received. The whole text, capped at 50,000 characters, goes to a side file `<session dir>/messages/<session id>.json` (`{sessionId, at, text}`, owner-only like the row) only when the row had to cut it: it is replaced or removed with each message, removed with the row on `SessionEnd` and by the sweep, and a side file with no row is swept too. `at` is the row's `lastMessageAt`, so a reader knows which message it holds. It lives in a subdirectory because the ledger reads every `*.json` beside it as a row. The board's expanded view reads it through `GET /api/sessions/<id>/message`; the poll still carries the cut text. Only the latest is kept, until the next one replaces it: a turn with no message, a new prompt and a sub-agent's events leave it. The same words again within a minute leave `lastMessageAt` alone, so that a repeated `Stop` is not a write. It goes with the row on `SessionEnd`. Held `done` records it too, since it was said. On `StopFailure` it is the error text Claude Code puts there (such as the rate-limit message), and it replaces what the agent said before |
 
-The conversation log `agent-sessions/talk/<session id>.jsonl` (prompts that are not wake lines,
+The conversation log `<session dir>/talk/<session id>.jsonl` (prompts that are not wake lines,
 tool runs and replies of the session itself, never from sub-agents, plus the sub-agent hand-backs
 and background task notices Claude Code hands it as a prompt, logged as `notice`, as are adjutant's
 own fixed startup and resume prompts, with `notice` set to `started` or `resumed`; a prompt Claude Code
@@ -659,7 +689,7 @@ above is plain JSON with one file per session, so it could.
 
 | Path (under the state dir) | What | Owner |
 |---|---|---|
-| `agent-sessions/<session id>.json` (+ `.lock`, `.json.broken`) | one agent session's state | registry (`store.rs`) |
+| `agent-sessions/<owner>/<repo>/<session id>.json` (+ `.lock`, `.json.broken`) | one agent session's state, scoped by `origin` (plus `_unscoped/`, `_unsorted/`, and legacy flat `agent-sessions/`) | registry (`store.rs`) |
 | `agent-hooks/claude-<digest>.json` | the hook settings passed with `--settings`, one per `adj` binary | lifecycle (written at launch) |
 
 Both follow rule 10: new keys optional, unknown keys kept, names fixed once released.

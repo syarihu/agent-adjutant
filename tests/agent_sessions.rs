@@ -116,6 +116,8 @@ fn row_path(fixture: &Fixture, id: &str) -> PathBuf {
     fixture
         .state
         .join("agent-sessions")
+        .join("acme")
+        .join("widget")
         .join(format!("{id}.json"))
 }
 
@@ -320,6 +322,8 @@ fn a_session_whose_process_has_gone_is_left_out_and_removed_by_another_sessions_
     assert!(
         !fx.state
             .join("agent-sessions")
+            .join("acme")
+            .join("widget")
             .join("closed-tab.lock")
             .exists()
     );
@@ -348,6 +352,8 @@ fn a_relative_state_dir_is_taken_against_the_main_checkout_of_the_payloads_cwd()
         fx.repo
             .join("rel")
             .join("agent-sessions")
+            .join("acme")
+            .join("widget")
             .join(format!("{SESSION}.json"))
             .exists()
     );
@@ -660,4 +666,31 @@ fn agy_hooks_and_status_line_drive_a_session_through_waiting_subagents_and_done(
     let failed = rows(&fx);
     assert_eq!(failed[0]["status"], "failed");
     assert_eq!(failed[0]["lastMessage"], "Quota exceeded");
+}
+
+#[test]
+fn migrate_moves_a_legacy_row_and_a_second_run_says_nothing_to_migrate() {
+    let fx = fixture();
+    let legacy_dir = fx.state.join("agent-sessions");
+    let legacy_row = legacy_dir.join(format!("{SESSION}.json"));
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    let row = serde_json::json!({
+        "sessionId": SESSION,
+        "agent": "claude",
+        "status": "idle",
+        "cwd": fx.repo.to_string_lossy(),
+        "lastEventAt": 1_760_000_000,
+    });
+    std::fs::write(&legacy_row, row.to_string()).unwrap();
+
+    let first = fx.ok(&["agent-sessions", "--migrate"]);
+    assert!(
+        first.contains("Moved 1 session(s) to acme/widget."),
+        "{first}"
+    );
+    assert!(row_path(&fx, SESSION).exists());
+    assert!(!legacy_row.exists());
+
+    let second = fx.ok(&["agent-sessions", "--migrate"]);
+    assert_eq!(second, "Nothing to migrate.\n");
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::registry::store::{agent_session_path, agent_talk_path};
+use crate::registry::store::SessionDir;
 use crate::registry::{AgentEvent, HookEvent, ProcessTable, TalkKind, record_agent_event_with};
 use std::collections::HashMap;
 
@@ -105,7 +105,7 @@ fn no_file_returns_empty_with_last_zero_and_bad_id_or_unreadable_file_is_err() {
     }
 
     // A directory at the log path cannot be read and must not look empty.
-    let blocked = agent_talk_path(root, "blocked");
+    let blocked = SessionDir::unscoped(root).talk("blocked");
     std::fs::create_dir_all(&blocked).unwrap();
     assert!(session_talk(root, "blocked", 0).is_err());
 }
@@ -114,7 +114,7 @@ fn no_file_returns_empty_with_last_zero_and_bad_id_or_unreadable_file_is_err() {
 fn a_damaged_line_is_skipped_and_valid_lines_stay_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = agent_talk_path(root, "s1");
+    let path = SessionDir::unscoped(root).talk("s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let raw = concat!(
         r#"{"seq":1,"at":1760000000,"kind":"prompt","text":"one"}"#,
@@ -135,7 +135,7 @@ fn a_damaged_line_is_skipped_and_valid_lines_stay_in_order() {
 fn an_unknown_kind_line_is_skipped_from_entries_but_counted_in_last() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = agent_talk_path(root, "s1");
+    let path = SessionDir::unscoped(root).talk("s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let raw = concat!(
         r#"{"seq":1,"at":1760000000,"kind":"prompt","text":"hello"}"#,
@@ -173,7 +173,7 @@ fn the_log_is_still_readable_after_the_row_is_gone() {
         ),
     );
     record(root, &event("s1", HookEvent::SessionEnd, None, T0 + 5));
-    assert!(!agent_session_path(root, "s1").exists());
+    assert!(!SessionDir::unscoped(root).row("s1").exists());
 
     let read = session_talk(root, "s1", 0).unwrap();
     assert_eq!(read.last, T0 as u64);
