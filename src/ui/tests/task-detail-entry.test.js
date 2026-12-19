@@ -261,7 +261,7 @@ function dialogContext(extra = {}) {
   const layer = { hidden: false, dataset: { qdKey: 'detail:a/t1' }, querySelector: () => body, querySelectorAll: () => [] };
   const stack = new Set();
   const ctx = context({
-    scrolled, layer, stack,
+    scrolled, layer, stack, withText: t => t,
     window: { matchMedia: () => ({ matches: false }) },
     tocPinned: new Map(),
     nav: { board: 'a', view: 'agent', task: null, pane: 'detail' },

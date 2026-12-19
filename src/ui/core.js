@@ -455,6 +455,42 @@ async function boardApi(base, path, options = {}) {
   return data;
 }
 
+/* Cached `/api/state` responses keyed by `base + path` -> `{ etag, data }`, so the 2-second polls
+   send `If-None-Match` and skip re-parsing unchanged bodies. A clone is stored and handed back so
+   later mutations (such as filtering answered gates) never corrupt the cached copy. */
+const stateApiCache = new Map();
+const cloneState = data => typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data));
+
+async function boardStateApi(base, path) {
+  const url = base + path;
+  const cached = stateApiCache.get(url);
+  const send = etag => {
+    const shell = isAppShell() ? { 'X-Adjutant-Shell': 'app' } : {};
+    const match = etag ? { 'If-None-Match': etag } : {};
+    return fetch(url, {
+      headers: { 'X-Adjutant-Token': TOKEN, 'X-Adjutant-Notify': pageRings() ? '1' : '0', 'X-Adjutant-Can-Notify': canNotify() ? '1' : '0', ...shell, 'Content-Type': 'application/json', ...match },
+    });
+  };
+  let res = await send(cached?.etag || null);
+  takeNotifyHeaders(res);
+  if (res.status === 304) {
+    if (cached) {
+      const copy = cloneState(cached.data);
+      copy.now = Number(res.headers.get('X-Adjutant-Now')) || cached.data.now;
+      return copy;
+    }
+    // Should not happen without a cached entry: retry once unconditionally.
+    res = await send(null);
+    takeNotifyHeaders(res);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `${res.status}`), { status: res.status, why: data.why || null, problems: Array.isArray(data.problems) ? data.problems : null });
+  const etag = res.headers.get('ETag');
+  if (etag) stateApiCache.set(url, { etag, data: cloneState(data) });
+  else stateApiCache.delete(url);
+  return data;
+}
+
 const api = (path, options) => boardApi(BASE, path, options);
 
 let lastStateJson = '';
@@ -735,7 +771,7 @@ async function refreshAllBoards(force) {
     let now = 0;
     for (const b of listed) {
       try {
-        const next = await boardApi(`/b/${b.slug}`, '/api/state?sessions=0');
+        const next = await boardStateApi(`/b/${b.slug}`, '/api/state?sessions=0');
         if (epoch !== navEpoch) return;
         // The rate limits are left out as `now` is: they move on their own, and the view that draws
         // them redraws with the next real change.
@@ -891,7 +927,7 @@ async function refresh(force = false) {
   try {
     // The last line of each session's pane is read from tmux, so only what shows it asks: the
     // board view, for the hub's own.
-    const next = await boardApi(base, view === 'board' ? '/api/state?lines=hub' : '/api/state');
+    const next = await boardStateApi(base, view === 'board' ? '/api/state?lines=hub' : '/api/state');
     // The person moved to another board while this was on its way.
     if (epoch !== navEpoch) return;
     if (!multiBoard) {

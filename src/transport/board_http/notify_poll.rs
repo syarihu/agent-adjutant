@@ -26,6 +26,10 @@ pub(super) const BOARD_SLUG_HEADER: &str = "X-Adjutant-Board-Slug";
 /// their slugs, ASCII only.
 pub(super) const OWN_NOTIFIER_HEADER: &str = "X-Adjutant-Own-Notifier";
 
+/// Header `/api/state` carries with the server's clock, so a 304 still advances it on the page
+/// without sending a body.
+pub(super) const NOW_HEADER: &str = "X-Adjutant-Now";
+
 /// The most notices one poll takes, and how much of each it keeps: they travel in a header.
 const MAX_NOTICES: usize = 3;
 const TITLE_CHARS: usize = 100;
@@ -167,6 +171,15 @@ pub(super) fn json_with(
         &extra,
         body.as_bytes(),
     )
+}
+
+/// An empty 304 answer carrying the poll's headers, ETag and clock.
+pub(super) fn not_modified_with(
+    out: &mut impl std::io::Write,
+    headers: &[(&'static str, String)],
+) -> std::io::Result<()> {
+    let extra: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    crate::infra::http::respond_with(out, 304, "application/json; charset=utf-8", &extra, b"")
 }
 
 #[cfg(test)]

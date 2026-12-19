@@ -56,6 +56,7 @@ function detailPlanOf(task, gate, all, picked = false) {
 /* The head and the body of the detail of `task`, as the page has it now. `pick` is the record shown in a group instead of the one it
    would choose ({ overview | review | check: gate id }), as the panel's tabs keep a pick. */
 function taskDetailParts(task, pick = {}) {
+  task = withText(task);
   const all = gatesOf(task);
   const isWait = g => isWaiting(g);
   const waiting = all.filter(g => g.wait !== false && isWait(g));
@@ -219,6 +220,7 @@ function taskDetailSeen(task, section) {
    panel's first tab did. `recordId` is the record to show in its group (the one a chip was pressed for), kept across redraws; a later
    open of the same dialog with another one shows that one. */
 function openTaskDetail(task, opener, section = null, recordId = null) {
+  task = withText(task);
   const key = `detail:${nav.board}/${task.id}`;
   const fresh = !dialogStack.has(key);
   const picked = recordId ? gatesOf(task).find(g => g.id === recordId) : null;
@@ -265,14 +267,15 @@ function drawTaskDetailFollow() {
   if (!info || !dialogStack.isOpen() || info.gone || nav.board !== info.board) return;
   const layer = taskDetailLayer();
   if (!layer) return;
-  const task = (stateNow().tasks || []).find(t => t.id === info.id && (!info.slug || t._slug === info.slug));
-  if (!task) {
+  const rawTask = (stateNow().tasks || []).find(t => t.id === info.id && (!info.slug || t._slug === info.slug));
+  if (!rawTask) {
     // A state not read yet lists nothing: not the task being gone.
     if (stateNow().now == null) return;
     info.gone = true;
     layer.querySelector('.qd-head')?.insertAdjacentHTML('afterend', '<p class="qd-gone" role="status">このタスクは、いまの一覧にありません（最後に表示した内容です）</p>');
     return;
   }
+  const task = withText(rawTask);
   info.task = task;
   // Under another layer (a card, the Issue) the detail has no box: a redraw there would lose where it was scrolled to and mark the
   // wrong entry. It is drawn when it is on top again, at the next render.
@@ -294,6 +297,7 @@ function taskDetailCardParts(g) {
    title and the body, or `{ why }` when it cannot be shown, or null for a kind this does not open. `g` is the gate the card was drawn
    from and `task` its task. */
 function taskDetailLayerOf(what, g, task) {
+  if (task) task = withText(task);
   if (what === 'issue') {
     const issue = issueLayerOf(task, task?.issueUrl ? issueNumberOf(task.issueUrl) : '');
     return issue ? { layer: issue } : { why: 'Issue の本文は保存されていません' };

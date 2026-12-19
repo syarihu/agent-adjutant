@@ -167,3 +167,22 @@ fn the_boards_with_a_notifier_of_their_own_are_named_and_do_not_narrow_the_app_o
     let got = poll_headers(dir.path(), &request(&app), 1002, &[]);
     assert!(header(&got, OWN_NOTIFIER_HEADER).is_none());
 }
+
+#[test]
+fn not_modified_with_writes_304_with_zero_length_and_etag() {
+    let mut out = Vec::new();
+    not_modified_with(
+        &mut out,
+        &[
+            ("ETag", "\"fedcba9876543210\"".to_string()),
+            (NOW_HEADER, "1700000042".to_string()),
+        ],
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.starts_with("HTTP/1.1 304 Not Modified\r\n"), "{text}");
+    assert!(text.contains("Content-Length: 0\r\n"), "{text}");
+    assert!(text.contains("ETag: \"fedcba9876543210\"\r\n"), "{text}");
+    assert!(text.contains("X-Adjutant-Now: 1700000042\r\n"), "{text}");
+    assert!(text.ends_with("\r\n\r\n"), "{text}");
+}

@@ -1,5 +1,6 @@
 //! The request router and the routes' path parsing.
 
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufReader, Write};
 use std::net::TcpStream;
 
@@ -15,7 +16,9 @@ use super::handlers::{
     focus_hub, hand_to_worker, nudge_hub, read_hub_title, refresh_tasks, relay_findings,
     review_findings, start_parent_hub, update_task, wake_hub,
 };
-use super::notify_poll::{BOARD_SLUG_HEADER, json_with, poll_headers};
+use super::notify_poll::{
+    BOARD_SLUG_HEADER, NOW_HEADER, json_with, not_modified_with, poll_headers,
+};
 use super::personas;
 use super::report::serve_report;
 use super::sessions::{
@@ -410,7 +413,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
             // A board served alone is where the page rings from; under the resident that is
             // `/api/boards`, and the page's polls of one board say nothing new.
             let now = now_secs();
-            let headers = if server.resident {
+            let mut headers = if server.resident {
                 Vec::new()
             } else {
                 if page_rings(req) {
@@ -431,14 +434,31 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
                 headers.push((BOARD_SLUG_HEADER, server.ctx.repo.slug.clone()));
                 headers
             };
-            let document = state(server, sessions, lines);
+            let mut document = state(server, sessions, lines);
+            let doc_now = document.now;
+            // Hash without the ticking clock so an unchanged state answers 304 while still
+            // advancing the page's clock via `X-Adjutant-Now`.
+            document.now = 0;
+            let zeroed = match serde_json::to_string(&document) {
+                Ok(json) => json,
+                Err(e) => {
+                    return http::json(out, 500, &json!({ "error": e.to_string() }).to_string());
+                }
+            };
+            let etag = state_etag(&zeroed);
+            headers.push(("ETag", etag.clone()));
+            headers.push((NOW_HEADER, doc_now.to_string()));
+            if matches_etag(req.header("if-none-match"), &etag) {
+                return not_modified_with(out, &headers);
+            }
+            document.now = doc_now;
             match serde_json::to_string(&document) {
                 Ok(body) => json_with(out, &body, &headers),
                 Err(e) => http::json(out, 500, &json!({ "error": e.to_string() }).to_string()),
             }
         }
         Route::Asset(kind, body) => http::respond(out, 200, kind, body.as_bytes()),
-        Route::TaskHistory(id) => reply(out, Ok::<_, String>(task_history(server, &id))),
+        Route::TaskHistory(id) => reply(out, task_history(server, &id)),
         Route::AnsweredGates { days } => reply(out, answered_gates(server, days)),
         Route::TaskFindings(id) => reply(out, review_findings(server, &id)),
         Route::RelayFindings(id) => reply(out, relay_findings(server, &id, &req.body)),
@@ -501,6 +521,27 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
 
 pub(super) fn no_such_route(out: &mut impl Write) -> std::io::Result<()> {
     http::json(out, 404, &json!({ "error": "no such route" }).to_string())
+}
+
+/// Strong ETag for `/api/state`, hashed from the JSON with `now` zeroed so the clock alone does
+/// not defeat 304 responses.
+pub(super) fn state_etag(document_with_now_zeroed_json: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(document_with_now_zeroed_json.as_bytes());
+    format!("\"{:016x}\"", hasher.finish())
+}
+
+/// Whether an `If-None-Match` header matches `etag`, accepting a comma-separated list and weak
+/// (`W/`) tags.
+pub(super) fn matches_etag(header: Option<&str>, etag: &str) -> bool {
+    let Some(header) = header else {
+        return false;
+    };
+    header.split(',').any(|raw| {
+        let tag = raw.trim();
+        let tag = tag.strip_prefix("W/").unwrap_or(tag);
+        tag == etag
+    })
 }
 
 /// `key` of `/api/personas/tasks`: required, non-blank and at most 128 bytes.
