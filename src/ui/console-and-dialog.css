@@ -119,11 +119,12 @@ legend { padding: 0 0 8px; color: var(--md-sys-color-on-surface-variant); font-s
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
   font-size: 13px;
-  transition: all var(--md-motion-duration-short2) var(--md-motion-easing-standard);
+  transition: all var(--md-sys-motion-spring-fast-effects-duration) var(--md-sys-motion-spring-fast-effects);
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
+@media (prefers-reduced-motion: reduce) { .radios label { transition: none; } }
 .radios input { position: absolute; opacity: 0; pointer-events: none; }
 .radios label:has(input:focus-visible) {
   outline: 2px solid var(--md-sys-color-primary);

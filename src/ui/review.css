@@ -120,8 +120,9 @@ details.decided[open] summary { margin-bottom: 8px; }
   justify-content: center;
   gap: 6px;
   font-size: 13px;
-  transition: box-shadow var(--md-motion-duration-short2) var(--md-motion-easing-standard);
+  transition: box-shadow var(--md-sys-motion-spring-fast-effects-duration) var(--md-sys-motion-spring-fast-effects);
 }
+@media (prefers-reduced-motion: reduce) { .m3-btn-pick, .choice .pick { transition: none; } }
 .m3-btn-pick:hover, .choice .pick:hover {
   box-shadow: var(--md-elevation-1);
 }
