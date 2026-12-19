@@ -2002,6 +2002,7 @@ mod others_drafts {
             waits: Default::default(),
             owner_icons: Default::default(),
             viewer_login: Default::default(),
+            diffs: Default::default(),
             work_cache: Default::default(),
             emulators_dir: None,
         }
@@ -2943,6 +2944,7 @@ mod emulators {
             waits: Default::default(),
             owner_icons: Default::default(),
             viewer_login: Default::default(),
+            diffs: Default::default(),
             work_cache: Default::default(),
             emulators_dir: None,
         }

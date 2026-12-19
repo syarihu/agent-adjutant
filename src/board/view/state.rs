@@ -348,9 +348,9 @@ pub fn state_with(
     server.jules.keep_only(&shown);
     // One `git worktree list` and one `ps` serve every question below, so what a poll costs
     // does not grow with the number of worktrees. The `ps` is only run if a record names a pid.
-    let processes = crate::registry::ProcessTable::snapshot();
+    let processes = crate::registry::ProcessTable::shared();
     // The board shows what it can; `adj work` is the one that refuses on a failed listing.
-    let listed = crate::kernel::identity::worktrees(&repo.main);
+    let listed = crate::kernel::identity::worktrees_shared(&repo.main);
     let listed_ok = listed.is_ok();
     let listed = listed.unwrap_or_default();
     let (main_branch, linked) = split_main(&repo.main, listed);

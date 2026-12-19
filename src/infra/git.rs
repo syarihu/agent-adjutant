@@ -13,6 +13,46 @@ use std::process::Command;
 pub(crate) const REPOSITORY_LOCATION_ENV: [&str; 3] =
     ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"];
 
+/// How many times this process has run a git command that changes a repository's worktrees.
+///
+/// A listing of the worktrees kept for a moment (`identity::worktrees_shared`) is dropped once
+/// this moves, so a board read right after the board added or removed a worktree sees it. Only
+/// git run by this process is counted: a worktree another process adds or removes shows on the
+/// board once the listing is a second old, as before.
+static WORKTREE_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The count `WORKTREE_CHANGES` holds now.
+pub(crate) fn worktree_changes() -> u64 {
+    WORKTREE_CHANGES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether `args` run a `git worktree` subcommand that changes the list of worktrees.
+pub(crate) fn changes_worktrees(args: &[&str]) -> bool {
+    args.iter()
+        .position(|a| *a == "worktree")
+        .and_then(|i| args.get(i + 1))
+        .is_some_and(|sub| matches!(*sub, "add" | "remove" | "prune" | "move" | "repair"))
+}
+
+/// Moves `WORKTREE_CHANGES` when the run starts and again when it ends. The first move keeps a
+/// read made while git runs from reusing a listing taken before it started; the second, made
+/// on every way out (a failed run included: git may have changed something before it failed),
+/// keeps a listing taken while it ran from being reused after.
+struct CountsWorktreeChange;
+
+impl CountsWorktreeChange {
+    fn begin() -> Self {
+        WORKTREE_CHANGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        CountsWorktreeChange
+    }
+}
+
+impl Drop for CountsWorktreeChange {
+    fn drop(&mut self) {
+        WORKTREE_CHANGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Git, answering for the repository `cwd` (or the current directory) is in.
 pub(crate) fn git(args: &[&str], cwd: Option<&Path>) -> Result<std::process::Output, String> {
     run(args, cwd, None, false)
@@ -46,6 +86,7 @@ fn run(
     looking: bool,
 ) -> Result<std::process::Output, String> {
     use std::process::Stdio;
+    let _counts = changes_worktrees(args).then(CountsWorktreeChange::begin);
     let mut cmd = Command::new("git");
     cmd.args(args)
         .stdin(Stdio::null())
@@ -167,6 +208,38 @@ pub(crate) fn branchable(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_worktree_subcommand_that_changes_the_list_counts_as_a_change() {
+        assert!(changes_worktrees(&[
+            "-C", "/repo", "worktree", "add", "-b", "x", "/w", "main"
+        ]));
+        assert!(changes_worktrees(&[
+            "-C", "/repo", "worktree", "remove", "--force", "/w"
+        ]));
+        assert!(changes_worktrees(&["worktree", "prune"]));
+        assert!(!changes_worktrees(&[
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z"
+        ]));
+        assert!(!changes_worktrees(&["status", "--porcelain"]));
+        assert!(!changes_worktrees(&["worktree"]));
+    }
+
+    #[test]
+    fn a_run_that_changes_the_worktrees_moves_the_count_even_when_git_fails() {
+        let before = worktree_changes();
+        // A directory that does not exist, so git is never started and touches nothing; the
+        // count moves all the same.
+        let _ = git(
+            &["worktree", "prune"],
+            Some(Path::new("/nonexistent/adj-worktree-count")),
+        );
+        // Once when it started and once when it ended (other tests may move it too).
+        assert!(worktree_changes() >= before + 2);
+    }
 
     #[test]
     fn a_name_git_refuses_or_one_that_reads_as_a_flag_is_not_branchable() {

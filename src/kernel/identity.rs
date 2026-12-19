@@ -142,6 +142,30 @@ fn first_worktree_path(porcelain: &[u8]) -> Result<Option<String>, String> {
         })
 }
 
+/// How long a repository's `git worktree list` is reused for board reads before running git again.
+///
+/// The board page polls every 2 s, so a worktree list is at most one poll late, and the result
+/// is shared across boards and requests of the resident. A listing taken before this process
+/// last added or removed a worktree (`git::worktree_changes`) is not reused at all.
+pub(crate) const SHARED_WORKTREES_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// When a listing was taken, the count of worktree changes then, and the listing.
+type WorktreesEntry = (std::time::Instant, u64, Vec<Worktree>);
+type WorktreesCache = std::sync::Mutex<
+    Option<
+        std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<Option<WorktreesEntry>>>>,
+    >,
+>;
+
+static SHARED_WORKTREES: WorktreesCache = std::sync::Mutex::new(None);
+
+fn linked_of(main: &str, list: Vec<Worktree>) -> Vec<String> {
+    list.into_iter()
+        .filter(|w| Path::new(&w.path) != Path::new(main))
+        .map(|w| w.path)
+        .collect()
+}
+
 /// The worktrees hanging off `main`, the main checkout itself left out, as absolute paths.
 ///
 /// Left out because the main checkout is where the hub sits rather than a worker. A caller
@@ -151,11 +175,13 @@ fn first_worktree_path(porcelain: &[u8]) -> Result<Option<String>, String> {
 /// these is busy", and a list that failed to come back read as "none" would let a dispatch
 /// past `maxWorkers` whenever git hiccupped.
 pub fn linked_worktrees(main: &str) -> Result<Vec<String>, String> {
-    Ok(worktrees(main)?
-        .into_iter()
-        .filter(|w| Path::new(&w.path) != Path::new(main))
-        .map(|w| w.path)
-        .collect())
+    Ok(linked_of(main, worktrees(main)?))
+}
+
+/// `linked_worktrees`, backed by `worktrees_shared`. For board reads only; commands that act on
+/// worktrees keep calling `linked_worktrees` or `worktrees` for a fresh answer.
+pub fn linked_worktrees_shared(main: &str) -> Result<Vec<String>, String> {
+    Ok(linked_of(main, worktrees_shared(main)?))
 }
 
 /// A worktree as `git worktree list` names it: where it is and what it has checked out.
@@ -184,6 +210,55 @@ pub fn worktrees(main: &str) -> Result<Vec<Worktree>, String> {
         ));
     }
     parse_worktrees(&out.stdout).map_err(|e| format!("cannot list the worktrees of {main}: {e}"))
+}
+
+/// `worktrees`, reusing a process-wide entry per `main` for `SHARED_WORKTREES_MAX_AGE`.
+///
+/// For board reads only; commands that act on worktrees (remove, list, jules prepare, task
+/// collect, branch_prs) keep calling `worktrees` for a fresh answer. The page polls every 2 s,
+/// so the listing is at most one poll late and shared across boards and requests of the
+/// resident.
+pub fn worktrees_shared(main: &str) -> Result<Vec<Worktree>, String> {
+    worktrees_shared_from(
+        &SHARED_WORKTREES,
+        main,
+        std::time::Instant::now(),
+        crate::infra::git::worktree_changes(),
+        || worktrees(main),
+    )
+}
+
+/// Reads `main`'s worktree list from `cache`, refreshing it with `fetch` if absent or at least
+/// `SHARED_WORKTREES_MAX_AGE` old at `now`, or taken under another count of worktree changes
+/// than `changes`: a board that just removed a worktree must not list it again on its next read.
+///
+/// A per-key lock is held while `fetch` runs so concurrent callers for the same repository wait
+/// for one git call while different repositories run in parallel. Errors are not cached.
+fn worktrees_shared_from(
+    cache: &WorktreesCache,
+    main: &str,
+    now: std::time::Instant,
+    changes: u64,
+    fetch: impl FnOnce() -> Result<Vec<Worktree>, String>,
+) -> Result<Vec<Worktree>, String> {
+    let slot = {
+        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+        std::sync::Arc::clone(
+            map.get_or_insert_with(std::collections::HashMap::new)
+                .entry(main.to_string())
+                .or_default(),
+        )
+    };
+    let mut entry = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, taken_under, list)) = entry.as_ref()
+        && *taken_under == changes
+        && now.saturating_duration_since(*at) < SHARED_WORKTREES_MAX_AGE
+    {
+        return Ok(list.clone());
+    }
+    let list = fetch()?;
+    *entry = Some((now, changes, list.clone()));
+    Ok(list)
 }
 
 /// The entries of `git worktree list --porcelain -z`: records of NUL-terminated `key value`

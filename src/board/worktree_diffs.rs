@@ -12,6 +12,12 @@ pub const DIFF_REREAD_LISTED: Duration = Duration::from_secs(10);
 /// less often.
 pub const DIFF_REREAD_IDLE: Duration = Duration::from_secs(60);
 
+/// How long after the last `want` an entry stops being read and is dropped by `keep_only`,
+/// whatever its owners. Because the cache is shared across boards, a board that stopped polling
+/// (removed from the address book, or no longer opened) must not keep a worktree being read.
+/// Longer than `DIFF_REREAD_IDLE`, so an idle worktree a board still lists keeps being read.
+pub const DIFF_FORGET_AFTER: Duration = Duration::from_secs(180);
+
 /// How long one of the git calls of a read may take. A worktree on a slow disk holds up the
 /// reads behind it for no longer than this.
 const DIFF_GIT_SECS: u64 = 3;
@@ -19,8 +25,13 @@ const DIFF_GIT_SECS: u64 = 3;
 /// What was last read of one worktree.
 #[derive(Default)]
 struct Diff {
+    /// Which boards currently ask for this worktree, by board slug. An entry is dropped only
+    /// when every owner stops listing it or none has asked for it within `DIFF_FORGET_AFTER`.
+    owners: HashSet<String>,
     /// Whether its session runs, as the last poll that listed it said.
     present: bool,
+    /// When any board last asked for this worktree.
+    wanted_at: Option<Instant>,
     read_at: Option<Instant>,
     /// The last good count, kept through a read that failed.
     counts: Option<Uncommitted>,
@@ -46,12 +57,22 @@ pub struct WorktreeDiffs {
     inner: Mutex<Inner>,
 }
 
+/// Whether no board has asked for `diff` within `DIFF_FORGET_AFTER`.
+fn is_stale(diff: &Diff, now: Instant) -> bool {
+    diff.wanted_at
+        .is_none_or(|at| now.saturating_duration_since(at) >= DIFF_FORGET_AFTER)
+}
+
 /// The worktrees of `diffs` that are due again at `now`, whose session is running (`present`)
-/// or not.
+/// or not. Entries nobody has asked for within `DIFF_FORGET_AFTER` are skipped so a board that
+/// stopped polling does not keep its worktrees being read through another board's refresh.
 fn due(diffs: &HashMap<String, Diff>, now: Instant) -> Vec<String> {
     let mut paths: Vec<String> = diffs
         .iter()
         .filter(|(_, diff)| {
+            if is_stale(diff, now) {
+                return false;
+            }
             let every = match diff.present {
                 true => DIFF_REREAD_LISTED,
                 false => DIFF_REREAD_IDLE,
@@ -80,13 +101,14 @@ impl WorktreeDiffs {
         }
     }
 
-    /// Asks for `path` to be read, and again as it falls due while it is asked for.
-    pub fn want(&self, path: &str, present: bool) {
-        self.lock()
-            .by_path
-            .entry(path.to_string())
-            .or_default()
-            .present = present;
+    /// Asks for `path` to be read on behalf of `owner` (the board slug), and again as it falls
+    /// due while any owner asks for it. `present` is the latest value any board set.
+    pub fn want(&self, owner: &str, path: &str, present: bool) {
+        let mut inner = self.lock();
+        let diff = inner.by_path.entry(path.to_string()).or_default();
+        diff.owners.insert(owner.to_string());
+        diff.present = present;
+        diff.wanted_at = Some(Instant::now());
     }
 
     /// What a read of `path` at `at` found: the counts and the unpushed commits, each a number,
@@ -117,9 +139,25 @@ impl WorktreeDiffs {
         diff.error = error;
     }
 
-    /// Forgets the worktrees that are no longer listed.
-    pub fn keep_only(&self, listed: &HashSet<String>) {
-        self.lock().by_path.retain(|path, _| listed.contains(path));
+    /// Removes `owner` from every worktree not in `listed`, and drops an entry when no owner is
+    /// left or when nobody has asked for it within `DIFF_FORGET_AFTER`.
+    ///
+    /// Because the cache is shared across boards, a board that stopped polling must not keep
+    /// entries in the map forever.
+    pub fn keep_only(&self, owner: &str, listed: &HashSet<String>) {
+        self.keep_only_at(owner, listed, Instant::now());
+    }
+
+    fn keep_only_at(&self, owner: &str, listed: &HashSet<String>, now: Instant) {
+        self.lock().by_path.retain(|path, diff| {
+            if is_stale(diff, now) {
+                return false;
+            }
+            if !listed.contains(path) {
+                diff.owners.remove(owner);
+            }
+            !diff.owners.is_empty()
+        });
     }
 
     /// Starts reading what is due at `now`, unless a read is already out. The thread reads the
