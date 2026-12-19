@@ -1873,6 +1873,55 @@ fn a_record_is_removed_only_while_it_names_the_stopped_server() {
 }
 
 #[test]
+fn judging_a_board_record_keeps_ps_failure_apart_from_gone() {
+    let start = "Sun Nov 15 17:12:34 2026";
+    // `ps` failing is `CannotTell` whether or not the record carries a start time.
+    assert_eq!(
+        judge_record(Answer::CannotTell, Some(start)),
+        Liveness::CannotTell
+    );
+    assert_eq!(judge_record(Answer::CannotTell, None), Liveness::CannotTell);
+    // `ps` confirming the pid is gone is `Gone`.
+    assert_eq!(
+        judge_record(Answer::NoSuchProcess, Some(start)),
+        Liveness::Gone
+    );
+    assert_eq!(judge_record(Answer::NoSuchProcess, None), Liveness::Gone);
+    // Same start time (or another locale for the same moment) is `Alive`.
+    assert_eq!(
+        judge_record(Answer::Said(start.to_string()), Some(start)),
+        Liveness::Alive
+    );
+    assert_eq!(
+        judge_record(
+            Answer::Said(start.to_string()),
+            Some("日 11/15 17:12:34 2026")
+        ),
+        Liveness::Alive
+    );
+    // A different start time means the pid was recycled onto another process.
+    assert_eq!(
+        judge_record(
+            Answer::Said("Sun Nov 15 17:12:35 2026".to_string()),
+            Some(start)
+        ),
+        Liveness::Gone
+    );
+    // An unreadable locale start time cannot be told apart (`same_start` returns `CannotTell`,
+    // not `Different`) and counts as the same process so a live record is not dropped.
+    assert_eq!(
+        judge_record(Answer::Said(start.to_string()), Some("long ago")),
+        Liveness::Alive
+    );
+    // A live process with a start time when the record carries none does not match. This pins
+    // the reading `live_at` has always had, not a judgement made here.
+    assert_eq!(
+        judge_record(Answer::Said(start.to_string()), None),
+        Liveness::Gone
+    );
+}
+
+#[test]
 fn forgetting_a_board_removes_only_that_slug() {
     let sandbox = crate::testing::Sandbox::empty();
     let root = sandbox.state();

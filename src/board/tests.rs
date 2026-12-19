@@ -1429,6 +1429,41 @@ fn stopping_forgets_a_record_of_a_process_that_is_gone() {
     assert!(!root.join("server.json").exists());
 }
 
+#[test]
+fn stopping_leaves_server_record_in_place_when_ps_cannot_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let record_path = root.join("server.json");
+    let record = json!({
+        "pid": 4242,
+        "psStarted": "Sun Nov 15 17:12:34 2026",
+        "port": 4577,
+        "startedAt": "2026-11-15T17:12:34Z",
+        "version": "0",
+    });
+    crate::infra::fs::write_json(&record_path, &record).unwrap();
+
+    let named = crate::registry::recorded_server(root);
+    let err = stop_given(
+        root,
+        false,
+        named.clone(),
+        crate::registry::RecordState::CannotTell(4242),
+    )
+    .unwrap_err();
+    assert!(err.contains("pid 4242"), "{err}");
+    assert!(err.contains("server.json"), "{err}");
+    assert!(record_path.exists());
+    assert_eq!(crate::infra::fs::read_json(&record_path), Some(record));
+
+    // Contrast with `Gone`: the stale record naming that pid is forgotten.
+    assert_eq!(
+        stop_given(root, false, named, crate::registry::RecordState::Gone),
+        Ok(None)
+    );
+    assert!(!record_path.exists());
+}
+
 fn a_repo_hub(slug: &str, key: Option<&str>) -> crate::mail::RepoHub {
     crate::mail::RepoHub {
         id: key.map_or("hub".to_string(), |k| format!("hub-{k}")),

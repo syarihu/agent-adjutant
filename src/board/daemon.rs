@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use super::{MachineChecks, MachineState, Resident, board_url, jobs, token};
 use crate::gate;
 use crate::registry::{
-    addresses, forget_server, live_resident, note_board, record_server, recorded_server,
+    Liveness, RecordState, addresses, forget_server, live_resident, note_board, record_server,
+    recorded_process, recorded_server, resident_state,
 };
 use crate::task;
 
@@ -442,16 +443,39 @@ const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Ask the resident to exit and wait for it. The pid and bound port of what was stopped, or
 /// `None` when nothing was running — a record left by a killed server is forgotten on the way.
-/// `restarting` only changes the timeout message, which then says no other is started.
+/// When `ps` cannot answer, `server.json` is left in place and this returns an error rather
+/// than mistaking an unanswered check for a stopped server. `restarting` only changes the
+/// timeout message, which then says no other is started.
 pub fn stop_resident(root: &Path, restarting: bool) -> Result<Option<(u32, u16)>, String> {
     let named = recorded_server(root);
-    let Some((pid, port)) = live_resident(root) else {
-        if let Some((pid, started)) = &named {
-            forget_server(root, *pid, started.as_deref());
+    stop_given(root, restarting, named, resident_state(root))
+}
+
+/// Branch on a resident record's state, split out so tests can exercise `CannotTell` and
+/// `Gone` without forcing `ps` to fail.
+pub(super) fn stop_given(
+    root: &Path,
+    restarting: bool,
+    named: Option<(u32, Option<String>)>,
+    state: RecordState,
+) -> Result<Option<(u32, u16)>, String> {
+    let (pid, port) = match state {
+        RecordState::Gone => {
+            if let Some((pid, started)) = &named {
+                forget_server(root, *pid, started.as_deref());
+            }
+            return Ok(None);
         }
-        return Ok(None);
+        RecordState::CannotTell(pid) => {
+            return Err(format!(
+                "cannot tell whether adj server (pid {pid}) is still running because ps did not answer; leaving server.json in place"
+            ));
+        }
+        RecordState::Live(pid, port) => (pid, port),
     };
-    let started = named.and_then(|(_, s)| s);
+    let started = named
+        .filter(|(p, _)| *p == pid)
+        .and_then(|(_, started)| started);
     let status = std::process::Command::new("kill")
         .args(["-TERM", &pid.to_string()])
         .status()
@@ -461,19 +485,38 @@ pub fn stop_resident(root: &Path, restarting: bool) -> Result<Option<(u32, u16)>
     }
     let deadline = std::time::Instant::now() + STOP_WAIT;
     // The process this record named, not whatever the record names by now: a supervisor may
-    // already have started the next one.
-    let still_there = || match &started {
-        // A start time that cannot be told apart counts as still there: the wait then ends in
-        // the timeout below rather than in a claim that a live server stopped.
-        Some(started) => crate::registry::ps_started(pid).is_some_and(|now| {
-            crate::registry::same_start(&now, started) != crate::registry::Sameness::Different
-        }),
-        None => live_resident(root).is_some_and(|(p, _)| p == pid),
+    // already have started the next one. A start time that cannot be told apart counts as still
+    // there, and an unanswered `ps` as not known to be gone: the wait then ends in a timeout
+    // below rather than in a claim that a live server stopped.
+    let probe = || match &started {
+        Some(started) => recorded_process(pid, Some(started)),
+        None => match resident_state(root) {
+            RecordState::Live(p, _) if p == pid => Liveness::Alive,
+            RecordState::CannotTell(p) if p == pid => Liveness::CannotTell,
+            _ => Liveness::Gone,
+        },
     };
-    while still_there() {
+    loop {
+        let now = probe();
+        if now == Liveness::Gone {
+            break;
+        }
         if std::time::Instant::now() >= deadline {
+            let not_restarting = if restarting {
+                "; not starting another"
+            } else {
+                ""
+            };
+            if now == Liveness::CannotTell {
+                // The server may have exited and its pid been reused, so forcing a kill on that
+                // pid is not offered.
+                return Err(format!(
+                    "cannot tell whether adj server (pid {pid}) stopped within {}s because ps did not answer; leaving server.json in place{not_restarting}",
+                    STOP_WAIT.as_secs()
+                ));
+            }
             let tail = if restarting {
-                format!("; not starting another (kill -KILL {pid} to force)")
+                format!("{not_restarting} (kill -KILL {pid} to force)")
             } else {
                 String::new()
             };

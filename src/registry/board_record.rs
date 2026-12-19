@@ -17,27 +17,79 @@ fn live_record(root: &Path, slug: &str) -> Option<(u32, u16)> {
     live_at(&record_path(root, slug))
 }
 
-/// The pid and port `path` records, when the process is still the one that wrote them.
-pub(crate) fn live_at(path: &Path) -> Option<(u32, u16)> {
-    let record: Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())?;
-    let pid = record.get("pid").and_then(Value::as_u64)? as u32;
-    let started = record.get("psStarted").and_then(Value::as_str);
-    // A start time that cannot be told apart is read as the same process: removing the record
-    // of a live server on a guess is the worse mistake.
-    let still_it = match (ps_started(pid), started) {
-        (Some(now), Some(recorded)) => same_start(&now, recorded) != Sameness::Different,
-        (now, recorded) => now.as_deref() == recorded,
-    };
-    if !still_it {
-        return None;
+/// Whether the process a board or server record names is still that process, with `ps` failing
+/// kept apart from "gone": a caller about to forget `server.json` must not mistake an
+/// unanswered `ps` for a stopped server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordState {
+    Live(u32, u16),
+    Gone,
+    CannotTell(u32),
+}
+
+/// Decide whether a board or server record's process is still that process from what `ps`
+/// answered for its pid and the `psStarted` field the record carries.
+///
+/// A start time that cannot be told apart is read as the same process (`Alive`): removing the
+/// record of a live server on a guess is the worse mistake. A `ps` failure stays `CannotTell`
+/// so a caller that acts on "gone" does not act on an unanswered check.
+pub(super) fn judge_record(answer: Answer, recorded: Option<&str>) -> Liveness {
+    match answer {
+        Answer::CannotTell => Liveness::CannotTell,
+        Answer::NoSuchProcess => Liveness::Gone,
+        Answer::Said(s) => {
+            let now = Some(s).filter(|s| !s.is_empty());
+            let still_it = match (now, recorded) {
+                (Some(now), Some(recorded)) => same_start(&now, recorded) != Sameness::Different,
+                (now, recorded) => now.as_deref() == recorded,
+            };
+            if still_it {
+                Liveness::Alive
+            } else {
+                Liveness::Gone
+            }
+        }
     }
-    let port = record
-        .get("port")
-        .and_then(Value::as_u64)
-        .map(|p| p as u16)?;
-    Some((pid, port))
+}
+
+/// Whether `pid` is still the process recorded with start time `started`, judged the way
+/// `judge_record` judges a record, for a caller that has read the record once and keeps asking
+/// about the same process after the record may have changed.
+pub(crate) fn recorded_process(pid: u32, started: Option<&str>) -> Liveness {
+    judge_record(ps_answer(pid, "lstart"), started)
+}
+
+/// The state of the board or server record at `path`, keeping a `ps` failure apart from "gone".
+/// A record that cannot be read, has no pid, or has no port reads as `Gone`.
+fn state_at(path: &Path) -> RecordState {
+    let Some(record) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return RecordState::Gone;
+    };
+    let Some(pid) = record.get("pid").and_then(Value::as_u64).map(|p| p as u32) else {
+        return RecordState::Gone;
+    };
+    let started = record.get("psStarted").and_then(Value::as_str);
+    match judge_record(ps_answer(pid, "lstart"), started) {
+        Liveness::CannotTell => RecordState::CannotTell(pid),
+        Liveness::Gone => RecordState::Gone,
+        Liveness::Alive => match record.get("port").and_then(Value::as_u64).map(|p| p as u16) {
+            Some(port) => RecordState::Live(pid, port),
+            None => RecordState::Gone,
+        },
+    }
+}
+
+/// The pid and port `path` records, when the process is still the one that wrote them.
+/// A `ps` failure (`RecordState::CannotTell`) is folded into `None`, so readers that only ask
+/// whether a board is reachable keep reading it as absent.
+pub(crate) fn live_at(path: &Path) -> Option<(u32, u16)> {
+    match state_at(path) {
+        RecordState::Live(pid, port) => Some((pid, port)),
+        RecordState::Gone | RecordState::CannotTell(_) => None,
+    }
 }
 
 /// The port a live dashboard is on for `repo`'s hub, the resident server's or the hub's own,
@@ -65,11 +117,17 @@ pub fn dashboards_running(root: &Path, slug: &str) -> Option<u16> {
 /// A second board (for instance one started in a worktree to check a UI change) must not
 /// take the record from a live board, because once it stops the record would name a dead
 /// process and the live board would read as absent.
+///
+/// A record whose process `ps` cannot answer for is left alone as well: it may name a live
+/// board, and taking it on a guess is the mistake this check exists to prevent.
 pub(crate) fn record(root: &Path, slug: &str, port: u16) -> Result<bool, String> {
-    if live_record(root, slug).is_some_and(|(pid, _)| pid != std::process::id()) {
-        return Ok(false);
-    }
     let path = record_path(root, slug);
+    match state_at(&path) {
+        RecordState::Live(pid, _) | RecordState::CannotTell(pid) if pid != std::process::id() => {
+            return Ok(false);
+        }
+        _ => {}
+    }
     let pid = std::process::id();
     let record = json!({ "pid": pid, "port": port, "psStarted": ps_started(pid) });
     crate::infra::fs::write_json(&path, &record)?;
@@ -221,9 +279,15 @@ fn checked_address(path: &Path, slug: &str) -> Result<Option<Address>, String> {
     }))
 }
 
+/// The state of the resident server recorded in `server.json`, keeping a `ps` failure apart
+/// from "gone" so stopping the server does not forget a record while `ps` cannot answer.
+pub(crate) fn resident_state(root: &Path) -> RecordState {
+    state_at(&server_record_path(root))
+}
+
 /// The pid and port of the resident server, when one is running. Anchored on the recorded
 /// process start time like every other record here, so a killed server leaves a file that
-/// reads as absent.
+/// reads as absent; a `ps` failure is folded into `None` the same way.
 pub(crate) fn live_resident(root: &Path) -> Option<(u32, u16)> {
     live_at(&server_record_path(root))
 }
