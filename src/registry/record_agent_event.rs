@@ -2,9 +2,8 @@
 
 use super::record_talk::{TALK_KEPT_SECS, record_talk};
 use super::store::{
-    agent_message_path, agent_messages_dir, agent_session_broken_path, agent_session_lock_path,
-    agent_session_path, agent_sessions_dir, agent_talk_dir, agent_talk_path, read_agent_session,
-    write_agent_message, write_agent_session,
+    SessionDir, is_regular_file, locate_session, read_agent_session, session_dirs,
+    session_scope_for_cwd, write_agent_message, write_agent_session,
 };
 use super::*;
 use crate::infra::fs::{lock_checked, try_lock_checked};
@@ -157,31 +156,38 @@ pub fn record_agent_event_with(
         return Err(format!("not a usable session id: {:?}", event.session_id));
     }
     let id = event.session_id.as_str();
-    let path = agent_session_path(root, id);
+    let located = locate_session(root, id)?;
 
     // Read without the lock, only to see what the event costs: git and `ps` are run before the
     // lock is taken, and only when the row does not already hold their answer.
-    let first = match read_agent_session(&path) {
-        Recorded::Found(row) => Some(row),
-        Recorded::Absent | Recorded::Unreadable => None,
-    };
+    let first = located
+        .as_ref()
+        .and_then(|dir| match read_agent_session(&dir.row(id)) {
+            Recorded::Found(row) => Some(row),
+            Recorded::Absent | Recorded::Unreadable => None,
+        });
     // Nothing to record, so nothing to look up: git and `ps` are for events that write.
     if matches!(event.hook, HookEvent::Other(_) | HookEvent::SessionEnd)
         || (first.is_none() && !can_create(event))
     {
-        return remove_or_leave(root, event, first.is_some());
+        return remove_or_leave(root, located.as_ref(), event, first.is_some());
     }
+    let mut dir = match located {
+        Some(dir) => dir,
+        None => session_scope_for_cwd(root, event.cwd.as_deref()),
+    };
     let mut lookups = Lookups::default();
     look_up(&wanted(first.as_ref(), event), &mut lookups, table);
 
     for round in 1..=ROUNDS {
-        let guard = lock_checked(&agent_session_lock_path(root, id))?;
+        let guard = lock_in_place(root, id, &mut dir)?;
+        let path = dir.row(id);
         let current = match read_agent_session(&path) {
             Recorded::Found(row) => Some(row),
             Recorded::Absent => None,
             Recorded::Unreadable => {
                 // Moved aside, as proctor does with its ledger, so a new row can be started.
-                std::fs::rename(&path, agent_session_broken_path(root, id))
+                std::fs::rename(&path, dir.broken(id))
                     .map_err(|e| format!("cannot move {} aside: {e}", path.display()))?;
                 None
             }
@@ -209,22 +215,22 @@ pub fn record_agent_event_with(
                 continue;
             }
             Applied::Write(row) => {
-                let side = keep_whole(root, id, whole_to_keep(event, &row));
-                write_agent_session(root, &row)?;
+                let side = keep_whole(&dir, id, whole_to_keep(event, &row));
+                write_agent_session(&dir, &row)?;
                 side
             }
             Applied::Remove => {
                 remove_if_present(&path)?;
-                remove_if_present(&agent_message_path(root, id))
+                remove_if_present(&dir.message(id))
             }
             Applied::Unchanged => match &unchanged_row {
-                Some(row) => keep_whole(root, id, whole_to_keep(event, row)),
+                Some(row) => keep_whole(&dir, id, whole_to_keep(event, row)),
                 None => Ok(()),
             },
         };
         // Only here, once the event has a row: an event for a session with no row that cannot
         // make one (a stray `Stop`) logs nothing, since the board reaches a log only through a row.
-        let talk = record_talk(root, event);
+        let talk = record_talk(&dir, event);
         drop(guard);
         let swept = match event.hook {
             HookEvent::SessionStart | HookEvent::Stop { .. } => sweep(root, table, event.at, id),
@@ -233,6 +239,24 @@ pub fn record_agent_event_with(
         return join_errors([side, talk, swept]);
     }
     Err(format!("cannot settle the row for session {id}"))
+}
+
+/// Take the lock of `id` in `dir`, following the session when the migration moved it to another
+/// directory before the lock was taken (the migration moves files under the lock of the directory
+/// they leave). A move is not a round of `ROUNDS`, which counts rows changed under the reader; it
+/// can happen at most once per directory a session has been in, so `ROUNDS` moves are plenty.
+fn lock_in_place(root: &Path, id: &str, dir: &mut SessionDir) -> Result<std::fs::File, String> {
+    for _ in 0..=ROUNDS {
+        let guard = lock_checked(&dir.lock(id))?;
+        match locate_session(root, id)? {
+            Some(now_at) if now_at != *dir => {
+                drop(guard);
+                *dir = now_at;
+            }
+            _ => return Ok(guard),
+        }
+    }
+    Err(format!("session {id} kept moving between directories"))
 }
 
 /// What to do with the side file after an event has been applied to a row.
@@ -278,10 +302,10 @@ fn whole_to_keep(event: &AgentEvent, row: &AgentSession) -> KeepWhole {
 }
 
 /// Write, remove or leave the side file of `id`'s whole last message, as the event called for.
-fn keep_whole(root: &Path, id: &str, keep: KeepWhole) -> Result<(), String> {
+fn keep_whole(dir: &SessionDir, id: &str, keep: KeepWhole) -> Result<(), String> {
     match keep {
-        KeepWhole::Write(message) => write_agent_message(root, &message),
-        KeepWhole::Remove => remove_if_present(&agent_message_path(root, id)),
+        KeepWhole::Write(message) => write_agent_message(dir, &message),
+        KeepWhole::Remove => remove_if_present(&dir.message(id)),
         KeepWhole::Nothing => Ok(()),
     }
 }
@@ -295,13 +319,22 @@ fn join_errors(results: impl IntoIterator<Item = Result<(), String>>) -> Result<
 }
 
 /// `SessionEnd` removes the row under its lock and needs no lookup; the rest end here.
-fn remove_or_leave(root: &Path, event: &AgentEvent, row_exists: bool) -> Result<(), String> {
+fn remove_or_leave(
+    root: &Path,
+    dir: Option<&SessionDir>,
+    event: &AgentEvent,
+    row_exists: bool,
+) -> Result<(), String> {
+    let Some(dir) = dir else {
+        return Ok(());
+    };
     if !(matches!(event.hook, HookEvent::SessionEnd) && row_exists) {
         return Ok(());
     }
-    let _guard = lock_checked(&agent_session_lock_path(root, &event.session_id))?;
-    let row = remove_if_present(&agent_session_path(root, &event.session_id));
-    let side = remove_if_present(&agent_message_path(root, &event.session_id));
+    let mut dir = dir.clone();
+    let _guard = lock_in_place(root, &event.session_id, &mut dir)?;
+    let row = remove_if_present(&dir.row(&event.session_id));
+    let side = remove_if_present(&dir.message(&event.session_id));
     join_errors([row, side])
 }
 
@@ -325,73 +358,85 @@ fn answer_with_nothing(wanted: &Wanted, lookups: &mut Lookups) {
 }
 
 /// Remove the rows of sessions whose process has gone, the locks nobody has a row for,
-/// `.json.broken` files a week old, and conversation logs untouched for a week. `except` is the
-/// session whose event this is.
+/// `.json.broken` files a week old, and conversation logs untouched for a week across every
+/// session directory. `except` is the session whose event this is.
 ///
 /// Another session's row that cannot be read is left alone: it is not shown to be dead. Every
 /// failure is collected rather than stopping the sweep, and goes back after the rest is done.
 fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<(), String> {
-    let dir = agent_sessions_dir(root);
+    let dirs = session_dirs(root)?;
+    join_errors(dirs.iter().map(|dir| sweep_dir(dir, table, now, except)))
+}
+
+fn sweep_dir(dir: &SessionDir, table: &ProcessTable, now: i64, except: &str) -> Result<(), String> {
     let mut errors = Vec::new();
     // Side files whose row is gone. Before the directory is listed: looking at one takes the row's
     // lock, which can create the file, and the lock list below must see it to remove it.
-    match std::fs::read_dir(agent_messages_dir(root)) {
+    let messages_dir = dir.messages();
+    match std::fs::read_dir(&messages_dir) {
         Ok(entries) => {
             for entry in entries {
-                let name = match entry {
-                    Ok(entry) => entry.file_name().to_string_lossy().to_string(),
+                let entry = match entry {
+                    Ok(entry) => entry,
                     Err(e) => {
-                        errors.push(format!(
-                            "cannot list {}: {e}",
-                            agent_messages_dir(root).display()
-                        ));
+                        errors.push(format!("cannot list {}: {e}", messages_dir.display()));
                         continue;
                     }
                 };
+                match is_regular_file(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        errors.push(e);
+                        continue;
+                    }
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(id) = name.strip_suffix(".json")
                     && valid_session_id(id)
-                    && let Err(e) = sweep_message(root, id)
+                    && let Err(e) = sweep_message(dir, id)
                 {
                     errors.push(e);
                 }
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => errors.push(format!(
-            "cannot list {}: {e}",
-            agent_messages_dir(root).display()
-        )),
+        Err(e) => errors.push(format!("cannot list {}: {e}", messages_dir.display())),
     }
     // Conversation logs older than the age limit. Also before the directory is listed, because
     // sweeping one takes the row's lock and the lock sweep below removes any orphan lock it made.
-    match std::fs::read_dir(agent_talk_dir(root)) {
+    let talk_dir = dir.talk_dir();
+    match std::fs::read_dir(&talk_dir) {
         Ok(entries) => {
             for entry in entries {
-                let name = match entry {
-                    Ok(entry) => entry.file_name().to_string_lossy().to_string(),
+                let entry = match entry {
+                    Ok(entry) => entry,
                     Err(e) => {
-                        errors.push(format!(
-                            "cannot list {}: {e}",
-                            agent_talk_dir(root).display()
-                        ));
+                        errors.push(format!("cannot list {}: {e}", talk_dir.display()));
                         continue;
                     }
                 };
+                match is_regular_file(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        errors.push(e);
+                        continue;
+                    }
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(id) = name.strip_suffix(".jsonl")
                     && valid_session_id(id)
-                    && let Err(e) = sweep_talk(root, id)
+                    && let Err(e) = sweep_talk(dir, id)
                 {
                     errors.push(e);
                 }
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => errors.push(format!(
-            "cannot list {}: {e}",
-            agent_talk_dir(root).display()
-        )),
+        Err(e) => errors.push(format!("cannot list {}: {e}", talk_dir.display())),
     }
-    let entries = match std::fs::read_dir(&dir) {
+    let entries = match std::fs::read_dir(dir.path()) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return match errors.is_empty() {
@@ -400,7 +445,7 @@ fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<()
             };
         }
         Err(e) => {
-            errors.push(format!("cannot list {}: {e}", dir.display()));
+            errors.push(format!("cannot list {}: {e}", dir.path().display()));
             return Err(errors.join("; "));
         }
     };
@@ -409,10 +454,18 @@ fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<()
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => {
-                errors.push(format!("cannot list {}: {e}", dir.display()));
+                errors.push(format!("cannot list {}: {e}", dir.path().display()));
                 continue;
             }
         };
+        match is_regular_file(&entry) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+        }
         let path = entry.path();
         let Some(name) = path
             .file_name()
@@ -434,7 +487,7 @@ fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<()
         } else if let Some(id) = name.strip_suffix(".json") {
             if id != except
                 && valid_session_id(id)
-                && let Err(e) = sweep_row(root, table, now, id)
+                && let Err(e) = sweep_row(dir, table, now, id)
             {
                 errors.push(e);
             }
@@ -444,7 +497,7 @@ fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<()
     }
     // After the rows, so the lock of a row swept just now is an orphan by the time it is looked at.
     for id in locks {
-        if let Err(e) = sweep_lock(root, &id) {
+        if let Err(e) = sweep_lock(dir, &id) {
             errors.push(e);
         }
     }
@@ -456,8 +509,8 @@ fn sweep(root: &Path, table: &ProcessTable, now: i64, except: &str) -> Result<()
 
 /// Remove row `id` if it is dead, judged again under its lock. A lock held by somebody else
 /// means a writer is at it, and the row is left for the next sweep.
-fn sweep_row(root: &Path, table: &ProcessTable, now: i64, id: &str) -> Result<(), String> {
-    let path = agent_session_path(root, id);
+fn sweep_row(dir: &SessionDir, table: &ProcessTable, now: i64, id: &str) -> Result<(), String> {
+    let path = dir.row(id);
     let dead = |path: &Path| match read_agent_session(path) {
         Recorded::Found(row) => agent_session_dead(&row, table, now),
         Recorded::Absent | Recorded::Unreadable => false,
@@ -465,13 +518,13 @@ fn sweep_row(root: &Path, table: &ProcessTable, now: i64, id: &str) -> Result<()
     if !dead(&path) {
         return Ok(());
     }
-    let Some(_held) = try_lock_checked(&agent_session_lock_path(root, id))? else {
+    let Some(_held) = try_lock_checked(&dir.lock(id))? else {
         return Ok(());
     };
     match dead(&path) {
         true => join_errors([
             remove_if_present(&path),
-            remove_if_present(&agent_message_path(root, id)),
+            remove_if_present(&dir.message(id)),
         ]),
         false => Ok(()),
     }
@@ -479,16 +532,16 @@ fn sweep_row(root: &Path, table: &ProcessTable, now: i64, id: &str) -> Result<()
 
 /// Remove the side file of a row that is gone, judged again under the row's lock so that an event
 /// that is writing the row and its side file is not undone half way.
-fn sweep_message(root: &Path, id: &str) -> Result<(), String> {
-    if agent_session_path(root, id).exists() {
+fn sweep_message(dir: &SessionDir, id: &str) -> Result<(), String> {
+    if dir.row(id).exists() {
         return Ok(());
     }
-    let Some(_held) = try_lock_checked(&agent_session_lock_path(root, id))? else {
+    let Some(_held) = try_lock_checked(&dir.lock(id))? else {
         return Ok(());
     };
-    match agent_session_path(root, id).exists() {
+    match dir.row(id).exists() {
         true => Ok(()),
-        false => remove_if_present(&agent_message_path(root, id)),
+        false => remove_if_present(&dir.message(id)),
     }
 }
 
@@ -505,12 +558,12 @@ fn talk_expired(path: &Path) -> bool {
 /// Remove a conversation log whose file is older than `TALK_KEPT`, judged again under the row's
 /// lock so an event appending to it just now is not undone. Unlike a side file, a fresh log stays
 /// even after its row is gone so a resumed session keeps its history.
-fn sweep_talk(root: &Path, id: &str) -> Result<(), String> {
-    let path = agent_talk_path(root, id);
+fn sweep_talk(dir: &SessionDir, id: &str) -> Result<(), String> {
+    let path = dir.talk(id);
     if !talk_expired(&path) {
         return Ok(());
     }
-    let Some(_held) = try_lock_checked(&agent_session_lock_path(root, id))? else {
+    let Some(_held) = try_lock_checked(&dir.lock(id))? else {
         return Ok(());
     };
     match talk_expired(&path) {
@@ -526,15 +579,15 @@ fn sweep_talk(root: &Path, id: &str) -> Result<(), String> {
 /// does lock, and opens it again (`lock_checked`). The sweep's own lock is checked the same way,
 /// so that two sweeps cannot unlink each other's replacement. Where inodes cannot be compared
 /// (not unix) no lock file is removed.
-fn sweep_lock(root: &Path, id: &str) -> Result<(), String> {
-    if cfg!(not(unix)) || !valid_session_id(id) || agent_session_path(root, id).exists() {
+fn sweep_lock(dir: &SessionDir, id: &str) -> Result<(), String> {
+    if cfg!(not(unix)) || !valid_session_id(id) || dir.row(id).exists() {
         return Ok(());
     }
-    let lock_path = agent_session_lock_path(root, id);
+    let lock_path = dir.lock(id);
     let Some(_held) = try_lock_checked(&lock_path)? else {
         return Ok(());
     };
-    match agent_session_path(root, id).exists() {
+    match dir.row(id).exists() {
         true => Ok(()),
         false => remove_if_present(&lock_path),
     }

@@ -1,15 +1,25 @@
 use super::*;
-use crate::registry::store::{
-    agent_session_lock_path, agent_session_path, agent_talk_dir, agent_talk_path,
-    read_agent_session, write_agent_session,
-};
+use crate::registry::store::{SessionDir, read_agent_session, write_agent_session};
 use crate::registry::{
     AgentSession, AgentStatus, ProcessTable, Recorded, record_agent_event_with, session_talk,
 };
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 const T0: i64 = 1_760_000_000;
+
+fn talk_path(root: &Path, id: &str) -> std::path::PathBuf {
+    SessionDir::unscoped(root).talk(id)
+}
+
+fn row_path(root: &Path, id: &str) -> std::path::PathBuf {
+    SessionDir::unscoped(root).row(id)
+}
+
+fn lock_path(root: &Path, id: &str) -> std::path::PathBuf {
+    SessionDir::unscoped(root).lock(id)
+}
 
 fn no_processes() -> ProcessTable {
     ProcessTable::fixed(Some(HashMap::new()))
@@ -107,7 +117,7 @@ fn prompt_tool_failed_tool_and_reply_are_logged_in_order_with_increasing_seq() {
     );
 
     // Check on-disk JSONL: `failed` is omitted when false and written when true.
-    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let raw = std::fs::read_to_string(talk_path(root, "s1")).unwrap();
     let lines: Vec<&str> = raw.lines().collect();
     assert_eq!(lines.len(), 5);
     assert!(!lines[0].contains("failed"));
@@ -134,12 +144,12 @@ fn pre_tool_use_then_post_tool_use_logs_one_tool_entry() {
     };
     record(root, &pre);
     // Row is updated as running with activity, while nothing is written to the talk log yet.
-    let Recorded::Found(row) = read_agent_session(&agent_session_path(root, "s1")) else {
+    let Recorded::Found(row) = read_agent_session(&row_path(root, "s1")) else {
         panic!("PreToolUse should create the row");
     };
     assert_eq!(row.status, Some(AgentStatus::Running));
     assert_eq!(row.activity.as_deref(), Some("run_command: cargo test"));
-    assert!(!agent_talk_path(root, "s1").exists());
+    assert!(!talk_path(root, "s1").exists());
 
     record(root, &post);
     let read = session_talk(root, "s1", 0).unwrap();
@@ -170,7 +180,7 @@ fn wake_line_blank_prompt_and_subagent_events_are_not_logged() {
     };
     record(root, &sub_tool);
     record(root, &sub_stop);
-    assert!(!agent_talk_path(root, "s1").exists());
+    assert!(!talk_path(root, "s1").exists());
     assert_eq!(session_talk(root, "s1", 0).unwrap().last, 0);
 }
 
@@ -237,7 +247,7 @@ fn the_byte_cap_drops_oldest_entries_and_always_keeps_the_newest() {
         let text = format!("{i:02}:{chunk}");
         record(root, &prompt_event("s1", true, Some(&text), T0 + i as i64));
     }
-    let path = agent_talk_path(root, "s1");
+    let path = talk_path(root, "s1");
     let size = std::fs::metadata(&path).unwrap().len() as usize;
     assert!(size <= TALK_MAX_BYTES, "size {size} > {TALK_MAX_BYTES}");
     let read = session_talk(root, "s1", 0).unwrap();
@@ -264,7 +274,7 @@ fn the_log_file_is_readable_by_its_owner_only() {
     let root = dir.path();
 
     record(root, &prompt_event("s1", true, Some("secret prompt"), T0));
-    let mode = std::fs::metadata(agent_talk_path(root, "s1"))
+    let mode = std::fs::metadata(talk_path(root, "s1"))
         .unwrap()
         .permissions()
         .mode();
@@ -276,7 +286,7 @@ fn an_unknown_key_on_a_stored_line_survives_an_append() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
-    let path = agent_talk_path(root, "s1");
+    let path = talk_path(root, "s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let stored = serde_json::json!({
         "seq": 1,
@@ -303,7 +313,7 @@ fn a_line_with_an_unknown_kind_and_extra_key_survives_an_append_byte_for_byte() 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
-    let path = agent_talk_path(root, "s1");
+    let path = talk_path(root, "s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     // Deliberate key order and spacing so re-serialisation would change the bytes.
     // Use a seq above the next event's `at` so the test also proves `seq` follows it (`+ 1`).
@@ -343,7 +353,7 @@ fn an_invalid_utf8_byte_in_one_line_still_allows_append_and_keeps_other_lines() 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
-    let path = agent_talk_path(root, "s1");
+    let path = talk_path(root, "s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let line1 = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"first"}}"#);
     let line3 = format!(
@@ -389,7 +399,7 @@ fn removing_and_restarting_a_log_keeps_seq_greater_than_the_old_last() {
     assert_eq!(old_last, T0 as u64);
 
     // Log removed (e.g. swept after 7 days), then the session resumes later and logs again.
-    std::fs::remove_file(agent_talk_path(root, "s1")).unwrap();
+    std::fs::remove_file(talk_path(root, "s1")).unwrap();
     let resumed_at = T0 + TALK_KEPT_SECS + 10;
     record(
         root,
@@ -409,7 +419,7 @@ fn an_unreadable_log_returns_an_error_while_the_row_is_still_written() {
     let root = dir.path();
 
     // Put a directory at the log path so reading it fails with an I/O error.
-    let path = agent_talk_path(root, "s1");
+    let path = talk_path(root, "s1");
     std::fs::create_dir_all(&path).unwrap();
 
     let err = record_agent_event_with(
@@ -421,7 +431,7 @@ fn an_unreadable_log_returns_an_error_while_the_row_is_still_written() {
     assert!(err.contains("cannot read"), "{err}");
 
     // The row itself was still written.
-    let Recorded::Found(row) = read_agent_session(&agent_session_path(root, "s1")) else {
+    let Recorded::Found(row) = read_agent_session(&row_path(root, "s1")) else {
         panic!("row should have been written");
     };
     assert_eq!(row.status, Some(AgentStatus::Running));
@@ -437,12 +447,12 @@ fn sweep_removes_logs_older_than_seven_days_and_keeps_fresh_logs_of_removed_rows
     // Create a session, log something, then end it: row goes away, fresh log stays.
     record(root, &prompt_event("ended", true, Some("kept"), T0));
     record(root, &event("ended", HookEvent::SessionEnd, T0 + 1));
-    assert!(!agent_session_path(root, "ended").exists());
-    assert!(agent_talk_path(root, "ended").exists());
+    assert!(!row_path(root, "ended").exists());
+    assert!(talk_path(root, "ended").exists());
 
     // Dead row swept by another session's SessionStart: row goes away, fresh log stays.
     write_agent_session(
-        root,
+        &SessionDir::unscoped(root),
         &AgentSession {
             session_id: "dead".to_string(),
             status: Some(AgentStatus::Running),
@@ -458,7 +468,7 @@ fn sweep_removes_logs_older_than_seven_days_and_keeps_fresh_logs_of_removed_rows
     // An old log (>7 days old) and a non-.jsonl file in talk/.
     record(root, &prompt_event("stale", true, Some("old"), T0));
     record(root, &event("stale", HookEvent::SessionEnd, T0 + 1));
-    let stale_path = agent_talk_path(root, "stale");
+    let stale_path = talk_path(root, "stale");
     let eight_days_ago = SystemTime::now() - Duration::from_secs(8 * 86_400);
     std::fs::File::options()
         .write(true)
@@ -470,27 +480,27 @@ fn sweep_removes_logs_older_than_seven_days_and_keeps_fresh_logs_of_removed_rows
     // An old log whose row lock is busy stays for the next sweep.
     record(root, &prompt_event("busy", true, Some("locked"), T0));
     record(root, &event("busy", HookEvent::SessionEnd, T0 + 1));
-    let busy_path = agent_talk_path(root, "busy");
+    let busy_path = talk_path(root, "busy");
     std::fs::File::options()
         .write(true)
         .open(&busy_path)
         .unwrap()
         .set_modified(eight_days_ago)
         .unwrap();
-    let held = crate::infra::fs::lock(&agent_session_lock_path(root, "busy")).unwrap();
+    let held = crate::infra::fs::lock(&lock_path(root, "busy")).unwrap();
 
-    let stray = agent_talk_dir(root).join("notes.txt");
+    let stray = SessionDir::unscoped(root).talk_dir().join("notes.txt");
     std::fs::write(&stray, "leave me").unwrap();
 
     // Trigger sweep via SessionStart of another session.
     record(root, &event("other", HookEvent::SessionStart, T0 + 10));
 
     assert!(!stale_path.exists());
-    assert!(!agent_session_lock_path(root, "stale").exists());
+    assert!(!lock_path(root, "stale").exists());
     assert!(busy_path.exists());
-    assert!(agent_talk_path(root, "ended").exists());
-    assert!(!agent_session_path(root, "dead").exists());
-    assert!(agent_talk_path(root, "dead").exists());
+    assert!(talk_path(root, "ended").exists());
+    assert!(!row_path(root, "dead").exists());
+    assert!(talk_path(root, "dead").exists());
     assert!(stray.exists());
     drop(held);
 }
@@ -549,7 +559,7 @@ fn notification_prompts_are_logged_as_notice_while_mid_text_mentions_stay_prompt
         ]
     );
 
-    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let raw = std::fs::read_to_string(talk_path(root, "s1")).unwrap();
     let lines: Vec<&str> = raw.lines().collect();
     assert_eq!(lines.len(), 3);
     assert!(lines[0].contains(r#""kind":"notice""#));
@@ -593,7 +603,7 @@ fn adjutant_fixed_prompts_are_logged_as_typed_notices_on_exact_match_only() {
     let read = session_talk(root, "s1", 0).unwrap();
     assert_eq!(read.entries.len(), cases.len() + 1);
 
-    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let raw = std::fs::read_to_string(talk_path(root, "s1")).unwrap();
     let lines: Vec<&str> = raw.lines().collect();
     assert_eq!(lines.len(), cases.len() + 1);
 
@@ -765,8 +775,8 @@ fn a_notice_value_from_a_newer_binary_still_reads_and_survives_an_append() {
     let future = format!(
         r#"{{"seq":1,"at":{T0},"kind":"notice","text":"Some later prompt","notice":"handedover"}}"#
     );
-    std::fs::create_dir_all(agent_talk_path(root, "s1").parent().unwrap()).unwrap();
-    std::fs::write(agent_talk_path(root, "s1"), format!("{future}\n")).unwrap();
+    std::fs::create_dir_all(talk_path(root, "s1").parent().unwrap()).unwrap();
+    std::fs::write(talk_path(root, "s1"), format!("{future}\n")).unwrap();
 
     let read = session_talk(root, "s1", 0).unwrap();
     assert_eq!(read.entries.len(), 1);
@@ -774,7 +784,7 @@ fn a_notice_value_from_a_newer_binary_still_reads_and_survives_an_append() {
     assert_eq!(read.entries[0].notice, Some(NoticeKind::Other));
 
     record(root, &prompt_event("s1", true, Some("Next prompt"), T0 + 5));
-    let raw = std::fs::read_to_string(agent_talk_path(root, "s1")).unwrap();
+    let raw = std::fs::read_to_string(talk_path(root, "s1")).unwrap();
     assert_eq!(raw.lines().next(), Some(future.as_str()));
 }
 
@@ -1156,9 +1166,7 @@ fn a_turn_text_older_than_a_large_log_is_not_appended_again() {
         let text = format!("pad-{i}:{pad}");
         record(root, &prompt_event("s1", true, Some(&text), T0 + 50 + i));
     }
-    let size = std::fs::metadata(agent_talk_path(root, "s1"))
-        .unwrap()
-        .len() as usize;
+    let size = std::fs::metadata(talk_path(root, "s1")).unwrap().len() as usize;
     assert!(size >= TALK_MAX_BYTES / 2, "size {size} too small");
 
     // A text written at T0 + 10 is older than the log's oldest line (T0 + 50) and is skipped;

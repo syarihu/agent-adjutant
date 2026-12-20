@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::record_talk::{TalkEntry, scan_talk};
-use super::store::{agent_talk_path, read_agent_talk};
+use super::store::{locate_session, read_agent_talk};
 use super::valid_session_id;
 
 /// The entries of one session's conversation log after a given sequence number.
@@ -30,7 +30,14 @@ pub fn session_talk(root: &Path, session_id: &str, after: u64) -> Result<TalkRea
     if !valid_session_id(session_id) {
         return Err(format!("not a usable session id: {session_id:?}"));
     }
-    let Some(raw) = read_agent_talk(&agent_talk_path(root, session_id))? else {
+    let Some(dir) = locate_session(root, session_id)? else {
+        return Ok(TalkRead {
+            session_id: session_id.to_string(),
+            entries: Vec::new(),
+            last: 0,
+        });
+    };
+    let Some(raw) = read_agent_talk(&dir.talk(session_id))? else {
         return Ok(TalkRead {
             session_id: session_id.to_string(),
             entries: Vec::new(),

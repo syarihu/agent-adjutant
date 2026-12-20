@@ -108,18 +108,18 @@ fn record(root: &Path, e: &AgentEvent) {
 }
 
 fn read(root: &Path, id: &str) -> AgentSession {
-    match read_agent_session(&agent_session_path(root, id)) {
+    match read_agent_session(&SessionDir::unscoped(root).row(id)) {
         Recorded::Found(row) => row,
         _ => panic!("no row for {id}"),
     }
 }
 
 fn exists(root: &Path, id: &str) -> bool {
-    agent_session_path(root, id).exists()
+    SessionDir::unscoped(root).row(id).exists()
 }
 
 fn put(root: &Path, row: &AgentSession) {
-    write_agent_session(root, row).unwrap();
+    write_agent_session(&SessionDir::unscoped(root), row).unwrap();
 }
 
 fn row_of(id: &str, pid: Option<u32>, last_event_at: Option<i64>) -> AgentSession {
@@ -152,7 +152,7 @@ fn a_stray_end_of_a_session_with_no_row_writes_nothing() {
         dir.path(),
         &event(HookEvent::Other("PreCompact".into()), T0),
     );
-    assert!(!agent_sessions_dir(dir.path()).exists());
+    assert!(!SessionDir::legacy(dir.path()).path().exists());
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_tool_call_sets_the_activity_and_the_same_one_is_not_written_again_within_a_
         read(dir.path(), "s1").activity.as_deref(),
         Some("Edit: src/lib.rs")
     );
-    let path = agent_session_path(dir.path(), "s1");
+    let path = SessionDir::unscoped(dir.path()).row("s1");
     let written = std::fs::read(&path).unwrap();
 
     record(dir.path(), &tool(T0 + 59, "Edit: src/lib.rs"));
@@ -363,7 +363,7 @@ fn the_same_message_again_within_the_minute_is_not_a_write() {
 fn a_stray_stop_with_a_message_still_makes_no_row() {
     let dir = tempfile::tempdir().unwrap();
     record(dir.path(), &said("Late.", T0));
-    assert!(!agent_sessions_dir(dir.path()).exists());
+    assert!(!SessionDir::legacy(dir.path()).path().exists());
 }
 
 // ── a turn that ends while sub-agents run ────────────────────────
@@ -443,7 +443,7 @@ fn a_row_is_readable_by_its_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     record(dir.path(), &tool(T0, "Bash: echo secret"));
-    let mode = std::fs::metadata(agent_session_path(dir.path(), "s1"))
+    let mode = std::fs::metadata(SessionDir::unscoped(dir.path()).row("s1"))
         .unwrap()
         .permissions()
         .mode();
@@ -555,7 +555,7 @@ fn an_event_that_needs_no_row_makes_none() {
         };
         // Neither makes a row, so the directory that does not exist is never asked about.
         record(dir.path(), &e);
-        assert!(!agent_sessions_dir(dir.path()).exists());
+        assert!(!SessionDir::legacy(dir.path()).path().exists());
     }
     record(dir.path(), &tool(T0, "Edit: a"));
     record(dir.path(), &event(HookEvent::SessionEnd, T0 + 1));
@@ -719,7 +719,7 @@ fn the_end_of_a_session_removes_its_row() {
 #[test]
 fn a_row_that_cannot_be_read_is_moved_aside_and_a_new_one_started() {
     let dir = tempfile::tempdir().unwrap();
-    let path = agent_session_path(dir.path(), "s1");
+    let path = SessionDir::unscoped(dir.path()).row("s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "{ not json").unwrap();
     record(
@@ -733,7 +733,7 @@ fn a_row_that_cannot_be_read_is_moved_aside_and_a_new_one_started() {
         ),
     );
     assert_eq!(
-        std::fs::read_to_string(agent_session_broken_path(dir.path(), "s1")).unwrap(),
+        std::fs::read_to_string(SessionDir::unscoped(dir.path()).broken("s1")).unwrap(),
         "{ not json"
     );
     assert_eq!(read(dir.path(), "s1").status, Some(AgentStatus::Running));
@@ -753,7 +753,7 @@ fn a_session_id_that_is_not_a_file_name_is_refused_before_anything_is_written() 
             "{id:?}"
         );
     }
-    assert!(!agent_sessions_dir(dir.path()).exists());
+    assert!(!SessionDir::legacy(dir.path()).path().exists());
     for id in ["abc", "0b1c2d3e-0000-4000-8000-123456789abc", "a_b.c-d"] {
         assert!(valid_session_id(id), "{id}");
     }
@@ -830,11 +830,11 @@ fn a_row_whose_pid_is_gone_is_swept_with_its_lock_and_a_live_one_is_kept() {
     let root = dir.path();
     put(root, &row_of("gone", Some(999), Some(T0)));
     put(root, &row_of("alive", Some(5), Some(T0)));
-    drop(crate::infra::fs::lock(&agent_session_lock_path(root, "gone")).unwrap());
+    drop(crate::infra::fs::lock(&SessionDir::unscoped(root).lock("gone")).unwrap());
     let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
     sweep_with(root, &table, HookEvent::SessionStart);
     assert!(!exists(root, "gone"));
-    assert!(!agent_session_lock_path(root, "gone").exists());
+    assert!(!SessionDir::unscoped(root).lock("gone").exists());
     assert!(exists(root, "alive"));
     assert!(exists(root, "s1"));
 }
@@ -930,12 +930,12 @@ fn only_session_start_and_stop_sweep_and_never_the_sessions_own_row() {
     }
     // A sub-agent's `Stop` changes nothing in the row, but it is a `Stop`, and that is what
     // triggers the sweep.
-    let before = std::fs::read(agent_session_path(root, "s1")).unwrap();
+    let before = std::fs::read(SessionDir::unscoped(root).row("s1")).unwrap();
     record(root, &from_sub("a1", event(stop(None), T0)));
     assert!(!exists(root, "gone"));
     assert!(exists(root, "s1"));
     assert_eq!(
-        std::fs::read(agent_session_path(root, "s1")).unwrap(),
+        std::fs::read(SessionDir::unscoped(root).row("s1")).unwrap(),
         before
     );
 }
@@ -945,10 +945,10 @@ fn a_row_another_session_has_locked_is_left_for_the_next_sweep() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     put(root, &row_of("busy", Some(999), Some(T0)));
-    let held = crate::infra::fs::lock(&agent_session_lock_path(root, "busy")).unwrap();
+    let held = crate::infra::fs::lock(&SessionDir::unscoped(root).lock("busy")).unwrap();
     sweep_with(root, &no_processes(), HookEvent::SessionStart);
     assert!(exists(root, "busy"));
-    assert!(agent_session_lock_path(root, "busy").exists());
+    assert!(SessionDir::unscoped(root).lock("busy").exists());
     drop(held);
 }
 
@@ -956,11 +956,11 @@ fn a_row_another_session_has_locked_is_left_for_the_next_sweep() {
 fn another_sessions_unreadable_row_is_left_alone_and_old_broken_files_go() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let sessions = agent_sessions_dir(root);
-    std::fs::create_dir_all(&sessions).unwrap();
-    std::fs::write(agent_session_path(root, "garbled"), "{ no").unwrap();
-    let old = agent_session_broken_path(root, "old");
-    let fresh = agent_session_broken_path(root, "fresh");
+    let sessions = SessionDir::unscoped(root);
+    std::fs::create_dir_all(sessions.path()).unwrap();
+    std::fs::write(sessions.row("garbled"), "{ no").unwrap();
+    let old = sessions.broken("old");
+    let fresh = sessions.broken("fresh");
     std::fs::write(&old, "x").unwrap();
     std::fs::write(&fresh, "x").unwrap();
     let eight_days = SystemTime::now() - Duration::from_secs(8 * 86_400);
@@ -971,7 +971,7 @@ fn another_sessions_unreadable_row_is_left_alone_and_old_broken_files_go() {
         .set_modified(eight_days)
         .unwrap();
     sweep_with(root, &no_processes(), HookEvent::SessionStart);
-    assert!(agent_session_path(root, "garbled").exists());
+    assert!(sessions.row("garbled").exists());
     assert!(!old.exists());
     assert!(fresh.exists());
 }
@@ -985,8 +985,9 @@ fn readers_leave_a_dead_row_out_without_deleting_it() {
     put(root, &row_of("older", Some(5), Some(now - 100)));
     put(root, &row_of("newer", Some(5), Some(now)));
     put(root, &row_of("a-tie", Some(5), Some(now)));
-    std::fs::write(agent_session_broken_path(root, "x"), "{").unwrap();
-    std::fs::write(agent_session_path(root, "garbled"), "{").unwrap();
+    let sessions = SessionDir::unscoped(root);
+    std::fs::write(sessions.broken("x"), "{").unwrap();
+    std::fs::write(sessions.row("garbled"), "{").unwrap();
     let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
     let ids: Vec<String> = agent_sessions_with(root, &table)
         .unwrap()
@@ -1004,7 +1005,7 @@ fn readers_leave_a_dead_row_out_without_deleting_it() {
     );
     // A file where the directory should be is a failure to look, not an empty list.
     let blocked = tempfile::tempdir().unwrap();
-    std::fs::write(agent_sessions_dir(blocked.path()), "").unwrap();
+    std::fs::write(SessionDir::legacy(blocked.path()).path(), "").unwrap();
     assert!(agent_sessions_with(blocked.path(), &table).is_err());
 }
 
@@ -1020,7 +1021,7 @@ fn the_waiting_rows_are_listed_with_when_they_began_whether_or_not_their_process
     put(root, &waiting("gone", 7));
     put(root, &waiting("here", 9));
     put(root, &row_of("busy", Some(5), Some(1)));
-    std::fs::write(agent_session_path(root, "garbled"), "{").unwrap();
+    std::fs::write(SessionDir::unscoped(root).row("garbled"), "{").unwrap();
     let mut listed = waiting_agent_sessions(root).unwrap();
     listed.sort();
     assert_eq!(listed, [("gone".to_string(), 7), ("here".to_string(), 9)]);
@@ -1030,7 +1031,7 @@ fn the_waiting_rows_are_listed_with_when_they_began_whether_or_not_their_process
             .is_empty()
     );
     let blocked = tempfile::tempdir().unwrap();
-    std::fs::write(agent_sessions_dir(blocked.path()), "").unwrap();
+    std::fs::write(SessionDir::legacy(blocked.path()).path(), "").unwrap();
     assert!(waiting_agent_sessions(blocked.path()).is_err());
 }
 
@@ -1078,7 +1079,7 @@ fn a_status_line_never_makes_a_row() {
         &draw(T0, Some("Opus"), Some(43.0), Some(window(1.0, 5)), None),
     );
     assert!(!exists(dir.path(), "s1"));
-    assert!(!agent_session_lock_path(dir.path(), "s1").exists());
+    assert!(!SessionDir::unscoped(dir.path()).lock("s1").exists());
 }
 
 #[test]
@@ -1114,7 +1115,8 @@ fn a_status_line_sets_the_figures_and_leaves_the_status_and_updated_at() {
     assert_eq!(row.context_percent, Some(43.0));
 
     let raw: Value =
-        serde_json::from_slice(&std::fs::read(agent_session_path(root, "s1")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(SessionDir::unscoped(root).row("s1")).unwrap())
+            .unwrap();
     assert_eq!(raw["contextPercent"], 43.0);
     assert_eq!(raw["rateLimits"]["fiveHour"]["usedPercent"], 23.5);
     assert_eq!(raw["rateLimits"]["fiveHour"]["resetsAt"], 1_767_225_600);
@@ -1122,7 +1124,7 @@ fn a_status_line_sets_the_figures_and_leaves_the_status_and_updated_at() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(agent_session_path(root, "s1"))
+        let mode = std::fs::metadata(SessionDir::unscoped(root).row("s1"))
             .unwrap()
             .permissions()
             .mode();
@@ -1213,12 +1215,12 @@ fn a_window_a_draw_gives_without_its_reset_time_keeps_the_stored_one_and_unknown
 fn a_status_line_leaves_an_unreadable_row_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = agent_session_path(root, "s1");
+    let path = SessionDir::unscoped(root).row("s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "not json").unwrap();
     record(root, &draw(T0, Some("Opus"), Some(43.0), None, None));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
-    assert!(!agent_session_broken_path(root, "s1").exists());
+    assert!(!SessionDir::unscoped(root).broken("s1").exists());
 }
 
 // ── records shared across versions ───────────────────────────────
@@ -1227,7 +1229,7 @@ fn a_status_line_leaves_an_unreadable_row_as_it_is() {
 fn a_key_this_binary_does_not_know_survives_an_event_and_so_does_an_unknown_status() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = agent_session_path(root, "s1");
+    let path = SessionDir::unscoped(root).row("s1");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let raw = serde_json::json!({
         "sessionId": "s1",
@@ -1365,7 +1367,7 @@ fn the_time_the_person_typed_is_kept_on_disk() {
     let row = read(dir.path(), "s1");
     assert_eq!(row.last_prompt_at, Some(T0));
     assert_eq!(row.status, Some(AgentStatus::Done));
-    let text = std::fs::read_to_string(agent_session_path(dir.path(), "s1")).unwrap();
+    let text = std::fs::read_to_string(SessionDir::unscoped(dir.path()).row("s1")).unwrap();
     assert!(text.contains("\"lastPromptAt\""), "{text}");
 }
 
@@ -1382,7 +1384,7 @@ fn started_row(root: &Path) {
 
 fn side_written(root: &Path, id: &str) {
     write_agent_message(
-        root,
+        &SessionDir::unscoped(root),
         &WholeLastMessage {
             session_id: id.to_string(),
             at: T0,
@@ -1394,7 +1396,7 @@ fn side_written(root: &Path, id: &str) {
 }
 
 fn side(root: &Path, id: &str) -> Option<WholeLastMessage> {
-    match read_agent_message(&agent_message_path(root, id)) {
+    match read_agent_message(&SessionDir::unscoped(root).message(id)) {
         Recorded::Found(message) => Some(message),
         _ => None,
     }
@@ -1501,19 +1503,20 @@ fn the_end_of_a_session_removes_its_side_file_with_the_row() {
     assert!(side(root, "s1").is_some());
     record(root, &event(HookEvent::SessionEnd, T0 + 10));
     assert!(!exists(root, "s1"));
-    assert!(!agent_message_path(root, "s1").exists());
+    assert!(!SessionDir::unscoped(root).message("s1").exists());
 }
 
 #[test]
 fn the_sweep_removes_the_side_file_of_a_dead_row_and_an_orphan_and_keeps_a_live_one() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    let sessions = SessionDir::unscoped(root);
     started_row(root);
     put(root, &row_of("gone", Some(999), Some(T0)));
     put(root, &row_of("alive", Some(5), Some(T0)));
     for id in ["gone", "alive", "orphan"] {
         write_agent_message(
-            root,
+            &sessions,
             &WholeLastMessage {
                 session_id: id.to_string(),
                 at: T0,
@@ -1526,11 +1529,11 @@ fn the_sweep_removes_the_side_file_of_a_dead_row_and_an_orphan_and_keeps_a_live_
     let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
     sweep_with(root, &table, HookEvent::SessionStart);
     assert!(!exists(root, "gone"));
-    assert!(!agent_message_path(root, "gone").exists());
-    assert!(!agent_message_path(root, "orphan").exists());
+    assert!(!sessions.message("gone").exists());
+    assert!(!sessions.message("orphan").exists());
     // The lock taken to judge the orphan is not left behind for the next sweep.
-    assert!(!agent_session_lock_path(root, "orphan").exists());
-    assert!(agent_message_path(root, "alive").exists());
+    assert!(!sessions.lock("orphan").exists());
+    assert!(sessions.message("alive").exists());
 }
 
 #[test]
@@ -1558,7 +1561,7 @@ fn a_side_file_is_readable_by_its_owner_only() {
     let dir = tempfile::tempdir().unwrap();
     started_row(dir.path());
     record(dir.path(), &said(&long(LAST_MESSAGE_CHARS * 2), T0));
-    let mode = std::fs::metadata(agent_message_path(dir.path(), "s1"))
+    let mode = std::fs::metadata(SessionDir::unscoped(dir.path()).message("s1"))
         .unwrap()
         .permissions()
         .mode();
@@ -1815,4 +1818,350 @@ fn a_claude_draw_without_a_reset_time_keeps_the_stored_one() {
     record(root, &draw(T0 + 2, None, None, Some(bare), None));
     let limits = read(root, "s1").rate_limits.unwrap();
     assert_eq!(limits.five_hour, Some(window(20.0, 9_000)));
+}
+
+// ── scoped session directories ───────────────────────────────────
+
+fn init_repo_with_origin(path: &Path, url: &str) {
+    std::fs::create_dir_all(path).unwrap();
+    crate::testing::init_repo(path, "main");
+    let out = crate::infra::git::git(&["remote", "add", "origin", url], Some(path)).unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn scope_component_validation_lowercases_and_rejects_reserved_or_unsafe_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let ok = SessionDir::repo(root, "Acme", "My_App.rs-1").unwrap();
+    assert_eq!(ok.relative_label(root), "acme/my_app.rs-1");
+    assert!(SessionDir::repo(root, "acme", "_internal").is_some());
+
+    for bad_owner in ["", ".", "..", "_unscoped", "_foo", "a/b", "a b", "日本語"] {
+        assert!(
+            SessionDir::repo(root, bad_owner, "app").is_none(),
+            "{bad_owner:?}"
+        );
+    }
+    for bad_repo in ["", ".", "..", "a/b", "a b", "日本語"] {
+        assert!(
+            SessionDir::repo(root, "acme", bad_repo).is_none(),
+            "{bad_repo:?}"
+        );
+    }
+}
+
+#[test]
+fn events_write_under_origin_repo_linked_worktree_or_unscoped_and_stay_in_first_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let repo = dir.path().join("app");
+    let linked = dir.path().join("app-wt");
+    let outside = dir.path().join("outside");
+    let other_repo = dir.path().join("other");
+    init_repo_with_origin(&repo, "https://example.com/Acme/App.git");
+    init_repo_with_origin(&other_repo, "https://example.com/Example/Tool.git");
+    std::fs::create_dir_all(&outside).unwrap();
+    let out = crate::infra::git::git(
+        &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        Some(&repo),
+    )
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let acme = SessionDir::repo(&root, "acme", "app").unwrap();
+    let tool_dir = SessionDir::repo(&root, "example", "tool").unwrap();
+    let unscoped = SessionDir::unscoped(&root);
+
+    let long_msg = long(LAST_MESSAGE_CHARS * 2);
+    let in_repo = |id: &str, cwd: &Path, hook: HookEvent, at: i64| AgentEvent {
+        session_id: id.to_string(),
+        cwd: Some(cwd.to_string_lossy().to_string()),
+        ..event(hook, at)
+    };
+
+    record(
+        &root,
+        &in_repo("main-s", &repo, HookEvent::SessionStart, T0),
+    );
+    record(
+        &root,
+        &in_repo(
+            "main-s",
+            &repo,
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("hi".to_string()),
+            },
+            T0 + 1,
+        ),
+    );
+    record(
+        &root,
+        &in_repo("main-s", &repo, stop(Some(&long_msg)), T0 + 2),
+    );
+    assert!(acme.row("main-s").exists());
+    assert!(acme.message("main-s").exists());
+    assert!(acme.talk("main-s").exists());
+
+    // A later event with a different cwd keeps the session in its original directory.
+    record(
+        &root,
+        &in_repo("main-s", &other_repo, HookEvent::PostToolUse, T0 + 3),
+    );
+    assert!(acme.row("main-s").exists());
+    assert!(!tool_dir.row("main-s").exists());
+
+    // Linked worktree resolves to the same origin repository scope.
+    record(
+        &root,
+        &in_repo("wt-s", &linked, HookEvent::SessionStart, T0),
+    );
+    assert!(acme.row("wt-s").exists());
+
+    // Outside git lands under `_unscoped`.
+    record(
+        &root,
+        &in_repo("out-s", &outside, HookEvent::SessionStart, T0),
+    );
+    assert!(unscoped.row("out-s").exists());
+}
+
+#[test]
+fn legacy_sessions_keep_being_written_and_read_through_every_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let repo = dir.path().join("app");
+    init_repo_with_origin(&repo, "https://example.com/Acme/App.git");
+
+    let legacy = SessionDir::legacy(&root);
+    let acme = SessionDir::repo(&root, "acme", "app").unwrap();
+    let now = now_secs();
+    write_agent_session(
+        &legacy,
+        &AgentSession {
+            session_id: "leg".to_string(),
+            status: Some(AgentStatus::Running),
+            pid: Some(5),
+            ps_started: Some("A".to_string()),
+            created_at: Some(now),
+            last_event_at: Some(now),
+            ..AgentSession::default()
+        },
+    )
+    .unwrap();
+
+    let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
+    let long_msg = long(LAST_MESSAGE_CHARS * 2);
+    let stop_event = AgentEvent {
+        session_id: "leg".to_string(),
+        cwd: Some(repo.to_string_lossy().to_string()),
+        ..event(stop(Some(&long_msg)), now + 1)
+    };
+    record_agent_event_with(&root, &stop_event, &table).unwrap();
+
+    // Still in the legacy flat dir, not copied into acme/app.
+    assert!(legacy.row("leg").exists());
+    assert!(legacy.message("leg").exists());
+    assert!(legacy.talk("leg").exists());
+    assert!(!acme.row("leg").exists());
+
+    assert!(matches!(agent_session(&root, "leg"), Recorded::Found(_)));
+    let listed = agent_sessions_with(&root, &table).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].session_id, "leg");
+
+    let talk = session_talk(&root, "leg", 0).unwrap();
+    assert_eq!(talk.entries.len(), 1);
+
+    let whole = whole_last_message(&root, "leg").unwrap().unwrap();
+    assert!(whole.whole);
+    assert_eq!(whole.text.as_deref(), Some(long_msg.as_str()));
+}
+
+#[test]
+fn sweep_cleans_dead_rows_and_expired_talk_logs_in_both_scoped_and_legacy_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let legacy = SessionDir::legacy(&root);
+    let scoped = SessionDir::repo(&root, "acme", "app").unwrap();
+    let eight_days = SystemTime::now() - Duration::from_secs(8 * 86_400);
+
+    for (label, target) in [("legacy", &legacy), ("scoped", &scoped)] {
+        write_agent_session(
+            target,
+            &row_of(&format!("dead-{label}"), Some(999), Some(T0)),
+        )
+        .unwrap();
+        let talk_path = target.talk(&format!("stale-{label}"));
+        std::fs::create_dir_all(talk_path.parent().unwrap()).unwrap();
+        std::fs::write(&talk_path, "{\"seq\":1,\"at\":1}\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&talk_path)
+            .unwrap()
+            .set_modified(eight_days)
+            .unwrap();
+    }
+
+    sweep_with(&root, &no_processes(), HookEvent::SessionStart);
+    for (label, target) in [("legacy", &legacy), ("scoped", &scoped)] {
+        assert!(!target.row(&format!("dead-{label}")).exists());
+        assert!(!target.talk(&format!("stale-{label}")).exists());
+    }
+}
+
+#[test]
+fn session_dirs_handles_owner_named_talk_coexisting_with_legacy_talk_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let legacy = SessionDir::legacy(&root);
+    let talk_owner_repo = SessionDir::repo(&root, "talk", "app").unwrap();
+
+    std::fs::create_dir_all(talk_owner_repo.path()).unwrap();
+    std::fs::write(
+        legacy.talk("old-s"),
+        "{\"seq\":7,\"at\":1,\"kind\":\"prompt\",\"text\":\"legacy hello\"}\n",
+    )
+    .unwrap();
+    write_agent_session(
+        &talk_owner_repo,
+        &AgentSession {
+            session_id: "talk-s".to_string(),
+            status: Some(AgentStatus::Running),
+            pid: Some(5),
+            ps_started: Some("A".to_string()),
+            last_event_at: Some(T0),
+            ..AgentSession::default()
+        },
+    )
+    .unwrap();
+
+    let dirs = session_dirs(&root).unwrap();
+    assert!(dirs.contains(&talk_owner_repo));
+    assert!(dirs.contains(&legacy));
+
+    // Legacy talk file is readable and the repo owned by `talk` is read as a scope.
+    let talk = session_talk(&root, "old-s", 0).unwrap();
+    assert_eq!(talk.entries.len(), 1);
+    assert_eq!(talk.entries[0].text, "legacy hello");
+    assert_eq!(talk.entries[0].seq, 7);
+    assert_eq!(talk.last, 7);
+    assert!(matches!(agent_session(&root, "talk-s"), Recorded::Found(_)));
+    let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
+    let rows = agent_sessions_with(&root, &table).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_id, "talk-s");
+}
+
+#[test]
+fn locate_session_prefers_row_dir_over_talk_only_scoped_dir_and_legacy_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let first = SessionDir::repo(&root, "aaa", "first").unwrap();
+    let second = SessionDir::repo(&root, "bbb", "second").unwrap();
+    let legacy = SessionDir::legacy(&root);
+
+    std::fs::create_dir_all(first.talk_dir()).unwrap();
+    std::fs::write(first.talk("partial"), "{\"seq\":1,\"at\":1}\n").unwrap();
+    write_agent_session(&second, &row_of("partial", Some(5), Some(T0))).unwrap();
+    write_agent_session(&legacy, &row_of("partial", Some(5), Some(T0))).unwrap();
+    assert_eq!(locate_session(&root, "partial").unwrap(), Some(second));
+
+    // A legacy row still beats a talk-only copy in a scoped directory.
+    std::fs::write(first.talk("legacy-row"), "{\"seq\":1,\"at\":1}\n").unwrap();
+    write_agent_session(&legacy, &row_of("legacy-row", Some(5), Some(T0))).unwrap();
+    assert_eq!(
+        locate_session(&root, "legacy-row").unwrap(),
+        Some(legacy.clone())
+    );
+
+    // When neither has a row, a scoped side file beats a legacy one.
+    std::fs::create_dir_all(legacy.talk_dir()).unwrap();
+    std::fs::write(first.talk("talk-only"), "{\"seq\":1,\"at\":1}\n").unwrap();
+    std::fs::write(legacy.talk("talk-only"), "{\"seq\":1,\"at\":1}\n").unwrap();
+    assert_eq!(locate_session(&root, "talk-only").unwrap(), Some(first));
+}
+
+#[test]
+fn a_failed_session_listing_is_an_error_not_an_absent_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(SessionDir::legacy(root).path(), "not a directory").unwrap();
+
+    assert!(locate_session(root, "s1").is_err());
+    assert!(matches!(agent_session(root, "s1"), Recorded::Unreadable));
+    assert!(session_talk(root, "s1", 0).is_err());
+    assert!(whole_last_message(root, "s1").is_err());
+    assert!(
+        record_agent_event_with(root, &event(HookEvent::SessionStart, T0), &no_processes())
+            .is_err()
+    );
+    assert!(!SessionDir::unscoped(root).row("s1").exists());
+}
+
+#[test]
+fn session_end_removes_row_from_the_dir_it_moved_to_under_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let legacy = SessionDir::legacy(&root);
+    let acme = SessionDir::repo(&root, "acme", "app").unwrap();
+
+    write_agent_session(&acme, &row_of("s1", Some(5), Some(T0))).unwrap();
+    write_agent_message(
+        &acme,
+        &WholeLastMessage {
+            session_id: "s1".to_string(),
+            at: T0,
+            text: "x".repeat(2000),
+            other: Default::default(),
+        },
+    )
+    .unwrap();
+
+    // Caller located `legacy` before a migration moved the session into `acme/app`.
+    remove_or_leave(
+        &root,
+        Some(&legacy),
+        &event(HookEvent::SessionEnd, T0),
+        true,
+    )
+    .unwrap();
+    assert!(!acme.row("s1").exists());
+    assert!(!acme.message("s1").exists());
+}
+
+#[test]
+fn unreadable_scoped_row_hides_readable_flat_copy_of_the_same_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let legacy = SessionDir::legacy(&root);
+    let scoped = SessionDir::repo(&root, "acme", "app").unwrap();
+    std::fs::create_dir_all(scoped.path()).unwrap();
+    std::fs::write(scoped.row("dup"), "not json").unwrap();
+    write_agent_session(
+        &legacy,
+        &AgentSession {
+            session_id: "dup".to_string(),
+            status: Some(AgentStatus::Running),
+            pid: Some(5),
+            ps_started: Some("A".to_string()),
+            last_event_at: Some(T0),
+            ..AgentSession::default()
+        },
+    )
+    .unwrap();
+
+    let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
+    let rows = agent_sessions_with(&root, &table).unwrap();
+    assert!(rows.iter().all(|row| row.session_id != "dup"), "{rows:?}");
 }

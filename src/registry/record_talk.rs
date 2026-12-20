@@ -4,9 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
-use std::path::Path;
 
-use super::store::{agent_talk_path, read_agent_talk, write_agent_talk};
+use super::store::{SessionDir, read_agent_talk, write_agent_talk};
 use super::{AgentEvent, HookEvent, from_subagent};
 use crate::kernel::runner::{
     HUB_RESUME_PROMPT, HUB_STARTUP_PROMPT, REVIEW_HUB_RESUME_PROMPT, REVIEW_HUB_STARTUP_PROMPT,
@@ -49,7 +48,8 @@ pub enum NoticeKind {
     Other,
 }
 
-/// One line of `agent-sessions/talk/<session id>.jsonl`.
+/// One line of `agent-sessions/<owner>/<repo>/talk/<session id>.jsonl` (or `_unscoped/`,
+/// `_unsorted/`, or legacy `agent-sessions/talk/`).
 ///
 /// Unknown keys stay in `other` so records written by a newer binary survive deserialization (rule 10).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -194,7 +194,7 @@ pub(crate) fn is_notice_prompt(text: &str) -> bool {
 /// entry in one write (deduped by `"source"` in `other` when the text carries an `id`, or by
 /// non-failed reply text and timestamp window otherwise). Called from `record_agent_event_with`
 /// while the row's lock is held.
-pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String> {
+pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), String> {
     if from_subagent(event) {
         return Ok(());
     }
@@ -236,7 +236,7 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         return Ok(());
     }
 
-    let path = agent_talk_path(root, &event.session_id);
+    let path = dir.talk(&event.session_id);
     let raw_existing = read_agent_talk(&path)?;
     let existing_bytes = raw_existing.as_deref().map_or(0, str::len);
     let existing = raw_existing.as_deref().map_or_else(Vec::new, scan_talk);
@@ -379,7 +379,7 @@ pub(super) fn record_talk(root: &Path, event: &AgentEvent) -> Result<(), String>
         rendered.push_str(line);
         rendered.push('\n');
     }
-    write_agent_talk(root, &event.session_id, &rendered)
+    write_agent_talk(dir, &event.session_id, &rendered)
 }
 
 #[cfg(test)]

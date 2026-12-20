@@ -422,7 +422,7 @@ pub fn cut_last_message(text: &str, max: usize) -> String {
     }
 }
 
-/// The whole last message of a turn, as `agent-sessions/messages/<session id>.json` keeps it, for
+/// The whole last message of a turn, as `<session dir>/messages/<session id>.json` keeps it, for
 /// a message the row had to cut. `at` is the row's `lastMessageAt` it belongs to: a reader that
 /// finds another time knows the file is from another turn. Unknown keys stay in `other`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -553,7 +553,9 @@ pub(crate) struct Address {
 
 // ── the agent session ledger ─────────────────────────────────────────
 
-/// What an agent's hooks last said about one session, as `agent-sessions/<id>.json` keeps it.
+/// What an agent's hooks last said about one session, as `<session dir>/<id>.json` keeps it
+/// (under `agent-sessions/<owner>/<repo>/`, `_unscoped/`, `_unsorted/`, or legacy
+/// `agent-sessions/`).
 ///
 /// Every field but the key is optional and keys this version does not know stay in `other`
 /// (rule 10 in `docs/architecture.md`). `model`, `contextPercent` and `rateLimits` come from the
@@ -715,7 +717,7 @@ impl From<AgentStatus> for String {
     }
 }
 
-/// A session id that is safe as a file name: it keys `agent-sessions/<id>.json`, and an id with
+/// A session id that is safe as a file name: it keys `<session dir>/<id>.json`, and an id with
 /// a `/` or a `..` in it would name a file outside the directory.
 pub fn valid_session_id(id: &str) -> bool {
     (1..=128).contains(&id.len())

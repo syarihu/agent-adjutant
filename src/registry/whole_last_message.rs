@@ -1,6 +1,6 @@
 //! Reading the whole last message of an agent session.
 
-use super::store::{agent_message_path, read_agent_message};
+use super::store::{locate_session, read_agent_message, read_agent_session};
 use super::*;
 
 /// The last message of one session as the expanded view shows it.
@@ -32,7 +32,10 @@ pub fn whole_last_message(
     if !valid_session_id(session_id) {
         return Err(format!("not a usable session id: {session_id:?}"));
     }
-    let row = match agent_session(root, session_id) {
+    let Some(dir) = locate_session(root, session_id)? else {
+        return Ok(None);
+    };
+    let row = match read_agent_session(&dir.row(session_id)) {
         Recorded::Found(row) => row,
         Recorded::Absent => return Ok(None),
         Recorded::Unreadable => {
@@ -50,7 +53,7 @@ pub fn whole_last_message(
     let Some(kept) = row.last_message.as_deref() else {
         return read(None, true);
     };
-    if let Recorded::Found(side) = read_agent_message(&agent_message_path(root, session_id))
+    if let Recorded::Found(side) = read_agent_message(&dir.message(session_id))
         && Some(side.at) == row.last_message_at
     {
         return read(Some(side.text), true);

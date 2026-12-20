@@ -1,5 +1,5 @@
 use super::*;
-use crate::registry::store::{agent_sessions_dir, write_agent_session};
+use crate::registry::store::{SessionDir, write_agent_session};
 use std::collections::HashMap;
 
 fn row(id: &str, pid: Option<u32>, started: Option<&str>, at: i64) -> AgentSession {
@@ -21,7 +21,7 @@ fn table() -> ProcessTable {
 }
 
 fn put(root: &Path, row: &AgentSession) {
-    write_agent_session(root, row).unwrap();
+    write_agent_session(&SessionDir::unscoped(root), row).unwrap();
 }
 
 fn find(root: &Path, id: Option<&str>, pid: Option<u32>, started: Option<&str>) -> Option<String> {
@@ -128,7 +128,7 @@ fn a_row_whose_process_is_gone_is_not_returned() {
 #[test]
 fn a_ledger_that_cannot_be_listed_is_an_error_and_not_an_absence() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(agent_sessions_dir(dir.path()), "").unwrap();
+    std::fs::write(SessionDir::legacy(dir.path()).path(), "").unwrap();
     let identity = AgentIdentity {
         session_id: None,
         pid: Some(5),

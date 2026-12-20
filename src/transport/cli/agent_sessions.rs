@@ -12,6 +12,21 @@ pub fn run(args: &AgentSessionsArgs) -> Result<(), String> {
     // machine, not one per hub.
     let cwd = std::env::current_dir().ok();
     let root = registry::hook_state_root(cwd.as_deref());
+    if args.migrate {
+        let report = registry::migrate_agent_sessions(&root)?;
+        match args.json {
+            true => println!("{}", json!(report)),
+            false => print!("{}", format_migration_report(&report)),
+        }
+        // Files left behind by an error stay in the flat directory, where they are still read and
+        // written; the run can be repeated once the cause is fixed.
+        return match report.errors.len() {
+            0 => Ok(()),
+            n => Err(format!(
+                "the migration left {n} error(s); run it again once they are fixed"
+            )),
+        };
+    }
     let rows = registry::agent_sessions(&root)?;
     if args.json {
         println!("{}", json!(rows));
@@ -26,6 +41,33 @@ pub fn run(args: &AgentSessionsArgs) -> Result<(), String> {
         println!("{}", line(row, now));
     }
     Ok(())
+}
+
+fn format_migration_report(report: &registry::MigrationReport) -> String {
+    if report.moved.is_empty()
+        && report.broken_moved == 0
+        && report.conflicts.is_empty()
+        && report.errors.is_empty()
+    {
+        return "Nothing to migrate.\n".to_string();
+    }
+    let mut out = String::new();
+    for (dest, count) in &report.moved {
+        out.push_str(&format!("Moved {count} session(s) to {dest}.\n"));
+    }
+    if report.broken_moved > 0 {
+        out.push_str(&format!(
+            "Moved {} broken row(s) to _unsorted.\n",
+            report.broken_moved
+        ));
+    }
+    for conflict in &report.conflicts {
+        out.push_str(&format!("Conflict: {conflict}\n"));
+    }
+    for error in &report.errors {
+        out.push_str(&format!("Error: {error}\n"));
+    }
+    out
 }
 
 /// Text from a hook payload, with control characters written out (`\u{1b}`): a tool's input is
