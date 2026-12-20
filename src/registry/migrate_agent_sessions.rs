@@ -162,22 +162,31 @@ pub fn migrate_agent_sessions(root: &Path) -> Result<MigrationReport, String> {
             continue;
         }
 
-        let mut moved_any = false;
-        for (src, dst) in moves {
-            match move_file_without_overwrite(&src, &dst) {
-                MoveOutcome::Moved => moved_any = true,
+        let mut done: Vec<&(PathBuf, PathBuf)> = Vec::new();
+        let mut failed = None;
+        for pair in &moves {
+            match move_file_without_overwrite(&pair.0, &pair.1) {
+                MoveOutcome::Moved => done.push(pair),
                 MoveOutcome::Conflict(msg) => {
                     report.conflicts.push(msg);
+                    failed = Some(pair);
                     break;
                 }
                 MoveOutcome::Error(msg) => {
                     report.errors.push(msg);
+                    failed = Some(pair);
                     break;
                 }
             }
         }
-        if moved_any {
-            *report.moved.entry(dest.relative_label(root)).or_insert(0) += 1;
+        match failed {
+            // Every move was done, and there was at least one (`present` above).
+            None => *report.moved.entry(dest.relative_label(root)).or_insert(0) += 1,
+            // Put back what already moved, so the session is not left split between the two
+            // directories: a split one is read from the flat row with its log missing, and the
+            // next event's new log there makes every later run a conflict. What cannot be put back
+            // is reported, and that session is left for a person to look at.
+            Some(failed) => report.errors.extend(put_back(failed, &done)),
         }
     }
 
@@ -236,6 +245,32 @@ fn collect_ids(dir: &Path, suffix: &str, ids: &mut BTreeSet<String>, errors: &mu
             ids.insert(id.to_string());
         }
     }
+}
+
+/// Undo the moves of one session after `failed` did not move: a link the failed move left beside
+/// its source is removed, and each file already moved goes back, newest first. Returns what could
+/// not be put back.
+fn put_back(failed: &(PathBuf, PathBuf), done: &[&(PathBuf, PathBuf)]) -> Vec<String> {
+    let mut errors = Vec::new();
+    let (src, dst) = failed;
+    match same_file(src, dst) {
+        Ok(true) => {
+            if let Err(e) = std::fs::remove_file(dst) {
+                errors.push(format!("cannot remove {}: {e}", dst.display()));
+            }
+        }
+        Ok(false) => {}
+        Err(e) => errors.push(e),
+    }
+    for (src, dst) in done.iter().rev() {
+        match move_file_without_overwrite(dst, src) {
+            MoveOutcome::Moved => {}
+            MoveOutcome::Conflict(msg) | MoveOutcome::Error(msg) => {
+                errors.push(format!("cannot put {} back: {msg}", src.display()));
+            }
+        }
+    }
+    errors
 }
 
 fn is_regular_path(path: &Path) -> Result<bool, String> {

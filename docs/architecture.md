@@ -300,7 +300,8 @@ fixtures.
     binary and restart the resident server and the agents whose hooks still run an older `adj` (the
     hook settings name the executable path). A file an older binary writes into the flat layout for
     a session not yet moved is still read and moved by a later run. One written for a session
-    already moved is shadowed by the moved copy, and a re-run reports it as a conflict.
+    already moved is shadowed by the moved copy, and a later run reports it as a conflict or files
+    it under `_unsorted/`.
 
 ## How the board gets its handler
 

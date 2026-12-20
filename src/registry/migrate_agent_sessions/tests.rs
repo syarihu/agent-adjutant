@@ -296,3 +296,62 @@ fn destination_that_is_a_hard_link_of_the_source_completes_the_move() {
     assert!(!legacy.row("linked").exists());
     assert!(acme.row("linked").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn an_error_part_way_puts_back_what_already_moved() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let repo = dir.path().join("acme-app");
+    init_repo_with_origin(&repo, "https://example.com/Acme/App.git");
+
+    let legacy = SessionDir::legacy(&root);
+    let acme = SessionDir::repo(&root, "acme", "app").unwrap();
+    write_agent_session(
+        &legacy,
+        &legacy_row("halfway", Some(&repo.to_string_lossy()), None),
+    )
+    .unwrap();
+    write_agent_message(
+        &legacy,
+        &WholeLastMessage {
+            session_id: "halfway".to_string(),
+            at: 1_000,
+            text: "full reply".to_string(),
+            other: Default::default(),
+        },
+    )
+    .unwrap();
+    write_agent_talk(&legacy, "halfway", "{\"seq\":1,\"at\":1000}\n").unwrap();
+
+    // The talk log moves; the side file links but its source cannot be removed from a
+    // read-only `messages/`.
+    let messages = legacy.messages();
+    std::fs::set_permissions(&messages, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let probe = messages.join("probe");
+    if std::fs::write(&probe, "").is_ok() {
+        std::fs::set_permissions(&messages, std::fs::Permissions::from_mode(0o700)).unwrap();
+        eprintln!("skipped: this user can write into a read-only directory, so no move can fail");
+        return;
+    }
+    let report = migrate_agent_sessions(&root).unwrap();
+    std::fs::set_permissions(&messages, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(report.moved.is_empty(), "{:?}", report.moved);
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert!(legacy.row("halfway").exists());
+    assert!(legacy.message("halfway").exists());
+    assert!(legacy.talk("halfway").exists());
+    assert!(!acme.row("halfway").exists());
+    assert!(!acme.message("halfway").exists());
+    assert!(!acme.talk("halfway").exists());
+
+    // Once the cause is fixed, a re-run moves the whole session.
+    let again = migrate_agent_sessions(&root).unwrap();
+    assert!(again.errors.is_empty(), "{:?}", again.errors);
+    assert_eq!(again.moved.get("acme/app"), Some(&1));
+    assert!(acme.row("halfway").exists());
+    assert!(acme.message("halfway").exists());
+    assert!(acme.talk("halfway").exists());
+}

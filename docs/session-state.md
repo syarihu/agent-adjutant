@@ -46,7 +46,9 @@ repository: `agent-sessions/<owner>/<repo>/<session id>.json`, with `<session id
 only when non-empty, not `.` or `..`, and made of ASCII alphanumerics, `-`, `_` and `.`; `<owner>`
 cannot start with `_`). A session with no `cwd`, a `cwd` outside git, or a repository without a
 usable `origin` goes under `agent-sessions/_unscoped/`. A session stays in the directory where it
-was first written even if its `cwd` changes later.
+was first written even if its `cwd` changes later. `<owner>` and `<repo>` are the last two parts of
+the `origin` URL, so the host and any parent groups are not part of the name: repositories with the
+same owner and name on two hosts, or under two parent groups, share one directory.
 
 The flat layout of earlier versions (rows directly in `agent-sessions/`, with `messages/` and
 `talk/` beside them) is read and written as one more session directory, for the sessions already
@@ -59,21 +61,25 @@ log or side file with no row, and every `*.json.broken`, goes to `agent-sessions
 removed path is not traced up to whatever ancestor is in a repository, since that could file
 another organisation's session under an enclosing repository. `_unsorted/` is kept apart from
 `_unscoped/` because it holds files of unknown origin that may belong to any organisation, while
-`_unscoped/` holds sessions with no repository with a usable `origin`: a rule that keeps an agent out of other organisations'
-records blocks `_unsorted/` as one path. It is swept like the others, so its logs go within the
+`_unscoped/` holds sessions with no repository with a usable `origin`: a rule that keeps an agent
+out of other organisations' records blocks `_unsorted/` as one path. It is swept like the others, so its logs go within the
 week. A destination file is never overwritten: the legacy file stays and the run reports it. A
 session is moved whole or not at all: a conflict on any of its files leaves all of them in the flat
-directory. An error part way is reported and the command exits non-zero, and a re-run finishes a
-move whose source could not be removed. Once a session has moved, a later run moves nothing more for it. The legacy `messages/` and `talk/` directories are left in place, even
-when empty: a hook writing a session still in the flat layout could otherwise lose its directory
+directory. An error part way puts back the files that had already moved, is reported, and makes the
+command exit non-zero; a re-run once the cause is fixed moves the whole session, and finishes a move
+whose source could not be removed. A file that cannot be put back is reported too, and leaves that
+session split until a person looks at it. Once a session has moved, a later run moves nothing more
+for it. The legacy `messages/` and `talk/` directories are left in place, even when empty: a hook
+writing a session still in the flat layout could otherwise lose its directory
 between making it and writing into it.
 
 A binary from before this change writes only the flat layout. Before running
 `adj agent-sessions --migrate`, install the new binary and restart the resident server and the
 agents whose hooks still run an older `adj` (the hook settings name the executable path). A file an
 older binary writes into the flat layout for a session not yet moved is still read and moved by a
-later run. One written for a session already moved is shadowed by the moved copy, and a re-run
-reports it as a conflict.
+later run. One written for a session already moved is shadowed by the moved copy: a re-run reports
+it as a conflict, or, when the older binary has since removed its row, moves the leftover log or
+side file to `_unsorted/`, where nothing reads it.
 
 proctor's single file under one `flock` serialises every agent
 on the machine; `PostToolUse` fires after every tool call, so the per-session lock keeps one busy

@@ -685,7 +685,7 @@ pub(crate) struct AgentSessionsArgs {
     /// Print the rows as a JSON array, as they are stored
     #[arg(long)]
     pub(crate) json: bool,
-    /// Move legacy flat agent-sessions files into scoped directories (install the new binary and restart the resident server and the agents whose hooks run an older adj first; a file an older binary writes for a session not yet moved is still moved by a re-run, but one for an already moved session is shadowed and reported as a conflict)
+    /// Move legacy flat agent-sessions files into scoped directories (install the new binary and restart the resident server and the agents whose hooks run an older adj first; a file an older binary writes for a session not yet moved is still moved by a re-run, but one for an already moved session is shadowed by the moved copy)
     #[arg(long)]
     pub(crate) migrate: bool,
 }
