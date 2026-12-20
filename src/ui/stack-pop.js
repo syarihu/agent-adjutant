@@ -122,10 +122,7 @@ function goToBoardItem(id, slug) {
   }
   if (!el) return;
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
-  el.classList.remove('flash');
-  void el.offsetWidth;
-  el.classList.add('flash');
-  setTimeout(() => el.classList.remove('flash'), 1700);
+  replayClass(el, 'flash', 1600, { calmToo: true });
   // The focus goes with the jump (the popover that held it is closed): a row's title is its button, a card is its own.
   (el.classList.contains('list-row') ? el.querySelector('.title') : el)?.focus({ preventScroll: true });
 }

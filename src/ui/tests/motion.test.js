@@ -61,11 +61,11 @@ test('with no Element.animate the page is calm', () => {
   assert.strictEqual(motionCalm(), true);
 });
 
-/* replayClass in a context that can animate, with a fake element and timers kept by hand. */
-function replayWorld() {
+/* replayClass in a context that can animate (or stays calm), with a fake element and timers kept by hand. */
+function replayWorld({ calm = false } = {}) {
   const timers = [];
   const w = vm.createContext({
-    Element: { prototype: { animate() {} } }, matchMedia: () => ({ matches: false }),
+    Element: { prototype: { animate() {} } }, matchMedia: () => ({ matches: calm }),
     setTimeout: fn => timers.push({ fn, live: true }) && timers.length - 1, clearTimeout: i => { if (timers[i]) timers[i].live = false; },
     document: { activeElement: null },
   });
@@ -103,6 +103,25 @@ test('cutOnFocus ends the replay at once when the element takes the focus, and l
   // Without the option nothing listens for focus.
   w.api.replayClass(el, 'mo-row-in', 400);
   assert.ok(![...listeners].some(l => l.type === 'focusin'));
+});
+
+test('when calm, replayClass does nothing unless calmToo is set', () => {
+  const quiet = replayWorld({ calm: true });
+  quiet.w.api.replayClass(quiet.el, 'mo-x', 200);
+  assert.strictEqual(quiet.classes.size, 0, 'no class added');
+  assert.strictEqual(quiet.listeners.size, 0, 'no listener registered');
+  assert.strictEqual(quiet.timers.length, 0, 'no timer set');
+
+  const forced = replayWorld({ calm: true });
+  forced.w.api.replayClass(forced.el, 'flash', 1600, { calmToo: true });
+  assert.ok(forced.classes.has('flash'), 'class added when calmToo is true');
+  forced.w.api.replayClass(forced.el, 'flash', 1600, { calmToo: true });
+  assert.strictEqual(forced.timers[0].live, false, 'the first timer is cancelled');
+  assert.strictEqual(forced.timers.filter(t => t.live).length, 1, 'only the second timer is alive');
+  assert.ok(forced.classes.has('flash'), 'class stays on during the second replay');
+  for (const t of forced.timers) if (t.live) t.fn();
+  assert.ok(!forced.classes.has('flash'), 'class removed when the live timer fires');
+  assert.strictEqual(forced.listeners.size, 0, 'no listener left');
 });
 
 test('motionHolds is true for the element that has the focus, or holds it', () => {
