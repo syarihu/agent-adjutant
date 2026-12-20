@@ -477,14 +477,6 @@ pub(super) fn stop_given(
     let started = named
         .filter(|(p, _)| *p == pid)
         .and_then(|(_, started)| started);
-    let status = std::process::Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status()
-        .map_err(|e| format!("cannot run kill: {e}"))?;
-    if !status.success() {
-        return Err(format!("cannot stop adj server (pid {pid})"));
-    }
-    let deadline = std::time::Instant::now() + STOP_WAIT;
     // The process this record named, not whatever the record names by now: a supervisor may
     // already have started the next one. A start time that cannot be told apart counts as still
     // there, and an unanswered `ps` as not known to be gone: the wait then ends in a timeout
@@ -497,6 +489,26 @@ pub(super) fn stop_given(
             _ => Liveness::Gone,
         },
     };
+    let status = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .map_err(|e| format!("cannot run kill: {e}"))?;
+    if !status.success() {
+        // The server may have exited on its own after it was read as live.
+        match probe() {
+            Liveness::Gone => {
+                forget_server(root, pid, started.as_deref());
+                return Ok(Some((pid, port)));
+            }
+            Liveness::Alive => return Err(format!("cannot stop adj server (pid {pid})")),
+            Liveness::CannotTell => {
+                return Err(format!(
+                    "cannot stop adj server (pid {pid}) and cannot tell whether it is still running because ps did not answer; leaving server.json in place"
+                ));
+            }
+        }
+    }
+    let deadline = std::time::Instant::now() + STOP_WAIT;
     loop {
         let now = probe();
         if now == Liveness::Gone {
