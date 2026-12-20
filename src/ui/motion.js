@@ -3,7 +3,8 @@
    file's parts. The rules every motion keeps: nothing delays a click or hides content longer than the motion lasts, and with
    `prefers-reduced-motion: reduce` nothing moves at all. Without Element.animate the motion driven from here is skipped (no class,
    no clone, no animate() call: `motionCalm`), while the entrances that are CSS alone (dialogs, menus) still follow the media query.
-   The keyframes that are classes live in motion.css, inside a no-preference query. A board card's or a list row's entrance
+   The one exception is a class replayed with `calmToo` (the board's jump `flash`): its CSS has its own reduced-motion version, so
+   it is put on even then. The keyframes that are classes live in motion.css, inside a no-preference query. A board card's or a list row's entrance
    (from opacity 0) is not played on one holding the keyboard focus (`motionHolds`), and one that takes the focus while it plays is
    cut short: its focus ring would vanish. (The dialogs' CSS entrance is not guarded.)
    Nothing here touches the DOM when the script is read, so the tests can load it. */
@@ -38,9 +39,10 @@ const motionReplays = new WeakMap();
    notice, and it is put back. It is taken off at animationend, or after `ms` plus a little when that event never comes (the element
    was hidden, the animation cancelled), so a stale class cannot replay later. A replay of the same class first ends the one before
    it, whose timer would otherwise take the class off in the middle of the new one. `cutOnFocus` ends it as soon as the element or
-   something in it takes the focus. */
-function replayClass(el, cls, ms = 400, { cutOnFocus = false } = {}) {
-  if (!el || motionCalm()) return;
+   something in it takes the focus. `calmToo` plays it even when the page is calm, for a class whose CSS has its own reduced-motion
+   version. */
+function replayClass(el, cls, ms = 400, { cutOnFocus = false, calmToo = false } = {}) {
+  if (!el || (!calmToo && motionCalm())) return;
   let mine = motionReplays.get(el);
   if (!mine) motionReplays.set(el, mine = new Map());
   mine.get(cls)?.();

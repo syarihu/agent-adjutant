@@ -42,14 +42,15 @@ run([
   cut(cards, /^function stackChipHtml[\s\S]*?\n\}\n/m),
 ].join('\n'), 'cards.js');
 run(read('board-order.js'), 'board-order.js');
+run('const replayCalls = []; const replayClass = (...args) => replayCalls.push(args);', 'motion-stub.js');
 run(read('stack-pop.js'), 'stack-pop.js');
 run('const pageHub = () => null; let selectedTaskId = null;', 'page.js');
 run(cut(read('task-panel.js'), /^function markSelectedCards\(\) \{[\s\S]*?\n\}\n/m), 'task-panel.js');
 // board-list.js is loaded whole: its helpers are called with what each needs in the page, stood in for here.
 run('const stuckOf = () => null; const sessionOfTask = () => null; const sessionState = () => null; const savePrefs = () => {}; const renderBoard = () => {}; const render = () => {}; let showOlderDone = false;', 'stubs.js');
 run(read('board-list.js'), 'board-list.js');
-const { goToBoardItem, cleanListCols, listColVars, clampBoardColWidth, onStackFocusOut, onStackScroll, markSelectedCards, agentColOf, waitingSinceMs, orderStage, stackOf, parentGroupsOf, stackChipHtml, waitBadgeHtml, stackPopParts, AGENT_COLUMNS, AGENT_COL_OF_PHASE, syncBoardHead } = vm.runInContext(
-  '({ goToBoardItem, cleanListCols, listColVars, clampBoardColWidth, onStackFocusOut, onStackScroll, markSelectedCards, agentColOf, waitingSinceMs, orderStage, stackOf, parentGroupsOf, stackChipHtml, waitBadgeHtml, stackPopParts, AGENT_COLUMNS, AGENT_COL_OF_PHASE, syncBoardHead })', ctx);
+const { goToBoardItem, replayCalls, cleanListCols, listColVars, clampBoardColWidth, onStackFocusOut, onStackScroll, markSelectedCards, agentColOf, waitingSinceMs, orderStage, stackOf, parentGroupsOf, stackChipHtml, waitBadgeHtml, stackPopParts, AGENT_COLUMNS, AGENT_COL_OF_PHASE, syncBoardHead } = vm.runInContext(
+  '({ goToBoardItem, replayCalls, cleanListCols, listColVars, clampBoardColWidth, onStackFocusOut, onStackScroll, markSelectedCards, agentColOf, waitingSinceMs, orderStage, stackOf, parentGroupsOf, stackChipHtml, waitBadgeHtml, stackPopParts, AGENT_COLUMNS, AGENT_COL_OF_PHASE, syncBoardHead })', ctx);
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 const T0 = Date.UTC(2026, 9, 1) / 1000;
@@ -445,6 +446,21 @@ test('going to a task from the popover puts the focus on the row title, or on th
   focused.length = 0;
   goToBoardItem('a', '');
   assert.deepEqual(focused, []);
+});
+
+test('going to a task from the popover replays the flash class with calmToo', () => {
+  const item = { classList: { contains: () => false }, scrollIntoView() {}, focus() {} };
+  vm.runInContext('var boardItemOf = (id, slug) => globalThis.__item', ctx);
+  ctx.__item = item;
+  replayCalls.length = 0;
+  goToBoardItem('a', '');
+  assert.equal(replayCalls.length, 1);
+  const [el, cls, ms, opts] = replayCalls[0];
+  assert.equal(el, item);
+  assert.equal(cls, 'flash');
+  assert.equal(ms, 1600);
+  assert.deepEqual({ ...opts }, { calmToo: true });
+  ctx.__item = null;
 });
 
 test('siblings that come after one another are a block, the earlier first, placed by the longest wait', () => {
