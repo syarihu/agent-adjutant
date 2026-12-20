@@ -1621,6 +1621,39 @@ fn stopping_leaves_server_record_in_place_when_ps_cannot_answer() {
     assert!(!record_path.exists());
 }
 
+#[test]
+fn stopping_a_server_that_exited_before_the_kill_forgets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let record_path = root.join("server.json");
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    crate::infra::fs::write_json(
+        &record_path,
+        &json!({
+            "pid": dead,
+            "psStarted": "Thu Jan  1 00:00:00 1970",
+            "port": 4577,
+            "startedAt": "1970-01-01T00:00:00Z",
+            "version": "0",
+        }),
+    )
+    .unwrap();
+
+    let named = crate::registry::recorded_server(root);
+    assert_eq!(
+        stop_given(
+            root,
+            false,
+            named,
+            crate::registry::RecordState::Live(dead, 4577)
+        ),
+        Ok(Some((dead, 4577)))
+    );
+    assert!(!record_path.exists());
+}
+
 fn a_repo_hub(slug: &str, key: Option<&str>) -> crate::mail::RepoHub {
     crate::mail::RepoHub {
         id: key.map_or("hub".to_string(), |k| format!("hub-{k}")),
