@@ -495,11 +495,21 @@ pub(super) fn read_agent_talk(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Replace a session's conversation log in one atomic write, readable by its owner only (0600 on
-/// unix). `write_text_private` creates the `talk/` directory if it is not there yet.
+/// Replace a session's conversation log via staging and rename without `sync_all`, readable by its
+/// owner only (0600 on unix). `write_text_private_no_sync` creates the `talk/` directory if it is
+/// not there yet.
 pub(super) fn write_agent_talk(dir: &SessionDir, id: &str, text: &str) -> Result<(), String> {
     if !valid_session_id(id) {
         return Err(format!("not a usable session id: {id:?}"));
     }
-    write_text_private(&dir.talk(id), text)
+    write_text_private_no_sync(&dir.talk(id), text)
+}
+
+/// Append rendered JSONL lines to a session's conversation log with `O_APPEND` and without
+/// `sync_all`, creating it readable by its owner only (0600 on unix).
+pub(super) fn append_agent_talk(dir: &SessionDir, id: &str, text: &str) -> Result<(), String> {
+    if !valid_session_id(id) {
+        return Err(format!("not a usable session id: {id:?}"));
+    }
+    append_text_private(&dir.talk(id), text)
 }

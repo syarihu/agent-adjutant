@@ -1238,3 +1238,68 @@ fn the_same_words_said_twice_in_a_turn_without_ids_are_both_logged() {
         ]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn normal_append_keeps_the_same_inode_and_compaction_replaces_it() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("first"), T0));
+    let path = talk_path(root, "s1");
+    let first_ino = std::fs::metadata(&path).unwrap().ino();
+
+    record(root, &tool_event("s1", "Read: a.rs", false, T0 + 1));
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), first_ino);
+
+    record(root, &tool_event("s1", "Read: b.rs", false, T0 + 2));
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), first_ino);
+
+    // Pushing past the age limit compacts through staging and rename.
+    record(
+        root,
+        &tool_event("s1", "Read: c.rs", false, T0 + TALK_KEPT_SECS + 10),
+    );
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_ne!(meta.ino(), first_ino);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].text, "Read: c.rs");
+}
+
+#[test]
+fn missing_trailing_newline_compacts_valid_and_drops_partial_last_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Partial last line without a trailing newline is dropped and the new entry is cleanly logged.
+    let path = talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let line1 = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"first"}}"#);
+    let partial = format!(r#"{{"seq":2,"at":{},"kind":"tool","te"#, T0 + 1);
+    std::fs::write(&path, format!("{line1}\n{partial}")).unwrap();
+
+    record(root, &tool_event("s1", "Read: a.rs", false, T0 + 5));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.ends_with('\n'));
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], line1);
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert_eq!(read.entries[1].text, "Read: a.rs");
+
+    // A complete valid last line that only lacked a trailing newline is kept with a newline added.
+    let line_no_nl = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"complete"}}"#);
+    let path2 = talk_path(root, "s2");
+    std::fs::write(&path2, &line_no_nl).unwrap();
+    record(root, &tool_event("s2", "Read: b.rs", false, T0 + 5));
+    let raw2 = std::fs::read_to_string(&path2).unwrap();
+    assert!(raw2.ends_with('\n'));
+    let lines2: Vec<&str> = raw2.lines().collect();
+    assert_eq!(lines2.len(), 2);
+    assert_eq!(lines2[0], line_no_nl);
+}
