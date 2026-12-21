@@ -622,6 +622,10 @@ pub struct AgentSession {
     /// not one of adjutant's own wake lines. Keeps its value through everything else the row does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_prompt_at: Option<i64>,
+    /// Occurrence identifier of the last prompt counted toward `last_prompt_at`, when the
+    /// transport supplies one (Antigravity's `user-step:<step_index>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_prompt_id: Option<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -1212,6 +1216,22 @@ fn sync_status_line_subagents(row: &mut AgentSession, running: &[StatusLineSubag
     }
 }
 
+/// Normalized `prompt_id`, treating blank values as absent to match `record_talk`.
+fn prompt_id_of(event: &AgentEvent) -> Option<&str> {
+    event
+        .prompt_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+/// Whether `event` repeats the user prompt `row` has already recorded (matched by `prompt_id`).
+pub(super) fn is_duplicate_prompt(row: Option<&AgentSession>, event: &AgentEvent) -> bool {
+    matches!(event.hook, HookEvent::UserPromptSubmit { typed: true, .. })
+        && prompt_id_of(event)
+            .is_some_and(|id| row.and_then(|r| r.last_prompt_id.as_deref()) == Some(id))
+}
+
 fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
     match &event.hook {
         HookEvent::SessionStart => match row.status {
@@ -1223,8 +1243,11 @@ fn apply_from_session(row: &mut AgentSession, event: &AgentEvent, now: i64) {
         HookEvent::UserPromptSubmit { typed, .. } => {
             row.pending_status = None;
             set_status(row, AgentStatus::Running);
-            if *typed {
+            if *typed && !is_duplicate_prompt(Some(row), event) {
                 row.last_prompt_at = Some(now);
+                if let Some(id) = prompt_id_of(event) {
+                    row.last_prompt_id = Some(id.to_string());
+                }
             }
         }
         HookEvent::PreToolUse | HookEvent::PostToolUse | HookEvent::PostToolUseFailure => {

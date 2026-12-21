@@ -25,6 +25,7 @@ fn event(id: &str, hook: HookEvent, summary: Option<&str>, at: i64) -> AgentEven
         pid: None,
         config_dir: None,
         turn_texts: Vec::new(),
+        prompt_id: None,
         at,
     }
 }
