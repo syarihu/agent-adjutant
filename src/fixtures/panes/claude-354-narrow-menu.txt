@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /private/tmp/review/acm
+ │ e+widget+1
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+@@adjutant:pane@@
+0	0	0

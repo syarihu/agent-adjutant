@@ -71,3 +71,11 @@ screen from the Antigravity CLI 1.2.6 captures):
                                     \x1b[38;5;111m>\x1b[39m \x1b[38;5;109m...) and cursor_x=2
                                     measured from a live agy 1.6.1 pane
     agy-idle-after-turn-auto-hint   built from agy-idle-after-turn.txt the same way
+
+Claude Code 2.1.354 folder-trust dialog fixtures (built from the PTY captures in issue #1152,
+with the directory replaced by an example path and cursor metadata set to `0\t0\t0`):
+
+    claude-354-menu                 the redrawn folder-trust dialog at 100 columns
+    claude-354-narrow-menu          the same at 52 columns, combining the wrapped `│ `-prefixed
+                                    path rows from the issue with the surrounding lines from the
+                                    100-column capture

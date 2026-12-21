@@ -632,40 +632,7 @@ pub struct TrustDialog {
     pub yes_pointed: bool,
 }
 
-/// The folder-trust dialog `agent` shows on a directory it has not been told to trust, with the
-/// directory it names. `None` for any other screen, and for a dialog that names no directory:
-/// what cannot be checked is not answered. `Generic` is never read.
-///
-/// Both the dialog's own question and the `Accessing workspace:` line it puts above the
-/// directory are required, so a transcript that merely quotes one of them is not taken for it.
-pub fn trust_dialog(agent: Agent, screen: &PaneScreen) -> Option<TrustDialog> {
-    let question = match agent {
-        Agent::Claude => "Is this a project you created or one you trust",
-        Agent::Agy => "Do you trust the contents of this project",
-        Agent::Generic => return None,
-    };
-    let plain: Vec<String> = screen.text.lines().map(strip_escapes).collect();
-    // The agent wraps its own text in a narrow pane as it does the path, so the question is looked
-    // for across lines with the whitespace left out.
-    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
-    if !squeeze(&plain.join(" ")).contains(&squeeze(question)) {
-        return None;
-    }
-    let at = plain
-        .iter()
-        .position(|l| l.trim() == "Accessing workspace:")?;
-    // A long path is wrapped by the agent's own layout, which `capture-pane -J` cannot join, so
-    // the path is the run of rows up to the next blank one. More rows than `MAX_PATH_ROWS` is
-    // not read: it cannot be told which directory that is.
-    let rows: Vec<&str> = plain[at + 1..]
-        .iter()
-        .map(|l| l.trim())
-        .skip_while(|l| l.is_empty())
-        .take_while(|l| !l.is_empty())
-        .collect();
-    if rows.is_empty() || rows.len() > MAX_PATH_ROWS {
-        return None;
-    }
+fn path_spellings(rows: &[&str]) -> (String, Vec<String>) {
     let dir = rows.concat();
     let mut spellings = vec![rows[0].to_string()];
     for row in &rows[1..] {
@@ -674,16 +641,158 @@ pub fn trust_dialog(agent: Agent, screen: &PaneScreen) -> Option<TrustDialog> {
             .flat_map(|s| [format!("{s}{row}"), format!("{s} {row}")])
             .collect();
     }
-    let yes_pointed = plain.iter().any(|l| {
-        let line = l.trim();
-        (line.starts_with('❯') || line.starts_with('>'))
-            && line.contains("Yes, I trust this folder")
-    });
+    (dir, spellings)
+}
+
+/// The next run of non-empty trimmed lines starting at or after `from`, with its `(start, end)`
+/// bounds in `lines`.
+fn next_block(lines: &[Line], from: usize) -> Option<(usize, usize, Vec<&str>)> {
+    let start = (from..lines.len()).find(|&i| !lines[i].plain.trim().is_empty())?;
+    let end = (start..lines.len())
+        .find(|&i| lines[i].plain.trim().is_empty())
+        .unwrap_or(lines.len());
+    let rows = lines[start..end].iter().map(|l| l.plain.trim()).collect();
+    Some((start, end, rows))
+}
+
+/// Whether `line` is the option `label`, returning `Some(true)` when pointed and `Some(false)`
+/// when unpointed, or `None` if it is neither.
+fn option_pointed(line: &str, label: &str) -> Option<bool> {
+    let trimmed = line.trim();
+    if trimmed == label {
+        return Some(false);
+    }
+    trimmed
+        .strip_prefix(['❯', '>'])
+        .is_some_and(|rest| rest.trim_start() == label)
+        .then_some(true)
+}
+
+/// The redrawn folder-trust dialog Claude Code 2.1.353+ draws. Because its question is short
+/// (`Trust this folder?`), it requires the full layout rather than the question alone: no input
+/// box and not the ctrl+o transcript view, the exact question line, 1..=`MAX_PATH_ROWS` path rows
+/// (with a consistent leading `│ ` stripped when wrapped), the warning block, both options in
+/// order with exactly one pointed, and the confirm/cancel footer at the end of the screen.
+fn claude_trust_dialog_new(lines: &[Line]) -> Option<TrustDialog> {
+    if input_box(Agent::Claude, lines).is_some() {
+        return None;
+    }
+    if lines
+        .iter()
+        .rev()
+        .find(|l| !l.plain.trim().is_empty())
+        .is_some_and(|l| claude_transcript_footer(&l.plain))
+    {
+        return None;
+    }
+    let at = lines
+        .iter()
+        .rposition(|l| l.plain.trim() == "Trust this folder?")?;
+    let (_, path_end, raw_rows) = next_block(lines, at + 1)?;
+    if raw_rows.is_empty() || raw_rows.len() > MAX_PATH_ROWS {
+        return None;
+    }
+    let rows: Vec<&str> = if raw_rows.iter().all(|r| r.starts_with("│ ")) {
+        raw_rows
+            .iter()
+            .filter_map(|r| r.strip_prefix("│ "))
+            .collect()
+    } else if raw_rows.iter().any(|r| r.starts_with('│')) {
+        return None;
+    } else {
+        raw_rows
+    };
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    let (_, warn_end, warn_rows) = next_block(lines, path_end)?;
+    if !squeeze(&warn_rows.join(" ")).starts_with("Filesherecanruncodewithoutasking") {
+        return None;
+    }
+    let (_, opt_end, opt_rows) = next_block(lines, warn_end)?;
+    if opt_rows.len() != 2 {
+        return None;
+    }
+    let no_pointed = option_pointed(opt_rows[0], "No, exit")?;
+    let yes_pointed = option_pointed(opt_rows[1], "Yes, I trust this folder")?;
+    if no_pointed == yes_pointed {
+        return None;
+    }
+    let (_, footer_end, footer_rows) = next_block(lines, opt_end)?;
+    let footer = squeeze(&footer_rows.join(" ")).to_lowercase();
+    if footer != "entertoconfirm·esctocancel" {
+        return None;
+    }
+    if lines[footer_end..]
+        .iter()
+        .any(|l| !l.plain.trim().is_empty())
+    {
+        return None;
+    }
+    let (dir, spellings) = path_spellings(&rows);
     Some(TrustDialog {
         dir,
         spellings,
         yes_pointed,
     })
+}
+
+/// The folder-trust dialog `agent` shows on a directory it has not been told to trust, with the
+/// directory it names. `None` for any other screen, and for a dialog that names no directory:
+/// what cannot be checked is not answered. `Generic` is never read.
+///
+/// The older format (Claude Code <= 2.1.352 and agy) requires both the dialog's own question and
+/// the `Accessing workspace:` line it puts above the directory. For Claude Code 2.1.353+,
+/// `claude_trust_dialog_new` requires the full dialog structure instead.
+pub fn trust_dialog(agent: Agent, screen: &PaneScreen) -> Option<TrustDialog> {
+    let question = match agent {
+        Agent::Claude => "Is this a project you created or one you trust",
+        Agent::Agy => "Do you trust the contents of this project",
+        Agent::Generic => return None,
+    };
+    let lines: Vec<Line> = screen
+        .text
+        .lines()
+        .map(|raw| Line {
+            plain: strip_escapes(raw),
+            raw: raw.to_string(),
+        })
+        .collect();
+    let plain: Vec<&str> = lines.iter().map(|l| l.plain.as_str()).collect();
+    // The agent wraps its own text in a narrow pane as it does the path, so the question is looked
+    // for across lines with the whitespace left out.
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    if squeeze(&plain.join(" ")).contains(&squeeze(question))
+        && let Some(at) = plain
+            .iter()
+            .position(|l| l.trim() == "Accessing workspace:")
+    {
+        // A long path is wrapped by the agent's own layout, which `capture-pane -J` cannot join, so
+        // the path is the run of rows up to the next blank one. More rows than `MAX_PATH_ROWS` is
+        // not read: it cannot be told which directory that is.
+        let rows: Vec<&str> = plain[at + 1..]
+            .iter()
+            .map(|l| l.trim())
+            .skip_while(|l| l.is_empty())
+            .take_while(|l| !l.is_empty())
+            .collect();
+        if rows.is_empty() || rows.len() > MAX_PATH_ROWS {
+            return None;
+        }
+        let (dir, spellings) = path_spellings(&rows);
+        let yes_pointed = plain.iter().any(|l| {
+            let line = l.trim();
+            (line.starts_with('❯') || line.starts_with('>'))
+                && line.contains("Yes, I trust this folder")
+        });
+        return Some(TrustDialog {
+            dir,
+            spellings,
+            yes_pointed,
+        });
+    }
+    if agent == Agent::Claude {
+        return claude_trust_dialog_new(&lines);
+    }
+    None
 }
 
 /// What the agent's screen says it is doing. `Generic` is `Idle` without looking: nothing is
