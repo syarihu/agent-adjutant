@@ -1,0 +1,13 @@
+
+      ▄▀▀▄        Antigravity CLI 1.2.6
+     ▀▀▀▀▀▀       user (Example Plan)
+    ▀▀▀▀▀▀▀▀      Gemini 3.8 Flash (High)
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                              Gemini 3.8 Flash · hig
+@@adjutant:pane@@
+0	2	8

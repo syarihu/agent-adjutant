@@ -52,6 +52,10 @@ fn fixture(name: &str) -> &'static str {
         }
         "agy-idle" => include_str!("../../fixtures/panes/agy-idle.txt"),
         "agy-idle-after-turn" => include_str!("../../fixtures/panes/agy-idle-after-turn.txt"),
+        "agy-idle-auto-hint" => include_str!("../../fixtures/panes/agy-idle-auto-hint.txt"),
+        "agy-idle-after-turn-auto-hint" => {
+            include_str!("../../fixtures/panes/agy-idle-after-turn-auto-hint.txt")
+        }
         "agy-typing" => include_str!("../../fixtures/panes/agy-typing.txt"),
         "agy-working" => include_str!("../../fixtures/panes/agy-working.txt"),
         "agy-working-typed" => include_str!("../../fixtures/panes/agy-working-typed.txt"),
@@ -125,6 +129,8 @@ const FIXTURES: &[(Agent, &str, PaneState)] = &[
     ),
     (Agent::Agy, "agy-idle", PaneState::Idle),
     (Agent::Agy, "agy-idle-after-turn", PaneState::Idle),
+    (Agent::Agy, "agy-idle-auto-hint", PaneState::Idle),
+    (Agent::Agy, "agy-idle-after-turn-auto-hint", PaneState::Idle),
     (Agent::Agy, "agy-typing", PaneState::Typing),
     (Agent::Agy, "agy-working", PaneState::Working),
     (Agent::Agy, "agy-working-typed", PaneState::Typing),
@@ -1436,6 +1442,72 @@ fn agy_is_typed_into_at_its_prompt_too() {
     let done = pane.wake(Agent::Agy, WAKE);
     assert!(done.ran, "{done:?}");
     assert!(pane.waits.borrow().is_empty());
+}
+
+#[test]
+fn agy_auto_mode_hint_is_idle_but_modified_or_partial_hints_are_typing() {
+    const HINT: &str = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
+
+    // Constructed idle fixtures read as Idle and allow waking.
+    let hint_screen = parse_pane_screen(fixture("agy-idle-auto-hint"));
+    assert_eq!(pane_state(Agent::Agy, &hint_screen), PaneState::Idle);
+    assert!(!shows_typed_line(Agent::Agy, &hint_screen, HINT));
+    let pane = FakePane::new(&[
+        fixture("agy-idle-auto-hint").to_string(),
+        with_typed(fixture("agy-typing"), "hello typed", WAKE),
+    ]);
+    let done = pane.wake(Agent::Agy, WAKE);
+    assert!(done.ran, "{done:?}");
+
+    // The hint wrapped in ANSI escapes still reads as Idle.
+    let escaped = screen_of(&[
+        BORDER,
+        &format!("> \x1b[2m{HINT}\x1b[22m"),
+        BORDER,
+        "? for shortcuts",
+    ]);
+    assert_eq!(pane_state(Agent::Agy, &escaped), PaneState::Idle);
+
+    // The hint wrapped across two lines inside the box still reads as Idle.
+    let wrapped = screen_of(&[
+        BORDER,
+        "> Auto mode: edits & safe commands",
+        "  auto-approved (shift+tab to cycle)",
+        BORDER,
+        "? for shortcuts",
+    ]);
+    assert_eq!(pane_state(Agent::Agy, &wrapped), PaneState::Idle);
+
+    // The hint on a working screen reads as Working, not Typing.
+    let working =
+        parse_pane_screen(&fixture("agy-working").replace("\n>\n", &format!("\n> {HINT}\n")));
+    assert_eq!(pane_state(Agent::Agy, &working), PaneState::Working);
+
+    // Extra text after the hint, before it, on a second line, or a partial hint stays Typing.
+    for prompt_lines in [
+        vec![format!("> {HINT} extra")],
+        vec![format!("> prefix {HINT}")],
+        vec![format!("> {HINT}"), "  extra".to_string()],
+        vec!["> Auto mode: edits & safe commands".to_string()],
+        vec!["> Auto mode: edits & safe commands auto-approved".to_string()],
+        vec![format!("> {}", &HINT[..HINT.len() - 1])],
+        vec!["> Auto mode:  edits & safe commands auto-approved (shift+tab to cycle)".to_string()],
+    ] {
+        let mut lines = vec![BORDER.to_string()];
+        lines.extend(prompt_lines);
+        lines.push(BORDER.to_string());
+        lines.push("? for shortcuts".to_string());
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert_eq!(
+            pane_state(Agent::Agy, &screen_of(&refs)),
+            PaneState::Typing,
+            "{refs:?}"
+        );
+    }
+
+    // The hint string in Claude's prompt box (without faint escape) is still Typing.
+    let claude = screen_of(&[BORDER, &format!("❯ {HINT}"), BORDER, MODE]);
+    assert_eq!(pane_state(Agent::Claude, &claude), PaneState::Typing);
 }
 
 #[test]

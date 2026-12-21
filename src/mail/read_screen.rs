@@ -66,6 +66,14 @@ const CLAUDE_ASKING_HINTS: &[&str] = &[
 // agy's footer says `esc to cancel` while it works as well as while it asks, so that is not a
 // marker for it; the navigation hint is only ever drawn with a list.
 const AGY_ASKING_HINTS: &[&str] = &["↑/↓ navigate"];
+// Empty-prompt placeholder hints agy draws after `>` that are not typed text.
+// Only wording confirmed from a real screen or official docs belongs here.
+const AGY_EMPTY_PROMPT_HINTS: &[&str] =
+    &["Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"];
+
+fn agy_empty_prompt_hint(text: &str) -> bool {
+    AGY_EMPTY_PROMPT_HINTS.contains(&text)
+}
 
 /// A line the spinner is drawn on. Claude counts the seconds it has been at it in brackets
 /// after an ellipsis (`✻ … (3s · thinking)`, and `1m 5s` once it passes a minute), with a verb the user can change, so it is the
@@ -396,11 +404,11 @@ fn input_box(agent: Agent, lines: &[Line]) -> Option<InputBox> {
             text.push(' ');
             text.push_str(line.plain.trim());
         }
-        return Some(InputBox {
-            text: text.trim().to_string(),
-            top,
-            bottom,
-        });
+        let mut text = text.trim().to_string();
+        if agent == Agent::Agy && agy_empty_prompt_hint(&text) {
+            text.clear();
+        }
+        return Some(InputBox { text, top, bottom });
     }
     None
 }

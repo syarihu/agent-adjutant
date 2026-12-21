@@ -62,3 +62,9 @@ plain English or the placeholder line; what the prompts and quotes say is as sen
 
 When an agent release changes how it draws these, capture the screen again the same way
 rather than editing the files by hand.
+
+Constructed fixtures (not captured from a live session):
+
+    agy-idle-auto-hint              built from agy-idle.txt with the prompt line replaced by the
+                                    placeholder hint agy 1.6.1 draws under --mode auto
+    agy-idle-after-turn-auto-hint   built from agy-idle-after-turn.txt the same way
