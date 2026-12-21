@@ -1326,3 +1326,36 @@ fn first_batch_larger_than_byte_cap_is_trimmed() {
     assert_eq!(read.entries.last().unwrap().kind, TalkKind::Tool);
     assert_eq!(read.entries.last().unwrap().text, "Read: a.rs");
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinked_fresh_talk_log_is_replaced_without_writing_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+    let target = dir.path().join("target.jsonl");
+    let original = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"kept"}}"#) + "\n";
+    std::fs::write(&target, &original).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+
+    record(root, &tool_event("s1", "Read: a.rs", false, T0 + 5));
+
+    assert!(
+        !std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert_eq!(read.entries[0].text, "kept");
+    assert_eq!(read.entries[1].text, "Read: a.rs");
+}
