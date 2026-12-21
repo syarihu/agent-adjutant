@@ -68,11 +68,40 @@ const CLAUDE_ASKING_HINTS: &[&str] = &[
 const AGY_ASKING_HINTS: &[&str] = &["↑/↓ navigate"];
 // Empty-prompt placeholder hints agy draws after `>` that are not typed text.
 // Only wording confirmed from a real screen or official docs belongs here.
+// A live agy 1.6.1 capture shows no SGR faint attribute on the hint, only a theme-dependent
+// foreground colour, with the cursor resting right after `> `.
 const AGY_EMPTY_PROMPT_HINTS: &[&str] =
     &["Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"];
 
 fn agy_empty_prompt_hint(text: &str) -> bool {
     AGY_EMPTY_PROMPT_HINTS.contains(&text)
+}
+
+/// Whether the cursor sits on the prompt line right after `> `, where agy parks it over an
+/// empty-prompt placeholder hint. Typing a matching draft moves the cursor away from there.
+///
+/// Known limits:
+/// - `capture-pane -J` joins soft-wrapped rows above the box while `#{cursor_y}` counts physical
+///   rows, so a soft-wrapped line above the prompt fails closed as `PaneState::Typing`.
+/// - A draft equal to the hint with the cursor moved back to `leading + 2` (or with only blank
+///   lines added below it) cannot be distinguished without a theme-independent attribute.
+fn agy_cursor_at_hint_start(lines: &[Line], prompt_row: usize, screen: &PaneScreen) -> bool {
+    if screen.cursor_y as usize != prompt_row {
+        return false;
+    }
+    let Some(first) = lines.get(prompt_row) else {
+        return false;
+    };
+    let leading = first
+        .plain
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .count();
+    let trimmed = first.plain.trim_start();
+    let Some(after_prefix) = trimmed.strip_prefix("> ") else {
+        return false;
+    };
+    !after_prefix.starts_with(char::is_whitespace) && screen.cursor_x as usize == leading + 2
 }
 
 /// A line the spinner is drawn on. Claude counts the seconds it has been at it in brackets
@@ -404,11 +433,11 @@ fn input_box(agent: Agent, lines: &[Line]) -> Option<InputBox> {
             text.push(' ');
             text.push_str(line.plain.trim());
         }
-        let mut text = text.trim().to_string();
-        if agent == Agent::Agy && agy_empty_prompt_hint(&text) {
-            text.clear();
-        }
-        return Some(InputBox { text, top, bottom });
+        return Some(InputBox {
+            text: text.trim().to_string(),
+            top,
+            bottom,
+        });
     }
     None
 }
@@ -503,7 +532,10 @@ fn read_pane(agent: Agent, screen: &PaneScreen) -> Reading {
         }
         return reading(PaneState::Unknown);
     };
-    if !input.text.is_empty() {
+    let agy_hint = agent == Agent::Agy
+        && agy_empty_prompt_hint(&input.text)
+        && agy_cursor_at_hint_start(&lines, input.top + 1, screen);
+    if !agy_hint && !input.text.is_empty() {
         return Reading {
             state: PaneState::Typing,
             typed: input.text,

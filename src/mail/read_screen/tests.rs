@@ -1447,6 +1447,13 @@ fn agy_is_typed_into_at_its_prompt_too() {
 #[test]
 fn agy_auto_mode_hint_is_idle_but_modified_or_partial_hints_are_typing() {
     const HINT: &str = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
+    let hint_end = 2 + HINT.len() as u32;
+    let screen_at = |lines: &[&str], cursor_x: u32, cursor_y: u32| {
+        parse_pane_screen(&format!(
+            "{}\n{PANE_META_SEPARATOR}\n0\t{cursor_x}\t{cursor_y}\n",
+            lines.join("\n")
+        ))
+    };
 
     // Constructed idle fixtures read as Idle and allow waking.
     let hint_screen = parse_pane_screen(fixture("agy-idle-auto-hint"));
@@ -1459,35 +1466,100 @@ fn agy_auto_mode_hint_is_idle_but_modified_or_partial_hints_are_typing() {
     let done = pane.wake(Agent::Agy, WAKE);
     assert!(done.ran, "{done:?}");
 
-    // The hint wrapped in ANSI escapes still reads as Idle.
-    let escaped = screen_of(&[
+    // The exact same hint text with the cursor at the end (a typed draft) stays Typing and
+    // refuses to wake without typing into the pane.
+    let typed_hint_raw =
+        fixture("agy-idle-auto-hint").replace("\n0\t2\t8", &format!("\n0\t{hint_end}\t8"));
+    let typed_hint = parse_pane_screen(&typed_hint_raw);
+    assert_eq!(typed_hint.cursor_x, hint_end);
+    assert_eq!(pane_state(Agent::Agy, &typed_hint), PaneState::Typing);
+    assert!(shows_typed_line(Agent::Agy, &typed_hint, HINT));
+    let typed_pane = FakePane::new(&[typed_hint_raw]);
+    let declined = typed_pane.wake(Agent::Agy, WAKE);
+    assert!(!declined.ran && declined.screen, "{declined:?}");
+    assert_eq!(typed_pane.count("send-keys"), 0);
+
+    // Cursor in the middle of the hint or on another row also stays Typing.
+    for (cx, cy) in [(10, 8), (2, 9), (0, 0)] {
+        let shifted = PaneScreen {
+            cursor_x: cx,
+            cursor_y: cy,
+            ..hint_screen.clone()
+        };
+        assert_eq!(
+            pane_state(Agent::Agy, &shifted),
+            PaneState::Typing,
+            "cursor=({cx}, {cy})"
+        );
+    }
+
+    // The after-turn fixture behaves the same for cursor at start vs end.
+    let after_turn = parse_pane_screen(fixture("agy-idle-after-turn-auto-hint"));
+    assert_eq!(pane_state(Agent::Agy, &after_turn), PaneState::Idle);
+    let after_turn_typed = PaneScreen {
+        cursor_x: hint_end,
+        ..after_turn
+    };
+    assert_eq!(pane_state(Agent::Agy, &after_turn_typed), PaneState::Typing);
+
+    // The measured ANSI-escaped hint reads as Idle with cursor at start, Typing at end.
+    let escaped_lines = [
         BORDER,
-        &format!("> \x1b[2m{HINT}\x1b[22m"),
+        &format!("\x1b[38;5;111m>\x1b[39m \x1b[38;5;109m{HINT}"),
         BORDER,
         "? for shortcuts",
-    ]);
-    assert_eq!(pane_state(Agent::Agy, &escaped), PaneState::Idle);
+    ];
+    assert_eq!(
+        pane_state(Agent::Agy, &screen_at(&escaped_lines, 2, 1)),
+        PaneState::Idle
+    );
+    assert_eq!(
+        pane_state(Agent::Agy, &screen_at(&escaped_lines, hint_end, 1)),
+        PaneState::Typing
+    );
 
-    // The hint wrapped across two lines inside the box still reads as Idle.
-    let wrapped = screen_of(&[
+    // The hint wrapped across two lines inside the box reads as Idle only when the cursor
+    // sits at the start of the first prompt line.
+    let wrapped_lines = [
         BORDER,
         "> Auto mode: edits & safe commands",
         "  auto-approved (shift+tab to cycle)",
         BORDER,
         "? for shortcuts",
-    ]);
-    assert_eq!(pane_state(Agent::Agy, &wrapped), PaneState::Idle);
+    ];
+    assert_eq!(
+        pane_state(Agent::Agy, &screen_at(&wrapped_lines, 2, 1)),
+        PaneState::Idle
+    );
+    assert_eq!(
+        pane_state(Agent::Agy, &screen_at(&wrapped_lines, 2, 2)),
+        PaneState::Typing
+    );
+
+    // An indented prompt box expects the cursor right after its `> `.
+    let indented_lines = [BORDER, &format!("  > {HINT}"), BORDER, "? for shortcuts"];
+    assert_eq!(
+        pane_state(Agent::Agy, &screen_at(&indented_lines, 4, 1)),
+        PaneState::Idle
+    );
+    assert_eq!(
+        pane_state(Agent::Agy, &screen_at(&indented_lines, 2, 1)),
+        PaneState::Typing
+    );
 
     // The hint on a working screen reads as Working, not Typing.
-    let working =
-        parse_pane_screen(&fixture("agy-working").replace("\n>\n", &format!("\n> {HINT}\n")));
+    let working_text = fixture("agy-working");
+    assert!(working_text.contains("\n>\n"));
+    let working = parse_pane_screen(&working_text.replace("\n>\n", &format!("\n> {HINT}\n")));
     assert_eq!(pane_state(Agent::Agy, &working), PaneState::Working);
 
-    // Extra text after the hint, before it, on a second line, or a partial hint stays Typing.
+    // Extra text after the hint, before it, on a second line, extra space after `>`,
+    // or a partial hint stays Typing even when the cursor sits right after `> `.
     for prompt_lines in [
         vec![format!("> {HINT} extra")],
         vec![format!("> prefix {HINT}")],
         vec![format!("> {HINT}"), "  extra".to_string()],
+        vec![format!(">  {HINT}")],
         vec!["> Auto mode: edits & safe commands".to_string()],
         vec!["> Auto mode: edits & safe commands auto-approved".to_string()],
         vec![format!("> {}", &HINT[..HINT.len() - 1])],
@@ -1499,14 +1571,14 @@ fn agy_auto_mode_hint_is_idle_but_modified_or_partial_hints_are_typing() {
         lines.push("? for shortcuts".to_string());
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         assert_eq!(
-            pane_state(Agent::Agy, &screen_of(&refs)),
+            pane_state(Agent::Agy, &screen_at(&refs, 2, 1)),
             PaneState::Typing,
             "{refs:?}"
         );
     }
 
     // The hint string in Claude's prompt box (without faint escape) is still Typing.
-    let claude = screen_of(&[BORDER, &format!("❯ {HINT}"), BORDER, MODE]);
+    let claude = screen_at(&[BORDER, &format!("❯ {HINT}"), BORDER, MODE], 2, 1);
     assert_eq!(pane_state(Agent::Claude, &claude), PaneState::Typing);
 }
 
