@@ -495,6 +495,20 @@ fn a_dialog_that_names_no_directory_is_not_one_to_answer() {
 }
 
 #[test]
+fn a_new_trust_dialog_whose_path_contains_the_legacy_question_is_still_read() {
+    let dir = "/tmp/Is this a project you created or one you trust/review/o+r+1";
+    let text = fixture("claude-354-menu").replace("/private/tmp/review/acme+widget+1", dir);
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&text)),
+        Some(TrustDialog {
+            dir: dir.to_string(),
+            spellings: vec![dir.to_string()],
+            yes_pointed: false,
+        })
+    );
+}
+
+#[test]
 fn a_new_trust_dialog_with_bad_path_bars_is_not_read() {
     for bad in [
         " │ /private/tmp/review/acm\n e+widget+1",

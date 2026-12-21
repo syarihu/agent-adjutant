@@ -760,36 +760,34 @@ pub fn trust_dialog(agent: Agent, screen: &PaneScreen) -> Option<TrustDialog> {
     // The agent wraps its own text in a narrow pane as it does the path, so the question is looked
     // for across lines with the whitespace left out.
     let squeeze = |s: &str| s.split_whitespace().collect::<String>();
-    if squeeze(&plain.join(" ")).contains(&squeeze(question)) {
-        if let Some(at) = plain
+    if squeeze(&plain.join(" ")).contains(&squeeze(question))
+        && let Some(at) = plain
             .iter()
             .position(|l| l.trim() == "Accessing workspace:")
-        {
-            // A long path is wrapped by the agent's own layout, which `capture-pane -J` cannot join, so
-            // the path is the run of rows up to the next blank one. More rows than `MAX_PATH_ROWS` is
-            // not read: it cannot be told which directory that is.
-            let rows: Vec<&str> = plain[at + 1..]
-                .iter()
-                .map(|l| l.trim())
-                .skip_while(|l| l.is_empty())
-                .take_while(|l| !l.is_empty())
-                .collect();
-            if rows.is_empty() || rows.len() > MAX_PATH_ROWS {
-                return None;
-            }
-            let (dir, spellings) = path_spellings(&rows);
-            let yes_pointed = plain.iter().any(|l| {
-                let line = l.trim();
-                (line.starts_with('❯') || line.starts_with('>'))
-                    && line.contains("Yes, I trust this folder")
-            });
-            return Some(TrustDialog {
-                dir,
-                spellings,
-                yes_pointed,
-            });
+    {
+        // A long path is wrapped by the agent's own layout, which `capture-pane -J` cannot join, so
+        // the path is the run of rows up to the next blank one. More rows than `MAX_PATH_ROWS` is
+        // not read: it cannot be told which directory that is.
+        let rows: Vec<&str> = plain[at + 1..]
+            .iter()
+            .map(|l| l.trim())
+            .skip_while(|l| l.is_empty())
+            .take_while(|l| !l.is_empty())
+            .collect();
+        if rows.is_empty() || rows.len() > MAX_PATH_ROWS {
+            return None;
         }
-        return None;
+        let (dir, spellings) = path_spellings(&rows);
+        let yes_pointed = plain.iter().any(|l| {
+            let line = l.trim();
+            (line.starts_with('❯') || line.starts_with('>'))
+                && line.contains("Yes, I trust this folder")
+        });
+        return Some(TrustDialog {
+            dir,
+            spellings,
+            yes_pointed,
+        });
     }
     if agent == Agent::Claude {
         return claude_trust_dialog_new(&lines);
