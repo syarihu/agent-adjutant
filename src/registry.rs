@@ -14,8 +14,8 @@ use std::process::Command;
 use crate::infra::clock::{now_secs, utc_stamp};
 use crate::infra::env::HUB_ENV;
 use crate::infra::fs::{
-    CreateError, create_new_json, read_json, record_exists, remove_if_present, write_json,
-    write_json_private, write_text_private,
+    CreateError, append_text_private, create_new_json, read_json, record_exists, remove_if_present,
+    write_json, write_json_private, write_text_private_no_sync,
 };
 use crate::infra::paths::{default_state_dir, state_dir};
 use crate::kernel::identity::current_worktree;

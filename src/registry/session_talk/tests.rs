@@ -180,3 +180,26 @@ fn the_log_is_still_readable_after_the_row_is_gone() {
     assert_eq!(read.entries.len(), 1);
     assert_eq!(read.entries[0].text, "Remember this");
 }
+
+#[test]
+fn a_partly_written_last_line_is_skipped_until_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = SessionDir::unscoped(root).talk("s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let first = r#"{"seq":1,"at":1760000000,"kind":"prompt","text":"one"}"#;
+    let second_partial = r#"{"seq":2,"at":1760000001,"kind":"tool","te"#;
+    let second_full = r#"{"seq":2,"at":1760000001,"kind":"tool","text":"Read: a.rs"}"#;
+    std::fs::write(&path, format!("{first}\n{second_partial}")).unwrap();
+
+    let during = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(during.last, 1);
+    assert_eq!(during.entries.len(), 1);
+    assert_eq!(during.entries[0].text, "one");
+
+    std::fs::write(&path, format!("{first}\n{second_full}\n")).unwrap();
+    let after = session_talk(root, "s1", during.last).unwrap();
+    assert_eq!(after.last, 2);
+    assert_eq!(after.entries.len(), 1);
+    assert_eq!(after.entries[0].text, "Read: a.rs");
+}

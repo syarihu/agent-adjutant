@@ -20,11 +20,12 @@ pub(crate) fn remove_if_present(path: &Path) -> Result<(), String> {
 /// into place complete. Staging inside the destination directory rather than in a temporary
 /// one is what keeps the link possible: `hard_link` cannot cross a filesystem.
 pub(crate) fn stage(dir: &Path, text: &str) -> Result<PathBuf, String> {
-    stage_as(dir, text, false)
+    stage_as(dir, text, false, true)
 }
 
-/// `stage`, readable by its owner only when `private` (unix; elsewhere the default).
-fn stage_as(dir: &Path, text: &str, private: bool) -> Result<PathBuf, String> {
+/// `stage`, readable by its owner only when `private` (unix; elsewhere the default), calling
+/// `sync_all` before returning when `sync`.
+fn stage_as(dir: &Path, text: &str, private: bool, sync: bool) -> Result<PathBuf, String> {
     use std::io::Write;
     for attempt in 0..CLAIM_ATTEMPTS {
         // Concurrent stagers are threads as well as processes, so the pid alone is not
@@ -43,12 +44,15 @@ fn stage_as(dir: &Path, text: &str, private: bool) -> Result<PathBuf, String> {
             Ok(mut file) => {
                 // A write that fails leaves a file behind — invisible to `list`, so it grows
                 // unnoticed, and after a thousand of them nothing can be staged at all.
-                // `sync_all` before the caller publishes it: the point of writing here and
-                // linking there is that the name never points at an incomplete file, and
+                // `sync_all` before the caller publishes it when `sync`: the point of writing here
+                // and linking there is that the name never points at an incomplete file, and
                 // without this that holds for a crash but not for a power cut.
-                let written = file
-                    .write_all(text.as_bytes())
-                    .and_then(|()| file.sync_all());
+                let written = if sync {
+                    file.write_all(text.as_bytes())
+                        .and_then(|()| file.sync_all())
+                } else {
+                    file.write_all(text.as_bytes())
+                };
                 return match written {
                     Ok(()) => Ok(path),
                     Err(e) => {
@@ -250,23 +254,65 @@ fn write_json_as<T: Serialize + ?Sized>(
     value: &T,
     private: bool,
 ) -> Result<(), String> {
-    write_text_as(path, &render_json(value)?, private)
+    write_text_as(path, &render_json(value)?, private, true)
 }
 
 /// Replace whatever is at `path` with `text`, in one step: staged beside it and renamed over it,
 /// so a symlink standing at `path` is replaced and never written through.
 pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    write_text_as(path, text, false)
+    write_text_as(path, text, false, true)
 }
 
 /// `write_json_private` for text that is not JSON: a screen kept for a person to read.
 pub(crate) fn write_text_private(path: &Path, text: &str) -> Result<(), String> {
-    write_text_as(path, text, true)
+    write_text_as(path, text, true, true)
 }
 
-fn write_text_as(path: &Path, text: &str, private: bool) -> Result<(), String> {
+/// `write_text_private` without `sync_all`, for display-only logs where a crash losing the last
+/// update is acceptable and the rename still keeps the file whole against concurrent readers.
+pub(crate) fn write_text_private_no_sync(path: &Path, text: &str) -> Result<(), String> {
+    write_text_as(path, text, true, false)
+}
+
+/// Append `text` to `path` with `O_APPEND` and without `sync_all`, keeping it readable by its
+/// owner only (mode 0600 on unix, both when created and when an existing file has another mode).
+/// On unix `O_NOFOLLOW` refuses a symlink standing at `path` so an append never writes through one.
+pub(crate) fn append_text_private(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    parent_dir(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `OpenOptions::mode` applies only on create; tighten an existing file before writing.
+        if file
+            .metadata()
+            .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?
+            .permissions()
+            .mode()
+            & 0o777
+            != 0o600
+        {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("cannot set permissions on {}: {e}", path.display()))?;
+        }
+    }
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn write_text_as(path: &Path, text: &str, private: bool, sync: bool) -> Result<(), String> {
     let parent = parent_dir(path)?;
-    let staged = stage_as(parent, text, private)?;
+    let staged = stage_as(parent, text, private, sync)?;
     std::fs::rename(&staged, path).map_err(|e| {
         let _ = std::fs::remove_file(&staged);
         format!("cannot write {}: {e}", path.display())
@@ -516,5 +562,55 @@ mod tests {
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn append_text_private_creates_0600_appends_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("log.jsonl");
+        append_text_private(&path, "first\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        append_text_private(&path, "second\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\nsecond\n");
+
+        // An existing file with wider permissions is tightened to 0600 on append.
+        let wide = dir.path().join("wide.jsonl");
+        std::fs::write(&wide, "old\n").unwrap();
+        std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o644)).unwrap();
+        append_text_private(&wide, "new\n").unwrap();
+        assert_eq!(
+            std::fs::metadata(&wide).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_to_string(&wide).unwrap(), "old\nnew\n");
+
+        let target = dir.path().join("target.txt");
+        std::fs::write(&target, "untouched\n").unwrap();
+        let link = dir.path().join("link.jsonl");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(append_text_private(&link, "injected\n").is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_text_private_no_sync_sets_0600_and_replaces_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.txt");
+        std::fs::write(&target, "untouched\n").unwrap();
+        let link = dir.path().join("log.jsonl");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        write_text_private_no_sync(&link, "replaced\n").unwrap();
+        assert!(!std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(
+            std::fs::metadata(&link).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "replaced\n");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
     }
 }

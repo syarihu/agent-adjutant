@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-use super::store::{SessionDir, read_agent_talk, write_agent_talk};
+use super::store::{SessionDir, append_agent_talk, read_agent_talk, write_agent_talk};
 use super::{AgentEvent, HookEvent, from_subagent};
 use crate::kernel::runner::{
     HUB_RESUME_PROMPT, HUB_STARTUP_PROMPT, REVIEW_HUB_RESUME_PROMPT, REVIEW_HUB_STARTUP_PROMPT,
@@ -360,7 +360,35 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
         );
     }
 
+    let mut appended = String::with_capacity(new_lines.iter().map(|line| line.len() + 1).sum());
+    for line in &new_lines {
+        appended.push_str(line);
+        appended.push('\n');
+    }
+
     let cutoff = event.at.saturating_sub(TALK_KEPT_SECS);
+    let has_expired = existing.iter().any(|line| line.meta.at < cutoff);
+    let needs_newline = raw_existing
+        .as_deref()
+        .is_some_and(|raw| !raw.is_empty() && !raw.ends_with('\n'));
+    let has_damaged = raw_existing
+        .as_deref()
+        .is_some_and(|raw| raw.lines().filter(|line| !line.is_empty()).count() != existing.len());
+    let is_symlink = if raw_existing.is_some() {
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta.file_type().is_symlink(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(format!("cannot inspect {}: {e}", path.display())),
+        }
+    } else {
+        false
+    };
+    let over_cap = existing_bytes.saturating_add(appended.len()) > TALK_MAX_BYTES;
+
+    if !over_cap && !has_expired && !needs_newline && !has_damaged && !is_symlink {
+        return append_agent_talk(dir, &event.session_id, &appended);
+    }
+
     let mut lines: Vec<&str> = existing
         .iter()
         .filter(|line| line.meta.at >= cutoff)

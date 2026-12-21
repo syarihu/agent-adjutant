@@ -1238,3 +1238,124 @@ fn the_same_words_said_twice_in_a_turn_without_ids_are_both_logged() {
         ]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn normal_append_keeps_the_same_inode_and_compaction_replaces_it() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(root, &prompt_event("s1", true, Some("first"), T0));
+    let path = talk_path(root, "s1");
+    let first_ino = std::fs::metadata(&path).unwrap().ino();
+
+    record(root, &tool_event("s1", "Read: a.rs", false, T0 + 1));
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), first_ino);
+
+    record(root, &tool_event("s1", "Read: b.rs", false, T0 + 2));
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), first_ino);
+
+    // Pushing past the age limit compacts through staging and rename.
+    record(
+        root,
+        &tool_event("s1", "Read: c.rs", false, T0 + TALK_KEPT_SECS + 10),
+    );
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_ne!(meta.ino(), first_ino);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].text, "Read: c.rs");
+}
+
+#[test]
+fn missing_trailing_newline_compacts_valid_and_drops_partial_last_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Partial last line without a trailing newline is dropped and the new entry is cleanly logged.
+    let path = talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let line1 = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"first"}}"#);
+    let partial = format!(r#"{{"seq":2,"at":{},"kind":"tool","te"#, T0 + 1);
+    std::fs::write(&path, format!("{line1}\n{partial}")).unwrap();
+
+    record(root, &tool_event("s1", "Read: a.rs", false, T0 + 5));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.ends_with('\n'));
+    let lines: Vec<&str> = raw.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], line1);
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert_eq!(read.entries[1].text, "Read: a.rs");
+
+    // A complete valid last line that only lacked a trailing newline is kept with a newline added.
+    let line_no_nl = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"complete"}}"#);
+    let path2 = talk_path(root, "s2");
+    std::fs::write(&path2, &line_no_nl).unwrap();
+    record(root, &tool_event("s2", "Read: b.rs", false, T0 + 5));
+    let raw2 = std::fs::read_to_string(&path2).unwrap();
+    assert!(raw2.ends_with('\n'));
+    let lines2: Vec<&str> = raw2.lines().collect();
+    assert_eq!(lines2.len(), 2);
+    assert_eq!(lines2[0], line_no_nl);
+}
+
+#[test]
+fn first_batch_larger_than_byte_cap_is_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let chunk = "a".repeat(50_000);
+    let turn_texts: Vec<_> = (0..11u64)
+        .map(|i| turn_text_id(&format!("t-{i}"), &format!("{i:02}:{chunk}"), Some(T0)))
+        .collect();
+    let ev = AgentEvent {
+        turn_texts,
+        ..tool_event("s1", "Read: a.rs", false, T0)
+    };
+    record(root, &ev);
+
+    let path = talk_path(root, "s1");
+    let size = std::fs::metadata(&path).unwrap().len() as usize;
+    assert!(size <= TALK_MAX_BYTES, "size {size} > {TALK_MAX_BYTES}");
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert!(read.entries.len() < 12);
+    assert_eq!(read.entries.last().unwrap().kind, TalkKind::Tool);
+    assert_eq!(read.entries.last().unwrap().text, "Read: a.rs");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_fresh_talk_log_is_replaced_without_writing_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = talk_path(root, "s1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+    let target = dir.path().join("target.jsonl");
+    let original = format!(r#"{{"seq":1,"at":{T0},"kind":"prompt","text":"kept"}}"#) + "\n";
+    std::fs::write(&target, &original).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+
+    record(root, &tool_event("s1", "Read: a.rs", false, T0 + 5));
+
+    assert!(
+        !std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert_eq!(read.entries[0].text, "kept");
+    assert_eq!(read.entries[1].text, "Read: a.rs");
+}
