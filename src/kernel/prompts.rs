@@ -189,27 +189,35 @@ pub fn parts(prompt: &PromptDef) -> (&'static str, Vec<Section>) {
     parts_from_body(body)
 }
 
+/// Track fenced code blocks across lines. Returns `true` when `line` is a fence delimiter.
+/// The open fence's character and length: a ``` block is not closed by ~~~, nor the reverse.
+fn update_fence(fence: &mut Option<(char, usize)>, line: &str) -> bool {
+    let trimmed_start = line.trim_start();
+    let fence_char = trimmed_start
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '`' | '~'));
+    let count = fence_char.map_or(0, |c| trimmed_start.chars().take_while(|&d| d == c).count());
+    if let (Some(c), true) = (fence_char, count >= 3) {
+        match *fence {
+            None => *fence = Some((c, count)),
+            Some((open, len)) if open == c && count >= len => *fence = None,
+            Some(_) => {}
+        }
+        true
+    } else {
+        false
+    }
+}
+
 /// Parse a markdown body into its core and sections, ignoring markers inside fenced code blocks.
 pub fn parts_from_body(body: &'static str) -> (&'static str, Vec<Section>) {
-    // The open fence's character and length: a ``` block is not closed by ~~~, nor the reverse.
     let mut fence: Option<(char, usize)> = None;
     let mut markers: Vec<(&'static str, usize)> = Vec::new();
     let mut byte_offset = 0;
 
     for line in body.split_inclusive('\n') {
-        let trimmed_start = line.trim_start();
-        let fence_char = trimmed_start
-            .chars()
-            .next()
-            .filter(|c| matches!(c, '`' | '~'));
-        let count = fence_char.map_or(0, |c| trimmed_start.chars().take_while(|&d| d == c).count());
-        if let (Some(c), true) = (fence_char, count >= 3) {
-            match fence {
-                None => fence = Some((c, count)),
-                Some((open, len)) if open == c && count >= len => fence = None,
-                Some(_) => {}
-            }
-        } else if fence.is_none() {
+        if !update_fence(&mut fence, line) && fence.is_none() {
             let stripped = line.trim_end_matches(['\r', '\n']);
             if let Some(id) = stripped
                 .strip_prefix("<!-- section: ")
@@ -303,7 +311,42 @@ pub fn render_selection(
     Ok(tailor(replaced, agent))
 }
 
+/// Filter `<!-- agent: <name> -->` ... `<!-- /agent -->` blocks outside fenced code blocks.
+/// `Agent::Agy` keeps `agy` blocks; `Agent::Claude` and `Agent::Generic` keep `claude` blocks.
+fn filter_agent_blocks(text: &str, agent: Agent) -> String {
+    let keep = match agent {
+        Agent::Agy => "agy",
+        Agent::Claude | Agent::Generic => "claude",
+    };
+    let mut fence: Option<(char, usize)> = None;
+    let mut active: Option<&str> = None;
+    let mut out = String::with_capacity(text.len());
+
+    for line in text.split_inclusive('\n') {
+        let is_fence = update_fence(&mut fence, line);
+        if !is_fence && fence.is_none() {
+            let stripped = line.trim_end_matches(['\r', '\n']);
+            if let Some(target) = stripped
+                .strip_prefix("<!-- agent: ")
+                .and_then(|rest| rest.strip_suffix(" -->"))
+            {
+                active = Some(target.trim());
+                continue;
+            }
+            if stripped == "<!-- /agent -->" {
+                active = None;
+                continue;
+            }
+        }
+        if active.is_none_or(|target| target == keep) {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 fn tailor(text: String, agent: Agent) -> String {
+    let text = filter_agent_blocks(&text, agent);
     match agent {
         Agent::Claude => text,
         Agent::Agy | Agent::Generic => text

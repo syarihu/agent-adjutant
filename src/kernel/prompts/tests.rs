@@ -4616,11 +4616,13 @@ fn selection_behaviour() {
 
     // No section = core
     let sel_core = render_selection(worker, "", Agent::Claude, &Selection::Core).unwrap();
-    assert_eq!(sel_core, worker_core);
+    assert_eq!(sel_core, tailor(worker_core.to_string(), Agent::Claude));
+    assert!(!sel_core.contains("<!-- agent:"));
 
     // all = whole
     let sel_all = render_selection(worker, "", Agent::Claude, &Selection::All).unwrap();
-    assert_eq!(sel_all, worker_body);
+    assert_eq!(sel_all, tailor(worker_body.to_string(), Agent::Claude));
+    assert!(!sel_all.contains("<!-- agent:"));
 
     // ids in order
     let sel_ids = render_selection(
@@ -5161,4 +5163,147 @@ fn the_hub_starts_from_an_unused_checkpoint_where_it_would_resume() {
             s.id
         );
     }
+}
+
+#[test]
+fn agent_blocks_are_well_formed_in_all_procedures() {
+    for prompt in &PROMPTS {
+        let (_, body) = strip_frontmatter(prompt.raw_content);
+        let mut fence: Option<(char, usize)> = None;
+        let mut active: Option<&str> = None;
+
+        for (idx, line) in body.split_inclusive('\n').enumerate() {
+            let line_no = idx + 1;
+            if update_fence(&mut fence, line) || fence.is_some() {
+                continue;
+            }
+            let stripped = line.trim_end_matches(['\r', '\n']);
+            if stripped
+                .strip_prefix("<!-- section: ")
+                .and_then(|rest| rest.strip_suffix(" -->"))
+                .is_some()
+            {
+                assert!(
+                    active.is_none(),
+                    "{}:{line_no}: section marker inside agent block {:?}",
+                    prompt.name,
+                    active
+                );
+            } else if let Some(target) = stripped
+                .strip_prefix("<!-- agent: ")
+                .and_then(|rest| rest.strip_suffix(" -->"))
+            {
+                let target = target.trim();
+                assert!(
+                    matches!(target, "claude" | "agy"),
+                    "{}:{line_no}: unknown agent block target {target:?}",
+                    prompt.name
+                );
+                assert!(
+                    active.is_none(),
+                    "{}:{line_no}: nested agent block {target:?}",
+                    prompt.name
+                );
+                active = Some(target);
+            } else if stripped == "<!-- /agent -->" {
+                assert!(
+                    active.is_some(),
+                    "{}:{line_no}: unmatched <!-- /agent -->",
+                    prompt.name
+                );
+                active = None;
+            }
+        }
+        assert!(active.is_none(), "{}: unclosed agent block", prompt.name);
+    }
+}
+
+#[test]
+fn filter_agent_blocks_ignores_fenced_code_blocks() {
+    let sample = "\
+before
+```md
+<!-- agent: agy -->
+keep literally
+<!-- /agent -->
+```
+<!-- agent: claude -->
+claude only
+<!-- /agent -->
+<!-- agent: agy -->
+agy only
+<!-- /agent -->
+after
+";
+    let for_claude = filter_agent_blocks(sample, Agent::Claude);
+    assert!(for_claude.contains("<!-- agent: agy -->\nkeep literally\n<!-- /agent -->"));
+    assert!(for_claude.contains("claude only"));
+    assert!(!for_claude.contains("agy only"));
+
+    let for_agy = filter_agent_blocks(sample, Agent::Agy);
+    assert!(for_agy.contains("<!-- agent: agy -->\nkeep literally\n<!-- /agent -->"));
+    assert!(!for_agy.contains("claude only"));
+    assert!(for_agy.contains("agy only"));
+}
+
+#[test]
+fn adj_worker_review_loop_is_tailored_for_agy_and_claude() {
+    let worker = find("adj-worker").unwrap();
+    let claude = render_selection(
+        worker,
+        "",
+        Agent::Claude,
+        &Selection::Ids(vec!["review-loop"]),
+    )
+    .unwrap();
+    let agy =
+        render_selection(worker, "", Agent::Agy, &Selection::Ids(vec!["review-loop"])).unwrap();
+    let generic = render_selection(
+        worker,
+        "",
+        Agent::Generic,
+        &Selection::Ids(vec!["review-loop"]),
+    )
+    .unwrap();
+
+    for (name, text) in [("claude", &claude), ("agy", &agy), ("generic", &generic)] {
+        assert!(!text.contains("<!-- agent:"), "{name} leaked open marker");
+        assert!(
+            !text.contains("<!-- /agent -->"),
+            "{name} leaked close marker"
+        );
+        assert!(text.contains("#### Running a codex review"), "{name}");
+        assert!(text.contains("must / want / scope"), "{name}");
+        assert!(text.contains("git status --short"), "{name}");
+        assert!(
+            text.contains("triage, sweep, the convergence check and the fixes stay with you"),
+            "{name}"
+        );
+    }
+
+    assert!(claude.contains("#### Running a Claude review"));
+    assert!(claude.contains("adj review-engine --json --agent claude"));
+    assert!(claude.contains("subagent_type: \"general-purpose\""));
+    assert!(!claude.contains("invoke_subagent"));
+    assert!(!claude.contains("#### Running an agy review"));
+
+    assert!(generic.contains("#### Running a Claude review"));
+    assert!(!generic.contains("invoke_subagent"));
+
+    assert!(agy.contains("#### Running an agy review"));
+    assert!(agy.contains("invoke_subagent"));
+    assert!(agy.contains("`TypeName`: `\"research\"`"));
+    assert!(agy.contains("`Workspace`:"));
+    assert!(agy.contains("`Model`:"));
+    assert!(agy.contains("adj review-engine --json --agent agy"));
+    assert!(agy.contains("Do **not** start the `claude` command for self-review."));
+    assert!(!agy.contains("#### Running a Claude review"));
+    assert!(!agy.contains("subagent_type: \"general-purpose\""));
+
+    let gate = render_selection(worker, "", Agent::Agy, &Selection::Ids(vec!["gate"])).unwrap();
+    assert!(gate.contains("(`claude` / `agy` / `codex`)"));
+
+    let agy_core = render_selection(worker, "", Agent::Agy, &Selection::Core).unwrap();
+    assert!(agy_core.contains("invoke_subagent"));
+    assert!(!agy_core.contains("<!-- agent:"));
 }

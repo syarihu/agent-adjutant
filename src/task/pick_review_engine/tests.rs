@@ -598,3 +598,64 @@ fn the_ledger_path_asks_codex_too() {
     assert_eq!(engine, Engine::Claude);
     assert_eq!(reason.code(), "codex-tripped");
 }
+
+#[test]
+fn an_agy_worker_uses_its_own_subagent_unless_codex_is_pinned() {
+    let hot_usage = Usage::Read(json!({
+        "captured_at": NOW,
+        "five_hour": { "used_percentage": 95.0 }
+    }));
+
+    let (engine, reason) = decide_for(
+        &ReviewEngine::Auto,
+        Agent::Agy,
+        &hot_usage,
+        NOW,
+        || panic!("codex PATH check should not run for an agy worker under auto"),
+        || panic!("codex usage check should not run for an agy worker under auto"),
+    )
+    .unwrap();
+    assert_eq!(engine, Engine::Agy);
+    assert_eq!(engine.as_str(), "agy");
+    assert_eq!(engine.display_name(), "agy");
+    assert_eq!(reason, Reason::OwnAgent);
+    assert_eq!(reason.code(), "own-agent");
+
+    let (engine, reason) = decide_for(
+        &ReviewEngine::Claude,
+        Agent::Agy,
+        &hot_usage,
+        NOW,
+        || panic!("codex PATH check should not run when claude is pinned on agy"),
+        || panic!("codex usage check should not run when claude is pinned on agy"),
+    )
+    .unwrap();
+    assert_eq!(engine, Engine::Agy);
+    assert_eq!(reason, Reason::Pinned);
+
+    let (engine, reason) = decide_for(
+        &ReviewEngine::Codex,
+        Agent::Agy,
+        &hot_usage,
+        NOW,
+        || panic!("codex PATH check should not run when codex is pinned"),
+        || panic!("codex usage check should not run when codex is pinned"),
+    )
+    .unwrap();
+    assert_eq!(engine, Engine::Codex);
+    assert_eq!(reason, Reason::Pinned);
+
+    let err = decide_for(
+        &ReviewEngine::Other("\"sometimes\"".into()),
+        Agent::Agy,
+        &Usage::Missing,
+        NOW,
+        || false,
+        || None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        "reviewEngine is \"sometimes\"; it takes \"auto\", \"claude\" or \"codex\""
+    );
+}
