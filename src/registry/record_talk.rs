@@ -374,7 +374,7 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
     let has_damaged = raw_existing
         .as_deref()
         .is_some_and(|raw| raw.lines().filter(|line| !line.is_empty()).count() != existing.len());
-    let over_cap = existing_bytes > 0 && existing_bytes + appended.len() > TALK_MAX_BYTES;
+    let over_cap = existing_bytes.saturating_add(appended.len()) > TALK_MAX_BYTES;
 
     if !over_cap && !has_expired && !needs_newline && !has_damaged {
         return append_agent_talk(dir, &event.session_id, &appended);

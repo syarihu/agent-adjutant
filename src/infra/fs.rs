@@ -274,9 +274,9 @@ pub(crate) fn write_text_private_no_sync(path: &Path, text: &str) -> Result<(), 
     write_text_as(path, text, true, false)
 }
 
-/// Append `text` to `path` with `O_APPEND` and without `sync_all`, creating it readable by its
-/// owner only (mode 0600 on unix). On unix `O_NOFOLLOW` refuses a symlink standing at `path` so
-/// an append never writes through one.
+/// Append `text` to `path` with `O_APPEND` and without `sync_all`, keeping it readable by its
+/// owner only (mode 0600 on unix, both when created and when an existing file has another mode).
+/// On unix `O_NOFOLLOW` refuses a symlink standing at `path` so an append never writes through one.
 pub(crate) fn append_text_private(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     parent_dir(path)?;
@@ -290,6 +290,22 @@ pub(crate) fn append_text_private(path: &Path, text: &str) -> Result<(), String>
     let mut file = options
         .open(path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `OpenOptions::mode` applies only on create; tighten an existing file before writing.
+        if file
+            .metadata()
+            .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?
+            .permissions()
+            .mode()
+            & 0o777
+            != 0o600
+        {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("cannot set permissions on {}: {e}", path.display()))?;
+        }
+    }
     file.write_all(text.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
@@ -559,6 +575,17 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         append_text_private(&path, "second\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\nsecond\n");
+
+        // An existing file with wider permissions is tightened to 0600 on append.
+        let wide = dir.path().join("wide.jsonl");
+        std::fs::write(&wide, "old\n").unwrap();
+        std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o644)).unwrap();
+        append_text_private(&wide, "new\n").unwrap();
+        assert_eq!(
+            std::fs::metadata(&wide).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_to_string(&wide).unwrap(), "old\nnew\n");
 
         let target = dir.path().join("target.txt");
         std::fs::write(&target, "untouched\n").unwrap();

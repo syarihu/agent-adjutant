@@ -1303,3 +1303,26 @@ fn missing_trailing_newline_compacts_valid_and_drops_partial_last_line() {
     assert_eq!(lines2.len(), 2);
     assert_eq!(lines2[0], line_no_nl);
 }
+
+#[test]
+fn first_batch_larger_than_byte_cap_is_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let chunk = "a".repeat(50_000);
+    let turn_texts: Vec<_> = (0..11u64)
+        .map(|i| turn_text_id(&format!("t-{i}"), &format!("{i:02}:{chunk}"), Some(T0)))
+        .collect();
+    let ev = AgentEvent {
+        turn_texts,
+        ..tool_event("s1", "Read: a.rs", false, T0)
+    };
+    record(root, &ev);
+
+    let path = talk_path(root, "s1");
+    let size = std::fs::metadata(&path).unwrap().len() as usize;
+    assert!(size <= TALK_MAX_BYTES, "size {size} > {TALK_MAX_BYTES}");
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert!(read.entries.len() < 12);
+    assert_eq!(read.entries.last().unwrap().kind, TalkKind::Tool);
+    assert_eq!(read.entries.last().unwrap().text, "Read: a.rs");
+}
