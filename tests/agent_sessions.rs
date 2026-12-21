@@ -669,6 +669,63 @@ fn agy_hooks_and_status_line_drive_a_session_through_waiting_subagents_and_done(
 }
 
 #[test]
+fn agy_transcript_records_replies_once_and_dedups_repeated_pre_invocation() {
+    let fx = fixture();
+    let transcript = fx.repo.join("transcript_full.jsonl");
+    std::fs::write(
+        &transcript,
+        include_str!("../src/fixtures/hooks/agy/transcript_full.jsonl"),
+    )
+    .unwrap();
+    let tpath = transcript.to_string_lossy().into_owned();
+
+    quiet_success(&agy_hook(&fx, &agy_sent(&fx, "session-start")));
+
+    let mut pre = agy_sent(&fx, "pre-invocation");
+    pre["transcriptPath"] = Json::from(tpath.clone());
+    pre["initialNumSteps"] = serde_json::json!(7);
+    pre["lastUserInput"] = Json::from("Run the tests and report what fails.");
+    quiet_success(&agy_hook(&fx, &pre));
+    let first_prompt_at = rows(&fx)[0]["lastPromptAt"].as_i64().unwrap();
+
+    // Repeated PreInvocation (e.g. after SYSTEM_MESSAGE) carrying the same lastUserInput must not
+    // append the prompt a second time or change lastPromptAt.
+    quiet_success(&agy_hook(&fx, &pre));
+    assert_eq!(rows(&fx)[0]["lastPromptAt"].as_i64(), Some(first_prompt_at));
+
+    let mut post = agy_sent(&fx, "post-tool-use");
+    post["transcriptPath"] = Json::from(tpath.clone());
+    quiet_success(&agy_hook(&fx, &post));
+
+    let mut stop = agy_sent(&fx, "stop");
+    stop["transcriptPath"] = Json::from(tpath);
+    quiet_success(&agy_hook(&fx, &stop));
+
+    let talk_path = fx
+        .state
+        .join("agent-sessions/acme/widget/talk")
+        .join(format!("{SESSION}.jsonl"));
+    let entries: Vec<Json> = std::fs::read_to_string(&talk_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let summary: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|e| (e["kind"].as_str().unwrap(), e["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("prompt", "Run the tests and report what fails."),
+            ("reply", "Checking the test suite next."),
+            ("reply", "All tests pass now."),
+            ("tool", "run_command: cargo test"),
+        ]
+    );
+}
+
+#[test]
 fn migrate_moves_a_legacy_row_and_a_second_run_says_nothing_to_migrate() {
     let fx = fixture();
     let legacy_dir = fx.state.join("agent-sessions");

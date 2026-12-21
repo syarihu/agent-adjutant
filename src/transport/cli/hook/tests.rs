@@ -1692,3 +1692,261 @@ fn a_stop_on_a_message_that_ran_a_tool_leaves_out_only_the_text_stop_carries() {
         .collect();
     assert_eq!(texts, ["First look.", "Before the retry."]);
 }
+
+fn agy_with_transcript(fixture_name: &str, transcript: &Path) -> Value {
+    let mut payload = agy_fixture(fixture_name);
+    payload["transcriptPath"] = Value::String(transcript.to_string_lossy().into_owned());
+    payload
+}
+
+#[test]
+fn agy_fixture_transcript_collects_planner_responses_and_skips_thinking_and_subagents() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("transcript_full.jsonl");
+    std::fs::write(
+        &transcript,
+        include_str!("../../../fixtures/hooks/agy/transcript_full.jsonl"),
+    )
+    .unwrap();
+
+    // Stop keeps all PLANNER_RESPONSE content texts (including the final reply) when the payload
+    // carries no lastAssistantMessage.
+    let stop_ev = agy(&agy_with_transcript("stop", &transcript)).unwrap();
+    assert_eq!(
+        stop_ev.turn_texts,
+        vec![
+            TurnText {
+                id: Some("step:3".to_string()),
+                text: "Checking the test suite next.".to_string(),
+                at: epoch_from_iso("2026-12-20T01:00:03Z"),
+            },
+            TurnText {
+                id: Some("step:6".to_string()),
+                text: "All tests pass now.".to_string(),
+                at: epoch_from_iso("2026-12-20T01:00:08Z"),
+            },
+        ]
+    );
+
+    // If a future agy Stop carries lastAssistantMessage matching the final reply, drop only that.
+    let mut stop_with_msg = agy_with_transcript("stop", &transcript);
+    stop_with_msg["lastAssistantMessage"] = Value::from("All tests pass now.");
+    let stop_msg_ev = agy(&stop_with_msg).unwrap();
+    assert_eq!(
+        stop_msg_ev.turn_texts,
+        vec![TurnText {
+            id: Some("step:3".to_string()),
+            text: "Checking the test suite next.".to_string(),
+            at: epoch_from_iso("2026-12-20T01:00:03Z"),
+        }]
+    );
+
+    // PostToolUse (and failure) also collect turn_texts.
+    for name in ["post-tool-use", "post-tool-use-failure"] {
+        let ev = agy(&agy_with_transcript(name, &transcript)).unwrap();
+        assert_eq!(ev.turn_texts.len(), 2, "{name}");
+    }
+
+    // Sub-agent events and StopFailure / PreToolUse / SessionStart never read turn_texts.
+    for name in [
+        "subagent-post-tool-use",
+        "subagent-stop",
+        "stop-error",
+        "pre-tool-use",
+        "session-start",
+    ] {
+        assert!(
+            agy(&agy_with_transcript(name, &transcript))
+                .unwrap()
+                .turn_texts
+                .is_empty(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn agy_pre_invocation_tags_prompt_with_user_step_and_handles_missing_lagging_and_unknown_transcripts()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("transcript_full.jsonl");
+    std::fs::write(
+        &transcript,
+        include_str!("../../../fixtures/hooks/agy/transcript_full.jsonl"),
+    )
+    .unwrap();
+
+    // Caught-up transcript (max step 6, initialNumSteps 7): returns user-step:0 even after a
+    // SYSTEM_MESSAGE so a repeated PreInvocation is deduped.
+    let mut pre = agy_with_transcript("pre-invocation", &transcript);
+    pre["initialNumSteps"] = serde_json::json!(7);
+    pre["lastUserInput"] = Value::from("Run the tests and report what fails.");
+    let ev = agy(&pre).unwrap();
+    assert_eq!(
+        ev.hook,
+        HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some("Run the tests and report what fails.".to_string()),
+        }
+    );
+    assert_eq!(ev.prompt_id.as_deref(), Some("user-step:0"));
+
+    // Lagging transcript whose latest <USER_REQUEST> matches lastUserInput (e.g. an unflushed
+    // SYSTEM_MESSAGE): still keeps user-step:0 so the old prompt is not repeated.
+    let mut lagging_same = pre.clone();
+    lagging_same["initialNumSteps"] = serde_json::json!(8);
+    assert_eq!(
+        agy(&lagging_same).unwrap().prompt_id.as_deref(),
+        Some("user-step:0")
+    );
+
+    // Lagging transcript whose latest <USER_REQUEST> differs from lastUserInput (an unflushed new
+    // user message): returns the prompt without an id so it is not suppressed.
+    let mut lagging_new = pre.clone();
+    lagging_new["initialNumSteps"] = serde_json::json!(8);
+    lagging_new["lastUserInput"] = Value::from("Now check clippy.");
+    let ev_new = agy(&lagging_new).unwrap();
+    assert_eq!(
+        ev_new.hook,
+        HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some("Now check clippy.".to_string()),
+        }
+    );
+    assert_eq!(ev_new.prompt_id, None);
+
+    // A second USER_INPUT with the exact same text advances step_index.
+    let status_done = "DONE";
+    let agy_step = |step: u64, source: &str, kind: &str, content: &str| {
+        serde_json::json!({
+            "step_index": step,
+            "source": source,
+            "type": kind,
+            "status": status_done,
+            "content": content,
+        })
+    };
+    let two_prompts = write_transcript(
+        dir.path(),
+        "two-prompts.jsonl",
+        &[
+            agy_step(
+                0,
+                "USER_EXPLICIT",
+                "USER_INPUT",
+                "<USER_REQUEST>\nok\n</USER_REQUEST>",
+            ),
+            agy_step(1, "MODEL", "PLANNER_RESPONSE", "First reply."),
+            agy_step(
+                2,
+                "USER_EXPLICIT",
+                "USER_INPUT",
+                "<USER_REQUEST>\nok\n</USER_REQUEST>",
+            ),
+        ],
+    );
+    let mut p2 = agy_with_transcript("pre-invocation", &two_prompts);
+    p2["lastUserInput"] = Value::from("ok");
+    p2["initialNumSteps"] = serde_json::json!(3);
+    let ev2 = agy(&p2).unwrap();
+    assert_eq!(ev2.prompt_id.as_deref(), Some("user-step:2"));
+
+    // Valid agy transcript whose tail contains no USER_INPUT (scrolled out of the tail cap):
+    // suppresses the old lastUserInput instead of re-emitting it.
+    let no_user = write_transcript(
+        dir.path(),
+        "no-user.jsonl",
+        &[agy_step(
+            40,
+            "SYSTEM",
+            "SYSTEM_MESSAGE",
+            "Background task finished.",
+        )],
+    );
+    let ev_no_user = agy(&agy_with_transcript("pre-invocation", &no_user)).unwrap();
+    assert_eq!(
+        ev_no_user.hook,
+        HookEvent::UserPromptSubmit {
+            typed: false,
+            prompt: None,
+        }
+    );
+    assert_eq!(ev_no_user.prompt_id, None);
+
+    // Missing, unreadable (directory), and unknown-format transcripts fall back to lastUserInput
+    // without failing and return empty turn_texts.
+    let unknown = write_transcript(
+        dir.path(),
+        "unknown.jsonl",
+        &[serde_json::json!({"foo": "bar"})],
+    );
+    for path in [
+        dir.path().join("missing.jsonl"),
+        dir.path().to_path_buf(),
+        unknown,
+    ] {
+        let ev_p = agy(&agy_with_transcript("pre-invocation", &path)).unwrap();
+        assert_eq!(
+            ev_p.hook,
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("Run the tests".to_string()),
+            }
+        );
+        assert_eq!(ev_p.prompt_id, None);
+        assert!(
+            agy(&agy_with_transcript("stop", &path))
+                .unwrap()
+                .turn_texts
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn agy_transcript_larger_than_cap_handles_large_generic_lines_and_reads_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large-agy.jsonl");
+    let status_done = "DONE";
+    let agy_step = |step: u64, source: &str, kind: &str, content: &str| {
+        serde_json::json!({
+            "step_index": step,
+            "source": source,
+            "type": kind,
+            "status": status_done,
+            "content": content,
+        })
+    };
+    let mut content = String::with_capacity(AGY_TRANSCRIPT_TAIL_BYTES + 80_000);
+    content.push_str(&format!(
+        "{}\n",
+        agy_step(
+            0,
+            "USER_EXPLICIT",
+            "USER_INPUT",
+            "<USER_REQUEST>\nStart.\n</USER_REQUEST>"
+        )
+    ));
+    let filler = format!(
+        "{}\n",
+        agy_step(1, "MODEL", "GENERIC", &"あ".repeat(15_000))
+    );
+    while content.len() <= AGY_TRANSCRIPT_TAIL_BYTES + 40_000 {
+        content.push_str(&filler);
+    }
+    let mut final_step = agy_step(99, "MODEL", "PLANNER_RESPONSE", "Tail reply.");
+    final_step["created_at"] = Value::from("2026-12-20T02:00:00Z");
+    final_step["thinking"] = Value::from("Internal reasoning.");
+    content.push_str(&format!("{final_step}\n"));
+    std::fs::write(&path, content).unwrap();
+
+    let stop_ev = agy(&agy_with_transcript("stop", &path)).unwrap();
+    assert_eq!(
+        stop_ev.turn_texts,
+        vec![TurnText {
+            id: Some("step:99".to_string()),
+            text: "Tail reply.".to_string(),
+            at: epoch_from_iso("2026-12-20T02:00:00Z"),
+        }]
+    );
+}

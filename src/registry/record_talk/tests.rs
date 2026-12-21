@@ -37,6 +37,7 @@ fn event(id: &str, hook: HookEvent, at: i64) -> AgentEvent {
         pid: None,
         config_dir: None,
         turn_texts: Vec::new(),
+        prompt_id: None,
         at,
     }
 }
@@ -1358,4 +1359,107 @@ fn symlinked_fresh_talk_log_is_replaced_without_writing_through() {
     assert_eq!(read.entries.len(), 2);
     assert_eq!(read.entries[0].text, "kept");
     assert_eq!(read.entries[1].text, "Read: a.rs");
+}
+
+#[test]
+fn prompt_id_dedups_repeated_prompts_and_allows_same_text_with_new_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let first = AgentEvent {
+        prompt_id: Some("user-step:0".to_string()),
+        ..prompt_event("s1", true, Some("ok"), T0)
+    };
+    let repeated = AgentEvent {
+        prompt_id: Some("user-step:0".to_string()),
+        ..prompt_event("s1", true, Some("ok"), T0 + 10)
+    };
+    let second = AgentEvent {
+        prompt_id: Some("user-step:5".to_string()),
+        ..prompt_event("s1", true, Some("ok"), T0 + 20)
+    };
+
+    record(root, &first);
+    record(root, &repeated);
+    record(root, &second);
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    assert_eq!(read.entries.len(), 2);
+    assert_eq!(read.entries[0].kind, TalkKind::Prompt);
+    assert_eq!(read.entries[0].text, "ok");
+    assert_eq!(
+        read.entries[0].other.get("source"),
+        Some(&Value::String("user-step:0".to_string()))
+    );
+    assert_eq!(read.entries[1].kind, TalkKind::Prompt);
+    assert_eq!(read.entries[1].text, "ok");
+    assert_eq!(
+        read.entries[1].other.get("source"),
+        Some(&Value::String("user-step:5".to_string()))
+    );
+
+    // Even if the ledger row is removed while the talk log survives, a replay of user-step:5 is
+    // still skipped via the log entry's `source`.
+    std::fs::remove_file(row_path(root, "s1")).unwrap();
+    record(
+        root,
+        &AgentEvent {
+            prompt_id: Some("user-step:5".to_string()),
+            ..prompt_event("s1", true, Some("ok"), T0 + 30)
+        },
+    );
+    assert_eq!(session_talk(root, "s1", 0).unwrap().entries.len(), 2);
+
+    // Conversely, if the talk log is deleted while the row still remembers user-step:5, a replay
+    // is still skipped via the row's `last_prompt_id`.
+    std::fs::remove_file(talk_path(root, "s1")).unwrap();
+    record(
+        root,
+        &AgentEvent {
+            prompt_id: Some("user-step:5".to_string()),
+            ..prompt_event("s1", true, Some("ok"), T0 + 40)
+        },
+    );
+    assert!(session_talk(root, "s1", 0).unwrap().entries.is_empty());
+}
+
+#[test]
+fn prompt_id_does_not_collide_with_reply_source_and_dedups_started_notice() {
+    use crate::kernel::runner::WORKER_STARTUP_PROMPT;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    record(
+        root,
+        &AgentEvent {
+            prompt_id: Some("user-step:0".to_string()),
+            ..prompt_event("s1", true, Some(WORKER_STARTUP_PROMPT), T0)
+        },
+    );
+    record(
+        root,
+        &AgentEvent {
+            turn_texts: vec![turn_text_id("step:1", "Working on it.", Some(T0 + 2))],
+            ..tool_event("s1", "read_file: Cargo.toml", false, T0 + 3)
+        },
+    );
+    record(
+        root,
+        &AgentEvent {
+            prompt_id: Some("user-step:0".to_string()),
+            ..prompt_event("s1", true, Some(WORKER_STARTUP_PROMPT), T0 + 10)
+        },
+    );
+
+    let read = session_talk(root, "s1", 0).unwrap();
+    let summary: Vec<(TalkKind, Option<NoticeKind>)> =
+        read.entries.iter().map(|e| (e.kind, e.notice)).collect();
+    assert_eq!(
+        summary,
+        vec![
+            (TalkKind::Notice, Some(NoticeKind::Started)),
+            (TalkKind::Reply, None),
+            (TalkKind::Tool, None),
+        ]
+    );
 }

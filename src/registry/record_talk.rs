@@ -192,9 +192,15 @@ pub(crate) fn is_notice_prompt(text: &str) -> bool {
 /// a notice, a tool run, or a reply of the session itself. For `PostToolUse`, `PostToolUseFailure`
 /// and `Stop`, any unseen `turn_texts` are appended as `Reply` entries ahead of the event's own
 /// entry in one write (deduped by `"source"` in `other` when the text carries an `id`, or by
-/// non-failed reply text and timestamp window otherwise). Called from `record_agent_event_with`
-/// while the row's lock is held.
-pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), String> {
+/// non-failed reply text and timestamp window otherwise). When `skip_own` is true (a repeated
+/// prompt already recognised against the row), the event's own entry is omitted. A `UserPromptSubmit`
+/// carrying `event.prompt_id` is likewise deduped against `"source"` in `other` and records it.
+/// Called from `record_agent_event_with` while the row's lock is held.
+pub(super) fn record_talk(
+    dir: &SessionDir,
+    event: &AgentEvent,
+    skip_own: bool,
+) -> Result<(), String> {
     if from_subagent(event) {
         return Ok(());
     }
@@ -204,33 +210,42 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
         }
         _ => &[],
     };
-    let own = match &event.hook {
-        HookEvent::UserPromptSubmit {
-            typed: true,
-            prompt,
-        } => non_blank(prompt.as_deref().map(strip_paste_markers).as_deref()).map(|text| {
-            if let Some(notice_kind) = fixed_prompt_notice(&text) {
-                (TalkKind::Notice, text, false, Some(notice_kind))
-            } else if is_notice_prompt(&text) {
-                (TalkKind::Notice, text, false, None)
-            } else {
-                (TalkKind::Prompt, text, false, None)
-            }
-        }),
-        HookEvent::PostToolUse => {
-            non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, false, None))
-        }
-        HookEvent::PostToolUseFailure => {
-            non_blank(event.summary.as_deref()).map(|text| (TalkKind::Tool, text, true, None))
-        }
-        HookEvent::Stop { message } => {
-            non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, false, None))
-        }
-        HookEvent::StopFailure { message } => {
-            non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, true, None))
+    let prompt_id = match &event.hook {
+        HookEvent::UserPromptSubmit { typed: true, .. } if !skip_own => {
+            non_blank(event.prompt_id.as_deref())
         }
         _ => None,
     };
+    let own =
+        if skip_own {
+            None
+        } else {
+            match &event.hook {
+                HookEvent::UserPromptSubmit {
+                    typed: true,
+                    prompt,
+                } => non_blank(prompt.as_deref().map(strip_paste_markers).as_deref()).map(|text| {
+                    if let Some(notice_kind) = fixed_prompt_notice(&text) {
+                        (TalkKind::Notice, text, false, Some(notice_kind))
+                    } else if is_notice_prompt(&text) {
+                        (TalkKind::Notice, text, false, None)
+                    } else {
+                        (TalkKind::Prompt, text, false, None)
+                    }
+                }),
+                HookEvent::PostToolUse => non_blank(event.summary.as_deref())
+                    .map(|text| (TalkKind::Tool, text, false, None)),
+                HookEvent::PostToolUseFailure => non_blank(event.summary.as_deref())
+                    .map(|text| (TalkKind::Tool, text, true, None)),
+                HookEvent::Stop { message } => {
+                    non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, false, None))
+                }
+                HookEvent::StopFailure { message } => {
+                    non_blank(message.as_deref()).map(|text| (TalkKind::Reply, text, true, None))
+                }
+                _ => None,
+            }
+        };
     let has_turn_texts = turn_texts.iter().any(|item| !item.text.trim().is_empty());
     if !has_turn_texts && own.is_none() {
         return Ok(());
@@ -250,9 +265,9 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
     }
 
     let mut pending: Vec<PendingEntry> = Vec::new();
-    if has_turn_texts {
-        let mut seen_sources: HashSet<String> = HashSet::new();
-        let mut seen_replies: Vec<(String, i64)> = Vec::new();
+    let mut seen_sources: HashSet<String> = HashSet::new();
+    let mut seen_replies: Vec<(String, i64)> = Vec::new();
+    if has_turn_texts || prompt_id.is_some() {
         for line in &existing {
             let Ok(entry) = serde_json::from_str::<TalkEntry>(line.raw) else {
                 continue;
@@ -260,10 +275,12 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
             if let Some(source) = entry.other.get("source").and_then(Value::as_str) {
                 seen_sources.insert(source.to_string());
             }
-            if entry.kind == TalkKind::Reply && !entry.failed {
+            if has_turn_texts && entry.kind == TalkKind::Reply && !entry.failed {
                 seen_replies.push((entry.text, entry.at));
             }
         }
+    }
+    if has_turn_texts {
         // Only when the log is large enough to have been trimmed by size could an older text have
         // been dropped from the front; a small or absent log never trims, so an unseen earlier
         // text (e.g. flushed to the transcript after an earlier tool hook ran) must still append.
@@ -308,6 +325,9 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
     }
 
     if let Some((kind, text, failed, notice)) = own {
+        let already_logged = prompt_id
+            .as_deref()
+            .is_some_and(|id| seen_sources.contains(id));
         // A repeated Stop for the same turn carries the same reply text and failure flag,
         // compared only against the last line the log held before this call.
         // Parse only the last kept line as a full `TalkEntry`; an unknown kind is simply not a match.
@@ -318,13 +338,13 @@ pub(super) fn record_talk(dir: &SessionDir, event: &AgentEvent) -> Result<(), St
                 .is_some_and(|last| {
                     last.kind == TalkKind::Reply && last.text == text && last.failed == failed
                 });
-        if !repeated_reply {
+        if !already_logged && !repeated_reply {
             pending.push(PendingEntry {
                 kind,
                 text,
                 failed,
                 notice,
-                source: None,
+                source: prompt_id,
             });
         }
     }

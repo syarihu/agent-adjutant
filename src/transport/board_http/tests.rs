@@ -2703,6 +2703,7 @@ mod session_markdown {
             pid: Some(std::process::id()),
             config_dir: None,
             turn_texts: Vec::new(),
+            prompt_id: None,
             at,
         };
         record_agent_event(

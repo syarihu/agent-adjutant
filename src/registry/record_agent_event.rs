@@ -10,12 +10,12 @@ use crate::infra::fs::{lock_checked, try_lock_checked};
 use std::time::{Duration, SystemTime};
 
 /// One assistant text block written earlier in the current turn, read from the agent's transcript
-/// by the transport (Claude Code only).
+/// by the transport (Claude Code and Antigravity).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnText {
-    /// Occurrence identifier from the transcript entry's top-level `uuid`, suffixed with `#<n>`
-    /// (the block's index in `content`) when the entry holds more than one text block; `None`
-    /// when the entry has no `uuid`.
+    /// Occurrence identifier from the transcript (Claude Code's entry `uuid`, suffixed with `#<n>`
+    /// when the entry holds more than one text block; Antigravity's `step:<step_index>`); `None`
+    /// when the entry has no identifier.
     pub id: Option<String>,
     /// Trimmed assistant text, cut at `LAST_MESSAGE_WHOLE_CHARS`.
     pub text: String,
@@ -42,8 +42,12 @@ pub struct AgentEvent {
     pub pid: Option<u32>,
     pub config_dir: Option<String>,
     /// Texts the agent wrote earlier in the current turn, read from the transcript by the
-    /// transport (Claude Code only); empty for every other agent and event.
+    /// transport (Claude Code and Antigravity); empty for every other agent and event.
     pub turn_texts: Vec<TurnText>,
+    /// Occurrence identifier for a `UserPromptSubmit` when the transcript names the user entry
+    /// (Antigravity's `user-step:<step_index>`), so a re-fired `PreInvocation` carrying the old
+    /// `lastUserInput` does not bump `lastPromptAt` or append the prompt a second time.
+    pub prompt_id: Option<String>,
     /// When it was received, epoch seconds: the only clock `apply` reads.
     pub at: i64,
 }
@@ -208,6 +212,7 @@ pub fn record_agent_event_with(
         )
         .then(|| current.clone())
         .flatten();
+        let duplicate_prompt = is_duplicate_prompt(current.as_ref(), event);
         let side = match apply(current, event, &lookups) {
             Applied::NeedsLookup => {
                 drop(guard);
@@ -230,7 +235,7 @@ pub fn record_agent_event_with(
         };
         // Only here, once the event has a row: an event for a session with no row that cannot
         // make one (a stray `Stop`) logs nothing, since the board reaches a log only through a row.
-        let talk = record_talk(&dir, event);
+        let talk = record_talk(&dir, event, duplicate_prompt);
         drop(guard);
         let swept = match event.hook {
             HookEvent::SessionStart | HookEvent::Stop { .. } => sweep(root, table, event.at, id),

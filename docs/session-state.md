@@ -129,6 +129,7 @@ keys this binary does not know are kept in `other`, as `WorkerRecord.other` does
 | `finishedSubagents` | `{ agent_id: time }` for five minutes after each stop, so a late event cannot bring one back |
 | `model`, `contextPercent`, `rateLimits` | From the status line relay, when wired in. A Codex row gets `rateLimits` from its rollout when a turn ends, see [Codex](#codex) |
 | `lastPromptAt` | When the person last typed into the session: the last `UserPromptSubmit` whose prompt is not one of adjutant's wake lines (the sentences it types into a terminal, which reach the session as a prompt too; recognised by their fixed start, `Something arrived in the inbox` and `The hub sent you something`). A prompt the payload does not carry does not count. A custom `wake` / `workerWake` / `hubWake` line that types other text is not recognised, so it counts as typing. Codex's payload carries `prompt` too, so it is recorded for both agents. Nothing else changes it, and it goes with the row on `SessionEnd` |
+| `lastPromptId` | Optional occurrence identifier for the last prompt counted toward `lastPromptAt` (Antigravity's `user-step:<step_index>`), used to keep a re-fired `PreInvocation` from bumping `lastPromptAt` or appending the prompt again |
 | `lastMessage`, `lastMessageAt` | What the agent said at the end of its last turn (`last_assistant_message` of `Stop` and `StopFailure`), cut to 1000 characters with its line breaks kept, and when it was received. The whole text, capped at 50,000 characters, goes to a side file `<session dir>/messages/<session id>.json` (`{sessionId, at, text}`, owner-only like the row) only when the row had to cut it: it is replaced or removed with each message, removed with the row on `SessionEnd` and by the sweep, and a side file with no row is swept too. `at` is the row's `lastMessageAt`, so a reader knows which message it holds. It lives in a subdirectory because the ledger reads every `*.json` beside it as a row. The board's expanded view reads it through `GET /api/sessions/<id>/message`; the poll still carries the cut text. Only the latest is kept, until the next one replaces it: a turn with no message, a new prompt and a sub-agent's events leave it. The same words again within a minute leave `lastMessageAt` alone, so that a repeated `Stop` is not a write. It goes with the row on `SessionEnd`. Held `done` records it too, since it was said. On `StopFailure` it is the error text Claude Code puts there (such as the rate-limit message), and it replaces what the agent said before |
 
 The conversation log `<session dir>/talk/<session id>.jsonl` (prompts that are not wake lines,
@@ -147,7 +148,7 @@ by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>
 skips any unparseable or partly written line).
 Entry `seq` numbers are strictly increasing (seeded from the event timestamp) and not contiguous.
 Replies include the texts the agent wrote earlier in the turn, read from the tail of Claude Code's
-transcript at each tool run and at `Stop`.
+or Antigravity's transcript at each tool run and at `Stop`.
 
 Every other record stays where it is. The worker record keeps its phase, and the task its status;
 the ledger says what the agent is doing right now, and neither of the others does. `adj phase` is
@@ -518,14 +519,38 @@ once empty).
   `agent_id = conversationId`), mapping `SessionStart` to `SubagentStart`, `Stop` to `SubagentStop`,
   and `PreToolUse` / `PostToolUse` to sub-agent activity.
 - `PreInvocation` fires before every model call in a turn (`invocationNum: 0, 1, 2, …`). Only
-  `invocationNum == 0` with a non-wake `lastUserInput` records `lastPromptAt`, so mid-turn tool
-  continuations do not look like new user input.
+  `invocationNum == 0` with a non-wake `lastUserInput` records `lastPromptAt` and logs the prompt,
+  so mid-turn tool continuations do not look like new user input. When `transcriptPath` holds
+  recognized Antigravity JSONL entries, the receiver tags the prompt with the latest `USER_INPUT`
+  entry's `step_index` (`user-step:<n>`, stored as `lastPromptId` on the row and `source` on the
+  conversation log entry): a re-fired `PreInvocation` that carries the same old `lastUserInput`
+  (for example after a `SYSTEM_MESSAGE` or a `Stop` continuation) does not bump `lastPromptAt` or
+  repeat the prompt or start notice, while sending the same text twice advances `step_index` and
+  logs both. If a readable Antigravity transcript holds no `USER_INPUT` in the bounded tail, the
+  old `lastUserInput` is suppressed (favoring no duplicate start rows over recovering an unflushed
+  prompt after >2 MiB of output in a single turn). If it lags behind `initialNumSteps` and its latest
+  `<USER_REQUEST>` differs from `lastUserInput`, the prompt is passed without an id so an unflushed
+  new prompt is not dropped; an identical prompt text sent while the transcript still lags is
+  indistinguishable from a lagging `SYSTEM_MESSAGE` re-fire and reuses the previous `step_index`.
+  Missing, unreadable, empty, or unknown-format transcripts fall back to
+  recording `lastUserInput` without an id and never fail the hook.
 - `PreToolUse` on `ask_question` records `waiting` with `ask_question: <first question>` as
   `request`; other `PreToolUse` calls record `running` and `activity`. `PostToolUse` with a
   non-empty `error` maps to `PostToolUseFailure`.
 - `Stop` with `terminationReason` set to `"ERROR"` or a non-empty `error` records `failed` (with `error` as
   `lastMessage`); normal `Stop` records `done` (Antigravity's `Stop` payload carries no
   `last_assistant_message`).
+- **Transcript replies (`transcriptPath`).** On parent `PostToolUse` (including failure) and normal
+  `Stop`, `adj hook agy` reads up to 2 MiB from the end of `transcript_full.jsonl` (wider than
+  Claude Code's 1 MiB cap because `GENERIC` tool-output lines routinely exceed 30 KiB) and collects
+  every `source="MODEL"`, `type="PLANNER_RESPONSE"` entry's non-blank `content` after the last
+  `source="USER_EXPLICIT"`, `type="USER_INPUT"` entry. Tool-call-only rows lack `content` and are
+  skipped, and `thinking` is never emitted. Each reply is tagged with `step:<step_index>` so
+  repeated tool/stop reads never duplicate it. When `Stop` carries no assistant message (current
+  Antigravity behavior), the final reply is kept in `turn_texts`; if a future version adds
+  `lastAssistantMessage` / `last_assistant_message`, a matching final text is dropped from
+  `turn_texts` to avoid duplication. Sub-agent events never read the transcript, and missing,
+  unreadable, or unknown-format files yield no replies without failing the hook.
 - **Status line (`adj hook agy --status-line`).** Antigravity has no hook for tool confirmation
   dialogs, so no poller of its conversation store is needed: piping stdin from a custom
   `statusLine` script in `~/.gemini/antigravity-cli/settings.json` to `adj hook agy --status-line`

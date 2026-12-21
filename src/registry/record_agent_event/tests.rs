@@ -16,6 +16,7 @@ fn event(hook: HookEvent, at: i64) -> AgentEvent {
         pid: None,
         config_dir: None,
         turn_texts: Vec::new(),
+        prompt_id: None,
         at,
     }
 }
@@ -2164,4 +2165,72 @@ fn unreadable_scoped_row_hides_readable_flat_copy_of_the_same_id() {
     let table = ProcessTable::fixed(Some(HashMap::from([(5, "A".to_string())])));
     let rows = agent_sessions_with(&root, &table).unwrap();
     assert!(rows.iter().all(|row| row.session_id != "dup"), "{rows:?}");
+}
+
+#[test]
+fn repeated_prompt_id_does_not_bump_last_prompt_at_and_still_moves_done_to_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let first = AgentEvent {
+        prompt_id: Some("user-step:0".to_string()),
+        ..event(
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("Start".to_string()),
+            },
+            T0,
+        )
+    };
+    record_agent_event_with(root, &first, &no_processes()).unwrap();
+    let row = read(root, "s1");
+    assert_eq!(row.last_prompt_at, Some(T0));
+    assert_eq!(row.last_prompt_id.as_deref(), Some("user-step:0"));
+
+    record_agent_event_with(root, &said("Finished.", T0 + 5), &no_processes()).unwrap();
+    assert_eq!(read(root, "s1").status, Some(AgentStatus::Done));
+
+    // Re-fired PreInvocation with the same user-step moves status back to Running without moving
+    // last_prompt_at.
+    let refired = AgentEvent {
+        at: T0 + 10,
+        ..first
+    };
+    record_agent_event_with(root, &refired, &no_processes()).unwrap();
+    let row = read(root, "s1");
+    assert_eq!(row.status, Some(AgentStatus::Running));
+    assert_eq!(row.last_prompt_at, Some(T0));
+    assert_eq!(row.last_prompt_id.as_deref(), Some("user-step:0"));
+
+    // A new step index with the same prompt text updates both last_prompt_at and last_prompt_id.
+    let second = AgentEvent {
+        prompt_id: Some("user-step:6".to_string()),
+        ..event(
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("Start".to_string()),
+            },
+            T0 + 20,
+        )
+    };
+    record_agent_event_with(root, &second, &no_processes()).unwrap();
+    let row = read(root, "s1");
+    assert_eq!(row.last_prompt_at, Some(T0 + 20));
+    assert_eq!(row.last_prompt_id.as_deref(), Some("user-step:6"));
+
+    // Blank prompt_id values are treated as absent, matching `record_talk`.
+    let blank = AgentEvent {
+        prompt_id: Some("   ".to_string()),
+        ..event(
+            HookEvent::UserPromptSubmit {
+                typed: true,
+                prompt: Some("Again".to_string()),
+            },
+            T0 + 30,
+        )
+    };
+    record_agent_event_with(root, &blank, &no_processes()).unwrap();
+    let row = read(root, "s1");
+    assert_eq!(row.last_prompt_at, Some(T0 + 30));
+    assert_eq!(row.last_prompt_id.as_deref(), Some("user-step:6"));
 }

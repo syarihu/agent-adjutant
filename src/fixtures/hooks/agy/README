@@ -13,6 +13,7 @@ Hook and status-line payloads Antigravity CLI (`agy`) sends to `adj hook agy`, r
     stop.json                      Stop (NO_TOOL_CALL)
     stop-error.json                Stop (ERROR, non-empty error)
     status-line.json               statusLine JSON piped to `adj hook agy --status-line`
+    transcript_full.jsonl          transcript_full.jsonl (USER_INPUT, PLANNER_RESPONSE, GENERIC, SYSTEM_MESSAGE)
 
 The hook fixtures match the payloads recorded from Antigravity CLI 1.5.25, with neutral
 values (`/work/repo`, fixed UUIDs). `status-line.json` follows Antigravity CLI's status line

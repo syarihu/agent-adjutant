@@ -36,6 +36,11 @@ const SHOWN_CHARS: usize = 80;
 /// turn sits at the tail, and reading a bounded suffix keeps every tool hook fast.
 const TRANSCRIPT_TAIL_BYTES: usize = 1024 * 1024;
 
+/// How much of an Antigravity (`transcript_full.jsonl`) transcript is read from its end. Individual
+/// tool-output (`GENERIC`) lines routinely exceed 30 KiB and can grow much larger, so agy gets a
+/// wider suffix cap than Claude Code while keeping every hook bounded.
+const AGY_TRANSCRIPT_TAIL_BYTES: usize = 2 * 1024 * 1024;
+
 /// Process basenames considered an Antigravity agent when walking ancestors from `adj hook agy`.
 const AGY_PROCESS_NAMES: [&str; 2] = ["agy", "antigravity"];
 
@@ -248,6 +253,7 @@ fn claude_event(
             .filter(|pid| *pid > 0),
         config_dir: Some(config_dir),
         turn_texts,
+        prompt_id: None,
         at,
     })
 }
@@ -301,6 +307,7 @@ fn codex_event(
         pid: None,
         config_dir: Some(config_dir),
         turn_texts: Vec::new(),
+        prompt_id: None,
         at,
     })
 }
@@ -375,13 +382,19 @@ fn agy_event(
     }
     let name = text(payload, "hookEventName").ok_or("the payload has no hookEventName")?;
     let is_subagent = agent_id.is_some();
+    let mut prompt_id = None;
     let hook = match name.as_str() {
         "SessionStart" => match is_subagent {
             true => HookEvent::SubagentStart,
             false => HookEvent::SessionStart,
         },
         "PreInvocation" => {
-            let prompt = (!is_subagent).then(|| agy_user_prompt(payload)).flatten();
+            let (prompt, id) = if is_subagent {
+                (None, None)
+            } else {
+                agy_user_prompt_from_transcript(payload)
+            };
+            prompt_id = id;
             HookEvent::UserPromptSubmit {
                 typed: prompt.is_some(),
                 prompt,
@@ -416,6 +429,15 @@ fn agy_event(
         },
         _ => HookEvent::Other(name),
     };
+    let turn_texts = match (&hook, is_subagent, text(payload, "transcriptPath")) {
+        (HookEvent::Stop { message }, false, Some(path)) => {
+            agy_transcript_turn_texts(Path::new(&path), message.is_some(), message.as_deref())
+        }
+        (HookEvent::PostToolUse | HookEvent::PostToolUseFailure, false, Some(path)) => {
+            agy_transcript_turn_texts(Path::new(&path), false, None)
+        }
+        _ => Vec::new(),
+    };
     let cwd = text(payload, "cwd").or_else(|| {
         payload
             .get("workspacePaths")
@@ -436,7 +458,8 @@ fn agy_event(
         summary: agy_tool_summary(payload),
         pid: pid.filter(|pid| *pid > 0),
         config_dir: Some(config_dir),
-        turn_texts: Vec::new(),
+        turn_texts,
+        prompt_id,
         at,
     })
 }
@@ -533,6 +556,7 @@ fn claude_status_line(payload: &Value, at: i64) -> Result<Option<AgentEvent>, St
         pid: None,
         config_dir: None,
         turn_texts: Vec::new(),
+        prompt_id: None,
         at,
     }))
 }
@@ -618,6 +642,7 @@ fn agy_status_line(
         pid: pid.filter(|pid| *pid > 0),
         config_dir: Some(config_dir),
         turn_texts: Vec::new(),
+        prompt_id: None,
         at,
     }))
 }
@@ -708,15 +733,92 @@ fn user_prompt(payload: &Value) -> Option<String> {
 /// The prompt an Antigravity `PreInvocation` starts a turn with: `invocationNum == 0`
 /// (subsequent model calls inside the same turn carry `1, 2, ...` with the old `lastUserInput`)
 /// and `lastUserInput` is present and not a wake line, trimmed and cut at `LAST_MESSAGE_WHOLE_CHARS`.
-fn agy_user_prompt(payload: &Value) -> Option<String> {
+///
+/// When a readable `transcriptPath` contains recognized Antigravity entries, the latest
+/// `USER_EXPLICIT` / `USER_INPUT` entry's `step_index` is returned as `user-step:<n>` so a
+/// re-fired `PreInvocation` (for example after a `SYSTEM_MESSAGE` or `Stop` continuation) is
+/// recognised as the same prompt rather than a new one, while sending the same text twice produces
+/// two distinct `step_index` values. If the transcript is valid Antigravity JSONL but holds no
+/// `USER_INPUT` in the bounded tail, returns `(None, None)` rather than re-emitting an old
+/// `lastUserInput` (favoring no duplicate start rows over recovering an unflushed new prompt after
+/// more than 2 MiB of output in one turn). If the transcript is behind `initialNumSteps` and its
+/// latest `<USER_REQUEST>` differs from `lastUserInput`, the prompt is returned without an id so
+/// an unflushed new prompt is not suppressed; an identical prompt text sent while the transcript
+/// still lags cannot be distinguished from a lagging `SYSTEM_MESSAGE` re-fire and reuses the
+/// previous `step_index`. Missing, unreadable, empty, or unknown-format transcripts fall back to
+/// `(Some(prompt), None)` without failing the hook.
+fn agy_user_prompt_from_transcript(payload: &Value) -> (Option<String>, Option<String>) {
     if payload.get("invocationNum").and_then(Value::as_u64) != Some(0) {
-        return None;
+        return (None, None);
     }
-    let prompt = text(payload, "lastUserInput").filter(|prompt| !is_wake_line(prompt))?;
-    Some(registry::cut_last_message(
-        prompt.trim(),
-        LAST_MESSAGE_WHOLE_CHARS,
-    ))
+    let Some(raw_prompt) = text(payload, "lastUserInput").filter(|prompt| !is_wake_line(prompt))
+    else {
+        return (None, None);
+    };
+    let prompt = registry::cut_last_message(raw_prompt.trim(), LAST_MESSAGE_WHOLE_CHARS);
+    let Some(path) = text(payload, "transcriptPath") else {
+        return (Some(prompt), None);
+    };
+    let Some(tail) = read_transcript_tail(Path::new(&path), AGY_TRANSCRIPT_TAIL_BYTES) else {
+        return (Some(prompt), None);
+    };
+    let entries: Vec<Value> = tail
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    if !entries.iter().any(is_agy_transcript_entry) {
+        return (Some(prompt), None);
+    }
+    let Some(last_user) = entries.iter().rev().find(|entry| is_agy_user_entry(entry)) else {
+        return (None, None);
+    };
+    let Some(step_index) = last_user.get("step_index").and_then(Value::as_u64) else {
+        return (Some(prompt), None);
+    };
+    let max_step = entries
+        .iter()
+        .filter_map(|entry| entry.get("step_index").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(step_index);
+    let initial_num_steps = payload.get("initialNumSteps").and_then(Value::as_u64);
+    let lagging = initial_num_steps.is_some_and(|n| max_step.saturating_add(1) < n);
+    if lagging {
+        let content_matches = last_user
+            .get("content")
+            .and_then(Value::as_str)
+            .map(unwrap_agy_user_request)
+            .is_some_and(|inner| {
+                registry::cut_last_message(inner, LAST_MESSAGE_WHOLE_CHARS) == prompt
+            });
+        if !content_matches {
+            return (Some(prompt), None);
+        }
+    }
+    (Some(prompt), Some(format!("user-step:{step_index}")))
+}
+
+fn is_agy_transcript_entry(value: &Value) -> bool {
+    value.get("source").and_then(Value::as_str).is_some()
+        && value.get("type").and_then(Value::as_str).is_some()
+        && value.get("step_index").and_then(Value::as_u64).is_some()
+}
+
+fn is_agy_user_entry(value: &Value) -> bool {
+    value.get("source").and_then(Value::as_str) == Some("USER_EXPLICIT")
+        && value.get("type").and_then(Value::as_str) == Some("USER_INPUT")
+}
+
+/// Extract the text inside `<USER_REQUEST>...</USER_REQUEST>` when present in an Antigravity
+/// `USER_INPUT` entry's `content` (which wraps user text and appends `<ADDITIONAL_METADATA>` etc.).
+fn unwrap_agy_user_request(content: &str) -> &str {
+    if let Some(rest) = content
+        .find("<USER_REQUEST>")
+        .map(|start| &content[start + "<USER_REQUEST>".len()..])
+        && let Some(end) = rest.find("</USER_REQUEST>")
+    {
+        return rest[..end].trim();
+    }
+    content.trim()
 }
 
 /// A string key, with blank the same as absent.
@@ -843,19 +945,19 @@ fn first_line(text: &str) -> String {
         .collect()
 }
 
-/// Read at most `TRANSCRIPT_TAIL_BYTES` from the end of `path` as UTF-8 text. When the read did
-/// not start at byte 0, drop the first (partial) line.
+/// Read at most `cap` bytes from the end of `path` as UTF-8 text. When the read did not start
+/// at byte 0, drop the first (partial) line.
 /// Bytes that are not UTF-8 (such as a line still being written, cut inside a character) are
 /// replaced, so only the line holding them fails to parse. Returns `None` for missing,
 /// non-regular or unreadable files.
-fn read_transcript_tail(path: &Path) -> Option<String> {
+fn read_transcript_tail(path: &Path, cap: usize) -> Option<String> {
     // Not a FIFO or a device: opening one could block the hook that asked.
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
     }
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    let cap = TRANSCRIPT_TAIL_BYTES as u64;
+    let cap = cap as u64;
     // One byte before the tail too: when that byte ends a line, the tail's first line is whole and
     // dropping through the first line break keeps it.
     let start = len.saturating_sub(cap + 1);
@@ -922,7 +1024,7 @@ fn claude_transcript_turn_texts(
     drop_final_message: bool,
     final_text: Option<&str>,
 ) -> Vec<TurnText> {
-    let Some(tail) = read_transcript_tail(path) else {
+    let Some(tail) = read_transcript_tail(path, TRANSCRIPT_TAIL_BYTES) else {
         return Vec::new();
     };
     let entries: Vec<Value> = tail
@@ -1028,6 +1130,66 @@ fn claude_transcript_turn_texts(
     }
 
     collected.into_iter().map(|(_, item)| item).collect()
+}
+
+/// Collect the assistant `PLANNER_RESPONSE` texts of the current turn from the tail of an
+/// Antigravity `transcript_full.jsonl`. Tool-call-only rows lack `content` and are skipped;
+/// `thinking` is never emitted. Each text carries `id` from `step_index` as `step:<n>` when
+/// present so repeated tool/stop reads never duplicate it.
+///
+/// When `drop_final_message` is true (only when a `Stop` payload actually carries
+/// `lastAssistantMessage` / `last_assistant_message`), the last collected text is omitted if it
+/// matches `final_text`. On current Antigravity versions `Stop` carries no assistant message, so
+/// `drop_final_message` is false and the turn's final reply is kept here.
+fn agy_transcript_turn_texts(
+    path: &Path,
+    drop_final_message: bool,
+    final_text: Option<&str>,
+) -> Vec<TurnText> {
+    let Some(tail) = read_transcript_tail(path, AGY_TRANSCRIPT_TAIL_BYTES) else {
+        return Vec::new();
+    };
+    let entries: Vec<Value> = tail
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let start = entries
+        .iter()
+        .rposition(is_agy_user_entry)
+        .map_or(0, |pos| pos + 1);
+    let mut collected = Vec::new();
+    for entry in &entries[start..] {
+        if entry.get("source").and_then(Value::as_str) != Some("MODEL")
+            || entry.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE")
+        {
+            continue;
+        }
+        let Some(trimmed) = entry
+            .get("content")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let id = entry
+            .get("step_index")
+            .and_then(Value::as_u64)
+            .map(|idx| format!("step:{idx}"));
+        let at = entry
+            .get("created_at")
+            .and_then(Value::as_str)
+            .and_then(epoch_from_iso);
+        collected.push(TurnText {
+            id,
+            text: registry::cut_last_message(trimmed, LAST_MESSAGE_WHOLE_CHARS),
+            at,
+        });
+    }
+    if drop_final_message && collected.last().map(|item| item.text.as_str()) == final_text {
+        collected.pop();
+    }
+    collected
 }
 
 #[cfg(test)]
