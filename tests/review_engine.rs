@@ -575,3 +575,89 @@ fn a_review_model_that_is_not_an_object_is_said_in_the_output() {
             .contains("reviewModel is a number")
     );
 }
+
+#[test]
+fn an_agy_worker_uses_agy_without_claude_usage_or_claude_tuning() {
+    let config = with_review_tuning(
+        r#""reviewEngine": "auto", "reviewModel": {"claude": "sonnet"}, "reviewReasoningEffort": {"claude": "high"}"#,
+    )
+    .replace(
+        r#""defaults": { "ide": "code" }"#,
+        r#""defaults": { "ide": "code", "agentRunner": "agy --mode auto -i {prompt}" }"#,
+    );
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let n = now();
+    write_cache(
+        tmp.path(),
+        serde_json::json!({
+            "captured_at": n,
+            "five_hour": {"used_percentage": 95, "resets_at": n + 3600}
+        }),
+    );
+    let path = with_codex(tmp.path());
+
+    let out = review_engine(&fixture, tmp.path(), &path, true);
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["engine"], "agy");
+    assert_eq!(j["reason"], "own-agent");
+    assert_eq!(j["source"], "none");
+    assert!(j["cache"].is_null());
+    assert!(j["model"].is_null());
+    assert!(j["reasoningEffort"].is_null());
+    assert_eq!(j["refused"], serde_json::json!([]));
+    assert_eq!(
+        j["message"],
+        "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)"
+    );
+}
+
+#[test]
+fn explicit_agent_agy_overrides_runner_and_keeps_codex_pinned() {
+    let config = with_review_tuning(
+        r#""reviewEngine": "claude", "reviewModel": {"claude": "--bad"}, "reviewReasoningEffort": {"claude": "high"}"#,
+    );
+    let fixture = Fixture::new(&config);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = with_codex(tmp.path());
+
+    let out = fixture
+        .command(["review-engine", "--agent", "agy", "--json"])
+        .env("CLAUDE_CONFIG_DIR", tmp.path())
+        .env("CODEX_HOME", tmp.path().join("no-codex-home"))
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["engine"], "agy");
+    assert_eq!(j["reason"], "pinned");
+    assert_eq!(j["source"], "none");
+    assert!(j["cache"].is_null());
+    assert!(j["model"].is_null());
+    assert!(j["reasoningEffort"].is_null());
+    assert_eq!(j["refused"], serde_json::json!([]));
+    assert_eq!(
+        j["message"],
+        "reviewEngine is claude, so agy reviews this round with a fresh sub-agent"
+    );
+
+    let codex_config = with_review_tuning(
+        r#""reviewEngine": "codex", "reviewModel": {"codex": "gpt-5"}, "reviewReasoningEffort": {"codex": "high"}"#,
+    );
+    let codex_fixture = Fixture::new(&codex_config);
+    let out = codex_fixture
+        .command(["review-engine", "--agent", "agy", "--json"])
+        .env("CLAUDE_CONFIG_DIR", tmp.path())
+        .env("CODEX_HOME", tmp.path().join("no-codex-home"))
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["engine"], "codex");
+    assert_eq!(j["reason"], "pinned");
+    assert_eq!(j["model"], "gpt-5");
+    assert_eq!(j["reasoningEffort"], "high");
+}

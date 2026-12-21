@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::config::ReviewEngine;
 
-use crate::task::{NOW, Usage, Window};
+use crate::task::{NOW, Usage, Window, decide};
 
 #[test]
 fn a_cache_stamped_in_the_future_skips_the_check() {
@@ -123,4 +123,31 @@ fn the_message_for_a_codex_that_is_short_too_names_both_windows() {
         said(codex(None)),
         "5h is at 62%, but codex's 7d is at 80% too, so Claude reviews this round"
     );
+}
+
+#[test]
+fn the_message_for_an_agy_worker_says_agy_uses_its_own_subagent() {
+    let cache = Path::new("/cache");
+    assert_eq!(
+        message(Engine::Agy, &Reason::Pinned, "claude", cache, NOW),
+        "reviewEngine is claude, so agy reviews this round with a fresh sub-agent"
+    );
+    assert_eq!(
+        message(Engine::Agy, &Reason::OwnAgent, "auto", cache, NOW),
+        "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)"
+    );
+    assert_eq!(
+        message(Engine::Codex, &Reason::Pinned, "codex", cache, NOW),
+        "reviewEngine is codex, so codex reviews this round"
+    );
+}
+
+#[test]
+fn claude_review_tuning_is_not_returned_for_agy() {
+    let mut tunings = crate::kernel::config::ReviewTunings::default();
+    tunings.claude.model = Some("sonnet".to_string());
+    tunings.claude.reasoning_effort = Some("high".to_string());
+    tunings.claude.refused.push("bad value".to_string());
+    assert!(tunings.for_engine(Engine::Agy.as_str()).is_none());
+    assert!(tunings.for_engine(Engine::Claude.as_str()).is_some());
 }

@@ -7,20 +7,29 @@ use serde_json::json;
 use std::path::Path;
 
 use super::args::ReviewEngineArgs;
+use crate::infra::agent::Agent;
 use crate::infra::env::CODEX_HOME_ENV;
 use crate::infra::paths::{codex_home_from, home_dir};
 use crate::kernel::config::ReviewTuning;
+use crate::kernel::prompts::resolve_agent;
+use crate::kernel::runner::agent_from_runner;
 use crate::task::{
-    Engine, Reason, Usage, cache_path, decide, ledger_usage, newest_codex_limits, read_cache,
+    Engine, Reason, Usage, cache_path, decide_for, ledger_usage, newest_codex_limits, read_cache,
 };
 
 /// The one line the worker tells the user.
 fn message(engine: Engine, reason: &Reason, setting: &str, cache: &Path, now: i64) -> String {
     let cache_disp = cache.display();
     match reason {
+        Reason::Pinned if engine == Engine::Agy => {
+            format!("reviewEngine is {setting}, so agy reviews this round with a fresh sub-agent")
+        }
         Reason::Pinned => format!(
             "reviewEngine is {setting}, so {} reviews this round",
             engine.display_name()
+        ),
+        Reason::OwnAgent => format!(
+            "reviewEngine is {setting}, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)"
         ),
         Reason::Tripped(w) => {
             if let Some(r) = w.resets_at {
@@ -114,21 +123,28 @@ fn tuning_note(tuning: &ReviewTuning) -> String {
 pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
     let ctx = crate::registry::context_without_hub(args.repo.as_deref())?;
     let setting = &ctx.settings.review_engine;
+    let runner_agent = ctx.settings.agent_runner.as_deref().map(agent_from_runner);
+    let worker_agent = resolve_agent(args.agent.as_deref(), None, runner_agent.as_deref());
 
     let config_dir = crate::infra::paths::claude_config_dir();
     let cache = cache_path(&config_dir);
     let now = crate::infra::clock::now_secs();
-    // The ledger first; a ledger that cannot be read is the same as one with nothing to say.
-    let root = crate::registry::hook_state_root(std::env::current_dir().ok().as_deref());
-    let from_ledger = crate::registry::agent_sessions(&root)
-        .ok()
-        .and_then(|rows| ledger_usage(&rows, &config_dir, now));
-    let (usage, source) = match from_ledger {
-        Some(l) => (Usage::Ledger(l), "ledger"),
-        None => (read_cache(&cache), "cache"),
+    let (usage, source) = if worker_agent == Agent::Agy {
+        (Usage::Missing, "none")
+    } else {
+        // The ledger first; a ledger that cannot be read is the same as one with nothing to say.
+        let root = crate::registry::hook_state_root(std::env::current_dir().ok().as_deref());
+        let from_ledger = crate::registry::agent_sessions(&root)
+            .ok()
+            .and_then(|rows| ledger_usage(&rows, &config_dir, now));
+        match from_ledger {
+            Some(l) => (Usage::Ledger(l), "ledger"),
+            None => (read_cache(&cache), "cache"),
+        }
     };
-    let (engine, reason) = decide(
+    let (engine, reason) = decide_for(
         setting,
+        worker_agent,
         &usage,
         now,
         || crate::infra::shell::on_path("codex"),
@@ -179,7 +195,7 @@ pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
             "codexUsedPercentage": codex_used_percentage,
             "codexResetsAt": codex_resets_at,
             "source": source,
-            "cache": cache.to_string_lossy(),
+            "cache": (source != "none").then(|| cache.to_string_lossy().into_owned()),
             "message": text
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());

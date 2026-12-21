@@ -127,7 +127,12 @@ each record and at each phase change (§gate-answer). If `adj gate open` refuses
 | Research | A research agent (or the built-in `Explore` / `general-purpose`) | Dozens of files of exploration stay out of your context. Read-only |
 | Implementation plan | The built-in `Plan` | Read-only. A person approves the plan, so it has to come back to this session |
 | Implementation | **You** | You are already where the work belongs. Sub-agents only for mechanical bulk replacements and investigations whose tool output you do not want in your context |
+<!-- agent: claude -->
 | Self-review | A review agent (or `general-purpose`) / codex | Only an agent that does not know the implementation's reasoning avoids endorsing it. No `fork` |
+<!-- /agent -->
+<!-- agent: agy -->
+| Self-review | A fresh sub-agent (`invoke_subagent`) / codex | Only an agent that does not know the implementation's reasoning avoids endorsing it |
+<!-- /agent -->
 | Handling review | A triage agent (or `general-purpose`) → you | Collecting and classifying is routine; deciding what to address needs a person |
 | Talking to the user, reporting results | **This session** | Sub-agents cannot ask questions. Reports go to the user at this tab ("Where you stand") |
 | Cleaning up the worktree | The hub (asked in §done) | You cannot remove the worktree you stand in |
@@ -880,7 +885,7 @@ adj gate open --json <<'JSON'
 JSON
 ```
 
-- `reviewRounds` has one entry per round, with `engine` (`claude` / `codex`) and that round's
+- `reviewRounds` has one entry per round, with `engine` (`claude` / `agy` / `codex`) and that round's
   counts of valid must / want / scope and false positives. It is not `rounds` (the number of round
   trips with a person); do not mix them.
 - In `findings`, `severity` is `must` / `want` / `scope`, and `outcome` is `fixed` (fixed) /
@@ -1091,9 +1096,9 @@ The bullets below about stopping are for every other Stop at.
 Called from §self-review. One round = review → triage → sweep → fix. Run it **until it converges**. Do not stop
 after one re-review.
 
-### Severity vocabulary (shared by both engines)
+### Severity vocabulary (shared by all engines)
 
-Severity has these three levels. Whether a round goes to Claude or codex, **have it report in this
+Severity has these three levels. Whether a round goes to Claude, agy or codex, **have it report in this
 vocabulary** (say so in the prompt). If the vocabulary changes with the engine, the convergence check
 below misfires on one side.
 
@@ -1197,6 +1202,7 @@ The reasons for false positives can be reused. Offer to save them to lk (`lk add
 with Stop at `none` or `plan-only`, do not save, and list them in the final report.
 Later reviews, and codex reading lk directly, stop raising the same false positives.
 
+<!-- agent: claude -->
 ### Choosing the review engine (switching on 5h / 7d headroom)
 
 The loop eats tokens, so when either of Claude's rate limits (the 5-hour window or the 7-day window)
@@ -1204,7 +1210,7 @@ runs low, send **only the review** to codex. **Ask again at the start of every r
 rising while the loop runs:
 
 ```bash
-adj review-engine --json
+adj review-engine --json --agent claude
 ```
 
 It applies the `reviewEngine` setting (default `auto`) and, under `auto`, the rate-limit check, and
@@ -1225,6 +1231,31 @@ sections below say, and pass nothing for a `null`, so the reviewer runs on its o
 configured value adjutant refused is `null` too, and `refused` (also at the end of `message`) says
 why; do not pass the refused value by hand. `reasoningEffort` is not `reviewEffort`: `reviewEffort`
 stays what the prompt asks of the reviewer, on either engine.
+<!-- /agent -->
+<!-- agent: agy -->
+### Choosing the review engine
+
+For an agy worker, `reviewEngine: "codex"` still sends the review to codex, while `"claude"` and
+`"auto"` both use a fresh agy sub-agent (`invoke_subagent`). Under `"auto"`, Claude's 5-hour / 7-day
+usage is not checked, and `reviewModel` / `reviewReasoningEffort` configured under `claude` are not
+passed to agy. **Ask again at the start of every round**:
+
+```bash
+adj review-engine --json --agent agy
+```
+
+It answers with `engine` (`agy` or `codex`), `reason`, and `message`. Tell the user `message` as it
+is, then:
+
+- `engine: "codex"` → follow **Running a codex review** below.
+- `engine: "agy"` → follow **Running an agy review** below.
+- The command fails → tell the user what it printed, and go on with **Running an agy review** below.
+
+For `engine: "codex"`, `model` and `reasoningEffort` come from the repository's `reviewModel` and
+`reviewReasoningEffort` (or `null` when unset). Pass them as **Running a codex review** says; do not
+pass a refused value listed in `refused`. For `engine: "agy"`, both are `null`. `reasoningEffort` is
+not `reviewEffort`: `reviewEffort` stays what the prompt asks of the reviewer, on either engine.
+<!-- /agent -->
 
 #### Running a codex review
 
@@ -1250,6 +1281,7 @@ Say "report only, do not change the code" in the prompt, and **that severity mus
 must / want / scope** ("Severity vocabulary" above). When it is done, check that the worktree has
 not changed, to be safe (`git status --short`).
 
+<!-- agent: claude -->
 #### Running a Claude review
 
 Check the description of the `Agent` tool; leaving out `general-purpose` and triage agents (whose
@@ -1263,6 +1295,32 @@ With a `model`, pass it as the `Agent` tool's `model` parameter; with a `reasoni
 its `effort` parameter. The repository's config is the instruction to set them. Leave out whichever
 is `null`, and leave out one the tool does not take (a model name outside its list, or a tool with
 no `effort` parameter): run the review without it and tell the user which value could not be passed.
+<!-- /agent -->
+<!-- agent: agy -->
+#### Running an agy review
+
+Start a **fresh** sub-agent with `invoke_subagent` on every round (do not reuse a previous round's
+`conversationId` via `send_message`, so each round is an independent reader that sees only the
+current state):
+
+- `TypeName`: `"research"` (read-only tools for exploring the codebase and reading files).
+- `Role`: a short 2–5 word title for this reviewer (for example `"Self-review Diff Reviewer"`).
+- `Workspace`: leave unset (defaults to `"inherit"`, the current worktree; do not pass `"branch"` or
+  `"share"`).
+- `Model`: leave unset (defaults to `"inherit"`). Do not pass a Claude model name or values from
+  `reviewModel.claude` / `reviewReasoningEffort.claude`.
+- `Prompt`: include the diff (`git diff "$(git merge-base {base} HEAD)"`) and any untracked files
+  from `git status --short` (a `research` sub-agent runs in a read-only sandbox and may not be able
+  to run `git` against the worktree's parent `.git` directory), the base ref, the acceptance
+  criteria, `reviewEffort`, the false-positive list, and what was fixed in the latest round. If
+  the repository has `docs/review-checklist.md`, tell it to read it (including "Do not raise").
+  Do not explain why you implemented the change that way.
+
+Tell it "Report only, do not change any files" and "always return severity as must / want / scope"
+("Severity vocabulary" above). Do **not** start the `claude` command for self-review. Wait for the
+sub-agent's reply rather than polling in a loop. When it finishes, check that the worktree has not
+changed (`git status --short`).
+<!-- /agent -->
 - Whichever engine reviewed, **triage, sweep, the convergence check and the fixes stay with you**.
   Choosing the engine only changes "who reads the diff".
 

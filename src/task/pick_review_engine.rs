@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::CodexLimits;
+use crate::infra::agent::Agent;
 use crate::kernel::config::ReviewEngine;
 use crate::registry::{AgentSession, RateLimits, RateWindow};
 
@@ -24,6 +25,7 @@ const CACHE_FILE: &str = "rate-limit-cache.json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     Claude,
+    Agy,
     Codex,
 }
 
@@ -31,6 +33,7 @@ impl Engine {
     pub fn as_str(self) -> &'static str {
         match self {
             Engine::Claude => "claude",
+            Engine::Agy => "agy",
             Engine::Codex => "codex",
         }
     }
@@ -38,6 +41,7 @@ impl Engine {
     pub fn display_name(self) -> &'static str {
         match self {
             Engine::Claude => "Claude",
+            Engine::Agy => "agy",
             Engine::Codex => "codex",
         }
     }
@@ -55,6 +59,9 @@ pub struct Window {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
     Pinned,
+    /// An agy worker under `auto`: its own sub-agent does not spend Claude's usage windows, so
+    /// no rate-limit check is run.
+    OwnAgent,
     Tripped(Window),
     CodexMissing(Window),
     /// Claude's window tripped, but so did one of codex's: switching would not help.
@@ -82,6 +89,7 @@ impl Reason {
     pub fn code(&self) -> &'static str {
         match self {
             Reason::Pinned => "pinned",
+            Reason::OwnAgent => "own-agent",
             Reason::Tripped(_) => "tripped",
             Reason::CodexMissing(_) => "codex-missing",
             Reason::CodexTripped { .. } => "codex-tripped",
@@ -257,6 +265,7 @@ fn judge(
 /// and `codex_usage` only when one has and codex is on PATH.
 /// Err only for a `reviewEngine` value that is not auto / claude / codex; the message shows
 /// the value as it was configured.
+#[cfg(test)]
 pub fn decide(
     setting: &ReviewEngine,
     usage: &Usage,
@@ -264,9 +273,47 @@ pub fn decide(
     codex_on_path: impl FnOnce() -> bool,
     codex_usage: impl FnOnce() -> Option<CodexLimits>,
 ) -> Result<(Engine, Reason), String> {
+    decide_for(
+        setting,
+        Agent::Claude,
+        usage,
+        now,
+        codex_on_path,
+        codex_usage,
+    )
+}
+
+/// Like `decide`, taking the asking worker's agent. For an agy worker, `codex` still pins codex,
+/// while `claude` and `auto` both pick agy's own sub-agent without checking Claude's usage windows
+/// or calling `codex_on_path` / `codex_usage`.
+/// Err only for a `reviewEngine` value that is not auto / claude / codex; the message shows
+/// the value as it was configured.
+pub fn decide_for(
+    setting: &ReviewEngine,
+    worker_agent: Agent,
+    usage: &Usage,
+    now: i64,
+    codex_on_path: impl FnOnce() -> bool,
+    codex_usage: impl FnOnce() -> Option<CodexLimits>,
+) -> Result<(Engine, Reason), String> {
+    if let ReviewEngine::Other(text) = setting {
+        return Err(format!(
+            "reviewEngine is {text}; it takes \"auto\", \"claude\" or \"codex\""
+        ));
+    }
+    if matches!(setting, ReviewEngine::Codex) {
+        return Ok((Engine::Codex, Reason::Pinned));
+    }
+    if worker_agent == Agent::Agy {
+        return Ok(match setting {
+            ReviewEngine::Claude => (Engine::Agy, Reason::Pinned),
+            ReviewEngine::Auto => (Engine::Agy, Reason::OwnAgent),
+            ReviewEngine::Codex | ReviewEngine::Other(_) => unreachable!(),
+        });
+    }
     match setting {
         ReviewEngine::Claude => Ok((Engine::Claude, Reason::Pinned)),
-        ReviewEngine::Codex => Ok((Engine::Codex, Reason::Pinned)),
+        ReviewEngine::Codex | ReviewEngine::Other(_) => unreachable!(),
         ReviewEngine::Auto => match usage {
             Usage::Missing => Ok((Engine::Claude, Reason::CacheMissing)),
             Usage::Broken => Ok((Engine::Claude, Reason::CacheBroken)),
@@ -323,9 +370,6 @@ pub fn decide(
                 ))
             }
         },
-        ReviewEngine::Other(text) => Err(format!(
-            "reviewEngine is {text}; it takes \"auto\", \"claude\" or \"codex\""
-        )),
     }
 }
 
