@@ -640,14 +640,15 @@ fn hub_restart_of_a_parent_hub_with_an_unknown_key_stops_nothing() {
     let tmux = FakeTmux::new(&fixture);
     let sleeper = Sleeper::new();
     // A record that carries no key, under a name the key cannot be read back from.
-    let record = fixture.state.join("hubs").join("oddstem.json");
+    let slug = "acme-widget-v1-2-d2937366c5db99fb";
+    let record = fixture.state.join("hubs").join(format!("{slug}.json"));
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(
         &record,
         serde_json::json!({
             "pid": sleeper.pid(),
             "psStarted": ps_started(sleeper.pid()),
-            "hubName": "hub-oddstem",
+            "hubName": format!("hub-{slug}"),
             "cwd": fixture.repo.to_str().unwrap(),
             "terminal": {"backend": "tmux", "socket": "scratch", "pane": "%3"},
         })
@@ -664,7 +665,7 @@ fn hub_restart_of_a_parent_hub_with_an_unknown_key_stops_nothing() {
     .unwrap();
     let resident = resident_with_tmux(&fixture, &tmux, Some(sleeper.pid()));
 
-    let (status, body) = resident.post(&format!("/b/{SLUG}/api/hubs/hub-oddstem/restart"), "{}");
+    let (status, body) = resident.post(&format!("/b/{SLUG}/api/hubs/hub-{slug}/restart"), "{}");
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("key of this hub is not known"), "{body}");
     assert!(!tmux.logged().contains("kill-pane"), "{}", tmux.logged());
@@ -863,12 +864,13 @@ fn a_hub_whose_key_needs_percent_encoding_can_be_named_from_the_board() {
     let fixture = Fixture::new(QUIET);
     // A parent-task hub whose key has a space, a slash and letters that are not ASCII, known to
     // the board only through its record.
-    let record = fixture.state.join("hubs").join("acme-widget-kt-1.json");
+    let slug = "acme-widget--x-b0d78c2a0817adf3";
+    let record = fixture.state.join("hubs").join(format!("{slug}.json"));
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(
         &record,
         serde_json::json!({
-            "hubName": "adjutant-acme-widget-kt-1",
+            "hubName": format!("adjutant-{slug}"),
             "cwd": fixture.repo.to_str().unwrap(),
             "hub": "親 キー/x",
         })

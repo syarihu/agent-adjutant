@@ -65,7 +65,7 @@ pub fn all_repo_hubs_among_with(
                     (Ok(a), Ok(b)) if a == b
                 )
         });
-        if !cwd_matches {
+        if !cwd_matches || !record_belongs_to_repo(root, repo, &default_slug, &slug, &record) {
             continue;
         }
         let hub_name = record
@@ -222,4 +222,44 @@ pub fn all_repo_hubs_among_with(
     });
 
     result
+}
+
+/// Whether a hub record from `state_dir/hubs` belongs to `repo`.
+fn record_belongs_to_repo(
+    root: &Path,
+    repo: &crate::kernel::identity::RepoInfo,
+    default_slug: &str,
+    slug: &str,
+    record: &crate::registry::HubRecord,
+) -> bool {
+    if slug == default_slug || slug == repo.slug {
+        return true;
+    }
+    if let Some(key) = record
+        .hub
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        return crate::kernel::identity::slug_for(&repo.nwo, Some(key)) == slug;
+    }
+    // A record without `hub` is either another repository's default hub sharing this
+    // checkout or a legacy parent-task hub written before records carried the key.
+    match crate::registry::hub_session_checked(root, slug) {
+        Ok(Some(saved)) => {
+            if let Some(nwo) = saved.nwo {
+                return nwo.eq_ignore_ascii_case(&repo.nwo);
+            }
+            if let Some(key) = saved.hub {
+                return crate::kernel::identity::slug_for(&repo.nwo, Some(&key)) == slug;
+            }
+        }
+        Err(_) => return false,
+        Ok(None) => {}
+    }
+    match crate::registry::address_checked(root, slug) {
+        Ok(Some(address)) => address.nwo.eq_ignore_ascii_case(&repo.nwo),
+        Ok(None) => crate::kernel::identity::slug_matches_repo(&repo.nwo, slug),
+        Err(_) => false,
+    }
 }

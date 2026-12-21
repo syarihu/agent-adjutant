@@ -447,6 +447,40 @@ pub fn hub_key_from_slug(nwo: &str, slug: &str) -> Option<String> {
     (slug_for(nwo, Some(tail)) == slug).then(|| tail.to_string())
 }
 
+/// Whether `slug` has the shape `slug_for(nwo, _)` produces: `{readable(nwo)}-{16 hex}` or
+/// `{readable(nwo)}-{readable(hub)}-{16 hex}`.
+///
+/// This cannot tell a repository's own parent-task hub from another repository whose readable
+/// name matches `{readable(nwo)}` or shares `{readable(nwo)}-` as a prefix (for example
+/// `acme/foo_bar` vs `acme/foo-bar`, or `acme/app` vs `acme/app-extra`), so callers should prefer
+/// a recorded `hub` key, saved session `nwo`, or board address `nwo` when one is available.
+pub fn slug_matches_repo(nwo: &str, slug: &str) -> bool {
+    let base = readable(nwo);
+    if base.is_empty() {
+        return false;
+    }
+    let Some(rest) = slug.strip_prefix(&base).and_then(|r| r.strip_prefix('-')) else {
+        return false;
+    };
+    let digest = match rest.rsplit_once('-') {
+        Some((tail, digest)) => {
+            if tail.is_empty()
+                || !tail
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return false;
+            }
+            digest
+        }
+        None => rest,
+    };
+    digest.len() == 16
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
 /// The half of a slug a person recognises: lowercase, `.` `_` `/` collapsed to `-`, and
 /// everything else dropped.
 fn readable(text: &str) -> String {
