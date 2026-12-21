@@ -31,8 +31,8 @@ pub struct PaneScreen {
 ///
 /// `-u` for the reason `tmux_window_home_script` gives: without a UTF-8 locale tmux rewrites
 /// every non-ASCII character it prints to `_`, and the prompt glyph is one. `-e` keeps the
-/// attributes, because the only thing telling an agent's placeholder text from typed text is
-/// that the placeholder is drawn faint. `-J` joins rows the terminal wrapped.
+/// attributes, because Claude draws its empty-prompt placeholder faint (while agy 1.6.1's is told
+/// apart by its wording and cursor position). `-J` joins rows the terminal wrapped.
 pub fn tmux_capture_script(socket: Option<&str>, pane_id: &str) -> String {
     let prefix = tmux_cmd_prefix(socket).replacen("tmux", "tmux -u", 1);
     let pane_q = sh_quote(pane_id);

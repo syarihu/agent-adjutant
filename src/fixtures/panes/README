@@ -62,3 +62,12 @@ plain English or the placeholder line; what the prompts and quotes say is as sen
 
 When an agent release changes how it draws these, capture the screen again the same way
 rather than editing the files by hand.
+
+Constructed fixtures (prompt line and cursor position from a live agy 1.6.1 capture, surrounding
+screen from the Antigravity CLI 1.2.6 captures):
+
+    agy-idle-auto-hint              built from agy-idle.txt with the prompt line replaced by the
+                                    --mode auto placeholder hint line (including its SGR escapes:
+                                    \x1b[38;5;111m>\x1b[39m \x1b[38;5;109m...) and cursor_x=2
+                                    measured from a live agy 1.6.1 pane
+    agy-idle-after-turn-auto-hint   built from agy-idle-after-turn.txt the same way
