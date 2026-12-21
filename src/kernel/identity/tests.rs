@@ -485,6 +485,39 @@ fn the_review_hub_refuses_a_repository() {
     assert!(err.contains("no repository"), "{err}");
 }
 
+#[test]
+fn slug_matches_repo_accepts_default_and_parent_slugs_only() {
+    assert!(slug_matches_repo("acme/app", &slug_for("acme/app", None)));
+    assert!(slug_matches_repo(
+        "acme/app",
+        &slug_for("acme/app", Some("WID-12"))
+    ));
+    assert!(slug_matches_repo(
+        "acme/app",
+        &slug_for("acme/app", Some("v1.2"))
+    ));
+    assert!(!slug_matches_repo(
+        "acme/app",
+        &slug_for("acme/other", None)
+    ));
+    assert!(!slug_matches_repo(
+        "acme/app",
+        &slug_for("acme/other", Some("WID-12"))
+    ));
+    assert!(!slug_matches_repo("acme/app", "acme-app"));
+    assert!(!slug_matches_repo("acme/app", "acme-app-0123456789abcde"));
+    assert!(!slug_matches_repo("acme/app", "acme-app--0123456789abcdef"));
+    assert!(!slug_matches_repo(
+        "acme/app",
+        "acme-app-FOO_BAR!-0123456789abcdef"
+    ));
+    assert!(!slug_matches_repo(
+        "acme/app",
+        "acme-app-0123456789abcdef".to_uppercase().as_str()
+    ));
+    assert!(!slug_matches_repo("", "acme-app-0123456789abcdef"));
+}
+
 fn one_worktree(path: &str) -> Vec<Worktree> {
     vec![Worktree {
         path: path.to_string(),

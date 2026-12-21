@@ -5,12 +5,26 @@ use super::*;
 use serde_json::Map;
 
 pub(crate) fn served(root: &Path, repo: &crate::kernel::identity::RepoInfo) -> Option<Served> {
-    let resident = live_resident(root).map(|(_, port)| port);
-    if resident.is_some() {
-        // Told where the repository is, so that the board this answers with can be opened.
-        note_board(root, repo);
-    }
+    let resident = live_resident(root)
+        .filter(|_| note_board_for_lookup(root, repo))
+        .map(|(_, port)| port);
     prefer(resident, dashboards_running(root, &repo.slug))
+}
+
+/// Note `repo` in the address book on a lookup and report whether the resident can serve it.
+///
+/// When `repo.nwo` came from `--repo`, the checkout's `origin` must confirm it before writing
+/// to the address book; otherwise an existing address is left alone (still served) and a
+/// missing one stays unnoted (not served, so callers are not handed a dead board URL).
+fn note_board_for_lookup(root: &Path, repo: &crate::kernel::identity::RepoInfo) -> bool {
+    if repo.nwo_source == "argument" {
+        let (actual_nwo, actual_source) = crate::kernel::identity::name_with_owner(&repo.main);
+        if actual_source != "origin" || !actual_nwo.eq_ignore_ascii_case(&repo.nwo) {
+            return address_of(root, &repo.slug).is_some();
+        }
+    }
+    note_board(root, repo);
+    true
 }
 
 fn live_record(root: &Path, slug: &str) -> Option<(u32, u16)> {
@@ -188,6 +202,17 @@ pub(crate) fn address_of(root: &Path, slug: &str) -> Option<Address> {
     (Path::new(&address.main).is_dir()
         && crate::kernel::identity::slug_for(&address.nwo, address.hub.as_deref()) == slug)
         .then_some(address)
+}
+
+/// Read one entry of the address book, returning `Ok(None)` when absent or stale and `Err` when
+/// the file cannot be read or validated.
+pub(crate) fn address_checked(root: &Path, slug: &str) -> Result<Option<Address>, String> {
+    let path = boards_dir(root).join(format!("{slug}.json"));
+    match path.symlink_metadata() {
+        Ok(_) => checked_address(&path, slug),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
 }
 
 /// Every board the address book names, by slug.

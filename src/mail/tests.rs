@@ -1593,3 +1593,231 @@ fn a_wake_that_is_held_announces_only_when_asked_to() {
     wake_worker(&ctx, worktree.path(), "[checkpoint] x", true, true);
     assert!(marker.exists(), "the delivery's own wake announces");
 }
+
+#[test]
+fn another_repos_running_hub_sharing_the_checkout_is_not_listed_as_a_parent_hub() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let checkout = tempfile::tempdir().unwrap();
+    let main_path = checkout.path().to_string_lossy().to_string();
+
+    // Repository A is unregistered and its hub is running in its checkout.
+    let slug_a = crate::kernel::identity::slug_for("acme/alpha", None);
+    let hub_name_a = crate::kernel::identity::hub_name("acme/alpha", None).unwrap();
+    let repo_a = crate::kernel::identity::RepoInfo {
+        main: main_path.clone(),
+        nwo: "acme/alpha".to_string(),
+        repo: "alpha".to_string(),
+        hub: None,
+        slug: slug_a.clone(),
+        hub_name: hub_name_a.clone(),
+        nwo_source: "origin",
+    };
+    write_json(
+        &hub_record_path(&root, &slug_a),
+        &json!({
+            "hubName": hub_name_a,
+            "cwd": main_path,
+            "pid": std::process::id(),
+            "psStarted": crate::registry::ps_started(std::process::id()),
+            "nameInCommand": false,
+        }),
+    )
+    .unwrap();
+    save_hub_session(
+        &root,
+        &slug_a,
+        "acme/alpha",
+        None,
+        &hub_name_a,
+        "sess-alpha",
+        None,
+    )
+    .unwrap();
+    crate::registry::note_board(&root, &repo_a);
+
+    // Repository B (same owner) is stopped, and its board address points at A's checkout.
+    let slug_b = crate::kernel::identity::slug_for("acme/beta", None);
+    let hub_name_b = crate::kernel::identity::hub_name("acme/beta", None).unwrap();
+    let repo_b = crate::kernel::identity::RepoInfo {
+        main: main_path.clone(),
+        nwo: "acme/beta".to_string(),
+        repo: "beta".to_string(),
+        hub: None,
+        slug: slug_b.clone(),
+        hub_name: hub_name_b.clone(),
+        nwo_source: "argument",
+    };
+    save_hub_session(
+        &root,
+        &slug_b,
+        "acme/beta",
+        None,
+        &hub_name_b,
+        "sess-beta",
+        None,
+    )
+    .unwrap();
+    crate::registry::note_board(&root, &repo_b);
+
+    // B sees only its own stopped hub; A's running hub does not leak in as a parent hub.
+    let hubs_b = all_repo_hubs(&root, &repo_b);
+    assert_eq!(hubs_b.len(), 1, "{hubs_b:?}");
+    assert_eq!(hubs_b[0].id, "hub");
+    assert!(!hubs_b[0].parent);
+    assert_eq!(hubs_b[0].slug, slug_b);
+    assert!(!hubs_b[0].state.present);
+
+    // A still sees its own running hub as the repository hub.
+    let hubs_a = all_repo_hubs(&root, &repo_a);
+    assert_eq!(hubs_a.len(), 1, "{hubs_a:?}");
+    assert_eq!(hubs_a[0].id, "hub");
+    assert!(!hubs_a[0].parent);
+    assert_eq!(hubs_a[0].slug, slug_a);
+    assert!(hubs_a[0].state.present);
+}
+
+#[test]
+fn a_prefix_overlapping_repos_hub_without_a_saved_session_is_not_listed() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let checkout = tempfile::tempdir().unwrap();
+    let main_path = checkout.path().to_string_lossy().to_string();
+
+    let slug_long = crate::kernel::identity::slug_for("acme/app-extra", None);
+    let hub_name_long = crate::kernel::identity::hub_name("acme/app-extra", None).unwrap();
+    let repo_long = crate::kernel::identity::RepoInfo {
+        main: main_path.clone(),
+        nwo: "acme/app-extra".to_string(),
+        repo: "app-extra".to_string(),
+        hub: None,
+        slug: slug_long.clone(),
+        hub_name: hub_name_long.clone(),
+        nwo_source: "origin",
+    };
+    write_json(
+        &hub_record_path(&root, &slug_long),
+        &json!({
+            "hubName": hub_name_long,
+            "cwd": main_path,
+        }),
+    )
+    .unwrap();
+    crate::registry::note_board(&root, &repo_long);
+
+    let repo_short = crate::kernel::identity::RepoInfo {
+        main: main_path,
+        nwo: "acme/app".to_string(),
+        repo: "app".to_string(),
+        hub: None,
+        slug: crate::kernel::identity::slug_for("acme/app", None),
+        hub_name: crate::kernel::identity::hub_name("acme/app", None).unwrap(),
+        nwo_source: "argument",
+    };
+    let hubs = all_repo_hubs(&root, &repo_short);
+    assert_eq!(hubs.len(), 1, "{hubs:?}");
+    assert_eq!(hubs[0].slug, repo_short.slug);
+    assert!(!hubs[0].parent);
+}
+
+#[test]
+fn a_foreign_parent_hub_record_sharing_the_checkout_is_not_listed() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let checkout = tempfile::tempdir().unwrap();
+    let main_path = checkout.path().to_string_lossy().to_string();
+
+    let foreign_parent = crate::kernel::identity::slug_for("acme/alpha", Some("WID-1"));
+    write_json(
+        &hub_record_path(&root, &foreign_parent),
+        &json!({
+            "hubName": format!("adjutant-{foreign_parent}"),
+            "cwd": main_path,
+            "hub": "WID-1",
+        }),
+    )
+    .unwrap();
+
+    let repo_beta = crate::kernel::identity::RepoInfo {
+        main: main_path,
+        nwo: "acme/beta".to_string(),
+        repo: "beta".to_string(),
+        hub: None,
+        slug: crate::kernel::identity::slug_for("acme/beta", None),
+        hub_name: crate::kernel::identity::hub_name("acme/beta", None).unwrap(),
+        nwo_source: "argument",
+    };
+    let hubs = all_repo_hubs(&root, &repo_beta);
+    assert_eq!(hubs.len(), 1, "{hubs:?}");
+    assert_eq!(hubs[0].slug, repo_beta.slug);
+}
+
+#[test]
+fn a_hub_with_an_unreadable_saved_session_is_not_claimed_by_another_repo() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let checkout = tempfile::tempdir().unwrap();
+    let main_path = checkout.path().to_string_lossy().to_string();
+
+    let slug_long = crate::kernel::identity::slug_for("acme/app-extra", None);
+    let hub_name_long = crate::kernel::identity::hub_name("acme/app-extra", None).unwrap();
+    write_json(
+        &hub_record_path(&root, &slug_long),
+        &json!({
+            "hubName": hub_name_long,
+            "cwd": main_path,
+        }),
+    )
+    .unwrap();
+    let session_path = crate::registry::hub_session_path(&root, &slug_long);
+    std::fs::create_dir_all(session_path.parent().unwrap()).unwrap();
+    std::fs::write(&session_path, "{ not json").unwrap();
+
+    let repo_short = crate::kernel::identity::RepoInfo {
+        main: main_path,
+        nwo: "acme/app".to_string(),
+        repo: "app".to_string(),
+        hub: None,
+        slug: crate::kernel::identity::slug_for("acme/app", None),
+        hub_name: crate::kernel::identity::hub_name("acme/app", None).unwrap(),
+        nwo_source: "argument",
+    };
+    let hubs = all_repo_hubs(&root, &repo_short);
+    assert_eq!(hubs.len(), 1, "{hubs:?}");
+    assert_eq!(hubs[0].slug, repo_short.slug);
+}
+
+#[test]
+fn a_hub_with_an_unreadable_board_address_is_not_claimed_by_another_repo() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let checkout = tempfile::tempdir().unwrap();
+    let main_path = checkout.path().to_string_lossy().to_string();
+
+    let slug_long = crate::kernel::identity::slug_for("acme/app-extra", None);
+    let hub_name_long = crate::kernel::identity::hub_name("acme/app-extra", None).unwrap();
+    write_json(
+        &hub_record_path(&root, &slug_long),
+        &json!({
+            "hubName": hub_name_long,
+            "cwd": main_path,
+        }),
+    )
+    .unwrap();
+    let board_path = crate::registry::boards_dir(&root).join(format!("{slug_long}.json"));
+    std::fs::create_dir_all(board_path.parent().unwrap()).unwrap();
+    std::fs::write(&board_path, "{ not json").unwrap();
+
+    let repo_short = crate::kernel::identity::RepoInfo {
+        main: main_path,
+        nwo: "acme/app".to_string(),
+        repo: "app".to_string(),
+        hub: None,
+        slug: crate::kernel::identity::slug_for("acme/app", None),
+        hub_name: crate::kernel::identity::hub_name("acme/app", None).unwrap(),
+        nwo_source: "argument",
+    };
+    let hubs = all_repo_hubs(&root, &repo_short);
+    assert_eq!(hubs.len(), 1, "{hubs:?}");
+    assert_eq!(hubs[0].slug, repo_short.slug);
+}

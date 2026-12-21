@@ -2446,3 +2446,100 @@ fn a_claimed_hub_record_says_what_it_was_started_on() {
     assert_eq!(record.agent(), Some("agy"));
     assert_eq!(record.runner(), Some("agy --mode auto -i {prompt}"));
 }
+
+#[test]
+fn served_does_not_point_an_argument_repo_at_another_repos_checkout() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let root = sandbox.state();
+    record_server(&root, 4577).unwrap();
+
+    let alpha_dir = tempfile::tempdir().unwrap();
+    crate::testing::init_repo(alpha_dir.path(), "main");
+    let out = crate::infra::git::git(
+        &[
+            "-C",
+            &alpha_dir.path().to_string_lossy(),
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/alpha.git",
+        ],
+        None,
+    )
+    .unwrap();
+    assert!(out.status.success());
+
+    let beta_dir = tempfile::tempdir().unwrap();
+    crate::testing::init_repo(beta_dir.path(), "main");
+    let out = crate::infra::git::git(
+        &[
+            "-C",
+            &beta_dir.path().to_string_lossy(),
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/beta.git",
+        ],
+        None,
+    )
+    .unwrap();
+    assert!(out.status.success());
+
+    // Passing `--repo acme/beta` while standing in `acme/alpha` must not record `alpha` for `beta`
+    // or report the resident server as serving an unnoted board.
+    let mismatched =
+        crate::kernel::identity::resolve_in(Some(alpha_dir.path()), Some("acme/beta"), None)
+            .unwrap();
+    assert_eq!(mismatched.nwo_source, "argument");
+    assert_eq!(served(&root, &mismatched), None);
+    assert!(address_of(&root, &mismatched.slug).is_none());
+
+    // A dirname-only checkout with no existing board entry must not write one either.
+    let plain_dir = tempfile::tempdir().unwrap();
+    crate::testing::init_repo(plain_dir.path(), "main");
+    let plain_arg =
+        crate::kernel::identity::resolve_in(Some(plain_dir.path()), Some("acme/beta"), None)
+            .unwrap();
+    assert_eq!(served(&root, &plain_arg), None);
+    assert!(address_of(&root, &mismatched.slug).is_none());
+
+    // Registering `acme/beta` from its own checkout works.
+    let beta_repo = crate::kernel::identity::resolve_in(Some(beta_dir.path()), None, None).unwrap();
+    assert_eq!(served(&root, &beta_repo), Some(Served::Resident(4577)));
+    let recorded = address_of(&root, &beta_repo.slug).unwrap();
+    assert_eq!(
+        Path::new(&recorded.main).canonicalize().unwrap(),
+        beta_dir.path().canonicalize().unwrap()
+    );
+
+    // Calling again with `--repo acme/beta` from `acme/alpha` must not overwrite `beta`.
+    assert_eq!(served(&root, &mismatched), Some(Served::Resident(4577)));
+    let still_beta = address_of(&root, &beta_repo.slug).unwrap();
+    assert_eq!(still_beta.main, recorded.main);
+
+    // A dirname-only checkout must not overwrite an existing address either.
+    assert_eq!(served(&root, &plain_arg), Some(Served::Resident(4577)));
+    assert_eq!(
+        address_of(&root, &beta_repo.slug).unwrap().main,
+        recorded.main
+    );
+
+    // Passing `--repo acme/beta` from `beta`'s own checkout repairs a corrupted address.
+    let beta_arg =
+        crate::kernel::identity::resolve_in(Some(beta_dir.path()), Some("acme/beta"), None)
+            .unwrap();
+    note_board(&root, &mismatched);
+    assert_eq!(
+        Path::new(&address_of(&root, &beta_repo.slug).unwrap().main)
+            .canonicalize()
+            .unwrap(),
+        alpha_dir.path().canonicalize().unwrap()
+    );
+    assert_eq!(served(&root, &beta_arg), Some(Served::Resident(4577)));
+    assert_eq!(
+        Path::new(&address_of(&root, &beta_repo.slug).unwrap().main)
+            .canonicalize()
+            .unwrap(),
+        beta_dir.path().canonicalize().unwrap()
+    );
+}
