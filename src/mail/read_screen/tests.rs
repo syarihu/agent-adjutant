@@ -15,6 +15,10 @@ fn fixture(name: &str) -> &'static str {
         "claude-question" => include_str!("../../fixtures/panes/claude-question.txt"),
         "claude-permission" => include_str!("../../fixtures/panes/claude-permission.txt"),
         "claude-menu" => include_str!("../../fixtures/panes/claude-menu.txt"),
+        "claude-354-menu" => include_str!("../../fixtures/panes/claude-354-menu.txt"),
+        "claude-354-narrow-menu" => {
+            include_str!("../../fixtures/panes/claude-354-narrow-menu.txt")
+        }
         "claude-narrow-working" => include_str!("../../fixtures/panes/claude-narrow-working.txt"),
         "claude-narrow-working-streaming" => {
             include_str!("../../fixtures/panes/claude-narrow-working-streaming.txt")
@@ -76,6 +80,8 @@ const FIXTURES: &[(Agent, &str, PaneState)] = &[
     (Agent::Claude, "claude-question", PaneState::Asking),
     (Agent::Claude, "claude-permission", PaneState::Asking),
     (Agent::Claude, "claude-menu", PaneState::Asking),
+    (Agent::Claude, "claude-354-menu", PaneState::Asking),
+    (Agent::Claude, "claude-354-narrow-menu", PaneState::Asking),
     (Agent::Claude, "claude-narrow-working", PaneState::Working),
     (
         Agent::Claude,
@@ -192,6 +198,20 @@ fn prompt_reading_from_captured_screens() {
 
     // Menus (trust dialogs) return None.
     assert!(pane_prompt(Agent::Claude, &parse_pane_screen(fixture("claude-menu"))).is_none());
+    assert!(
+        pane_prompt(
+            Agent::Claude,
+            &parse_pane_screen(fixture("claude-354-menu"))
+        )
+        .is_none()
+    );
+    assert!(
+        pane_prompt(
+            Agent::Claude,
+            &parse_pane_screen(fixture("claude-354-narrow-menu"))
+        )
+        .is_none()
+    );
     assert!(pane_prompt(Agent::Agy, &parse_pane_screen(fixture("agy-menu"))).is_none());
 
     // Idle and working screens return None.
@@ -324,6 +344,42 @@ fn the_trust_dialog_is_read_with_its_directory_and_where_the_pointer_is() {
     // Each agent's dialog is read by its own wording, and a generic agent's is not read.
     assert_eq!(trust_dialog(Agent::Agy, &claude), None);
     assert_eq!(trust_dialog(Agent::Generic, &claude), None);
+
+    let claude_354 = parse_pane_screen(fixture("claude-354-menu"));
+    assert_eq!(
+        trust_dialog(Agent::Claude, &claude_354),
+        Some(TrustDialog {
+            dir: "/private/tmp/review/acme+widget+1".to_string(),
+            spellings: vec!["/private/tmp/review/acme+widget+1".to_string()],
+            yes_pointed: false
+        })
+    );
+    assert_eq!(trust_dialog(Agent::Agy, &claude_354), None);
+    assert_eq!(trust_dialog(Agent::Generic, &claude_354), None);
+
+    let claude_354_yes = parse_pane_screen(&fixture("claude-354-menu").replace(
+        " ❯ No, exit\n   Yes, I trust this folder",
+        "   No, exit\n ❯ Yes, I trust this folder",
+    ));
+    assert_eq!(
+        trust_dialog(Agent::Claude, &claude_354_yes).map(|d| d.yes_pointed),
+        Some(true)
+    );
+
+    let claude_354_narrow = parse_pane_screen(fixture("claude-354-narrow-menu"));
+    assert_eq!(
+        trust_dialog(Agent::Claude, &claude_354_narrow),
+        Some(TrustDialog {
+            dir: "/private/tmp/review/acme+widget+1".to_string(),
+            spellings: vec![
+                "/private/tmp/review/acme+widget+1".to_string(),
+                "/private/tmp/review/acm e+widget+1".to_string(),
+            ],
+            yes_pointed: false
+        })
+    );
+    assert_eq!(trust_dialog(Agent::Agy, &claude_354_narrow), None);
+    assert_eq!(trust_dialog(Agent::Generic, &claude_354_narrow), None);
 }
 
 #[test]
@@ -339,7 +395,12 @@ fn no_other_captured_screen_is_a_trust_dialog() {
 
 #[test]
 fn the_trust_dialog_reads_the_same_through_escapes() {
-    for (agent, name) in [(Agent::Claude, "claude-menu"), (Agent::Agy, "agy-menu")] {
+    for (agent, name) in [
+        (Agent::Claude, "claude-menu"),
+        (Agent::Claude, "claude-354-menu"),
+        (Agent::Claude, "claude-354-narrow-menu"),
+        (Agent::Agy, "agy-menu"),
+    ] {
         let plain = parse_pane_screen(fixture(name));
         let escaped = PaneScreen {
             text: plain
@@ -387,6 +448,16 @@ fn a_wrapped_path_stands_for_every_way_its_breaks_can_be_read() {
     let mut spellings = dialog.spellings;
     spellings.sort();
     assert_eq!(spellings, ["/x/a b c", "/x/a bc", "/x/ab c", "/x/abc"]);
+
+    let narrow = fixture("claude-354-narrow-menu").replace(
+        " │ /private/tmp/review/acm\n │ e+widget+1",
+        " │ /x/a\n │ b\n │ c",
+    );
+    let dialog = trust_dialog(Agent::Claude, &parse_pane_screen(&narrow)).unwrap();
+    assert_eq!(dialog.dir, "/x/abc");
+    let mut spellings = dialog.spellings;
+    spellings.sort();
+    assert_eq!(spellings, ["/x/a b c", "/x/a bc", "/x/ab c", "/x/abc"]);
 }
 
 #[test]
@@ -395,12 +466,137 @@ fn a_path_over_more_than_four_rows_is_not_read() {
     assert!(trust_dialog(Agent::Claude, &parse_pane_screen(&four)).is_some());
     let five = fixture("claude-menu").replace("/home/user/project", "/a\n b\n c\n d\n e");
     assert_eq!(trust_dialog(Agent::Claude, &parse_pane_screen(&five)), None);
+
+    let four_new = fixture("claude-354-narrow-menu").replace(
+        " │ /private/tmp/review/acm\n │ e+widget+1",
+        " │ /a\n │ b\n │ c\n │ d",
+    );
+    assert!(trust_dialog(Agent::Claude, &parse_pane_screen(&four_new)).is_some());
+    let five_new = fixture("claude-354-narrow-menu").replace(
+        " │ /private/tmp/review/acm\n │ e+widget+1",
+        " │ /a\n │ b\n │ c\n │ d\n │ e",
+    );
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&five_new)),
+        None
+    );
 }
 
 #[test]
 fn a_dialog_that_names_no_directory_is_not_one_to_answer() {
     let text = fixture("claude-menu").replace("Accessing workspace:", "Somewhere:");
     assert_eq!(trust_dialog(Agent::Claude, &parse_pane_screen(&text)), None);
+
+    let no_dir = fixture("claude-354-menu").replace(" /private/tmp/review/acme+widget+1\n", "");
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&no_dir)),
+        None
+    );
+}
+
+#[test]
+fn a_new_trust_dialog_with_bad_path_bars_is_not_read() {
+    for bad in [
+        " │ /private/tmp/review/acm\n e+widget+1",
+        " │/private/tmp/review/acm\n │e+widget+1",
+        " │ /private/tmp/review/acm\n │ ",
+    ] {
+        let text = fixture("claude-354-narrow-menu")
+            .replace(" │ /private/tmp/review/acm\n │ e+widget+1", bad);
+        assert_eq!(
+            trust_dialog(Agent::Claude, &parse_pane_screen(&text)),
+            None,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_conversation_quoting_the_new_trust_dialog_is_not_one() {
+    let dialog_body = fixture("claude-354-menu")
+        .split_once(PANE_META_SEPARATOR)
+        .unwrap()
+        .0;
+
+    // Verbatim quote above a live idle input box.
+    let with_box = format!("{dialog_body}\n{}", fixture("claude-idle"));
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&with_box)),
+        None
+    );
+
+    // Verbatim quote inside the ctrl+o transcript view (no input box).
+    let in_transcript = format!("{dialog_body}\n{}", fixture("claude-325-transcript"));
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&in_transcript)),
+        None
+    );
+
+    // Only the question and directory (no warning, options, or footer).
+    assert_eq!(
+        trust_dialog(
+            Agent::Claude,
+            &screen_of(&[
+                " Trust this folder?",
+                "",
+                " /private/tmp/review/acme+widget+1"
+            ])
+        ),
+        None
+    );
+
+    // Question embedded in a prose sentence.
+    let prose_q =
+        fixture("claude-354-menu").replace(" Trust this folder?", " It showed: Trust this folder?");
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&prose_q)),
+        None
+    );
+
+    // Trailing reply text after the dialog's footer, with or without a blank line, even without
+    // an input box.
+    for sep in ["\n", ""] {
+        let with_after =
+            format!("{dialog_body}{sep}That is what it printed.\n{PANE_META_SEPARATOR}\n0\t0\t0\n");
+        assert_eq!(
+            trust_dialog(Agent::Claude, &parse_pane_screen(&with_after)),
+            None,
+            "{sep:?}"
+        );
+    }
+
+    // Missing warning line.
+    let no_warn = fixture("claude-354-menu").replace(
+        " Files here can run code without asking. Learn more\n\n",
+        "",
+    );
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&no_warn)),
+        None
+    );
+
+    // Missing option, neither pointed, or both pointed.
+    for bad_opts in [
+        " ❯ No, exit",
+        "   No, exit\n   Yes, I trust this folder",
+        " ❯ No, exit\n ❯ Yes, I trust this folder",
+        " ❯ Yes, I trust this folder\n   No, exit",
+    ] {
+        let text = fixture("claude-354-menu")
+            .replace(" ❯ No, exit\n   Yes, I trust this folder", bad_opts);
+        assert_eq!(
+            trust_dialog(Agent::Claude, &parse_pane_screen(&text)),
+            None,
+            "{bad_opts:?}"
+        );
+    }
+
+    // Missing footer.
+    let no_footer = fixture("claude-354-menu").replace("\n enter to confirm · esc to cancel", "");
+    assert_eq!(
+        trust_dialog(Agent::Claude, &parse_pane_screen(&no_footer)),
+        None
+    );
 }
 
 #[test]

@@ -645,4 +645,107 @@ mod tests {
         assert_eq!(out, Ok(()));
         assert!(sent.is_empty());
     }
+
+    fn claude_354_menu(pointed: bool, dir: &str) -> PaneScreen {
+        let text = include_str!("../../fixtures/panes/claude-354-menu.txt")
+            .replace("/private/tmp/review/acme+widget+1", dir);
+        let text = if pointed {
+            text.replace(
+                " ❯ No, exit\n   Yes, I trust this folder",
+                "   No, exit\n ❯ Yes, I trust this folder",
+            )
+        } else {
+            text
+        };
+        parse_pane_screen(&text)
+    }
+
+    fn claude_354_narrow_menu(pointed: bool, dir: &str, at: usize) -> PaneScreen {
+        let (a, b) = dir.split_at(at);
+        let text = include_str!("../../fixtures/panes/claude-354-narrow-menu.txt").replace(
+            " │ /private/tmp/review/acm\n │ e+widget+1",
+            &format!(" │ {a}\n │ {b}"),
+        );
+        let text = if pointed {
+            text.replace(
+                " ❯ No, exit\n   Yes, I trust this folder",
+                "   No, exit\n ❯ Yes, I trust this folder",
+            )
+        } else {
+            text
+        };
+        parse_pane_screen(&text)
+    }
+
+    #[test]
+    fn the_new_claude_dialog_gets_down_then_enter_for_its_own_directory() {
+        let (out, sent) = run(
+            Agent::Claude,
+            vec![
+                claude_354_menu(false, OWN),
+                claude_354_menu(true, OWN),
+                claude_idle(),
+            ],
+        );
+        assert_eq!(out, Ok(()));
+        assert_eq!(sent, ["Down", "Enter"]);
+    }
+
+    #[test]
+    fn the_new_claude_dialog_already_on_yes_gets_only_enter() {
+        let (out, sent) = run(
+            Agent::Claude,
+            vec![claude_354_menu(true, OWN), claude_idle()],
+        );
+        assert_eq!(out, Ok(()));
+        assert_eq!(sent, ["Enter"]);
+    }
+
+    #[test]
+    fn the_new_narrow_claude_dialog_strips_bars_and_answers_own_directory() {
+        let (out, sent) = run(
+            Agent::Claude,
+            vec![
+                claude_354_narrow_menu(false, OWN, 10),
+                claude_354_narrow_menu(true, OWN, 10),
+                claude_idle(),
+            ],
+        );
+        assert_eq!(out, Ok(()));
+        assert_eq!(sent, ["Down", "Enter"]);
+    }
+
+    #[test]
+    fn the_new_claude_dialog_refuses_another_directory_and_sends_nothing() {
+        for dir in [
+            "/private/tmp/review/acme+widget+1",
+            "/state/review/o+r+1/sub",
+            "/state/review/o+r+10",
+        ] {
+            let (out, sent) = run(Agent::Claude, vec![claude_354_menu(false, dir)]);
+            let why = out.unwrap_err();
+            assert!(
+                why.contains(dir) && why.contains("not its own workspace"),
+                "{why}"
+            );
+            assert!(sent.is_empty(), "{dir}");
+        }
+        let (out, sent) = run(
+            Agent::Claude,
+            vec![claude_354_narrow_menu(false, "/state/review/o+r+2", 10)],
+        );
+        assert!(out.unwrap_err().contains("/state/review/o+r+2"));
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn the_new_claude_dialog_pointer_not_moving_or_reappearing_fails() {
+        let (out, sent) = run(Agent::Claude, vec![claude_354_menu(false, OWN)]);
+        assert!(out.unwrap_err().contains("pointer"));
+        assert_eq!(sent, ["Down"]);
+
+        let (out, sent) = run(Agent::Claude, vec![claude_354_menu(true, OWN)]);
+        assert!(out.unwrap_err().contains("after it was answered"));
+        assert_eq!(sent, ["Enter"]);
+    }
 }
