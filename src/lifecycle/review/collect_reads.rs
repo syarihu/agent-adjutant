@@ -1,7 +1,7 @@
-use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::infra::fs::{RegularFile, read_regular_utf8};
 use crate::others::{self, MAX_READ_BYTES, READ_THROUGH_FILE, SubmitError};
 use crate::registry::{AgentSession, AgentStatus, Liveness, Recorded};
 use crate::task::pr_ref;
@@ -251,47 +251,20 @@ fn probe_file(path: &Path) -> Probe {
 }
 
 fn read_regular_file(path: &Path) -> ReadOutcome {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = match options.open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ReadOutcome::Missing,
-        #[cfg(unix)]
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
-            return ReadOutcome::Rejected(format!("{READ_THROUGH_FILE} is not a regular file"));
+    match read_regular_utf8(path, MAX_READ_BYTES) {
+        RegularFile::Missing => ReadOutcome::Missing,
+        RegularFile::Text(text) => ReadOutcome::Text(text),
+        RegularFile::NotRegular => {
+            ReadOutcome::Rejected(format!("{READ_THROUGH_FILE} is not a regular file"))
         }
-        Err(e) => return ReadOutcome::Error(format!("cannot read {READ_THROUGH_FILE}: {e}")),
-    };
-    let meta = match file.metadata() {
-        Ok(meta) => meta,
-        Err(e) => return ReadOutcome::Error(format!("cannot read {READ_THROUGH_FILE}: {e}")),
-    };
-    if !meta.file_type().is_file() {
-        return ReadOutcome::Rejected(format!("{READ_THROUGH_FILE} is not a regular file"));
-    }
-    if meta.len() > MAX_READ_BYTES as u64 {
-        return ReadOutcome::Rejected(format!(
-            "{READ_THROUGH_FILE} is {} bytes, at most {MAX_READ_BYTES} are taken",
-            meta.len()
-        ));
-    }
-    let mut buf = Vec::new();
-    if let Err(e) = file.take(MAX_READ_BYTES as u64 + 1).read_to_end(&mut buf) {
-        return ReadOutcome::Error(format!("cannot read {READ_THROUGH_FILE}: {e}"));
-    }
-    if buf.len() > MAX_READ_BYTES {
-        return ReadOutcome::Rejected(format!(
-            "{READ_THROUGH_FILE} is {} bytes, at most {MAX_READ_BYTES} are taken",
-            buf.len()
-        ));
-    }
-    match String::from_utf8(buf) {
-        Ok(text) => ReadOutcome::Text(text),
-        Err(e) => ReadOutcome::Error(format!("cannot read {READ_THROUGH_FILE}: {e}")),
+        RegularFile::TooLarge(bytes) => ReadOutcome::Rejected(format!(
+            "{READ_THROUGH_FILE} is {bytes} bytes, at most {MAX_READ_BYTES} are taken"
+        )),
+        RegularFile::Error(e) => {
+            ReadOutcome::Error(format!("cannot read {READ_THROUGH_FILE}: {e}"))
+        }
+        RegularFile::InvalidUtf8(e) => {
+            ReadOutcome::Error(format!("cannot read {READ_THROUGH_FILE}: {e}"))
+        }
     }
 }

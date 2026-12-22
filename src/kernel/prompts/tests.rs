@@ -4110,6 +4110,7 @@ fn the_reader_reads_prepared_material_and_never_writes_to_the_pull_request() {
     let text = render(find("adj-reviewer").unwrap(), "");
     assert!(text.contains("`context-summary.json`"));
     assert!(text.contains("`./read-through.json`"));
+    assert!(text.contains("adj review check --file read-through.json"));
     assert!(text.contains("Do not run `adj review submit`"));
     for forbidden in ["gh pr review", "gh pr comment", "git push"] {
         assert!(!text.contains(forbidden), "{forbidden}");

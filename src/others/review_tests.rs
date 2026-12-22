@@ -3155,3 +3155,224 @@ fn a_task_s_read_waits_in_the_same_line_of_three() {
     assert_eq!(claims[0].id, "acme/widget#4");
     assert_eq!(status(root.path(), 4), "running");
 }
+
+// ── check_read (local validation without state dir or locks) ────────
+
+#[test]
+fn check_read_lists_all_schema_and_material_problems_without_writing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let sha = "a".repeat(40);
+    let other_sha = "b".repeat(40);
+    std::fs::write(
+        dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pr.json"),
+        json!({
+            "headRefOid": sha,
+            "myReview": {"state": "commented", "submittedAt": "20261001T000000Z", "commit": "abc1234"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("my-last-review.json"),
+        json!([
+            {"id": 10, "in_reply_to_id": null},
+            {"id": 20, "in_reply_to_id": null},
+            {"id": 21, "in_reply_to_id": 20}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let mut bad = valid();
+    bad["sha"] = json!(other_sha);
+    bad["three"]["purpose"] = json!("   ");
+    bad["annotations"] = json!([
+        {"path": "src/a.rs", "anchor": "x", "kind": "concern", "text": "check this"}
+    ]);
+    bad["sinceReview"] = json!({
+        "commit": "deadbeef",
+        "comments": [
+            {"commentId": 10, "path": "src/a.rs", "status": "addressed", "note": "ok"},
+            {"commentId": 10, "path": "src/a.rs", "status": "replied", "note": "dup"},
+            {"commentId": 99, "path": "src/a.rs", "status": "untouched", "note": "unknown"}
+        ],
+        "newChanges": []
+    });
+    let before: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    let failed = check_read(dir.path(), &bad.to_string()).unwrap_err();
+    let joined = failed.problems.join("\n");
+    assert!(
+        joined.contains("three.purpose must not be blank"),
+        "{joined}"
+    );
+    assert!(joined.contains("a concern must have a draft"), "{joined}");
+    assert!(
+        joined.contains("is not the headRefOid of pr.json"),
+        "{joined}"
+    );
+    assert!(joined.contains("commentId 99"), "{joined}");
+    assert!(
+        joined.contains("no entry for the comment(s) 20"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("more than one entry for the comment(s) 10"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("sinceReview.commit is deadbeef"),
+        "{joined}"
+    );
+    let after: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(before, after, "check_read must not create any file or lock");
+}
+
+#[test]
+fn check_read_checks_split_mode_rereview_and_corrupt_or_missing_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let sha = "c".repeat(40);
+    // Split mode reports split errors together with headRefOid and myReview mismatch.
+    std::fs::write(
+        dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "split"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pr.json"),
+        json!({"headRefOid": sha, "myReview": null}).to_string(),
+    )
+    .unwrap();
+    let bad_split = json!({
+        "version": 2,
+        "sha": "d".repeat(40),
+        "three": {"purpose": "p", "approach": "a", "impact": "i", "essence": "e"},
+        "order": [],
+        "deleted": [],
+        "decisions": [],
+        "tests": {"covered": [], "notCovered": []},
+        "unwritten": [],
+        "annotations": [{"path": "a.rs", "anchor": "x", "kind": "ex", "text": "note"}],
+        "overall": null,
+        "sinceReview": {"commit": "abc1234", "comments": [], "newChanges": []}
+    });
+    let failed = check_read(dir.path(), &bad_split.to_string()).unwrap_err();
+    let joined = failed.problems.join("\n");
+    assert!(
+        joined.contains("overall.body must hold the proposal"),
+        "{joined}"
+    );
+    assert!(joined.contains("annotations must be []"), "{joined}");
+    assert!(joined.contains("sinceReview must be null"), "{joined}");
+    assert!(
+        joined.contains("is not the headRefOid of pr.json"),
+        "{joined}"
+    );
+    assert!(joined.contains("pr.json has no myReview"), "{joined}");
+
+    // Read mode re-review requires sinceReview.
+    std::fs::write(
+        dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pr.json"),
+        json!({
+            "headRefOid": sha,
+            "myReview": {"state": "commented", "submittedAt": "20261001T000000Z", "commit": "abc1234"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut rereview_missing = valid();
+    rereview_missing["sha"] = json!(sha);
+    let failed = check_read(dir.path(), &rereview_missing.to_string()).unwrap_err();
+    assert!(
+        failed
+            .problems
+            .iter()
+            .any(|p| p.contains("sinceReview is required")),
+        "{:?}",
+        failed.problems
+    );
+
+    // Missing material files produce notes rather than false errors.
+    let empty = tempfile::tempdir().unwrap();
+    let mut with_since = valid();
+    with_since["sha"] = json!(sha);
+    with_since["sinceReview"] = json!({"commit": "abc1234", "comments": [], "newChanges": []});
+    let passed = check_read(empty.path(), &with_since.to_string()).unwrap();
+    assert_eq!(passed.notes.len(), 3, "{:?}", passed.notes);
+
+    // An omitted myReview key in pr.json is unknown, not confirmed unreviewed.
+    let partial = tempfile::tempdir().unwrap();
+    std::fs::write(
+        partial.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        partial.path().join("pr.json"),
+        json!({"headRefOid": sha}).to_string(),
+    )
+    .unwrap();
+    let passed = check_read(partial.path(), &with_since.to_string()).unwrap();
+    assert!(
+        passed.notes.iter().any(|n| n.contains("has no myReview")),
+        "{:?}",
+        passed.notes
+    );
+
+    // Existing unreadable/malformed material files are reported as problems.
+    let corrupt = tempfile::tempdir().unwrap();
+    std::fs::write(corrupt.path().join(CONTEXT_SUMMARY_FILE), "{bad").unwrap();
+    std::fs::write(corrupt.path().join("pr.json"), "{bad").unwrap();
+    std::fs::write(corrupt.path().join("my-last-review.json"), "{}").unwrap();
+    let failed = check_read(corrupt.path(), &with_since.to_string()).unwrap_err();
+    let joined = failed.problems.join("\n");
+    assert!(
+        joined.contains("cannot read context-summary.json"),
+        "{joined}"
+    );
+    assert!(joined.contains("cannot read pr.json"), "{joined}");
+    assert!(
+        joined.contains("my-last-review.json must be a JSON array"),
+        "{joined}"
+    );
+
+    // Valid re-review passes cleanly with no notes.
+    let ok_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ok_dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        ok_dir.path().join("pr.json"),
+        json!({
+            "headRefOid": sha,
+            "myReview": {"state": "commented", "submittedAt": "20261001T000000Z", "commit": "abc1234"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        ok_dir.path().join("my-last-review.json"),
+        json!([{"id": 10, "in_reply_to_id": null}]).to_string(),
+    )
+    .unwrap();
+    with_since["sinceReview"]["comments"] =
+        json!([{"commentId": 10, "path": "a.rs", "status": "addressed", "note": "fixed"}]);
+    let passed = check_read(ok_dir.path(), &with_since.to_string()).unwrap();
+    assert!(passed.notes.is_empty(), "{:?}", passed.notes);
+}

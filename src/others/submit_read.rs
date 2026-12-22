@@ -65,25 +65,7 @@ pub(crate) fn submit_read_with(
     now: i64,
     save: &dyn Fn(&mut Record) -> Result<(), String>,
 ) -> Result<Submitted, SubmitError> {
-    if text.len() > MAX_READ_BYTES {
-        return Err(SubmitError::Invalid(vec![format!(
-            "the file is {} bytes, at most {MAX_READ_BYTES} are taken",
-            text.len()
-        )]));
-    }
-    let value: serde_json::Value = serde_json::from_str(text)
-        .map_err(|e| SubmitError::Invalid(vec![format!("cannot read the file: {e}")]))?;
-    // Said before the typed parse, so that the old form gets one clear line and not a list of
-    // unknown keys.
-    if value.as_object().is_some_and(|object| {
-        object.get("version").and_then(serde_json::Value::as_u64) == Some(1)
-            || object.contains_key("points")
-            || object.contains_key("drafts")
-    }) {
-        return Err(SubmitError::Invalid(vec![VERSION_1_FORM.to_string()]));
-    }
-    let read: ReadThrough = serde_json::from_value(value)
-        .map_err(|e| SubmitError::Invalid(vec![format!("cannot read the file: {e}")]))?;
+    let read = parse_read_through(text).map_err(SubmitError::Invalid)?;
     validate(&read).map_err(SubmitError::Invalid)?;
     // Before the lock is taken, so that a refused hand-in leaves not even a lock file.
     check_asked(store::load(root, pr).map_err(SubmitError::Failed)?)?;
@@ -99,97 +81,28 @@ pub(crate) fn submit_read_with(
 
     // What was asked for, as the record has it under the lock, not what the file says it is.
     let mode = ReadMode::of(record.ai.as_ref());
-    if mode == ReadMode::Split {
-        validate_split(&read).map_err(SubmitError::Invalid)?;
-    }
-
-    // A PR you reviewed that has moved is a re-review, and a re-review says what became of your
-    // comments. `sha` is the head the reader read, `commit` the one you reviewed. A split
-    // proposal compares nothing with it.
-    if mode == ReadMode::Read
-        && let Some(mine) = &record.my_review
-        && read.since_review.is_none()
-        && mine.commit != read.sha
-    {
-        return Err(SubmitError::Invalid(vec![format!(
-            "this is a re-review (you reviewed {}, and the head is {}): sinceReview is required, not null",
-            mine.commit, read.sha
-        )]));
-    }
     let dir = material_dir(root, pr, session).map_err(SubmitError::Failed)?;
-    // What `adj review context` wrote for this reader is what it must have read. Without those
-    // files (a hand-in by a person) there is nothing to check against.
-    if session.is_some()
-        && let Some(head) = pr_json_head(&dir)
-        && head != read.sha
-    {
-        return Err(SubmitError::Invalid(vec![format!(
-            "sha {} is not the headRefOid of pr.json ({head}): use the headRefOid of pr.json, and read the material again if the head moved",
-            read.sha
-        )]));
-    }
-    if let Some(since) = &read.since_review
-        && let Some(known) = known_comments(&dir)
-    {
-        let mut problems: Vec<String> = Vec::new();
-        let unknown: Vec<String> = since
-            .comments
-            .iter()
-            .filter(|c| !known.all.contains(&c.comment_id))
-            .map(|c| c.comment_id.to_string())
-            .collect();
-        if !unknown.is_empty() {
-            problems.push(format!(
-                "sinceReview.comments has commentId {} which is not in my-last-review.json: use the ids of that file only",
-                unknown.join(", ")
-            ));
-        }
-        let times = |id: u64| since.comments.iter().filter(|c| c.comment_id == id).count();
-        let missing: Vec<String> = known
-            .top
-            .iter()
-            .filter(|id| times(**id) == 0)
-            .map(u64::to_string)
-            .collect();
-        if !missing.is_empty() {
-            problems.push(format!(
-                "sinceReview.comments has no entry for the comment(s) {}: every comment of your last review (those of my-last-review.json with no in_reply_to_id) needs exactly one",
-                missing.join(", ")
-            ));
-        }
-        let twice: Vec<String> = known
-            .top
-            .iter()
-            .filter(|id| times(**id) > 1)
-            .map(u64::to_string)
-            .collect();
-        if !twice.is_empty() {
-            problems.push(format!(
-                "sinceReview.comments has more than one entry for the comment(s) {}: exactly one each",
-                twice.join(", ")
-            ));
-        }
-        if !problems.is_empty() {
-            return Err(SubmitError::Invalid(problems));
-        }
-    }
-    // The record's own word on which review of yours this is about, taken under the lock: a
-    // `sinceReview` of another commit would put a comparison on the wrong review.
-    if let Some(since) = &read.since_review {
-        let wrong = match &record.my_review {
-            Some(mine) if mine.commit == since.commit => None,
-            Some(mine) => Some(format!(
-                "sinceReview.commit is {}, but your last review is on {}: use myReview.commit of pr.json",
-                since.commit, mine.commit
-            )),
-            None => Some(
-                "sinceReview is only for a PR you have already reviewed (pr.json has no myReview): use null"
-                    .to_string(),
-            ),
-        };
-        if let Some(why) = wrong {
-            return Err(SubmitError::Invalid(vec![why]));
-        }
+    // What `adj review context` / `adj review run` wrote for this reader is what it must have read.
+    // Without those files (a hand-in by a person) there is nothing to check against.
+    let pr_head = if session.is_some() {
+        pr_json_head(&dir)
+    } else {
+        None
+    };
+    let known = if read.since_review.is_some() {
+        known_comments(&dir)
+    } else {
+        None
+    };
+    let problems = collect_material_problems(
+        &read,
+        Some(mode),
+        Some(record.my_review.as_ref().map(|m| m.commit.as_str())),
+        pr_head.as_deref(),
+        known.as_ref(),
+    );
+    if !problems.is_empty() {
+        return Err(SubmitError::Invalid(problems));
     }
 
     let stamp = utc_stamp(now);
@@ -262,12 +175,136 @@ pub(crate) fn submit_read_with(
     Ok(Submitted { record })
 }
 
+/// Parse `text` as a version 2 `ReadThrough`, refusing oversized files, malformed JSON, the
+/// version 1 shape, and unknown keys. Shared by `submit_read` and `check_read`.
+pub(super) fn parse_read_through(text: &str) -> Result<ReadThrough, Vec<String>> {
+    if text.len() > MAX_READ_BYTES {
+        return Err(vec![format!(
+            "the file is {} bytes, at most {MAX_READ_BYTES} are taken",
+            text.len()
+        )]);
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| vec![format!("cannot read the file: {e}")])?;
+    // Said before the typed parse, so that the old form gets one clear line and not a list of
+    // unknown keys.
+    if value.as_object().is_some_and(|object| {
+        object.get("version").and_then(serde_json::Value::as_u64) == Some(1)
+            || object.contains_key("points")
+            || object.contains_key("drafts")
+    }) {
+        return Err(vec![VERSION_1_FORM.to_string()]);
+    }
+    serde_json::from_value(value).map_err(|e| vec![format!("cannot read the file: {e}")])
+}
+
+/// Check `read` against the read mode and PR material (`myReview.commit`, `pr.json`'s
+/// `headRefOid`, and `my-last-review.json`). Returns every problem found so a caller can report
+/// them in one pass.
+///
+/// `mode` is `None` when unknown (missing/unreadable `context-summary.json` in `check_read`).
+/// `my_review` is `Some(Some(commit))` when reviewed, `Some(None)` when known to have no review,
+/// and `None` when unknown. Shared by `submit_read` and `check_read`.
+pub(super) fn collect_material_problems(
+    read: &ReadThrough,
+    mode: Option<ReadMode>,
+    my_review: Option<Option<&str>>,
+    pr_head: Option<&str>,
+    known: Option<&KnownComments>,
+) -> Vec<String> {
+    let mut problems: Vec<String> = Vec::new();
+    if mode == Some(ReadMode::Split)
+        && let Err(split_problems) = validate_split(read)
+    {
+        problems.extend(split_problems);
+    }
+    // A PR you reviewed that has moved is a re-review, and a re-review says what became of your
+    // comments. `sha` is the head the reader read, `commit` the one you reviewed. A split
+    // proposal compares nothing with it.
+    if mode == Some(ReadMode::Read)
+        && let Some(Some(commit)) = my_review
+        && read.since_review.is_none()
+        && commit != read.sha
+    {
+        problems.push(format!(
+            "this is a re-review (you reviewed {commit}, and the head is {}): sinceReview is required, not null",
+            read.sha
+        ));
+    }
+    if let Some(head) = pr_head
+        && head != read.sha
+    {
+        problems.push(format!(
+            "sha {} is not the headRefOid of pr.json ({head}): use the headRefOid of pr.json, and read the material again if the head moved",
+            read.sha
+        ));
+    }
+    if let Some(since) = &read.since_review
+        && let Some(known) = known
+    {
+        let unknown: Vec<String> = since
+            .comments
+            .iter()
+            .filter(|c| !known.all.contains(&c.comment_id))
+            .map(|c| c.comment_id.to_string())
+            .collect();
+        if !unknown.is_empty() {
+            problems.push(format!(
+                "sinceReview.comments has commentId {} which is not in my-last-review.json: use the ids of that file only",
+                unknown.join(", ")
+            ));
+        }
+        let times = |id: u64| since.comments.iter().filter(|c| c.comment_id == id).count();
+        let missing: Vec<String> = known
+            .top
+            .iter()
+            .filter(|id| times(**id) == 0)
+            .map(u64::to_string)
+            .collect();
+        if !missing.is_empty() {
+            problems.push(format!(
+                "sinceReview.comments has no entry for the comment(s) {}: every comment of your last review (those of my-last-review.json with no in_reply_to_id) needs exactly one",
+                missing.join(", ")
+            ));
+        }
+        let twice: Vec<String> = known
+            .top
+            .iter()
+            .filter(|id| times(**id) > 1)
+            .map(u64::to_string)
+            .collect();
+        if !twice.is_empty() {
+            problems.push(format!(
+                "sinceReview.comments has more than one entry for the comment(s) {}: exactly one each",
+                twice.join(", ")
+            ));
+        }
+    }
+    // Which review of yours this is about: a `sinceReview` of another commit would put a
+    // comparison on the wrong review.
+    if let Some(since) = &read.since_review {
+        match my_review {
+            Some(Some(commit)) if commit == since.commit => {}
+            Some(Some(commit)) => problems.push(format!(
+                "sinceReview.commit is {}, but your last review is on {commit}: use myReview.commit of pr.json",
+                since.commit
+            )),
+            Some(None) => problems.push(
+                "sinceReview is only for a PR you have already reviewed (pr.json has no myReview): use null"
+                    .to_string(),
+            ),
+            None => {}
+        }
+    }
+    problems
+}
+
 /// The comments of the reader's `my-last-review.json`, when it is there and can be read.
-struct KnownComments {
+pub(super) struct KnownComments {
     /// Every id in the file, replies included.
-    all: Vec<u64>,
+    pub(super) all: Vec<u64>,
     /// The comments of the review itself: those that answer none.
-    top: Vec<u64>,
+    pub(super) top: Vec<u64>,
 }
 
 fn material_dir(
@@ -281,9 +318,7 @@ fn material_dir(
     }
 }
 
-fn known_comments(dir: &Path) -> Option<KnownComments> {
-    let text = std::fs::read_to_string(dir.join("my-last-review.json")).ok()?;
-    let list: serde_json::Value = serde_json::from_str(&text).ok()?;
+pub(super) fn known_comments_from_value(list: &serde_json::Value) -> Option<KnownComments> {
     let comments = list.as_array()?;
     let id = |c: &serde_json::Value| c.get("id").and_then(serde_json::Value::as_u64);
     Some(KnownComments {
@@ -297,6 +332,12 @@ fn known_comments(dir: &Path) -> Option<KnownComments> {
             .filter_map(id)
             .collect(),
     })
+}
+
+fn known_comments(dir: &Path) -> Option<KnownComments> {
+    let text = std::fs::read_to_string(dir.join("my-last-review.json")).ok()?;
+    let list: serde_json::Value = serde_json::from_str(&text).ok()?;
+    known_comments_from_value(&list)
 }
 
 /// The head the reader's `pr.json` says, when the file is there and can be read.

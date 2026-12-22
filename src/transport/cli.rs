@@ -63,8 +63,8 @@ pub use jules::{
 };
 pub use personas::personas;
 pub use review::{
-    review_context, review_fail, review_request, review_run, review_say, review_settle,
-    review_submit,
+    review_check, review_context, review_fail, review_request, review_run, review_say,
+    review_settle, review_submit,
 };
 pub use review_engine::run as review_engine;
 pub use run::run;

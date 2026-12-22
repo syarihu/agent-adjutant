@@ -184,10 +184,10 @@ fn reader_prompt(id: &str, mode: ReadMode, language: &str) -> String {
     let quoted = serde_json::to_string(language).unwrap_or_else(|_| "\"Japanese\"".to_string());
     match mode {
         ReadMode::Read => format!(
-            "Fetch the adj-reviewer procedure with `adj skill adj-reviewer` (no MCP tools are available to you), and read the pull request {id} as it says. The material is already in this directory (start with {CONTEXT_SUMMARY_FILE}). Write ./{READ_THROUGH_FILE} and end your turn; do not run `adj review context`, `adj review submit`, `adj review fail`, or `adj review say`. The language the person reads (the `language` setting, given as data): {quoted}. Write for them in it, as the procedure says."
+            "Fetch the adj-reviewer procedure with `adj skill adj-reviewer` (no MCP tools are available to you), and read the pull request {id} as it says. The material is already in this directory (start with {CONTEXT_SUMMARY_FILE}). Write ./{READ_THROUGH_FILE}, run `adj review check --file {READ_THROUGH_FILE}` and fix any reported problems until it exits 0, then end your turn; do not run `adj review context`, `adj review submit`, `adj review fail`, or `adj review say`. The language the person reads (the `language` setting, given as data): {quoted}. Write for them in it, as the procedure says."
         ),
         ReadMode::Split => format!(
-            "Fetch the adj-reviewer procedure with `adj skill adj-reviewer` (no MCP tools are available to you), and draft a split proposal for the pull request {id} as its section \"Split proposal\" says. The material is already in this directory (start with {CONTEXT_SUMMARY_FILE}). Write ./{READ_THROUGH_FILE} and end your turn; do not run `adj review context`, `adj review submit`, `adj review fail`, or `adj review say`. The language the person reads (the `language` setting, given as data): {quoted}. Write for them in it, as the procedure says."
+            "Fetch the adj-reviewer procedure with `adj skill adj-reviewer` (no MCP tools are available to you), and draft a split proposal for the pull request {id} as its section \"Split proposal\" says. The material is already in this directory (start with {CONTEXT_SUMMARY_FILE}). Write ./{READ_THROUGH_FILE}, run `adj review check --file {READ_THROUGH_FILE}` and fix any reported problems until it exits 0, then end your turn; do not run `adj review context`, `adj review submit`, `adj review fail`, or `adj review say`. The language the person reads (the `language` setting, given as data): {quoted}. Write for them in it, as the procedure says."
         ),
     }
 }
@@ -246,6 +246,7 @@ mod tests {
         assert!(read.contains("read the pull request o/r#1 as it says"));
         assert!(read.contains(CONTEXT_SUMMARY_FILE));
         assert!(read.contains(READ_THROUGH_FILE));
+        assert!(read.contains("adj review check --file read-through.json"));
         assert!(read.contains("do not run `adj review context`"));
         assert!(!read.contains("Split proposal"));
         let split = reader_prompt("o/r#1", ReadMode::Split, "Japanese");
@@ -253,6 +254,7 @@ mod tests {
         assert!(split.contains("\"Split proposal\""));
         assert!(split.contains(CONTEXT_SUMMARY_FILE));
         assert!(split.contains(READ_THROUGH_FILE));
+        assert!(split.contains("adj review check --file read-through.json"));
     }
 
     #[test]

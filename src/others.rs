@@ -7,6 +7,7 @@
 //! Names `infra`, `kernel`, `registry` and `task`. `store` is private: nothing else builds the
 //! paths under `others/` or takes the locks there.
 
+mod check_read;
 mod claim_reads;
 mod close_read;
 mod diff_get;
@@ -35,6 +36,7 @@ mod sync;
 mod take_over_read;
 mod track_task_pr;
 
+pub use check_read::*;
 pub use claim_reads::*;
 pub use close_read::*;
 pub use diff_get::*;

@@ -73,7 +73,8 @@ pub const DEFAULT_HUB_RESUME_RUNNER: &str =
 /// that sense and still applies. What is left is the list: under `--permission-mode dontAsk`
 /// anything off it is denied, not asked, so the reader cannot push, comment or review, and nothing
 /// waits on a prompt in a window nobody watches. With no MCP server the reader uses `adj skill`
-/// for its procedure, so no `mcp__` tool is listed. Because fetching and collecting happen outside
+/// for its procedure and `adj review check` to validate `./read-through.json` locally before
+/// finishing, so no `mcp__` tool is listed. Because fetching and collecting happen outside
 /// the reader's sandbox, the reader needs no `adj review context`, `submit`, `fail`, or `say`
 /// rules, which keeps it working even when managed sandbox settings override the user's
 /// `excludedCommands` and `allowedDomains`.
@@ -105,7 +106,7 @@ pub const DEFAULT_HUB_RESUME_RUNNER: &str =
 /// Code's inline UI, where the board's terminal sends the mouse wheel as arrow keys that scroll
 /// the input history. So `run_reader` sets `CLAUDE_CODE_NO_FLICKER=1` for a Claude reader unless
 /// `agentEnv` already sets it.
-pub const DEFAULT_REVIEWER_RUNNER: &str = "claude -n {name} --session-id {sessionId} --setting-sources '' --strict-mcp-config --allowedTools 'Read(./**),Grep(./**),Glob(./**),Edit(./read-through.json),Bash(adj skill:*)' --permission-mode dontAsk {settings} {prompt}";
+pub const DEFAULT_REVIEWER_RUNNER: &str = "claude -n {name} --session-id {sessionId} --setting-sources '' --strict-mcp-config --allowedTools 'Read(./**),Grep(./**),Glob(./**),Edit(./read-through.json),Bash(adj review check --file read-through.json),Bash(adj skill:*)' --permission-mode dontAsk {settings} {prompt}";
 
 /// The name the MCP server of `adj mcp` goes by in an `--mcp-config` and in the tool names Claude
 /// Code makes of it (`mcp__adjutant__<tool>`).
@@ -886,6 +887,10 @@ mod tests {
                 "--allowedTools 'Read(./**),Grep(./**),Glob(./**),Edit(./read-through.json),"
             ));
             assert!(!out.contains("'Read,") && !out.contains(",Read,"), "{out}");
+            assert!(
+                out.contains("Bash(adj review check --file read-through.json)"),
+                "{out}"
+            );
             assert!(out.contains("Bash(adj skill:*)"), "{out}");
             assert!(!out.contains("adj review context"), "{out}");
             assert!(!out.contains("adj review submit"), "{out}");

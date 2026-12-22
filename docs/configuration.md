@@ -82,7 +82,7 @@ A config that sets only `terminal.spawn` keeps its own spawn, but focus, close a
 - `hubRunner`: Template to start a repository hub.
   - Default: `claude -n {name} --session-id {sessionId} --permission-mode auto {settings} {prompt}`
 - `reviewerRunner`: Template to start a sandboxed PR reader (AI 下読み).
-  - Drops setting sources and MCP configs (`--setting-sources '' --strict-mcp-config --permission-mode dontAsk`) and limits tools to reading its own directory, writing `./read-through.json`, and `adj skill`.
+  - Drops setting sources and MCP configs (`--setting-sources '' --strict-mcp-config --permission-mode dontAsk`) and limits tools to reading its own directory, writing `./read-through.json`, `adj review check` (local validation only), and `adj skill`.
   - PR material and `context-summary.json` are fetched by `adj review run` before starting the agent, and `./read-through.json` is collected and validated outside the sandbox after the reader finishes (so the reader needs no network access and no writes to `~/.local/state/adjutant/`). Custom templates using `{name}`, `{sessionId}`, `{prompt}`, `{settings}` continue to work, including runners without adjutant's hooks (collected once `read-through.json` stays unchanged or the process exits).
 - `agentResumeRunner` / `hubResumeRunner`: Invoked when resuming existing conversations via `--resume`.
 

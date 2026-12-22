@@ -82,7 +82,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 - `hubRunner`: リポジトリ hub を起動するコマンドテンプレート。
   - 既定値: `claude -n {name} --session-id {sessionId} --permission-mode auto {settings} {prompt}`
 - `reviewerRunner`: PR の読み手（AI 下読み）を起動するテンプレート。
-  - 設定ファイルと MCP の読み込みを無効化し（`--setting-sources '' --strict-mcp-config --permission-mode dontAsk`）、許可するツールを自ディレクトリの読み取り・`./read-through.json` の書き込み・`adj skill` に絞って動作させます。
+  - 設定ファイルと MCP の読み込みを無効化し（`--setting-sources '' --strict-mcp-config --permission-mode dontAsk`）、許可するツールを自ディレクトリの読み取り・`./read-through.json` の書き込み・`adj review check`（手元での検証のみ）・`adj skill` に絞って動作させます。
   - PR の資料と `context-summary.json` はエージェント起動前に `adj review run` が取得して配置し、読み手の終了後に `./read-through.json` をサンドボックス外で回収・検証します（読み手自身はネットワーク通信や `~/.local/state/adjutant/` への書き込みを必要としません）。同じプレースホルダ（`{name}` / `{sessionId}` / `{prompt}` / `{settings}`）を使うカスタムテンプレートや、フック無しのランナーも引き続き動作します（`read-through.json` の更新停止またはプロセス終了後に回収）。
 - `agentResumeRunner` / `hubResumeRunner`: `--resume` 指定時に既存の会話を再開するためのテンプレート。
 

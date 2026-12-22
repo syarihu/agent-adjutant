@@ -284,6 +284,8 @@ pub(crate) enum ReviewAction {
     Request(ReviewRequestArgs),
     /// Write what a reader reads of a PR into a directory: the diff, the body, the review comments
     Context(ReviewContextArgs),
+    /// Validate a read-through JSON file locally (no network, no state directory, no lock file)
+    Check(ReviewCheckArgs),
     /// Hand in the read-through a reader wrote, checked against the schema in `adj-reviewer`
     Submit(ReviewSubmitArgs),
     /// Tell the code-review hub something, from a reader only (a report, or a question for the person)
@@ -327,6 +329,13 @@ pub(crate) struct ReviewContextArgs {
     /// and no other (default: the current directory, which is it for a reader)
     #[arg(long)]
     pub(crate) out: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct ReviewCheckArgs {
+    /// The read-through, as a JSON file
+    #[arg(long)]
+    pub(crate) file: String,
 }
 
 #[derive(Args)]

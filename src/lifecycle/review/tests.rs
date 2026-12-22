@@ -2190,3 +2190,61 @@ fn a_superseded_sessions_read_through_is_ignored_for_the_replacement_session() {
     let stored_diff = others::stored_diff(&root, &pr).unwrap().unwrap();
     assert_eq!(stored_diff["diff"], "diff --git a/a b/a\n");
 }
+
+#[test]
+fn a_read_through_passing_check_read_leaves_state_untouched_and_is_collected() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "4".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(
+        dir.join(others::CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pr.json"),
+        json!({"headRefOid": sha, "myReview": null}).to_string(),
+    )
+    .unwrap();
+    let text = valid_read_through(&sha);
+    std::fs::write(dir.join(others::READ_THROUGH_FILE), &text).unwrap();
+
+    let lock_path = root.join("others/acme~widget~1.lock");
+    let read_path = root.join("others/reads/acme~widget~1.json");
+    assert!(!lock_path.exists());
+    assert!(!read_path.exists());
+    let record_before = record_text(&root, 1);
+
+    let failed = others::check_read(&dir, "{\"version\": 2}").unwrap_err();
+    assert!(!failed.problems.is_empty());
+    assert!(
+        !lock_path.exists(),
+        "check_read must not create a lock file"
+    );
+    assert!(
+        !read_path.exists(),
+        "check_read must not write a read-through"
+    );
+    assert_eq!(record_text(&root, 1), record_before);
+
+    let passed = others::check_read(&dir, &text).unwrap();
+    assert!(passed.notes.is_empty(), "{:?}", passed.notes);
+    assert!(
+        !lock_path.exists(),
+        "check_read must not create a lock file"
+    );
+    assert!(
+        !read_path.exists(),
+        "check_read must not write a read-through"
+    );
+    assert_eq!(record_text(&root, 1), record_before);
+
+    let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Done), None))
+    });
+    assert_eq!(collected.submitted, ["acme/widget#1"]);
+    assert!(collected.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "ready");
+    assert!(read_path.exists());
+}
