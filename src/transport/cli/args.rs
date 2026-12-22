@@ -284,13 +284,15 @@ pub(crate) enum ReviewAction {
     Request(ReviewRequestArgs),
     /// Write what a reader reads of a PR into a directory: the diff, the body, the review comments
     Context(ReviewContextArgs),
+    /// Validate a read-through JSON file locally (no network, no state directory, no lock file)
+    Check(ReviewCheckArgs),
     /// Hand in the read-through a reader wrote, checked against the schema in `adj-reviewer`
     Submit(ReviewSubmitArgs),
     /// Tell the code-review hub something, from a reader only (a report, or a question for the person)
     Say(ReviewSayArgs),
     /// Say that a reader cannot finish: its read is failed, so its place is freed and the PR can be asked again
     Fail(ReviewFailArgs),
-    /// What a reader's window runs: record this process, then become the reader's agent
+    /// What a reader's window runs: record this process, fetch PR material into the reader's directory, then become the reader's agent
     #[command(hide = true)]
     Run(ReviewRunArgs),
     /// What a reader's agent is watched by in its first seconds: answer the folder-trust prompt for the reader's own directory, fail the read at any other prompt
@@ -322,10 +324,18 @@ pub(crate) struct ReviewContextArgs {
     /// The pull request: its URL, or `owner/repo#N`
     #[arg(long)]
     pub(crate) pr: String,
-    /// Where to write the files: this PR's own reader directory, `<state>/review/<owner>+<repo>+<number>`,
+    /// Where to write the files: this PR's own reader directory, `<state>/review/<owner>+<repo>+<number>`
+    /// (or `<state>/review/<owner>+<repo>+<number>/<sessionId>` when `ADJUTANT_REVIEW_SESSION` is set),
     /// and no other (default: the current directory, which is it for a reader)
     #[arg(long)]
     pub(crate) out: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct ReviewCheckArgs {
+    /// The read-through, as a JSON file
+    #[arg(long)]
+    pub(crate) file: String,
 }
 
 #[derive(Args)]

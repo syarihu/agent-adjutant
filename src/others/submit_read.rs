@@ -56,6 +56,24 @@ pub fn submit_read(
     })
 }
 
+/// Hand in `text` from automatic reader collection (`collect_reads_with`).
+///
+/// Like [`submit_read`] with `Some(session)`, except that under the record lock `ai.status` must
+/// still be `"running"`. A manual revision submitted between the collector's snapshot and its lock
+/// keeps the same `session_id` with status `"ready"`, so requiring `"running"` prevents automatic
+/// collection from overwriting that newer revision.
+pub fn submit_collected_read(
+    root: &Path,
+    pr: &PrRef,
+    text: &str,
+    session: &str,
+    now: i64,
+) -> Result<Submitted, SubmitError> {
+    submit_read_inner(root, pr, text, Some(session), true, now, &|record| {
+        store::save(root, record)
+    })
+}
+
 /// `submit_read`, with the way the record is saved handed in.
 pub(crate) fn submit_read_with(
     root: &Path,
@@ -65,25 +83,19 @@ pub(crate) fn submit_read_with(
     now: i64,
     save: &dyn Fn(&mut Record) -> Result<(), String>,
 ) -> Result<Submitted, SubmitError> {
-    if text.len() > MAX_READ_BYTES {
-        return Err(SubmitError::Invalid(vec![format!(
-            "the file is {} bytes, at most {MAX_READ_BYTES} are taken",
-            text.len()
-        )]));
-    }
-    let value: serde_json::Value = serde_json::from_str(text)
-        .map_err(|e| SubmitError::Invalid(vec![format!("cannot read the file: {e}")]))?;
-    // Said before the typed parse, so that the old form gets one clear line and not a list of
-    // unknown keys.
-    if value.as_object().is_some_and(|object| {
-        object.get("version").and_then(serde_json::Value::as_u64) == Some(1)
-            || object.contains_key("points")
-            || object.contains_key("drafts")
-    }) {
-        return Err(SubmitError::Invalid(vec![VERSION_1_FORM.to_string()]));
-    }
-    let read: ReadThrough = serde_json::from_value(value)
-        .map_err(|e| SubmitError::Invalid(vec![format!("cannot read the file: {e}")]))?;
+    submit_read_inner(root, pr, text, session, false, now, save)
+}
+
+fn submit_read_inner(
+    root: &Path,
+    pr: &PrRef,
+    text: &str,
+    session: Option<&str>,
+    collected_only: bool,
+    now: i64,
+    save: &dyn Fn(&mut Record) -> Result<(), String>,
+) -> Result<Submitted, SubmitError> {
+    let read = parse_read_through(text).map_err(SubmitError::Invalid)?;
     validate(&read).map_err(SubmitError::Invalid)?;
     // Before the lock is taken, so that a refused hand-in leaves not even a lock file.
     check_asked(store::load(root, pr).map_err(SubmitError::Failed)?)?;
@@ -96,41 +108,209 @@ pub(crate) fn submit_read_with(
     {
         return Err(SubmitError::Superseded);
     }
+    if collected_only && record.ai.as_ref().map(|ai| ai.status.as_str()) != Some("running") {
+        return Err(SubmitError::Superseded);
+    }
 
     // What was asked for, as the record has it under the lock, not what the file says it is.
     let mode = ReadMode::of(record.ai.as_ref());
-    if mode == ReadMode::Split {
-        validate_split(&read).map_err(SubmitError::Invalid)?;
+    let dir = material_dir(root, pr, session).map_err(SubmitError::Failed)?;
+    // What `adj review context` / `adj review run` wrote for this reader is what it must have read.
+    // Without those files (a hand-in by a person) there is nothing to check against.
+    let pr_head = if session.is_some() {
+        pr_json_head(&dir)
+    } else {
+        None
+    };
+    let known = if read.since_review.is_some() {
+        known_comments(&dir)
+    } else {
+        None
+    };
+    let problems = collect_material_problems(
+        &read,
+        Some(mode),
+        Some(record.my_review.as_ref().map(|m| m.commit.as_str())),
+        pr_head.as_deref(),
+        known.as_ref(),
+    );
+    if !problems.is_empty() {
+        return Err(SubmitError::Invalid(problems));
     }
 
+    let stamp = utc_stamp(now);
+    let concerns = read
+        .annotations
+        .iter()
+        .filter(|a| a.kind == Kind::Concern)
+        .count() as u32;
+    let counts = AiCounts {
+        attention: None,
+        check: None,
+        concerns: Some(concerns),
+        // Each concern has exactly one draft.
+        drafts: concerns,
+        extra: Default::default(),
+    };
+    // Read before the first write, so that an unreadable `diff.patch` refuses the hand-in whole.
+    // A split proposal keeps no diff: the reader did not read one, so the read-through's diff has
+    // nothing of this head to show and an earlier diff is removed below.
+    //
+    // A manual resubmit (`session` is `None`) looks at the PR-level directory first; if it has no
+    // `pr.json`, fall back to the record's current session directory where `adj review run` writes
+    // prepared material. If neither directory has `pr.json`, keep the previously stored diff when
+    // its SHA matches `read.sha`, and remove it otherwise.
+    let (diff_dir, no_local_pr_json) = match session {
+        Some(_) => (dir.clone(), is_not_found(&dir.join("pr.json"))),
+        None => {
+            if !is_not_found(&dir.join("pr.json")) {
+                (dir.clone(), false)
+            } else if let Some(sid) = record.ai.as_ref().and_then(|ai| ai.session_id.as_deref()) {
+                let session_dir = super::reader_dir::session_reader_dir(root, pr, sid)
+                    .map_err(SubmitError::Failed)?;
+                if is_not_found(&session_dir.join("pr.json")) {
+                    (dir.clone(), true)
+                } else {
+                    (session_dir, false)
+                }
+            } else {
+                (dir.clone(), true)
+            }
+        }
+    };
+    let diff = match mode {
+        ReadMode::Read => reader_diff(&diff_dir, &read.sha, &stamp).map_err(SubmitError::Failed)?,
+        ReadMode::Split => None,
+    };
+    let previous = store::load_read(root, &stem).map_err(SubmitError::Failed)?;
+    let previous_diff = store::load_diff(root, &stem).map_err(SubmitError::Failed)?;
+    let keep_previous_diff = mode == ReadMode::Read
+        && session.is_none()
+        && diff.is_none()
+        && no_local_pr_json
+        && previous_diff
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<StoredDiff>(text).ok())
+            .is_some_and(|prev| prev.sha == read.sha);
+    if !keep_previous_diff {
+        match &diff {
+            Some(diff) => store::write_diff(root, &stem, diff),
+            None => store::remove_diff(root, &stem),
+        }
+        .map_err(SubmitError::Failed)?;
+    }
+    if let Err(e) = store::write_read(
+        root,
+        &stem,
+        &Stored::of(&record.id, &stamp, session, &read, mode),
+    ) {
+        if keep_previous_diff {
+            return Err(SubmitError::Failed(e));
+        }
+        return Err(SubmitError::Failed(
+            match store::restore_diff(root, &stem, previous_diff.as_deref()) {
+                Ok(()) => e,
+                Err(undo) => format!("{e} (and the diff could not be put back: {undo})"),
+            },
+        ));
+    }
+
+    if let Some(ai) = record.ai.as_mut() {
+        ai.sha = Some(read.sha.clone());
+        ai.finished_at = Some(stamp.clone());
+        // The reader fetched its material after it was launched, and before it handed in.
+        ai.read_from = Some(ai.launched_at.clone().unwrap_or_else(|| stamp.clone()));
+        ai.counts = Some(counts);
+        ai.error = None;
+        // A re-read waits in line behind this hand-in; it keeps its place.
+        if ai.status != "queued" {
+            ai.status = "ready".to_string();
+        }
+    }
+    record.events.ai_ready = Some(stamp);
+    if let Err(e) = save(&mut record) {
+        // Newest first.
+        let mut message = e;
+        if let Err(undo) = store::restore_read(root, &stem, previous.as_deref()) {
+            message = format!("{message} (and the read-through could not be put back: {undo})");
+        }
+        if !keep_previous_diff
+            && let Err(undo) = store::restore_diff(root, &stem, previous_diff.as_deref())
+        {
+            message = format!("{message} (and the diff could not be put back: {undo})");
+        }
+        return Err(SubmitError::Failed(message));
+    }
+    Ok(Submitted { record })
+}
+
+/// Parse `text` as a version 2 `ReadThrough`, refusing oversized files, malformed JSON, the
+/// version 1 shape, and unknown keys. Shared by `submit_read` and `check_read`.
+pub(super) fn parse_read_through(text: &str) -> Result<ReadThrough, Vec<String>> {
+    if text.len() > MAX_READ_BYTES {
+        return Err(vec![format!(
+            "the file is {} bytes, at most {MAX_READ_BYTES} are taken",
+            text.len()
+        )]);
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| vec![format!("cannot read the file: {e}")])?;
+    // Said before the typed parse, so that the old form gets one clear line and not a list of
+    // unknown keys.
+    if value.as_object().is_some_and(|object| {
+        object.get("version").and_then(serde_json::Value::as_u64) == Some(1)
+            || object.contains_key("points")
+            || object.contains_key("drafts")
+    }) {
+        return Err(vec![VERSION_1_FORM.to_string()]);
+    }
+    serde_json::from_value(value).map_err(|e| vec![format!("cannot read the file: {e}")])
+}
+
+/// Check `read` against the read mode and PR material (`myReview.commit`, `pr.json`'s
+/// `headRefOid`, and `my-last-review.json`). Returns every problem found so a caller can report
+/// them in one pass.
+///
+/// `mode` is `None` when unknown (missing/unreadable `context-summary.json` in `check_read`).
+/// `my_review` is `Some(Some(commit))` when reviewed, `Some(None)` when known to have no review,
+/// and `None` when unknown. Shared by `submit_read` and `check_read`.
+pub(super) fn collect_material_problems(
+    read: &ReadThrough,
+    mode: Option<ReadMode>,
+    my_review: Option<Option<&str>>,
+    pr_head: Option<&str>,
+    known: Option<&KnownComments>,
+) -> Vec<String> {
+    let mut problems: Vec<String> = Vec::new();
+    if mode == Some(ReadMode::Split)
+        && let Err(split_problems) = validate_split(read)
+    {
+        problems.extend(split_problems);
+    }
     // A PR you reviewed that has moved is a re-review, and a re-review says what became of your
     // comments. `sha` is the head the reader read, `commit` the one you reviewed. A split
     // proposal compares nothing with it.
-    if mode == ReadMode::Read
-        && let Some(mine) = &record.my_review
+    if mode == Some(ReadMode::Read)
+        && let Some(Some(commit)) = my_review
         && read.since_review.is_none()
-        && mine.commit != read.sha
+        && commit != read.sha
     {
-        return Err(SubmitError::Invalid(vec![format!(
-            "this is a re-review (you reviewed {}, and the head is {}): sinceReview is required, not null",
-            mine.commit, read.sha
-        )]));
+        problems.push(format!(
+            "this is a re-review (you reviewed {commit}, and the head is {}): sinceReview is required, not null",
+            read.sha
+        ));
     }
-    // What `adj review context` wrote for this reader is what it must have read. Without those
-    // files (a hand-in by a person) there is nothing to check against.
-    if session.is_some()
-        && let Some(head) = pr_json_head(root, pr)
+    if let Some(head) = pr_head
         && head != read.sha
     {
-        return Err(SubmitError::Invalid(vec![format!(
+        problems.push(format!(
             "sha {} is not the headRefOid of pr.json ({head}): use the headRefOid of pr.json, and read the material again if the head moved",
             read.sha
-        )]));
+        ));
     }
     if let Some(since) = &read.since_review
-        && let Some(known) = known_comments(root, pr)
+        && let Some(known) = known
     {
-        let mut problems: Vec<String> = Vec::new();
         let unknown: Vec<String> = since
             .comments
             .iter()
@@ -168,111 +348,46 @@ pub(crate) fn submit_read_with(
                 twice.join(", ")
             ));
         }
-        if !problems.is_empty() {
-            return Err(SubmitError::Invalid(problems));
-        }
     }
-    // The record's own word on which review of yours this is about, taken under the lock: a
-    // `sinceReview` of another commit would put a comparison on the wrong review.
+    // Which review of yours this is about: a `sinceReview` of another commit would put a
+    // comparison on the wrong review.
     if let Some(since) = &read.since_review {
-        let wrong = match &record.my_review {
-            Some(mine) if mine.commit == since.commit => None,
-            Some(mine) => Some(format!(
-                "sinceReview.commit is {}, but your last review is on {}: use myReview.commit of pr.json",
-                since.commit, mine.commit
+        match my_review {
+            Some(Some(commit)) if commit == since.commit => {}
+            Some(Some(commit)) => problems.push(format!(
+                "sinceReview.commit is {}, but your last review is on {commit}: use myReview.commit of pr.json",
+                since.commit
             )),
-            None => Some(
+            Some(None) => problems.push(
                 "sinceReview is only for a PR you have already reviewed (pr.json has no myReview): use null"
                     .to_string(),
             ),
-        };
-        if let Some(why) = wrong {
-            return Err(SubmitError::Invalid(vec![why]));
+            None => {}
         }
     }
-
-    let stamp = utc_stamp(now);
-    let concerns = read
-        .annotations
-        .iter()
-        .filter(|a| a.kind == Kind::Concern)
-        .count() as u32;
-    let counts = AiCounts {
-        attention: None,
-        check: None,
-        concerns: Some(concerns),
-        // Each concern has exactly one draft.
-        drafts: concerns,
-        extra: Default::default(),
-    };
-    // Read before the first write, so that an unreadable `diff.patch` refuses the hand-in whole.
-    // A split proposal keeps no diff: the reader did not read one, so the read-through's diff has
-    // nothing of this head to show and an earlier diff is removed below.
-    let diff = match mode {
-        ReadMode::Read => reader_diff(root, pr, &read.sha, &stamp).map_err(SubmitError::Failed)?,
-        ReadMode::Split => None,
-    };
-    let previous = store::load_read(root, &stem).map_err(SubmitError::Failed)?;
-    let previous_diff = store::load_diff(root, &stem).map_err(SubmitError::Failed)?;
-    // The diff goes with the read-through or not at all: one of another head is never left to be
-    // served beside this read.
-    match &diff {
-        Some(diff) => store::write_diff(root, &stem, diff),
-        None => store::remove_diff(root, &stem),
-    }
-    .map_err(SubmitError::Failed)?;
-    if let Err(e) = store::write_read(
-        root,
-        &stem,
-        &Stored::of(&record.id, &stamp, session, &read, mode),
-    ) {
-        return Err(SubmitError::Failed(
-            match store::restore_diff(root, &stem, previous_diff.as_deref()) {
-                Ok(()) => e,
-                Err(undo) => format!("{e} (and the diff could not be put back: {undo})"),
-            },
-        ));
-    }
-
-    if let Some(ai) = record.ai.as_mut() {
-        ai.sha = Some(read.sha.clone());
-        ai.finished_at = Some(stamp.clone());
-        // The reader fetched its material after it was launched, and before it handed in.
-        ai.read_from = Some(ai.launched_at.clone().unwrap_or_else(|| stamp.clone()));
-        ai.counts = Some(counts);
-        ai.error = None;
-        // A re-read waits in line behind this hand-in; it keeps its place.
-        if ai.status != "queued" {
-            ai.status = "ready".to_string();
-        }
-    }
-    record.events.ai_ready = Some(stamp);
-    if let Err(e) = save(&mut record) {
-        // Newest first.
-        let mut message = e;
-        if let Err(undo) = store::restore_read(root, &stem, previous.as_deref()) {
-            message = format!("{message} (and the read-through could not be put back: {undo})");
-        }
-        if let Err(undo) = store::restore_diff(root, &stem, previous_diff.as_deref()) {
-            message = format!("{message} (and the diff could not be put back: {undo})");
-        }
-        return Err(SubmitError::Failed(message));
-    }
-    Ok(Submitted { record })
+    problems
 }
 
 /// The comments of the reader's `my-last-review.json`, when it is there and can be read.
-struct KnownComments {
+pub(super) struct KnownComments {
     /// Every id in the file, replies included.
-    all: Vec<u64>,
+    pub(super) all: Vec<u64>,
     /// The comments of the review itself: those that answer none.
-    top: Vec<u64>,
+    pub(super) top: Vec<u64>,
 }
 
-fn known_comments(root: &Path, pr: &PrRef) -> Option<KnownComments> {
-    let text =
-        std::fs::read_to_string(super::reader_dir(root, pr).join("my-last-review.json")).ok()?;
-    let list: serde_json::Value = serde_json::from_str(&text).ok()?;
+fn material_dir(
+    root: &Path,
+    pr: &PrRef,
+    session: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    match session {
+        Some(session) => super::reader_dir::session_reader_dir(root, pr, session),
+        None => Ok(super::reader_dir::reader_dir(root, pr)),
+    }
+}
+
+pub(super) fn known_comments_from_value(list: &serde_json::Value) -> Option<KnownComments> {
     let comments = list.as_array()?;
     let id = |c: &serde_json::Value| c.get("id").and_then(serde_json::Value::as_u64);
     Some(KnownComments {
@@ -288,9 +403,15 @@ fn known_comments(root: &Path, pr: &PrRef) -> Option<KnownComments> {
     })
 }
 
+fn known_comments(dir: &Path) -> Option<KnownComments> {
+    let text = std::fs::read_to_string(dir.join("my-last-review.json")).ok()?;
+    let list: serde_json::Value = serde_json::from_str(&text).ok()?;
+    known_comments_from_value(&list)
+}
+
 /// The head the reader's `pr.json` says, when the file is there and can be read.
-fn pr_json_head(root: &Path, pr: &PrRef) -> Option<String> {
-    let text = std::fs::read_to_string(super::reader_dir(root, pr).join("pr.json")).ok()?;
+fn pr_json_head(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("pr.json")).ok()?;
     let view: serde_json::Value = serde_json::from_str(&text).ok()?;
     view.get("headRefOid")?.as_str().map(str::to_string)
 }
@@ -301,16 +422,11 @@ fn pr_json_head(root: &Path, pr: &PrRef) -> Option<String> {
 /// or when `diff.patch` is not there, which is how the material looks when GitHub would not give
 /// the diff. A `diff.patch` that is there and cannot be read is an error, not an absence, and an
 /// empty one is an answer: a PR with no changes.
-fn reader_diff(
-    root: &Path,
-    pr: &PrRef,
-    sha: &str,
-    stamp: &str,
-) -> Result<Option<StoredDiff>, String> {
-    if pr_json_head(root, pr).as_deref() != Some(sha) {
+fn reader_diff(dir: &Path, sha: &str, stamp: &str) -> Result<Option<StoredDiff>, String> {
+    if pr_json_head(dir).as_deref() != Some(sha) {
         return Ok(None);
     }
-    let path = super::reader_dir(root, pr).join("diff.patch");
+    let path = dir.join("diff.patch");
     // Not followed: `metadata` and `read` follow a link, so a link would be a way to put another file's text in the diff.
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(meta) => meta,
@@ -337,6 +453,13 @@ fn reader_diff(
         bytes: size,
         diff,
     }))
+}
+
+fn is_not_found(path: &Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 fn check_asked(record: Option<Record>) -> Result<Record, SubmitError> {

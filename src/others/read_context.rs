@@ -14,7 +14,7 @@ use crate::task::PrRef;
 
 use super::github::{Gh, answer, viewer};
 use super::model::ReadMode;
-use super::reader_dir::reader_dir;
+use super::reader_dir::{reader_dir, session_reader_dir};
 use super::store;
 
 /// How long collecting the material may take, all of it.
@@ -115,7 +115,7 @@ pub(crate) fn read_context_with(
 ) -> Result<ContextSummary, String> {
     // Before anything is read or written: `out` is a place the reader names, and the reader is
     // the one the record is waiting for.
-    let out = own_dir(root, pr, out)?;
+    let out = own_dir(root, pr, out, session)?;
     if pr.host != "github.com" {
         return Err(format!("only github.com is read, not {}", pr.host));
     }
@@ -392,12 +392,16 @@ fn hunk_counts(line: &str) -> Option<(u64, u64)> {
     Some((count(old)?, count(new)?))
 }
 
-/// `out` made absolute, when it is the reader directory of this very PR,
-/// `<state>/review/<owner>+<repo>+<number>/` (the stem with `+` for `~`) and no other: a reader
-/// names where to write, and it must not be able to overwrite another reader's material. Compared after symlinks are followed on the part that exists, so a state
-/// directory under a link and a working directory that names the real path agree.
-fn own_dir(root: &Path, pr: &PrRef, out: &Path) -> Result<PathBuf, String> {
-    let own = reader_dir(root, pr);
+/// `out` made absolute, when it is the reader directory of this very PR (or, when `session` is
+/// given, that session's directory under `<state>/review/<owner>+<repo>+<number>/<session>/`) and
+/// no other: a reader names where to write, and it must not be able to overwrite another reader's
+/// material. Compared after symlinks are followed on the part that exists, so a state directory
+/// under a link and a working directory that names the real path agree.
+fn own_dir(root: &Path, pr: &PrRef, out: &Path, session: Option<&str>) -> Result<PathBuf, String> {
+    let own = match session {
+        Some(session) => session_reader_dir(root, pr, session)?,
+        None => reader_dir(root, pr),
+    };
     let refuse = || {
         format!(
             "{} is not the directory of this pull request's reader ({}): the material is written there and nowhere else",

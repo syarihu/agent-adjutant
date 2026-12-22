@@ -378,6 +378,70 @@ pub(crate) fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// Outcome of reading a regular UTF-8 file without following symlinks or blocking on FIFOs.
+pub(crate) enum RegularFile {
+    Missing,
+    Text(String),
+    NotRegular,
+    TooLarge(u64),
+    Error(std::io::Error),
+    InvalidUtf8(std::string::FromUtf8Error),
+}
+
+/// Read `path` as UTF-8 only when it is a regular file of at most `max_bytes`.
+///
+/// On Unix, opens with `O_NOFOLLOW | O_NONBLOCK` so a symlink swap or FIFO cannot read another
+/// file or block the caller.
+pub(crate) fn read_regular_utf8(path: &Path, max_bytes: usize) -> RegularFile {
+    use std::io::Read;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return RegularFile::Missing,
+        Err(e) => return RegularFile::Error(e),
+    };
+    if !meta.file_type().is_file() {
+        return RegularFile::NotRegular;
+    }
+    if meta.len() > max_bytes as u64 {
+        return RegularFile::TooLarge(meta.len());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return RegularFile::Missing,
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return RegularFile::NotRegular,
+        Err(e) => return RegularFile::Error(e),
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(e) => return RegularFile::Error(e),
+    };
+    if !meta.file_type().is_file() {
+        return RegularFile::NotRegular;
+    }
+    if meta.len() > max_bytes as u64 {
+        return RegularFile::TooLarge(meta.len());
+    }
+    let mut buf = Vec::new();
+    if let Err(e) = file.take(max_bytes as u64 + 1).read_to_end(&mut buf) {
+        return RegularFile::Error(e);
+    }
+    if buf.len() > max_bytes {
+        return RegularFile::TooLarge(buf.len() as u64);
+    }
+    match String::from_utf8(buf) {
+        Ok(text) => RegularFile::Text(text),
+        Err(e) => RegularFile::InvalidUtf8(e),
+    }
+}
+
 /// Fork a child, call `let_go` while the child is held between fork and exec, then let the child
 /// go on and call `then` while it is still on its way to exec. The child holds a copy of every
 /// file this process has open, lock files included, as a pty's child does in that window, so a

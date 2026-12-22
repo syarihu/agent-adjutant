@@ -6,13 +6,14 @@
 use std::path::Path;
 
 use super::args::{
-    ReviewContextArgs, ReviewFailArgs, ReviewRequestArgs, ReviewRunArgs, ReviewSayArgs,
-    ReviewSettleArgs, ReviewSubmitArgs,
+    ReviewCheckArgs, ReviewContextArgs, ReviewFailArgs, ReviewRequestArgs, ReviewRunArgs,
+    ReviewSayArgs, ReviewSettleArgs, ReviewSubmitArgs,
 };
 use crate::board::review::{self, RequestRefused};
 use crate::infra::env::REVIEW_SESSION_ENV;
+use crate::infra::fs::{RegularFile, read_regular_utf8};
 use crate::lifecycle;
-use crate::others::{self, ReadMode, Requested, SubmitError};
+use crate::others::{self, MAX_READ_BYTES, ReadMode, Requested, SubmitError};
 use crate::registry;
 use crate::task::PrRef;
 use crate::transport::wording::{queue_warning, review_refusal, task_review_refusal};
@@ -96,6 +97,57 @@ pub fn review_context(args: &ReviewContextArgs) -> Result<(), String> {
         serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+pub fn review_check(args: &ReviewCheckArgs) -> Result<(), String> {
+    let path = Path::new(&args.file);
+    let text = read_check_file(path)?;
+    let dir = material_dir_for_file(path);
+    match others::check_read(dir, &text) {
+        Ok(passed) => {
+            for note in &passed.notes {
+                eprintln!("note: {note}");
+            }
+            println!("ok: {}", args.file);
+            Ok(())
+        }
+        Err(failed) => {
+            for note in &failed.notes {
+                eprintln!("note: {note}");
+            }
+            for problem in &failed.problems {
+                eprintln!("{problem}");
+            }
+            Err(format!(
+                "the read-through has {} problem(s); fix the file and run `adj review check --file {}` again",
+                failed.problems.len(),
+                args.file
+            ))
+        }
+    }
+}
+
+fn material_dir_for_file(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+fn read_check_file(path: &Path) -> Result<String, String> {
+    match read_regular_utf8(path, MAX_READ_BYTES) {
+        RegularFile::Text(text) => Ok(text),
+        RegularFile::NotRegular => Err(format!("{} is not a regular file", path.display())),
+        RegularFile::TooLarge(bytes) => Err(format!(
+            "the file is {bytes} bytes, at most {MAX_READ_BYTES} are taken"
+        )),
+        RegularFile::Missing => Err(format!(
+            "cannot read {}: No such file or directory",
+            path.display()
+        )),
+        RegularFile::Error(e) => Err(format!("cannot read {}: {e}", path.display())),
+        RegularFile::InvalidUtf8(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
 }
 
 pub fn review_submit(args: &ReviewSubmitArgs) -> Result<(), String> {
@@ -226,4 +278,53 @@ pub fn review_settle(args: &ReviewSettleArgs) -> Result<(), String> {
         &args.pane,
         args.socket.as_deref(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_dir_for_bare_filename_is_current_dir() {
+        assert_eq!(
+            material_dir_for_file(Path::new("read-through.json")),
+            Path::new(".")
+        );
+        assert_eq!(
+            material_dir_for_file(Path::new("./read-through.json")),
+            Path::new(".")
+        );
+        assert_eq!(
+            material_dir_for_file(Path::new("/tmp/r/read-through.json")),
+            Path::new("/tmp/r")
+        );
+    }
+
+    #[test]
+    fn read_check_file_rejects_oversized_and_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.json");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_READ_BYTES as u64 + 1)
+            .unwrap();
+        assert!(
+            read_check_file(&big)
+                .unwrap_err()
+                .contains("bytes, at most")
+        );
+
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("target.json");
+            std::fs::write(&target, "{}").unwrap();
+            let link = dir.path().join("link.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(
+                read_check_file(&link)
+                    .unwrap_err()
+                    .contains("is not a regular file")
+            );
+        }
+    }
 }

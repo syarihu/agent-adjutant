@@ -63,6 +63,10 @@ fn gone(_: u32, _: Option<&str>) -> Liveness {
     Liveness::Gone
 }
 
+fn no_row(_: &str) -> Recorded<crate::registry::AgentSession> {
+    Recorded::Absent
+}
+
 fn sessions() -> impl Fn() -> Result<String, String> {
     let n = std::cell::Cell::new(0);
     move || {
@@ -81,6 +85,7 @@ fn nothing_starts_while_the_hub_is_not_up() {
         NOW,
         &|| false,
         &gone,
+        &no_row,
         &sessions(),
         &|_, claim: &Claim| {
             launched.borrow_mut().push(claim.id.clone());
@@ -102,6 +107,7 @@ fn with_nothing_queued_or_running_the_hub_is_not_even_asked() {
         NOW,
         &|| panic!("a ps for nothing"),
         &gone,
+        &no_row,
         &sessions(),
         &|_, _| panic!("nothing to start"),
     );
@@ -126,6 +132,7 @@ fn at_most_three_start_in_order_and_each_is_launched() {
         NOW,
         &|| true,
         &gone,
+        &no_row,
         &sessions(),
         &|_, claim: &Claim| {
             launched
@@ -158,6 +165,7 @@ fn a_reader_that_cannot_be_started_fails_its_read_under_its_session() {
         NOW,
         &|| true,
         &gone,
+        &no_row,
         &sessions(),
         &|_, claim: &Claim| {
             if claim.id.ends_with("#1") {
@@ -185,6 +193,7 @@ fn a_reader_is_started_with_no_lock_held() {
         NOW,
         &|| true,
         &gone,
+        &no_row,
         &sessions(),
         &|_, claim: &Claim| {
             // The queue's lock and the record's own, both free while a reader is being started.
@@ -219,7 +228,15 @@ fn a_reader_that_died_frees_its_place_in_the_same_pass() {
             Liveness::Alive
         }
     };
-    let done = dispatch_with(&ctx, NOW, &|| true, &alive, &sessions(), &|_, _| Ok(()));
+    let done = dispatch_with(
+        &ctx,
+        NOW,
+        &|| true,
+        &alive,
+        &no_row,
+        &sessions(),
+        &|_, _| Ok(()),
+    );
     assert_eq!(done.reaped, ["acme/widget#1"]);
     assert_eq!(done.started, ["acme/widget#4"]);
     assert_eq!(status_of(&root, 1), "failed");
@@ -340,9 +357,15 @@ fn a_dead_reader_is_failed_while_the_hub_is_down_but_nothing_is_started() {
     v["ai"]["sessionId"] = json!("sid-old");
     std::fs::write(&path, v.to_string()).unwrap();
     put(&root, 2, Some("queued"), "20261001T000002Z");
-    let done = dispatch_with(&ctx, NOW, &|| false, &gone, &sessions(), &|_, _| {
-        panic!("a reader started with the hub down")
-    });
+    let done = dispatch_with(
+        &ctx,
+        NOW,
+        &|| false,
+        &gone,
+        &no_row,
+        &sessions(),
+        &|_, _| panic!("a reader started with the hub down"),
+    );
     assert_eq!(done.reaped, ["acme/widget#1"]);
     assert!(done.started.is_empty());
     assert_eq!(status_of(&root, 1), "failed");
@@ -390,9 +413,11 @@ fn a_fresh_reader_starts_with_no_read_through_left_by_an_earlier_one() {
     let scratch = claim.dir.clone();
     std::fs::create_dir_all(&scratch).unwrap();
     std::fs::write(scratch.join("read-through.json"), "{\"old\": true}").unwrap();
+    std::fs::write(scratch.join("context-summary.json"), "{\"old\": true}").unwrap();
     std::fs::write(scratch.join("pr.json"), "{}").unwrap();
     launch_reader_with(&ctx, &claim, &|_| {
         assert!(!scratch.join("read-through.json").exists());
+        assert!(!scratch.join("context-summary.json").exists());
         Ok((
             Performed {
                 description: String::new(),
@@ -406,6 +431,7 @@ fn a_fresh_reader_starts_with_no_read_through_left_by_an_earlier_one() {
     })
     .unwrap();
     assert!(!scratch.join("read-through.json").exists());
+    assert!(!scratch.join("context-summary.json").exists());
 }
 
 #[test]
@@ -688,6 +714,7 @@ fn a_running_read_fails_under_its_own_session_and_the_next_in_line_starts() {
         NOW,
         &|| true,
         &gone,
+        &no_row,
         &sessions(),
         &|_, claim: &Claim| {
             launched.borrow_mut().push(claim.id.clone());
@@ -1769,4 +1796,455 @@ fn closing_a_named_session_leaves_another_sessions_reader_alone() {
     );
     assert_eq!(closed, Err(CloseError::NoReader));
     assert!(closed_at(&root, 1).is_none());
+}
+
+fn running_reader_with_material(
+    root: &Path,
+    number: u64,
+    session: &str,
+    sha: &str,
+) -> std::path::PathBuf {
+    put(root, number, Some("running"), "20261001T000001Z");
+    let path = root.join(format!("others/acme~widget~{number}.json"));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["ai"]["pid"] = json!(100 + number);
+    v["ai"]["sessionId"] = json!(session);
+    v["ai"]["launchedAt"] = json!("20261001T000002Z");
+    std::fs::write(&path, v.to_string()).unwrap();
+    let pr = others::pr_of(&format!("acme/widget#{number}")).unwrap();
+    let dir = others::session_reader_dir(root, &pr, session).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("pr.json"),
+        json!({ "headRefOid": sha }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("diff.patch"), "diff --git a/a b/a\n").unwrap();
+    dir
+}
+
+fn valid_read_through(sha: &str) -> String {
+    json!({
+        "version": 2,
+        "sha": sha,
+        "three": {
+            "purpose": "p",
+            "approach": "a",
+            "impact": "i",
+            "essence": "e"
+        },
+        "order": [],
+        "deleted": [],
+        "decisions": [],
+        "tests": { "covered": [], "notCovered": [] },
+        "unwritten": [],
+        "annotations": [],
+        "overall": null,
+        "sinceReview": null
+    })
+    .to_string()
+}
+
+fn row_with(
+    status: Option<registry::AgentStatus>,
+    last_message: Option<&str>,
+) -> registry::AgentSession {
+    registry::AgentSession {
+        status,
+        last_message: last_message.map(str::to_string),
+        ..Default::default()
+    }
+}
+
+fn mtime_of(path: &Path) -> i64 {
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[test]
+fn a_finished_reader_with_a_valid_file_is_collected_and_frees_its_place() {
+    let (sandbox, ctx) = setup();
+    let root = sandbox.state();
+    let sha = "a".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(
+        dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+    put(&root, 2, Some("queued"), "20261001T000009Z");
+    put(&root, 3, Some("running"), "20261001T000001Z");
+    put(&root, 4, Some("running"), "20261001T000001Z");
+
+    let done = dispatch_with(
+        &ctx,
+        NOW,
+        &|| true,
+        &|_, _| Liveness::Alive,
+        &|id| {
+            if id == "sid-1" {
+                Recorded::Found(row_with(Some(registry::AgentStatus::Done), None))
+            } else {
+                Recorded::Found(row_with(Some(registry::AgentStatus::Running), None))
+            }
+        },
+        &sessions(),
+        &|_, _| Ok(()),
+    );
+    assert_eq!(done.collected, ["acme/widget#1"]);
+    assert_eq!(done.started, ["acme/widget#2"]);
+    assert!(done.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "ready");
+    assert!(root.join("others/reads/acme~widget~1.json").exists());
+    assert!(root.join("others/diffs/acme~widget~1.json").exists());
+}
+
+#[test]
+fn a_finished_reader_is_collected_even_while_the_hub_is_down() {
+    let (sandbox, ctx) = setup();
+    let root = sandbox.state();
+    let sha = "b".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(
+        dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+
+    let done = dispatch_with(
+        &ctx,
+        NOW,
+        &|| false,
+        &|_, _| Liveness::Alive,
+        &|_| Recorded::Found(row_with(Some(registry::AgentStatus::Done), None)),
+        &sessions(),
+        &|_, _| panic!("must not launch while hub is down"),
+    );
+    assert_eq!(done.collected, ["acme/widget#1"]);
+    assert!(done.started.is_empty());
+    assert_eq!(status_of(&root, 1), "ready");
+}
+
+#[test]
+fn an_active_idle_or_unreadable_reader_is_left_running() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "c".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(
+        dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+
+    let mut with_subagent = row_with(Some(registry::AgentStatus::Done), None);
+    with_subagent.subagents.push(registry::Subagent {
+        id: "sub-1".to_string(),
+        kind: None,
+        started_at: None,
+        last_seen_at: None,
+        activity: None,
+        other: Default::default(),
+    });
+    let mut with_pending = row_with(Some(registry::AgentStatus::Done), None);
+    with_pending.pending_status = Some(registry::AgentStatus::Done);
+
+    for row in [
+        Recorded::Found(row_with(Some(registry::AgentStatus::Running), None)),
+        Recorded::Found(row_with(Some(registry::AgentStatus::Idle), None)),
+        Recorded::Found(row_with(Some(registry::AgentStatus::Waiting), None)),
+        Recorded::Found(with_subagent),
+        Recorded::Found(with_pending),
+        Recorded::Unreadable,
+    ] {
+        let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|_| row.clone());
+        assert!(collected.submitted.is_empty() && collected.failed.is_empty());
+        assert_eq!(status_of(&root, 1), "running");
+    }
+}
+
+#[test]
+fn a_reader_that_ends_without_writing_or_with_invalid_json_fails_immediately() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "d".repeat(40);
+    let _dir1 = running_reader_with_material(&root, 1, "sid-1", &sha);
+    let _dir2 = running_reader_with_material(&root, 2, "sid-2", &sha);
+    let dir3 = running_reader_with_material(&root, 3, "sid-3", &sha);
+    std::fs::write(dir3.join(others::READ_THROUGH_FILE), "{ not json").unwrap();
+    let dir4 = running_reader_with_material(&root, 4, "sid-4", &sha);
+    std::fs::write(
+        dir4.join(others::READ_THROUGH_FILE),
+        valid_read_through(&"e".repeat(40)),
+    )
+    .unwrap();
+
+    let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|id| match id {
+        "sid-1" => Recorded::Found(row_with(
+            Some(registry::AgentStatus::Done),
+            Some("diff.patch was empty"),
+        )),
+        "sid-2" => Recorded::Found(row_with(
+            Some(registry::AgentStatus::Failed),
+            Some("rate limit"),
+        )),
+        _ => Recorded::Found(row_with(Some(registry::AgentStatus::Done), None)),
+    });
+    assert!(collected.submitted.is_empty());
+    assert_eq!(collected.failed.len(), 4);
+    assert_eq!(
+        error_of(&root, 1).as_deref(),
+        Some("the reader finished without writing read-through.json: diff.patch was empty")
+    );
+    assert_eq!(
+        error_of(&root, 2).as_deref(),
+        Some("the reader failed without writing read-through.json: rate limit")
+    );
+    assert!(error_of(&root, 3).unwrap().contains("was invalid"));
+    assert!(
+        error_of(&root, 4)
+            .unwrap()
+            .contains("is not the headRefOid of pr.json")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_read_through_is_rejected_even_while_running() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "a".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    let target = root.join("secret.json");
+    std::fs::write(&target, valid_read_through(&sha)).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join(others::READ_THROUGH_FILE)).unwrap();
+
+    let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Running), None))
+    });
+    assert!(collected.submitted.is_empty());
+    assert_eq!(collected.failed, ["acme/widget#1"]);
+    assert_eq!(
+        error_of(&root, 1).as_deref(),
+        Some("read-through.json is not a regular file")
+    );
+}
+
+#[test]
+fn an_oversized_read_through_is_rejected_without_waiting() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "a".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    let file = std::fs::File::create(dir.join(others::READ_THROUGH_FILE)).unwrap();
+    file.set_len(others::MAX_READ_BYTES as u64 + 1).unwrap();
+
+    let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Running), None))
+    });
+    assert!(collected.submitted.is_empty());
+    assert_eq!(collected.failed, ["acme/widget#1"]);
+    assert!(error_of(&root, 1).unwrap().contains("bytes, at most"));
+}
+
+#[test]
+fn a_hookless_reader_that_exits_with_a_valid_file_is_collected_before_reaping() {
+    let (sandbox, ctx) = setup();
+    let root = sandbox.state();
+    let sha = "f".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(
+        dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+
+    let done = dispatch_with(&ctx, NOW, &|| true, &gone, &no_row, &sessions(), &|_, _| {
+        Ok(())
+    });
+    assert_eq!(done.collected, ["acme/widget#1"]);
+    assert!(done.reaped.is_empty());
+    assert!(done.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "ready");
+}
+
+#[test]
+fn a_live_hookless_reader_waits_for_its_file_to_settle_before_collecting_or_failing() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "1".repeat(40);
+    let dir_ok = running_reader_with_material(&root, 1, "sid-1", &sha);
+    let ok_path = dir_ok.join(others::READ_THROUGH_FILE);
+    std::fs::write(&ok_path, valid_read_through(&sha)).unwrap();
+    let ok_mtime = mtime_of(&ok_path);
+
+    let dir_bad = running_reader_with_material(&root, 2, "sid-2", &sha);
+    let bad_path = dir_bad.join(others::READ_THROUGH_FILE);
+    std::fs::write(&bad_path, "{ broken").unwrap();
+    let bad_mtime = mtime_of(&bad_path);
+    let base_early = ok_mtime.min(bad_mtime);
+    let base_late = ok_mtime.max(bad_mtime);
+
+    // Too fresh: wait for both.
+    let early = collect_reads_with(
+        &root,
+        base_early + HOOKLESS_FILE_READY_SECS - 1,
+        &|_, _| Liveness::Alive,
+        &no_row,
+    );
+    assert!(early.submitted.is_empty() && early.failed.is_empty());
+
+    // Past ready threshold: valid one is collected, invalid one still waits.
+    let mid = collect_reads_with(
+        &root,
+        base_late + HOOKLESS_FILE_READY_SECS,
+        &|_, _| Liveness::Alive,
+        &no_row,
+    );
+    assert_eq!(mid.submitted, ["acme/widget#1"]);
+    assert!(mid.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "ready");
+    assert_eq!(status_of(&root, 2), "running");
+
+    // Past invalid wait threshold: invalid one fails.
+    let late = collect_reads_with(
+        &root,
+        base_late + HOOKLESS_INVALID_WAIT_SECS,
+        &|_, _| Liveness::Alive,
+        &no_row,
+    );
+    assert_eq!(late.failed, ["acme/widget#2"]);
+    assert_eq!(status_of(&root, 2), "failed");
+    assert!(error_of(&root, 2).unwrap().contains("was invalid"));
+}
+
+#[test]
+fn invalid_utf8_read_through_fails_on_turn_end() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "2".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(dir.join(others::READ_THROUGH_FILE), [0xff, 0xfe]).unwrap();
+
+    let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Done), None))
+    });
+    assert!(collected.submitted.is_empty());
+    assert_eq!(collected.failed, ["acme/widget#1"]);
+    assert!(
+        error_of(&root, 1)
+            .unwrap()
+            .contains("cannot read read-through.json")
+    );
+}
+
+#[test]
+fn a_superseded_sessions_read_through_is_ignored_for_the_replacement_session() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "3".repeat(40);
+    let _new_dir = running_reader_with_material(&root, 1, "sid-new", &sha);
+    let pr = others::pr_of("acme/widget#1").unwrap();
+    let old_dir = others::session_reader_dir(&root, &pr, "sid-old").unwrap();
+    std::fs::create_dir_all(&old_dir).unwrap();
+    std::fs::write(
+        old_dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+    std::fs::write(
+        old_dir.join("pr.json"),
+        json!({ "headRefOid": "9".repeat(40) }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(old_dir.join("diff.patch"), "diff --git a/old b/old\n").unwrap();
+
+    // Even when the replacement session is hookless and old_dir's file is well past the threshold,
+    // the superseded session's directory is never read for sid-new.
+    let old_mtime = mtime_of(&old_dir.join(others::READ_THROUGH_FILE));
+    let collected = collect_reads_with(
+        &root,
+        old_mtime + HOOKLESS_INVALID_WAIT_SECS,
+        &|_, _| Liveness::Alive,
+        &no_row,
+    );
+    assert!(collected.submitted.is_empty() && collected.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "running");
+
+    // When sid-new submits its own read-through, sid-old's pr.json and diff.patch are ignored.
+    let new_dir = others::session_reader_dir(&root, &pr, "sid-new").unwrap();
+    std::fs::write(
+        new_dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+    let submitted = collect_reads_with(&root, old_mtime + 10, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Done), None))
+    });
+    assert_eq!(submitted.submitted, ["acme/widget#1"]);
+    let stored_diff = others::stored_diff(&root, &pr).unwrap().unwrap();
+    assert_eq!(stored_diff["diff"], "diff --git a/a b/a\n");
+}
+
+#[test]
+fn a_read_through_passing_check_read_leaves_state_untouched_and_is_collected() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "4".repeat(40);
+    let dir = running_reader_with_material(&root, 1, "sid-1", &sha);
+    std::fs::write(
+        dir.join(others::CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pr.json"),
+        json!({"headRefOid": sha, "myReview": null}).to_string(),
+    )
+    .unwrap();
+    let text = valid_read_through(&sha);
+    std::fs::write(dir.join(others::READ_THROUGH_FILE), &text).unwrap();
+
+    let lock_path = root.join("others/acme~widget~1.lock");
+    let read_path = root.join("others/reads/acme~widget~1.json");
+    assert!(!lock_path.exists());
+    assert!(!read_path.exists());
+    let record_before = record_text(&root, 1);
+
+    let failed = others::check_read(&dir, "{\"version\": 2}").unwrap_err();
+    assert!(!failed.problems.is_empty());
+    assert!(
+        !lock_path.exists(),
+        "check_read must not create a lock file"
+    );
+    assert!(
+        !read_path.exists(),
+        "check_read must not write a read-through"
+    );
+    assert_eq!(record_text(&root, 1), record_before);
+
+    let passed = others::check_read(&dir, &text).unwrap();
+    assert!(passed.notes.is_empty(), "{:?}", passed.notes);
+    assert!(
+        !lock_path.exists(),
+        "check_read must not create a lock file"
+    );
+    assert!(
+        !read_path.exists(),
+        "check_read must not write a read-through"
+    );
+    assert_eq!(record_text(&root, 1), record_before);
+
+    let collected = collect_reads_with(&root, NOW, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Done), None))
+    });
+    assert_eq!(collected.submitted, ["acme/widget#1"]);
+    assert!(collected.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "ready");
+    assert!(read_path.exists());
 }

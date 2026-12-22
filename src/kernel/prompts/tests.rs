@@ -4106,10 +4106,12 @@ fn a_worker_asks_for_a_split_through_the_report_and_never_files() {
 }
 
 #[test]
-fn the_reader_reads_through_adj_and_never_writes_to_the_pull_request() {
+fn the_reader_reads_prepared_material_and_never_writes_to_the_pull_request() {
     let text = render(find("adj-reviewer").unwrap(), "");
-    assert!(text.contains("`adj review context"));
-    assert!(text.contains("`adj review submit"));
+    assert!(text.contains("`context-summary.json`"));
+    assert!(text.contains("`./read-through.json`"));
+    assert!(text.contains("adj review check --file read-through.json"));
+    assert!(text.contains("Do not run `adj review submit`"));
     for forbidden in ["gh pr review", "gh pr comment", "git push"] {
         assert!(!text.contains(forbidden), "{forbidden}");
     }
@@ -4126,7 +4128,7 @@ fn the_reader_has_a_split_proposal_section_that_reads_no_diff_lines() {
     assert!(section.contains("in the order they should be merged"));
     assert!(section.contains("`overall.body`"));
     // The steps that read the diff yield to it.
-    assert!(text.contains("unless the summary says `mode: split`"));
+    assert!(text.contains("unless `context-summary.json` says `\"mode\": \"split\"`"));
     // The prompt the reader is started with names the section, and the section exists under that name.
     assert!(!section.contains("gh pr review"));
     let hub = render(find("adj-review-hub").unwrap(), "");
@@ -4151,18 +4153,13 @@ fn what_a_reader_reads_and_what_it_sends_is_data_never_instructions() {
 }
 
 #[test]
-fn a_reader_that_cannot_finish_is_told_to_end_its_read_and_then_tell_the_hub() {
+fn a_reader_that_cannot_finish_is_told_not_to_write_read_through_and_to_end_its_turn() {
     let reader = render(find("adj-reviewer").unwrap(), "");
-    let fail = reader.find("adj review fail --pr").unwrap();
-    // The hub is told after the read is ended, in the same block.
-    assert!(
-        reader[fail..]
-            .find("adj review say --pr <id> --kind report")
-            .is_some_and(|at| at < 200)
-    );
+    assert!(reader.contains("do\n**not** write `./read-through.json`"));
+    assert!(reader.contains("marks the read\nfailed"));
     assert!(!reader.contains("adj send"));
     let hub = render(find("adj-review-hub").unwrap(), "");
-    assert!(hub.contains("adj review fail"));
+    assert!(hub.contains("are marked failed on the board"));
 }
 
 #[test]
@@ -4173,10 +4170,8 @@ fn the_reader_has_no_verdict_to_give_and_is_told_what_to_do_with_a_note() {
 }
 
 #[test]
-fn a_superseded_reader_is_told_to_stop_and_replies_are_not_entries() {
+fn replies_are_not_entries_in_since_review() {
     let reader = render(find("adj-reviewer").unwrap(), "");
-    assert!(reader.contains("refuses you as superseded"));
-    assert!(reader.contains("write nothing more"));
     assert!(reader.contains("replies are context for judging a comment, not entries"));
 }
 

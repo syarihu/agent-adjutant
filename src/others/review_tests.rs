@@ -1194,10 +1194,14 @@ fn only_the_reader_the_record_names_may_fetch_for_its_pr() {
     put(root.path(), running(1, "sid-a"));
     let gh = Gh::new();
     let fetch = |session: Option<&str>| {
+        let out = match session {
+            Some(s) => session_reader_dir(root.path(), &pr(1), s).unwrap(),
+            None => own(root.path()),
+        };
         read_context_with(
             root.path(),
             &pr(1),
-            &own(root.path()),
+            &out,
             session,
             "Japanese",
             &|args, _| gh.run(args),
@@ -1207,15 +1211,35 @@ fn only_the_reader_the_record_names_may_fetch_for_its_pr() {
     assert!(err.contains("superseded"), "{err}");
     // Refused before anything was asked or written.
     assert!(gh.calls().is_empty());
-    assert!(!own(root.path()).exists());
+    assert!(
+        !session_reader_dir(root.path(), &pr(1), "sid-old")
+            .unwrap()
+            .exists()
+    );
     fetch(Some("sid-a")).unwrap();
-    assert!(own(root.path()).join("pr.json").exists());
+    assert!(
+        session_reader_dir(root.path(), &pr(1), "sid-a")
+            .unwrap()
+            .join("pr.json")
+            .exists()
+    );
+    // The current session cannot fetch into a superseded session's directory either.
+    let err = read_context_with(
+        root.path(),
+        &pr(1),
+        &session_reader_dir(root.path(), &pr(1), "sid-old").unwrap(),
+        Some("sid-a"),
+        "Japanese",
+        &|a, _| gh.run(a),
+    )
+    .unwrap_err();
+    assert!(err.contains("not the directory"), "{err}");
     // A record whose read was asked for again names no session: the old reader is out.
     put(root.path(), asked(2, "queued", 0));
     let err = read_context_with(
         root.path(),
         &pr(2),
-        &reader_dir(root.path(), &pr(2)),
+        &session_reader_dir(root.path(), &pr(2), "sid-a").unwrap(),
         Some("sid-a"),
         "Japanese",
         &|a, _| gh.run(a),
@@ -1328,7 +1352,7 @@ fn the_context_summary_carries_the_language_for_a_read_and_for_a_split() {
     assert_eq!(serde_json::to_value(&read).unwrap()["language"], "English");
     let split_root = tempfile::tempdir().unwrap();
     put(split_root.path(), split_asked(2, "sid-a"));
-    let out = reader_dir(split_root.path(), &pr(2));
+    let out = session_reader_dir(split_root.path(), &pr(2), "sid-a").unwrap();
     let split = read_context_with(
         split_root.path(),
         &pr(2),
@@ -1722,11 +1746,14 @@ fn the_reader_directory_has_one_name() {
             "{part} would be taken for a Windows short name"
         );
     }
-    // A claim carries the same directory, and a removal takes that one.
+    // A claim carries that session's directory under the PR's directory, and a removal takes the whole PR directory.
     let tmp = tempfile::tempdir().unwrap();
     put(tmp.path(), asked(7, "queued", 0));
     let claims = claim_reads(tmp.path(), NOW, &sessions()).unwrap();
-    assert_eq!(claims[0].dir, reader_dir(tmp.path(), &pr(7)));
+    assert_eq!(
+        claims[0].dir,
+        session_reader_dir(tmp.path(), &pr(7), &claims[0].session_id).unwrap()
+    );
     assert_eq!(claims[0].stem, reader_stem(&pr(7)));
 }
 
@@ -1797,7 +1824,7 @@ fn the_comments_of_a_re_review_must_be_those_the_reader_was_given() {
     submit(root.path(), 1, &with(&[999]), None).unwrap();
 
     put(root.path(), reviewed_on(2, "abc1234"));
-    let dir = reader_dir(root.path(), &pr(2));
+    let dir = session_reader_dir(root.path(), &pr(2), "sid-a").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("my-last-review.json"),
@@ -1839,7 +1866,7 @@ fn a_queued_read_of_a_pr_that_went_done_is_failed_and_takes_no_place() {
 fn a_reader_must_hand_in_the_head_its_pr_json_says() {
     let root = tempfile::tempdir().unwrap();
     put(root.path(), running(1, "sid-a"));
-    let dir = reader_dir(root.path(), &pr(1));
+    let dir = session_reader_dir(root.path(), &pr(1), "sid-a").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let other = "f".repeat(40);
     std::fs::write(
@@ -1874,7 +1901,7 @@ fn a_reader_must_hand_in_the_head_its_pr_json_says() {
 fn every_comment_of_the_last_review_has_exactly_one_entry_and_replies_are_not_entries() {
     let root = tempfile::tempdir().unwrap();
     put(root.path(), reviewed_on(1, "abc1234"));
-    let dir = reader_dir(root.path(), &pr(1));
+    let dir = session_reader_dir(root.path(), &pr(1), "sid-a").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     // 11 and 13 are the review's comments, 12 answers 11.
     std::fs::write(
@@ -2265,7 +2292,7 @@ const PATCH: &str =
 
 /// The reader's material for PR `number`: a `pr.json` of `head`, and a `diff.patch` when given.
 fn material(root: &Path, number: u64, head: &str, patch: Option<&[u8]>) {
-    let dir = reader_dir(root, &pr(number));
+    let dir = session_reader_dir(root, &pr(number), "sid-a").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("pr.json"), json!({"headRefOid": head}).to_string()).unwrap();
     if let Some(patch) = patch {
@@ -2342,15 +2369,83 @@ fn no_diff_is_kept_and_an_old_one_goes_when_the_head_is_not_known_to_be_the_one_
     assert_eq!(stored_diff(root.path(), &pr(1)).unwrap(), None);
     // No pr.json at all.
     earlier(2);
-    std::fs::remove_file(reader_dir(root.path(), &pr(2)).join("pr.json")).unwrap();
+    std::fs::remove_file(
+        session_reader_dir(root.path(), &pr(2), "sid-a")
+            .unwrap()
+            .join("pr.json"),
+    )
+    .unwrap();
     submit(root.path(), 2, &valid(), Some("sid-a")).unwrap();
     assert_eq!(diff_text(root.path(), 2), None);
     // No diff.patch: GitHub would not give it.
     earlier(3);
-    std::fs::remove_file(reader_dir(root.path(), &pr(3)).join("diff.patch")).unwrap();
+    std::fs::remove_file(
+        session_reader_dir(root.path(), &pr(3), "sid-a")
+            .unwrap()
+            .join("diff.patch"),
+    )
+    .unwrap();
     submit(root.path(), 3, &valid(), Some("sid-a")).unwrap();
     assert_eq!(diff_text(root.path(), 3), None);
     assert_eq!(stored_diff(root.path(), &pr(3)).unwrap(), None);
+}
+
+#[test]
+fn a_manual_resubmit_without_pr_json_keeps_a_matching_stored_diff_and_removes_a_different_sha() {
+    let root = tempfile::tempdir().unwrap();
+    let other = "e".repeat(40);
+    // Automatic collection stores material and diff in the session directory; the PR-level
+    // directory has no pr.json.
+    put(root.path(), running(1, "sid-a"));
+    material(root.path(), 1, SHA, Some(PATCH.as_bytes()));
+    submit_collected_read(root.path(), &pr(1), &valid().to_string(), "sid-a", NOW + 50).unwrap();
+    assert_eq!(
+        stored_diff(root.path(), &pr(1)).unwrap().unwrap()["diff"].as_str(),
+        Some(PATCH)
+    );
+
+    // Manual resubmit of the same SHA (no session) keeps the diff while session material exists.
+    let mut first_rev = valid();
+    first_rev["three"]["purpose"] = json!("revised-with-material");
+    submit(root.path(), 1, &first_rev, None).unwrap();
+    assert_eq!(
+        stored_diff(root.path(), &pr(1)).unwrap().unwrap()["diff"].as_str(),
+        Some(PATCH)
+    );
+    put(root.path(), running(1, "sid-a"));
+    submit_collected_read(root.path(), &pr(1), &valid().to_string(), "sid-a", NOW + 55).unwrap();
+
+    // Manual resubmit of the same SHA (no session) keeps the stored diff even when the session
+    // directory no longer has pr.json.
+    std::fs::remove_file(
+        session_reader_dir(root.path(), &pr(1), "sid-a")
+            .unwrap()
+            .join("pr.json"),
+    )
+    .unwrap();
+    let mut revised = valid();
+    revised["three"]["purpose"] = json!("revised");
+    submit(root.path(), 1, &revised, None).unwrap();
+    assert_eq!(
+        stored_diff(root.path(), &pr(1)).unwrap().unwrap()["diff"].as_str(),
+        Some(PATCH)
+    );
+    let stored = read_through(root.path(), &pr(1)).unwrap().unwrap();
+    assert_eq!(stored["three"]["purpose"], "revised");
+
+    // Automatic collection sees status "ready" under the lock and refuses to overwrite.
+    let err = submit_collected_read(root.path(), &pr(1), &valid().to_string(), "sid-a", NOW + 60)
+        .unwrap_err();
+    assert_eq!(err, SubmitError::Superseded);
+    let stored = read_through(root.path(), &pr(1)).unwrap().unwrap();
+    assert_eq!(stored["three"]["purpose"], "revised");
+
+    // Manual resubmit of a different SHA removes the stored diff.
+    let mut moved = valid();
+    moved["sha"] = json!(other);
+    submit(root.path(), 1, &moved, None).unwrap();
+    assert_eq!(diff_text(root.path(), 1), None);
+    assert_eq!(stored_diff(root.path(), &pr(1)).unwrap(), None);
 }
 
 #[test]
@@ -2359,7 +2454,12 @@ fn a_diff_patch_that_cannot_be_read_refuses_the_hand_in_and_writes_nothing() {
     put(root.path(), running(1, "sid-a"));
     material(root.path(), 1, SHA, None);
     // A directory where the file should be: it is there, and cannot be read.
-    std::fs::create_dir(reader_dir(root.path(), &pr(1)).join("diff.patch")).unwrap();
+    std::fs::create_dir(
+        session_reader_dir(root.path(), &pr(1), "sid-a")
+            .unwrap()
+            .join("diff.patch"),
+    )
+    .unwrap();
     let err = submit(root.path(), 1, &valid(), Some("sid-a")).unwrap_err();
     assert!(matches!(err, SubmitError::Failed(_)), "{err:?}");
     nothing_changed(root.path(), 1);
@@ -2372,7 +2472,7 @@ fn a_diff_patch_that_is_a_link_refuses_the_hand_in_like_one_that_cannot_be_read(
     let root = tempfile::tempdir().unwrap();
     put(root.path(), running(1, "sid-a"));
     material(root.path(), 1, SHA, None);
-    let dir = reader_dir(root.path(), &pr(1));
+    let dir = session_reader_dir(root.path(), &pr(1), "sid-a").unwrap();
     let elsewhere = root.path().join("elsewhere.patch");
     std::fs::write(&elsewhere, PATCH).unwrap();
     // To a file that is there, and to one that is not.
@@ -2424,7 +2524,12 @@ fn a_record_that_cannot_be_saved_puts_back_the_previous_read_and_diff() {
         diff_text(root.path(), 1),
     );
     assert!(read_before.is_some() && diff_before.is_some());
-    std::fs::remove_file(reader_dir(root.path(), &pr(1)).join("diff.patch")).unwrap();
+    std::fs::remove_file(
+        session_reader_dir(root.path(), &pr(1), "sid-a")
+            .unwrap()
+            .join("diff.patch"),
+    )
+    .unwrap();
     let mut other = valid();
     other["three"]["essence"] = json!("another");
     let err = submit_read_with(
@@ -2672,7 +2777,7 @@ fn split_material_for(
 ) {
     let root = tempfile::tempdir().unwrap();
     put(root.path(), split_asked(number, "sid-a"));
-    let out = reader_dir(root.path(), &pr(number));
+    let out = session_reader_dir(root.path(), &pr(number), "sid-a").unwrap();
     let got = read_context_with(
         root.path(),
         &pr(number),
@@ -2694,7 +2799,7 @@ fn the_material_of_a_split_is_pr_json_and_hunks_and_nothing_of_the_diff_or_the_c
     r.ai = split_asked(1, "sid-a").ai;
     put(root.path(), r);
     // What an earlier read left behind is gone.
-    let out = own(root.path());
+    let out = session_reader_dir(root.path(), &pr(1), "sid-a").unwrap();
     std::fs::create_dir_all(&out).unwrap();
     for name in [
         "diff.patch",
@@ -3107,4 +3212,225 @@ fn a_task_s_read_waits_in_the_same_line_of_three() {
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].id, "acme/widget#4");
     assert_eq!(status(root.path(), 4), "running");
+}
+
+// ── check_read (local validation without state dir or locks) ────────
+
+#[test]
+fn check_read_lists_all_schema_and_material_problems_without_writing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let sha = "a".repeat(40);
+    let other_sha = "b".repeat(40);
+    std::fs::write(
+        dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pr.json"),
+        json!({
+            "headRefOid": sha,
+            "myReview": {"state": "commented", "submittedAt": "20261001T000000Z", "commit": "abc1234"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("my-last-review.json"),
+        json!([
+            {"id": 10, "in_reply_to_id": null},
+            {"id": 20, "in_reply_to_id": null},
+            {"id": 21, "in_reply_to_id": 20}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let mut bad = valid();
+    bad["sha"] = json!(other_sha);
+    bad["three"]["purpose"] = json!("   ");
+    bad["annotations"] = json!([
+        {"path": "src/a.rs", "anchor": "x", "kind": "concern", "text": "check this"}
+    ]);
+    bad["sinceReview"] = json!({
+        "commit": "deadbeef",
+        "comments": [
+            {"commentId": 10, "path": "src/a.rs", "status": "addressed", "note": "ok"},
+            {"commentId": 10, "path": "src/a.rs", "status": "replied", "note": "dup"},
+            {"commentId": 99, "path": "src/a.rs", "status": "untouched", "note": "unknown"}
+        ],
+        "newChanges": []
+    });
+    let before: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    let failed = check_read(dir.path(), &bad.to_string()).unwrap_err();
+    let joined = failed.problems.join("\n");
+    assert!(
+        joined.contains("three.purpose must not be blank"),
+        "{joined}"
+    );
+    assert!(joined.contains("a concern must have a draft"), "{joined}");
+    assert!(
+        joined.contains("is not the headRefOid of pr.json"),
+        "{joined}"
+    );
+    assert!(joined.contains("commentId 99"), "{joined}");
+    assert!(
+        joined.contains("no entry for the comment(s) 20"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("more than one entry for the comment(s) 10"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("sinceReview.commit is deadbeef"),
+        "{joined}"
+    );
+    let after: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(before, after, "check_read must not create any file or lock");
+}
+
+#[test]
+fn check_read_checks_split_mode_rereview_and_corrupt_or_missing_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let sha = "c".repeat(40);
+    // Split mode reports split errors together with headRefOid and myReview mismatch.
+    std::fs::write(
+        dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "split"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pr.json"),
+        json!({"headRefOid": sha, "myReview": null}).to_string(),
+    )
+    .unwrap();
+    let bad_split = json!({
+        "version": 2,
+        "sha": "d".repeat(40),
+        "three": {"purpose": "p", "approach": "a", "impact": "i", "essence": "e"},
+        "order": [],
+        "deleted": [],
+        "decisions": [],
+        "tests": {"covered": [], "notCovered": []},
+        "unwritten": [],
+        "annotations": [{"path": "a.rs", "anchor": "x", "kind": "ex", "text": "note"}],
+        "overall": null,
+        "sinceReview": {"commit": "abc1234", "comments": [], "newChanges": []}
+    });
+    let failed = check_read(dir.path(), &bad_split.to_string()).unwrap_err();
+    let joined = failed.problems.join("\n");
+    assert!(
+        joined.contains("overall.body must hold the proposal"),
+        "{joined}"
+    );
+    assert!(joined.contains("annotations must be []"), "{joined}");
+    assert!(joined.contains("sinceReview must be null"), "{joined}");
+    assert!(
+        joined.contains("is not the headRefOid of pr.json"),
+        "{joined}"
+    );
+    assert!(joined.contains("pr.json has no myReview"), "{joined}");
+
+    // Read mode re-review requires sinceReview.
+    std::fs::write(
+        dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("pr.json"),
+        json!({
+            "headRefOid": sha,
+            "myReview": {"state": "commented", "submittedAt": "20261001T000000Z", "commit": "abc1234"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut rereview_missing = valid();
+    rereview_missing["sha"] = json!(sha);
+    let failed = check_read(dir.path(), &rereview_missing.to_string()).unwrap_err();
+    assert!(
+        failed
+            .problems
+            .iter()
+            .any(|p| p.contains("sinceReview is required")),
+        "{:?}",
+        failed.problems
+    );
+
+    // Missing material files produce notes rather than false errors.
+    let empty = tempfile::tempdir().unwrap();
+    let mut with_since = valid();
+    with_since["sha"] = json!(sha);
+    with_since["sinceReview"] = json!({"commit": "abc1234", "comments": [], "newChanges": []});
+    let passed = check_read(empty.path(), &with_since.to_string()).unwrap();
+    assert_eq!(passed.notes.len(), 3, "{:?}", passed.notes);
+
+    // An omitted myReview key in pr.json is unknown, not confirmed unreviewed.
+    let partial = tempfile::tempdir().unwrap();
+    std::fs::write(
+        partial.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        partial.path().join("pr.json"),
+        json!({"headRefOid": sha}).to_string(),
+    )
+    .unwrap();
+    let passed = check_read(partial.path(), &with_since.to_string()).unwrap();
+    assert!(
+        passed.notes.iter().any(|n| n.contains("has no myReview")),
+        "{:?}",
+        passed.notes
+    );
+
+    // Existing unreadable/malformed material files are reported as problems.
+    let corrupt = tempfile::tempdir().unwrap();
+    std::fs::write(corrupt.path().join(CONTEXT_SUMMARY_FILE), "{bad").unwrap();
+    std::fs::write(corrupt.path().join("pr.json"), "{bad").unwrap();
+    std::fs::write(corrupt.path().join("my-last-review.json"), "{}").unwrap();
+    let failed = check_read(corrupt.path(), &with_since.to_string()).unwrap_err();
+    let joined = failed.problems.join("\n");
+    assert!(
+        joined.contains("cannot read context-summary.json"),
+        "{joined}"
+    );
+    assert!(joined.contains("cannot read pr.json"), "{joined}");
+    assert!(
+        joined.contains("my-last-review.json must be a JSON array"),
+        "{joined}"
+    );
+
+    // Valid re-review passes cleanly with no notes.
+    let ok_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ok_dir.path().join(CONTEXT_SUMMARY_FILE),
+        json!({"mode": "read"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        ok_dir.path().join("pr.json"),
+        json!({
+            "headRefOid": sha,
+            "myReview": {"state": "commented", "submittedAt": "20261001T000000Z", "commit": "abc1234"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        ok_dir.path().join("my-last-review.json"),
+        json!([{"id": 10, "in_reply_to_id": null}]).to_string(),
+    )
+    .unwrap();
+    with_since["sinceReview"]["comments"] =
+        json!([{"commentId": 10, "path": "a.rs", "status": "addressed", "note": "fixed"}]);
+    let passed = check_read(ok_dir.path(), &with_since.to_string()).unwrap();
+    assert!(passed.notes.is_empty(), "{:?}", passed.notes);
 }

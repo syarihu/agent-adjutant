@@ -109,6 +109,7 @@ fn run_review(action: &ReviewAction) -> Result<(), String> {
     match action {
         ReviewAction::Request(args) => super::review_request(args),
         ReviewAction::Context(args) => super::review_context(args),
+        ReviewAction::Check(args) => super::review_check(args),
         ReviewAction::Submit(args) => super::review_submit(args),
         ReviewAction::Say(args) => super::review_say(args),
         ReviewAction::Fail(args) => super::review_fail(args),
