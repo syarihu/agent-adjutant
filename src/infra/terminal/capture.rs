@@ -58,10 +58,13 @@ pub fn parse_pane_screen(output: &str) -> PaneScreen {
 
 /// A tmux pane's screen, or `None` when tmux cannot show it (the pane is gone, no server).
 pub fn look_at_tmux_pane(socket: Option<&str>, pane_id: &str) -> Option<PaneScreen> {
-    look_at_tmux_pane_with(&run_shell, socket, pane_id)
+    look_at_tmux_pane_with(&crate::infra::shell::run_shell_raw, socket, pane_id)
 }
 
 /// A tmux pane's screen, using `run` to capture.
+///
+/// `run` must preserve leading blank rows (such as `run_shell_raw`) so that rows in
+/// `PaneScreen::text` match tmux's `cursor_y`.
 pub fn look_at_tmux_pane_with(
     run: &impl Fn(&str) -> Result<String, String>,
     socket: Option<&str>,

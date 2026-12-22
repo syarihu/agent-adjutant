@@ -823,7 +823,7 @@ pub fn wake(
 ) -> Result<Performed, String> {
     let line = wake.line_or(default_line);
     wake_with(
-        run_shell,
+        crate::infra::shell::run_shell_raw,
         tty_of(pid),
         terminal,
         recorded,
@@ -1204,7 +1204,7 @@ pub fn tmux_wake(
     dry_run: bool,
 ) -> Result<Performed, String> {
     wake_on(
-        run_shell,
+        crate::infra::shell::run_shell_raw,
         std::thread::sleep,
         &wake_lock_dir(),
         tty_of(pid),

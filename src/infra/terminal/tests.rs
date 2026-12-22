@@ -2179,6 +2179,57 @@ fn a_capture_is_split_from_what_tmux_says_about_the_pane() {
     assert_eq!(bare.text, "one");
 }
 
+#[test]
+fn look_at_tmux_pane_preserves_leading_blank_rows_through_raw_shell() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let screen_file = dir.path().join("screen.txt");
+    let meta_file = dir.path().join("meta.txt");
+    let stub = dir.path().join("tmux");
+    let stub_script = format!(
+        "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = capture-pane ]; then\n    exec cat {}\n  fi\ndone\nexec cat {}\n",
+        sh_quote(&screen_file.display().to_string()),
+        sh_quote(&meta_file.display().to_string()),
+    );
+    std::fs::write(&stub, stub_script).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_prefix = format!(
+        "export PATH={}:/usr/bin:/bin; ",
+        sh_quote(&dir.path().display().to_string())
+    );
+    for (leading, cursor_y) in [(1usize, 2u32), (3usize, 4u32)] {
+        let body = format!("{}  first\n> \n", "\n".repeat(leading));
+        std::fs::write(&screen_file, &body).unwrap();
+        std::fs::write(&meta_file, format!("0\t2\t{cursor_y}\n")).unwrap();
+
+        let screen = look_at_tmux_pane_with(
+            &|cmd| crate::infra::shell::run_shell_raw(&format!("{path_prefix}{cmd}")),
+            None,
+            "%1",
+        )
+        .unwrap();
+        let rows: Vec<&str> = screen.text.lines().collect();
+        assert_eq!(rows.len(), leading + 2, "leading={leading}: {rows:?}");
+        assert_eq!(rows[leading], "  first", "leading={leading}: {rows:?}");
+        assert_eq!(rows[cursor_y as usize], ">", "leading={leading}: {rows:?}");
+        assert_eq!(
+            (screen.in_mode, screen.cursor_x, screen.cursor_y),
+            (false, 2, cursor_y)
+        );
+
+        // Trimming via run_shell drops the leading blank rows and shifts every row up.
+        let trimmed = look_at_tmux_pane_with(
+            &|cmd| crate::infra::shell::run_shell(&format!("{path_prefix}{cmd}")),
+            None,
+            "%1",
+        )
+        .unwrap();
+        assert_eq!(trimmed.text.lines().nth(cursor_y as usize), None);
+    }
+}
+
 fn recorded(backend: &str, socket: Option<&str>) -> SessionTerminal {
     SessionTerminal {
         backend: backend.to_string(),
