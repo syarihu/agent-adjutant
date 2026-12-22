@@ -25,3 +25,16 @@ fn the_path_search_wants_something_it_can_actually_run() {
         "a directory is not a program"
     );
 }
+
+#[test]
+fn run_shell_trims_output_while_run_shell_raw_preserves_it() {
+    assert_eq!(run_shell("printf '\\n  hello\\n\\n'").unwrap(), "hello");
+    assert_eq!(
+        run_shell_raw("printf '\\n  hello\\n\\n'").unwrap(),
+        "\n  hello\n\n"
+    );
+    assert_eq!(
+        run_shell_raw("printf '  boom\\n' >&2; exit 7"),
+        Err("boom".to_string())
+    );
+}

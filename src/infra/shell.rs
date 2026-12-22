@@ -1,6 +1,12 @@
 use std::process::Command;
 
 pub fn run_shell(command: &str) -> Result<String, String> {
+    run_shell_raw(command).map(|out| out.trim().to_string())
+}
+
+/// Like `run_shell`, but returns stdout without trimming leading or trailing whitespace so
+/// callers that rely on line positions (such as tmux pane captures) keep leading blank rows.
+pub fn run_shell_raw(command: &str) -> Result<String, String> {
     let out = Command::new("sh")
         .arg("-c")
         .arg(command)
@@ -14,7 +20,7 @@ pub fn run_shell(command: &str) -> Result<String, String> {
             err
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Why `run_program_outcome` did not return stdout: either the program could not be started

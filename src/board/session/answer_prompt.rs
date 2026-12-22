@@ -21,7 +21,7 @@ pub enum Answer {
 /// `seen` is the prompt's id as the board drew it; the pane is read again here, and the key is
 /// sent only when it still shows that prompt and the key is one of its options.
 pub fn answer_prompt(server: &Server, id: &str, seen: &str, key: &str) -> Answer {
-    answer_prompt_with(server, id, seen, key, &crate::infra::shell::run_shell)
+    answer_prompt_with(server, id, seen, key, &crate::infra::shell::run_shell_raw)
 }
 
 /// `answer_prompt` with the runner handed in.

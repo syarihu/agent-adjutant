@@ -1793,6 +1793,207 @@ fn agy_auto_mode_hint_is_idle_but_modified_or_partial_hints_are_typing() {
 }
 
 #[test]
+fn agy_auto_mode_hint_survives_leading_blank_rows_through_capture_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sh_quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let dir = tempfile::tempdir().unwrap();
+    let screen_file = dir.path().join("screen.txt");
+    let meta_file = dir.path().join("meta.txt");
+    let stub = dir.path().join("tmux");
+    // Stub tmux so this never touches a real tmux server.
+    let stub_script = format!(
+        "#!/bin/sh\nmode=\"\"\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    list-panes) mode=list ;;\n    capture-pane) mode=capture ;;\n    send-keys) mode=send ;;\n  esac\ndone\ncase \"$mode\" in\n  list) printf '%%1\\t12345\\t/dev/ttys005\\t@1\\tadjutant\\t1\\tworker\\n' ;;\n  capture) exec cat {} ;;\n  send) printf '{WOKE_MARKER}\\n' ;;\n  *) exec cat {} ;;\nesac\n",
+        sh_quote(&screen_file.display().to_string()),
+        sh_quote(&meta_file.display().to_string()),
+    );
+    std::fs::write(&stub, stub_script).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_prefix = format!(
+        "export PATH={}:/usr/bin:/bin; ",
+        sh_quote(&dir.path().display().to_string())
+    );
+    let raw_fixture = fixture("agy-idle-auto-hint");
+    let (base_text, _) = raw_fixture.split_once(PANE_META_SEPARATOR).unwrap();
+    assert!(base_text.starts_with('\n'), "{base_text:?}");
+
+    for (extra_blank_rows, cursor_y) in [(0usize, 8u32), (2usize, 10u32)] {
+        let screen_text = format!("{}{base_text}", "\n".repeat(extra_blank_rows));
+        std::fs::write(&screen_file, &screen_text).unwrap();
+        std::fs::write(&meta_file, format!("0\t2\t{cursor_y}\n")).unwrap();
+
+        let screen = look_at_tmux_pane_with(
+            &|cmd| crate::infra::shell::run_shell_raw(&format!("{path_prefix}{cmd}")),
+            None,
+            "%1",
+        )
+        .unwrap();
+        assert_eq!(
+            pane_state(Agent::Agy, &screen),
+            PaneState::Idle,
+            "extra_blank_rows={extra_blank_rows}"
+        );
+
+        // Passing the same capture through run_shell trims leading blank rows and shifts rows up.
+        let trimmed = look_at_tmux_pane_with(
+            &|cmd| crate::infra::shell::run_shell(&format!("{path_prefix}{cmd}")),
+            None,
+            "%1",
+        )
+        .unwrap();
+        assert_eq!(
+            pane_state(Agent::Agy, &trimmed),
+            PaneState::Typing,
+            "extra_blank_rows={extra_blank_rows}"
+        );
+    }
+
+    // Wake path end-to-end through run_shell_raw: first look sees Idle with a leading blank row,
+    // second look sees the wake text typed at the prompt.
+    let looks = std::cell::Cell::new(0usize);
+    std::fs::write(&screen_file, base_text).unwrap();
+    std::fs::write(&meta_file, "0\t2\t8\n").unwrap();
+    let typed_screen = with_typed(fixture("agy-typing"), "hello typed", WAKE);
+    let (typed_text, _) = typed_screen.split_once(PANE_META_SEPARATOR).unwrap();
+    let term = TerminalSettings {
+        preset: Some("tmux".to_string()),
+        ..Default::default()
+    };
+    let locks = tempfile::tempdir().unwrap();
+    let done = wake_with_clock(
+        |cmd| {
+            if cmd.contains("send-keys -l") {
+                std::fs::write(&screen_file, typed_text).unwrap();
+            }
+            if cmd.contains("capture-pane") {
+                looks.set(looks.get() + 1);
+            }
+            crate::infra::shell::run_shell_raw(&format!("{path_prefix}{cmd}"))
+        },
+        |_| {},
+        locks.path(),
+        Some("ttys005".to_string()),
+        &term,
+        None,
+        &Wake::default(),
+        &WakeRequest {
+            pid: 12345,
+            subject: "s",
+            line: WAKE,
+            look: look_before_typing(Agent::Agy),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    assert!(done.ran, "{done:?}");
+    assert!(looks.get() >= 2, "looks={}", looks.get());
+}
+
+#[test]
+fn claude_screen_readings_are_unchanged_by_leading_blank_rows() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let with_leading = |raw: &str, count: usize| {
+        let (body, meta) = raw.split_once(PANE_META_SEPARATOR).unwrap();
+        let trimmed = body.trim_start_matches('\n');
+        format!("{}{trimmed}{PANE_META_SEPARATOR}{meta}", "\n".repeat(count))
+    };
+
+    for (agent, name, expected) in FIXTURES.iter().filter(|(a, _, _)| *a == Agent::Claude) {
+        let raw = fixture(name);
+        for count in [0, 1, 3] {
+            let screen = parse_pane_screen(&with_leading(raw, count));
+            assert_eq!(
+                pane_state(*agent, &screen),
+                *expected,
+                "{name} with {count} leading blank rows"
+            );
+        }
+    }
+
+    for name in ["claude-menu", "claude-354-menu", "claude-354-narrow-menu"] {
+        let raw = fixture(name);
+        let baseline = trust_dialog(Agent::Claude, &parse_pane_screen(&with_leading(raw, 0)));
+        assert!(baseline.is_some(), "{name}");
+        for count in [1, 3] {
+            let screen = parse_pane_screen(&with_leading(raw, count));
+            assert_eq!(
+                trust_dialog(Agent::Claude, &screen),
+                baseline,
+                "{name} with {count} leading blank rows"
+            );
+        }
+    }
+
+    for name in [
+        "claude-idle-after-turn",
+        "claude-working",
+        "claude-narrow-idle",
+        "claude-question",
+    ] {
+        let raw = fixture(name);
+        let baseline = last_output_line(Agent::Claude, &parse_pane_screen(&with_leading(raw, 0)));
+        assert!(baseline.is_some(), "{name}");
+        for count in [1, 3] {
+            let screen = parse_pane_screen(&with_leading(raw, count));
+            assert_eq!(
+                last_output_line(Agent::Claude, &screen),
+                baseline,
+                "{name} with {count} leading blank rows"
+            );
+        }
+    }
+
+    // Also run representative Claude fixtures through the real run_shell_raw capture path.
+    let sh_quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let dir = tempfile::tempdir().unwrap();
+    let screen_file = dir.path().join("screen.txt");
+    let meta_file = dir.path().join("meta.txt");
+    let stub = dir.path().join("tmux");
+    let stub_script = format!(
+        "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = capture-pane ]; then\n    exec cat {}\n  fi\ndone\nexec cat {}\n",
+        sh_quote(&screen_file.display().to_string()),
+        sh_quote(&meta_file.display().to_string()),
+    );
+    std::fs::write(&stub, stub_script).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path_prefix = format!(
+        "export PATH={}:/usr/bin:/bin; ",
+        sh_quote(&dir.path().display().to_string())
+    );
+    for (name, expected_state) in [
+        ("claude-idle", PaneState::Idle),
+        ("claude-idle-after-turn", PaneState::Idle),
+        ("claude-menu", PaneState::Asking),
+        ("claude-354-menu", PaneState::Asking),
+    ] {
+        let raw = fixture(name);
+        let (body, meta) = raw.split_once(PANE_META_SEPARATOR).unwrap();
+        std::fs::write(&screen_file, body).unwrap();
+        std::fs::write(&meta_file, meta.trim_start_matches('\n')).unwrap();
+        let screen = look_at_tmux_pane_with(
+            &|cmd| crate::infra::shell::run_shell_raw(&format!("{path_prefix}{cmd}")),
+            None,
+            "%1",
+        )
+        .unwrap();
+        assert_eq!(pane_state(Agent::Claude, &screen), expected_state, "{name}");
+        let direct = parse_pane_screen(raw);
+        assert_eq!(
+            trust_dialog(Agent::Claude, &screen),
+            trust_dialog(Agent::Claude, &direct),
+            "{name} trust_dialog"
+        );
+        assert_eq!(
+            last_output_line(Agent::Claude, &screen),
+            last_output_line(Agent::Claude, &direct),
+            "{name} last_output_line"
+        );
+    }
+}
+
+#[test]
 fn where_the_screen_is_not_read_nothing_is_captured() {
     // Generic: today's single script, typed without looking.
     let pane = FakePane::new(&[]);
