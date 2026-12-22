@@ -51,8 +51,14 @@ pub fn run_reader(root: &Path, pr: &PrRef, session: &str) -> String {
     ) {
         return e;
     }
-    // The reader works in its own directory, whatever this was started from.
-    let scratch = others::reader_dir(root, pr);
+    // Each reader session works in its own directory, isolated from superseded sessions.
+    let scratch = match others::session_reader_dir(root, pr, session) {
+        Ok(dir) => dir,
+        Err(why) => {
+            let _ = fail(root, pr, Some(session), &why);
+            return why;
+        }
+    };
     if let Err(e) =
         std::fs::create_dir_all(&scratch).and_then(|()| std::env::set_current_dir(&scratch))
     {

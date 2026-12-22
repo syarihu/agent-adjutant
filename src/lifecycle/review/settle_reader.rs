@@ -58,12 +58,13 @@ pub fn settle_reader(
     let agent = wake_agent(Some(template.unwrap_or(runner::DEFAULT_REVIEWER_RUNNER)));
     let socket = socket.or_else(|| ctx.settings.terminal.tmux_socket());
     let polls = (SETTLE_DEADLINE.as_millis() / SETTLE_POLL.as_millis()) as u32;
+    let own_dir = others::session_reader_dir(root, pr, session)?;
     let settled = settle_reader_with(
         || look_at_tmux_pane(socket, pane),
         |key| run_shell(&tmux_key_script(socket, pane, key)).map(|_| ()),
         std::thread::sleep,
         agent,
-        &others::reader_dir(root, pr),
+        &own_dir,
         polls,
     );
     let Err(why) = settled else {

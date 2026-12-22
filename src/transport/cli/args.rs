@@ -322,7 +322,8 @@ pub(crate) struct ReviewContextArgs {
     /// The pull request: its URL, or `owner/repo#N`
     #[arg(long)]
     pub(crate) pr: String,
-    /// Where to write the files: this PR's own reader directory, `<state>/review/<owner>+<repo>+<number>`,
+    /// Where to write the files: this PR's own reader directory, `<state>/review/<owner>+<repo>+<number>`
+    /// (or `<state>/review/<owner>+<repo>+<number>/<sessionId>` when `ADJUTANT_REVIEW_SESSION` is set),
     /// and no other (default: the current directory, which is it for a reader)
     #[arg(long)]
     pub(crate) out: Option<String>,

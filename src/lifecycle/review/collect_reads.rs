@@ -97,7 +97,16 @@ pub(crate) fn collect_reads_with(
             Recorded::Unreadable => TurnState::Unknown,
         };
         let turn_ended = matches!(turn, TurnState::Done(_) | TurnState::Failed(_));
-        let path = others::reader_dir(root, &pr).join(READ_THROUGH_FILE);
+        let dir = match others::session_reader_dir(root, &pr, session_id) {
+            Ok(dir) => dir,
+            Err(why) => {
+                if record_failure(root, &pr, session_id, &why, now) {
+                    done.failed.push(record.id);
+                }
+                continue;
+            }
+        };
+        let path = dir.join(READ_THROUGH_FILE);
         match probe_file(&path) {
             Probe::Missing => {
                 if turn_ended {

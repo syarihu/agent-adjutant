@@ -39,7 +39,30 @@ pub const CONTEXT_SUMMARY_FILE: &str = "context-summary.json";
 pub const READ_THROUGH_FILE: &str = "read-through.json";
 
 /// The directory a PR's reader works in: `<state>/review/<name>/` (see `reader_dir_name`), never
-/// a checkout.
+/// a checkout. Session directories live underneath it (`session_reader_dir`), so removing this
+/// directory cleans up every session for the PR at once.
 pub fn reader_dir(root: &Path, pr: &PrRef) -> PathBuf {
     review_home(root).join(reader_dir_name(&reader_stem(pr)))
+}
+
+/// Check that `session` is a safe single path component (ASCII alphanumeric, `-`, or `_`).
+pub(super) fn validate_session_id(session: &str) -> Result<(), String> {
+    if session.is_empty()
+        || !session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(format!("invalid reader session id: {session:?}"));
+    }
+    Ok(())
+}
+
+/// The directory of one reader session: `<state>/review/<name>/<session>/`.
+///
+/// Giving each session its own directory ensures a superseded reader that is still alive cannot
+/// overwrite a replacement reader's material or hand-in file (`read-through.json`), while keeping
+/// the per-session filename `./read-through.json` unchanged for custom `reviewerRunner` templates.
+pub fn session_reader_dir(root: &Path, pr: &PrRef, session: &str) -> Result<PathBuf, String> {
+    validate_session_id(session)?;
+    Ok(reader_dir(root, pr).join(session))
 }

@@ -116,10 +116,11 @@ pub(crate) fn submit_read_with(
             mine.commit, read.sha
         )]));
     }
+    let dir = material_dir(root, pr, session).map_err(SubmitError::Failed)?;
     // What `adj review context` wrote for this reader is what it must have read. Without those
     // files (a hand-in by a person) there is nothing to check against.
     if session.is_some()
-        && let Some(head) = pr_json_head(root, pr)
+        && let Some(head) = pr_json_head(&dir)
         && head != read.sha
     {
         return Err(SubmitError::Invalid(vec![format!(
@@ -128,7 +129,7 @@ pub(crate) fn submit_read_with(
         )]));
     }
     if let Some(since) = &read.since_review
-        && let Some(known) = known_comments(root, pr)
+        && let Some(known) = known_comments(&dir)
     {
         let mut problems: Vec<String> = Vec::new();
         let unknown: Vec<String> = since
@@ -209,7 +210,7 @@ pub(crate) fn submit_read_with(
     // A split proposal keeps no diff: the reader did not read one, so the read-through's diff has
     // nothing of this head to show and an earlier diff is removed below.
     let diff = match mode {
-        ReadMode::Read => reader_diff(root, pr, &read.sha, &stamp).map_err(SubmitError::Failed)?,
+        ReadMode::Read => reader_diff(&dir, &read.sha, &stamp).map_err(SubmitError::Failed)?,
         ReadMode::Split => None,
     };
     let previous = store::load_read(root, &stem).map_err(SubmitError::Failed)?;
@@ -269,9 +270,19 @@ struct KnownComments {
     top: Vec<u64>,
 }
 
-fn known_comments(root: &Path, pr: &PrRef) -> Option<KnownComments> {
-    let text =
-        std::fs::read_to_string(super::reader_dir(root, pr).join("my-last-review.json")).ok()?;
+fn material_dir(
+    root: &Path,
+    pr: &PrRef,
+    session: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    match session {
+        Some(session) => super::reader_dir::session_reader_dir(root, pr, session),
+        None => Ok(super::reader_dir::reader_dir(root, pr)),
+    }
+}
+
+fn known_comments(dir: &Path) -> Option<KnownComments> {
+    let text = std::fs::read_to_string(dir.join("my-last-review.json")).ok()?;
     let list: serde_json::Value = serde_json::from_str(&text).ok()?;
     let comments = list.as_array()?;
     let id = |c: &serde_json::Value| c.get("id").and_then(serde_json::Value::as_u64);
@@ -289,8 +300,8 @@ fn known_comments(root: &Path, pr: &PrRef) -> Option<KnownComments> {
 }
 
 /// The head the reader's `pr.json` says, when the file is there and can be read.
-fn pr_json_head(root: &Path, pr: &PrRef) -> Option<String> {
-    let text = std::fs::read_to_string(super::reader_dir(root, pr).join("pr.json")).ok()?;
+fn pr_json_head(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("pr.json")).ok()?;
     let view: serde_json::Value = serde_json::from_str(&text).ok()?;
     view.get("headRefOid")?.as_str().map(str::to_string)
 }
@@ -301,16 +312,11 @@ fn pr_json_head(root: &Path, pr: &PrRef) -> Option<String> {
 /// or when `diff.patch` is not there, which is how the material looks when GitHub would not give
 /// the diff. A `diff.patch` that is there and cannot be read is an error, not an absence, and an
 /// empty one is an answer: a PR with no changes.
-fn reader_diff(
-    root: &Path,
-    pr: &PrRef,
-    sha: &str,
-    stamp: &str,
-) -> Result<Option<StoredDiff>, String> {
-    if pr_json_head(root, pr).as_deref() != Some(sha) {
+fn reader_diff(dir: &Path, sha: &str, stamp: &str) -> Result<Option<StoredDiff>, String> {
+    if pr_json_head(dir).as_deref() != Some(sha) {
         return Ok(None);
     }
-    let path = super::reader_dir(root, pr).join("diff.patch");
+    let path = dir.join("diff.patch");
     // Not followed: `metadata` and `read` follow a link, so a link would be a way to put another file's text in the diff.
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(meta) => meta,

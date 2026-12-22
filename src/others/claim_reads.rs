@@ -17,7 +17,8 @@ pub struct Claim {
     pub url: String,
     /// The file stem of the record.
     pub stem: String,
-    /// The reader's own directory, `<state>/review/<owner>+<repo>+<number>/` (the stem with `+` for `~`).
+    /// The reader session's own directory, `<state>/review/<owner>+<repo>+<number>/<session_id>/`
+    /// (the stem with `+` for `~`).
     pub dir: std::path::PathBuf,
     /// The session the reader runs as; a read-through is accepted from this one only.
     pub session_id: String,
@@ -73,7 +74,12 @@ pub fn claim_reads(
     queued.truncate(free);
     let sessions: Vec<String> = queued
         .iter()
-        .map(|_| new_session())
+        .map(|_| {
+            let sid = new_session()?;
+            // Validate before any record is marked `running` so a bad id leaves nothing changed.
+            super::reader_dir::validate_session_id(&sid)?;
+            Ok::<_, String>(sid)
+        })
         .collect::<Result<_, _>>()?;
 
     let stamp = utc_stamp(now);
@@ -84,6 +90,7 @@ pub fn claim_reads(
             continue;
         };
         let claimed = (|| {
+            let dir = super::reader_dir::session_reader_dir(root, &pr, &session_id)?;
             let stem = store::stem(&pr);
             let _record_lock = store::lock(root, &stem)?;
             // Asked again under the record's lock: it may have moved since the list was read.
@@ -101,7 +108,7 @@ pub fn claim_reads(
                 id: record.id,
                 url: record.url,
                 stem,
-                dir: super::reader_dir::reader_dir(root, &pr),
+                dir,
                 session_id: session_id.clone(),
             }))
         })();

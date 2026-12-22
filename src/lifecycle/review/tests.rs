@@ -1812,7 +1812,7 @@ fn running_reader_with_material(
     v["ai"]["launchedAt"] = json!("20261001T000002Z");
     std::fs::write(&path, v.to_string()).unwrap();
     let pr = others::pr_of(&format!("acme/widget#{number}")).unwrap();
-    let dir = others::reader_dir(root, &pr);
+    let dir = others::session_reader_dir(root, &pr, session).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("pr.json"),
@@ -2087,12 +2087,13 @@ fn a_live_hookless_reader_waits_for_its_file_to_settle_before_collecting_or_fail
     let bad_path = dir_bad.join(others::READ_THROUGH_FILE);
     std::fs::write(&bad_path, "{ broken").unwrap();
     let bad_mtime = mtime_of(&bad_path);
-    let base = ok_mtime.max(bad_mtime);
+    let base_early = ok_mtime.min(bad_mtime);
+    let base_late = ok_mtime.max(bad_mtime);
 
     // Too fresh: wait for both.
     let early = collect_reads_with(
         &root,
-        base + HOOKLESS_FILE_READY_SECS - 1,
+        base_early + HOOKLESS_FILE_READY_SECS - 1,
         &|_, _| Liveness::Alive,
         &no_row,
     );
@@ -2101,7 +2102,7 @@ fn a_live_hookless_reader_waits_for_its_file_to_settle_before_collecting_or_fail
     // Past ready threshold: valid one is collected, invalid one still waits.
     let mid = collect_reads_with(
         &root,
-        base + HOOKLESS_FILE_READY_SECS,
+        base_late + HOOKLESS_FILE_READY_SECS,
         &|_, _| Liveness::Alive,
         &no_row,
     );
@@ -2113,7 +2114,7 @@ fn a_live_hookless_reader_waits_for_its_file_to_settle_before_collecting_or_fail
     // Past invalid wait threshold: invalid one fails.
     let late = collect_reads_with(
         &root,
-        base + HOOKLESS_INVALID_WAIT_SECS,
+        base_late + HOOKLESS_INVALID_WAIT_SECS,
         &|_, _| Liveness::Alive,
         &no_row,
     );
@@ -2140,4 +2141,52 @@ fn invalid_utf8_read_through_fails_on_turn_end() {
             .unwrap()
             .contains("cannot read read-through.json")
     );
+}
+
+#[test]
+fn a_superseded_sessions_read_through_is_ignored_for_the_replacement_session() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let sha = "3".repeat(40);
+    let _new_dir = running_reader_with_material(&root, 1, "sid-new", &sha);
+    let pr = others::pr_of("acme/widget#1").unwrap();
+    let old_dir = others::session_reader_dir(&root, &pr, "sid-old").unwrap();
+    std::fs::create_dir_all(&old_dir).unwrap();
+    std::fs::write(
+        old_dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+    std::fs::write(
+        old_dir.join("pr.json"),
+        json!({ "headRefOid": "9".repeat(40) }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(old_dir.join("diff.patch"), "diff --git a/old b/old\n").unwrap();
+
+    // Even when the replacement session is hookless and old_dir's file is well past the threshold,
+    // the superseded session's directory is never read for sid-new.
+    let old_mtime = mtime_of(&old_dir.join(others::READ_THROUGH_FILE));
+    let collected = collect_reads_with(
+        &root,
+        old_mtime + HOOKLESS_INVALID_WAIT_SECS,
+        &|_, _| Liveness::Alive,
+        &no_row,
+    );
+    assert!(collected.submitted.is_empty() && collected.failed.is_empty());
+    assert_eq!(status_of(&root, 1), "running");
+
+    // When sid-new submits its own read-through, sid-old's pr.json and diff.patch are ignored.
+    let new_dir = others::session_reader_dir(&root, &pr, "sid-new").unwrap();
+    std::fs::write(
+        new_dir.join(others::READ_THROUGH_FILE),
+        valid_read_through(&sha),
+    )
+    .unwrap();
+    let submitted = collect_reads_with(&root, old_mtime + 10, &|_, _| Liveness::Alive, &|_| {
+        Recorded::Found(row_with(Some(registry::AgentStatus::Done), None))
+    });
+    assert_eq!(submitted.submitted, ["acme/widget#1"]);
+    let stored_diff = others::stored_diff(&root, &pr).unwrap().unwrap();
+    assert_eq!(stored_diff["diff"], "diff --git a/a b/a\n");
 }
