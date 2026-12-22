@@ -290,7 +290,7 @@ pub(crate) enum ReviewAction {
     Say(ReviewSayArgs),
     /// Say that a reader cannot finish: its read is failed, so its place is freed and the PR can be asked again
     Fail(ReviewFailArgs),
-    /// What a reader's window runs: record this process, then become the reader's agent
+    /// What a reader's window runs: record this process, fetch PR material into the reader's directory, then become the reader's agent
     #[command(hide = true)]
     Run(ReviewRunArgs),
     /// What a reader's agent is watched by in its first seconds: answer the folder-trust prompt for the reader's own directory, fail the read at any other prompt

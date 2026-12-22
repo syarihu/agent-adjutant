@@ -2,7 +2,7 @@ use crate::infra::paths::exe_path;
 use crate::infra::template::sh_join;
 use crate::infra::terminal::{self, Performed, SpawnRequest};
 use crate::lifecycle::{forwarded_env, title_command};
-use crate::others::Claim;
+use crate::others::{CONTEXT_SUMMARY_FILE, Claim, READ_THROUGH_FILE};
 use crate::registry::Context;
 
 /// What opening a window answers: what was done, and the pane when one can be watched.
@@ -27,7 +27,8 @@ pub(crate) fn launch_reader_with(
         .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
     // A new session starts from nothing: what an earlier reader left must not be taken for what
     // this one writes, or handed in as its.
-    crate::infra::fs::remove_if_present(&scratch.join("read-through.json"))?;
+    crate::infra::fs::remove_if_present(&scratch.join(READ_THROUGH_FILE))?;
+    crate::infra::fs::remove_if_present(&scratch.join(CONTEXT_SUMMARY_FILE))?;
     let mut parts = forwarded_env(&ctx.state);
     parts.extend([
         exe_path(),

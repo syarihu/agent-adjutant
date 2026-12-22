@@ -59,8 +59,10 @@ pub const DEFAULT_HUB_RUNNER: &str =
 pub const DEFAULT_HUB_RESUME_RUNNER: &str =
     "claude -n {name} --resume {sessionId} --permission-mode auto {settings} {prompt}";
 
-/// The reader of a PR, the read-only worker of the code-review hub. It has no checkout and no
-/// `gh`: it reads what `adj review context` writes next to it, and hands in one JSON file.
+/// The reader of a PR, the read-only worker of the code-review hub. It has no checkout, no
+/// network access, and no `gh`: `adj review run` writes the PR material and `context-summary.json`
+/// next to it before the agent starts, and adj collects `./read-through.json` outside the sandbox
+/// when the reader finishes.
 ///
 /// Read-only is enforced here, not by asking. `--allowedTools` only *adds* rules, so on its own it
 /// would sit on top of whatever the person's own Claude settings allow (a `gh` rule, a wildcard
@@ -70,9 +72,11 @@ pub const DEFAULT_HUB_RESUME_RUNNER: &str =
 /// `--settings` file this adds (`{settings}`: adjutant's own hooks) is not a setting source in
 /// that sense and still applies. What is left is the list: under `--permission-mode dontAsk`
 /// anything off it is denied, not asked, so the reader cannot push, comment or review, and nothing
-/// waits on a prompt in a window nobody watches. With no MCP server the reader uses the `adj`
-/// command for everything (`adj skill`, `adj review say`), so no `mcp__` tool is listed. A deny list
-/// over `gh` would leak (`gh api -f query=mutation`, `--input`, `graphql`); having no `gh` does not.
+/// waits on a prompt in a window nobody watches. With no MCP server the reader uses `adj skill`
+/// for its procedure, so no `mcp__` tool is listed. Because fetching and collecting happen outside
+/// the reader's sandbox, the reader needs no `adj review context`, `submit`, `fail`, or `say`
+/// rules, which keeps it working even when managed sandbox settings override the user's
+/// `excludedCommands` and `allowedDomains`.
 ///
 /// The one file it may write is `./read-through.json`, named as an `Edit(...)` rule: Claude's file
 /// checks match `Edit(path)` rules only, and an `Edit` rule covers every tool that edits a file,
@@ -83,12 +87,11 @@ pub const DEFAULT_HUB_RESUME_RUNNER: &str =
 /// follow the list or the prompt would be read as one more tool pattern.
 ///
 /// Reading is scoped to the reader's own directory: `Read(./**)`, `Grep(./**)` and `Glob(./**)` allow
-/// what `adj review context` wrote there and deny any path outside it, so the reader cannot read
+/// what `adj review run` wrote there and deny any path outside it, so the reader cannot read
 /// the person's other files (keys, tokens, other readers' material) however a pull request asks.
 ///
 /// There is no `adj send` on the list: it can address any hub and wake it, and a reader that read
-/// a hostile pull request must not be able to. `adj review say` reaches the code-review hub and
-/// nobody else.
+/// a hostile pull request must not be able to.
 ///
 /// The patterns match `adj ...` as typed, so `adj` has to be on PATH. A `reviewerRunner` of your
 /// own has to keep both isolation flags, or the reader gets whatever the person's settings give
@@ -102,7 +105,7 @@ pub const DEFAULT_HUB_RESUME_RUNNER: &str =
 /// Code's inline UI, where the board's terminal sends the mouse wheel as arrow keys that scroll
 /// the input history. So `run_reader` sets `CLAUDE_CODE_NO_FLICKER=1` for a Claude reader unless
 /// `agentEnv` already sets it.
-pub const DEFAULT_REVIEWER_RUNNER: &str = "claude -n {name} --session-id {sessionId} --setting-sources '' --strict-mcp-config --allowedTools 'Read(./**),Grep(./**),Glob(./**),Edit(./read-through.json),Bash(adj review context:*),Bash(adj review submit:*),Bash(adj review fail:*),Bash(adj review say:*),Bash(adj skill:*)' --permission-mode dontAsk {settings} {prompt}";
+pub const DEFAULT_REVIEWER_RUNNER: &str = "claude -n {name} --session-id {sessionId} --setting-sources '' --strict-mcp-config --allowedTools 'Read(./**),Grep(./**),Glob(./**),Edit(./read-through.json),Bash(adj skill:*)' --permission-mode dontAsk {settings} {prompt}";
 
 /// The name the MCP server of `adj mcp` goes by in an `--mcp-config` and in the tool names Claude
 /// Code makes of it (`mcp__adjutant__<tool>`).
@@ -883,9 +886,11 @@ mod tests {
                 "--allowedTools 'Read(./**),Grep(./**),Glob(./**),Edit(./read-through.json),"
             ));
             assert!(!out.contains("'Read,") && !out.contains(",Read,"), "{out}");
-            assert!(out.contains("Bash(adj review submit:*)"), "{out}");
-            assert!(out.contains("Bash(adj review fail:*)"), "{out}");
-            assert!(out.contains("Bash(adj review say:*)"), "{out}");
+            assert!(out.contains("Bash(adj skill:*)"), "{out}");
+            assert!(!out.contains("adj review context"), "{out}");
+            assert!(!out.contains("adj review submit"), "{out}");
+            assert!(!out.contains("adj review fail"), "{out}");
+            assert!(!out.contains("adj review say"), "{out}");
             // `adj send` can address any hub, which a reader must not be able to.
             assert!(!out.contains("adj send"), "{out}");
             assert!(out.contains("--permission-mode dontAsk"), "{out}");

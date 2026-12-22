@@ -49,7 +49,7 @@ pub use open_reader::*;
 pub use pr_of::*;
 pub use push_pending::*;
 pub use read_context::*;
-pub use read_through::Side;
+pub use read_through::{MAX_READ_BYTES, Side};
 pub use read_through_get::*;
 pub use reader_dir::*;
 pub use reap_reads::*;

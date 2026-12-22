@@ -32,6 +32,12 @@ pub fn reader_dir_name(stem: &str) -> String {
     stem.replace('~', "+")
 }
 
+/// The file where `run_reader` writes the `ContextSummary` for the reader to start from.
+pub const CONTEXT_SUMMARY_FILE: &str = "context-summary.json";
+
+/// The file where the reader writes its read-through.
+pub const READ_THROUGH_FILE: &str = "read-through.json";
+
 /// The directory a PR's reader works in: `<state>/review/<name>/` (see `reader_dir_name`), never
 /// a checkout.
 pub fn reader_dir(root: &Path, pr: &PrRef) -> PathBuf {

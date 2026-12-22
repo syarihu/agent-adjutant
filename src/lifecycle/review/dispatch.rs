@@ -1,28 +1,31 @@
 use std::path::Path;
 
 use crate::infra::clock::now_secs;
-use crate::lifecycle::review::launch_reader;
+use crate::lifecycle::review::{collect_reads_with, launch_reader};
 use crate::others::{self, Claim};
-use crate::registry::{self, Context, Liveness};
+use crate::registry::{self, AgentSession, Context, Liveness, Recorded};
 
 /// What one pass of the queue did, by record id.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Dispatched {
+    /// Reads whose `read-through.json` was picked up and handed in.
+    pub collected: Vec<String>,
     /// Reads failed because their reader was gone.
     pub reaped: Vec<String>,
     /// Reads whose reader was started.
     pub started: Vec<String>,
-    /// Reads that were claimed and could not be started.
+    /// Reads that were claimed and could not be started, or whose reader ended without a valid
+    /// `read-through.json`.
     pub failed: Vec<String>,
     /// Why the pass could not be made at all: the bare reason, which a transport words.
     pub error: Option<String>,
 }
 
-/// Take one step on the queue of readers: fail the ones that died, then start as many of the
-/// next in line as there are free places (at most three run). Does nothing, and runs no
-/// process, while no read is queued or running. Nothing is started while the code-review hub is
-/// not up (a reader reports to the hub, and queued reads wait for it), but a dead reader is
-/// still failed.
+/// Take one step on the queue of readers: collect finished readers (`read-through.json`), fail the
+/// ones that died, then start as many of the next in line as there are free places (at most three
+/// run). Does nothing, and runs no process, while no read is queued or running. Nothing is started
+/// while the code-review hub is not up (a reader reports to the hub, and queued reads wait for it),
+/// but finished readers are still collected and dead readers are still failed.
 pub fn dispatch(root: &Path) -> Dispatched {
     // Before the config is read or a process is asked about: the job comes every few seconds, and
     // with nothing queued or running this must cost one small read per record and no more.
@@ -43,6 +46,7 @@ pub fn dispatch(root: &Path) -> Dispatched {
         now_secs(),
         &|| registry::hub_status(&ctx.state, &ctx.repo.slug, &ctx.repo.hub_name).present,
         &registry::hub_process_liveness,
+        &|id| registry::agent_session(&ctx.state, id),
         &registry::new_session_id,
         &launch_reader,
     )
@@ -57,12 +61,14 @@ fn has_work(root: &Path) -> bool {
 }
 
 /// `dispatch`, with what it asks the machine handed in: whether the hub is up, whether a pid is
-/// alive, a new session id, and how a reader is started.
+/// alive, the agent-session row lookup, a new session id, and how a reader is started.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_with(
     ctx: &Context,
     now: i64,
     hub_up: &dyn Fn() -> bool,
     alive: &dyn Fn(u32, Option<&str>) -> Liveness,
+    session_row: &dyn Fn(&str) -> Recorded<AgentSession>,
     new_session: &dyn Fn() -> Result<String, String>,
     launch: &dyn Fn(&Context, &Claim) -> Result<(), String>,
 ) -> Dispatched {
@@ -70,8 +76,13 @@ pub(crate) fn dispatch_with(
     if !has_work(root) {
         return Dispatched::default();
     }
+    // Collect finished readers before reaping dead ones, so a reader that wrote
+    // `read-through.json` and exited has its result handed in instead of being reaped as gone.
+    let collected = collect_reads_with(root, now, alive, session_row);
     // A reader that died frees its place whether or not the hub is up: only starting one needs it.
     let mut done = Dispatched {
+        collected: collected.submitted,
+        failed: collected.failed,
         reaped: others::reap_reads(root, now, alive),
         ..Dispatched::default()
     };
