@@ -56,12 +56,42 @@ pub fn submit_read(
     })
 }
 
+/// Hand in `text` from automatic reader collection (`collect_reads_with`).
+///
+/// Like [`submit_read`] with `Some(session)`, except that under the record lock `ai.status` must
+/// still be `"running"`. A manual revision submitted between the collector's snapshot and its lock
+/// keeps the same `session_id` with status `"ready"`, so requiring `"running"` prevents automatic
+/// collection from overwriting that newer revision.
+pub fn submit_collected_read(
+    root: &Path,
+    pr: &PrRef,
+    text: &str,
+    session: &str,
+    now: i64,
+) -> Result<Submitted, SubmitError> {
+    submit_read_inner(root, pr, text, Some(session), true, now, &|record| {
+        store::save(root, record)
+    })
+}
+
 /// `submit_read`, with the way the record is saved handed in.
 pub(crate) fn submit_read_with(
     root: &Path,
     pr: &PrRef,
     text: &str,
     session: Option<&str>,
+    now: i64,
+    save: &dyn Fn(&mut Record) -> Result<(), String>,
+) -> Result<Submitted, SubmitError> {
+    submit_read_inner(root, pr, text, session, false, now, save)
+}
+
+fn submit_read_inner(
+    root: &Path,
+    pr: &PrRef,
+    text: &str,
+    session: Option<&str>,
+    collected_only: bool,
     now: i64,
     save: &dyn Fn(&mut Record) -> Result<(), String>,
 ) -> Result<Submitted, SubmitError> {
@@ -76,6 +106,9 @@ pub(crate) fn submit_read_with(
     if let Some(session) = session
         && record.ai.as_ref().and_then(|ai| ai.session_id.as_deref()) != Some(session)
     {
+        return Err(SubmitError::Superseded);
+    }
+    if collected_only && record.ai.as_ref().map(|ai| ai.status.as_str()) != Some("running") {
         return Err(SubmitError::Superseded);
     }
 
@@ -122,24 +155,58 @@ pub(crate) fn submit_read_with(
     // Read before the first write, so that an unreadable `diff.patch` refuses the hand-in whole.
     // A split proposal keeps no diff: the reader did not read one, so the read-through's diff has
     // nothing of this head to show and an earlier diff is removed below.
+    //
+    // A manual resubmit (`session` is `None`) looks at the PR-level directory first; if it has no
+    // `pr.json`, fall back to the record's current session directory where `adj review run` writes
+    // prepared material. If neither directory has `pr.json`, keep the previously stored diff when
+    // its SHA matches `read.sha`, and remove it otherwise.
+    let (diff_dir, no_local_pr_json) = match session {
+        Some(_) => (dir.clone(), is_not_found(&dir.join("pr.json"))),
+        None => {
+            if !is_not_found(&dir.join("pr.json")) {
+                (dir.clone(), false)
+            } else if let Some(sid) = record.ai.as_ref().and_then(|ai| ai.session_id.as_deref()) {
+                let session_dir = super::reader_dir::session_reader_dir(root, pr, sid)
+                    .map_err(SubmitError::Failed)?;
+                if is_not_found(&session_dir.join("pr.json")) {
+                    (dir.clone(), true)
+                } else {
+                    (session_dir, false)
+                }
+            } else {
+                (dir.clone(), true)
+            }
+        }
+    };
     let diff = match mode {
-        ReadMode::Read => reader_diff(&dir, &read.sha, &stamp).map_err(SubmitError::Failed)?,
+        ReadMode::Read => reader_diff(&diff_dir, &read.sha, &stamp).map_err(SubmitError::Failed)?,
         ReadMode::Split => None,
     };
     let previous = store::load_read(root, &stem).map_err(SubmitError::Failed)?;
     let previous_diff = store::load_diff(root, &stem).map_err(SubmitError::Failed)?;
-    // The diff goes with the read-through or not at all: one of another head is never left to be
-    // served beside this read.
-    match &diff {
-        Some(diff) => store::write_diff(root, &stem, diff),
-        None => store::remove_diff(root, &stem),
+    let keep_previous_diff = mode == ReadMode::Read
+        && session.is_none()
+        && diff.is_none()
+        && no_local_pr_json
+        && previous_diff
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<StoredDiff>(text).ok())
+            .is_some_and(|prev| prev.sha == read.sha);
+    if !keep_previous_diff {
+        match &diff {
+            Some(diff) => store::write_diff(root, &stem, diff),
+            None => store::remove_diff(root, &stem),
+        }
+        .map_err(SubmitError::Failed)?;
     }
-    .map_err(SubmitError::Failed)?;
     if let Err(e) = store::write_read(
         root,
         &stem,
         &Stored::of(&record.id, &stamp, session, &read, mode),
     ) {
+        if keep_previous_diff {
+            return Err(SubmitError::Failed(e));
+        }
         return Err(SubmitError::Failed(
             match store::restore_diff(root, &stem, previous_diff.as_deref()) {
                 Ok(()) => e,
@@ -167,7 +234,9 @@ pub(crate) fn submit_read_with(
         if let Err(undo) = store::restore_read(root, &stem, previous.as_deref()) {
             message = format!("{message} (and the read-through could not be put back: {undo})");
         }
-        if let Err(undo) = store::restore_diff(root, &stem, previous_diff.as_deref()) {
+        if !keep_previous_diff
+            && let Err(undo) = store::restore_diff(root, &stem, previous_diff.as_deref())
+        {
             message = format!("{message} (and the diff could not be put back: {undo})");
         }
         return Err(SubmitError::Failed(message));
@@ -384,6 +453,13 @@ fn reader_diff(dir: &Path, sha: &str, stamp: &str) -> Result<Option<StoredDiff>,
         bytes: size,
         diff,
     }))
+}
+
+fn is_not_found(path: &Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 fn check_asked(record: Option<Record>) -> Result<Record, SubmitError> {

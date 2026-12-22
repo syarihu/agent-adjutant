@@ -59,8 +59,9 @@ enum ReadOutcome {
 /// ended without a valid one.
 ///
 /// The reader writes `read-through.json` inside its own directory without touching the network or
-/// `~/.local/state/adjutant/`. Validation goes through `others::submit_read`, so the exact same
-/// checks apply as `adj review submit`.
+/// `~/.local/state/adjutant/`. Validation goes through `others::submit_collected_read`, so the
+/// exact same checks apply as `adj review submit`, while also requiring `ai.status == "running"`
+/// under the record lock so a concurrent manual submit is never overwritten.
 pub(crate) fn collect_reads_with(
     root: &Path,
     now: i64,
@@ -169,7 +170,7 @@ pub(crate) fn collect_reads_with(
                     ReadOutcome::Text(text) => text,
                 };
 
-                match others::submit_read(root, &pr, &text, Some(session_id), now) {
+                match others::submit_collected_read(root, &pr, &text, session_id, now) {
                     Ok(_) => done.submitted.push(record.id),
                     Err(SubmitError::Invalid(problems)) => {
                         let wait_more =

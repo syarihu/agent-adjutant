@@ -2391,6 +2391,64 @@ fn no_diff_is_kept_and_an_old_one_goes_when_the_head_is_not_known_to_be_the_one_
 }
 
 #[test]
+fn a_manual_resubmit_without_pr_json_keeps_a_matching_stored_diff_and_removes_a_different_sha() {
+    let root = tempfile::tempdir().unwrap();
+    let other = "e".repeat(40);
+    // Automatic collection stores material and diff in the session directory; the PR-level
+    // directory has no pr.json.
+    put(root.path(), running(1, "sid-a"));
+    material(root.path(), 1, SHA, Some(PATCH.as_bytes()));
+    submit_collected_read(root.path(), &pr(1), &valid().to_string(), "sid-a", NOW + 50).unwrap();
+    assert_eq!(
+        stored_diff(root.path(), &pr(1)).unwrap().unwrap()["diff"].as_str(),
+        Some(PATCH)
+    );
+
+    // Manual resubmit of the same SHA (no session) keeps the diff while session material exists.
+    let mut first_rev = valid();
+    first_rev["three"]["purpose"] = json!("revised-with-material");
+    submit(root.path(), 1, &first_rev, None).unwrap();
+    assert_eq!(
+        stored_diff(root.path(), &pr(1)).unwrap().unwrap()["diff"].as_str(),
+        Some(PATCH)
+    );
+    put(root.path(), running(1, "sid-a"));
+    submit_collected_read(root.path(), &pr(1), &valid().to_string(), "sid-a", NOW + 55).unwrap();
+
+    // Manual resubmit of the same SHA (no session) keeps the stored diff even when the session
+    // directory no longer has pr.json.
+    std::fs::remove_file(
+        session_reader_dir(root.path(), &pr(1), "sid-a")
+            .unwrap()
+            .join("pr.json"),
+    )
+    .unwrap();
+    let mut revised = valid();
+    revised["three"]["purpose"] = json!("revised");
+    submit(root.path(), 1, &revised, None).unwrap();
+    assert_eq!(
+        stored_diff(root.path(), &pr(1)).unwrap().unwrap()["diff"].as_str(),
+        Some(PATCH)
+    );
+    let stored = read_through(root.path(), &pr(1)).unwrap().unwrap();
+    assert_eq!(stored["three"]["purpose"], "revised");
+
+    // Automatic collection sees status "ready" under the lock and refuses to overwrite.
+    let err = submit_collected_read(root.path(), &pr(1), &valid().to_string(), "sid-a", NOW + 60)
+        .unwrap_err();
+    assert_eq!(err, SubmitError::Superseded);
+    let stored = read_through(root.path(), &pr(1)).unwrap().unwrap();
+    assert_eq!(stored["three"]["purpose"], "revised");
+
+    // Manual resubmit of a different SHA removes the stored diff.
+    let mut moved = valid();
+    moved["sha"] = json!(other);
+    submit(root.path(), 1, &moved, None).unwrap();
+    assert_eq!(diff_text(root.path(), 1), None);
+    assert_eq!(stored_diff(root.path(), &pr(1)).unwrap(), None);
+}
+
+#[test]
 fn a_diff_patch_that_cannot_be_read_refuses_the_hand_in_and_writes_nothing() {
     let root = tempfile::tempdir().unwrap();
     put(root.path(), running(1, "sid-a"));
