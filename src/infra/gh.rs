@@ -29,20 +29,25 @@ pub(crate) fn run_with_input(
     input: Option<&[u8]>,
     deadline: Instant,
 ) -> Result<GhRun, String> {
-    let mut command = std::process::Command::new("gh");
-    command
-        .args(args)
-        .stdin(if input.is_some() {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    if let Some(dir) = dir {
-        command.current_dir(dir);
-    }
-    let mut child = command.spawn().map_err(|e| format!("cannot run gh: {e}"))?;
+    let mut child = crate::infra::shell::run_resolved(
+        "gh",
+        |command| {
+            command
+                .args(args)
+                .stdin(if input.is_some() {
+                    std::process::Stdio::piped()
+                } else {
+                    std::process::Stdio::null()
+                })
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            if let Some(dir) = dir {
+                command.current_dir(dir);
+            }
+        },
+        std::process::Command::spawn,
+    )
+    .map_err(|e| format!("cannot run gh: {e}"))?;
     fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {

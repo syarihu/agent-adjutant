@@ -23,15 +23,19 @@ pub(super) enum Answer {
 }
 
 pub(super) fn ps_answer(pid: u32, field: &str) -> Answer {
-    let mut ps = Command::new("ps");
-    ps.args(["-o", &format!("{field}="), "-p", &pid.to_string()]);
-    if field == "lstart" {
-        // The start time is written in the caller's locale, and a record written under one
-        // reads as another process under the next. `command` is left alone: the C locale makes
-        // macOS `ps` escape every non-ASCII byte of it.
-        ps.env("LC_ALL", "C");
-    }
-    let Ok(out) = ps.output() else {
+    let Ok(out) = crate::infra::shell::run_resolved(
+        "ps",
+        |ps| {
+            ps.args(["-o", &format!("{field}="), "-p", &pid.to_string()]);
+            if field == "lstart" {
+                // The start time is written in the caller's locale, and a record written under one
+                // reads as another process under the next. `command` is left alone: the C locale makes
+                // macOS `ps` escape every non-ASCII byte of it.
+                ps.env("LC_ALL", "C");
+            }
+        },
+        Command::output,
+    ) else {
         return Answer::CannotTell;
     };
     if !out.status.success() {
@@ -260,11 +264,15 @@ fn shared_from(
 /// fails, which the single-pid call reads as "cannot tell" as well.
 fn process_table() -> Option<HashMap<u32, ProcessInfo>> {
     // The C locale, for the same reason as in `ps_answer`.
-    let out = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,lstart=,comm="])
-        .env("LC_ALL", "C")
-        .output()
-        .ok()?;
+    let out = crate::infra::shell::run_resolved(
+        "ps",
+        |ps| {
+            ps.args(["-A", "-o", "pid=,ppid=,lstart=,comm="])
+                .env("LC_ALL", "C");
+        },
+        Command::output,
+    )
+    .ok()?;
     out.status
         .success()
         .then(|| parse_process_table(&String::from_utf8_lossy(&out.stdout)))
