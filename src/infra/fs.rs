@@ -1,7 +1,9 @@
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How many names are tried before a claim gives up. Same-second sends are normal (a
 /// worker filing two findings at once), so the counter is not an edge case to skip; a
@@ -378,6 +380,208 @@ pub(crate) fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// How long after a file's latest timestamp metadata alone may be trusted.
+/// Filesystems with coarse timestamp granularity (up to 1–2 s) can stamp two writes with the
+/// same modified time, so files newer than this margin are re-read (the "racy clean" rule).
+pub(crate) const RACY_MARGIN: Duration = Duration::from_secs(2);
+
+/// File identity and timestamps used to check whether a cached read may still be current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    len: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+    #[cfg(unix)]
+    mtime: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+}
+
+impl FileStamp {
+    /// Snapshot a regular file's identity and timestamps. Returns `None` for non-files or
+    /// filesystems that do not report modification times, so callers fail closed and re-read.
+    pub(crate) fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        if !meta.is_file() {
+            return None;
+        }
+        let modified = meta.modified().ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified,
+            #[cfg(unix)]
+            dev: {
+                use std::os::unix::fs::MetadataExt;
+                meta.dev()
+            },
+            #[cfg(unix)]
+            ino: {
+                use std::os::unix::fs::MetadataExt;
+                meta.ino()
+            },
+            #[cfg(unix)]
+            ctime: {
+                use std::os::unix::fs::MetadataExt;
+                meta.ctime()
+            },
+            #[cfg(unix)]
+            ctime_nsec: {
+                use std::os::unix::fs::MetadataExt;
+                meta.ctime_nsec()
+            },
+            #[cfg(unix)]
+            mtime: {
+                use std::os::unix::fs::MetadataExt;
+                meta.mtime()
+            },
+            #[cfg(unix)]
+            mtime_nsec: {
+                use std::os::unix::fs::MetadataExt;
+                meta.mtime_nsec()
+            },
+        })
+    }
+
+    /// Whether the file was already at least `margin` older than `observed_at` when read.
+    /// Checking both `modified` and (on Unix) `ctime` prevents trusting metadata when two writes
+    /// can land inside the same coarse filesystem timestamp tick, or when a file is rewritten in
+    /// place while preserving `mtime`.
+    pub(crate) fn is_clean_at(&self, observed_at: SystemTime, margin: Duration) -> bool {
+        let old_enough =
+            |t: SystemTime| observed_at.duration_since(t).is_ok_and(|age| age >= margin);
+        if !old_enough(self.modified) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            let Some(ctime) = unix_time(self.ctime, self.ctime_nsec) else {
+                return false;
+            };
+            if !old_enough(ctime) {
+                return false;
+            }
+            let Some(mtime) = unix_time(self.mtime, self.mtime_nsec) else {
+                return false;
+            };
+            if !old_enough(mtime) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(unix)]
+fn unix_time(secs: i64, nsec: i64) -> Option<SystemTime> {
+    let nanos = u32::try_from(nsec).ok().filter(|&n| n < 1_000_000_000)?;
+    if secs >= 0 {
+        UNIX_EPOCH.checked_add(Duration::new(secs as u64, nanos))
+    } else {
+        UNIX_EPOCH
+            .checked_sub(Duration::from_secs(secs.unsigned_abs()))?
+            .checked_add(Duration::from_nanos(u64::from(nanos)))
+    }
+}
+
+/// Result of reading and parsing one JSON file along with its metadata stamp.
+pub(crate) struct StampedRead<T> {
+    pub(crate) stamp: Option<FileStamp>,
+    pub(crate) clean: bool,
+    /// Monotonic instant captured before opening the file, used to prevent a slower concurrent
+    /// reader from overwriting a newer reader's cache entry without relying on wall-clock order.
+    pub(crate) started_at: Instant,
+    pub(crate) value: Option<T>,
+}
+
+/// One matching directory entry produced by `scan_json_dir_cached`.
+pub(crate) enum ScanItem<T> {
+    /// File metadata matched a clean cached entry, so the file was not opened or parsed.
+    Hit { name: OsString, stamp: FileStamp },
+    /// File was read and parsed from disk.
+    Read {
+        name: OsString,
+        read: StampedRead<T>,
+    },
+}
+
+/// Read a single regular UTF-8 JSON file, recording `observed_at` before opening so any
+/// concurrent or same-tick write makes `clean` false. Returns `None` on I/O errors or non-files.
+pub(crate) fn read_json_stamped<T>(
+    path: &Path,
+    margin: Duration,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Option<StampedRead<T>> {
+    use std::io::Read;
+    let started_at = Instant::now();
+    let observed_at = SystemTime::now();
+    let mut file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let stamp = FileStamp::from_metadata(&meta);
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    let value = parse(&text);
+    let clean = stamp.is_some_and(|s| s.is_clean_at(observed_at, margin));
+    Some(StampedRead {
+        stamp,
+        clean,
+        started_at,
+        value,
+    })
+}
+
+/// Scan `dir` for `.json` files whose stem passes `wanted`, avoiding opening or parsing files
+/// whose current metadata matches a clean entry in `known`.
+pub(crate) fn scan_json_dir_cached<T>(
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+    known: &HashMap<OsString, FileStamp>,
+    margin: Duration,
+    mut parse: impl FnMut(&str) -> Option<T>,
+) -> Vec<ScanItem<T>> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        if !path
+            .file_stem()
+            .is_some_and(|stem| wanted(&stem.to_string_lossy()))
+        {
+            continue;
+        }
+        let name = entry.file_name();
+        if let Some(&known_stamp) = known.get(&name)
+            && std::fs::metadata(&path)
+                .ok()
+                .and_then(|meta| FileStamp::from_metadata(&meta))
+                == Some(known_stamp)
+        {
+            items.push(ScanItem::Hit {
+                name,
+                stamp: known_stamp,
+            });
+            continue;
+        }
+        if let Some(read) = read_json_stamped(&path, margin, &mut parse) {
+            items.push(ScanItem::Read { name, read });
+        }
+    }
+    items
+}
+
 /// Outcome of reading a regular UTF-8 file without following symlinks or blocking on FIFOs.
 pub(crate) enum RegularFile {
     Missing,
@@ -676,5 +880,116 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "replaced\n");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+    }
+
+    #[test]
+    fn file_stamp_rejects_recent_or_future_timestamps_and_checks_ctime() {
+        let now = UNIX_EPOCH + Duration::from_secs(10_000);
+        let old = now - Duration::from_secs(10);
+        let recent = now - Duration::from_millis(500);
+        let future = now + Duration::from_secs(5);
+        let make = |modified: SystemTime, ctime_secs: i64| FileStamp {
+            len: 42,
+            modified,
+            #[cfg(unix)]
+            dev: 1,
+            #[cfg(unix)]
+            ino: 2,
+            #[cfg(unix)]
+            ctime: ctime_secs,
+            #[cfg(unix)]
+            ctime_nsec: 0,
+            #[cfg(unix)]
+            mtime: modified
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+            #[cfg(unix)]
+            mtime_nsec: 0,
+        };
+
+        assert!(make(old, 9_990).is_clean_at(now, Duration::from_secs(2)));
+        assert!(!make(recent, 9_990).is_clean_at(now, Duration::from_secs(2)));
+        // Clock stepped backward: fails closed.
+        assert!(!make(future, 9_990).is_clean_at(now, Duration::from_secs(2)));
+        #[cfg(unix)]
+        {
+            // Old mtime but recent ctime (e.g. in-place rewrite with preserved mtime).
+            assert!(!make(old, 9_999).is_clean_at(now, Duration::from_secs(2)));
+            // Invalid ctime_nsec fails closed.
+            let mut bad = make(old, 9_990);
+            bad.ctime_nsec = 1_500_000_000;
+            assert!(!bad.is_clean_at(now, Duration::from_secs(2)));
+        }
+    }
+
+    #[test]
+    fn scan_json_dir_cached_skips_clean_hits_and_rereads_changed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.json");
+        std::fs::write(&path, r#"{"v":1}"#).unwrap();
+
+        let mut parses = 0usize;
+        let first = scan_json_dir_cached(
+            dir.path(),
+            |_| true,
+            &HashMap::new(),
+            Duration::ZERO,
+            |text| {
+                parses += 1;
+                serde_json::from_str::<Value>(text).ok()
+            },
+        );
+        assert_eq!(parses, 1);
+        let (name, stamp) = match &first[0] {
+            ScanItem::Read { name, read } => {
+                assert_eq!(read.value.as_ref().unwrap()["v"], 1);
+                (name.clone(), read.stamp.unwrap())
+            }
+            ScanItem::Hit { .. } => panic!("expected Read"),
+        };
+
+        let known = HashMap::from([(name.clone(), stamp)]);
+        let second = scan_json_dir_cached(
+            dir.path(),
+            |_| true,
+            &known,
+            Duration::ZERO,
+            |text| {
+                parses += 1;
+                serde_json::from_str::<Value>(text).ok()
+            },
+        );
+        assert_eq!(parses, 1, "unchanged clean file must not be parsed again");
+        assert!(matches!(&second[0], ScanItem::Hit { .. }));
+
+        // Rewrite in place with identical byte length and pinned mtime.
+        let fixed_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, r#"{"v":2}"#).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(fixed_mtime)
+            .unwrap();
+        let third = scan_json_dir_cached(
+            dir.path(),
+            |_| true,
+            &known,
+            Duration::ZERO,
+            |text| {
+                parses += 1;
+                serde_json::from_str::<Value>(text).ok()
+            },
+        );
+        // On Unix ctime detects the rewrite even with identical len and mtime; if a filesystem
+        // somehow kept ctime identical too, a non-zero margin catches it (tested in record_cache).
+        if cfg!(unix) {
+            assert_eq!(parses, 2);
+            match &third[0] {
+                ScanItem::Read { read, .. } => assert_eq!(read.value.as_ref().unwrap()["v"], 2),
+                ScanItem::Hit { .. } => panic!("expected Read after same-length rewrite"),
+            }
+        }
     }
 }

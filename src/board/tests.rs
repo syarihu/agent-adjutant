@@ -970,6 +970,84 @@ fn a_task_with_no_approved_plan_says_so_and_a_finished_one_carries_nothing() {
 }
 
 #[test]
+fn with_records_breaks_approved_plan_ties_using_the_last_entry() {
+    let plan = |id: &str| {
+        let mut g = a_gate(id, gate::Kind::Plan, "t1");
+        g.decision = Some("approve".to_string());
+        g.answered_at = Some("20260922T040000Z".to_string());
+        g
+    };
+    let tasks = serde_json::to_value(with_records(
+        vec![a_task("t1", task::Status::Dispatched)],
+        Vec::new(),
+        vec![plan("p-first"), plan("p-second")],
+    ))
+    .unwrap();
+    assert_eq!(tasks[0]["approvedPlan"]["id"], "p-second");
+}
+
+#[test]
+fn hub_task_cards_cached_matches_uncached_output() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let hubs = [
+        a_repo_hub("acme-widget", None),
+        a_repo_hub("acme-widget-ABC-1", Some("ABC-1")),
+    ];
+    let t_dir = sandbox.state().join("tasks").join("acme-widget-ABC-1");
+    let r_dir = sandbox
+        .state()
+        .join("gates")
+        .join("acme-widget-ABC-1")
+        .join("records");
+    let a_dir = sandbox
+        .state()
+        .join("gates")
+        .join("acme-widget-ABC-1")
+        .join("answered");
+    std::fs::create_dir_all(&t_dir).unwrap();
+    std::fs::create_dir_all(&r_dir).unwrap();
+    std::fs::create_dir_all(&a_dir).unwrap();
+    std::fs::write(
+        t_dir.join("t1.json"),
+        serde_json::to_string(&a_task("t1", task::Status::Dispatched)).unwrap(),
+    )
+    .unwrap();
+    let mut rec = a_gate("20261201T000001Z-diff-record", gate::Kind::Diff, "t1");
+    rec.wait = false;
+    rec.diff = Some("diff --git a/a b/a\n+hi\n".to_string());
+    std::fs::write(
+        r_dir.join(format!("{}.json", rec.id)),
+        serde_json::to_string(&rec).unwrap(),
+    )
+    .unwrap();
+    let mut plan = a_gate("20261201T000002Z-plan", gate::Kind::Plan, "t1");
+    plan.decision = Some("approve".to_string());
+    plan.answered_at = Some("20261201T000003Z".to_string());
+    std::fs::write(
+        a_dir.join(format!("{}.json", plan.id)),
+        serde_json::to_string(&plan).unwrap(),
+    )
+    .unwrap();
+
+    let repo = a_repo(None, "acme-widget");
+    let cache = RecordCache::default();
+    let uncached =
+        serde_json::to_value(hub_task_cards(&sandbox.state(), &repo, &hubs, &[])).unwrap();
+    let cached = serde_json::to_value(crate::board::view::hub_task_cards_cached(
+        &sandbox.state(),
+        &repo,
+        &hubs,
+        &[],
+        Some(&cache),
+    ))
+    .unwrap();
+    assert_eq!(cached, uncached);
+    assert!(cache.has_task("acme-widget-ABC-1", "t1.json"));
+    assert!(cache.has_record("acme-widget-ABC-1", "20261201T000001Z-diff-record.json"));
+    assert!(cache.has_plan("acme-widget-ABC-1", "20261201T000002Z-plan.json"));
+}
+
+#[test]
 fn finished_tasks_omit_heavy_text_and_mark_text_omitted_only_when_present() {
     let snapshot = task::IssueSnapshot {
         url: "https://github.com/acme/widget/issues/1".to_string(),
@@ -1203,6 +1281,7 @@ fn reading_the_state_leaves_a_resumable_gate_open() {
         last_lines: Arc::default(),
         prompts: Arc::default(),
         diffs: Arc::default(),
+        record_cache: Arc::default(),
         machine: Default::default(),
         terminals: Arc::default(),
         pr_poll: None,
@@ -1248,6 +1327,7 @@ fn a_failed_worktree_listing_keeps_the_last_lines_held_for_workers() {
             last_lines: Arc::default(),
             prompts: Arc::default(),
             diffs: Arc::default(),
+            record_cache: Arc::default(),
             machine: Default::default(),
             terminals: Arc::default(),
             pr_poll: None,
@@ -1387,6 +1467,7 @@ fn one_session_is_the_entry_the_whole_list_holds() {
         last_lines: Arc::default(),
         prompts: Arc::default(),
         diffs: Arc::default(),
+        record_cache: Arc::default(),
         machine: Default::default(),
         terminals: Arc::default(),
         pr_poll: None,
@@ -1845,6 +1926,7 @@ fn the_last_message_of_a_session_is_read_through_the_boards_join() {
         last_lines: Arc::default(),
         prompts: Arc::default(),
         diffs: Arc::default(),
+        record_cache: Arc::default(),
         machine: Default::default(),
         terminals: Arc::default(),
         pr_poll: None,
@@ -1920,6 +2002,7 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
         last_lines: Arc::default(),
         prompts: Arc::default(),
         diffs: Arc::default(),
+        record_cache: Arc::default(),
         machine: Default::default(),
         terminals: Arc::default(),
         pr_poll: None,
@@ -2088,6 +2171,7 @@ fn board_session_resolves_model_from_ledger_saved_session_and_runner() {
         last_lines: Arc::default(),
         prompts: Arc::default(),
         diffs: Arc::default(),
+        record_cache: Arc::default(),
         machine: Default::default(),
         terminals: Arc::default(),
         pr_poll: None,
@@ -2167,6 +2251,7 @@ fn resident_over(root: &Path) -> Resident {
         owner_icons: Default::default(),
         viewer_login: Default::default(),
         diffs: Default::default(),
+        record_cache: Default::default(),
         work_cache: Default::default(),
         emulators_dir: None,
     }
@@ -2228,6 +2313,7 @@ fn a_resident_board_reloads_settings_and_reuses_caches_when_config_changes() {
     );
     assert!(Arc::ptr_eq(&first.jules, &reloaded.jules));
     assert!(Arc::ptr_eq(&first.diffs, &reloaded.diffs));
+    assert!(Arc::ptr_eq(&first.record_cache, &reloaded.record_cache));
     assert!(Arc::ptr_eq(&first.hub_titles, &reloaded.hub_titles));
     assert!(Arc::ptr_eq(&first.last_lines, &reloaded.last_lines));
     assert!(Arc::ptr_eq(&first.prompts, &reloaded.prompts));
@@ -2277,6 +2363,7 @@ fn a_resident_board_keeps_serving_open_board_when_config_rebuild_fails() {
     );
     assert!(Arc::ptr_eq(&first.jules, &reloaded.jules));
     assert!(Arc::ptr_eq(&first.diffs, &reloaded.diffs));
+    assert!(Arc::ptr_eq(&first.record_cache, &reloaded.record_cache));
     assert!(Arc::ptr_eq(&first.hub_titles, &reloaded.hub_titles));
     assert!(Arc::ptr_eq(&first.last_lines, &reloaded.last_lines));
     assert!(Arc::ptr_eq(&first.prompts, &reloaded.prompts));

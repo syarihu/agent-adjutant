@@ -163,6 +163,32 @@ pub(super) fn list_where(dir: &Path, wanted: impl Fn(&str) -> bool) -> Vec<Gate>
     gates
 }
 
+pub(super) fn list_where_cached<T>(
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+    known: &std::collections::HashMap<std::ffi::OsString, crate::infra::fs::FileStamp>,
+    margin: std::time::Duration,
+    mut project: impl FnMut(Gate) -> Option<T>,
+) -> Vec<crate::infra::fs::ScanItem<T>> {
+    crate::infra::fs::scan_json_dir_cached(dir, wanted, known, margin, |text| {
+        serde_json::from_str::<Gate>(text)
+            .ok()
+            .and_then(&mut project)
+    })
+}
+
+pub(super) fn read_cached_by_name<T>(
+    dir: &Path,
+    name: &std::ffi::OsStr,
+    margin: std::time::Duration,
+    project: impl FnOnce(Gate) -> Option<T>,
+) -> Option<crate::infra::fs::StampedRead<T>> {
+    let path = dir.join(name);
+    crate::infra::fs::read_json_stamped(&path, margin, |text| {
+        serde_json::from_str::<Gate>(text).ok().and_then(project)
+    })
+}
+
 /// Move an answered gate out of the way, so "open" means what it says.
 ///
 /// Written through `write_json` like `save`: the board reads `answered/` on every poll, so it

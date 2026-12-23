@@ -34,6 +34,7 @@ mod daemon;
 mod dedicated;
 mod last_lines;
 mod model;
+mod record_cache;
 mod resident;
 mod server;
 #[cfg(test)]
@@ -48,6 +49,7 @@ pub use daemon::*;
 pub use dedicated::*;
 pub use last_lines::*;
 pub use model::*;
+pub use record_cache::*;
 pub use resident::*;
 pub use server::*;
 pub use token::*;

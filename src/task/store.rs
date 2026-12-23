@@ -153,6 +153,35 @@ pub(super) fn list(root: &Path, slug: &str) -> Vec<Task> {
     tasks
 }
 
+pub(super) fn list_cached<T>(
+    root: &Path,
+    slug: &str,
+    known: &std::collections::HashMap<std::ffi::OsString, crate::infra::fs::FileStamp>,
+    margin: std::time::Duration,
+    mut project: impl FnMut(Task) -> T,
+) -> Vec<crate::infra::fs::ScanItem<T>> {
+    crate::infra::fs::scan_json_dir_cached(
+        &dir(root, slug),
+        |_| true,
+        known,
+        margin,
+        |text| serde_json::from_str::<Task>(text).ok().map(&mut project),
+    )
+}
+
+pub(super) fn read_cached_by_name<T>(
+    root: &Path,
+    slug: &str,
+    name: &std::ffi::OsStr,
+    margin: std::time::Duration,
+    project: impl FnOnce(Task) -> T,
+) -> Option<crate::infra::fs::StampedRead<T>> {
+    let path = dir(root, slug).join(name);
+    crate::infra::fs::read_json_stamped(&path, margin, |text| {
+        serde_json::from_str::<Task>(text).ok().map(project)
+    })
+}
+
 /// Every task, or an error when a record cannot be read: for a caller that decides something
 /// from the whole set (a limit, whether an issue was already started) and must not take a record
 /// it could not read for one that is not there. A directory that does not exist is no tasks.
