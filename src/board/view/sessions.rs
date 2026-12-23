@@ -21,7 +21,7 @@ const AGENT_TEXT_CHARS: usize = 200;
 pub(super) fn session_terminal(
     recorded: Option<&crate::infra::terminal::SessionTerminal>,
     terminal_settings: &crate::infra::terminal::TerminalSettings,
-    views: &mut HashMap<PathBuf, TmuxView>,
+    views: &mut TmuxViews,
     pid: Option<u32>,
 ) -> crate::infra::terminal::SessionTerminal {
     if let Some(recorded) = recorded {
@@ -32,7 +32,7 @@ pub(super) fn session_terminal(
     // Asked of tmux only here: a session whose record says where it runs needs no look at the
     // settings' own server.
     let pane = pid.filter(|_| tmux).and_then(|p| {
-        let view = tmux_view(views, terminal_settings.tmux_socket());
+        let view = views.get(terminal_settings.tmux_socket())?;
         crate::infra::terminal::find_matching_pane(&view.panes, Some(p), None)
     });
     crate::infra::terminal::SessionTerminal {
@@ -136,6 +136,18 @@ pub fn socket_key_in(
     }
 }
 
+/// How long a tmux server's pane and client listing is reused across boards and requests.
+///
+/// The board page polls every 2 s, so activity timestamps, attached counts, and last lines lag
+/// by at most about a second, matching `ProcessTable::SHARED_SNAPSHOT_MAX_AGE`.
+pub(super) const SHARED_TMUX_VIEW_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
+
+type SharedTmuxView = std::sync::Arc<TmuxView>;
+type TmuxViewSlot = std::sync::Arc<std::sync::Mutex<Option<(Instant, SharedTmuxView)>>>;
+type TmuxViewsCache = std::sync::Mutex<Option<HashMap<PathBuf, TmuxViewSlot>>>;
+
+static SHARED_TMUX_VIEWS: TmuxViewsCache = std::sync::Mutex::new(None);
+
 /// What one tmux server said about its panes and clients in one poll.
 pub(super) struct TmuxView {
     pub(super) panes: Vec<crate::infra::terminal::TmuxPane>,
@@ -144,30 +156,119 @@ pub(super) struct TmuxView {
 }
 
 impl TmuxView {
-    fn look(socket: Option<&str>) -> Self {
-        let panes = crate::infra::terminal::list_tmux_panes(socket).unwrap_or_default();
-        let clients = crate::infra::terminal::list_tmux_clients(socket);
-        let attached = crate::infra::terminal::attached_counts(&panes, &clients);
-        TmuxView { panes, attached }
+    /// Returns `None` when `list-panes` fails so the failure is never cached. An empty `Ok`
+    /// (for example, no server running) is kept and skips `list-clients`, because `attached` is
+    /// never read without a matching pane.
+    fn look(socket: Option<&str>) -> Option<Self> {
+        let panes = crate::infra::terminal::list_tmux_panes(socket).ok()?;
+        let attached = if panes.is_empty() {
+            HashMap::new()
+        } else {
+            let clients = crate::infra::terminal::list_tmux_clients(socket);
+            crate::infra::terminal::attached_counts(&panes, &clients)
+        };
+        Some(TmuxView { panes, attached })
     }
 }
 
-/// What the tmux server on `socket` says, asked the first time it is needed and kept after.
-/// The first spelling of a server's socket is the one tmux is run with.
-pub(super) fn tmux_view<'a>(
-    views: &'a mut HashMap<PathBuf, TmuxView>,
-    socket: Option<&str>,
-) -> &'a TmuxView {
-    views
-        .entry(socket_key(socket))
-        .or_insert_with(|| TmuxView::look(socket))
+/// Where a poll gets each tmux server's pane and client listing: once per server for this poll
+/// only (`snapshot`), or from the process-wide cache reused for `SHARED_TMUX_VIEW_MAX_AGE`
+/// (`shared`).
+pub(super) struct TmuxViews {
+    shared: bool,
+    views: HashMap<PathBuf, Option<SharedTmuxView>>,
+}
+
+impl TmuxViews {
+    /// Asks tmux once per server for this poll only.
+    pub(super) fn snapshot() -> Self {
+        TmuxViews {
+            shared: false,
+            views: HashMap::new(),
+        }
+    }
+
+    /// Answers from the process-wide cache keyed by `socket_key`, reused for
+    /// `SHARED_TMUX_VIEW_MAX_AGE`. For board page reads only; actions and watches keep calling
+    /// `snapshot()` or tmux directly for a fresh answer.
+    pub(super) fn shared() -> Self {
+        TmuxViews {
+            shared: true,
+            views: HashMap::new(),
+        }
+    }
+
+    /// What the tmux server on `socket` says, asked the first time it is needed in this poll and
+    /// kept after. The first spelling of a server's socket is the one tmux is run with. Returns
+    /// `None` when `list-panes` failed; the failure is kept only for this poll and never stored
+    /// in `SHARED_TMUX_VIEWS`.
+    pub(super) fn get(&mut self, socket: Option<&str>) -> Option<&TmuxView> {
+        self.get_from(
+            &SHARED_TMUX_VIEWS,
+            socket_key(socket),
+            Instant::now(),
+            || TmuxView::look(socket),
+        )
+    }
+
+    fn get_from(
+        &mut self,
+        cache: &TmuxViewsCache,
+        key: PathBuf,
+        now: Instant,
+        fetch: impl FnOnce() -> Option<TmuxView>,
+    ) -> Option<&TmuxView> {
+        let view = match self.views.entry(key) {
+            std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                let loaded = if self.shared {
+                    shared_tmux_view_from(cache, v.key(), now, fetch)
+                } else {
+                    fetch().map(std::sync::Arc::new)
+                };
+                v.insert(loaded)
+            }
+        };
+        view.as_deref()
+    }
+}
+
+/// Reads the shared tmux view for resolved socket `key` from `cache`, refreshing it with `fetch`
+/// when absent or at least `SHARED_TMUX_VIEW_MAX_AGE` old at `now`.
+///
+/// A per-key lock is held while `fetch` runs so concurrent readers of the same server wait for
+/// one lookup while different servers run in parallel. A failed lookup (`None`) is not stored,
+/// so the next call tries again.
+fn shared_tmux_view_from(
+    cache: &TmuxViewsCache,
+    key: &Path,
+    now: Instant,
+    fetch: impl FnOnce() -> Option<TmuxView>,
+) -> Option<SharedTmuxView> {
+    let slot = {
+        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+        std::sync::Arc::clone(
+            map.get_or_insert_with(HashMap::new)
+                .entry(key.to_path_buf())
+                .or_default(),
+        )
+    };
+    let mut entry = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, view)) = entry.as_ref()
+        && now.saturating_duration_since(*at) < SHARED_TMUX_VIEW_MAX_AGE
+    {
+        return Some(std::sync::Arc::clone(view));
+    }
+    let view = std::sync::Arc::new(fetch()?);
+    *entry = Some((now, std::sync::Arc::clone(&view)));
+    Some(view)
 }
 
 /// When a session's tmux window last had activity and how many clients are on it, from the
 /// server its own record names — which is not always the settings' one. Both `None` for a
 /// session that is not in tmux or whose window is not there.
 fn tmux_activity(
-    views: &mut HashMap<PathBuf, TmuxView>,
+    views: &mut TmuxViews,
     terminal: &crate::infra::terminal::SessionTerminal,
 ) -> (Option<i64>, Option<u32>) {
     let Some(window) = terminal
@@ -177,7 +278,9 @@ fn tmux_activity(
     else {
         return (None, None);
     };
-    let view = tmux_view(views, terminal.socket.as_deref());
+    let Some(view) = views.get(terminal.socket.as_deref()) else {
+        return (None, None);
+    };
     let Some(pane) = view.panes.iter().find(|p| p.window_id == window) else {
         return (None, None);
     };
@@ -187,14 +290,14 @@ fn tmux_activity(
 /// The pane whose screen stands for a session: the one its record names, else the first of its
 /// window's. `None` for a session that is not in tmux or whose window is not there.
 fn tmux_pane_of(
-    views: &mut HashMap<PathBuf, TmuxView>,
+    views: &mut TmuxViews,
     terminal: &crate::infra::terminal::SessionTerminal,
 ) -> Option<String> {
     let window = terminal
         .window
         .as_deref()
         .filter(|_| terminal.backend == "tmux")?;
-    let view = tmux_view(views, terminal.socket.as_deref());
+    let view = views.get(terminal.socket.as_deref())?;
     let first = view.panes.iter().find(|p| p.window_id == window)?;
     Some(
         terminal
@@ -211,9 +314,10 @@ struct Poll<'a> {
     hubs: &'a [crate::mail::RepoHub],
     listing: Listing<'a>,
     only: Option<&'a str>,
-    /// What tmux says, asked once per socket per poll and only for a socket a listed session
+    /// What tmux says, asked once per socket per poll (or shared across polls for
+    /// `SHARED_TMUX_VIEW_MAX_AGE` on board page reads) and only for a socket a listed session
     /// needs: its record's own, or the settings' when the record says none.
-    views: HashMap<PathBuf, TmuxView>,
+    views: TmuxViews,
     /// Read once per poll, for the hubs of the sessions listed, so a worker under a parent-task
     /// hub shows its gate on the repository board too. Read-only — closing a resumed gate stays
     /// with the board that owns the hub's directory.
@@ -546,13 +650,18 @@ pub(super) fn sessions_of(
         .agent_runner
         .as_deref()
         .unwrap_or(runner::DEFAULT_AGENT_RUNNER);
+    let shared_tmux = listing.shared_tmux;
     let mut poll = Poll {
         server,
         settings,
         hubs,
         listing,
         only,
-        views: HashMap::new(),
+        views: if shared_tmux {
+            TmuxViews::shared()
+        } else {
+            TmuxViews::snapshot()
+        },
         gates: GateCache {
             state_dir: server.ctx.state.clone(),
             read: HashMap::new(),
@@ -1106,6 +1215,7 @@ fn board_sessions_of(
             diffs: false,
             prompts: false,
             listed: complete,
+            shared_tmux: false,
             loaded_tasks: None,
         },
         only,
@@ -1625,10 +1735,11 @@ mod tests {
                 diffs: false,
                 prompts: false,
                 listed: true,
+                shared_tmux: false,
                 loaded_tasks: None,
             },
             only: None,
-            views: HashMap::new(),
+            views: TmuxViews::snapshot(),
             gates: GateCache {
                 state_dir: f.server.ctx.state.clone(),
                 read: HashMap::new(),
@@ -1887,5 +1998,273 @@ mod tests {
             task::DoneWhen::Pr,
             "20260101T000000Z",
         )
+    }
+
+    fn sample_tmux_view(window: &str, activity: i64, attached: u32) -> TmuxView {
+        TmuxView {
+            panes: vec![crate::infra::terminal::TmuxPane {
+                pane_id: "%1".to_string(),
+                pane_pid: 123,
+                pane_tty: "/dev/ttys001".to_string(),
+                window_id: window.to_string(),
+                session_name: "adjutant".to_string(),
+                window_index: 1,
+                window_name: "hub".to_string(),
+                window_activity: Some(activity),
+            }],
+            attached: HashMap::from([(window.to_string(), attached)]),
+        }
+    }
+
+    #[test]
+    fn shared_tmux_view_reuses_within_max_age_and_refreshes_after() {
+        let cache = TmuxViewsCache::new(None);
+        let key = PathBuf::from("/tmp/tmux-501/default");
+        let t0 = Instant::now();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+
+        let first = shared_tmux_view_from(&cache, &key, t0, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 100, 1))
+        })
+        .unwrap();
+        let second = shared_tmux_view_from(&cache, &key, t0 + SHARED_TMUX_VIEW_MAX_AGE / 2, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 200, 2))
+        })
+        .unwrap();
+        let third = shared_tmux_view_from(&cache, &key, t0 + SHARED_TMUX_VIEW_MAX_AGE, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 300, 3))
+        })
+        .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(first.panes[0].window_activity, Some(100));
+        assert_eq!(second.panes[0].window_activity, Some(100));
+        assert_eq!(third.panes[0].window_activity, Some(300));
+        assert_eq!(third.attached.get("@1"), Some(&3));
+    }
+
+    #[test]
+    fn shared_tmux_view_does_not_cache_failures_or_serve_expired_entries() {
+        let cache = TmuxViewsCache::new(None);
+        let key = PathBuf::from("/tmp/tmux-501/default");
+        let t0 = Instant::now();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+
+        assert!(
+            shared_tmux_view_from(&cache, &key, t0, || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                None
+            })
+            .is_none()
+        );
+        let ok = shared_tmux_view_from(&cache, &key, t0, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 100, 1))
+        })
+        .unwrap();
+        assert_eq!(ok.panes[0].window_activity, Some(100));
+
+        // After expiry, a failed refresh returns None instead of the stale entry and does not
+        // store the failure.
+        let t1 = t0 + SHARED_TMUX_VIEW_MAX_AGE;
+        assert!(
+            shared_tmux_view_from(&cache, &key, t1, || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                None
+            })
+            .is_none()
+        );
+        let refreshed = shared_tmux_view_from(&cache, &key, t1, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 400, 2))
+        })
+        .unwrap();
+        assert_eq!(refreshed.panes[0].window_activity, Some(400));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn shared_tmux_view_shares_equivalent_socket_spellings_and_isolates_servers() {
+        let cache = TmuxViewsCache::new(None);
+        let t0 = Instant::now();
+        let key_of = |socket| socket_key_in(socket, None, Some("/nonexistent-tmux-dir"), 501);
+        let default_key = key_of(None);
+        let default_path = default_key.to_string_lossy().to_string();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+
+        let a = shared_tmux_view_from(&cache, &default_key, t0, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 10, 1))
+        })
+        .unwrap();
+        let b = shared_tmux_view_from(&cache, &key_of(Some(&default_path)), t0, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 20, 2))
+        })
+        .unwrap();
+        let c = shared_tmux_view_from(&cache, &key_of(Some("default")), t0, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@1", 30, 3))
+        })
+        .unwrap();
+        let other = shared_tmux_view_from(&cache, &key_of(Some("other")), t0, || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(sample_tmux_view("@2", 99, 4))
+        })
+        .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(a.panes[0].window_id, "@1");
+        assert_eq!(b.panes[0].window_activity, Some(10));
+        assert_eq!(c.panes[0].window_activity, Some(10));
+        assert_eq!(other.panes[0].window_id, "@2");
+        assert_eq!(other.panes[0].window_activity, Some(99));
+    }
+
+    #[test]
+    fn shared_tmux_view_coalesces_same_server_and_allows_different_servers_in_parallel() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let cache = Arc::new(TmuxViewsCache::new(None));
+        let key_a = PathBuf::from("/tmp/tmux-501/a");
+        let key_b = PathBuf::from("/tmp/tmux-501/b");
+        let t0 = Instant::now();
+
+        // Same server: two concurrent callers wait for one fetch.
+        let same_calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let c1 = Arc::clone(&cache);
+        let k1 = key_a.clone();
+        let sc1 = Arc::clone(&same_calls);
+        let st1 = Arc::clone(&started);
+        let rl1 = Arc::clone(&release);
+        let t1 = std::thread::spawn(move || {
+            shared_tmux_view_from(&c1, &k1, t0, || {
+                sc1.fetch_add(1, Ordering::SeqCst);
+                st1.wait();
+                rl1.wait();
+                Some(sample_tmux_view("@1", 77, 1))
+            })
+        });
+        started.wait();
+        let c2 = Arc::clone(&cache);
+        let k2 = key_a.clone();
+        let sc2 = Arc::clone(&same_calls);
+        let t2 = std::thread::spawn(move || {
+            shared_tmux_view_from(&c2, &k2, t0, || {
+                sc2.fetch_add(1, Ordering::SeqCst);
+                Some(sample_tmux_view("@1", 88, 2))
+            })
+        });
+        // Give t2 a moment to block on the per-key lock before releasing t1.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        release.wait();
+        let v1 = t1.join().unwrap().unwrap();
+        let v2 = t2.join().unwrap().unwrap();
+        assert_eq!(same_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(v1.panes[0].window_activity, Some(77));
+        assert_eq!(v2.panes[0].window_activity, Some(77));
+
+        // Different servers: both fetches meet at a barrier simultaneously, proving neither holds
+        // the outer map lock across `fetch`.
+        let both_entered = Arc::new(Barrier::new(2));
+        let c3 = Arc::clone(&cache);
+        let k3 = PathBuf::from("/tmp/tmux-501/c");
+        let b3 = Arc::clone(&both_entered);
+        let t3 = std::thread::spawn(move || {
+            shared_tmux_view_from(&c3, &k3, t0, || {
+                b3.wait();
+                Some(sample_tmux_view("@3", 1, 1))
+            })
+        });
+        let c4 = Arc::clone(&cache);
+        let k4 = key_b;
+        let b4 = Arc::clone(&both_entered);
+        let t4 = std::thread::spawn(move || {
+            shared_tmux_view_from(&c4, &k4, t0, || {
+                b4.wait();
+                Some(sample_tmux_view("@4", 2, 1))
+            })
+        });
+        assert_eq!(t3.join().unwrap().unwrap().panes[0].window_id, "@3");
+        assert_eq!(t4.join().unwrap().unwrap().panes[0].window_id, "@4");
+    }
+
+    #[test]
+    fn tmux_views_snapshot_skips_shared_cache_and_retries_only_next_poll_on_failure() {
+        let cache = TmuxViewsCache::new(None);
+        let key = PathBuf::from("/tmp/tmux-501/default");
+        let t0 = Instant::now();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+
+        // Seed the shared cache.
+        let seeded =
+            shared_tmux_view_from(&cache, &key, t0, || Some(sample_tmux_view("@1", 10, 1)))
+                .unwrap();
+        assert_eq!(seeded.panes[0].window_activity, Some(10));
+
+        // snapshot() ignores the shared cache and fetches fresh, caching within this poll only.
+        let mut snap = TmuxViews::snapshot();
+        let first = snap
+            .get_from(&cache, key.clone(), t0, || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(sample_tmux_view("@1", 20, 2))
+            })
+            .unwrap()
+            .panes[0]
+            .window_activity;
+        let second = snap
+            .get_from(&cache, key.clone(), t0, || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(sample_tmux_view("@1", 30, 3))
+            })
+            .unwrap()
+            .panes[0]
+            .window_activity;
+        assert_eq!((first, second), (Some(20), Some(20)));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Shared cache still holds the original value, unaffected by snapshot().
+        let still_seeded =
+            shared_tmux_view_from(&cache, &key, t0, || Some(sample_tmux_view("@1", 40, 4)))
+                .unwrap();
+        assert_eq!(still_seeded.panes[0].window_activity, Some(10));
+
+        // A failure is cached only for the duration of this TmuxViews instance.
+        let fail_key = PathBuf::from("/tmp/tmux-501/fail");
+        let mut shared_poll_1 = TmuxViews::shared();
+        let fail_calls = std::sync::atomic::AtomicUsize::new(0);
+        assert!(
+            shared_poll_1
+                .get_from(&cache, fail_key.clone(), t0, || {
+                    fail_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    None
+                })
+                .is_none()
+        );
+        assert!(
+            shared_poll_1
+                .get_from(&cache, fail_key.clone(), t0, || {
+                    fail_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Some(sample_tmux_view("@9", 99, 1))
+                })
+                .is_none()
+        );
+        assert_eq!(fail_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let mut shared_poll_2 = TmuxViews::shared();
+        let retried = shared_poll_2
+            .get_from(&cache, fail_key, t0, || {
+                fail_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(sample_tmux_view("@9", 99, 1))
+            })
+            .unwrap();
+        assert_eq!(retried.panes[0].window_activity, Some(99));
+        assert_eq!(fail_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

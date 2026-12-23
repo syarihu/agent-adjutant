@@ -615,6 +615,7 @@ pub fn state_with(
                 diffs: true,
                 prompts: true,
                 listed: listed_ok,
+                shared_tmux: true,
                 loaded_tasks: Some(loaded_tasks),
             },
             None,
@@ -786,6 +787,9 @@ pub(super) struct Listing<'a> {
     /// Whether the worktrees were listed. A listing that failed leaves the linked ones out, which
     /// is not the same as there being none, so what is held for them is not forgotten.
     pub(super) listed: bool,
+    /// Whether tmux pane/client listings are reused across boards and requests of this process.
+    /// Page reads (`state_with`) set this to `true`; action lookups and watch jobs keep `false`.
+    pub(super) shared_tmux: bool,
     /// Tasks already loaded for this poll, keyed by `(hub_slug, task_id)`.
     pub(super) loaded_tasks: Option<LoadedTasks<'a>>,
 }
