@@ -23,6 +23,10 @@
 //!   directly.
 
 /// Result of querying a single process's start time from the OS.
+#[cfg_attr(
+    not(all(target_os = "macos", target_pointer_width = "64")),
+    allow(dead_code)
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessStart {
     Found(String),
