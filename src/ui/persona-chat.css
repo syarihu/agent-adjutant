@@ -445,10 +445,42 @@
   outline-offset: 2px;
 }
 
-/* Leave the action's space in the row so hovering never reflows the message. */
-.pc-msg .pc-pin { flex: none; width: 28px; height: 28px; padding: 0; }
-.pc-pin .material-symbols-outlined { font-size: 18px; }
-.pc-msg .pc-pin[aria-pressed="true"] { color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); }
+/* Leave the action's space in the row so hovering never reflows the message.
+   Reuse the 「いまの仕事」 glass tokens (defined on :root in my-work.css) instead of altering the shared .m3-icon-button. */
+.pc-msg .pc-pin,
+.pc-pin-item > [data-pin-remove] {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  border-color: var(--wk-g-edge);
+  background: var(--wk-g-kid);
+}
+.pc-pin .material-symbols-outlined,
+.pc-pin-item > [data-pin-remove] .material-symbols-outlined { font-size: 18px; }
+.pc-msg .pc-pin:hover,
+.pc-pin-item > [data-pin-remove]:hover {
+  background: color-mix(in srgb, var(--wk-g-ink) var(--wk-g-hover), var(--wk-g-kid));
+  color: var(--md-sys-color-on-surface);
+}
+.pc-msg .pc-pin:active,
+.pc-pin-item > [data-pin-remove]:active {
+  background: color-mix(in srgb, var(--wk-g-ink) calc(var(--wk-g-hover) * 2), var(--wk-g-kid));
+}
+.pc-msg .pc-pin[aria-pressed="true"] {
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: var(--wk-g-sel-edge);
+  background: var(--wk-g-sel);
+}
+.pc-msg .pc-pin[aria-pressed="true"]:hover {
+  color: var(--md-sys-color-on-secondary-container);
+  background: color-mix(in srgb, var(--wk-g-ink) var(--wk-g-hover), var(--wk-g-sel));
+}
+.pc-msg .pc-pin[aria-pressed="true"]:active {
+  color: var(--md-sys-color-on-secondary-container);
+  background: color-mix(in srgb, var(--wk-g-ink) calc(var(--wk-g-hover) * 2), var(--wk-g-sel));
+}
 @media (hover: hover) and (not (any-pointer: coarse)) {
   .pc-msg:not(:hover):not(:focus-within) .pc-pin[aria-pressed="false"] { opacity: 0; }
 }

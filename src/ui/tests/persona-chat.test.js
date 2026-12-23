@@ -833,3 +833,54 @@ test('other saved conversations stay on their board and a queued removal cannot 
   assert.equal(c.pcShell.pins.size, 0);
   assert.deepEqual([...c.pcReadPins(old).values()].map(e => e.seq), [2]);
 });
+
+test('pin buttons centre their icons and reuse the shared glass tokens without altering .m3-icon-button', () => {
+  const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
+  const chatCss = strip(read('persona-chat.css'));
+  const boardCss = strip(read('board.css'));
+  const workCss = strip(read('my-work.css'));
+  const ruleOf = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .find(m => m[1].replace(/\s+/g, ' ').trim() === selector)?.[2] || '';
+
+  const base = ruleOf(chatCss, '.pc-msg .pc-pin, .pc-pin-item > [data-pin-remove]');
+  assert.match(base, /width:\s*28px/);
+  assert.match(base, /height:\s*28px/);
+  assert.match(base, /padding:\s*0/);
+  assert.match(base, /justify-content:\s*center/);
+  assert.match(base, /border-color:\s*var\(--wk-g-edge\)/);
+  assert.match(base, /background:\s*var\(--wk-g-kid\)/);
+  assert.doesNotMatch(base, /surface-container-lowest/);
+
+  const icon = ruleOf(chatCss, '.pc-pin .material-symbols-outlined, .pc-pin-item > [data-pin-remove] .material-symbols-outlined');
+  assert.match(icon, /font-size:\s*18px/);
+
+  assert.match(
+    ruleOf(chatCss, '.pc-msg .pc-pin:hover, .pc-pin-item > [data-pin-remove]:hover'),
+    /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) var\(--wk-g-hover\), var\(--wk-g-kid\)\)/,
+  );
+  assert.match(
+    ruleOf(chatCss, '.pc-msg .pc-pin:active, .pc-pin-item > [data-pin-remove]:active'),
+    /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) calc\(var\(--wk-g-hover\) \* 2\), var\(--wk-g-kid\)\)/,
+  );
+
+  const pressed = ruleOf(chatCss, '.pc-msg .pc-pin[aria-pressed="true"]');
+  assert.match(pressed, /color:\s*var\(--md-sys-color-on-secondary-container\)/);
+  assert.match(pressed, /border-color:\s*var\(--wk-g-sel-edge\)/);
+  assert.match(pressed, /background:\s*var\(--wk-g-sel\)/);
+  assert.match(
+    ruleOf(chatCss, '.pc-msg .pc-pin[aria-pressed="true"]:hover'),
+    /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) var\(--wk-g-hover\), var\(--wk-g-sel\)\)/,
+  );
+  assert.match(
+    ruleOf(chatCss, '.pc-msg .pc-pin[aria-pressed="true"]:active'),
+    /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) calc\(var\(--wk-g-hover\) \* 2\), var\(--wk-g-sel\)\)/,
+  );
+
+  assert.match(chatCss, /\.pc-msg:not\(:hover\):not\(:focus-within\)\s+\.pc-pin\[aria-pressed="false"\]\s*\{\s*opacity:\s*0;\s*\}/);
+  assert.match(workCss, /(?:^|\n):root\s*\{[^}]*--wk-g-kid:/);
+  assert.match(workCss, /(?:^|\n):root\s*\{[^}]*--wk-g-sel:/);
+
+  const shared = ruleOf(boardCss, '.m3-icon-button');
+  assert.match(shared, /background:\s*var\(--md-sys-color-surface-container-lowest\)/);
+  assert.doesNotMatch(shared, /justify-content:/);
+});
