@@ -202,58 +202,59 @@ fn count_unpushed(
         .ok_or_else(|| "git could not count the unpushed commits".to_string())
 }
 
-/// What `worktree` holds that no remote has, as a count and nothing else of
-/// `worktree_git_state`: cheap enough to ask for every session on a poll. Counted the same way
-/// (against the upstream that tracks the branch's own name, else against every remote); a
-/// worktree with no commit has none. `Ok(None)` when the directory is gone.
-pub fn unpushed_of(worktree: &Path, deadline: std::time::Instant) -> Result<Option<usize>, String> {
-    if !worktree.is_dir() {
-        return Ok(None);
+/// The `branch.<name>.merge` ref of branch `name`, or `None` when none is configured.
+/// `config` exits 1 for a key that is not there; any other failure, and a git that did not
+/// answer in time, is an error rather than a branch with nothing to push.
+fn branch_merge(
+    git: &impl Fn(&[&str]) -> Result<GitOut, String>,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let merge = git(&["config", "--get", &format!("branch.{name}.merge")])?;
+    match merge.code {
+        Some(0) => Ok(Some(merge.stdout.trim().to_string()).filter(|m| !m.is_empty())),
+        Some(1) => Ok(None),
+        _ => Err("git could not read the branch's upstream".to_string()),
     }
-    let git = |args: &[&str]| git_until(args, worktree, deadline);
-    let head = git(&["rev-parse", "-q", "--verify", "HEAD"])?;
-    match head.code {
-        Some(0) => {}
-        Some(1) if head.stdout.trim().is_empty() => return Ok(Some(0)),
-        _ => return Err("git could not read HEAD".to_string()),
-    }
-    let branch = git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
-    let branch = match branch.code {
-        Some(0) => Some(branch.stdout.trim().to_string()).filter(|b| !b.is_empty()),
-        Some(1) => None,
-        _ => return Err("git could not read the branch".to_string()),
-    };
-    let against_upstream = match &branch {
-        Some(name) => matches!(upstream_of(&git, name)?, (Some(_), true)),
-        None => false,
-    };
-    count_unpushed(&git, against_upstream).map(Some)
 }
 
 /// The upstream of the branch `name`, and whether it tracks the branch's own name. Only a
-/// branch that has commits can have one, so the caller asks only then. `config` exits 1 for a
-/// key that is not there, which is the one answer that means "none"; any other failure, and a
-/// git that did not answer in time, is an error rather than a branch with nothing to push.
+/// branch that has commits can have one, so the caller asks only then.
 fn upstream_of(
     git: &impl Fn(&[&str]) -> Result<GitOut, String>,
     name: &str,
 ) -> Result<(Option<String>, bool), String> {
-    let merge = git(&["config", "--get", &format!("branch.{name}.merge")])?;
-    match merge.code {
-        Some(0) => {
-            // Absent when the remote-tracking branch it names is gone, which is a branch
-            // whose upstream was deleted, not one that is unreadable.
-            let upstream = git(&["rev-parse", "--abbrev-ref", "@{u}"])?;
-            let upstream =
-                Some(upstream.stdout.trim().to_string()).filter(|l| upstream.ok() && !l.is_empty());
-            Ok((
-                upstream,
-                merge.stdout.trim().strip_prefix("refs/heads/") == Some(name),
-            ))
-        }
-        Some(1) => Ok((None, false)),
-        _ => Err("git could not read the branch's upstream".to_string()),
+    let Some(merge) = branch_merge(git, name)? else {
+        return Ok((None, false));
+    };
+    // Absent when the remote-tracking branch it names is gone, which is a branch
+    // whose upstream was deleted, not one that is unreadable.
+    let upstream = git(&["rev-parse", "--abbrev-ref", "@{u}"])?;
+    let upstream =
+        Some(upstream.stdout.trim().to_string()).filter(|l| upstream.ok() && !l.is_empty());
+    Ok((upstream, merge.strip_prefix("refs/heads/") == Some(name)))
+}
+
+/// Adds line and binary counts from `git diff --numstat HEAD` to `uncommitted`.
+fn add_numstat(
+    git: &impl Fn(&[&str]) -> Result<GitOut, String>,
+    uncommitted: &mut Uncommitted,
+) -> Result<(), String> {
+    let numstat = git(&[NO_FSMONITOR, &["diff", "--numstat", "HEAD"], WORKTREE_ONLY].concat())?;
+    if !numstat.ok() {
+        return Err("git could not count the changed lines".to_string());
     }
+    for row in numstat.stdout.lines() {
+        let mut cols = row.split('\t');
+        let (added, removed) = (cols.next(), cols.next());
+        // `-` stands in for both counts of a binary file.
+        if (added, removed) == (Some("-"), Some("-")) {
+            uncommitted.binary += 1;
+            continue;
+        }
+        uncommitted.insertions += added.and_then(|n| n.parse().ok()).unwrap_or(0);
+        uncommitted.deletions += removed.and_then(|n| n.parse().ok()).unwrap_or(0);
+    }
+    Ok(())
 }
 
 /// The files and lines `git` finds that no commit has. `has_head` is whether HEAD names a
@@ -286,44 +287,151 @@ fn count_uncommitted(
         }
     }
     if has_head {
-        let numstat = git(&[NO_FSMONITOR, &["diff", "--numstat", "HEAD"], WORKTREE_ONLY].concat())?;
-        if !numstat.ok() {
-            return Err("git could not count the changed lines".to_string());
-        }
-        for row in numstat.stdout.lines() {
-            let mut cols = row.split('\t');
-            let (added, removed) = (cols.next(), cols.next());
-            // `-` stands in for both counts of a binary file.
-            if (added, removed) == (Some("-"), Some("-")) {
-                uncommitted.binary += 1;
-                continue;
-            }
-            uncommitted.insertions += added.and_then(|n| n.parse().ok()).unwrap_or(0);
-            uncommitted.deletions += removed.and_then(|n| n.parse().ok()).unwrap_or(0);
-        }
+        add_numstat(git, &mut uncommitted)?;
     }
     Ok(uncommitted)
 }
 
-/// What `worktree` holds that no commit has, and nothing else of `worktree_git_state`: cheap
-/// enough to ask for every session on a poll. `Ok(None)` when the directory is gone.
-pub fn uncommitted_of(
-    worktree: &Path,
-    deadline: std::time::Instant,
-) -> Result<Option<Uncommitted>, String> {
-    if !worktree.is_dir() {
-        return Ok(None);
+struct StatusV2 {
+    has_head: bool,
+    /// `Err` if `# branch.head` was missing or empty, so uncommitted counts stay usable.
+    branch: Result<Option<String>, String>,
+    /// Ahead count from `# branch.ab`, present only when the configured upstream still exists.
+    /// `Err` if `# branch.ab` was malformed, so uncommitted counts stay usable.
+    ahead: Result<Option<usize>, String>,
+    uncommitted: Uncommitted,
+}
+
+fn parse_status_v2(stdout: &str) -> Result<StatusV2, String> {
+    let mut has_head: Option<bool> = None;
+    let mut branch: Option<Result<Option<String>, String>> = None;
+    let mut ahead: Result<Option<usize>, String> = Ok(None);
+    let mut uncommitted = Uncommitted::default();
+    let mut fields = stdout.split('\0').filter(|f| !f.is_empty());
+    while let Some(field) = fields.next() {
+        if let Some(oid) = field.strip_prefix("# branch.oid ") {
+            has_head = match oid {
+                "(initial)" => Some(false),
+                s if !s.is_empty() => Some(true),
+                _ => return Err("git could not read HEAD".to_string()),
+            };
+        } else if let Some(head) = field.strip_prefix("# branch.head ") {
+            branch = Some(match head {
+                "(detached)" => Ok(None),
+                s if !s.is_empty() => Ok(Some(s.to_string())),
+                _ => Err("git could not read the branch".to_string()),
+            });
+        } else if let Some(ab) = field.strip_prefix("# branch.ab ") {
+            ahead = ab
+                .split_once(' ')
+                .and_then(|(a, b)| {
+                    let count = a.strip_prefix('+')?.parse::<usize>().ok()?;
+                    let _behind = b.strip_prefix('-')?.parse::<usize>().ok()?;
+                    Some(count)
+                })
+                .map(Some)
+                .ok_or_else(|| "git could not count the unpushed commits".to_string());
+        } else if field.starts_with("# ") || field.starts_with("! ") {
+            continue;
+        } else if field.starts_with("? ") {
+            uncommitted.untracked += 1;
+        } else if field.starts_with("2 ") {
+            uncommitted.files += 1;
+            // A rename or copy is followed by the path it came from, a field of its own.
+            fields.next();
+        } else if field.starts_with("1 ") || field.starts_with("u ") {
+            uncommitted.files += 1;
+        }
     }
-    let git = |args: &[&str]| git_until(args, worktree, deadline);
-    // Exit 1 is the answer "no": an unborn HEAD has no commit. Any other failure is git not
-    // answering, and is not read as either.
-    let head = git(&["rev-parse", "-q", "--verify", "HEAD"])?;
-    let has_head = match head.code {
-        Some(0) => true,
-        Some(1) if head.stdout.trim().is_empty() => false,
-        _ => return Err("git could not read HEAD".to_string()),
+    let has_head = has_head.ok_or_else(|| "git could not read HEAD".to_string())?;
+    let branch = branch.unwrap_or_else(|| Err("git could not read the branch".to_string()));
+    Ok(StatusV2 {
+        has_head,
+        branch,
+        ahead,
+        uncommitted,
+    })
+}
+
+/// What `worktree` holds that no commit has, and how many commits no remote has, read in one
+/// `git status --porcelain=v2 --branch -z` pass for the board's poll.
+///
+/// `diff --numstat HEAD` runs only when HEAD exists and `status` listed a tracked change;
+/// `config --get branch.<name>.merge` runs only when `# branch.ab` is present; `rev-list` runs
+/// only when the branch has no upstream tracking its own name. `make_deadline` is called once
+/// for the uncommitted read and once for the unpushed read so a slow diff does not time out
+/// the unpushed check. Each result is `Ok(None)` when the directory is gone.
+///
+/// Requires Git 2.11+ for `--porcelain=v2`.
+pub fn worktree_counts_of(
+    worktree: &Path,
+    make_deadline: impl Fn() -> std::time::Instant,
+) -> (
+    Result<Option<Uncommitted>, String>,
+    Result<Option<usize>, String>,
+) {
+    worktree_counts_of_with(worktree, make_deadline, |args, cwd, deadline| {
+        git_until(args, cwd, deadline)
+    })
+}
+
+fn worktree_counts_of_with(
+    worktree: &Path,
+    make_deadline: impl Fn() -> std::time::Instant,
+    runner: impl Fn(&[&str], &Path, std::time::Instant) -> Result<GitOut, String>,
+) -> (
+    Result<Option<Uncommitted>, String>,
+    Result<Option<usize>, String>,
+) {
+    if !worktree.is_dir() {
+        return (Ok(None), Ok(None));
+    }
+    let counts_deadline = make_deadline();
+    let counts_git = |args: &[&str]| runner(args, worktree, counts_deadline);
+    let status = match counts_git(
+        &[
+            NO_FSMONITOR,
+            &["status", "--porcelain=v2", "--branch", "-z"],
+            WORKTREE_ONLY,
+        ]
+        .concat(),
+    ) {
+        Ok(out) if out.ok() => out,
+        Ok(_) => {
+            let msg = format!("{} is not a git worktree", worktree.display());
+            return (Err(msg.clone()), Err(msg));
+        }
+        Err(e) => return (Err(e.clone()), Err(e)),
     };
-    count_uncommitted(&git, worktree, has_head).map(Some)
+    let mut parsed = match parse_status_v2(&status.stdout) {
+        Ok(parsed) => parsed,
+        Err(e) => return (Err(e.clone()), Err(e)),
+    };
+
+    let counts = if parsed.has_head && parsed.uncommitted.files > 0 {
+        add_numstat(&counts_git, &mut parsed.uncommitted).map(|()| Some(parsed.uncommitted))
+    } else {
+        Ok(Some(parsed.uncommitted))
+    };
+
+    let unpushed_deadline = make_deadline();
+    let unpushed_git = |args: &[&str]| runner(args, worktree, unpushed_deadline);
+    let unpushed = (|| -> Result<Option<usize>, String> {
+        let branch = parsed.branch?;
+        if !parsed.has_head {
+            return Ok(Some(0));
+        }
+        let ahead = parsed.ahead?;
+        if let (Some(name), Some(count)) = (&branch, ahead)
+            && branch_merge(&unpushed_git, name)?
+                .is_some_and(|m| m.strip_prefix("refs/heads/") == Some(name))
+        {
+            return Ok(Some(count));
+        }
+        count_unpushed(&unpushed_git, false).map(Some)
+    })();
+
+    (counts, unpushed)
 }
 
 fn merged_into(
