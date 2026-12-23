@@ -337,11 +337,16 @@ fn a_hub_is_not_opened_in_a_tab_when_ps_cannot_answer_for_the_record() {
     write_spawn_stub_config(&fixture, &spawned);
 
     // A perfectly good record, anchored on this process — asked before `ps` is taken away,
-    // which is the same order the launcher wrote one in.
+    // which is the same order the launcher wrote one in. On 64-bit macOS, use a pid above
+    // PID_MAX so the `sysctl` fast path falls back to the stubbed `ps` on PATH.
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+    let target_pid = 100_000u32;
+    #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
+    let target_pid = std::process::id();
     let record = fixture.state.join("hubs").join(format!("{SLUG}.json"));
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     let written = serde_json::json!({
-        "pid": std::process::id(), "hubName": "adjutant-someone-else", "cwd": "/",
+        "pid": target_pid, "hubName": "adjutant-someone-else", "cwd": "/",
         "psStarted": ps_started(std::process::id()),
     })
     .to_string();

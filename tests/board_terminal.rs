@@ -498,12 +498,19 @@ fn opening_a_terminal_asks_about_its_own_session_and_no_other() {
     // the poll's first round, which ends in its `gh` lookup and is over by `settle`.
     assert_eq!(asked("branch --show-current"), 0, "{calls:?}");
     assert_eq!(asked("worktree list"), 1, "{calls:?}");
+    // On 64-bit macOS, start times come from `sysctl` so `ps` is not spawned at all. Elsewhere,
+    // `ps` is run only for this session's pid.
     let ps: Vec<&String> = calls.iter().filter(|c| c.starts_with("ps ")).collect();
-    assert!(!ps.is_empty(), "{calls:?}");
-    assert!(
-        ps.iter().all(|c| c.ends_with(&format!("-p {pid}"))),
-        "{calls:?}"
-    );
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+    assert!(ps.is_empty(), "{calls:?}");
+    #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
+    {
+        assert!(!ps.is_empty(), "{calls:?}");
+        assert!(
+            ps.iter().all(|c| c.ends_with(&format!("-p {pid}"))),
+            "{calls:?}"
+        );
+    }
     // The target's own window is looked at, and only its server is listed.
     assert_eq!(asked("list-panes"), 1, "{calls:?}");
     assert!(asked("display-message") >= 1, "{calls:?}");

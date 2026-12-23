@@ -48,6 +48,9 @@ pub fn own_tty() -> Option<String> {
 }
 
 pub fn parent_of(pid: u32) -> Option<u32> {
+    if let Some(ppid) = crate::infra::process::parent_pid(pid) {
+        return Some(ppid);
+    }
     let out = crate::infra::shell::run_resolved(
         "ps",
         |cmd| {

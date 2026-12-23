@@ -1262,15 +1262,21 @@ fn the_git_route_looks_at_its_own_worktree_and_no_other() {
     // Once, for the session and for the hub of its task together.
     let listings = calls.iter().filter(|c| c.contains("worktree list"));
     assert_eq!(listings.count(), 1, "{calls:?}");
-    // One `ps`, for the worker the session names: the others' pids are not asked about.
+    // On 64-bit macOS, start times come from `sysctl` so `ps` is not spawned at all. Elsewhere,
+    // one `ps` is run for the worker the session names and none for the others' pids.
     let asked: Vec<&String> = calls.iter().filter(|c| c.starts_with("ps ")).collect();
-    assert!(!asked.is_empty(), "{calls:?}");
-    assert!(
-        asked
-            .iter()
-            .all(|c| c.ends_with(&format!("-p {}", mine.pid()))),
-        "{calls:?}"
-    );
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+    assert!(asked.is_empty(), "{calls:?}");
+    #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
+    {
+        assert!(!asked.is_empty(), "{calls:?}");
+        assert!(
+            asked
+                .iter()
+                .all(|c| c.ends_with(&format!("-p {}", mine.pid()))),
+            "{calls:?}"
+        );
+    }
 }
 
 #[test]
