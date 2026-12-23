@@ -455,7 +455,7 @@ fn codex_hook(fixture: &Fixture, payload: &Json) -> std::process::Output {
 }
 
 #[test]
-fn a_codex_hook_records_a_row_without_a_pid_and_prints_nothing() {
+fn a_codex_hook_ignores_claude_pid_and_prints_nothing() {
     let fx = fixture();
     for name in ["session-start", "permission-request"] {
         let out = codex_hook(&fx, &codex_sent(&fx, name));
@@ -468,7 +468,8 @@ fn a_codex_hook_records_a_row_without_a_pid_and_prints_nothing() {
     assert_eq!(rows[0]["agent"], "codex");
     assert_eq!(rows[0]["sessionId"], SESSION);
     assert_eq!(rows[0]["status"], "waiting");
-    assert!(rows[0].get("pid").is_none());
+    // The test suite itself may be running under Codex.
+    assert_ne!(rows[0]["pid"].as_u64(), Some(u64::from(std::process::id())));
 
     // A turn cut short says nothing.
     quiet_success(&codex_hook(&fx, &codex_sent(&fx, "interrupt")));

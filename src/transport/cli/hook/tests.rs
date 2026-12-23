@@ -408,7 +408,7 @@ fn codex_fixture(name: &str) -> Value {
 }
 
 fn codex(payload: &Value) -> Result<AgentEvent, String> {
-    codex_event(payload, None, Path::new("/home/user"), 1_000)
+    codex_event(payload, Some(123), None, Path::new("/home/user"), 1_000)
 }
 
 #[test]
@@ -444,10 +444,10 @@ fn each_codex_hook_name_is_the_event_it_says_and_an_interrupt_is_a_stop() {
 }
 
 #[test]
-fn a_codex_event_has_no_pid_and_names_the_session_the_place_and_the_sub_agent() {
+fn a_codex_event_has_the_nearest_codex_pid_and_names_the_session_the_place_and_the_sub_agent() {
     let main = codex(&codex_fixture("session-start")).unwrap();
     assert_eq!(main.agent, "codex");
-    assert_eq!(main.pid, None);
+    assert_eq!(main.pid, Some(123));
     assert_eq!(main.session_id, "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d");
     assert_eq!(main.cwd.as_deref(), Some("/work/repo"));
     assert_eq!((main.agent_id, main.agent_type), (None, None));
@@ -469,7 +469,7 @@ fn a_codex_event_has_no_pid_and_names_the_session_the_place_and_the_sub_agent() 
 fn the_codex_config_dir_falls_back_to_the_default_install() {
     let payload = codex_fixture("stop");
     let at = |dir: Option<&str>| {
-        codex_event(&payload, dir, Path::new("/home/user"), 1)
+        codex_event(&payload, None, dir, Path::new("/home/user"), 1)
             .unwrap()
             .config_dir
     };
@@ -493,7 +493,10 @@ fn codex_stop_with_rollout(name: &str, event: &str) -> Value {
 }
 
 fn codex_limits(payload: &Value) -> Option<AgentEvent> {
-    codex_limits_event(payload, Some("/cx"), Path::new("/home/user"), 2_000)
+    codex_limits_event(
+        payload,
+        &codex_event(payload, None, Some("/cx"), Path::new("/home/user"), 2_000).ok()?,
+    )
 }
 
 #[test]
@@ -1949,4 +1952,62 @@ fn agy_transcript_larger_than_cap_handles_large_generic_lines_and_reads_tail() {
             at: epoch_from_iso("2026-12-20T02:00:00Z"),
         }]
     );
+}
+
+#[test]
+fn codex_logs_only_current_turn_messages_once_across_tool_and_stop_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    let rollout = r#"{"type":"event_msg","payload":{"type":"agent_message","message":"Old"}}
+{"type":"event_msg","payload":{"type":"user_message","message":"Go"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Working"}]}}
+{"type":"event_msg","timestamp":"2026-12-01T09:00:50.000Z","payload":{"type":"agent_message","message":" Working "}}
+{"type":"event_msg","payload":{"type":"agent_reasoning","text":"private"}}
+"#;
+    std::fs::write(&path, rollout).unwrap();
+    let read = |fixture| {
+        let mut payload = codex_fixture(fixture);
+        payload["transcript_path"] = serde_json::json!(path);
+        codex(&payload).unwrap()
+    };
+    assert!(read("subagent-post-tool-use").turn_texts.is_empty());
+    let tool = read("post-tool-use");
+    assert_eq!(tool.turn_texts.len(), 1);
+    assert_eq!(tool.turn_texts[0].text, "Working");
+    assert!(tool.turn_texts[0].at.is_some());
+    let more = r#"bad line
+{"type":"event_msg","payload":{"type":"agent_message","message":"Working"}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"Done."}}
+"#;
+    std::fs::write(&path, format!("{rollout}{more}")).unwrap();
+    let stop = read("stop");
+    assert_eq!(stop.turn_texts.len(), 2);
+    assert_eq!(stop.turn_texts[0], tool.turn_texts[0]);
+    assert_ne!(stop.turn_texts[0].id, stop.turn_texts[1].id);
+    assert_eq!(read("interrupt").turn_texts.len(), 3);
+    let root = dir.path().join("state");
+    for event in [read("session-start"), tool, stop] {
+        registry::record_agent_event(&root, &event).unwrap();
+    }
+    let log = registry::session_talk(&root, &read("stop").session_id, 0).unwrap();
+    let replies: Vec<_> = log
+        .entries
+        .iter()
+        .filter(|e| e.kind == registry::TalkKind::Reply)
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(replies, ["Working", "Working", "Done."]);
+}
+
+#[test]
+fn codex_rollout_offsets_survive_a_sliding_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    let line = r#"{"type":"event_msg","payload":{"type":"agent_message","message":"Keep"}}"#;
+    let rollout = format!("{line}\n{}\n{line}\n", "x".repeat(TRANSCRIPT_TAIL_BYTES));
+    std::fs::write(&path, &rollout).unwrap();
+    let first = codex_turn_texts(&path, None);
+    assert_eq!(first.len(), 1);
+    std::fs::write(&path, format!("{rollout}partial")).unwrap();
+    assert_eq!(first, codex_turn_texts(&path, None));
 }

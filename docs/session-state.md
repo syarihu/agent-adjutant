@@ -102,8 +102,8 @@ though, and both a hub record and a worker record hold its pid with its `ps` sta
 and `adj worker` record their own pid and then exec the runner line, which `sh -c` normally execs
 into the agent. Claude Code gives hooks its pid as `CLAUDE_PID`. So a hub or worker is joined by
 `sessionId` first and by `pid` plus start time second, and the join survives a `/clear`, and a
-custom runner without `{sessionId}`. It does not survive a runner line the shell cannot exec into (a
-pipe, `;`): there the recorded pid is the shell's, and only `sessionId` joins.
+custom runner without `{sessionId}`. When a wrapper shell keeps the recorded pid, the closest
+matching descendant can join. For Codex the search stops at an intervening agent process.
 
 The join is not carried in an environment variable on purpose. Everything the agent starts inherits
 its environment, so a `claude` or `codex exec` run from a worker's shell would carry the worker's
@@ -147,8 +147,8 @@ by the sweep once untouched for 7 days, and read through `GET /api/sessions/<id>
 (which reads the live row's log, or the saved conversation's log when the session has stopped, and
 skips any unparseable or partly written line).
 Entry `seq` numbers are strictly increasing (seeded from the event timestamp) and not contiguous.
-Replies include the texts the agent wrote earlier in the turn, read from the tail of Claude Code's
-or Antigravity's transcript at each tool run and at `Stop`.
+Replies include the texts the agent wrote earlier in the turn, read from the tail of the
+agent's transcript at each tool run and at `Stop`.
 
 Every other record stays where it is. The worker record keeps its phase, and the task its status;
 the ledger says what the agent is doing right now, and neither of the others does. `adj phase` is
@@ -200,8 +200,8 @@ the sweep would remove (a dead pid, or no pid or no start time and quiet for 24 
 show a closed tab as `running`.
 
 Claude Code sets `CLAUDE_PID` for hook commands (documented from v2.1.214), so a Claude Code row
-normally has a pid. adjutant does not require a version: on an older Claude Code, or an agent that
-gives none (Codex, as proctor found), the row has no pid, joins by `sessionId` alone, and is pruned
+normally has a pid. adjutant does not require a version: on an older Claude Code, or when the hook
+cannot find the agent process, the row has no pid, joins by `sessionId` alone, and is pruned
 by the 24-hour rule. The reader filter applies the same rule, so such a row stops being shown once
 it has been quiet for 24 hours.
 
@@ -483,7 +483,17 @@ existing entries are kept, a rerun changes nothing, and `--remove` takes out onl
   Codex's own config, which adjutant never writes; after moving `adj`, run `adj setup codex` again
   and trust the hooks again.
 - Codex's `Stop` carries `last_assistant_message`, and the row records it as Claude Code's does.
-- Codex gives a hook no pid, so a row has none and is aged out by the 24-hour rule.
+  On `PostToolUse`, `Stop` and `Interrupt`, the hook also reads the last MiB of the rollout for
+  this turn's `event_msg` / `agent_message` entries. Their byte offsets distinguish repeated words
+  from the same entry seen again. A final message already carried by `Stop` is left to that hook.
+- `adj hook codex` finds the nearest `codex` ancestor and records its pid and start time. Both
+  workers and hubs join by that pair. The join can cross a wrapper shell but stops at another
+  agent, so a nested `codex exec` in the same worktree cannot take the outer session's place.
+  Without a pid the 24-hour fallback still applies.
+- Codex chooses its own session id. For a matching launch the hook keeps that id in
+  `.claude/adjutant-session.talk` (worker) or `sessions/<slug>.talk` (hub). The talk endpoint
+  can still read the log after the row goes away. This does not enable resume. A fresh launch
+  without a saved session clears the previous log reference.
 - `--status-line` is for Claude Code and Antigravity; with `codex` it only says so on stderr.
 - Codex has no status line and no rate limits in a hook payload, but every `token_count` event in
   its session rollout (`transcript_path` of the payload, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`,
