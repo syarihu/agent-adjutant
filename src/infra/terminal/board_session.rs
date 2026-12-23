@@ -21,12 +21,20 @@ pub(super) fn is_own_session(name: &str) -> bool {
     name.starts_with(BOARD_SESSION_PREFIX) || name.starts_with(OPEN_SESSION_PREFIX)
 }
 
+/// Trim a tmux socket specifier, treating blank values as the default server (`None`).
+pub fn normalize_socket(socket: Option<&str>) -> Option<String> {
+    socket
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 /// `-S <path>` for a socket that is a path, `-L <name>` for one that is a name, and nothing
 /// for the default server: the arguments `tmux_cmd_prefix` spells as a shell prefix.
 pub fn tmux_socket_args(socket: Option<&str>) -> Vec<String> {
-    match socket.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s) if s.contains('/') => vec!["-S".to_string(), s.to_string()],
-        Some(s) => vec!["-L".to_string(), s.to_string()],
+    match normalize_socket(socket) {
+        Some(s) if s.contains('/') => vec!["-S".to_string(), s],
+        Some(s) => vec!["-L".to_string(), s],
         None => Vec::new(),
     }
 }
@@ -149,24 +157,110 @@ pub fn board_attach_prepare_script(
     )
 }
 
-/// The window ids the session `name` has, one per line: what the board terminal checks its
-/// target against. There is no hook for this on purpose: a `window-unlinked` hook on a session
-/// that is later destroyed crashed the tmux server (3.4 on Linux, under load), which takes every
-/// agent's window with it.
-pub fn board_windows_script(socket: Option<&str>, name: &str) -> String {
-    format!(
-        "{} list-windows -t {} -F '#{{window_id}}'",
-        tmux_cmd_prefix(socket),
-        sh_quote(&format!("={name}"))
+/// Arguments for listing every window across all sessions on `socket`, paired with its session
+/// name, so one call per socket per tick checks every open board terminal.
+///
+/// `-u` keeps non-ASCII session names intact in non-UTF-8 locales (such as launchd or systemd).
+/// Fields are separated by a single space because `#{window_id}` (`@<digits>`) never contains
+/// spaces, so `split_once(' ')` preserves session names that do.
+///
+/// There is no hook for this on purpose: a `window-unlinked` hook on a session that is later
+/// destroyed crashed the tmux server (3.4 on Linux, under load), which takes every agent's
+/// window with it, and hooks alter tmux server or session configuration.
+pub fn board_list_windows_args(socket: Option<&str>) -> Vec<String> {
+    let mut args = vec!["-u".to_string()];
+    args.extend(tmux_socket_args(socket));
+    args.extend([
+        "list-windows".to_string(),
+        "-a".to_string(),
+        "-F".to_string(),
+        "#{window_id} #{session_name}".to_string(),
+    ]);
+    args
+}
+
+/// Arguments for detaching whatever is attached to the session `name` on `socket`.
+pub fn board_detach_args(socket: Option<&str>, name: &str) -> Vec<String> {
+    let mut args = tmux_socket_args(socket);
+    args.extend([
+        "detach-client".to_string(),
+        "-s".to_string(),
+        format!("={name}"),
+    ]);
+    args
+}
+
+/// Parse `board_list_windows_args` output into a map from session name to its window ids.
+pub fn parse_board_windows(
+    output: &str,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let mut sessions: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    for line in output.lines() {
+        let Some((window_id, session_name)) = line.split_once(' ') else {
+            continue;
+        };
+        if window_id.is_empty() || session_name.is_empty() {
+            continue;
+        }
+        sessions
+            .entry(session_name.to_string())
+            .or_default()
+            .insert(window_id.to_string());
+    }
+    sessions
+}
+
+/// List every window on `socket` grouped by session name, using `run` instead of spawning `tmux`
+/// directly. Returns `run`'s error unchanged so callers never read a failed call as an empty
+/// server.
+pub fn list_board_windows_with(
+    run: impl Fn(&[&str]) -> Result<String, crate::infra::shell::ProgramError>,
+    socket: Option<&str>,
+) -> Result<
+    std::collections::HashMap<String, std::collections::HashSet<String>>,
+    crate::infra::shell::ProgramError,
+> {
+    let args = board_list_windows_args(socket);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(&refs).map(|out| parse_board_windows(&out))
+}
+
+/// List every window on `socket` grouped by session name, invoking `tmux` directly without a
+/// shell.
+pub fn list_board_windows(
+    socket: Option<&str>,
+) -> Result<
+    std::collections::HashMap<String, std::collections::HashSet<String>>,
+    crate::infra::shell::ProgramError,
+> {
+    list_board_windows_with(
+        |args| crate::infra::shell::run_program_outcome("tmux", args),
+        socket,
     )
 }
 
-/// Detach whatever is attached to the session `name`.
-pub fn board_detach_script(socket: Option<&str>, name: &str) -> String {
-    format!(
-        "{} detach-client -s {}",
-        tmux_cmd_prefix(socket),
-        sh_quote(&format!("={name}"))
+/// Detach clients attached to `name` on `socket`, using `run` instead of spawning `tmux`
+/// directly.
+pub fn detach_board_session_with(
+    run: impl Fn(&[&str]) -> Result<String, crate::infra::shell::ProgramError>,
+    socket: Option<&str>,
+    name: &str,
+) -> Result<(), crate::infra::shell::ProgramError> {
+    let args = board_detach_args(socket, name);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(&refs).map(|_| ())
+}
+
+/// Detach clients attached to `name` on `socket`, invoking `tmux` directly without a shell.
+pub fn detach_board_session(
+    socket: Option<&str>,
+    name: &str,
+) -> Result<(), crate::infra::shell::ProgramError> {
+    detach_board_session_with(
+        |args| crate::infra::shell::run_program_outcome("tmux", args),
+        socket,
+        name,
     )
 }
 

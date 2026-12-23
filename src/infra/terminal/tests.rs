@@ -1706,6 +1706,13 @@ fn socket_arguments_follow_the_prefix_rule() {
         ["-S", "/tmp/t/default"]
     );
     assert_eq!(tmux_socket_args(Some("adj-test")), ["-L", "adj-test"]);
+    assert_eq!(tmux_socket_args(Some(" adj-test ")), ["-L", "adj-test"]);
+    assert_eq!(tmux_cmd_prefix(Some(" adj-test ")), "tmux -L adj-test");
+    assert_eq!(
+        tmux_cmd_prefix(Some(" /tmp/t/default ")),
+        "tmux -S /tmp/t/default"
+    );
+    assert_eq!(tmux_cmd_prefix(Some("  ")), "tmux");
     assert!(tmux_socket_args(None).is_empty());
     assert!(tmux_socket_args(Some("  ")).is_empty());
 }
@@ -1969,15 +1976,117 @@ fn a_name_that_is_taken_fails_without_touching_the_session_that_has_it() {
 }
 
 #[test]
-fn the_watch_scripts_address_only_the_board_session() {
+fn the_watch_args_list_all_windows_directly_and_detach_only_the_board_session() {
     assert_eq!(
-        board_windows_script(Some("adj-test"), "adjboard-1-2"),
-        "tmux -L adj-test list-windows -t '=adjboard-1-2' -F '#{window_id}'"
+        board_list_windows_args(Some("adj-test")),
+        [
+            "-u",
+            "-L",
+            "adj-test",
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_id} #{session_name}",
+        ]
     );
     assert_eq!(
-        board_detach_script(Some("/tmp/t/sock"), "adjboard-1-2"),
-        "tmux -S /tmp/t/sock detach-client -s '=adjboard-1-2'"
+        board_list_windows_args(Some("  ")),
+        [
+            "-u",
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_id} #{session_name}"
+        ]
     );
+    assert_eq!(
+        board_list_windows_args(Some("/tmp/t/sock")),
+        [
+            "-u",
+            "-S",
+            "/tmp/t/sock",
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_id} #{session_name}",
+        ]
+    );
+    assert_eq!(
+        board_detach_args(Some("/tmp/t/sock"), "adjboard-1-2"),
+        ["-S", "/tmp/t/sock", "detach-client", "-s", "=adjboard-1-2"]
+    );
+    assert_eq!(
+        board_detach_args(None, "adjboard-1-2"),
+        ["detach-client", "-s", "=adjboard-1-2"]
+    );
+}
+
+#[test]
+fn parse_board_windows_groups_window_ids_by_session_and_keeps_spaces_in_names() {
+    let output = "\
+@1 adjboard-1-1
+@2 adjboard-1-1
+@3 my work session
+
+malformed
+@4 
+ @5
+";
+    let parsed = parse_board_windows(output);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(
+        parsed["adjboard-1-1"],
+        ["@1", "@2"].into_iter().map(str::to_string).collect()
+    );
+    assert_eq!(
+        parsed["my work session"],
+        ["@3"].into_iter().map(str::to_string).collect()
+    );
+}
+
+#[test]
+fn list_and_detach_board_helpers_pass_direct_argv_and_preserve_errors() {
+    use crate::infra::shell::ProgramError;
+    let listed = list_board_windows_with(
+        |args| {
+            assert_eq!(
+                args,
+                [
+                    "-u",
+                    "-L",
+                    "adj-test",
+                    "list-windows",
+                    "-a",
+                    "-F",
+                    "#{window_id} #{session_name}",
+                ]
+            );
+            Ok("@7 adjboard-1-9\n".to_string())
+        },
+        Some("adj-test"),
+    )
+    .unwrap();
+    assert!(listed["adjboard-1-9"].contains("@7"));
+
+    let err = list_board_windows_with(
+        |_| Err(ProgramError::Failed("no server running".to_string())),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err, ProgramError::Failed("no server running".to_string()));
+
+    let detached = detach_board_session_with(
+        |args| {
+            assert_eq!(
+                args,
+                ["-L", "adj-test", "detach-client", "-s", "=adjboard-1-9"]
+            );
+            Ok(String::new())
+        },
+        Some("adj-test"),
+        "adjboard-1-9",
+    );
+    assert!(detached.is_ok());
 }
 
 #[test]

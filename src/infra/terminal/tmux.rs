@@ -30,7 +30,7 @@ pub struct TmuxClient {
 // ── tmux ─────────────────────────────────────────────────────────────
 
 pub fn tmux_cmd_prefix(socket: Option<&str>) -> String {
-    match socket.filter(|s| !s.trim().is_empty()) {
+    match normalize_socket(socket).as_deref() {
         Some(s) if s.contains('/') => format!("tmux -S {}", sh_quote(s)),
         Some(s) => format!("tmux -L {}", sh_quote(s)),
         None => "tmux".to_string(),
