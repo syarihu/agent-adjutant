@@ -411,6 +411,33 @@ impl FileStamp {
         if !meta.is_file() {
             return None;
         }
+        Self::from_any_metadata(meta)
+    }
+
+    /// Snapshot a directory's identity and timestamps. Returns `None` for non-directories or
+    /// filesystems that do not report modification times, so callers fail closed and re-read.
+    pub(crate) fn from_dir_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        if !meta.is_dir() {
+            return None;
+        }
+        Self::from_any_metadata(meta)
+    }
+
+    /// Whether both stamps name the same filesystem entry (`dev` and `ino` on Unix), ignoring
+    /// content length and timestamps so callers can tell a replaced directory from one whose
+    /// entries were merely updated.
+    pub(crate) fn same_identity(&self, other: &Self) -> bool {
+        #[cfg(unix)]
+        {
+            self.dev == other.dev && self.ino == other.ino
+        }
+        #[cfg(not(unix))]
+        {
+            self == other
+        }
+    }
+
+    fn from_any_metadata(meta: &std::fs::Metadata) -> Option<Self> {
         let modified = meta.modified().ok()?;
         Some(Self {
             len: meta.len(),
@@ -920,6 +947,38 @@ mod tests {
             let mut bad = make(old, 9_990);
             bad.ctime_nsec = 1_500_000_000;
             assert!(!bad.is_clean_at(now, Duration::from_secs(2)));
+        }
+    }
+
+    #[test]
+    fn file_stamp_distinguishes_files_from_dirs_and_checks_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        let sub = dir.path().join("sub");
+        std::fs::write(&file, "a").unwrap();
+        std::fs::create_dir(&sub).unwrap();
+
+        let file_meta = std::fs::symlink_metadata(&file).unwrap();
+        let dir_meta = std::fs::symlink_metadata(&sub).unwrap();
+
+        assert!(FileStamp::from_metadata(&file_meta).is_some());
+        assert!(FileStamp::from_metadata(&dir_meta).is_none());
+        assert!(FileStamp::from_dir_metadata(&file_meta).is_none());
+
+        let before = FileStamp::from_dir_metadata(&dir_meta).unwrap();
+        // Adding a child inside the directory changes its timestamps, not its identity.
+        std::fs::write(sub.join("child"), "x").unwrap();
+        let after_child =
+            FileStamp::from_dir_metadata(&std::fs::symlink_metadata(&sub).unwrap()).unwrap();
+        assert!(before.same_identity(&after_child));
+
+        #[cfg(unix)]
+        {
+            let other = dir.path().join("other");
+            std::fs::create_dir(&other).unwrap();
+            let other_stamp =
+                FileStamp::from_dir_metadata(&std::fs::symlink_metadata(&other).unwrap()).unwrap();
+            assert!(!before.same_identity(&other_stamp));
         }
     }
 

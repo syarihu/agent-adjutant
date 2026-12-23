@@ -531,16 +531,24 @@ fn worktrees_shared_reuses_within_max_age_without_fetching_again() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    let first = worktrees_shared_from(&cache, "/repo/a", base, 0, || {
-        fetches += 1;
-        Ok(one_worktree("/repo/a"))
-    })
+    let first = worktrees_shared_from(
+        &cache,
+        "/repo/a",
+        base,
+        0,
+        || None,
+        || {
+            fetches += 1;
+            Ok(one_worktree("/repo/a"))
+        },
+    )
     .unwrap();
     let second = worktrees_shared_from(
         &cache,
         "/repo/a",
         base + std::time::Duration::from_millis(999),
         0,
+        || None,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/b"))
@@ -558,16 +566,24 @@ fn worktrees_shared_refetches_after_max_age() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    let first = worktrees_shared_from(&cache, "/repo/a", base, 0, || {
-        fetches += 1;
-        Ok(one_worktree("/repo/a"))
-    })
+    let first = worktrees_shared_from(
+        &cache,
+        "/repo/a",
+        base,
+        0,
+        || None,
+        || {
+            fetches += 1;
+            Ok(one_worktree("/repo/a"))
+        },
+    )
     .unwrap();
     let second = worktrees_shared_from(
         &cache,
         "/repo/a",
         base + SHARED_WORKTREES_MAX_AGE,
         0,
+        || None,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/b"))
@@ -586,10 +602,17 @@ fn worktrees_shared_does_not_cache_errors() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    let first = worktrees_shared_from(&cache, "/repo/a", base, 0, || {
-        fetches += 1;
-        Err("git failed".to_string())
-    });
+    let first = worktrees_shared_from(
+        &cache,
+        "/repo/a",
+        base,
+        0,
+        || None,
+        || {
+            fetches += 1;
+            Err("git failed".to_string())
+        },
+    );
     assert!(first.is_err());
     assert_eq!(fetches, 1);
 
@@ -598,6 +621,7 @@ fn worktrees_shared_does_not_cache_errors() {
         "/repo/a",
         base + std::time::Duration::from_millis(100),
         0,
+        || None,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/a"))
@@ -612,6 +636,7 @@ fn worktrees_shared_does_not_cache_errors() {
         "/repo/a",
         base + SHARED_WORKTREES_MAX_AGE + std::time::Duration::from_millis(100),
         0,
+        || None,
         || {
             fetches += 1;
             Err("git failed again".to_string())
@@ -625,6 +650,7 @@ fn worktrees_shared_does_not_cache_errors() {
         "/repo/a",
         base + SHARED_WORKTREES_MAX_AGE + std::time::Duration::from_millis(200),
         0,
+        || None,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/b"))
@@ -641,16 +667,24 @@ fn worktrees_shared_refetches_after_this_process_changed_the_worktrees() {
     let base = std::time::Instant::now();
     let mut fetches = 0;
 
-    worktrees_shared_from(&cache, "/repo/a", base, 0, || {
-        fetches += 1;
-        Ok(one_worktree("/repo/a"))
-    })
+    worktrees_shared_from(
+        &cache,
+        "/repo/a",
+        base,
+        0,
+        || None,
+        || {
+            fetches += 1;
+            Ok(one_worktree("/repo/a"))
+        },
+    )
     .unwrap();
     let after_change = worktrees_shared_from(
         &cache,
         "/repo/a",
         base + std::time::Duration::from_millis(10),
         1,
+        || None,
         || {
             fetches += 1;
             Ok(one_worktree("/repo/b"))
@@ -660,4 +694,564 @@ fn worktrees_shared_refetches_after_this_process_changed_the_worktrees() {
 
     assert_eq!(fetches, 2);
     assert_eq!(after_change, one_worktree("/repo/b"));
+}
+
+/// Run an external `git` command directly (bypassing `infra::git::worktree_changes`) so tests
+/// simulate changes made outside adjutant.
+fn external_git(cwd: &Path, args: &[&str]) {
+    let mut cmd = std::process::Command::new("git");
+    for name in REPOSITORY_LOCATION_ENV {
+        cmd.env_remove(name);
+    }
+    let out = cmd.current_dir(cwd).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn make_committed_repo(dir: &Path) {
+    crate::testing::init_repo(dir, "main");
+    external_git(
+        dir,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--no-verify",
+            "-m",
+            "init",
+        ],
+    );
+}
+
+/// Capture a snapshot as if `RACY_MARGIN` has already elapsed since file creation, so tests can
+/// exercise steady-state reuse and stamp invalidation without sleeping.
+fn clean_snapshot(main: &Path) -> Option<WorktreesSnapshot> {
+    let observed = std::time::SystemTime::now()
+        + crate::infra::fs::RACY_MARGIN
+        + std::time::Duration::from_secs(1);
+    WorktreesSnapshot::capture(main, observed, crate::infra::fs::RACY_MARGIN)
+}
+
+#[test]
+fn worktrees_shared_reuses_clean_snapshot_until_stat_max_age_and_ignores_commits() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+    let main_dir = root_dir.join("main");
+    let wt_dir = root_dir.join("wt-a");
+    std::fs::create_dir(&main_dir).unwrap();
+    make_committed_repo(&main_dir);
+    external_git(
+        &main_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat-a",
+            wt_dir.to_str().unwrap(),
+        ],
+    );
+
+    let main_str = main_dir.to_string_lossy().to_string();
+    let cache = WorktreesCache::new(None);
+    let base = std::time::Instant::now();
+    let fetches = std::cell::Cell::new(0usize);
+
+    let read = |at| {
+        worktrees_shared_from(
+            &cache,
+            &main_str,
+            at,
+            0,
+            || clean_snapshot(&main_dir),
+            || {
+                fetches.set(fetches.get() + 1);
+                worktrees(&main_str)
+            },
+        )
+        .unwrap()
+    };
+
+    let first = read(base);
+    assert_eq!(fetches.get(), 1);
+    assert_eq!(first.len(), 2);
+
+    // Past the 1-second fallback TTL, the clean snapshot still serves the cached listing.
+    let reused = read(base + std::time::Duration::from_secs(30));
+    assert_eq!(fetches.get(), 1);
+    assert_eq!(reused, first);
+
+    // Commits on a branch in main or in a linked worktree do not invalidate the snapshot.
+    for dir in [&main_dir, &wt_dir] {
+        external_git(
+            dir,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "--no-verify",
+                "-m",
+                "next",
+            ],
+        );
+    }
+    assert_eq!(read(base + std::time::Duration::from_secs(40)), first);
+    assert_eq!(fetches.get(), 1);
+
+    // At the upper bound, git runs again even when nothing changed.
+    assert_eq!(read(base + SHARED_WORKTREES_STAT_MAX_AGE), first);
+    assert_eq!(fetches.get(), 2);
+}
+
+#[test]
+fn worktrees_shared_detects_external_add_move_switch_detach_delete_and_remove() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+    let main_dir = root_dir.join("main");
+    let wt1 = root_dir.join("wt-1");
+    let wt1_moved = root_dir.join("wt-1-moved");
+    let wt2 = root_dir.join("wt-2");
+    std::fs::create_dir(&main_dir).unwrap();
+    make_committed_repo(&main_dir);
+
+    let main_str = main_dir.to_string_lossy().to_string();
+    let wt1_str = wt1.to_string_lossy().to_string();
+    let wt1_moved_str = wt1_moved.to_string_lossy().to_string();
+    let wt2_str = wt2.to_string_lossy().to_string();
+    let cache = WorktreesCache::new(None);
+    let mut now = std::time::Instant::now();
+    let fetches = std::cell::Cell::new(0usize);
+
+    let mut poll = || {
+        now += std::time::Duration::from_secs(5);
+        worktrees_shared_from(
+            &cache,
+            &main_str,
+            now,
+            0,
+            || clean_snapshot(&main_dir),
+            || {
+                fetches.set(fetches.get() + 1);
+                worktrees(&main_str)
+            },
+        )
+        .unwrap()
+    };
+
+    // Start with only main (no .git/worktrees directory yet).
+    let list = poll();
+    assert_eq!(fetches.get(), 1);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].branch.as_deref(), Some("main"));
+
+    // Unchanged poll hits the cache even without .git/worktrees.
+    assert_eq!(poll(), list);
+    assert_eq!(fetches.get(), 1);
+
+    // 1. External add creates .git/worktrees.
+    external_git(&main_dir, &["worktree", "add", "-q", "-b", "b1", &wt1_str]);
+    let list = poll();
+    assert_eq!(fetches.get(), 2);
+    assert_eq!(
+        list.iter()
+            .find(|w| w.path == wt1_str)
+            .and_then(|w| w.branch.as_deref()),
+        Some("b1")
+    );
+
+    // 2. External add when .git/worktrees already exists.
+    external_git(&main_dir, &["worktree", "add", "-q", "-b", "b2", &wt2_str]);
+    let list = poll();
+    assert_eq!(fetches.get(), 3);
+    assert_eq!(list.len(), 3);
+
+    // 3. External move rewrites the entry's gitdir file.
+    external_git(&main_dir, &["worktree", "move", &wt1_str, &wt1_moved_str]);
+    let list = poll();
+    assert_eq!(fetches.get(), 4);
+    assert!(list.iter().all(|w| w.path != wt1_str));
+    assert!(list.iter().any(|w| w.path == wt1_moved_str));
+
+    // 4. Branch switch in main checkout.
+    external_git(&main_dir, &["switch", "-q", "-c", "main-alt"]);
+    let list = poll();
+    assert_eq!(fetches.get(), 5);
+    assert_eq!(
+        list.iter()
+            .find(|w| w.path == main_str)
+            .and_then(|w| w.branch.as_deref()),
+        Some("main-alt")
+    );
+
+    // 5. Branch switch in linked worktree.
+    external_git(&wt1_moved, &["switch", "-q", "-c", "b1-alt"]);
+    let list = poll();
+    assert_eq!(fetches.get(), 6);
+    assert_eq!(
+        list.iter()
+            .find(|w| w.path == wt1_moved_str)
+            .and_then(|w| w.branch.as_deref()),
+        Some("b1-alt")
+    );
+
+    // 6. Detached HEAD in main checkout.
+    external_git(&main_dir, &["checkout", "-q", "--detach", "HEAD"]);
+    let list = poll();
+    assert_eq!(fetches.get(), 7);
+    assert_eq!(
+        list.iter()
+            .find(|w| w.path == main_str)
+            .and_then(|w| w.branch.as_deref()),
+        None
+    );
+
+    // 7. Detached HEAD in linked worktree.
+    external_git(&wt1_moved, &["checkout", "-q", "--detach", "HEAD"]);
+    let list = poll();
+    assert_eq!(fetches.get(), 8);
+    assert_eq!(
+        list.iter()
+            .find(|w| w.path == wt1_moved_str)
+            .and_then(|w| w.branch.as_deref()),
+        None
+    );
+
+    // 8. Deleting only the worktree directory keeps the same output as git worktree list.
+    std::fs::remove_dir_all(&wt2).unwrap();
+    let list = poll();
+    assert_eq!(
+        fetches.get(),
+        8,
+        "directory removal alone does not change git worktree list"
+    );
+    assert_eq!(list, worktrees(&main_str).unwrap());
+
+    // 9. Pruning removes the deleted worktree on the next poll.
+    external_git(&main_dir, &["worktree", "prune"]);
+    let list = poll();
+    assert_eq!(fetches.get(), 9);
+    assert!(list.iter().all(|w| w.path != wt2_str));
+
+    // 10. Removing the remaining linked worktree.
+    external_git(&main_dir, &["worktree", "remove", &wt1_moved_str]);
+    let list = poll();
+    assert_eq!(fetches.get(), 10);
+    assert_eq!(list.len(), 1);
+}
+
+#[test]
+fn worktrees_shared_refetches_when_snapshot_is_racy() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+    let main_dir = root_dir.join("main");
+    std::fs::create_dir(&main_dir).unwrap();
+    make_committed_repo(&main_dir);
+
+    let main_str = main_dir.to_string_lossy().to_string();
+    let cache = WorktreesCache::new(None);
+    let base = std::time::Instant::now();
+    let mut fetches = 0;
+
+    // Newly written HEAD is within RACY_MARGIN, so the snapshot must not be trusted.
+    let snap = WorktreesSnapshot::capture(
+        &main_dir,
+        std::time::SystemTime::now(),
+        crate::infra::fs::RACY_MARGIN,
+    )
+    .unwrap();
+    assert!(!snap.clean);
+
+    worktrees_shared_from(
+        &cache,
+        &main_str,
+        base,
+        0,
+        || {
+            WorktreesSnapshot::capture(
+                &main_dir,
+                std::time::SystemTime::now(),
+                crate::infra::fs::RACY_MARGIN,
+            )
+        },
+        || {
+            fetches += 1;
+            worktrees(&main_str)
+        },
+    )
+    .unwrap();
+    worktrees_shared_from(
+        &cache,
+        &main_str,
+        base + std::time::Duration::from_millis(50),
+        0,
+        || {
+            WorktreesSnapshot::capture(
+                &main_dir,
+                std::time::SystemTime::now(),
+                crate::infra::fs::RACY_MARGIN,
+            )
+        },
+        || {
+            fetches += 1;
+            worktrees(&main_str)
+        },
+    )
+    .unwrap();
+    assert_eq!(fetches, 2);
+}
+
+#[test]
+fn worktrees_shared_handles_separate_git_dir_and_relative_gitdir_file() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+
+    // Case 1: --separate-git-dir
+    let sep_work = root_dir.join("sep-work");
+    let sep_git = root_dir.join("sep-git");
+    let sep_wt = root_dir.join("sep-wt");
+    std::fs::create_dir(&sep_work).unwrap();
+    external_git(
+        &sep_work,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            sep_git.to_str().unwrap(),
+        ],
+    );
+    external_git(
+        &sep_work,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--no-verify",
+            "-m",
+            "init",
+        ],
+    );
+    assert!(sep_work.join(".git").is_file());
+
+    let sep_str = sep_work.to_string_lossy().to_string();
+    let cache = WorktreesCache::new(None);
+    let mut now = std::time::Instant::now();
+    let fetches = std::cell::Cell::new(0usize);
+    let mut poll = || {
+        now += std::time::Duration::from_secs(5);
+        worktrees_shared_from(
+            &cache,
+            &sep_str,
+            now,
+            0,
+            || clean_snapshot(&sep_work),
+            || {
+                fetches.set(fetches.get() + 1);
+                worktrees(&sep_str)
+            },
+        )
+        .unwrap()
+    };
+
+    assert_eq!(poll().len(), 1);
+    assert_eq!(poll().len(), 1);
+    assert_eq!(fetches.get(), 1);
+
+    external_git(
+        &sep_work,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "sep-b",
+            sep_wt.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(poll().len(), 2);
+    assert_eq!(fetches.get(), 2);
+
+    // Case 2: submodule-style relative gitdir file.
+    let sub_work = root_dir.join("sub-work");
+    let modules_dir = root_dir.join("parent-git").join("modules").join("sub");
+    std::fs::create_dir_all(&sub_work).unwrap();
+    std::fs::create_dir_all(modules_dir.parent().unwrap()).unwrap();
+    external_git(
+        &sub_work,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            modules_dir.to_str().unwrap(),
+        ],
+    );
+    external_git(
+        &sub_work,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "--no-verify",
+            "-m",
+            "init",
+        ],
+    );
+    std::fs::write(sub_work.join(".git"), "gitdir: ../parent-git/modules/sub\n").unwrap();
+    let sub_str = sub_work.to_string_lossy().to_string();
+    let sub_snap = clean_snapshot(&sub_work).unwrap();
+    assert!(sub_snap.dot_git_file.is_some());
+    assert!(sub_snap.matches(&sub_work));
+    assert_eq!(worktrees(&sub_str).unwrap().len(), 1);
+
+    // Rewriting the .git pointer file invalidates the snapshot.
+    std::fs::write(
+        sub_work.join(".git"),
+        "gitdir: ../parent-git/modules/./sub\n",
+    )
+    .unwrap();
+    assert!(!sub_snap.matches(&sub_work));
+}
+
+#[test]
+fn worktrees_shared_resolves_commondir_and_falls_back_on_unexpected_layout() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+    let main_dir = root_dir.join("main");
+    let wt_dir = root_dir.join("wt");
+    std::fs::create_dir(&main_dir).unwrap();
+    make_committed_repo(&main_dir);
+    external_git(
+        &main_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            wt_dir.to_str().unwrap(),
+        ],
+    );
+
+    // A linked worktree has both a .git pointer file and a commondir file.
+    let wt_snap = clean_snapshot(&wt_dir).unwrap();
+    assert!(wt_snap.dot_git_file.is_some());
+    assert!(wt_snap.commondir.is_some());
+    assert_eq!(
+        std::fs::canonicalize(&wt_snap.common_dir_path).unwrap(),
+        main_dir.join(".git")
+    );
+    assert!(wt_snap.matches(&wt_dir));
+
+    // An unexpected regular file inside .git/worktrees makes capture return None (1s fallback).
+    let stray = main_dir.join(".git").join("worktrees").join("stray.lock");
+    std::fs::write(&stray, "").unwrap();
+    assert!(clean_snapshot(&main_dir).is_none());
+    std::fs::remove_file(&stray).unwrap();
+    assert!(clean_snapshot(&main_dir).is_some());
+
+    // A broken .git pointer file falls back to None.
+    let bad = root_dir.join("bad");
+    std::fs::create_dir(&bad).unwrap();
+    std::fs::write(bad.join(".git"), "not a gitdir pointer\n").unwrap();
+    assert!(clean_snapshot(&bad).is_none());
+
+    // A symlinked .git entry falls back to None.
+    #[cfg(unix)]
+    {
+        let linked = root_dir.join("symlinked");
+        std::fs::create_dir(&linked).unwrap();
+        std::os::unix::fs::symlink(main_dir.join(".git"), linked.join(".git")).unwrap();
+        assert!(clean_snapshot(&linked).is_none());
+    }
+
+    // A reftable-backed repository falls back to None because its HEAD files are static stubs.
+    let reftable_dir = main_dir.join(".git").join("reftable");
+    std::fs::create_dir(&reftable_dir).unwrap();
+    assert!(clean_snapshot(&main_dir).is_none());
+    std::fs::remove_dir(&reftable_dir).unwrap();
+    assert!(clean_snapshot(&main_dir).is_some());
+}
+
+#[test]
+fn worktrees_shared_refetches_next_call_when_change_happens_during_fetch() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let root = tempfile::tempdir().unwrap();
+    let root_dir = std::fs::canonicalize(root.path()).unwrap();
+    let main_dir = root_dir.join("main");
+    std::fs::create_dir(&main_dir).unwrap();
+    make_committed_repo(&main_dir);
+
+    let main_str = main_dir.to_string_lossy().to_string();
+    let cache = WorktreesCache::new(None);
+    let base = std::time::Instant::now();
+    let mut fetches = 0;
+
+    // Simulate a branch switch happening after the snapshot is taken and before fetch returns.
+    let first = worktrees_shared_from(
+        &cache,
+        &main_str,
+        base,
+        0,
+        || clean_snapshot(&main_dir),
+        || {
+            fetches += 1;
+            let stale = worktrees(&main_str)?;
+            external_git(&main_dir, &["switch", "-q", "-c", "during-fetch"]);
+            Ok(stale)
+        },
+    )
+    .unwrap();
+    assert_eq!(fetches, 1);
+    assert_eq!(first[0].branch.as_deref(), Some("main"));
+
+    // Because the snapshot was captured before fetch, the next call notices the changed HEAD.
+    let second = worktrees_shared_from(
+        &cache,
+        &main_str,
+        base + std::time::Duration::from_secs(5),
+        0,
+        || clean_snapshot(&main_dir),
+        || {
+            fetches += 1;
+            worktrees(&main_str)
+        },
+    )
+    .unwrap();
+    assert_eq!(fetches, 2);
+    assert_eq!(second[0].branch.as_deref(), Some("during-fetch"));
 }
