@@ -153,6 +153,7 @@ fn record(payload: &Value, agent: HookAgent) -> Result<(), String> {
         )?,
         HookAgent::Codex => codex_event(
             payload,
+            ancestor_pid_matching(&["codex"]),
             std::env::var(CODEX_HOME_ENV).ok().as_deref(),
             &home_dir(),
             now_secs(),
@@ -169,13 +170,8 @@ fn record(payload: &Value, agent: HookAgent) -> Result<(), String> {
     // Whatever became of the event, the figures are still worth keeping: a failure to sweep
     // other rows says nothing of this one's.
     let limits = match agent {
-        HookAgent::Codex => codex_limits_event(
-            payload,
-            std::env::var(CODEX_HOME_ENV).ok().as_deref(),
-            &home_dir(),
-            now_secs(),
-        )
-        .map(|limits| registry::record_agent_event(&root, &limits)),
+        HookAgent::Codex => codex_limits_event(payload, &event)
+            .map(|limits| registry::record_agent_event(&root, &limits)),
         _ => None,
     };
     match (recorded, limits) {
@@ -258,11 +254,10 @@ fn claude_event(
     })
 }
 
-/// A Codex hook payload as the event it reports. Codex gives a hook no pid, so the row has none
-/// and falls back to the age rule; `Interrupt` (the turn cut short) is the same to the ledger as
-/// the turn ending.
+/// Codex runs hooks below its own process. Use the closest Codex, even for a nested exec.
 fn codex_event(
     payload: &Value,
+    pid: Option<u32>,
     codex_home: Option<&str>,
     home: &Path,
     at: i64,
@@ -296,20 +291,67 @@ fn codex_event(
     let config_dir = codex_home_from(codex_home, home)
         .to_string_lossy()
         .into_owned();
+    let agent_id = text(payload, "agent_id");
+    let turn_texts = match (&hook, &agent_id, text(payload, "transcript_path")) {
+        (HookEvent::PostToolUse, None, Some(path)) => codex_turn_texts(Path::new(&path), None),
+        (HookEvent::Stop { message }, None, Some(path)) => {
+            codex_turn_texts(Path::new(&path), message.as_deref())
+        }
+        _ => Vec::new(),
+    };
     Ok(AgentEvent {
         agent: "codex".to_string(),
         session_id,
         hook,
-        agent_id: text(payload, "agent_id"),
+        agent_id,
         agent_type: text(payload, "agent_type"),
         cwd: text(payload, "cwd"),
         summary: tool_summary(payload),
-        pid: None,
+        pid,
         config_dir: Some(config_dir),
-        turn_texts: Vec::new(),
+        turn_texts,
         prompt_id: None,
         at,
     })
+}
+
+/// Read the canonical message events only. The same words can also occur in response items.
+/// Byte positions in the append-only rollout stay stable as the tail slides forward.
+fn codex_turn_texts(path: &Path, final_text: Option<&str>) -> Vec<TurnText> {
+    let Some((mut offset, bytes)) = transcript_tail_bytes(path, TRANSCRIPT_TAIL_BYTES) else {
+        return Vec::new();
+    };
+    let mut texts = Vec::new();
+    for line in bytes.split(|b| *b == b'\n') {
+        let start = offset;
+        offset += line.len() as u64 + 1;
+        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if entry["type"] != "event_msg" {
+            continue;
+        }
+        let payload = &entry["payload"];
+        match payload["type"].as_str() {
+            Some("task_started" | "user_message") => texts.clear(),
+            Some("agent_message") => {
+                if let Some(message) = text(payload, "message") {
+                    texts.push(TurnText {
+                        id: Some(format!("rollout:{start}")),
+                        text: registry::cut_last_message(message.trim(), LAST_MESSAGE_WHOLE_CHARS),
+                        at: entry["timestamp"].as_str().and_then(epoch_from_iso),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = texts.last()
+        && Some(last.text.as_str()) == final_text
+    {
+        texts.pop();
+    }
+    texts
 }
 
 /// The usage windows Codex's rollout holds, as a status line event for the session whose turn a
@@ -321,21 +363,14 @@ fn codex_event(
 /// does not mean the windows are gone. The event carries the windows whole, because Codex says
 /// every window it has in each `token_count` (a plan with only a weekly window gives no 5-hour
 /// one), so the stored 5-hour window of an account that has since dropped it does not linger.
-fn codex_limits_event(
-    payload: &Value,
-    codex_home: Option<&str>,
-    home: &Path,
-    at: i64,
-) -> Option<AgentEvent> {
-    if !matches!(
-        text(payload, "hook_event_name").as_deref(),
-        Some("Stop" | "Interrupt")
-    ) {
+fn codex_limits_event(payload: &Value, source: &AgentEvent) -> Option<AgentEvent> {
+    if !matches!(source.hook, HookEvent::Stop { .. }) {
         return None;
     }
     let path = text(payload, "transcript_path")?;
     let limits = codex_rollout_limits(Path::new(&path))?;
-    let mut event = codex_event(payload, codex_home, home, at).ok()?;
+    let mut event = source.clone();
+    event.turn_texts.clear();
     event.hook = HookEvent::StatusLine {
         model: None,
         context_percent: None,
@@ -951,6 +986,12 @@ fn first_line(text: &str) -> String {
 /// replaced, so only the line holding them fails to parse. Returns `None` for missing,
 /// non-regular or unreadable files.
 fn read_transcript_tail(path: &Path, cap: usize) -> Option<String> {
+    let (_, bytes) = transcript_tail_bytes(path, cap)?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// File offset and bytes of the first whole line through EOF.
+fn transcript_tail_bytes(path: &Path, cap: usize) -> Option<(u64, Vec<u8>)> {
     // Not a FIFO or a device: opening one could block the hook that asked.
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
@@ -966,13 +1007,14 @@ fn read_transcript_tail(path: &Path, cap: usize) -> Option<String> {
     }
     let mut buf = Vec::with_capacity((len - start) as usize);
     file.take(cap + 1).read_to_end(&mut buf).ok()?;
-    let slice = if start > 0 {
+    let skipped = if start > 0 {
         let newline = buf.iter().position(|&b| b == b'\n')?;
-        &buf[newline + 1..]
+        newline + 1
     } else {
-        &buf[..]
+        0
     };
-    Some(String::from_utf8_lossy(slice).into_owned())
+    buf.drain(..skipped);
+    Some((start + skipped as u64, buf))
 }
 
 /// Whether a parsed Claude Code transcript line is a real user prompt (which starts a turn).

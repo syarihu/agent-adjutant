@@ -63,6 +63,7 @@ pub fn ps_started(pid: u32) -> Option<String> {
 #[derive(Debug, Clone)]
 pub(crate) struct ProcessInfo {
     pub(crate) ppid: Option<u32>,
+    agent: bool,
     pub(crate) started: String,
 }
 
@@ -141,12 +142,23 @@ impl ProcessTable {
                                 ProcessInfo {
                                     ppid: None,
                                     started,
+                                    agent: false,
                                 },
                             )
                         })
                         .collect(),
                 )
             })),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixed_ps(output: &str) -> Self {
+        ProcessTable {
+            source: ProcessSource::Snapshot,
+            snapshot: std::cell::OnceCell::from(Some(std::sync::Arc::new(parse_process_table(
+                output,
+            )))),
         }
     }
 
@@ -164,6 +176,7 @@ impl ProcessTable {
                                 ProcessInfo {
                                     ppid: Some(ppid),
                                     started,
+                                    agent: false,
                                 },
                             )
                         })
@@ -206,6 +219,13 @@ impl ProcessTable {
         }
     }
 
+    pub(super) fn is_agent(&self, pid: u32) -> Option<bool> {
+        if matches!(self.source, ProcessSource::Each) {
+            return ps_field(pid, "comm").map(|name| is_agent(&name));
+        }
+        Some(self.table()?.get(&pid)?.agent)
+    }
+
     pub(super) fn parent(&self, pid: u32) -> Option<u32> {
         if matches!(self.source, ProcessSource::Each) {
             return crate::infra::terminal::parent_of(pid);
@@ -241,7 +261,7 @@ fn shared_from(
 fn process_table() -> Option<HashMap<u32, ProcessInfo>> {
     // The C locale, for the same reason as in `ps_answer`.
     let out = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,lstart="])
+        .args(["-A", "-o", "pid=,ppid=,lstart=,comm="])
         .env("LC_ALL", "C")
         .output()
         .ok()?;
@@ -250,7 +270,14 @@ fn process_table() -> Option<HashMap<u32, ProcessInfo>> {
         .then(|| parse_process_table(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// The pid, parent pid and start time of each line of `ps -A -o pid=,ppid=,lstart=`.
+fn is_agent(name: &str) -> bool {
+    matches!(
+        Path::new(name.trim()).file_name().and_then(|n| n.to_str()),
+        Some("codex" | "claude" | "agy" | "antigravity")
+    )
+}
+
+/// The pid, parent pid, start time and command of each line of `ps -A -o pid=,ppid=,lstart=,comm=`.
 pub(super) fn parse_process_table(output: &str) -> HashMap<u32, ProcessInfo> {
     output
         .lines()
@@ -277,11 +304,16 @@ pub(super) fn parse_process_table(output: &str) -> HashMap<u32, ProcessInfo> {
                 return None;
             }
             let ppid = rest[..ppid_digits].parse().ok()?;
+            // In the C locale lstart is always "Sun Dec  6 21:33:42 2026".
+            // The executable path that follows can contain spaces.
+            let fields = rest[ppid_digits..].trim();
+            let (started, command) = fields.split_at_checked(24).unwrap_or((fields, ""));
             Some((
                 pid,
                 ProcessInfo {
                     ppid: Some(ppid),
-                    started: rest[ppid_digits..].trim().to_string(),
+                    agent: is_agent(command),
+                    started: started.trim().to_string(),
                 },
             ))
         })
@@ -759,8 +791,9 @@ mod worker_liveness_tests {
     #[test]
     fn process_table_parses_pid_ppid_and_start_time() {
         let parsed = parse_process_table(
-            "  68390 67064 Sun Dec  6 21:33:42 2026\n   1     0 Thu Jan  1 00:00:00 2026\n",
+            "  68390 67064 Sun Dec  6 21:33:42 2026 /path with spaces/codex\n   1     0 Thu Jan  1 00:00:00 2026\n",
         );
+        assert!(parsed[&68390].agent);
         assert_eq!(parsed[&68390].ppid, Some(67064));
         assert_eq!(parsed[&68390].started, "Sun Dec  6 21:33:42 2026");
         assert_eq!(parsed[&1].ppid, Some(0));
@@ -771,6 +804,7 @@ mod worker_liveness_tests {
             pid,
             ProcessInfo {
                 ppid: Some(1),
+                agent: false,
                 started: started.to_string(),
             },
         )])
