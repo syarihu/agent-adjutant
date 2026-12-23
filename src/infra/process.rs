@@ -114,7 +114,7 @@ fn linux_parent_and_comm(pid: u32) -> Option<(u32, String)> {
 
 /// Extract `argv[0]` from a macOS `KERN_PROCARGS2` buffer.
 ///
-/// Layout: `argc (i32, native endian)`, `exec_path\0`, one or more `\0` padding bytes, `arg0\0`.
+/// Layout: `argc (i32, native endian)`, `exec_path\0`, zero or more `\0` padding bytes, `arg0\0`.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn parse_procargs2(raw: &[u8]) -> Option<String> {
     if raw.len() < 4 {
@@ -127,13 +127,22 @@ pub(crate) fn parse_procargs2(raw: &[u8]) -> Option<String> {
     let exec_end = 4 + raw[4..].iter().position(|&b| b == 0)?;
     let arg0_start = exec_end + raw[exec_end..].iter().position(|&b| b != 0)?;
     let arg0_end = arg0_start + raw[arg0_start..].iter().position(|&b| b == 0)?;
-    let arg0 = String::from_utf8_lossy(&raw[arg0_start..arg0_end]);
+    let arg0_bytes = &raw[arg0_start..arg0_end];
+    if arg0_bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    let arg0 = String::from_utf8_lossy(arg0_bytes);
+    if arg0.chars().any(char::is_control) {
+        return None;
+    }
     (!arg0.trim().is_empty()).then(|| arg0.into_owned())
 }
 
 /// Parse `(ppid, comm)` from a Linux `/proc/<pid>/stat` line.
 ///
 /// `comm` can contain spaces and parentheses, so slice from the first `(` to the last `)`.
+/// Returns `None` for zombie/dead states or control characters in `comm`, so the caller falls
+/// back to `ps` and matches its formatted output (`<defunct>` and escaped control characters).
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_proc_stat(bytes: &[u8]) -> Option<(u32, String)> {
     let open = bytes.iter().position(|&b| b == b'(')?;
@@ -145,14 +154,21 @@ pub(crate) fn parse_proc_stat(bytes: &[u8]) -> Option<(u32, String)> {
     if pid_part.is_empty() || !pid_part.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let comm = String::from_utf8_lossy(&bytes[open + 1..close]).into_owned();
-    if comm.trim().is_empty() {
+    let comm_bytes = &bytes[open + 1..close];
+    if comm_bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    let comm = String::from_utf8_lossy(comm_bytes).into_owned();
+    if comm.trim().is_empty() || comm.chars().any(char::is_control) {
         return None;
     }
     let mut fields = bytes[close + 1..]
         .split(u8::is_ascii_whitespace)
         .filter(|s| !s.is_empty());
-    let _state = fields.next()?;
+    let state = fields.next()?;
+    if matches!(state, b"Z" | b"X" | b"x") {
+        return None;
+    }
     let ppid = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
     Some((ppid, comm))
 }
@@ -203,9 +219,17 @@ mod tests {
             parse_procargs2(&procargs2_buf(-1, b"/bin/sleep", 1, b"agy")),
             None
         );
-        // Blank arg0.
+        // Blank arg0 or control characters (fall back to ps escaping).
         assert_eq!(
             parse_procargs2(&procargs2_buf(1, b"/bin/sleep", 1, b"   ")),
+            None
+        );
+        assert_eq!(
+            parse_procargs2(&procargs2_buf(1, b"/bin/sleep", 1, b"codex\n")),
+            None
+        );
+        assert_eq!(
+            parse_procargs2(&procargs2_buf(1, b"/bin/sleep", 1, b"agy\t")),
             None
         );
         // Missing terminating NUL on exec_path or arg0.
@@ -224,9 +248,16 @@ mod tests {
             Some((10, "agy".to_string()))
         );
         assert_eq!(
-            parse_proc_stat(b"42 (my (weird) app) Z 1 42 42\n"),
+            parse_proc_stat(b"42 (my (weird) app) S 1 42 42\n"),
             Some((1, "my (weird) app".to_string()))
         );
+        // Zombies and dead states fall back to ps so `<defunct>` naming is preserved.
+        assert_eq!(parse_proc_stat(b"42 (codex) Z 1 42 42\n"), None);
+        assert_eq!(parse_proc_stat(b"42 (codex) X 1 42 42\n"), None);
+        assert_eq!(parse_proc_stat(b"42 (codex) x 1 42 42\n"), None);
+        // Control characters fall back to ps so its escaping is preserved.
+        assert_eq!(parse_proc_stat(b"42 (codex\n) S 10 42 42\n"), None);
+        assert_eq!(parse_proc_stat(b"42 (agy\t) S 10 42 42\n"), None);
         assert_eq!(
             parse_proc_stat(b"42 (antigravity) R 77 42\n"),
             Some((77, "antigravity".to_string()))
@@ -288,9 +319,11 @@ mod tests {
         let me = std::process::id();
         assert_eq!(parent_and_comm(me), Some(ps_parent_and_comm(me)));
 
-        // Another user's process (pid 1, root) cannot be read by proc_pidinfo; the terminal
-        // wrapper falls back to ps and still returns the same answer.
-        assert_eq!(parent_and_comm(1), None);
+        // Another user's process (pid 1, root) cannot be read by proc_pidinfo when unprivileged;
+        // the terminal wrapper falls back to ps and still returns the same answer.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(parent_and_comm(1), None);
+        }
         assert_eq!(
             crate::infra::terminal::parent_and_comm(1),
             Some(ps_parent_and_comm(1))
