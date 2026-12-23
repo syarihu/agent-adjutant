@@ -25,6 +25,15 @@ fn talk_session_id(server: &Server, id: &str) -> Result<String, String> {
         .filter(|s| !s.is_empty());
     live.or(saved)
         .map(str::to_string)
+        .or_else(|| {
+            if session.kind == "hub" {
+                let slug =
+                    crate::kernel::identity::slug_for(&server.ctx.repo.nwo, session.key.as_deref());
+                crate::registry::hub_talk_id(&server.ctx.state, &slug)
+            } else {
+                crate::registry::worker_talk_id(std::path::Path::new(&session.worktree))
+            }
+        })
         .ok_or_else(|| "this session has no agent session".to_string())
 }
 

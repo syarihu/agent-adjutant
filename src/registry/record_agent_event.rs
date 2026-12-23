@@ -10,11 +10,11 @@ use crate::infra::fs::{lock_checked, try_lock_checked};
 use std::time::{Duration, SystemTime};
 
 /// One assistant text block written earlier in the current turn, read from the agent's transcript
-/// by the transport (Claude Code and Antigravity).
+/// by the transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnText {
     /// Occurrence identifier from the transcript (Claude Code's entry `uuid`, suffixed with `#<n>`
-    /// when the entry holds more than one text block; Antigravity's `step:<step_index>`); `None`
+    /// when the entry holds more than one text block; Codex's rollout byte offset; Antigravity's `step:<step_index>`); `None`
     /// when the entry has no identifier.
     pub id: Option<String>,
     /// Trimmed assistant text, cut at `LAST_MESSAGE_WHOLE_CHARS`.
@@ -37,12 +37,12 @@ pub struct AgentEvent {
     pub cwd: Option<String>,
     /// The tool in use, as `Edit: src/lib.rs`.
     pub summary: Option<String>,
-    /// The agent's process, when known (Claude Code's `CLAUDE_PID`, Antigravity's ancestor `agy`
-    /// process; Codex has none).
+    /// The agent's process, when known (Claude Code's `CLAUDE_PID`, the nearest Codex or
+    /// Antigravity ancestor).
     pub pid: Option<u32>,
     pub config_dir: Option<String>,
     /// Texts the agent wrote earlier in the current turn, read from the transcript by the
-    /// transport (Claude Code and Antigravity); empty for every other agent and event.
+    /// transport; empty for events that carry no earlier texts.
     pub turn_texts: Vec<TurnText>,
     /// Occurrence identifier for a `UserPromptSubmit` when the transcript names the user entry
     /// (Antigravity's `user-step:<step_index>`), so a re-fired `PreInvocation` carrying the old
@@ -222,7 +222,19 @@ pub fn record_agent_event_with(
             Applied::Write(row) => {
                 let side = keep_whole(&dir, id, whole_to_keep(event, &row));
                 write_agent_session(&dir, &row)?;
-                side
+                if event.agent == "codex"
+                    && !from_subagent(event)
+                    && (matches!(event.hook, HookEvent::SessionStart)
+                        || first.as_ref().and_then(|old| old.ps_started.as_ref())
+                            != row.ps_started.as_ref())
+                {
+                    join_errors([
+                        side,
+                        super::remember_codex_talk::remember_codex_talk(root, table, &row),
+                    ])
+                } else {
+                    side
+                }
             }
             Applied::Remove => {
                 remove_if_present(&path)?;

@@ -202,12 +202,14 @@ fn write_worker_session(
 /// that older hub's last beat is still recent — reopen a conversation two hubs ago.
 pub fn forget_hub_session(root: &Path, slug: &str) -> Result<(), String> {
     remove_if_present(&hub_session_path(root, slug))?;
-    remove_if_present(&hub_alive_path(root, slug))
+    remove_if_present(&hub_alive_path(root, slug))?;
+    remove_if_present(&hub_session_path(root, slug).with_extension("talk"))
 }
 
 /// The same for a worktree, for a worker started by a runner that records no session.
 pub fn forget_worker_session(worktree: &Path) -> Result<(), String> {
-    remove_if_present(&worker_session_path(worktree))
+    remove_if_present(&worker_session_path(worktree))?;
+    remove_if_present(&worker_session_path(worktree).with_extension("talk"))
 }
 
 pub fn hub_session(root: &Path, slug: &str) -> Option<SavedSession> {

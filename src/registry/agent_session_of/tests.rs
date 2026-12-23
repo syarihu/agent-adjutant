@@ -262,3 +262,74 @@ fn a_child_agent_under_a_wrapper_process_joins_by_ancestor_while_a_direct_match_
             .is_none()
     );
 }
+
+#[test]
+fn codex_worker_and_hub_keep_their_own_talk_after_the_rows_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let tree = root.join("tree");
+    let slug = "acme-widget";
+    write_json(
+        &worker_record_path(&tree),
+        &json!({"pid":5,"psStarted":"Wed Dec 23 12:00:00 2026"}),
+    )
+    .unwrap();
+    write_json(
+        &hub_record_path(root, slug),
+        &json!({"pid":6,"psStarted":"Wed Dec 23 12:00:01 2026"}),
+    )
+    .unwrap();
+    let processes = ProcessTable::fixed_ps(
+        "5 1 Wed Dec 23 12:00:00 2026 codex\n6 1 Wed Dec 23 12:00:01 2026 codex\n7 5 Wed Dec 23 12:00:02 2026 codex",
+    );
+    let record = |id: &str, pid, hook| {
+        let event = AgentEvent {
+            agent: "codex".into(),
+            session_id: id.into(),
+            hook,
+            pid: Some(pid),
+            cwd: Some(tree.to_string_lossy().into_owned()),
+            at: now_secs(),
+            agent_id: None,
+            agent_type: None,
+            summary: None,
+            config_dir: None,
+            turn_texts: vec![],
+            prompt_id: None,
+        };
+        record_agent_event_with(root, &event, &processes).unwrap();
+    };
+    for (id, pid) in [("worker", 5), ("hub", 6), ("nested", 7)] {
+        record(id, pid, HookEvent::SessionStart);
+    }
+    assert_eq!(
+        worker_agent_session(root, &processes, &tree)
+            .unwrap()
+            .session_id,
+        "worker"
+    );
+    assert_eq!(
+        hub_agent_session(root, &processes, slug)
+            .unwrap()
+            .session_id,
+        "hub"
+    );
+    for (id, pid) in [("worker", 5), ("hub", 6)] {
+        record(id, pid, HookEvent::SessionEnd);
+    }
+    assert!(worker_agent_session(root, &processes, &tree).is_none());
+    for name in ["claude", "agy", "antigravity", "codex"] {
+        let parent = ProcessTable::fixed_ps(&format!(
+            "5 1 Wed Dec 23 12:00:00 2026 {name}\n7 5 Wed Dec 23 12:00:02 2026 codex"
+        ));
+        assert!(worker_agent_session(root, &parent, &tree).is_none());
+    }
+    assert!(worker_session(&tree).is_none());
+    assert!(hub_session(root, slug).is_none());
+    assert_eq!(worker_talk_id(&tree).as_deref(), Some("worker"));
+    assert_eq!(hub_talk_id(root, slug).as_deref(), Some("hub"));
+    forget_worker_session(&tree).unwrap();
+    forget_hub_session(root, slug).unwrap();
+    assert_eq!(worker_talk_id(&tree), None);
+    assert_eq!(hub_talk_id(root, slug), None);
+}

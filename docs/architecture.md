@@ -469,6 +469,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 |---|---|---|
 | `hubs/<slug>.json`, `hubs/<slug>.claiming` | hub record, the lock held while a hub is claimed | registry (`store.rs`) |
 | `sessions/<slug>.json`, `sessions/<slug>.alive` | saved hub session | registry (`store.rs`) |
+| `sessions/<slug>.talk`, `<worktree>/.claude/adjutant-session.talk` | Codex log reference for a hub or worker after its ledger row goes away | registry (`remember_codex_talk.rs`) |
 | `dashboards/<slug>.json` | a hub's or `adj serve`'s own board | registry (`store.rs`) |
 | `boards/<slug>.json`, `server.json` | the resident's address book and record | registry (`store.rs`) |
 | `agent-sessions/<owner>/<repo>/<session id>.json` (+ `.lock`, `.json.broken`) | what one agent session's hooks last said, scoped by the lowercased `origin` repository (or `_unscoped/` outside a repo with a usable `origin`; `_unsorted/` for unassignable legacy files; the legacy flat `agent-sessions/` is still read and written for sessions already there until `adj agent-sessions --migrate` runs) | registry (`store.rs`) |

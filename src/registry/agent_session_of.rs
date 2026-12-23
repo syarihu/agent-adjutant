@@ -67,7 +67,13 @@ pub fn agent_session_of(
         {
             continue;
         }
-        let Some(depth) = ancestor_depth(table, row_pid, pid, started) else {
+        let Some(depth) = ancestor_depth(
+            table,
+            row_pid,
+            pid,
+            started,
+            row.agent.as_deref() == Some("codex"),
+        ) else {
             continue;
         };
         if best
@@ -83,11 +89,12 @@ pub fn agent_session_of(
 /// How many parent hops above `pid` the process `(target_pid, target_started)` sits in `table`,
 /// or `None` if it is not an ancestor: joins a session whose runner kept a wrapper shell as the
 /// recorded pid while the agent itself runs below it.
-fn ancestor_depth(
+pub(super) fn ancestor_depth(
     table: &ProcessTable,
     pid: u32,
     target_pid: u32,
     target_started: &str,
+    codex: bool,
 ) -> Option<usize> {
     let mut curr = pid;
     let mut seen = std::collections::HashSet::new();
@@ -96,6 +103,10 @@ fn ancestor_depth(
             return None;
         }
         let parent = table.parent(curr)?;
+        // Cross wrappers but never another agent, even before its own row arrives.
+        if codex && table.is_agent(parent)? {
+            return None;
+        }
         if parent == target_pid {
             return table
                 .started(parent)

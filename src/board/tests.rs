@@ -1948,6 +1948,32 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
     let err = session_talk_of(&server, "worker-main", 0).unwrap_err();
     assert!(err.contains("no agent session"), "{err}");
 
+    // Codex chooses its own id. No saved resume session, even after a successful join.
+    crate::registry::register_worker(&main, "codex", None, None, None, None).unwrap();
+    for hook in [
+        HookEvent::UserPromptSubmit {
+            typed: true,
+            prompt: Some("Codex prompt".into()),
+        },
+        HookEvent::SessionEnd,
+    ] {
+        let mut codex = event("codex-talk", hook, None);
+        codex.agent = "codex".into();
+        record_agent_event(&sandbox.state(), &codex).unwrap();
+        let log = session_talk_of(&server, "worker-main", 0).unwrap();
+        assert_eq!(log.session_id, "codex-talk");
+        assert_eq!(log.entries[0].text, "Codex prompt");
+        assert!(crate::registry::worker_session(&main).is_none());
+    }
+    crate::registry::unregister_worker(&main).unwrap();
+    assert_eq!(
+        session_talk_of(&server, "worker-main", 0)
+            .unwrap()
+            .session_id,
+        "codex-talk"
+    );
+    crate::registry::forget_worker_session(&main).unwrap();
+
     // Save a conversation id on disk, write its log, and end its row so the session has no live row.
     std::fs::write(
         main.join(".claude").join("adjutant-session.json"),

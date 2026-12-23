@@ -699,7 +699,8 @@ fn worker_sessions(
     let main_listed = matches!(
         crate::registry::read_worker_record(Path::new(&repo.main)),
         crate::registry::Recorded::Found(_)
-    ) || crate::registry::worker_session(Path::new(&repo.main)).is_some();
+    ) || crate::registry::worker_session(Path::new(&repo.main)).is_some()
+        || crate::registry::worker_talk(Path::new(&repo.main)).is_some();
     let worker_ids = worker_session_ids(linked_paths, main_listed);
     for (index, (path, id)) in linked_paths.iter().zip(worker_ids).enumerate() {
         if poll.skipped(&id) {
@@ -982,7 +983,10 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 },
             ))
         }
-        (_, Some(saved)) => {
+        (_, saved) => {
+            // A kept Codex log keeps the slot visible but cannot enable resume.
+            let conversation = saved.as_ref().map(|s| s.session_id.clone());
+            let saved = saved.or_else(|| crate::registry::worker_talk(main))?;
             let parent_hub = parent_hub_id(repo, hubs, saved.hub.as_deref());
             let terminal = poll.terminal(None, None);
             let (last_activity_at, attached) = poll.tmux_activity(&terminal);
@@ -1010,7 +1014,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
             );
             Some(board::Session {
                 id: "worker-main".to_string(),
-                conversation: Some(saved.session_id.clone()),
+                conversation,
                 kind: "worker".to_string(),
                 agent,
                 model,
@@ -1044,7 +1048,6 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 checkpoint,
             })
         }
-        (_, None) => None,
     }
 }
 
