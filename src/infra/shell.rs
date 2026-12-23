@@ -166,6 +166,13 @@ pub(crate) fn run_resolved<T>(
 /// Runs `program` directly with `args` without spawning a shell, keeping a failure to start
 /// the program distinct from a non-zero exit status.
 pub fn run_program_outcome(program: &str, args: &[&str]) -> Result<String, ProgramError> {
+    run_program_outcome_raw(program, args).map(|out| out.trim().to_string())
+}
+
+/// Like `run_program_outcome`, but returns stdout without trimming leading or trailing
+/// whitespace so callers that rely on line positions (such as tmux pane captures) keep
+/// leading blank rows.
+pub fn run_program_outcome_raw(program: &str, args: &[&str]) -> Result<String, ProgramError> {
     let out = run_resolved(
         program,
         |cmd| {
@@ -186,7 +193,7 @@ pub fn run_program_outcome(program: &str, args: &[&str]) -> Result<String, Progr
             err
         }));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Answers whether an executable file is on `PATH`. `adj review-engine` asks it about `codex` too.
