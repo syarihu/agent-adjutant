@@ -68,11 +68,12 @@ mod imp {
     use crate::infra::pty;
     use crate::infra::terminal;
     use crate::infra::ws;
+    use std::collections::BTreeMap;
     use std::io::Read;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
 
     /// Numbers the sessions this process makes, so that two connections never share a name.
     static NEXT: AtomicUsize = AtomicUsize::new(1);
@@ -411,34 +412,219 @@ mod imp {
         }
     }
 
-    /// How often the target window is looked for.
+    /// How often open board terminals are checked for their target window.
     const WATCH_EVERY: Duration = Duration::from_secs(1);
 
-    /// Detach the client of the session `name` once `window` is no longer one of its windows,
-    /// or return when `stop` is set. A tmux that does not answer is not taken to mean the window
-    /// is gone, and a detach that fails is tried again on the next look rather than given up,
-    /// since until it succeeds the page shows whichever window tmux moved on to. That is at most
-    /// `WATCH_EVERY` in the common case.
-    fn watch_window(stop: &AtomicBool, socket: Option<&str>, name: &str, window: &str) {
-        let step = Duration::from_millis(100);
-        'watching: loop {
-            let mut waited = Duration::ZERO;
-            while waited < WATCH_EVERY {
-                if stop.load(Ordering::SeqCst) {
-                    break 'watching;
-                }
-                std::thread::sleep(step);
-                waited += step;
-            }
-            if let Ok(windows) =
-                crate::infra::shell::run_shell(&terminal::board_windows_script(socket, name))
-                && !windows.lines().any(|w| w.trim() == window)
-                && crate::infra::shell::run_shell(&terminal::board_detach_script(socket, name))
-                    .is_ok()
-            {
-                break;
+    type WindowsBySession = std::collections::HashMap<String, std::collections::HashSet<String>>;
+    type ListWindowsFn = Arc<
+        dyn Fn(Option<&str>) -> Result<WindowsBySession, crate::infra::shell::ProgramError>
+            + Send
+            + Sync,
+    >;
+    type DetachFn = Arc<
+        dyn Fn(Option<&str>, &str) -> Result<(), crate::infra::shell::ProgramError> + Send + Sync,
+    >;
+
+    #[derive(Clone)]
+    struct WatchEntry {
+        id: u64,
+        socket: Option<String>,
+        name: String,
+        window: String,
+    }
+
+    struct WatchState {
+        next_id: u64,
+        running: bool,
+        entries: Vec<WatchEntry>,
+    }
+
+    struct WatchInner {
+        every: Duration,
+        list_windows: ListWindowsFn,
+        detach: DetachFn,
+        state: Mutex<WatchState>,
+        cvar: Condvar,
+    }
+
+    /// Watches all open board terminals from a single background thread, calling `tmux` directly
+    /// once per distinct socket per tick and exiting when no terminals remain open.
+    #[derive(Clone)]
+    pub(super) struct WindowWatcher {
+        inner: Arc<WatchInner>,
+    }
+
+    /// Removes a watched terminal when dropped.
+    pub(super) struct WatchGuard {
+        inner: Arc<WatchInner>,
+        id: u64,
+    }
+
+    impl Drop for WatchGuard {
+        fn drop(&mut self) {
+            let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            let before = state.entries.len();
+            state.entries.retain(|e| e.id != self.id);
+            if state.entries.len() != before && state.entries.is_empty() {
+                self.inner.cvar.notify_all();
             }
         }
+    }
+
+    /// Clears `state.running` if the watcher thread unwinds unexpectedly so later terminals can
+    /// start a fresh thread.
+    struct RunningGuard<'a> {
+        inner: &'a WatchInner,
+        armed: bool,
+    }
+
+    impl Drop for RunningGuard<'_> {
+        fn drop(&mut self) {
+            if !self.armed {
+                return;
+            }
+            let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.running = false;
+            self.inner.cvar.notify_all();
+        }
+    }
+
+    impl WindowWatcher {
+        pub(super) fn new(every: Duration, list_windows: ListWindowsFn, detach: DetachFn) -> Self {
+            Self {
+                inner: Arc::new(WatchInner {
+                    every,
+                    list_windows,
+                    detach,
+                    state: Mutex::new(WatchState {
+                        next_id: 1,
+                        running: false,
+                        entries: Vec::new(),
+                    }),
+                    cvar: Condvar::new(),
+                }),
+            }
+        }
+
+        /// Register `name` watching `window` on `socket`, starting the shared watcher thread if
+        /// none is running.
+        pub(super) fn watch(
+            &self,
+            socket: Option<&str>,
+            name: String,
+            window: String,
+        ) -> WatchGuard {
+            let socket = terminal::normalize_socket(socket);
+            let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            let id = state.next_id;
+            state.next_id += 1;
+            state.entries.push(WatchEntry {
+                id,
+                socket,
+                name,
+                window,
+            });
+            if !state.running {
+                state.running = true;
+                let inner = Arc::clone(&self.inner);
+                if let Err(e) = std::thread::Builder::new()
+                    .name("board-terminal-watch".to_string())
+                    .spawn(move || run_watch_loop(&inner))
+                {
+                    state.running = false;
+                    eprintln!("adj server: cannot start board terminal watcher: {e}");
+                }
+            }
+            drop(state);
+            WatchGuard {
+                inner: Arc::clone(&self.inner),
+                id,
+            }
+        }
+
+        #[cfg(test)]
+        pub(super) fn is_running(&self) -> bool {
+            self.inner
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .running
+        }
+    }
+
+    /// Wait `inner.every` between sweeps, exiting as soon as no entries remain. On each tick,
+    /// `list-windows -a` runs once per distinct normalized socket outside the lock. A failed
+    /// lookup is ignored rather than treated as closed, an absent session is left alone, and a
+    /// failed detach stays registered so the next tick retries it.
+    fn run_watch_loop(inner: &WatchInner) {
+        let mut running_guard = RunningGuard { inner, armed: true };
+        loop {
+            let deadline = Instant::now() + inner.every;
+            let mut state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if state.entries.is_empty() {
+                    state.running = false;
+                    running_guard.armed = false;
+                    return;
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let (next, _) = inner
+                    .cvar
+                    .wait_timeout(state, deadline - now)
+                    .unwrap_or_else(|e| e.into_inner());
+                state = next;
+            }
+            let mut by_socket: BTreeMap<Option<String>, Vec<WatchEntry>> = BTreeMap::new();
+            for entry in &state.entries {
+                by_socket
+                    .entry(entry.socket.clone())
+                    .or_default()
+                    .push(entry.clone());
+            }
+            drop(state);
+            sweep_once(inner, by_socket);
+        }
+    }
+
+    fn sweep_once(inner: &WatchInner, by_socket: BTreeMap<Option<String>, Vec<WatchEntry>>) {
+        for (socket, entries) in by_socket {
+            let Ok(windows) = (inner.list_windows)(socket.as_deref()) else {
+                continue;
+            };
+            for entry in entries {
+                let Some(session_windows) = windows.get(&entry.name) else {
+                    continue;
+                };
+                if session_windows.contains(&entry.window) {
+                    continue;
+                }
+                let still_watching = {
+                    let state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.entries.iter().any(|e| e.id == entry.id)
+                };
+                if !still_watching {
+                    continue;
+                }
+                if (inner.detach)(socket.as_deref(), &entry.name).is_ok() {
+                    let mut state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.entries.retain(|e| e.id != entry.id);
+                }
+            }
+        }
+    }
+
+    fn shared_watcher() -> &'static WindowWatcher {
+        static WATCHER: OnceLock<WindowWatcher> = OnceLock::new();
+        WATCHER.get_or_init(|| {
+            WindowWatcher::new(
+                WATCH_EVERY,
+                Arc::new(terminal::list_board_windows),
+                Arc::new(terminal::detach_board_session),
+            )
+        })
     }
 
     /// Carry bytes both ways until either side is done, then take everything down.
@@ -481,15 +667,10 @@ mod imp {
 
         // The client is shown one window. If it goes (the agent exited), tmux would move the
         // client on to another window of the group and what is typed next would reach another
-        // agent — so the terminal ends instead. Polled rather than hooked: see
-        // `terminal::board_windows_script`.
-        let stop = Arc::new(AtomicBool::new(false));
-        let watch = {
-            let stop = Arc::clone(&stop);
-            let socket = _release.socket.clone();
-            let name = _release.name.clone();
-            std::thread::spawn(move || watch_window(&stop, socket.as_deref(), &name, &window))
-        };
+        // agent — so the terminal ends instead. Polled from one shared thread rather than hooked:
+        // see `terminal::board_list_windows_args`.
+        let watch =
+            shared_watcher().watch(_release.socket.as_deref(), _release.name.clone(), window);
 
         let mut decoder = ws::Decoder::new();
         let mut buf = [0u8; 16 * 1024];
@@ -551,10 +732,9 @@ mod imp {
         // The one place this ends, however it got here: the client goes, then the thread that
         // reads it, and the session made for it and the slot are given back as this returns.
         closing.store(told, Ordering::SeqCst);
-        stop.store(true, Ordering::SeqCst);
+        drop(watch);
         pty.shutdown(Duration::from_secs(1));
         let _ = pump.join();
-        let _ = watch.join();
         if let Ok(stream) = wire.lock() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
@@ -604,5 +784,278 @@ mod tests {
         for other in [NoRecord, NoReader, Unreadable("x".to_string())] {
             assert_eq!(reader_close(other).0, CLOSE_NO_SESSION);
         }
+    }
+
+    fn windows_map(
+        entries: &[(&str, &[&str])],
+    ) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+        entries
+            .iter()
+            .map(|(session, windows)| {
+                (
+                    (*session).to_string(),
+                    windows.iter().map(|w| (*w).to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn wait_until(desc: &str, mut cond: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if cond() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out waiting for {desc}");
+    }
+
+    #[test]
+    fn shared_watcher_batches_same_socket_and_detaches_only_closed_window() {
+        use std::sync::{Arc, Mutex};
+        let listed = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let detached = Arc::new(Mutex::new(Vec::<(Option<String>, String)>::new()));
+        let (detach_tx, detach_rx) = std::sync::mpsc::channel();
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(15),
+            {
+                let listed = Arc::clone(&listed);
+                Arc::new(move |socket| {
+                    listed.lock().unwrap().push(socket.map(str::to_string));
+                    Ok(windows_map(&[
+                        ("adjboard-1-1", &["@9"]),
+                        ("adjboard-1-2", &["@2"]),
+                    ]))
+                })
+            },
+            {
+                let detached = Arc::clone(&detached);
+                let listed = Arc::clone(&listed);
+                Arc::new(move |socket, name| {
+                    detached
+                        .lock()
+                        .unwrap()
+                        .push((socket.map(str::to_string), name.to_string()));
+                    let _ = detach_tx.send(listed.lock().unwrap().len());
+                    Ok(())
+                })
+            },
+        );
+
+        let _a = watcher.watch(Some("sock"), "adjboard-1-1".to_string(), "@1".to_string());
+        let _b = watcher.watch(Some(" sock "), "adjboard-1-2".to_string(), "@2".to_string());
+
+        let calls_at_first_detach = detach_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("first detach");
+        assert_eq!(calls_at_first_detach, 1);
+        assert_eq!(
+            *detached.lock().unwrap(),
+            vec![(Some("sock".to_string()), "adjboard-1-1".to_string())]
+        );
+        // Wait for another tick and confirm adjboard-1-2 stays watched and is not detached.
+        let calls_after_detach = listed.lock().unwrap().len();
+        wait_until("subsequent tick", || {
+            listed.lock().unwrap().len() > calls_after_detach
+        });
+        assert_eq!(detached.lock().unwrap().len(), 1);
+        assert!(
+            listed
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|s| s.as_deref() == Some("sock"))
+        );
+
+        drop(_a);
+        drop(_b);
+        wait_until("watcher exit", || !watcher.is_running());
+    }
+
+    #[test]
+    fn shared_watcher_groups_distinct_sockets_and_treats_blank_as_default() {
+        use std::sync::{Arc, Mutex};
+        let (tick_tx, tick_rx) = std::sync::mpsc::channel();
+        let listed = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(15),
+            {
+                let listed = Arc::clone(&listed);
+                Arc::new(move |socket| {
+                    let mut calls = listed.lock().unwrap();
+                    calls.push(socket.map(str::to_string));
+                    if calls.len() >= 2 {
+                        let _ = tick_tx.send(calls.clone());
+                    }
+                    Ok(windows_map(&[
+                        ("adjboard-1", &["@1"]),
+                        ("adjboard-2", &["@2"]),
+                        ("adjboard-3", &["@3"]),
+                    ]))
+                })
+            },
+            Arc::new(|_, _| panic!("should not detach live windows")),
+        );
+
+        let _default = watcher.watch(None, "adjboard-1".to_string(), "@1".to_string());
+        let _blank = watcher.watch(Some("   "), "adjboard-2".to_string(), "@2".to_string());
+        let _other = watcher.watch(Some("other"), "adjboard-3".to_string(), "@3".to_string());
+
+        let seen = tick_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("first sweep");
+        assert_eq!(seen, vec![None, Some("other".to_string())]);
+
+        drop(_default);
+        drop(_blank);
+        drop(_other);
+        wait_until("watcher exit", || !watcher.is_running());
+    }
+
+    #[test]
+    fn shared_watcher_ignores_list_errors_and_absent_sessions() {
+        use crate::infra::shell::ProgramError;
+        use std::sync::{Arc, Mutex};
+        let detached = Arc::new(Mutex::new(Vec::<String>::new()));
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(15),
+            Arc::new(|socket| match socket {
+                Some("flaky") => Err(ProgramError::Failed("transient".to_string())),
+                Some("ok") => Ok(windows_map(&[("other-session", &["@1"])])),
+                Some("gone") => Ok(windows_map(&[("adjboard-gone", &["@99"])])),
+                _ => Ok(Default::default()),
+            }),
+            {
+                let detached = Arc::clone(&detached);
+                Arc::new(move |_, name| {
+                    detached.lock().unwrap().push(name.to_string());
+                    Ok(())
+                })
+            },
+        );
+
+        let _flaky = watcher.watch(
+            Some("flaky"),
+            "adjboard-flaky".to_string(),
+            "@1".to_string(),
+        );
+        let _absent = watcher.watch(Some("ok"), "adjboard-absent".to_string(), "@1".to_string());
+        let _gone = watcher.watch(Some("gone"), "adjboard-gone".to_string(), "@1".to_string());
+
+        wait_until("gone detach", || detached.lock().unwrap().len() == 1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(*detached.lock().unwrap(), vec!["adjboard-gone".to_string()]);
+
+        drop(_flaky);
+        drop(_absent);
+        drop(_gone);
+        wait_until("watcher exit", || !watcher.is_running());
+    }
+
+    #[test]
+    fn shared_watcher_retries_failed_detach_until_it_succeeds() {
+        use crate::infra::shell::ProgramError;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let list_calls = Arc::new(AtomicUsize::new(0));
+        let detach_calls = Arc::new(AtomicUsize::new(0));
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(15),
+            {
+                let list_calls = Arc::clone(&list_calls);
+                Arc::new(move |_| {
+                    list_calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(windows_map(&[("adjboard-1-1", &["@9"])]))
+                })
+            },
+            {
+                let detach_calls = Arc::clone(&detach_calls);
+                Arc::new(move |_, _| {
+                    if detach_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Err(ProgramError::Failed("busy".to_string()))
+                    } else {
+                        Ok(())
+                    }
+                })
+            },
+        );
+
+        let _guard = watcher.watch(None, "adjboard-1-1".to_string(), "@1".to_string());
+        wait_until("detach retry succeeds", || {
+            detach_calls.load(Ordering::SeqCst) == 2 && !watcher.is_running()
+        });
+        let settled = list_calls.load(Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(list_calls.load(Ordering::SeqCst), settled);
+    }
+
+    #[test]
+    fn shared_watcher_stops_when_idle_and_restarts_for_new_terminal() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let list_calls = Arc::new(AtomicUsize::new(0));
+        let detached = Arc::new(AtomicUsize::new(0));
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(20),
+            {
+                let list_calls = Arc::clone(&list_calls);
+                Arc::new(move |_| {
+                    list_calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(windows_map(&[("adjboard-2", &["@9"])]))
+                })
+            },
+            {
+                let detached = Arc::clone(&detached);
+                Arc::new(move |_, _| {
+                    detached.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+            },
+        );
+
+        let guard = watcher.watch(None, "adjboard-1".to_string(), "@1".to_string());
+        drop(guard);
+        wait_until("idle watcher stops", || !watcher.is_running());
+        assert_eq!(list_calls.load(Ordering::SeqCst), 0);
+
+        let _second = watcher.watch(None, "adjboard-2".to_string(), "@1".to_string());
+        wait_until("restarted watcher detaches", || {
+            detached.load(Ordering::SeqCst) == 1 && !watcher.is_running()
+        });
+    }
+
+    #[test]
+    fn shared_watcher_skips_detach_if_guard_drops_during_list() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        let detached = Arc::new(AtomicUsize::new(0));
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(10),
+            Arc::new(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+                Ok(windows_map(&[("adjboard-1", &["@9"])]))
+            }),
+            {
+                let detached = Arc::clone(&detached);
+                Arc::new(move |_, _| {
+                    detached.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+            },
+        );
+
+        let guard = watcher.watch(None, "adjboard-1".to_string(), "@1".to_string());
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("list_windows entered");
+        drop(guard);
+        let _ = release_tx.send(());
+        wait_until("watcher exits after drop", || !watcher.is_running());
+        assert_eq!(detached.load(Ordering::SeqCst), 0);
     }
 }
