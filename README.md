@@ -151,6 +151,7 @@ On macOS the board can also run in its own window, with native notifications and
 Persona mode gives each hub and worker a name and an icon, and a set of your own can also give each one a character to talk in when it chats with you. Switch it on with `adj personas on` or in the board's display settings.
 
 Display settings also have an experimental, browser-only toggle that, for a session whose persona has a character, shows a chat view in place of the terminal, showing the conversation and sending messages (with your own messages optionally shown under your `gh` GitHub account and avatar), while questions and permission prompts stay in the terminal.
+Pin a message to save its text in this browser until you unpin it or clear site data. The pin icon on the right lists this session’s pins. Select one to jump to it while it is still in the chat history.
 
 To use your own set, set `personaDir` in the config and put the images and a `personas.json` list in that folder:
 

@@ -721,3 +721,69 @@ test('a bare http(s) address in a reply or in a message the person sent, the pen
   const unsafe = msg('user', '<b>https://example.com/"onmouseover="x</b>');
   assert.ok(!unsafe.includes('<b>') && !/href="[^"]*"onmouseover/.test(unsafe), unsafe);
 });
+
+test('logged messages including continuations can be pinned, pending messages and tools cannot', () => {
+  const entries = [
+    { seq: 1, at: 123, kind: 'reply', text: '<b>one</b>' },
+    { seq: 2, at: 124, kind: 'reply', text: 'two' },
+    { seq: 3, at: 125, kind: 'prompt', text: 'three' },
+    { seq: 4, at: 126, kind: 'tool', text: 'Read' },
+    { seq: 5, at: 127, kind: 'notice', text: 'notification' },
+  ];
+  const pins = ctx.personaChatParsePins(JSON.stringify(entries));
+  const html = personaChatListHtml({ entries, pins, pending: [{ at: 128, text: 'pending' }] });
+  assert.equal(pins.size, 3);
+  assert.equal((html.match(/data-pc-pin=/g) || []).length, 3);
+  assert.match(html, /data-pc-pin="2" aria-pressed="true"/);
+  const pane = ctx.personaChatPinsHtml(pins, entries.slice(1), '<agent>');
+  assert.doesNotMatch(pane, /<b>|<agent>|data-pin-jump="1"/);
+  assert.match(pane, /&lt;b&gt;one/);
+  assert.match(pane, /data-pin-jump="2"/);
+  assert.equal((pane.match(/data-pin-remove=/g) || []).length, 3);
+  const restarted = [{ ...entries[0], text: 'different' }];
+  assert.match(personaChatListHtml({ entries: restarted, pins }), /aria-pressed="false"/);
+  assert.doesNotMatch(ctx.personaChatPinsHtml(pins, restarted, 'agent'), /data-pin-jump/);
+});
+
+test('pins survive reload beyond the chat limit and ignore damaged stored values', () => {
+  const entries = Array.from({ length: 510 }, (_, i) => ({ seq: i + 1, at: 1, kind: 'prompt', text: 'same' }));
+  const pins = ctx.personaChatParsePins(JSON.stringify([...entries, entries[0], null, { seq: '"', text: 'bad' }]));
+  assert.equal(pins.size, 510);
+  assert.equal(ctx.personaChatParsePins('{').size, 0);
+});
+
+test('pin edits are scoped to the board and session and a failed write leaves the view unchanged', () => {
+  const store = new Map();
+  let failed = false;
+  const c = vm.createContext({
+    window: { addEventListener() {} }, sideToolsRegister() {}, pcRenderList() {}, pcAnnounce() {},
+    note() { failed = true; }, pcShell: { pinKey: 'board/a' },
+    localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
+  });
+  for (const file of ['persona-chat.js', 'pins-side-view.js']) vm.runInContext(read(file), c);
+  const entry = { seq: 1, kind: 'prompt', at: 3, text: 'test' };
+  c.pcChangePin(entry, true);
+  assert.equal(c.pcReadPins('board/a').size, 1);
+  assert.equal(c.pcReadPins('board/b').size, 0);
+  assert.equal(c.pcReadPins('other/a').size, 0);
+  c.localStorage.setItem = () => { throw Error('quota'); };
+  c.pcChangePin({ ...entry, seq: 2 }, true);
+  assert.ok(failed);
+  assert.equal(c.pcShell.pins.size, 1);
+  c.pcChangePin(entry, false);
+  assert.equal(store.size, 0);
+});
+
+test('a reused board worker cannot expose an earlier conversation while the log catches up', () => {
+  const key = ctx.personaChatPinKey;
+  const saved = { conversation: 'old' };
+  const active = { ...saved, agentSession: { sessionId: 'new' } };
+  assert.equal(key('board', null, active), null);
+  assert.equal(key('board', 'old', active), null);
+  assert.equal(key('board', 'old', {}), null);
+  assert.equal(key('board', 'old', { conversation: 'new' }), null);
+  assert.notEqual(key('board', 'old', saved), key('board', 'new', active));
+  assert.notEqual(key('board', 'old', saved), key('other', 'old', saved));
+  assert.equal(key('board', 'new', active), key('board', 'new', { conversation: 'new' }));
+  assert.doesNotMatch(personaChatListHtml({ entries: [{ seq: 1, at: 1, kind: 'reply', text: 'old' }], pins: null }), /data-pc-pin/);
+});

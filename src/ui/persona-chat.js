@@ -412,7 +412,7 @@ function personaChatHeadHtml(item, { persona, token = '' } = {}) {
 }
 
 /* Markup for a single message row (either a header row with avatar, name and time, or an indented continuation row). */
-function personaChatMessageHtml(item, { persona, token = '', me = null } = {}) {
+function personaChatMessageHtml(item, { persona, token = '', me = null, pins = new Map() } = {}) {
   const e = item.entry;
   const isUser = item.speaker === 'user';
   const failed = !isUser && e.failed === true;
@@ -426,6 +426,11 @@ function personaChatMessageHtml(item, { persona, token = '', me = null } = {}) {
     content = `<div class="pc-reply-body body">${md(e.text ?? '', { autolink: true })}</div>`;
   }
 
+  const pinned = pins && personaChatPinned(pins, e);
+  const label = pinned ? 'ピン留めを解除' : 'ピン留め';
+  const pin = !pins || item.pending || !Number.isSafeInteger(e.seq) ? ''
+    : `<button type="button" class="m3-icon-button pc-pin" data-pc-pin="${e.seq}" aria-pressed="${pinned}" aria-label="${label}" title="${label}">`
+      + '<span class="material-symbols-outlined" aria-hidden="true">push_pin</span></button>';
   const rowCls = `pc-row pc-msg ${item.grouped ? 'pc-msg-cont' : 'pc-msg-head'} ${isUser ? 'pc-user' : 'pc-agent'}`
     + `${item.pending ? ' pc-pending' : ''}${failed ? ' pc-failed-row' : ''}`;
 
@@ -437,16 +442,16 @@ function personaChatMessageHtml(item, { persona, token = '', me = null } = {}) {
       + `<div class="pc-meta"><span class="pc-author">${esc(name)}</span>`
       + `${item.time ? `<time class="pc-time">${esc(item.time)}</time>` : ''}`
       + `${failed ? '<span class="pc-failed">失敗</span>' : ''}</div>`
-      + `<div class="pc-content">${content}</div>`
-      + '</div></div>';
+      + `<div class="pc-content">${content}</div></div>${pin}`
+      + '</div>';
   }
 
   return `<div class="${rowCls}">`
     + `<div class="pc-gutter">${item.time ? `<time class="pc-time pc-time-hover">${esc(item.time)}</time>` : ''}</div>`
     + '<div class="pc-col">'
     + `${failed ? '<div class="pc-failed-head"><span class="pc-failed">失敗</span></div>' : ''}`
-    + `<div class="pc-content">${content}</div>`
-    + '</div></div>';
+    + `<div class="pc-content">${content}</div></div>${pin}`
+    + '</div>';
 }
 
 /* The outlines the working icon morphs through, in order: a rounded four-pointed sparkle, a circle, and a rounded star turned 45 degrees.
@@ -489,6 +494,7 @@ function personaChatListHtml({
   loading = false,
   error = null,
   thinking = false,
+  pins = new Map(),
   openTools = new Set(),
   gapSec = PC_GAP_SEC,
 } = {}) {
@@ -518,7 +524,7 @@ function personaChatListHtml({
       } else if (item.type === 'notice') {
         parts.push(personaChatNoticeLineHtml(item, { open: openTools.has(item.key) }));
       } else {
-        parts.push(personaChatMessageHtml(item, { persona, token, me }));
+        parts.push(personaChatMessageHtml(item, { persona, token, me, pins }));
       }
     }
     if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
@@ -558,4 +564,43 @@ function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
     + '</div></div>'
     + '<div class="sr-only pc-status" role="status"></div>'
     + '</section>';
+}
+
+/* A board worker name can be reused. Only show pins for the conversation returned by /talk, and never for a stale cache. */
+function personaChatPinKey(board, conversation, session) {
+  // Match talk_session_id in board/view/session_talk.rs, including the fallback when the ledger has no live row.
+  const current = session?.agentSession?.sessionId?.trim() || session?.conversation?.trim();
+  if (!conversation || current !== conversation) return null;
+  return JSON.stringify([board, conversation]);
+}
+
+/* A pin keeps its own copy: the chat drops older entries after PC_MAX_ENTRIES. A restarted log can reuse a sequence number. */
+const personaChatPinId = e => `${e.seq}-${e.at}-${e.kind}-${e.text}`;
+const personaChatPinned = (pins, e) => pins.has(personaChatPinId(e));
+
+function personaChatParsePins(raw) {
+  const pins = new Map();
+  let rows;
+  try { rows = JSON.parse(raw); } catch { return pins; }
+  if (Array.isArray(rows)) for (const e of rows) {
+    if (Number.isSafeInteger(e?.seq) && e.seq > 0 && Number.isSafeInteger(e.at)
+        && ['prompt', 'reply'].includes(e.kind) && typeof e.text === 'string') pins.set(personaChatPinId(e), e);
+  }
+  return pins;
+}
+
+function personaChatPinsHtml(pins, entries, name) {
+  if (!pins.size) return '<p class="tp-muted">ピン留めした発言はありません</p>';
+  const live = new Set(entries.map(personaChatPinId));
+  return [...pins.values()].reverse().map((e, i) => {
+    const { dayLabel, time } = personaChatLocalDate(e.at);
+    const who = e.kind === 'prompt' ? 'あなた' : name;
+    const text = `<span class="pc-pin-meta">${esc(who)} · ${dayLabel} ${time}</span>${esc(e.text)}`;
+    const body = personaChatPinned(live, e)
+      ? `<button type="button" class="pc-pin-text" data-pin-jump="${e.seq}" title="会話で表示">${text}</button>`
+      : `<div class="pc-pin-text">${text}</div>`;
+    return `<div class="pc-pin-item" data-pin-index="${pins.size - i - 1}">${body}`
+      + `<button type="button" class="m3-icon-button" data-pin-remove="${pins.size - i - 1}" aria-label="ピン留めを解除" title="ピン留めを解除">`
+      + '<span class="material-symbols-outlined" aria-hidden="true">close</span></button></div>';
+  }).join('');
 }
