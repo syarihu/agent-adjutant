@@ -103,9 +103,9 @@ test('the hub that heads a group is a glass card with a gold line on its left ed
 
 test('the glass colours follow the window opacity, with one value per theme and none for translucent or opaque alone', () => {
   const names = ['--wk-g-head', '--wk-g-hub', '--wk-g-kid', '--wk-g-ink', '--wk-g-edge', '--wk-g-gold', '--wk-g-sel', '--wk-g-sel-edge', '--wk-g-sub'];
-  const light = ruleOf('#wk-groups') || '';
+  const light = ruleOf(':root') || '';
   assert.match(light, /--wk-glass:\s*calc\(1 - var\(--app-alpha, 1\)\)/, 'a browser, with no --app-alpha, reads as opaque');
-  const dark = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /data-theme="(light|dark)"\]\)*\s+#wk-groups$/.test(m[1].trim())).map(m => m[2]);
+  const dark = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /^:root(:where\(:not\(\[data-theme="light"\]\)\)|\[data-theme="dark"\])$/.test(m[1].trim())).map(m => m[2]);
   assert.strictEqual(dark.length, 2, 'the system dark theme and the chosen dark theme');
   for (const body of [light, ...dark]) {
     for (const name of names) assert.match(body, new RegExp(`${name}:\\s*rgb\\(`), `${name} is set`);
