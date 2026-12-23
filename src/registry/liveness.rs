@@ -23,6 +23,32 @@ pub(super) enum Answer {
 }
 
 pub(super) fn ps_answer(pid: u32, field: &str) -> Answer {
+    ps_answer_with(
+        pid,
+        field,
+        crate::infra::process::start_time,
+        ps_answer_from_ps,
+    )
+}
+
+fn ps_answer_with(
+    pid: u32,
+    field: &str,
+    os_start: impl FnOnce(u32) -> Option<crate::infra::process::ProcessStart>,
+    ps_cmd: impl FnOnce(u32, &str) -> Answer,
+) -> Answer {
+    if field == "lstart"
+        && let Some(start) = os_start(pid)
+    {
+        return match start {
+            crate::infra::process::ProcessStart::Found(value) => Answer::Said(value),
+            crate::infra::process::ProcessStart::NotFound => Answer::NoSuchProcess,
+        };
+    }
+    ps_cmd(pid, field)
+}
+
+fn ps_answer_from_ps(pid: u32, field: &str) -> Answer {
     let Ok(out) = crate::infra::shell::run_resolved(
         "ps",
         |ps| {
@@ -63,11 +89,12 @@ pub fn ps_started(pid: u32) -> Option<String> {
     ps_field(pid, "lstart").filter(|s| !s.is_empty())
 }
 
-/// One row of the `ps -A` snapshot: its parent pid (if known) and start time.
+/// One row of the process table snapshot: its parent pid (if known), whether it is an agent
+/// (`None` when the snapshot came from the OS without `argv[0]`), and start time.
 #[derive(Debug, Clone)]
 pub(crate) struct ProcessInfo {
     pub(crate) ppid: Option<u32>,
-    agent: bool,
+    agent: Option<bool>,
     pub(crate) started: String,
 }
 
@@ -146,7 +173,7 @@ impl ProcessTable {
                                 ProcessInfo {
                                     ppid: None,
                                     started,
-                                    agent: false,
+                                    agent: Some(false),
                                 },
                             )
                         })
@@ -180,7 +207,7 @@ impl ProcessTable {
                                 ProcessInfo {
                                     ppid: Some(ppid),
                                     started,
-                                    agent: false,
+                                    agent: Some(false),
                                 },
                             )
                         })
@@ -225,9 +252,13 @@ impl ProcessTable {
 
     pub(super) fn is_agent(&self, pid: u32) -> Option<bool> {
         if matches!(self.source, ProcessSource::Each) {
-            return ps_field(pid, "comm").map(|name| is_agent(&name));
+            return is_agent_by_pid(pid);
         }
-        Some(self.table()?.get(&pid)?.agent)
+        let info = self.table()?.get(&pid)?;
+        match info.agent {
+            Some(agent) => Some(agent),
+            None => is_agent_by_pid(pid),
+        }
     }
 
     pub(super) fn parent(&self, pid: u32) -> Option<u32> {
@@ -260,9 +291,39 @@ fn shared_from(
     Some(entries)
 }
 
-/// Every process's parent pid and start time, from one `ps`. `None` when `ps` cannot be run or
-/// fails, which the single-pid call reads as "cannot tell" as well.
+/// Every process's parent pid and start time, from the OS when available or one `ps` fallback.
+/// `None` when neither can answer, which the single-pid call reads as "cannot tell" as well.
 fn process_table() -> Option<HashMap<u32, ProcessInfo>> {
+    process_table_with(crate::infra::process::process_list, process_table_from_ps)
+}
+
+fn process_table_with(
+    os_list: impl FnOnce() -> Option<Vec<crate::infra::process::ProcessEntry>>,
+    ps_list: impl FnOnce() -> Option<HashMap<u32, ProcessInfo>>,
+) -> Option<HashMap<u32, ProcessInfo>> {
+    if let Some(entries) = os_list() {
+        return Some(
+            entries
+                .into_iter()
+                .map(|entry| {
+                    (
+                        entry.pid,
+                        ProcessInfo {
+                            ppid: Some(entry.ppid),
+                            // Zombies are `<defunct>` in `ps -o comm=` and never agents; other
+                            // rows resolve `argv[0]` lazily only when `is_agent` is asked.
+                            agent: entry.zombie.then_some(false),
+                            started: entry.started,
+                        },
+                    )
+                })
+                .collect(),
+        );
+    }
+    ps_list()
+}
+
+fn process_table_from_ps() -> Option<HashMap<u32, ProcessInfo>> {
     // The C locale, for the same reason as in `ps_answer`.
     let out = crate::infra::shell::run_resolved(
         "ps",
@@ -276,6 +337,10 @@ fn process_table() -> Option<HashMap<u32, ProcessInfo>> {
     out.status
         .success()
         .then(|| parse_process_table(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn is_agent_by_pid(pid: u32) -> Option<bool> {
+    crate::infra::terminal::parent_and_comm(pid).map(|(_, name)| is_agent(&name))
 }
 
 fn is_agent(name: &str) -> bool {
@@ -320,7 +385,7 @@ pub(super) fn parse_process_table(output: &str) -> HashMap<u32, ProcessInfo> {
                 pid,
                 ProcessInfo {
                     ppid: Some(ppid),
-                    agent: is_agent(command),
+                    agent: Some(is_agent(command)),
                     started: started.trim().to_string(),
                 },
             ))
@@ -801,7 +866,7 @@ mod worker_liveness_tests {
         let parsed = parse_process_table(
             "  68390 67064 Sun Dec  6 21:33:42 2026 /path with spaces/codex\n   1     0 Thu Jan  1 00:00:00 2026\n",
         );
-        assert!(parsed[&68390].agent);
+        assert_eq!(parsed[&68390].agent, Some(true));
         assert_eq!(parsed[&68390].ppid, Some(67064));
         assert_eq!(parsed[&68390].started, "Sun Dec  6 21:33:42 2026");
         assert_eq!(parsed[&1].ppid, Some(0));
@@ -812,7 +877,7 @@ mod worker_liveness_tests {
             pid,
             ProcessInfo {
                 ppid: Some(1),
-                agent: false,
+                agent: Some(false),
                 started: started.to_string(),
             },
         )])
@@ -906,6 +971,144 @@ mod worker_liveness_tests {
         .unwrap();
         assert_eq!(fetches, 4);
         assert!(fourth.contains_key(&20));
+    }
+
+    #[test]
+    fn ps_answer_uses_os_start_for_lstart_and_falls_back_to_ps() {
+        let mut ps_called = false;
+        let got = ps_answer_with(
+            42,
+            "lstart",
+            |_| Some(crate::infra::process::ProcessStart::Found(C.to_string())),
+            |_, _| {
+                ps_called = true;
+                Answer::CannotTell
+            },
+        );
+        assert!(!ps_called);
+        assert!(matches!(got, Answer::Said(ref s) if s == C));
+
+        let mut ps_called = false;
+        let got = ps_answer_with(
+            42,
+            "lstart",
+            |_| Some(crate::infra::process::ProcessStart::NotFound),
+            |_, _| {
+                ps_called = true;
+                Answer::CannotTell
+            },
+        );
+        assert!(!ps_called);
+        assert!(matches!(got, Answer::NoSuchProcess));
+
+        // OS lookup failure falls back to `ps`.
+        let mut ps_called = false;
+        let got = ps_answer_with(
+            42,
+            "lstart",
+            |_| None,
+            |pid, field| {
+                ps_called = true;
+                assert_eq!((pid, field), (42, "lstart"));
+                Answer::Said(C.to_string())
+            },
+        );
+        assert!(ps_called);
+        assert!(matches!(got, Answer::Said(ref s) if s == C));
+
+        // `command` always goes through `ps`.
+        let mut os_called = false;
+        let mut ps_called = false;
+        let got = ps_answer_with(
+            42,
+            "command",
+            |_| {
+                os_called = true;
+                Some(crate::infra::process::ProcessStart::Found(C.to_string()))
+            },
+            |pid, field| {
+                ps_called = true;
+                assert_eq!((pid, field), (42, "command"));
+                Answer::Said("adj hub".to_string())
+            },
+        );
+        assert!(!os_called);
+        assert!(ps_called);
+        assert!(matches!(got, Answer::Said(ref s) if s == "adj hub"));
+    }
+
+    #[test]
+    fn process_table_falls_back_to_ps_and_fails_to_cannot_tell() {
+        let os_entries = vec![
+            crate::infra::process::ProcessEntry {
+                pid: 10,
+                ppid: 1,
+                started: C.to_string(),
+                zombie: false,
+            },
+            crate::infra::process::ProcessEntry {
+                pid: 11,
+                ppid: 10,
+                started: C.to_string(),
+                zombie: true,
+            },
+        ];
+        let mut ps_called = false;
+        let map = process_table_with(
+            || Some(os_entries.clone()),
+            || {
+                ps_called = true;
+                None
+            },
+        )
+        .expect("os snapshot succeeds");
+        assert!(!ps_called);
+        assert_eq!(map[&10].agent, None);
+        assert_eq!(map[&11].agent, Some(false));
+        assert_eq!(map[&10].ppid, Some(1));
+        assert_eq!(map[&11].ppid, Some(10));
+
+        // OS failure falls back to `ps`.
+        let mut ps_called = false;
+        let map = process_table_with(
+            || None,
+            || {
+                ps_called = true;
+                Some(one_entry(20, C))
+            },
+        )
+        .expect("ps fallback succeeds");
+        assert!(ps_called);
+        assert!(map.contains_key(&20));
+
+        // Both failing produces `None`, which reads as CannotTell for every pid.
+        let none = process_table_with(|| None, || None);
+        assert!(none.is_none());
+        let failed_table = ProcessTable {
+            source: ProcessSource::Snapshot,
+            snapshot: std::cell::OnceCell::from(None),
+        };
+        assert!(matches!(failed_table.lstart(10), Answer::CannotTell));
+        assert_eq!(
+            worker_liveness_with(&failed_table, &worker(C)),
+            Liveness::CannotTell
+        );
+    }
+
+    #[test]
+    fn reused_pid_with_different_start_time_is_gone() {
+        let reused = ProcessTable::fixed(Some(HashMap::from([(
+            4242,
+            "Sun Nov 15 17:12:35 2026".to_string(),
+        )])));
+        assert_eq!(worker_liveness_with(&reused, &worker(C)), Liveness::Gone);
+        assert_eq!(worker_liveness_with(&table(C), &worker(C)), Liveness::Alive);
+    }
+
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+    #[test]
+    fn pid_above_macos_max_returns_cannot_tell_via_ps_fallback() {
+        assert!(matches!(ps_answer(100_000, "lstart"), Answer::CannotTell));
     }
 }
 
