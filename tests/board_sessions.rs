@@ -936,7 +936,9 @@ fn a_session_says_when_its_window_was_last_active_and_how_many_are_attached() {
     assert!(gone.get("attached").is_none(), "{gone}");
 
     // A tmux with nothing to say about clients leaves the rest of the poll as it was.
+    // Wait past the shared 1 s TmuxView cache window so the next poll reads clients again.
     std::fs::write(&tmux.clients, "").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     let quiet = state_of(&resident);
     assert_eq!(session_of(&quiet, "worker-one")["attached"], 0);
     assert_eq!(
