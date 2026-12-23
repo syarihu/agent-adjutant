@@ -132,7 +132,14 @@ pub fn worker_status_with(table: &ProcessTable, worktree: &Path) -> WorkerStatus
 /// name is free to take. It is the wrong reading of "may this worktree be deleted", so the
 /// strict one lives here, beside the caller that needs it, and `holder` is left as it is.
 pub fn read_worker(worktree: &Path) -> Recorded<WorkerIdentity> {
-    match read_worker_record(worktree) {
+    let record = read_worker_record(worktree);
+    worker_identity_of(record.as_ref())
+}
+
+/// What a worker record already read names as an individual process, using the same strict
+/// reading as `read_worker`: a record with no usable pid is `Unreadable`.
+pub fn worker_identity_of(record: Recorded<&WorkerRecord>) -> Recorded<WorkerIdentity> {
+    match record {
         Recorded::Absent => Recorded::Absent,
         Recorded::Unreadable => Recorded::Unreadable,
         // A pid out of range as well as absent or the wrong type is unreadable: `as u32` on a

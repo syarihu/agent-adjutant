@@ -33,7 +33,7 @@ pub enum Claim {
 }
 
 /// What a record file can be: a hub's, a worker's, or the identity read out of a worker's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recorded<T> {
     /// Nothing is there.
     Absent,
@@ -41,6 +41,17 @@ pub enum Recorded<T> {
     /// readable at all. Not evidence that nobody holds the name.
     Unreadable,
     Found(T),
+}
+
+impl<T> Recorded<T> {
+    /// Borrows the contained record while keeping `Absent` and `Unreadable` apart.
+    pub fn as_ref(&self) -> Recorded<&T> {
+        match self {
+            Recorded::Absent => Recorded::Absent,
+            Recorded::Unreadable => Recorded::Unreadable,
+            Recorded::Found(value) => Recorded::Found(value),
+        }
+    }
 }
 
 /// What `hubs/<slug>.json` says, read leniently.
