@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use crate::kernel::worktree_state::{Uncommitted, uncommitted_of, unpushed_of};
+use crate::kernel::worktree_state::{Uncommitted, worktree_counts_of};
 
 /// How soon the diff of a worktree whose session is on the board is read again.
 pub const DIFF_REREAD_LISTED: Duration = Duration::from_secs(10);
@@ -203,8 +203,7 @@ fn read_all(weak: &Weak<WorktreeDiffs>, paths: &[String]) {
         // The deadline floor the integration tests set raises it on a loaded machine.
         let deadline =
             || Instant::now() + crate::infra::env::deadline(Duration::from_secs(DIFF_GIT_SECS));
-        let counts = uncommitted_of(Path::new(path), deadline());
-        let unpushed = unpushed_of(Path::new(path), deadline());
+        let (counts, unpushed) = worktree_counts_of(Path::new(path), deadline);
         match weak.upgrade() {
             Some(diffs) => diffs.store(path, Instant::now(), counts, unpushed),
             None => return,
