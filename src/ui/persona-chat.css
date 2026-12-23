@@ -449,7 +449,7 @@
 .pc-msg .pc-pin { flex: none; width: 28px; height: 28px; padding: 0; }
 .pc-pin .material-symbols-outlined { font-size: 18px; }
 .pc-msg .pc-pin[aria-pressed="true"] { color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); }
-@media (hover: hover) {
+@media (hover: hover) and (not (any-pointer: coarse)) {
   .pc-msg:not(:hover):not(:focus-within) .pc-pin[aria-pressed="false"] { opacity: 0; }
 }
 .pc-pin-item { display: flex; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
@@ -460,3 +460,6 @@
 button.pc-pin-text { cursor: pointer; }
 button.pc-pin-text:hover, button.pc-pin-text:focus-visible { background: var(--wk-hover); }
 .pc-pin-meta { display: block; margin-bottom: 4px; color: var(--md-sys-color-on-surface-variant); font-size: 12px; }
+
+.pc-pins-manage { margin: 8px 16px; }
+.pc-pins-select { min-width: 0; max-width: 100%; width: 100%; margin: 8px 0; }

@@ -162,6 +162,7 @@ function pcAnnounce(text) {
    another session's DOM. If an incremental read returns after its baseline was evicted or reset, discard and refetch from 0. */
 function pcFetch(key, sessionId, after) {
   if (pcInFlight.has(key)) return;
+  const shell = pcShell;
   pcInFlight.add(key);
   const token = (pcReqToken.get(key) || 0) + 1;
   pcReqToken.set(key, token);
@@ -215,6 +216,7 @@ function pcFetch(key, sessionId, after) {
     }
     pcCachePut(key, merged.state);
     if (!pcShell || pcShell.key !== key) return;
+    if (pcShell === shell) pcShell.confirmedTalk = merged.state.sessionId;
     if (merged.reset && after > 0) {
       pcRenderList();
       pcFetch(key, sessionId, 0);
@@ -362,7 +364,8 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
 
   const key = pcShell.key;
   const held = pcCacheGet(key);
-  const pinKey = personaChatPinKey(pcShell.board, held.sessionId, pcAvail.s);
+  if (pcAvail.s?.agentSession?.sessionId || pcAvail.s?.conversation) pcShell.confirmedTalk = null;
+  const pinKey = personaChatPinKey(pcShell.board, held.sessionId, pcAvail.s, pcShell.confirmedTalk);
   if (pcShell.pinKey !== pinKey) {
     pcShell.pinKey = pinKey;
     pcShell.pins = pinKey ? pcReadPins(pinKey) : new Map();

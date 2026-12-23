@@ -752,7 +752,7 @@ test('pins survive reload beyond the chat limit and ignore damaged stored values
   assert.equal(ctx.personaChatParsePins('{').size, 0);
 });
 
-test('pin edits are scoped to the board and session and a failed write leaves the view unchanged', () => {
+test('pin edits are scoped to the board and session and a failed write leaves the view unchanged', async () => {
   const store = new Map();
   let failed = false;
   const c = vm.createContext({
@@ -762,15 +762,15 @@ test('pin edits are scoped to the board and session and a failed write leaves th
   });
   for (const file of ['persona-chat.js', 'pins-side-view.js']) vm.runInContext(read(file), c);
   const entry = { seq: 1, kind: 'prompt', at: 3, text: 'test' };
-  c.pcChangePin(entry, true);
+  await c.pcChangePin(entry, true);
   assert.equal(c.pcReadPins('board/a').size, 1);
   assert.equal(c.pcReadPins('board/b').size, 0);
   assert.equal(c.pcReadPins('other/a').size, 0);
   c.localStorage.setItem = () => { throw Error('quota'); };
-  c.pcChangePin({ ...entry, seq: 2 }, true);
+  await c.pcChangePin({ ...entry, seq: 2 }, true);
   assert.ok(failed);
   assert.equal(c.pcShell.pins.size, 1);
-  c.pcChangePin(entry, false);
+  await c.pcChangePin(entry, false);
   assert.equal(store.size, 0);
 });
 
@@ -786,4 +786,50 @@ test('a reused board worker cannot expose an earlier conversation while the log 
   assert.notEqual(key('board', 'old', saved), key('other', 'old', saved));
   assert.equal(key('board', 'new', active), key('board', 'new', { conversation: 'new' }));
   assert.doesNotMatch(personaChatListHtml({ entries: [{ seq: 1, at: 1, kind: 'reply', text: 'old' }], pins: null }), /data-pc-pin/);
+});
+
+test('Codex can pin a fresh talk-only conversation without enabling pins for a cached or conflicting id', () => {
+  const key = ctx.personaChatPinKey;
+  const session = { agent: 'codex' };
+  const live = { ...session, agentSession: { sessionId: 'thread' } };
+  const expected = JSON.stringify(['board', 'thread']);
+  assert.equal(key('board', 'thread', live), expected);
+  assert.equal(key('board', 'thread', session, 'thread'), expected);
+  assert.equal(key('board', 'thread', session), null);
+  assert.equal(key('board', 'old', session, 'thread'), null);
+  assert.equal(key('board', 'old', live, 'old'), null);
+});
+
+test('other saved conversations stay on their board and a queued removal cannot change the current chat', async () => {
+  const old = JSON.stringify(['board', 'after-clear']);
+  const current = JSON.stringify(['board', 'original']);
+  const store = new Map();
+  const pending = [];
+  const locks = { request(key, edit) { return new Promise(resolve => pending.push(() => resolve(edit()))); } };
+  const c = vm.createContext({
+    window: { addEventListener() {}, navigator: { locks } }, sideToolsRegister() {}, pcRenderList() {}, pcAnnounce() {},
+    pcShell: { pinKey: old }, localStorage: {
+      get length() { return store.size; }, key: i => [...store.keys()][i],
+      getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+    },
+  });
+  for (const file of ['persona-chat.js', 'pins-side-view.js']) vm.runInContext(read(file), c);
+  const entry = { seq: 1, at: 2, kind: 'prompt', text: 'old' };
+  const add = c.pcChangePin(entry, true);
+  assert.equal(store.size, 0);
+  pending.shift()();
+  await add;
+  store.set('adj-chat-pins:["different","thread"]', '[]');
+  store.set('adj-chat-pins:{', '[]');
+  store.set('unrelated', '[]');
+  assert.deepEqual([...c.pcOtherPinKeys('board', current)], [old]);
+  assert.deepEqual([...c.pcOtherPinKeys('board', old)], []);
+  const remove = c.pcChangePin(entry, false, old);
+  c.pcShell = { pinKey: current, pins: new Map() };
+  const another = c.pcChangePin({ ...entry, seq: 2 }, true, old);
+  pending.shift()();
+  pending.shift()();
+  await Promise.all([remove, another]);
+  assert.equal(c.pcShell.pins.size, 0);
+  assert.deepEqual([...c.pcReadPins(old).values()].map(e => e.seq), [2]);
 });

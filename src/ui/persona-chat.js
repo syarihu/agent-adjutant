@@ -567,10 +567,12 @@ function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
 }
 
 /* A board worker name can be reused. Only show pins for the conversation returned by /talk, and never for a stale cache. */
-function personaChatPinKey(board, conversation, session) {
+function personaChatPinKey(board, conversation, session, confirmed) {
   // Match talk_session_id in board/view/session_talk.rs, including the fallback when the ledger has no live row.
   const current = session?.agentSession?.sessionId?.trim() || session?.conversation?.trim();
-  if (!conversation || current !== conversation) return null;
+  // Codex can have only a kept talk id. Trust it only after a successful poll for this mount.
+  const expected = current || (session?.agent === 'codex' ? confirmed : null);
+  if (!conversation || expected !== conversation) return null;
   return JSON.stringify([board, conversation]);
 }
 
