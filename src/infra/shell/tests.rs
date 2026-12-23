@@ -167,3 +167,24 @@ fn run_program_outcome_keeps_spawn_and_exit_errors_distinct() {
         ))
     );
 }
+
+#[test]
+fn run_program_outcome_raw_preserves_whitespace_and_keeps_error_kinds_distinct() {
+    assert_eq!(
+        run_program_outcome("sh", &["-c", "printf '\\n  hello\\n\\n'"]).unwrap(),
+        "hello"
+    );
+    assert_eq!(
+        run_program_outcome_raw("sh", &["-c", "printf '\\n  hello\\n\\n'"]).unwrap(),
+        "\n  hello\n\n"
+    );
+    assert_eq!(
+        run_program_outcome_raw("sh", &["-c", "printf '  boom\\n' >&2; exit 7"]),
+        Err(ProgramError::Failed("boom".to_string()))
+    );
+    let missing = run_program_outcome_raw("adjutant-definitely-missing-binary-1177", &[]);
+    assert!(
+        matches!(missing, Err(ProgramError::Spawn(_))),
+        "{missing:?}"
+    );
+}

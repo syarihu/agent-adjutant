@@ -12,8 +12,15 @@ use super::*;
 // list with a pointer, a key-hint line, a bordered input box — rather than the wording of
 // one release, and a screen that matches none of them is not typed into.
 
-/// The line `tmux_capture_script` prints between the screen and the pane's own state.
+/// The marker `tmux_capture_script` and `tmux_capture_args` print between the screen and the
+/// pane's own state.
 pub(crate) const PANE_META_SEPARATOR: &str = "@@adjutant:pane@@";
+
+/// The `display-message -p` format used by `tmux_capture_args` to print `PANE_META_SEPARATOR`
+/// followed by `pane_in_mode`, `cursor_x` and `cursor_y` separated by tabs.
+pub(crate) fn pane_meta_format() -> String {
+    format!("{PANE_META_SEPARATOR}\t#{{pane_in_mode}}\t#{{cursor_x}}\t#{{cursor_y}}")
+}
 
 /// A capture of a pane: what is on it, and what tmux says about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,9 +48,40 @@ pub fn tmux_capture_script(socket: Option<&str>, pane_id: &str) -> String {
     )
 }
 
+/// Arguments to pass directly to `tmux` (without a shell) so `capture-pane` and
+/// `display-message` run in one call and one server command turn.
+///
+/// The `;` command separator is passed as its own argument so `pane_id` and `socket` are never
+/// parsed by a shell. `-u` preserves UTF-8 without relying on a UTF-8 locale, `-e` keeps colour
+/// and attribute escapes, and `-J` joins rows the terminal wrapped.
+pub fn tmux_capture_args(socket: Option<&str>, pane_id: &str) -> Vec<String> {
+    let mut args = vec!["-u".to_string()];
+    args.extend(tmux_socket_args(socket));
+    args.extend([
+        "capture-pane".to_string(),
+        "-p".to_string(),
+        "-e".to_string(),
+        "-J".to_string(),
+        "-t".to_string(),
+        pane_id.to_string(),
+        ";".to_string(),
+        "display-message".to_string(),
+        "-p".to_string(),
+        "-t".to_string(),
+        pane_id.to_string(),
+        pane_meta_format(),
+    ]);
+    args
+}
+
 pub fn parse_pane_screen(output: &str) -> PaneScreen {
     let (text, meta) = match output.rsplit_once(PANE_META_SEPARATOR) {
-        Some((text, meta)) => (text, meta.trim()),
+        Some((text, meta)) => (
+            text,
+            meta.strip_prefix('\t')
+                .unwrap_or(meta)
+                .trim_matches(|c| c == ' ' || c == '\r' || c == '\n'),
+        ),
         None => (output, ""),
     };
     let mut fields = meta.split('\t');
@@ -58,7 +96,29 @@ pub fn parse_pane_screen(output: &str) -> PaneScreen {
 
 /// A tmux pane's screen, or `None` when tmux cannot show it (the pane is gone, no server).
 pub fn look_at_tmux_pane(socket: Option<&str>, pane_id: &str) -> Option<PaneScreen> {
-    look_at_tmux_pane_with(&crate::infra::shell::run_shell_raw, socket, pane_id)
+    look_at_tmux_pane_argv_with(
+        &|args| crate::infra::shell::run_program_outcome_raw("tmux", args),
+        socket,
+        pane_id,
+    )
+}
+
+/// A tmux pane's screen, using a direct-exec runner (no shell).
+///
+/// `run` must preserve leading blank rows (such as `run_program_outcome_raw`) so that rows in
+/// `PaneScreen::text` match tmux's `cursor_y`.
+pub fn look_at_tmux_pane_argv_with(
+    run: &impl Fn(&[&str]) -> Result<String, crate::infra::shell::ProgramError>,
+    socket: Option<&str>,
+    pane_id: &str,
+) -> Option<PaneScreen> {
+    let args = tmux_capture_args(socket, pane_id);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(&refs).ok()?;
+    if !out.contains(PANE_META_SEPARATOR) {
+        return None;
+    }
+    Some(parse_pane_screen(&out))
 }
 
 /// A tmux pane's screen, using `run` to capture.

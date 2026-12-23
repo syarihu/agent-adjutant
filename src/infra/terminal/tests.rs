@@ -2283,9 +2283,244 @@ fn a_capture_is_split_from_what_tmux_says_about_the_pane() {
     assert_eq!(screen.text, "one\ntwo");
     assert!(screen.in_mode);
     assert_eq!((screen.cursor_x, screen.cursor_y), (12, 3));
+    let tabbed = parse_pane_screen(&format!("one\ntwo\n{PANE_META_SEPARATOR}\t1\t12\t3\n"));
+    assert_eq!(tabbed, screen);
+    let empty_mode = parse_pane_screen(&format!("one\n{PANE_META_SEPARATOR}\t\t12\t3\n"));
+    assert!(!empty_mode.in_mode);
+    assert_eq!((empty_mode.cursor_x, empty_mode.cursor_y), (12, 3));
     let bare = parse_pane_screen("one");
     assert!(!bare.in_mode);
     assert_eq!(bare.text, "one");
+}
+
+#[test]
+fn tmux_capture_args_pass_both_commands_and_separator_without_a_shell() {
+    let meta_fmt = pane_meta_format();
+    assert_eq!(
+        tmux_capture_args(None, "%3"),
+        vec![
+            "-u",
+            "capture-pane",
+            "-p",
+            "-e",
+            "-J",
+            "-t",
+            "%3",
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            "%3",
+            meta_fmt.as_str(),
+        ]
+    );
+    assert_eq!(
+        tmux_capture_args(Some("  "), "%3"),
+        tmux_capture_args(None, "%3")
+    );
+    assert_eq!(
+        tmux_capture_args(Some("adj-test"), "%3"),
+        vec![
+            "-u",
+            "-L",
+            "adj-test",
+            "capture-pane",
+            "-p",
+            "-e",
+            "-J",
+            "-t",
+            "%3",
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            "%3",
+            meta_fmt.as_str(),
+        ]
+    );
+    let tricky_pane = "%3'; \"echo\" $(id)";
+    let by_path = tmux_capture_args(Some("/tmp/t.sock"), tricky_pane);
+    assert_eq!(
+        by_path,
+        vec![
+            "-u",
+            "-S",
+            "/tmp/t.sock",
+            "capture-pane",
+            "-p",
+            "-e",
+            "-J",
+            "-t",
+            tricky_pane,
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            tricky_pane,
+            meta_fmt.as_str(),
+        ]
+    );
+}
+
+#[test]
+fn parse_pane_screen_survives_separator_quotes_and_semicolons_in_screen() {
+    let body = format!(
+        "\n\x1b[2m❯ echo 'a'; \"b\"; {PANE_META_SEPARATOR}\t1\t99\t99\x1b[0m\n{PANE_META_SEPARATOR}\nline with ; and '\n"
+    );
+    let combined = format!("{body}{PANE_META_SEPARATOR}\t0\t4\t2\n");
+    let screen = parse_pane_screen(&combined);
+    assert_eq!(screen.text, body.trim_end());
+    assert!(!screen.in_mode);
+    assert_eq!((screen.cursor_x, screen.cursor_y), (4, 2));
+}
+
+#[test]
+fn parse_pane_screen_matches_all_pane_fixtures_in_single_call_format() {
+    let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/panes");
+    let mut count = 0;
+    for entry in std::fs::read_dir(fixtures_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("txt") {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let (body, meta) = raw.rsplit_once(PANE_META_SEPARATOR).unwrap();
+        let single_call = format!(
+            "{body}{PANE_META_SEPARATOR}\t{}\n",
+            meta.trim_matches(|c| c == '\r' || c == '\n')
+        );
+        assert_eq!(
+            parse_pane_screen(&single_call),
+            parse_pane_screen(&raw),
+            "fixture mismatch: {}",
+            path.display()
+        );
+        count += 1;
+    }
+    assert!(count > 0, "expected pane fixtures under src/fixtures/panes");
+}
+
+#[test]
+fn look_at_tmux_pane_argv_distinguishes_empty_screen_from_failures() {
+    use crate::infra::shell::ProgramError;
+
+    let empty = look_at_tmux_pane_argv_with(
+        &|_| Ok(format!("\n\n\n{PANE_META_SEPARATOR}\t0\t0\t0\n")),
+        None,
+        "%1",
+    );
+    assert_eq!(
+        empty,
+        Some(PaneScreen {
+            text: String::new(),
+            in_mode: false,
+            cursor_x: 0,
+            cursor_y: 0,
+        })
+    );
+
+    let gone = look_at_tmux_pane_argv_with(
+        &|_| Err(ProgramError::Failed("can't find pane: %1".to_string())),
+        None,
+        "%1",
+    );
+    assert_eq!(gone, None);
+
+    let no_server = look_at_tmux_pane_argv_with(
+        &|_| {
+            Err(ProgramError::Failed(
+                "no server running on /tmp/tmux-0/default".to_string(),
+            ))
+        },
+        None,
+        "%1",
+    );
+    assert_eq!(no_server, None);
+
+    let spawn_err = look_at_tmux_pane_argv_with(
+        &|_| Err(ProgramError::Spawn("No such file or directory".to_string())),
+        None,
+        "%1",
+    );
+    assert_eq!(spawn_err, None);
+
+    let missing_meta = look_at_tmux_pane_argv_with(&|_| Ok(String::new()), None, "%1");
+    assert_eq!(missing_meta, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn look_at_tmux_pane_argv_preserves_leading_blank_rows_and_passes_single_call_args() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let out_file = dir.path().join("combined.txt");
+    let args_file = dir.path().join("args.txt");
+    let stub = dir.path().join("fake-tmux");
+    let stub_script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexec cat {}\n",
+        sh_quote(&args_file.display().to_string()),
+        sh_quote(&out_file.display().to_string()),
+    );
+    std::fs::write(&stub, stub_script).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let stub_str = stub.display().to_string();
+
+    for (leading, cursor_y) in [(1usize, 2u32), (3usize, 4u32)] {
+        let combined = format!(
+            "{}  first\n> \n{PANE_META_SEPARATOR}\t0\t2\t{cursor_y}\n",
+            "\n".repeat(leading)
+        );
+        std::fs::write(&out_file, &combined).unwrap();
+
+        let screen = look_at_tmux_pane_argv_with(
+            &|args| crate::infra::shell::run_program_outcome_raw(&stub_str, args),
+            Some("adj-test"),
+            "%1';x",
+        )
+        .unwrap();
+        let rows: Vec<&str> = screen.text.lines().collect();
+        assert_eq!(rows.len(), leading + 2, "leading={leading}: {rows:?}");
+        assert_eq!(rows[leading], "  first", "leading={leading}: {rows:?}");
+        assert_eq!(rows[cursor_y as usize], ">", "leading={leading}: {rows:?}");
+        assert_eq!(
+            (screen.in_mode, screen.cursor_x, screen.cursor_y),
+            (false, 2, cursor_y)
+        );
+
+        let seen_args = std::fs::read_to_string(&args_file).unwrap();
+        let seen_lines: Vec<&str> = seen_args.lines().collect();
+        let meta_fmt = pane_meta_format();
+        assert_eq!(
+            seen_lines,
+            vec![
+                "-u",
+                "-L",
+                "adj-test",
+                "capture-pane",
+                "-p",
+                "-e",
+                "-J",
+                "-t",
+                "%1';x",
+                ";",
+                "display-message",
+                "-p",
+                "-t",
+                "%1';x",
+                meta_fmt.as_str(),
+            ]
+        );
+
+        // Trimming via run_program_outcome drops leading blank rows and shifts every row up.
+        let trimmed = look_at_tmux_pane_argv_with(
+            &|args| crate::infra::shell::run_program_outcome(&stub_str, args),
+            Some("adj-test"),
+            "%1';x",
+        )
+        .unwrap();
+        assert_eq!(trimmed.text.lines().nth(cursor_y as usize), None);
+    }
 }
 
 #[test]
