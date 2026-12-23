@@ -51,8 +51,12 @@ pub fn parent_of(pid: u32) -> Option<u32> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-/// The parent pid and command name of `pid`, from one `ps` call.
+/// The parent pid and command name of `pid`, read from the OS when available and falling back to
+/// one `ps` call.
 pub fn parent_and_comm(pid: u32) -> Option<(u32, String)> {
+    if let Some(info) = crate::infra::process::parent_and_comm(pid) {
+        return Some(info);
+    }
     let out = Command::new("ps")
         .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
         .output()
