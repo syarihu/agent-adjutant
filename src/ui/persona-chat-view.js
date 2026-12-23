@@ -162,6 +162,7 @@ function pcAnnounce(text) {
    another session's DOM. If an incremental read returns after its baseline was evicted or reset, discard and refetch from 0. */
 function pcFetch(key, sessionId, after) {
   if (pcInFlight.has(key)) return;
+  const shell = pcShell;
   pcInFlight.add(key);
   const token = (pcReqToken.get(key) || 0) + 1;
   pcReqToken.set(key, token);
@@ -215,6 +216,7 @@ function pcFetch(key, sessionId, after) {
     }
     pcCachePut(key, merged.state);
     if (!pcShell || pcShell.key !== key) return;
+    if (pcShell === shell) pcShell.confirmedTalk = merged.state.sessionId;
     if (merged.reset && after > 0) {
       pcRenderList();
       pcFetch(key, sessionId, 0);
@@ -254,6 +256,7 @@ function pcUnmountShell() {
     el.style.paddingTop = '';
   }
   pcShell = null;
+  pcPinsSync();
 }
 
 /* Unmounts the chat while keeping `pcClosedKey` and `pcLastKey` so a brief unavailability does not reopen a closed chat. */
@@ -361,6 +364,12 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
 
   const key = pcShell.key;
   const held = pcCacheGet(key);
+  if (pcAvail.s?.agentSession?.sessionId || pcAvail.s?.conversation) pcShell.confirmedTalk = null;
+  const pinKey = personaChatPinKey(pcShell.board, held.sessionId, pcAvail.s, pcShell.confirmedTalk);
+  if (pcShell.pinKey !== pinKey) {
+    pcShell.pinKey = pinKey;
+    pcShell.pins = pinKey ? pcReadPins(pinKey) : new Map();
+  }
   const nowSec = Math.floor(Date.now() / 1000);
   const rawPending = pcPending.get(key) || [];
   let acked = pcAcked.get(key);
@@ -374,6 +383,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   const me = personaChatMe(typeof work !== 'undefined' ? work?.doc : null, prefs.personaChatGithub, pcBadMeAvatars);
   const html = personaChatListHtml({
     entries: held.entries,
+    pins: pinKey ? pcShell.pins : null,
     pending: activePending,
     persona: pcAvail.persona,
     token: TOKEN,
@@ -384,6 +394,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     openTools: pcOpenTools.get(key) || new Set(),
   });
 
+  pcPinsSync();
   if (pcShell.listHtml === html) {
     if (forceScroll) {
       list.scrollTop = list.scrollHeight;
@@ -399,7 +410,8 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   const shouldStick = !preserveScroll && (forceScroll || pcShell.stickBottom || atBottom);
   const prevTop = list.scrollTop;
   const active = list.contains(document.activeElement) ? document.activeElement : null;
-  const focusSel = active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]` : null;
+  const focusSel = active?.dataset?.pcPin != null ? `[data-pc-pin="${CSS.escape(active.dataset.pcPin)}"]`
+    : active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]` : null;
 
   list.innerHTML = html;
   pcShell.listHtml = html;
@@ -486,6 +498,8 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       board,
       sessionId,
       draftKey: key,
+      pins: new Map(),
+      pinKey: null,
       name,
       listHtml: null,
       noticeHtml: null,
@@ -623,6 +637,12 @@ const personaChatSendSafely = () => personaChatSend()
       pcShell.stickBottom = true;
       pcShell.hasNew = false;
       jump.hidden = true;
+      return;
+    }
+    const pin = e.target.closest('[data-pc-pin]');
+    if (pin && pcShell?.pinKey) {
+      const entry = pcCacheGet(pcShell.key).entries.find(e => e.seq === Number(pin.dataset.pcPin));
+      if (entry) pcChangePin(entry, pin.getAttribute('aria-pressed') !== 'true');
       return;
     }
     const tools = e.target.closest('[data-pc-tools]');

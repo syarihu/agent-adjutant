@@ -25,8 +25,8 @@
 const SIDE_TOOLS = { strip: 40, rest: 240, wideRest: 360 };
 
 /* The strip's panels from the top, and so the digit of their shortcut. The order is fixed: a panel added later goes at the end (「質問と回答」, 「エミュレータ」, 「レポート」), and 「質問と回答」
-   stays the first. There are at most nine, the digits there are. 「Markdown」 is an optional panel (it has a button only while a file is open). */
-const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown'];
+   stays the first. There are at most nine, the digits there are. 「Markdown」 is an optional panel (it has a button only while a file is open), as is the pins panel while chatting or managing saved pins. */
+const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'pins'];
 
 /* The two layouts of a panel that opens several of one kind. A panel that does not has the first. */
 const SIDE_LAYOUTS = ['tabs', 'split'];

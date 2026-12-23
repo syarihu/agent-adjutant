@@ -95,6 +95,7 @@ pub(super) const UI_HTML: &str = concat!(
     include_str!("../../ui/emulator-side-view.js"),
     include_str!("../../ui/reports-side-view.js"),
     include_str!("../../ui/markdown-side-view.js"),
+    include_str!("../../ui/pins-side-view.js"),
     include_str!("../../ui/my-work-others-view.js"),
     include_str!("../../ui/pr-panel.js"),
     include_str!("../../ui/pr-dialog.js"),

@@ -167,8 +167,8 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     assert!(!UI_HTML.contains("data-wk-term-act=\"qa\""));
     assert!(!UI_HTML.contains("if (act === 'qa')"));
     // The panels are registered once each, in the strip's order, and 「質問と回答」 is the first.
-    // (「質問と回答」, 「レポート」 and the Markdown viewer register an object literal; 「エミュレータ」 registers its object by name.)
-    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 3);
+    // (「質問と回答」, 「レポート」, the Markdown viewer and pins register an object literal; 「エミュレータ」 registers its object by name.)
+    assert_eq!(UI_HTML.matches("= sideToolsRegister({").count(), 4);
     assert!(UI_HTML.contains("id: 'qa', icon: 'forum'"));
     assert!(UI_HTML.contains("id: 'reports', icon: 'description'"));
     assert!(at("const emuSide = ") < at("const rpSide = "));
@@ -176,7 +176,11 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     assert!(UI_HTML.contains("id: 'markdown', icon: 'article'"));
     assert!(at("const rpSide = ") < at("const mvSide = "));
     assert!(at(".wk-rp-list {") < at(".wk-mv-body {"));
-    assert!(UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown'];"));
+    assert!(UI_HTML.contains("id: 'pins', icon: 'push_pin'"));
+    assert!(at("const mvSide = ") < at("const pcPinsSide = "));
+    assert!(
+        UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'pins'];")
+    );
     // 「エミュレータ」 is the second: it registers its object by name after the first's, with the tabs frame loaded before it.
     assert_eq!(
         UI_HTML
