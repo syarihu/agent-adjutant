@@ -142,15 +142,269 @@ fn first_worktree_path(porcelain: &[u8]) -> Result<Option<String>, String> {
         })
 }
 
-/// How long a repository's `git worktree list` is reused for board reads before running git again.
+/// How long a repository's `git worktree list` is reused when its git metadata cannot be read or
+/// has an unexpected layout.
 ///
-/// The board page polls every 2 s, so a worktree list is at most one poll late, and the result
-/// is shared across boards and requests of the resident. A listing taken before this process
-/// last added or removed a worktree (`git::worktree_changes`) is not reused at all.
+/// The board page polls every 2 s, so this fallback keeps the previous 1-second reuse while a
+/// listing whose metadata snapshot is clean and unchanged stays cached up to
+/// `SHARED_WORKTREES_STAT_MAX_AGE`. A listing taken before this process last added or removed a
+/// worktree (`git::worktree_changes`) is not reused at all.
 pub(crate) const SHARED_WORKTREES_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// When a listing was taken, the count of worktree changes then, and the listing.
-type WorktreesEntry = (std::time::Instant, u64, Vec<Worktree>);
+/// Upper bound on reusing a cached `git worktree list` whose metadata snapshot is clean and
+/// unchanged, so a change the stamp check cannot see (such as `core.worktree` in `config` or a
+/// chained symbolic ref) corrects itself within a minute.
+pub(crate) const SHARED_WORKTREES_STAT_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(60);
+
+/// Maximum size accepted when reading a `.git` pointer file or `commondir` file.
+const GIT_POINTER_MAX_BYTES: usize = 8192;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorktreeEntryStamp {
+    head: crate::infra::fs::FileStamp,
+    gitdir: crate::infra::fs::FileStamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorktreesDirState {
+    dir: crate::infra::fs::FileStamp,
+    entries: Vec<(std::ffi::OsString, WorktreeEntryStamp)>,
+}
+
+/// Metadata snapshot of the files `git worktree list --porcelain -z` depends on.
+///
+/// `git_dir` and `common_dir` are checked by filesystem identity only, and individual
+/// `<common>/worktrees/<id>` directories are not stamped, so normal `git add`, `git commit`, and
+/// `git fetch` churn (`index.lock`, `FETCH_HEAD`, etc.) does not invalidate the cache.
+#[derive(Debug, Clone)]
+struct WorktreesSnapshot {
+    /// Stamp of `main/.git` when it is a pointer file (submodule or `--separate-git-dir`);
+    /// `None` when `main/.git` is a directory.
+    dot_git_file: Option<crate::infra::fs::FileStamp>,
+    git_dir_path: std::path::PathBuf,
+    git_dir: crate::infra::fs::FileStamp,
+    /// Stamp of `<git_dir>/commondir` when present as a regular file.
+    commondir: Option<crate::infra::fs::FileStamp>,
+    common_dir_path: std::path::PathBuf,
+    common_dir: crate::infra::fs::FileStamp,
+    common_head: crate::infra::fs::FileStamp,
+    /// `None` when `<common_dir>/worktrees` does not exist.
+    worktrees_dir: Option<WorktreesDirState>,
+    /// Whether every mutable file and directory stamp in this snapshot was already at least
+    /// `RACY_MARGIN` older than `observed_at` when captured.
+    clean: bool,
+}
+
+impl WorktreesSnapshot {
+    fn capture(
+        main: &Path,
+        observed_at: std::time::SystemTime,
+        margin: std::time::Duration,
+    ) -> Option<Self> {
+        use std::io::ErrorKind;
+
+        let dot_git = main.join(".git");
+        let dot_git_meta = std::fs::symlink_metadata(&dot_git).ok()?;
+        let (dot_git_file, git_dir_path, git_dir, mut clean) = if dot_git_meta.is_dir() {
+            let git_dir = crate::infra::fs::FileStamp::from_dir_metadata(&dot_git_meta)?;
+            (None, dot_git, git_dir, true)
+        } else if dot_git_meta.is_file() {
+            let stamp = crate::infra::fs::FileStamp::from_metadata(&dot_git_meta)?;
+            let target = read_git_pointer(&dot_git, main, Some("gitdir: "))?;
+            let git_dir_meta = std::fs::symlink_metadata(&target).ok()?;
+            let git_dir = crate::infra::fs::FileStamp::from_dir_metadata(&git_dir_meta)?;
+            (
+                Some(stamp),
+                target,
+                git_dir,
+                stamp.is_clean_at(observed_at, margin),
+            )
+        } else {
+            return None;
+        };
+
+        let commondir_path = git_dir_path.join("commondir");
+        let (commondir, common_dir_path, common_dir) =
+            match std::fs::symlink_metadata(&commondir_path) {
+                Err(e) if e.kind() == ErrorKind::NotFound => (None, git_dir_path.clone(), git_dir),
+                Ok(meta) if meta.is_file() => {
+                    let stamp = crate::infra::fs::FileStamp::from_metadata(&meta)?;
+                    let target = read_git_pointer(&commondir_path, &git_dir_path, None)?;
+                    let common_dir_meta = std::fs::symlink_metadata(&target).ok()?;
+                    let common_dir =
+                        crate::infra::fs::FileStamp::from_dir_metadata(&common_dir_meta)?;
+                    clean &= stamp.is_clean_at(observed_at, margin);
+                    (Some(stamp), target, common_dir)
+                }
+                _ => return None,
+            };
+
+        // Repositories using Git's reftable backend keep static stub `HEAD` files that do not
+        // change on branch switches or detaches; fail closed to the 1-second fallback.
+        match std::fs::symlink_metadata(common_dir_path.join("reftable")) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => return None,
+        }
+
+        let common_head = file_stamp_at(&common_dir_path.join("HEAD"))?;
+        clean &= common_head.is_clean_at(observed_at, margin);
+
+        let worktrees_path = common_dir_path.join("worktrees");
+        let worktrees_dir = match std::fs::symlink_metadata(&worktrees_path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Ok(meta) if meta.is_dir() => {
+                let dir = crate::infra::fs::FileStamp::from_dir_metadata(&meta)?;
+                clean &= dir.is_clean_at(observed_at, margin);
+                let mut entries = Vec::new();
+                for item in std::fs::read_dir(&worktrees_path).ok()? {
+                    let item = item.ok()?;
+                    let entry_path = item.path();
+                    let entry_meta = std::fs::symlink_metadata(&entry_path).ok()?;
+                    if !entry_meta.is_dir() {
+                        return None;
+                    }
+                    let head = file_stamp_at(&entry_path.join("HEAD"))?;
+                    let gitdir = file_stamp_at(&entry_path.join("gitdir"))?;
+                    clean &= head.is_clean_at(observed_at, margin)
+                        && gitdir.is_clean_at(observed_at, margin);
+                    entries.push((item.file_name(), WorktreeEntryStamp { head, gitdir }));
+                }
+                Some(WorktreesDirState { dir, entries })
+            }
+            _ => return None,
+        };
+
+        Some(Self {
+            dot_git_file,
+            git_dir_path,
+            git_dir,
+            commondir,
+            common_dir_path,
+            common_dir,
+            common_head,
+            worktrees_dir,
+            clean,
+        })
+    }
+
+    fn matches(&self, main: &Path) -> bool {
+        use std::io::ErrorKind;
+
+        let Ok(dot_git_meta) = std::fs::symlink_metadata(main.join(".git")) else {
+            return false;
+        };
+        match self.dot_git_file {
+            Some(expected) => {
+                if crate::infra::fs::FileStamp::from_metadata(&dot_git_meta) != Some(expected) {
+                    return false;
+                }
+                if !dir_identity_matches(&self.git_dir_path, &self.git_dir) {
+                    return false;
+                }
+            }
+            None => {
+                if !crate::infra::fs::FileStamp::from_dir_metadata(&dot_git_meta)
+                    .is_some_and(|s| s.same_identity(&self.git_dir))
+                {
+                    return false;
+                }
+            }
+        }
+
+        match (
+            &self.commondir,
+            std::fs::symlink_metadata(self.git_dir_path.join("commondir")),
+        ) {
+            (None, Err(e)) if e.kind() == ErrorKind::NotFound => {}
+            (Some(expected), Ok(meta))
+                if crate::infra::fs::FileStamp::from_metadata(&meta) == Some(*expected) => {}
+            _ => return false,
+        }
+
+        if self.common_dir_path != self.git_dir_path
+            && !dir_identity_matches(&self.common_dir_path, &self.common_dir)
+        {
+            return false;
+        }
+
+        if file_stamp_at(&self.common_dir_path.join("HEAD")) != Some(self.common_head) {
+            return false;
+        }
+
+        let worktrees_path = self.common_dir_path.join("worktrees");
+        match (
+            &self.worktrees_dir,
+            std::fs::symlink_metadata(&worktrees_path),
+        ) {
+            (None, Err(e)) if e.kind() == ErrorKind::NotFound => true,
+            (Some(expected), Ok(meta)) => {
+                if crate::infra::fs::FileStamp::from_dir_metadata(&meta) != Some(expected.dir) {
+                    return false;
+                }
+                let mut path = worktrees_path;
+                for (name, stamp) in &expected.entries {
+                    path.push(name);
+                    path.push("HEAD");
+                    if file_stamp_at(&path) != Some(stamp.head) {
+                        return false;
+                    }
+                    path.set_file_name("gitdir");
+                    if file_stamp_at(&path) != Some(stamp.gitdir) {
+                        return false;
+                    }
+                    path.pop();
+                    path.pop();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+fn file_stamp_at(path: &Path) -> Option<crate::infra::fs::FileStamp> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    crate::infra::fs::FileStamp::from_metadata(&meta)
+}
+
+fn dir_identity_matches(path: &Path, expected: &crate::infra::fs::FileStamp) -> bool {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .and_then(|meta| crate::infra::fs::FileStamp::from_dir_metadata(&meta))
+        .is_some_and(|stamp| stamp.same_identity(expected))
+}
+
+fn read_git_pointer(
+    file_path: &Path,
+    base_dir: &Path,
+    prefix: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let crate::infra::fs::RegularFile::Text(text) =
+        crate::infra::fs::read_regular_utf8(file_path, GIT_POINTER_MAX_BYTES)
+    else {
+        return None;
+    };
+    let rest = match prefix {
+        Some(p) => text.strip_prefix(p)?,
+        None => text.as_str(),
+    };
+    let trimmed = rest.strip_suffix('\n').unwrap_or(rest);
+    let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
+    if trimmed.trim().is_empty() || trimmed.contains(['\n', '\r', '\0']) {
+        return None;
+    }
+    Some(base_dir.join(trimmed))
+}
+
+/// Cached listing with when it was taken, the count of worktree changes then, and its metadata
+/// snapshot (when the layout could be read).
+struct WorktreesEntry {
+    at: std::time::Instant,
+    taken_under: u64,
+    snapshot: Option<WorktreesSnapshot>,
+    list: Vec<Worktree>,
+}
 type WorktreesCache = std::sync::Mutex<
     Option<
         std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<Option<WorktreesEntry>>>>,
@@ -212,25 +466,32 @@ pub fn worktrees(main: &str) -> Result<Vec<Worktree>, String> {
     parse_worktrees(&out.stdout).map_err(|e| format!("cannot list the worktrees of {main}: {e}"))
 }
 
-/// `worktrees`, reusing a process-wide entry per `main` for `SHARED_WORKTREES_MAX_AGE`.
+/// `worktrees`, reusing a process-wide entry per `main` while its git metadata snapshot stays
+/// clean and unchanged (up to `SHARED_WORKTREES_STAT_MAX_AGE`), or for `SHARED_WORKTREES_MAX_AGE`
+/// when metadata cannot be read or has an unexpected layout.
 ///
 /// For board reads only; commands that act on worktrees (remove, list, jules prepare, task
-/// collect, branch_prs) keep calling `worktrees` for a fresh answer. The page polls every 2 s,
-/// so the listing is at most one poll late and shared across boards and requests of the
-/// resident.
+/// collect, branch_prs) keep calling `worktrees` for a fresh answer.
 pub fn worktrees_shared(main: &str) -> Result<Vec<Worktree>, String> {
     worktrees_shared_from(
         &SHARED_WORKTREES,
         main,
         std::time::Instant::now(),
         crate::infra::git::worktree_changes(),
+        || {
+            WorktreesSnapshot::capture(
+                Path::new(main),
+                std::time::SystemTime::now(),
+                crate::infra::fs::RACY_MARGIN,
+            )
+        },
         || worktrees(main),
     )
 }
 
-/// Reads `main`'s worktree list from `cache`, refreshing it with `fetch` if absent or at least
-/// `SHARED_WORKTREES_MAX_AGE` old at `now`, or taken under another count of worktree changes
-/// than `changes`: a board that just removed a worktree must not list it again on its next read.
+/// Reads `main`'s worktree list from `cache`, refreshing it with `fetch` when absent, invalidated
+/// by `changes`, older than the applicable max age, racy at snapshot time, or whose git metadata
+/// no longer matches the snapshot.
 ///
 /// A per-key lock is held while `fetch` runs so concurrent callers for the same repository wait
 /// for one git call while different repositories run in parallel. Errors are not cached.
@@ -239,6 +500,7 @@ fn worktrees_shared_from(
     main: &str,
     now: std::time::Instant,
     changes: u64,
+    snapshot: impl FnOnce() -> Option<WorktreesSnapshot>,
     fetch: impl FnOnce() -> Result<Vec<Worktree>, String>,
 ) -> Result<Vec<Worktree>, String> {
     let slot = {
@@ -250,14 +512,31 @@ fn worktrees_shared_from(
         )
     };
     let mut entry = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, taken_under, list)) = entry.as_ref()
-        && *taken_under == changes
-        && now.saturating_duration_since(*at) < SHARED_WORKTREES_MAX_AGE
+    if let Some(cached) = entry.as_ref()
+        && cached.taken_under == changes
     {
-        return Ok(list.clone());
+        let reusable = match cached.snapshot.as_ref() {
+            Some(snap) => {
+                snap.clean
+                    && now.saturating_duration_since(cached.at) < SHARED_WORKTREES_STAT_MAX_AGE
+                    && snap.matches(Path::new(main))
+            }
+            None => now.saturating_duration_since(cached.at) < SHARED_WORKTREES_MAX_AGE,
+        };
+        if reusable {
+            return Ok(cached.list.clone());
+        }
     }
+    // Capture the metadata snapshot before running git so any change made while git runs causes
+    // a mismatch on the next read rather than caching a stale list under a newer stamp.
+    let snap = snapshot();
     let list = fetch()?;
-    *entry = Some((now, changes, list.clone()));
+    *entry = Some(WorktreesEntry {
+        at: now,
+        taken_under: changes,
+        snapshot: snap,
+        list: list.clone(),
+    });
     Ok(list)
 }
 

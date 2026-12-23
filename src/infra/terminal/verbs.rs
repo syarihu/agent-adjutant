@@ -185,13 +185,17 @@ const TMUX_REQUIRED: &str = "tmux is required to open a tab and was not found: i
 
 /// Whether `tmux -V` runs and succeeds.
 fn tmux_runs() -> bool {
-    std::process::Command::new("tmux")
-        .arg("-V")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    crate::infra::shell::run_resolved(
+        "tmux",
+        |cmd| {
+            cmd.arg("-V")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        },
+        std::process::Command::status,
+    )
+    .is_ok_and(|status| status.success())
 }
 
 /// Refuse when `tmux` cannot be run, for a caller that has to know before it does something

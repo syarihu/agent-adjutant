@@ -2,10 +2,14 @@ use super::*;
 
 /// The controlling terminal of a process, as `ttys004`. `None` means it has none.
 pub fn tty_of(pid: u32) -> Option<String> {
-    let out = Command::new("ps")
-        .args(["-o", "tty=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
+    let out = crate::infra::shell::run_resolved(
+        "ps",
+        |cmd| {
+            cmd.args(["-o", "tty=", "-p", &pid.to_string()]);
+        },
+        Command::output,
+    )
+    .ok()?;
     tty_in(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -44,10 +48,14 @@ pub fn own_tty() -> Option<String> {
 }
 
 pub fn parent_of(pid: u32) -> Option<u32> {
-    let out = Command::new("ps")
-        .args(["-o", "ppid=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
+    let out = crate::infra::shell::run_resolved(
+        "ps",
+        |cmd| {
+            cmd.args(["-o", "ppid=", "-p", &pid.to_string()]);
+        },
+        Command::output,
+    )
+    .ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
@@ -57,10 +65,14 @@ pub fn parent_and_comm(pid: u32) -> Option<(u32, String)> {
     if let Some(info) = crate::infra::process::parent_and_comm(pid) {
         return Some(info);
     }
-    let out = Command::new("ps")
-        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
+    let out = crate::infra::shell::run_resolved(
+        "ps",
+        |cmd| {
+            cmd.args(["-o", "ppid=,comm=", "-p", &pid.to_string()]);
+        },
+        Command::output,
+    )
+    .ok()?;
     out.status
         .success()
         .then(|| parse_ppid_comm(&String::from_utf8_lossy(&out.stdout)))
