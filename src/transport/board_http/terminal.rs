@@ -507,13 +507,13 @@ mod imp {
         }
 
         /// Register `name` watching `window` on `socket`, starting the shared watcher thread if
-        /// none is running.
+        /// none is running. Returns an error and rolls back registration if thread startup fails.
         pub(super) fn watch(
             &self,
             socket: Option<&str>,
             name: String,
             window: String,
-        ) -> WatchGuard {
+        ) -> std::io::Result<WatchGuard> {
             let socket = terminal::normalize_socket(socket);
             let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
             let id = state.next_id;
@@ -531,15 +531,16 @@ mod imp {
                     .name("board-terminal-watch".to_string())
                     .spawn(move || run_watch_loop(&inner))
                 {
+                    state.entries.retain(|entry| entry.id != id);
                     state.running = false;
-                    eprintln!("adj server: cannot start board terminal watcher: {e}");
+                    return Err(e);
                 }
             }
             drop(state);
-            WatchGuard {
+            Ok(WatchGuard {
                 inner: Arc::clone(&self.inner),
                 id,
-            }
+            })
         }
 
         #[cfg(test)]
@@ -591,6 +592,15 @@ mod imp {
 
     fn sweep_once(inner: &WatchInner, by_socket: BTreeMap<Option<String>, Vec<WatchEntry>>) {
         for (socket, entries) in by_socket {
+            if inner
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entries
+                .is_empty()
+            {
+                return;
+            }
             let Ok(windows) = (inner.list_windows)(socket.as_deref()) else {
                 continue;
             };
@@ -642,6 +652,30 @@ mod imp {
             window,
             _open,
         } = attached;
+        // The client is shown one window. If it goes (the agent exited), tmux would move the
+        // client on to another window of the group and what is typed next would reach another
+        // agent — so the terminal ends instead. Polled from one shared thread rather than hooked:
+        // see `terminal::board_list_windows_args`.
+        // Register before spawning `pump` or reading input so a watcher startup failure closes
+        // the relay without ever forwarding input to an unwatched window.
+        let watch =
+            match shared_watcher().watch(_release.socket.as_deref(), _release.name.clone(), window)
+            {
+                Ok(watch) => watch,
+                Err(e) => {
+                    let _ = send(
+                        &wire,
+                        &ws::encode_close(
+                            CLOSE_TMUX_FAILED,
+                            &format!("cannot watch tmux window: {e}"),
+                        ),
+                    );
+                    pty.shutdown(Duration::from_secs(1));
+                    refuse_gracefully(&wire, &mut reader);
+                    return Ok(());
+                }
+            };
+
         let mut master = pty.reader()?;
         // Set once the connection's side has sent its own close frame, so that the client going
         // away afterwards is not announced a second time.
@@ -664,13 +698,6 @@ mod imp {
                 }
             })
         };
-
-        // The client is shown one window. If it goes (the agent exited), tmux would move the
-        // client on to another window of the group and what is typed next would reach another
-        // agent — so the terminal ends instead. Polled from one shared thread rather than hooked:
-        // see `terminal::board_list_windows_args`.
-        let watch =
-            shared_watcher().watch(_release.socket.as_deref(), _release.name.clone(), window);
 
         let mut decoder = ws::Decoder::new();
         let mut buf = [0u8; 16 * 1024];
@@ -843,8 +870,12 @@ mod tests {
             },
         );
 
-        let _a = watcher.watch(Some("sock"), "adjboard-1-1".to_string(), "@1".to_string());
-        let _b = watcher.watch(Some(" sock "), "adjboard-1-2".to_string(), "@2".to_string());
+        let _a = watcher
+            .watch(Some("sock"), "adjboard-1-1".to_string(), "@1".to_string())
+            .unwrap();
+        let _b = watcher
+            .watch(Some(" sock "), "adjboard-1-2".to_string(), "@2".to_string())
+            .unwrap();
 
         let calls_at_first_detach = detach_rx
             .recv_timeout(std::time::Duration::from_secs(2))
@@ -898,9 +929,15 @@ mod tests {
             Arc::new(|_, _| panic!("should not detach live windows")),
         );
 
-        let _default = watcher.watch(None, "adjboard-1".to_string(), "@1".to_string());
-        let _blank = watcher.watch(Some("   "), "adjboard-2".to_string(), "@2".to_string());
-        let _other = watcher.watch(Some("other"), "adjboard-3".to_string(), "@3".to_string());
+        let _default = watcher
+            .watch(None, "adjboard-1".to_string(), "@1".to_string())
+            .unwrap();
+        let _blank = watcher
+            .watch(Some("   "), "adjboard-2".to_string(), "@2".to_string())
+            .unwrap();
+        let _other = watcher
+            .watch(Some("other"), "adjboard-3".to_string(), "@3".to_string())
+            .unwrap();
 
         let seen = tick_rx
             .recv_timeout(std::time::Duration::from_secs(2))
@@ -935,13 +972,19 @@ mod tests {
             },
         );
 
-        let _flaky = watcher.watch(
-            Some("flaky"),
-            "adjboard-flaky".to_string(),
-            "@1".to_string(),
-        );
-        let _absent = watcher.watch(Some("ok"), "adjboard-absent".to_string(), "@1".to_string());
-        let _gone = watcher.watch(Some("gone"), "adjboard-gone".to_string(), "@1".to_string());
+        let _flaky = watcher
+            .watch(
+                Some("flaky"),
+                "adjboard-flaky".to_string(),
+                "@1".to_string(),
+            )
+            .unwrap();
+        let _absent = watcher
+            .watch(Some("ok"), "adjboard-absent".to_string(), "@1".to_string())
+            .unwrap();
+        let _gone = watcher
+            .watch(Some("gone"), "adjboard-gone".to_string(), "@1".to_string())
+            .unwrap();
 
         wait_until("gone detach", || detached.lock().unwrap().len() == 1);
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -981,7 +1024,9 @@ mod tests {
             },
         );
 
-        let _guard = watcher.watch(None, "adjboard-1-1".to_string(), "@1".to_string());
+        let _guard = watcher
+            .watch(None, "adjboard-1-1".to_string(), "@1".to_string())
+            .unwrap();
         wait_until("detach retry succeeds", || {
             detach_calls.load(Ordering::SeqCst) == 2 && !watcher.is_running()
         });
@@ -1014,12 +1059,16 @@ mod tests {
             },
         );
 
-        let guard = watcher.watch(None, "adjboard-1".to_string(), "@1".to_string());
+        let guard = watcher
+            .watch(None, "adjboard-1".to_string(), "@1".to_string())
+            .unwrap();
         drop(guard);
         wait_until("idle watcher stops", || !watcher.is_running());
         assert_eq!(list_calls.load(Ordering::SeqCst), 0);
 
-        let _second = watcher.watch(None, "adjboard-2".to_string(), "@1".to_string());
+        let _second = watcher
+            .watch(None, "adjboard-2".to_string(), "@1".to_string())
+            .unwrap();
         wait_until("restarted watcher detaches", || {
             detached.load(Ordering::SeqCst) == 1 && !watcher.is_running()
         });
@@ -1049,7 +1098,9 @@ mod tests {
             },
         );
 
-        let guard = watcher.watch(None, "adjboard-1".to_string(), "@1".to_string());
+        let guard = watcher
+            .watch(None, "adjboard-1".to_string(), "@1".to_string())
+            .unwrap();
         entered_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("list_windows entered");
@@ -1057,5 +1108,44 @@ mod tests {
         let _ = release_tx.send(());
         wait_until("watcher exits after drop", || !watcher.is_running());
         assert_eq!(detached.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn shared_watcher_stops_sweep_after_last_guard_drops() {
+        use std::sync::{Arc, Mutex};
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let listed = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let watcher = WindowWatcher::new(
+            std::time::Duration::from_millis(10),
+            {
+                let listed = Arc::clone(&listed);
+                Arc::new(move |socket| {
+                    listed.lock().unwrap().push(socket.map(str::to_string));
+                    if socket == Some("a") {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.lock().unwrap().recv();
+                    }
+                    Ok(Default::default())
+                })
+            },
+            Arc::new(|_, _| Ok(())),
+        );
+
+        let a = watcher
+            .watch(Some("a"), "adjboard-a".to_string(), "@1".to_string())
+            .unwrap();
+        let b = watcher
+            .watch(Some("b"), "adjboard-b".to_string(), "@1".to_string())
+            .unwrap();
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("first socket entered");
+        drop(a);
+        drop(b);
+        let _ = release_tx.send(());
+        wait_until("watcher exits after drop", || !watcher.is_running());
+        assert_eq!(*listed.lock().unwrap(), vec![Some("a".to_string())]);
     }
 }

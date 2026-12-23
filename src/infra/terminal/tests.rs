@@ -1706,6 +1706,13 @@ fn socket_arguments_follow_the_prefix_rule() {
         ["-S", "/tmp/t/default"]
     );
     assert_eq!(tmux_socket_args(Some("adj-test")), ["-L", "adj-test"]);
+    assert_eq!(tmux_socket_args(Some(" adj-test ")), ["-L", "adj-test"]);
+    assert_eq!(tmux_cmd_prefix(Some(" adj-test ")), "tmux -L adj-test");
+    assert_eq!(
+        tmux_cmd_prefix(Some(" /tmp/t/default ")),
+        "tmux -S /tmp/t/default"
+    );
+    assert_eq!(tmux_cmd_prefix(Some("  ")), "tmux");
     assert!(tmux_socket_args(None).is_empty());
     assert!(tmux_socket_args(Some("  ")).is_empty());
 }
