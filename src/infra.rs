@@ -22,6 +22,7 @@ pub mod http;
 pub mod ide;
 pub mod notify;
 pub mod paths;
+pub mod process;
 pub mod protobuf;
 #[cfg(unix)]
 pub mod pty;
