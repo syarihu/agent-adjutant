@@ -24,11 +24,14 @@ pub(super) enum Presence {
     Unknown,
 }
 
-pub(super) fn presence(worktree: &Path) -> Presence {
-    match registry::read_worker(worktree) {
+fn presence_from_worker(
+    table: &ProcessTable,
+    worker: registry::Recorded<registry::WorkerIdentity>,
+) -> Presence {
+    match worker {
         registry::Recorded::Absent => Presence::Gone,
         registry::Recorded::Unreadable => Presence::Unknown,
-        registry::Recorded::Found(worker) => match registry::worker_liveness(&worker) {
+        registry::Recorded::Found(worker) => match registry::worker_liveness_with(table, &worker) {
             registry::Liveness::Alive => Presence::Present,
             registry::Liveness::Gone => Presence::Gone,
             registry::Liveness::CannotTell => Presence::Unknown,
@@ -36,11 +39,18 @@ pub(super) fn presence(worktree: &Path) -> Presence {
     }
 }
 
-/// Whether the worker of `worktree` is positively known to be there: what `request_checkpoint`
-/// asks, which the board's own `present` (true for any live pid whose start time was not
-/// recorded) does not settle.
-pub fn worker_confirmed_present(worktree: &Path) -> bool {
-    presence(worktree) == Presence::Present
+pub(super) fn presence(worktree: &Path) -> Presence {
+    presence_from_worker(&ProcessTable::each(), registry::read_worker(worktree))
+}
+
+/// Whether the worker named by `record` is positively known to be there, from the process table
+/// and worker record the caller already has. The board's own `present` (true for any live pid
+/// whose start time was not recorded) does not settle this.
+pub fn worker_confirmed_present_with(
+    table: &ProcessTable,
+    record: registry::Recorded<&registry::WorkerRecord>,
+) -> bool {
+    presence_from_worker(table, registry::worker_identity_of(record)) == Presence::Present
 }
 
 /// Whether the session saved in `worktree` is one a new session can be started from for the
@@ -55,12 +65,28 @@ pub fn saved_session_fits(worktree: &Path, task_id: &str) -> bool {
     if saved.task.as_deref() != Some(task_id) {
         return false;
     }
+    let record = registry::read_worker_record(worktree);
+    saved_session_fits_records(Some(&saved), record.as_ref(), task_id)
+}
+
+/// `saved_session_fits`, from the saved session and worker record the caller already has.
+pub fn saved_session_fits_records(
+    saved: Option<&registry::SavedSession>,
+    record: registry::Recorded<&registry::WorkerRecord>,
+    task_id: &str,
+) -> bool {
+    let Some(saved) = saved else {
+        return false;
+    };
+    if saved.task.as_deref() != Some(task_id) {
+        return false;
+    }
     let clean = |hub: Option<&str>| {
         hub.map(str::trim)
             .filter(|hub| !hub.is_empty())
             .map(str::to_string)
     };
-    match registry::read_worker_record(worktree) {
+    match record {
         registry::Recorded::Found(record) => {
             clean(record.hub.as_deref()) == clean(saved.hub.as_deref())
         }

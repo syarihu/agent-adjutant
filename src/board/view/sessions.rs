@@ -676,12 +676,8 @@ struct WorkerSource {
     worktree: String,
     branch: Option<String>,
     status: crate::registry::WorkerStatus,
-    record: Option<crate::registry::WorkerRecord>,
-    conversation: Option<String>,
-    model_fallback: Option<String>,
-    /// The agent and runner template the saved session was started on.
-    saved_agent: Option<String>,
-    saved_runner: Option<String>,
+    record: crate::registry::Recorded<crate::registry::WorkerRecord>,
+    saved_session: Option<crate::registry::SavedSession>,
     title_fallback: Option<String>,
     task: Option<String>,
 }
@@ -708,11 +704,9 @@ fn worker_sessions(
         }
         let (status, branch) = worker_data(index, path);
         let wt_path = Path::new(path);
-        let record = match crate::registry::read_worker_record(wt_path) {
-            crate::registry::Recorded::Found(record) => Some(record),
-            _ => None,
-        };
+        let record = crate::registry::read_worker_record(wt_path);
         let saved_session = crate::registry::worker_session(wt_path);
+        let title_fallback = saved_session.as_ref().and_then(|s| s.title.clone());
         sessions.push(worker_session(
             poll,
             WorkerSource {
@@ -721,15 +715,8 @@ fn worker_sessions(
                 branch,
                 status,
                 record,
-                conversation: saved_session.as_ref().map(|s| s.session_id.clone()),
-                model_fallback: saved_session.as_ref().and_then(|s| s.model.clone()),
-                saved_agent: saved_session
-                    .as_ref()
-                    .and_then(|s| s.agent().map(str::to_string)),
-                saved_runner: saved_session
-                    .as_ref()
-                    .and_then(|s| s.runner().map(str::to_string)),
-                title_fallback: saved_session.and_then(|s| s.title),
+                saved_session,
+                title_fallback,
                 task: crate::registry::worker_task(wt_path),
             },
         ));
@@ -747,20 +734,24 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         branch,
         status,
         record,
-        conversation,
-        model_fallback,
-        saved_agent,
-        saved_runner,
+        saved_session,
         title_fallback,
         task,
     } = source;
+    let record_found = match &record {
+        crate::registry::Recorded::Found(record) => Some(record),
+        crate::registry::Recorded::Absent | crate::registry::Recorded::Unreadable => None,
+    };
+    let conversation = saved_session.as_ref().map(|s| s.session_id.clone());
+    let model_fallback = saved_session.as_ref().and_then(|s| s.model.as_deref());
+    let saved_agent = saved_session.as_ref().and_then(|s| s.agent());
+    let saved_runner = saved_session.as_ref().and_then(|s| s.runner());
     let hub_key = crate::registry::worker_hub_key(Path::new(&worktree));
     let parent_hub = parent_hub_id(repo, hubs, hub_key.as_deref());
-    let started_at = record.as_ref().and_then(|r| r.started_at.clone());
+    let started_at = record_found.and_then(|r| r.started_at.clone());
 
     let terminal = poll.terminal(
-        record
-            .as_ref()
+        record_found
             .and_then(crate::registry::WorkerRecord::terminal)
             .as_ref(),
         status.pid,
@@ -771,13 +762,13 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         crate::registry::AgentIdentity {
             session_id: conversation.as_deref(),
             pid: status.pid,
-            ps_started: record.as_ref().and_then(|r| r.ps_started.as_deref()),
+            ps_started: record_found.and_then(|r| r.ps_started.as_deref()),
         },
     );
     let agent = resolve_session_agent(
         ledger_agent.as_deref(),
-        record.as_ref().and_then(|r| r.agent()),
-        saved_agent.as_deref(),
+        record_found.and_then(|r| r.agent()),
+        saved_agent,
         &poll.worker_agent,
     );
     let line = poll.last_line(false, &terminal, &agent, status.present, last_activity_at);
@@ -793,10 +784,10 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
     });
     let model = resolve_session_model(
         agent_session.as_ref(),
-        model_fallback.as_deref(),
+        model_fallback,
         resolve_runner_model(
-            record.as_ref().and_then(|r| r.runner()),
-            saved_runner.as_deref(),
+            record_found.and_then(|r| r.runner()),
+            saved_runner,
             poll.worker_model.as_deref(),
         )
         .as_deref(),
@@ -821,6 +812,8 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         task.as_deref(),
         hub_key.as_deref(),
         status.present,
+        record.as_ref(),
+        saved_session.as_ref(),
         agent_session.as_ref(),
     );
     let prompt = poll.prompt(
@@ -861,7 +854,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         uncommitted,
         unpushed,
         uncommitted_error,
-        cleanup_kept_at: record.as_ref().and_then(|r| r.cleanup_kept_at),
+        cleanup_kept_at: record_found.and_then(|r| r.cleanup_kept_at),
         branch_pr,
         branch_pr_error,
         checkpoint,
@@ -872,33 +865,40 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
 /// button the action would refuse (`canResume` does the same for resuming). `None` when there is
 /// nothing to offer and nothing to show. Only the resident server acts on a session, so a board a
 /// hub serves offers nothing.
+#[allow(clippy::too_many_arguments)]
 fn session_checkpoint(
     poll: &Poll,
     worktree: &str,
     task_id: Option<&str>,
     hub_key: Option<&str>,
     present: bool,
+    record: crate::registry::Recorded<&crate::registry::WorkerRecord>,
+    saved_session: Option<&crate::registry::SavedSession>,
     agent_session: Option<&board::SessionAgentState>,
 ) -> Option<board::SessionCheckpoint> {
     if !poll.server.resident {
         return None;
     }
     let slug = crate::kernel::identity::slug_for(&poll.server.ctx.repo.nwo, hub_key);
-    let record = task::get(&poll.gates.state_dir, &slug, task_id?).ok()?;
+    let task_record = task::get(&poll.gates.state_dir, &slug, task_id?).ok()?;
     checkpoint_offer(
         poll.server.resident,
-        record.checkpoint.as_ref(),
+        task_record.checkpoint.as_ref(),
         Path::new(worktree),
         present,
         // `present` is true for any live pid; the request needs the worker known to be there.
-        present && crate::lifecycle::worker::worker_confirmed_present(Path::new(worktree)),
+        present
+            && crate::lifecycle::worker::worker_confirmed_present_with(
+                poll.listing.processes,
+                record,
+            ),
         agent_session
             .and_then(|row| row.session_id.as_deref())
             .is_some_and(|id| !id.is_empty()),
         // The session is started again from the saved one's hub, task and model: with none
         // saved, closing would lose the conversation with no way back from the note.
         task_id.is_some_and(|id| {
-            crate::lifecycle::worker::saved_session_fits(Path::new(worktree), id)
+            crate::lifecycle::worker::saved_session_fits_records(saved_session, record, id)
         }),
         board::checkpoint_close_refusal(poll.settings).is_none(),
         board::checkpoint_start_refusal(poll.settings).is_none(),
@@ -961,9 +961,10 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
         crate::registry::read_worker_record(main),
         crate::registry::worker_session(main),
     ) {
-        (crate::registry::Recorded::Found(record), saved) => {
+        (crate::registry::Recorded::Found(record), saved_session) => {
             let status = crate::registry::worker_status_with(poll.listing.processes, main);
             let branch = poll.listing.main_branch.clone();
+            let task = record.task.clone();
             Some(worker_session(
                 poll,
                 WorkerSource {
@@ -972,21 +973,22 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                     branch,
                     status,
                     // The raw task, not `worker_task`'s trimmed one.
-                    task: record.task.clone(),
-                    record: Some(record),
-                    conversation: saved.as_ref().map(|s| s.session_id.clone()),
-                    model_fallback: saved.as_ref().and_then(|s| s.model.clone()),
-                    saved_agent: saved.as_ref().and_then(|s| s.agent().map(str::to_string)),
-                    saved_runner: saved.as_ref().and_then(|s| s.runner().map(str::to_string)),
+                    task,
+                    record: crate::registry::Recorded::Found(record),
+                    saved_session,
                     // The main checkout's title is its status's alone.
                     title_fallback: None,
                 },
             ))
         }
-        (_, saved) => {
+        (record, saved_session) => {
             // A kept Codex log keeps the slot visible but cannot enable resume.
-            let conversation = saved.as_ref().map(|s| s.session_id.clone());
-            let saved = saved.or_else(|| crate::registry::worker_talk(main))?;
+            let conversation = saved_session.as_ref().map(|s| s.session_id.clone());
+            let talk = saved_session
+                .is_none()
+                .then(|| crate::registry::worker_talk(main))
+                .flatten();
+            let saved = saved_session.as_ref().or(talk.as_ref())?;
             let parent_hub = parent_hub_id(repo, hubs, saved.hub.as_deref());
             let terminal = poll.terminal(None, None);
             let (last_activity_at, attached) = poll.tmux_activity(&terminal);
@@ -1010,6 +1012,8 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 saved.task.as_deref(),
                 saved.hub.as_deref(),
                 false,
+                record.as_ref(),
+                saved_session.as_ref(),
                 None,
             );
             Some(board::Session {
@@ -1023,8 +1027,8 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 key: None,
                 worktree: repo.main.clone(),
                 branch: poll.listing.main_branch.clone(),
-                task: saved.task,
-                title: saved.title,
+                task: saved.task.clone(),
+                title: saved.title.clone(),
                 task_title,
                 present: false,
                 stale: false,
@@ -1470,5 +1474,352 @@ mod tests {
         assert!(should_read_prompt(Agent::Claude, Some("waiting")));
         assert!(!should_read_prompt(Agent::Claude, Some("running")));
         assert!(!should_read_prompt(Agent::Claude, None));
+    }
+
+    struct CheckpointFixture {
+        _sandbox: crate::testing::Sandbox,
+        wt: tempfile::TempDir,
+        server: Server,
+        settings: crate::kernel::config::Settings,
+        task_id: String,
+    }
+
+    fn checkpoint_fixture(checkpoint: Option<task::Checkpoint>) -> CheckpointFixture {
+        let sandbox = crate::testing::Sandbox::empty();
+        let wt = tempfile::tempdir().unwrap();
+        let slug = crate::kernel::identity::slug_for("acme/widget", None);
+        let repo = crate::kernel::identity::RepoInfo {
+            main: wt.path().to_string_lossy().to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            hub_name: format!("adjutant-{slug}"),
+            slug,
+            nwo_source: "dirname",
+        };
+        let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+        let task_id = "task-1".to_string();
+        let mut record = task::Task::new(
+            task_id.clone(),
+            task::Kind::Start,
+            "Test task".to_string(),
+            task::DoneWhen::Pr,
+            "20260101T000000Z",
+        );
+        record.checkpoint = checkpoint;
+        let task_dir = task::dir(&ctx.state, &ctx.repo.slug);
+        std::fs::create_dir_all(&task_dir).unwrap();
+        std::fs::write(
+            task_dir.join(format!("{task_id}.json")),
+            serde_json::to_string(&record).unwrap(),
+        )
+        .unwrap();
+        let mut settings = crate::kernel::config::Settings::default();
+        settings.terminal.preset = Some("tmux".to_string());
+        let server = Server {
+            ctx,
+            token: String::new(),
+            port: 0,
+            resident: true,
+            jules: Default::default(),
+            hub_titles: Default::default(),
+            last_lines: Default::default(),
+            prompts: Default::default(),
+            diffs: Default::default(),
+            machine: Default::default(),
+            terminals: Default::default(),
+            pr_poll: None,
+            waits: Default::default(),
+        };
+        CheckpointFixture {
+            _sandbox: sandbox,
+            wt,
+            server,
+            settings,
+            task_id,
+        }
+    }
+
+    fn worker_record(
+        pid: u64,
+        ps_started: Option<&str>,
+        hub: Option<&str>,
+    ) -> crate::registry::WorkerRecord {
+        crate::registry::WorkerRecord {
+            pid: Some(pid),
+            title: None,
+            started_at: None,
+            ps_started: ps_started.map(str::to_string),
+            hub: hub.map(str::to_string),
+            task: Some("task-1".to_string()),
+            phase: None,
+            phase_at: None,
+            cleanup_kept_at: None,
+            phases: None,
+            other: serde_json::Map::new(),
+        }
+    }
+
+    fn saved_session(task: Option<&str>, hub: Option<&str>) -> crate::registry::SavedSession {
+        crate::registry::SavedSession {
+            session_id: "sess-1".to_string(),
+            hub: hub.map(str::to_string),
+            nwo: None,
+            hub_name: None,
+            title: None,
+            task: task.map(str::to_string),
+            saved_at: None,
+            model: None,
+            other: serde_json::Map::new(),
+        }
+    }
+
+    fn agent_row() -> board::SessionAgentState {
+        board::SessionAgentState {
+            session_id: Some("sess-1".to_string()),
+            status: None,
+            pending: None,
+            updated_at: None,
+            last_event_at: None,
+            activity: None,
+            request: None,
+            model: None,
+            context_percent: None,
+            last_message: None,
+            last_message_at: None,
+            last_prompt_at: None,
+            subagents: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn poll_with<'a>(
+        f: &'a CheckpointFixture,
+        processes: &'a crate::registry::ProcessTable,
+    ) -> Poll<'a> {
+        Poll {
+            server: &f.server,
+            settings: &f.settings,
+            hubs: &[],
+            listing: Listing {
+                processes,
+                main_branch: None,
+                lines: Lines::None,
+                diffs: false,
+                prompts: false,
+                listed: true,
+            },
+            only: None,
+            views: HashMap::new(),
+            gates: GateCache {
+                state_dir: f.server.ctx.state.clone(),
+                read: HashMap::new(),
+            },
+            hub_agent: "claude".to_string(),
+            hub_model: None,
+            worker_agent: "claude".to_string(),
+            worker_model: None,
+            screens: HashSet::new(),
+            prompt_screens: HashSet::new(),
+            diffs: HashSet::new(),
+        }
+    }
+
+    #[test]
+    fn session_checkpoint_uses_poll_processes_and_passed_records() {
+        let f = checkpoint_fixture(None);
+        let wt_str = f.wt.path().to_string_lossy().to_string();
+        let started = "Mon Dec 21 10:00:00 2026";
+        let fake_pid = 999_999u32;
+        let record = worker_record(fake_pid as u64, Some(started), None);
+        let saved = saved_session(Some(&f.task_id), None);
+        let row = agent_row();
+
+        // Conflicting unreadable worker record and mismatched session file on disk must be ignored.
+        let claude_dir = f.wt.path().join(".claude");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        std::fs::write(claude_dir.join("adjutant-worker.json"), "{broken").unwrap();
+        std::fs::write(
+            claude_dir.join("adjutant-session.json"),
+            serde_json::json!({"sessionId": "other", "task": "other-task", "hub": "other-hub"})
+                .to_string(),
+        )
+        .unwrap();
+
+        let ask = |processes: &crate::registry::ProcessTable,
+                   rec: crate::registry::Recorded<&crate::registry::WorkerRecord>,
+                   sess: Option<&crate::registry::SavedSession>| {
+            let poll = poll_with(&f, processes);
+            session_checkpoint(
+                &poll,
+                &wt_str,
+                Some(&f.task_id),
+                None,
+                true,
+                rec,
+                sess,
+                Some(&row),
+            )
+        };
+
+        // Matching fake pid in the poll's snapshot succeeds without calling real `ps` or reading disk.
+        let matching = crate::registry::ProcessTable::fixed(Some(HashMap::from([(
+            fake_pid,
+            started.to_string(),
+        )])));
+        let offer = ask(
+            &matching,
+            crate::registry::Recorded::Found(&record),
+            Some(&saved),
+        )
+        .expect("matching snapshot and records should offer checkpoint");
+        assert!(offer.can_request);
+
+        // PID reuse (different start time) refuses.
+        let reused = crate::registry::ProcessTable::fixed(Some(HashMap::from([(
+            fake_pid,
+            "Mon Dec 21 11:00:00 2026".to_string(),
+        )])));
+        assert!(
+            ask(
+                &reused,
+                crate::registry::Recorded::Found(&record),
+                Some(&saved)
+            )
+            .is_none()
+        );
+
+        // Missing or blank psStarted anchor refuses.
+        let unanchored = worker_record(fake_pid as u64, Some("   "), None);
+        assert!(
+            ask(
+                &matching,
+                crate::registry::Recorded::Found(&unanchored),
+                Some(&saved)
+            )
+            .is_none()
+        );
+        let no_anchor = worker_record(fake_pid as u64, None, None);
+        assert!(
+            ask(
+                &matching,
+                crate::registry::Recorded::Found(&no_anchor),
+                Some(&saved)
+            )
+            .is_none()
+        );
+
+        // Failed process listing (`None`) refuses.
+        let failed_ps = crate::registry::ProcessTable::fixed(None);
+        assert!(
+            ask(
+                &failed_ps,
+                crate::registry::Recorded::Found(&record),
+                Some(&saved)
+            )
+            .is_none()
+        );
+
+        // An absent pid in the passed snapshot refuses.
+        let empty = crate::registry::ProcessTable::fixed(Some(HashMap::new()));
+        assert!(
+            ask(
+                &empty,
+                crate::registry::Recorded::Found(&record),
+                Some(&saved)
+            )
+            .is_none()
+        );
+
+        // Even with valid files on disk, passed `Unreadable` / mismatched session win (no disk re-read).
+        std::fs::write(
+            claude_dir.join("adjutant-worker.json"),
+            serde_json::json!({"pid": fake_pid, "psStarted": started, "task": f.task_id})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            claude_dir.join("adjutant-session.json"),
+            serde_json::json!({"sessionId": "sess-1", "task": f.task_id}).to_string(),
+        )
+        .unwrap();
+        assert!(
+            ask(
+                &matching,
+                crate::registry::Recorded::Unreadable,
+                Some(&saved)
+            )
+            .is_none()
+        );
+        assert!(ask(&matching, crate::registry::Recorded::Found(&record), None).is_none());
+        let wrong_task = saved_session(Some("other-task"), None);
+        assert!(
+            ask(
+                &matching,
+                crate::registry::Recorded::Found(&record),
+                Some(&wrong_task)
+            )
+            .is_none()
+        );
+        let wrong_hub = saved_session(Some(&f.task_id), Some("other-hub"));
+        assert!(
+            ask(
+                &matching,
+                crate::registry::Recorded::Found(&record),
+                Some(&wrong_hub)
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn session_checkpoint_keeps_absent_apart_from_unreadable_when_stopped() {
+        let wt_tmp = tempfile::tempdir().unwrap();
+        let wt_str = wt_tmp.path().to_string_lossy().to_string();
+        let closed = task::Checkpoint {
+            requested_at: Some("20260101T000000Z".to_string()),
+            written_at: Some("20260101T000100Z".to_string()),
+            closed_at: Some("20260101T000200Z".to_string()),
+            worktree: Some(wt_str.clone()),
+            ..task::Checkpoint::default()
+        };
+        let f = checkpoint_fixture(Some(closed));
+        let saved = saved_session(Some(&f.task_id), None);
+        let failed_ps = crate::registry::ProcessTable::fixed(None);
+        let poll = poll_with(&f, &failed_ps);
+
+        // Place an unreadable worker file on disk to prove the passed `Recorded` value is used.
+        let claude_dir = wt_tmp.path().join(".claude");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        std::fs::write(claude_dir.join("adjutant-worker.json"), "{broken").unwrap();
+
+        let absent_offer = session_checkpoint(
+            &poll,
+            &wt_str,
+            Some(&f.task_id),
+            None,
+            false,
+            crate::registry::Recorded::Absent,
+            Some(&saved),
+            None,
+        )
+        .expect("stopped worker with absent record should offer start");
+        assert!(absent_offer.can_start);
+
+        // Unreadable record refuses even with no file on disk.
+        std::fs::remove_file(claude_dir.join("adjutant-worker.json")).unwrap();
+        assert!(
+            session_checkpoint(
+                &poll,
+                &wt_str,
+                Some(&f.task_id),
+                None,
+                false,
+                crate::registry::Recorded::Unreadable,
+                Some(&saved),
+                None,
+            )
+            .is_none()
+        );
     }
 }
