@@ -376,6 +376,7 @@ mod tests {
             last_lines: Default::default(),
             prompts: Default::default(),
             diffs: Default::default(),
+            record_cache: Default::default(),
             machine: Default::default(),
             terminals: Default::default(),
             pr_poll: None,

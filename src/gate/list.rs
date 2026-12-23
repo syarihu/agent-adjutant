@@ -2,8 +2,15 @@
 
 use std::path::Path;
 
-use super::store::{dir, list_checked, list_where};
+use super::store::{dir, list_checked, list_where, list_where_cached};
 use super::*;
+
+fn stem_matches_kind(id: &str, kind: Kind) -> bool {
+    // `{stamp}-{kind}`, `{stamp}-{kind}-{seq}` or `{stamp}-{kind}-record`. No kind's name
+    // begins another's, so the prefix is enough; the kind is checked again once parsed.
+    id.split_once('-')
+        .is_some_and(|(_, rest)| rest.starts_with(kind.as_str()))
+}
 
 /// Every gate on `shelf`, oldest first — which for the open shelf is the order they should
 /// be worked through.
@@ -21,13 +28,52 @@ pub fn list_checked_shelf(root: &Path, slug: &str, shelf: Shelf) -> Result<Vec<G
 /// the archive, which only grows: the board asks it for plans on every poll, and parsing every
 /// diff ever answered to find them would cost more each day.
 pub fn list_of_kind(root: &Path, slug: &str, shelf: Shelf, kind: Kind) -> Vec<Gate> {
-    // `{stamp}-{kind}`, `{stamp}-{kind}-{seq}` or `{stamp}-{kind}-record`. No kind's name
-    // begins another's, so the prefix is enough; the kind is checked again once parsed.
-    list_where(&dir(root, slug, shelf), |id| {
-        id.split_once('-')
-            .is_some_and(|(_, rest)| rest.starts_with(kind.as_str()))
-    })
-    .into_iter()
-    .filter(|g| g.kind == kind)
-    .collect()
+    list_where(&dir(root, slug, shelf), |id| stem_matches_kind(id, kind))
+        .into_iter()
+        .filter(|g| g.kind == kind)
+        .collect()
+}
+
+/// Scan `shelf`, skipping files whose current metadata matches a clean entry in `known`.
+pub(crate) fn list_cached<T>(
+    root: &Path,
+    slug: &str,
+    shelf: Shelf,
+    known: &std::collections::HashMap<std::ffi::OsString, crate::infra::fs::FileStamp>,
+    margin: std::time::Duration,
+    project: impl FnMut(Gate) -> Option<T>,
+) -> Vec<crate::infra::fs::ScanItem<T>> {
+    list_where_cached(&dir(root, slug, shelf), |_| true, known, margin, project)
+}
+
+/// Scan `shelf` for gates of `kind`, skipping files whose current metadata matches a clean entry
+/// in `known`.
+pub(crate) fn list_of_kind_cached<T>(
+    root: &Path,
+    slug: &str,
+    shelf: Shelf,
+    kind: Kind,
+    known: &std::collections::HashMap<std::ffi::OsString, crate::infra::fs::FileStamp>,
+    margin: std::time::Duration,
+    mut project: impl FnMut(Gate) -> Option<T>,
+) -> Vec<crate::infra::fs::ScanItem<T>> {
+    list_where_cached(
+        &dir(root, slug, shelf),
+        |id| stem_matches_kind(id, kind),
+        known,
+        margin,
+        |g| (g.kind == kind).then(|| project(g)).flatten(),
+    )
+}
+
+/// Read one gate file by directory entry name for a cache re-read.
+pub(crate) fn read_cached_by_name<T>(
+    root: &Path,
+    slug: &str,
+    shelf: Shelf,
+    name: &std::ffi::OsStr,
+    margin: std::time::Duration,
+    project: impl FnOnce(Gate) -> Option<T>,
+) -> Option<crate::infra::fs::StampedRead<T>> {
+    super::store::read_cached_by_name(&dir(root, slug, shelf), name, margin, project)
 }

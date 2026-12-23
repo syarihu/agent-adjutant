@@ -72,6 +72,7 @@ impl Board {
                 last_lines: Arc::default(),
                 prompts: Arc::default(),
                 diffs: Arc::default(),
+                record_cache: Arc::default(),
                 machine: Arc::default(),
                 terminals: Arc::default(),
                 pr_poll: None,

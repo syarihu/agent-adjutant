@@ -235,6 +235,7 @@ impl BoundResident {
             owner_icons: Arc::default(),
             viewer_login: Arc::default(),
             diffs: Arc::default(),
+            record_cache: Arc::default(),
             work_cache: Mutex::default(),
             #[cfg(unix)]
             emulators_dir: crate::infra::emulator::default_dir(),

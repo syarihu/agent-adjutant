@@ -1,6 +1,6 @@
 //! What the board reads: the state document and what it is joined from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -239,7 +239,7 @@ pub struct RecordCard {
 }
 
 impl RecordCard {
-    fn of(record: &gate::Gate) -> Self {
+    pub(crate) fn of(record: &gate::Gate) -> Self {
         let mut gate = record.clone();
         let diff_size = gate.diff.take().map(|d| d.len());
         if diff_size.is_some() {
@@ -304,6 +304,95 @@ pub fn state(server: &Server, with_sessions: bool, lines: Lines) -> BoardState {
     )
 }
 
+/// A task record trimmed for `/api/state` and cached across polls. Finished tasks drop their
+/// heavy text fields (`instruction`, `issue_snapshot`, `plan`) once when parsed.
+#[derive(Debug, Clone)]
+pub(crate) struct CachedTask {
+    pub(crate) task: task::Task,
+    pub(crate) text_omitted: bool,
+}
+
+impl CachedTask {
+    pub(crate) fn of(mut t: task::Task) -> Self {
+        let is_live = !matches!(t.status, task::Status::Done | task::Status::Cancelled);
+        let text_omitted = if is_live {
+            // Keys kept from disk that the card writes itself: the card's value wins.
+            for key in ["records", "approvedPlan", "prTurn"] {
+                t.extra.remove(key);
+            }
+            false
+        } else {
+            let had_instruction = t.instruction.take().is_some();
+            let had_snapshot = t.issue_snapshot.take().is_some();
+            let had_plan = t.plan.take().is_some();
+            // Keys kept from disk must not bring omitted text back onto a finished card.
+            for key in ["instruction", "issueSnapshot", "plan"] {
+                t.extra.remove(key);
+            }
+            had_instruction || had_snapshot || had_plan
+        };
+        // Written on every card, finished ones too.
+        for key in [
+            "waitsOnPerson",
+            "ownerHub",
+            "parentIssue",
+            "persona",
+            "personaCharacter",
+            "textOmitted",
+        ] {
+            t.extra.remove(key);
+        }
+        CachedTask {
+            task: t,
+            text_omitted,
+        }
+    }
+}
+
+/// Task records already loaded for this poll, indexed by `(hub_slug, task_id)` so session rows
+/// can read titles and checkpoint offers without re-reading task files.
+pub(super) struct LoadedTasks<'a> {
+    slugs: HashSet<&'a str>,
+    by_key: HashMap<(&'a str, &'a str), &'a task::Task>,
+}
+
+impl<'a> LoadedTasks<'a> {
+    #[cfg(test)]
+    pub(super) fn from_parts(
+        slugs: HashSet<&'a str>,
+        by_key: HashMap<(&'a str, &'a str), &'a task::Task>,
+    ) -> Self {
+        Self { slugs, by_key }
+    }
+
+    pub(super) fn covers(&self, slug: &str) -> bool {
+        self.slugs.contains(slug)
+    }
+
+    pub(super) fn get(&self, slug: &str, id: &str) -> Option<&'a task::Task> {
+        self.by_key.get(&(slug, id)).copied()
+    }
+}
+
+fn load_task_cards(
+    state_dir: &Path,
+    slug: &str,
+    cache: Option<&crate::board::RecordCache>,
+) -> Vec<TaskCard> {
+    match cache {
+        Some(cache) => with_cached_records(
+            cache.tasks(state_dir, slug),
+            cache.records(state_dir, slug),
+            cache.answered_plans(state_dir, slug),
+        ),
+        None => with_records(
+            task::list(state_dir, slug),
+            gate::list(state_dir, slug, gate::Shelf::Record),
+            gate::list_of_kind(state_dir, slug, gate::Shelf::Answered, gate::Kind::Plan),
+        ),
+    }
+}
+
 /// `state` with the personas already read: the work document reads them once (mode, pool and
 /// assignments) and gives the same look to every board it reads and to its rows, rather than reading
 /// a custom pool again for each.
@@ -314,19 +403,10 @@ pub fn state_with(
     personas: &crate::registry::Personas,
 ) -> BoardState {
     let repo = &server.ctx.repo;
-    let tasks = with_records(
-        task::list(&server.ctx.state, &server.ctx.repo.slug),
-        gate::list(
-            &server.ctx.state,
-            &server.ctx.repo.slug,
-            gate::Shelf::Record,
-        ),
-        gate::list_of_kind(
-            &server.ctx.state,
-            &server.ctx.repo.slug,
-            gate::Shelf::Answered,
-            gate::Kind::Plan,
-        ),
+    let tasks = load_task_cards(
+        &server.ctx.state,
+        &server.ctx.repo.slug,
+        Some(&server.record_cache),
     );
 
     let now = crate::infra::clock::now_secs();
@@ -447,7 +527,13 @@ pub fn state_with(
         );
     }
 
-    let mut hub_tasks = hub_task_cards(&server.ctx.state, repo, &hubs, &workers);
+    let mut hub_tasks = hub_task_cards_cached(
+        &server.ctx.state,
+        repo,
+        &hubs,
+        &workers,
+        Some(&server.record_cache),
+    );
     let parent_hubs: Vec<String> = hubs
         .iter()
         .filter(|h| h.parent)
@@ -496,6 +582,27 @@ pub fn state_with(
     );
 
     let sessions = if with_sessions {
+        let mut loaded_slugs: HashSet<&str> = HashSet::new();
+        loaded_slugs.insert(repo.slug.as_str());
+        if repo.hub.is_none() {
+            for h in hubs.iter().filter(|h| h.parent && h.slug != repo.slug) {
+                loaded_slugs.insert(h.slug.as_str());
+            }
+        }
+        let mut loaded_by_key: HashMap<(&str, &str), &task::Task> =
+            HashMap::with_capacity(tasks.len() + hub_tasks.len());
+        for card in &tasks {
+            loaded_by_key.insert((repo.slug.as_str(), card.task.id.as_str()), &card.task);
+        }
+        for card in &hub_tasks {
+            if let Some(owner) = card.owner_hub.as_ref() {
+                loaded_by_key.insert((owner.slug.as_str(), card.task.id.as_str()), &card.task);
+            }
+        }
+        let loaded_tasks = LoadedTasks {
+            slugs: loaded_slugs,
+            by_key: loaded_by_key,
+        };
         sessions_of(
             server,
             &settings,
@@ -508,6 +615,7 @@ pub fn state_with(
                 diffs: true,
                 prompts: true,
                 listed: listed_ok,
+                loaded_tasks: Some(loaded_tasks),
             },
             None,
             |index, _| workers_data[index].clone(),
@@ -600,11 +708,22 @@ pub fn state_with(
 /// empty on a parent-task hub's own board, which shows only its own tasks. A hub whose
 /// directory cannot be read has no cards, not an error. No Jules lookup: that answer belongs
 /// to the board that owns the task.
+#[cfg(test)]
 pub fn hub_task_cards(
     state_dir: &Path,
     repo: &crate::kernel::identity::RepoInfo,
     hubs: &[crate::mail::RepoHub],
     workers: &[WorkerRow],
+) -> Vec<TaskCard> {
+    hub_task_cards_cached(state_dir, repo, hubs, workers, None)
+}
+
+pub(crate) fn hub_task_cards_cached(
+    state_dir: &Path,
+    repo: &crate::kernel::identity::RepoInfo,
+    hubs: &[crate::mail::RepoHub],
+    workers: &[WorkerRow],
+    cache: Option<&crate::board::RecordCache>,
 ) -> Vec<TaskCard> {
     if repo.hub.is_some() {
         return Vec::new();
@@ -612,11 +731,7 @@ pub fn hub_task_cards(
     let mut out = Vec::new();
     for h in hubs.iter().filter(|h| h.parent && h.slug != repo.slug) {
         let open = gate::list(state_dir, &h.slug, gate::Shelf::Open);
-        let cards = with_records(
-            task::list(state_dir, &h.slug),
-            gate::list(state_dir, &h.slug, gate::Shelf::Record),
-            gate::list_of_kind(state_dir, &h.slug, gate::Shelf::Answered, gate::Kind::Plan),
-        );
+        let cards = load_task_cards(state_dir, &h.slug, cache);
         let own: Vec<WorkerRow> = workers
             .iter()
             .filter(|w| w.hub_slug == h.slug)
@@ -671,6 +786,8 @@ pub(super) struct Listing<'a> {
     /// Whether the worktrees were listed. A listing that failed leaves the linked ones out, which
     /// is not the same as there being none, so what is held for them is not forgotten.
     pub(super) listed: bool,
+    /// Tasks already loaded for this poll, keyed by `(hub_slug, task_id)`.
+    pub(super) loaded_tasks: Option<LoadedTasks<'a>>,
 }
 
 /// The main checkout's branch and the linked worktrees, out of one listing. The branch is
@@ -709,58 +826,68 @@ pub fn with_records(
     records: Vec<gate::Gate>,
     answered: Vec<gate::Gate>,
 ) -> Vec<TaskCard> {
+    with_cached_records(
+        tasks.into_iter().map(CachedTask::of).collect(),
+        records.iter().map(RecordCard::of).collect(),
+        answered,
+    )
+}
+
+/// Join already-projected tasks, gate records (without diffs), and answered plan gates using
+/// task-id indexes instead of scanning per task.
+pub(crate) fn with_cached_records(
+    tasks: Vec<CachedTask>,
+    records: Vec<RecordCard>,
+    answered: Vec<gate::Gate>,
+) -> Vec<TaskCard> {
+    let mut records_by_task: HashMap<&str, Vec<&RecordCard>> = HashMap::new();
+    for record in &records {
+        if let Some(task_id) = record.gate.task.as_deref() {
+            records_by_task.entry(task_id).or_default().push(record);
+        }
+    }
+    let mut best_plan_by_task: HashMap<&str, &gate::Gate> = HashMap::new();
+    for gate in &answered {
+        if gate.kind != gate::Kind::Plan
+            || !matches!(gate.decision.as_deref(), Some("approve" | "choice"))
+        {
+            continue;
+        }
+        let Some(task_id) = gate.task.as_deref() else {
+            continue;
+        };
+        // `>=` matches `Iterator::max_by`, which returns the last element on a tie.
+        best_plan_by_task
+            .entry(task_id)
+            .and_modify(|current| {
+                if gate.answered_at >= current.answered_at {
+                    *current = gate;
+                }
+            })
+            .or_insert(gate);
+    }
+
     tasks
         .into_iter()
-        .map(|t| {
+        .map(|cached| {
+            let t = cached.task;
             let live =
                 (!matches!(t.status, task::Status::Done | task::Status::Cancelled)).then(|| {
-                    let mine = |g: &&gate::Gate| g.task.as_deref() == Some(t.id.as_str());
-                    // The latest, because a plan sent back with `changes` is opened again, and the
-                    // one that was approved last is the one being worked to.
-                    let plan = answered
-                        .iter()
-                        .filter(mine)
-                        .filter(|g| g.kind == gate::Kind::Plan)
-                        .filter(|g| matches!(g.decision.as_deref(), Some("approve" | "choice")))
-                        .max_by(|a, b| a.answered_at.cmp(&b.answered_at));
                     LiveCard {
                         // Without their diffs, which are most of what a poll weighs: the page reads
                         // one from the task's history when it shows it, and `diffSize` says it is there.
-                        records: records.iter().filter(mine).map(RecordCard::of).collect(),
-                        approved_plan: plan.cloned(),
+                        records: records_by_task
+                            .get(t.id.as_str())
+                            .map(|list| list.iter().map(|r| (*r).clone()).collect())
+                            .unwrap_or_default(),
+                        approved_plan: best_plan_by_task
+                            .get(t.id.as_str())
+                            .map(|plan| (*plan).clone()),
                         // Whose turn the PR is, from what the last read kept on the record. Derived
                         // here, on every poll, so the rule can change without rewriting a record.
                         pr_turn: t.pr_status.as_ref().and_then(task::pr_turn),
                     }
                 });
-            let mut t = t;
-            let text_omitted = if live.is_some() {
-                // Keys kept from disk that the card writes itself: the card's value wins.
-                for key in ["records", "approvedPlan", "prTurn"] {
-                    t.extra.remove(key);
-                }
-                false
-            } else {
-                let had_instruction = t.instruction.take().is_some();
-                let had_snapshot = t.issue_snapshot.take().is_some();
-                let had_plan = t.plan.take().is_some();
-                // Keys kept from disk must not bring omitted text back onto a finished card.
-                for key in ["instruction", "issueSnapshot", "plan"] {
-                    t.extra.remove(key);
-                }
-                had_instruction || had_snapshot || had_plan
-            };
-            // Written on every card, finished ones too.
-            for key in [
-                "waitsOnPerson",
-                "ownerHub",
-                "parentIssue",
-                "persona",
-                "personaCharacter",
-                "textOmitted",
-            ] {
-                t.extra.remove(key);
-            }
             TaskCard {
                 task: t,
                 live,
@@ -770,7 +897,7 @@ pub fn with_records(
                 parent_issue: None,
                 persona: None,
                 persona_character: None,
-                text_omitted,
+                text_omitted: cached.text_omitted,
             }
         })
         .collect()

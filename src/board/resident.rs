@@ -60,6 +60,9 @@ pub struct Resident {
     /// The uncommitted files and lines of the worktrees, shared across every board of the
     /// resident so a worktree listed by several boards of one repository is read once.
     pub diffs: Arc<super::WorktreeDiffs>,
+    /// Stat-validated cache of projected tasks, gate records, and answered plan gates, shared
+    /// across every board of the resident so parent-task hub records are cached once.
+    pub record_cache: Arc<super::RecordCache>,
     /// The serialized `/api/work` document and when it was built, reused for 2500 ms so that
     /// several open pages polling every couple of seconds read the boards once between them.
     pub work_cache: Mutex<Option<(std::time::Instant, String)>>,
@@ -135,6 +138,7 @@ impl Resident {
                 last_lines,
                 prompts,
                 diffs: Arc::clone(&self.diffs),
+                record_cache: Arc::clone(&self.record_cache),
                 machine: Arc::clone(&self.machine),
                 terminals: Arc::clone(&self.terminals),
                 pr_poll: Some(Arc::clone(&self.pr_poll)),

@@ -69,9 +69,8 @@ pub(super) fn parent_hub_id(
 /// The title of task `id` in the task directory of the hub `slug`, if there is such a record.
 /// Read here rather than taken from the page's own task list so that a worker under another
 /// hub names its task as well.
-pub(super) fn linked_task_title(state_dir: &Path, slug: &str, id: &str) -> Option<String> {
-    let title = task::get(state_dir, slug, id).ok()?.title;
-    Some(title.trim().to_string()).filter(|t| !t.is_empty())
+fn trimmed_task_title(task: &task::Task) -> Option<String> {
+    Some(task.title.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 /// The board ids of the workers in `paths`, in order: `worker-<name>` for the worktree's own
@@ -392,6 +391,20 @@ impl Poll<'_> {
         let hubs = self.hubs;
         let hub = hubs.iter().find(|h| h.id == hub_id)?;
         waiting_worker(hub, self.gates.of(&hub.slug), worktree, started, phase_at)
+    }
+
+    fn with_task<R>(&self, slug: &str, id: &str, f: impl FnOnce(&task::Task) -> R) -> Option<R> {
+        if let Some(loaded) = self.listing.loaded_tasks.as_ref()
+            && loaded.covers(slug)
+        {
+            return loaded.get(slug, id).map(f);
+        }
+        let task = task::get(&self.gates.state_dir, slug, id).ok()?;
+        Some(f(&task))
+    }
+
+    fn linked_task_title(&self, slug: &str, id: &str) -> Option<String> {
+        self.with_task(slug, id, trimmed_task_title).flatten()
     }
 }
 
@@ -780,7 +793,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
     );
     let task_title = task.as_deref().and_then(|id| {
         let slug = crate::kernel::identity::slug_for(&repo.nwo, hub_key.as_deref());
-        linked_task_title(&poll.gates.state_dir, &slug, id)
+        poll.linked_task_title(&slug, id)
     });
     let model = resolve_session_model(
         agent_session.as_ref(),
@@ -880,29 +893,31 @@ fn session_checkpoint(
         return None;
     }
     let slug = crate::kernel::identity::slug_for(&poll.server.ctx.repo.nwo, hub_key);
-    let task_record = task::get(&poll.gates.state_dir, &slug, task_id?).ok()?;
-    checkpoint_offer(
-        poll.server.resident,
-        task_record.checkpoint.as_ref(),
-        Path::new(worktree),
-        present,
-        // `present` is true for any live pid; the request needs the worker known to be there.
-        present
-            && crate::lifecycle::worker::worker_confirmed_present_with(
-                poll.listing.processes,
-                record,
-            ),
-        agent_session
-            .and_then(|row| row.session_id.as_deref())
-            .is_some_and(|id| !id.is_empty()),
-        // The session is started again from the saved one's hub, task and model: with none
-        // saved, closing would lose the conversation with no way back from the note.
-        task_id.is_some_and(|id| {
-            crate::lifecycle::worker::saved_session_fits_records(saved_session, record, id)
-        }),
-        board::checkpoint_close_refusal(poll.settings).is_none(),
-        board::checkpoint_start_refusal(poll.settings).is_none(),
-    )
+    poll.with_task(&slug, task_id?, |task_record| {
+        checkpoint_offer(
+            poll.server.resident,
+            task_record.checkpoint.as_ref(),
+            Path::new(worktree),
+            present,
+            // `present` is true for any live pid; the request needs the worker known to be there.
+            present
+                && crate::lifecycle::worker::worker_confirmed_present_with(
+                    poll.listing.processes,
+                    record,
+                ),
+            agent_session
+                .and_then(|row| row.session_id.as_deref())
+                .is_some_and(|id| !id.is_empty()),
+            // The session is started again from the saved one's hub, task and model: with none
+            // saved, closing would lose the conversation with no way back from the note.
+            task_id.is_some_and(|id| {
+                crate::lifecycle::worker::saved_session_fits_records(saved_session, record, id)
+            }),
+            board::checkpoint_close_refusal(poll.settings).is_none(),
+            board::checkpoint_start_refusal(poll.settings).is_none(),
+        )
+    })
+    .flatten()
 }
 
 /// The decision itself, from the facts: the checkpoint on the task's record, whether the worker
@@ -999,7 +1014,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
 
             let task_title = saved.task.as_deref().and_then(|id| {
                 let slug = crate::kernel::identity::slug_for(&repo.nwo, saved.hub.as_deref());
-                linked_task_title(&poll.gates.state_dir, &slug, id)
+                poll.linked_task_title(&slug, id)
             });
             let model = resolve_session_model(
                 None,
@@ -1091,6 +1106,7 @@ fn board_sessions_of(
             diffs: false,
             prompts: false,
             listed: complete,
+            loaded_tasks: None,
         },
         only,
         |index, path| {
@@ -1526,6 +1542,7 @@ mod tests {
             last_lines: Default::default(),
             prompts: Default::default(),
             diffs: Default::default(),
+            record_cache: Default::default(),
             machine: Default::default(),
             terminals: Default::default(),
             pr_poll: None,
@@ -1608,6 +1625,7 @@ mod tests {
                 diffs: false,
                 prompts: false,
                 listed: true,
+                loaded_tasks: None,
             },
             only: None,
             views: HashMap::new(),
@@ -1821,5 +1839,53 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn poll_with_task_uses_loaded_tasks_when_hub_is_covered_and_falls_back_otherwise() {
+        let f = checkpoint_fixture(None);
+        let mut loaded_task = a_task_for_test(&f.task_id, "From loaded map");
+        loaded_task.checkpoint = Some(cp(true, true, true));
+        loaded_task.worktree = Some(f.wt.path().to_string_lossy().to_string());
+        let other_slug = "acme-other";
+        let other_dir = f.server.ctx.state.join("tasks").join(other_slug);
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let other_task = a_task_for_test("t-other", "From disk");
+        std::fs::write(
+            other_dir.join("t-other.json"),
+            serde_json::to_string(&other_task).unwrap(),
+        )
+        .unwrap();
+
+        let processes = crate::registry::ProcessTable::fixed(None);
+        let mut poll = poll_with(&f, &processes);
+        let own_slug = f.server.ctx.repo.slug.as_str();
+        poll.listing.loaded_tasks = Some(super::super::state::LoadedTasks::from_parts(
+            HashSet::from([own_slug]),
+            HashMap::from([((own_slug, f.task_id.as_str()), &loaded_task)]),
+        ));
+
+        // Covered slug reads from `loaded_tasks`, even though the disk record has different data.
+        assert_eq!(
+            poll.linked_task_title(own_slug, &f.task_id).as_deref(),
+            Some("From loaded map")
+        );
+        // Missing task inside a covered slug returns None without hitting disk.
+        assert_eq!(poll.linked_task_title(own_slug, "absent"), None);
+        // Uncovered slug falls back to `task::get`.
+        assert_eq!(
+            poll.linked_task_title(other_slug, "t-other").as_deref(),
+            Some("From disk")
+        );
+    }
+
+    fn a_task_for_test(id: &str, title: &str) -> task::Task {
+        task::Task::new(
+            id.to_string(),
+            task::Kind::Start,
+            title.to_string(),
+            task::DoneWhen::Pr,
+            "20260101T000000Z",
+        )
     }
 }
