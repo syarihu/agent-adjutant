@@ -105,10 +105,48 @@ impl WorkerClose {
 /// be answered about a different worker — the next one registering in the same worktree —
 /// and the answers then compose into a worktree that is deleted while somebody is using it.
 pub fn close(settings: &Settings, worktree: &Path, dry_run: bool) -> Result<WorkerClose, String> {
+    close_recorded(settings, worktree, dry_run, registry::read_worker(worktree))
+}
+
+/// Bind the terminal command and conditional cleanup to the generation seen on
+/// the board. Never look up a replacement between this check and the close.
+pub(crate) fn close_for_restart(
+    settings: &Settings,
+    worktree: &Path,
+    pid: Option<u32>,
+    started_at: Option<&str>,
+) -> Result<WorkerClose, String> {
+    let record = registry::read_worker_record(worktree);
+    match &record {
+        registry::Recorded::Found(current)
+            if current.pid != pid.map(u64::from) || current.started_at.as_deref() != started_at =>
+        {
+            return Err("the worker changed before restart".to_string());
+        }
+        // A missing record alone cannot confirm that a previously live worker stopped.
+        registry::Recorded::Absent if pid.is_some() => {
+            return Err("the worker record disappeared before restart".to_string());
+        }
+        _ => {}
+    }
+    close_recorded(
+        settings,
+        worktree,
+        false,
+        registry::worker_identity_of(record.as_ref()),
+    )
+}
+
+fn close_recorded(
+    settings: &Settings,
+    worktree: &Path,
+    dry_run: bool,
+    recorded: registry::Recorded<registry::WorkerIdentity>,
+) -> Result<WorkerClose, String> {
     // No `is_dir` check, deliberately unlike `tell`: this runs during cleanup, so a
     // worktree that has already been removed is the ordinary way to arrive here twice
     // rather than a mistake worth failing over.
-    let worker = match registry::read_worker(worktree) {
+    let worker = match recorded {
         // Nothing registered here is the job already done. A hub that calls this twice, or
         // calls it on a worker that stopped on its own, has to get on with the cleanup.
         registry::Recorded::Absent => return Ok(WorkerClose::NoWorker),
@@ -189,6 +227,27 @@ pub fn close(settings: &Settings, worktree: &Path, dry_run: bool) -> Result<Work
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_does_not_close_a_successor_registered_after_capture() {
+        let _sandbox = crate::testing::Sandbox::empty();
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path();
+        let record = registry::worker_record_path(worktree);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        assert!(
+            close_for_restart(&Settings::default(), worktree, Some(122), Some("earlier")).is_err()
+        );
+        let successor = r#"{"pid":123,"startedAt":"later"}"#;
+        std::fs::write(&record, successor).unwrap();
+        for (pid, start) in [(122, "later"), (123, "earlier")] {
+            let err = close_for_restart(&Settings::default(), worktree, Some(pid), Some(start))
+                .err()
+                .unwrap();
+            assert!(err.contains("worker changed"), "{err}");
+            assert_eq!(std::fs::read_to_string(&record).unwrap(), successor);
+        }
+    }
 
     #[test]
     fn a_worktree_with_no_record_has_no_worker_and_is_free() {

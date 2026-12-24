@@ -3,7 +3,9 @@ use std::path::Path;
 use super::resume::own_hub_context;
 use crate::board::view::find_session;
 use crate::board::{Restarting, Server, settings_now, worker_resume_refusal};
-use crate::lifecycle::worker::{Started, resume_worker, saved_worker_session};
+use crate::lifecycle::worker::{
+    Started, close_for_restart, resume_after_close, saved_worker_session,
+};
 use crate::mail;
 use crate::registry;
 
@@ -54,46 +56,57 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
         .agent_session
         .as_ref()
         .and_then(|row| row.session_id.as_deref());
-    let identify_codex =
-        session.agent == "codex" && joined.is_some() && joined == session.conversation.as_deref();
-    if (session.conversation.is_none() || identify_codex)
-        && session.resume_runner_matches == Some(true)
-    {
-        if !was_running || status.pid != session.pid {
-            return Err("the worker changed before restart".to_string());
-        }
-        let id = joined.ok_or("the worker has no joined conversation")?;
-        registry::save_joined_worker_session(
+    let saved_id = session.conversation.as_deref();
+    let identify_codex = session.agent == "codex" && joined.is_some() && joined == saved_id;
+    let mut closed = false;
+    let expected = saved_id
+        .or(joined)
+        .ok_or("no saved worker session or joined conversation")?;
+    let result = resume_after_close(&ctx, worktree, expected, || {
+        let pending = if (saved_id.is_none() || identify_codex)
+            && session.resume_runner_matches == Some(true)
+        {
+            if !was_running || status.pid != session.pid {
+                return Err("the worker changed before restart".to_string());
+            }
+            registry::prepare_joined_worker_session(
+                worktree,
+                session.pid,
+                session.started_at.as_deref(),
+                expected,
+                &session.agent,
+                identify_codex,
+            )?
+        } else {
+            let saved = saved_worker_session(worktree)?;
+            if Some(saved.session_id.as_str()) != saved_id {
+                return Err("the saved conversation changed before restart".to_string());
+            }
+            None
+        };
+        let closing = close_for_restart(
+            &ctx.settings,
             worktree,
             session.pid,
             session.started_at.as_deref(),
-            id,
-            &session.agent,
-            identify_codex,
         )?;
-    } else {
-        saved_worker_session(worktree)?;
-    }
-    let repo = server.ctx.repo.nwo.clone();
-    let closing = crate::lifecycle::worker::close(&ctx.settings, worktree, false)?;
-    if let Some(why) = closing.why_not_free() {
-        return Err(format!(
-            "the session could not be closed ({why}); nothing was restarted"
-        ));
-    }
-    let (done, checkpoint_unmarked) = match resume_worker(
-        &ctx,
-        Some(&repo),
-        None,
-        &session.worktree,
-        "",
-        None,
-        false,
-        None,
-    ) {
+        if let Some(why) = closing.why_not_free() {
+            return Err(format!(
+                "the session could not be closed ({why}); nothing was restarted"
+            ));
+        }
+        closed = true;
+        if let Some(pending) = pending {
+            pending.publish()?;
+        }
+        Ok(())
+    });
+    let (done, checkpoint_unmarked) = match result {
         Ok(Started::Opened(done, unmarked)) => (done, unmarked),
         Ok(Started::Full(refusal)) | Err(refusal) => {
-            // Nothing was closed when nothing was running, and saying so would be false.
+            if !closed {
+                return Err(refusal);
+            }
             return Err(match was_running {
                 true => format!("closed the session, but could not start it again: {refusal}"),
                 false => format!("could not start the session again: {refusal}"),

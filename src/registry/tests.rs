@@ -466,6 +466,20 @@ fn a_record_is_only_cleared_while_it_still_names_the_worker_it_was_read_from() {
     assert!(worker_record_path(worktree).exists());
 }
 
+#[test]
+fn a_staged_restart_never_replaces_a_successors_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let wt = dir.path();
+    register_worker_as(wt, 123, "original");
+    let pending = prepare_joined_worker_session(wt, Some(123), None, "first", "claude", false)
+        .unwrap()
+        .unwrap();
+    assert!(worker_session_checked(wt).unwrap().is_none());
+    save_worker_session(wt, "new", None, None, "second", None, None).unwrap();
+    assert!(pending.publish().is_err());
+    assert_eq!(worker_session(wt).unwrap().session_id, "second");
+}
+
 /// A record for a worker that is not this process, which `register_worker` cannot write.
 fn register_worker_as(worktree: &Path, pid: u32, title: &str) {
     write_json(

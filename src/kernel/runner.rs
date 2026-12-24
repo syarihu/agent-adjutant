@@ -666,12 +666,23 @@ pub fn resumes_agent(agent: &str, template: Option<&str>) -> bool {
                 .split(|(_, word)| word == "--")
                 .next()
                 .unwrap_or_default();
-            if words.iter().any(|(_, word)| word == "--fork-session") {
-                return false;
+            let mut selected = false;
+            for (i, (_, word)) in words.iter().enumerate() {
+                match word.as_str() {
+                    "--fork-session" | "--continue" | "-c" => return false,
+                    "--resume" | "-r"
+                        if !selected
+                            && words.get(i + 1).is_some_and(|(_, v)| v == "{sessionId}") =>
+                    {
+                        selected = true
+                    }
+                    "--resume={sessionId}" if !selected => selected = true,
+                    "--resume" | "-r" => return false,
+                    arg if arg.starts_with("--resume=") || arg.starts_with("-r") => return false,
+                    _ => {}
+                }
             }
-            words.windows(2).any(|pair| {
-                matches!(pair[0].1.as_str(), "--resume" | "-r") && pair[1].1 == "{sessionId}"
-            }) || words.iter().any(|(_, word)| word == "--resume={sessionId}")
+            selected
         }
         _ => true,
     }

@@ -89,6 +89,63 @@ pub fn resume_worker(
     if let Some(refusal) = claim_worker_slot(ctx, &worktree, dry_run)? {
         return Ok(Started::Full(refusal));
     }
+    open_resume(
+        ctx, repo_arg, hub_arg, &worktree, title, prompt, dry_run, model, &saved,
+    )
+}
+
+/// Reserve the replacement tab before the old worker goes away. A dispatch in
+/// the gap could otherwise replace the worker record or its saved conversation.
+pub(crate) fn resume_after_close(
+    ctx: &Context,
+    worktree: &std::path::Path,
+    expected_id: &str,
+    close: impl FnOnce() -> Result<(), String>,
+) -> Result<Started, String> {
+    // Marking a slot writes to the worktree. Do not recreate a removed checkout.
+    if !worktree.is_dir() {
+        return Err(format!("no such worktree: {}", worktree.display()));
+    }
+    if let Some(refusal) = claim_worker_slot(ctx, worktree, false)? {
+        return Err(refusal);
+    }
+    let prepared = close().and_then(|()| {
+        let saved = saved_worker_session(worktree)?;
+        if saved.session_id != expected_id {
+            return Err("the saved conversation changed during restart".to_string());
+        }
+        check_saved_runner(&saved, ctx.settings.agent_resume_runner.as_deref())?;
+        Ok(saved)
+    });
+    let saved = prepared.inspect_err(|_| {
+        let _ = registry::unmark_worker_starting(worktree);
+    })?;
+    // From here open_worker_tab owns the marker, including on spawn failure.
+    open_resume(
+        ctx,
+        Some(&ctx.repo.nwo),
+        None,
+        worktree,
+        "",
+        None,
+        false,
+        None,
+        &saved,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_resume(
+    ctx: &Context,
+    repo_arg: Option<&str>,
+    hub_arg: Option<&str>,
+    worktree: &std::path::Path,
+    title: &str,
+    prompt: Option<&str>,
+    dry_run: bool,
+    model: Option<&str>,
+    saved: &registry::SavedSession,
+) -> Result<Started, String> {
     let worktree = worktree.to_string_lossy().to_string();
     let title = match title {
         "" => saved.title.as_deref().unwrap_or(""),

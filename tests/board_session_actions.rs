@@ -329,6 +329,9 @@ fn restart_saves_a_joined_conversation_only_for_a_matching_runner() {
                 "claude -- {prompt} --resume {sessionId}",
                 "claude --resume {sessionId} --fork-session {prompt}",
                 "claude {prompt} # --resume {sessionId}",
+                "claude --resume {sessionId} --resume other {prompt}",
+                "claude -r other --resume={sessionId} {prompt}",
+                "claude --resume {sessionId} --continue {prompt}",
             ] {
                 configure(Some(template));
                 assert_eq!(resident.post(&restart, "{}").0, 400, "{template}");
@@ -454,6 +457,59 @@ fn a_worker_restart_is_refused_before_anything_is_closed() {
     let (status, body) = resident.post(&sessions_url("/hub/restart"), "{}");
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("only a worker"), "{body}");
+}
+
+#[test]
+fn a_failed_close_does_not_pin_a_joined_id_for_the_next_restart() {
+    let fixture = Fixture::new(QUIET);
+    resume_config(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    let running = Sleeper::new();
+    let worktree = session_worktree(&fixture, "retry", None, None, running.pid());
+    worker_pane(&tmux, running.pid(), "retry");
+    let file = worktree.join(".claude/adjutant-session.json");
+    std::fs::remove_file(&file).unwrap();
+    let ledger = fixture.state.join("agent-sessions");
+    std::fs::create_dir_all(&ledger).unwrap();
+    let report = |id: &str| {
+        let row = serde_json::json!({
+            "sessionId": id, "agent": "claude", "status": "running",
+            "pid": running.pid(), "psStarted": ps_started(running.pid()),
+            "lastEventAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+        });
+        std::fs::write(ledger.join(format!("{id}.json")), row.to_string()).unwrap();
+    };
+    report("first");
+    let restart = sessions_url("/worker-retry/restart");
+    let resident = resident_with_tmux(&fixture, &tmux, None);
+    let (status, body) = resident.post(&restart, "{}");
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("nothing was restarted"), "{body}");
+    assert!(tmux.logged().contains("kill-window"));
+    assert!(!file.exists());
+    assert!(
+        !worktree
+            .join(".claude/adjutant-worker-starting.json")
+            .exists()
+    );
+
+    // /clear while the worker is still running. This time close succeeds,
+    // but the replacement tab fails: the new id must be available for recovery.
+    std::fs::remove_file(ledger.join("first.json")).unwrap();
+    report("second");
+    std::fs::write(
+        format!("{}.onkill", tmux.log.display()),
+        format!("kill {}\n", running.pid()),
+    )
+    .unwrap();
+    std::fs::write(format!("{}.failnew", tmux.log.display()), "").unwrap();
+    let (status, body) = resident.post(&restart, "{}");
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body.contains("closed the session, but could not start it again"),
+        "{body}"
+    );
+    assert_eq!(saved_session(&worktree)["sessionId"], "second");
 }
 
 #[test]
