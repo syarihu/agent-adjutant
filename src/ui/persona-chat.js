@@ -595,14 +595,19 @@ function personaChatPinsHtml(pins, entries, name) {
   if (!pins.size) return '<p class="tp-muted">ピン留めした発言はありません</p>';
   const live = new Set(entries.map(personaChatPinId));
   return [...pins.values()].reverse().map((e, i) => {
+    const index = pins.size - i - 1;
     const { dayLabel, time } = personaChatLocalDate(e.at);
     const who = e.kind === 'prompt' ? 'あなた' : name;
-    const text = `<span class="pc-pin-meta">${esc(who)} · ${dayLabel} ${time}</span>${esc(e.text)}`;
-    const body = personaChatPinned(live, e)
-      ? `<button type="button" class="pc-pin-text" data-pin-jump="${e.seq}" title="会話で表示">${text}</button>`
-      : `<div class="pc-pin-text">${text}</div>`;
-    return `<div class="pc-pin-item" data-pin-index="${pins.size - i - 1}">${body}`
-      + `<button type="button" class="m3-icon-button" data-pin-remove="${pins.size - i - 1}" aria-label="ピン留めを解除" title="ピン留めを解除">`
-      + '<span class="material-symbols-outlined" aria-hidden="true">close</span></button></div>';
+    const jump = personaChatPinned(live, e)
+      ? `<button type="button" class="btn-m3-text pc-pin-jump" data-pin-jump="${e.seq}" aria-label="会話へ（${esc(who)} · ${dayLabel} ${time}）" title="会話で表示">会話へ</button>`
+      : '';
+    const content = e.kind === 'prompt'
+      ? `<div class="pc-prompt-text">${mdAutoLinks(esc(e.text ?? ''))}</div>`
+      : `<div class="pc-reply-body body">${md(e.text ?? '', { autolink: true })}</div>`;
+    return `<div class="pc-pin-item" data-pin-index="${index}">`
+      + `<div class="pc-pin-head"><span class="pc-pin-meta">${esc(who)} · ${dayLabel} ${time}</span>${jump}`
+      + `<button type="button" class="m3-icon-button" data-pin-remove="${index}" aria-label="ピン留めを解除" title="ピン留めを解除">`
+      + '<span class="material-symbols-outlined" aria-hidden="true">close</span></button></div>'
+      + `<div class="pc-pin-text">${content}</div></div>`;
   }).join('');
 }
