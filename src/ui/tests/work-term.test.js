@@ -329,3 +329,18 @@ test('workTypeFits checks the character limit inclusive', () => {
   assert.equal(api.workTypeFits('a'.repeat(api.WORK_TYPE_MAX_CHARS)), true);
   assert.equal(api.workTypeFits('a'.repeat(api.WORK_TYPE_MAX_CHARS + 1)), false);
 });
+
+test('restart offers a joined worker id only with a compatible resume runner', () => {
+  const sessionResume = { available: false, reason: 'runner changed' };
+  const why = vm.runInNewContext(cut(read('session-actions.js'), /^function restartWhy[\s\S]*?^}/m) + '\nrestartWhy', {
+    restartingNow: () => false, state: { sessionResume },
+  });
+  const worker = { kind: 'worker', agent: 'codex', present: true };
+  assert.match(why(worker), /agentRunner.*\{sessionId\}/);
+  assert.match(why({ ...worker, resumeRunnerMatches: false }), /agentResumeRunner.*codex/);
+  assert.equal(why({ ...worker, resumeRunnerMatches: true }), '');
+  assert.equal(why({ ...worker, conversation: 'saved' }), 'runner changed');
+  sessionResume.terminalAvailable = false;
+  sessionResume.reason = 'tmux required';
+  assert.equal(why({ ...worker, resumeRunnerMatches: true }), 'tmux required');
+});

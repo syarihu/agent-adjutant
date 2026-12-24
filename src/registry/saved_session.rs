@@ -84,15 +84,7 @@ pub fn save_hub_session(
     Ok(path)
 }
 
-pub fn save_worker_session(
-    worktree: &Path,
-    title: &str,
-    hub: Option<&str>,
-    task: Option<&str>,
-    session_id: &str,
-    model: Option<&str>,
-    started_on: Option<&StartedOn>,
-) -> Result<PathBuf, String> {
+fn fresh_worker_fields(task: Option<&str>) -> Result<Map<String, Value>, String> {
     // A worker with no task holds its persona under a key kept here, made with the session itself
     // and not by a later write that could overwrite a link made in between. Made whatever the
     // persona mode says, and before anything knows whether its board is registered: only the name
@@ -104,6 +96,80 @@ pub fn save_worker_session(
             json!(format!("worker:{}", crate::infra::random::hex(8)?)),
         );
     }
+    Ok(fields)
+}
+
+/// Make the id available to `worker --resume` before closing the only process
+/// that ties it to this worktree. Never replace a concurrent save or a damaged file.
+pub fn save_joined_worker_session(
+    worktree: &Path,
+    pid: Option<u32>,
+    started_at: Option<&str>,
+    id: &str,
+    agent: &str,
+    already_saved: bool,
+) -> Result<(), String> {
+    with_worker_session_lock(worktree, || {
+        let Recorded::Found(record) = read_worker_record(worktree) else {
+            return Err("cannot read the running worker".to_string());
+        };
+        if record.pid != pid.map(u64::from) || record.started_at.as_deref() != started_at {
+            return Err("the worker changed before restart".to_string());
+        }
+        let saved = worker_session_checked(worktree)?;
+        if already_saved {
+            let mut saved = saved
+                .filter(|s| s.session_id == id)
+                .ok_or("the saved conversation changed before restart")?;
+            if saved.agent() != Some(agent) {
+                saved.other.insert("agent".to_string(), json!(agent));
+                rewrite_worker_session(
+                    worktree,
+                    &saved,
+                    saved.title.as_deref().unwrap_or_default(),
+                    saved.hub.as_deref(),
+                    saved.task.as_deref(),
+                    saved.model.as_deref(),
+                    None,
+                )?;
+            }
+            return Ok(());
+        }
+        if saved.is_some() {
+            return Err("the saved conversation changed before restart".to_string());
+        }
+        let task = record.task.as_deref();
+        let mut fields = fresh_worker_fields(task)?;
+        fields.insert("fromLedger".to_string(), json!(true));
+        fields.insert("agent".to_string(), json!(agent));
+        if let Some(runner) = record.runner() {
+            fields.insert("runner".to_string(), json!(runner));
+        }
+        write_worker_session(
+            worktree,
+            fields,
+            id,
+            record.title.as_deref().unwrap_or_default(),
+            record.hub.as_deref(),
+            task,
+            None,
+            None,
+        )?;
+        Ok(())
+    })?
+    .ok_or("the worker directory disappeared")?
+}
+
+pub fn save_worker_session(
+    worktree: &Path,
+    title: &str,
+    hub: Option<&str>,
+    task: Option<&str>,
+    session_id: &str,
+    model: Option<&str>,
+    started_on: Option<&StartedOn>,
+) -> Result<PathBuf, String> {
+    let fields = fresh_worker_fields(task)?;
     write_worker_session(
         worktree, fields, session_id, title, hub, task, model, started_on,
     )

@@ -5,6 +5,31 @@ use crate::kernel::{identity, runner};
 use crate::lifecycle::{forwarded_env, resume_template, title_command};
 use crate::registry::{self, Context};
 
+/// Keep checking ids recovered from hooks on later resumes, including in the newly
+/// opened tab, where the settings may have changed. Preserve custom resume wrappers
+/// for sessions whose launch template already took an id.
+pub(crate) fn saved_runner_matches(
+    saved: &registry::SavedSession,
+    template: Option<&str>,
+) -> Option<bool> {
+    let agent = saved.agent()?;
+    (agent == "codex" || saved.other.get("fromLedger").and_then(|v| v.as_bool()) == Some(true))
+        .then(|| runner::resumes_agent(agent, template))
+}
+
+pub(super) fn check_saved_runner(
+    saved: &registry::SavedSession,
+    template: Option<&str>,
+) -> Result<(), String> {
+    if saved_runner_matches(saved, template) == Some(false) {
+        return Err(format!(
+            "agentResumeRunner cannot reopen this {} conversation",
+            saved.agent().unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
 /// What starting or reopening a worker came to.
 pub enum Started {
     /// The tab was opened (or, on a dry run, would be), and what could not be done about the
@@ -52,6 +77,7 @@ pub fn resume_worker(
         ctx.settings.agent_resume_runner.as_deref(),
         "agentResumeRunner",
     )?;
+    check_saved_runner(&saved, resume_runner)?;
     if let Some(m) = model {
         runner::check_model(m)?;
         let template = resume_runner.unwrap_or(runner::DEFAULT_AGENT_RESUME_RUNNER);

@@ -62,6 +62,10 @@ pub struct Session {
     /// one: what a resume would reopen. Not the `id` above, which names a slot on the board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// Whether the resume runner can take the joined worker id, when checked separately
+    /// from the board-wide terminal and template checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_runner_matches: Option<bool>,
     /// Process is alive and matches recorded identity.
     pub present: bool,
     /// Recorded process is no longer running.
@@ -363,6 +367,21 @@ impl SessionRequest {
 
 // ── resume ───────────────────────────────────────────────────────────
 
+/// A checked conversation knows its own agent even when agentRunner has changed.
+pub fn worker_resume_refusal(
+    settings: &crate::kernel::config::Settings,
+    session: &Session,
+) -> Option<String> {
+    match session.resume_runner_matches {
+        Some(false) => Some(format!(
+            "agentResumeRunner cannot reopen this {} conversation",
+            session.agent
+        )),
+        Some(true) if hub_startable(&settings.terminal) => None,
+        _ => resume_refusal(settings),
+    }
+}
+
 /// Why no session can be resumed from the board with these settings, or `None` when one can.
 /// The board-wide half of `resume`'s refusals, known without looking at a session.
 pub fn resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
@@ -473,6 +492,7 @@ mod tests {
             title: None,
             task_title: None,
             conversation: None,
+            resume_runner_matches: None,
             present: true,
             stale: false,
             pid: None,

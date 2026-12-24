@@ -625,6 +625,58 @@ pub fn agent_from_runner(runner: &str) -> String {
     }
 }
 
+/// For an id learned from hooks, require a single invocation of that agent.
+/// A placeholder in a later command might send the id to a different agent.
+pub fn resumes_agent(agent: &str, template: Option<&str>) -> bool {
+    let line = template.unwrap_or(DEFAULT_AGENT_RESUME_RUNNER).trim();
+    if first_shell_command(line) != line || line.contains("$(") || line.contains('`') {
+        return false;
+    }
+    let words = shell_words(line);
+    // A shell comment can hide the selector from the actual invocation.
+    if words
+        .iter()
+        .any(|(span, _)| line[span.clone()].starts_with('#'))
+    {
+        return false;
+    }
+    let Some(index) = words
+        .iter()
+        .position(|(_, word)| word != "env" && !word.contains('='))
+    else {
+        return false;
+    };
+    let (token, executable) = &words[index];
+    if agent_name(executable) != agent || !records_session(Some(&line[token.end..]), "") {
+        return false;
+    }
+    let words = &words[index + 1..];
+    match agent {
+        "codex" => {
+            // Codex treats the first positional argument after resume as the id.
+            // Only accept forms where the selector is unambiguous. In particular
+            // the prompt must not be in the id slot, and --last selects another session.
+            let args: Vec<_> = words.iter().map(|(_, word)| word.as_str()).collect();
+            let args = args.strip_prefix(&["--approve-for-me"]).unwrap_or(&args);
+            let args = args.strip_prefix(&["exec"]).unwrap_or(args);
+            args.starts_with(&["resume", "{sessionId}"]) && !args.contains(&"--last")
+        }
+        "claude" => {
+            let words = words
+                .split(|(_, word)| word == "--")
+                .next()
+                .unwrap_or_default();
+            if words.iter().any(|(_, word)| word == "--fork-session") {
+                return false;
+            }
+            words.windows(2).any(|pair| {
+                matches!(pair[0].1.as_str(), "--resume" | "-r") && pair[1].1 == "{sessionId}"
+            }) || words.iter().any(|(_, word)| word == "--resume={sessionId}")
+        }
+        _ => true,
+    }
+}
+
 /// Slice `s` up to the first unquoted shell command boundary (`;`, `|`, `&`, or newline), so
 /// `model_from_runner` never reads flags from a subsequent command even without spaces around
 /// the operator (e.g. `claude {prompt};git commit -m done`).
@@ -1093,6 +1145,46 @@ mod tests {
             ),
             format!("env K=v myagent resume {SID} --in /wt/x 'go on'")
         );
+    }
+
+    #[test]
+    fn a_joined_id_must_reach_the_resume_command_of_its_agent() {
+        assert!(resumes_agent("claude", None));
+        assert!(resumes_agent(
+            "claude",
+            Some(r#""/path with spaces/claude" --resume {sessionId}"#)
+        ));
+        assert!(!resumes_agent(
+            "codex",
+            Some("codex resume {sessionId} $(claude --resume {sessionId})")
+        ));
+        assert!(!resumes_agent(
+            "codex",
+            Some("codex resume {sessionId} `claude --resume {sessionId}`")
+        ));
+        assert!(!resumes_agent("codex", None));
+        assert!(resumes_agent(
+            "codex",
+            Some("env X=1 /bin/codex resume {sessionId} {prompt}")
+        ));
+        assert!(resumes_agent(
+            "codex",
+            Some("codex exec resume {sessionId} {prompt}")
+        ));
+        assert!(!resumes_agent(
+            "codex",
+            Some("codex exec resume {prompt} {sessionId}")
+        ));
+        assert!(!resumes_agent("codex", Some("codex exec {sessionId}")));
+        assert!(!resumes_agent(
+            "codex",
+            Some("codex resume {sessionId}; claude --resume {sessionId}")
+        ));
+        assert!(!resumes_agent(
+            "claude",
+            Some("claude --session-id {sessionId}")
+        ));
+        assert!(!resumes_agent("other", Some("other resume")));
     }
 
     #[test]

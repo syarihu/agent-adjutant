@@ -284,6 +284,111 @@ fn restarting_a_worker_closes_its_window_and_resumes_it() {
 }
 
 #[test]
+fn restart_saves_a_joined_conversation_only_for_a_matching_runner() {
+    for agent in ["claude", "codex", "other"] {
+        let fixture = Fixture::new(QUIET);
+        resume_config(&fixture);
+        let tmux = FakeTmux::new(&fixture);
+        let running = Sleeper::new();
+        let worktree =
+            session_worktree(&fixture, "live", Some(FEATURE), Some("task"), running.pid());
+        worker_pane(&tmux, running.pid(), "live");
+        let file = worktree.join(".claude/adjutant-session.json");
+        std::fs::remove_file(&file).unwrap();
+        let ledger = fixture.state.join("agent-sessions");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(ledger.join("joined.json"), serde_json::json!({
+            "sessionId":"joined", "agent":agent, "status":"running",
+            "pid":running.pid(), "psStarted":ps_started(running.pid()),
+            "lastEventAt":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+        }).to_string()).unwrap();
+        let configure = |resume: Option<&str>| {
+            write_tmux_config_with(&fixture, |config| {
+                // The launch setting can change while the original Claude worker runs.
+                config["agentRunner"] = serde_json::json!("codex {prompt}");
+                if let Some(template) = resume {
+                    config["agentResumeRunner"] = serde_json::json!(template);
+                }
+            })
+        };
+        configure(None);
+        let resident = resident_with_tmux(&fixture, &tmux, Some(running.pid()));
+        let restart = sessions_url("/worker-live/restart");
+        if agent == "claude" {
+            let row = ledger.join("joined.json");
+            let original = std::fs::read_to_string(&row).unwrap();
+            let mut unknown: serde_json::Value = serde_json::from_str(&original).unwrap();
+            unknown["agent"] = serde_json::Value::Null;
+            std::fs::write(&row, unknown.to_string()).unwrap();
+            write_tmux_config(&fixture);
+            assert_eq!(resident.post(&restart, "{}").0, 400);
+            assert!(!tmux.logged().contains("kill-window"));
+            assert!(!file.exists());
+            std::fs::write(&row, original).unwrap();
+            for template in [
+                "claude -- {prompt} --resume {sessionId}",
+                "claude --resume {sessionId} --fork-session {prompt}",
+                "claude {prompt} # --resume {sessionId}",
+            ] {
+                configure(Some(template));
+                assert_eq!(resident.post(&restart, "{}").0, 400, "{template}");
+                assert!(!tmux.logged().contains("kill-window"));
+                assert!(!file.exists());
+            }
+            configure(None);
+        }
+        if agent == "codex" {
+            for template in [
+                None,
+                Some("claude --resume {sessionId} {prompt}"),
+                Some("codex --version && claude --resume {sessionId}"),
+                Some("codex resume {prompt} {sessionId}"),
+            ] {
+                configure(template);
+                assert_eq!(
+                    session_of(&state_of(&resident), "worker-live")["resumeRunnerMatches"],
+                    false
+                );
+                let (status, body) = resident.post(&restart, "{}");
+                assert_eq!(status, 400, "{body}");
+                assert!(body.contains("agentResumeRunner"), "{body}");
+                assert!(!tmux.logged().contains("kill-window"));
+                assert!(!file.exists());
+            }
+            // An older save without an agent still belongs to this exact Codex row.
+            std::fs::write(&file, r#"{"sessionId":"joined","extra":"keep"}"#).unwrap();
+            write_tmux_config(&fixture);
+            assert_eq!(resident.post(&restart, "{}").0, 400);
+            assert!(!tmux.logged().contains("kill-window"));
+            std::fs::remove_file(&file).unwrap();
+            configure(Some("codex resume {sessionId} {prompt}"));
+        } else if agent == "other" {
+            configure(Some("other resume {sessionId} {prompt}"));
+        }
+        let state = state_of(&resident);
+        let live = session_of(&state, "worker-live");
+        assert_eq!(live["resumeRunnerMatches"], true, "{live}");
+        assert!(live["conversation"].is_null() && !file.exists());
+        reply_of(resident.post(&restart, "{}"), 200);
+        let saved = saved_session(&worktree);
+        assert_eq!(saved["sessionId"], "joined");
+        assert_eq!(saved["agent"], agent);
+        assert_eq!(saved["fromLedger"], true);
+        if agent == "other" {
+            configure(Some("claude --resume {sessionId}"));
+            assert_eq!(
+                session_of(&state_of(&resident), "worker-live")["resumeRunnerMatches"],
+                false
+            );
+        }
+        assert_eq!(saved["title"], "live");
+        assert_eq!(saved["hub"], FEATURE);
+        assert_eq!(saved["task"], "task");
+        assert!(tmux.logged().contains("worker --resume"));
+    }
+}
+
+#[test]
 fn a_worker_restart_is_refused_before_anything_is_closed() {
     let fixture = Fixture::new(QUIET);
     resume_config(&fixture);

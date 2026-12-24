@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::resume::own_hub_context;
 use crate::board::view::find_session;
-use crate::board::{Restarting, Server, resume_refusal, settings_now};
+use crate::board::{Restarting, Server, settings_now, worker_resume_refusal};
 use crate::lifecycle::worker::{Started, resume_worker, saved_worker_session};
 use crate::mail;
 use crate::registry;
@@ -34,10 +34,9 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
     if registry::is_starting(worktree, crate::infra::clock::now_secs()) {
         return Err("the session is starting".to_string());
     }
-    if let Some(refusal) = resume_refusal(&settings) {
+    if let Some(refusal) = worker_resume_refusal(&settings, &session) {
         return Err(refusal);
     }
-    saved_worker_session(worktree)?;
     // Without a way to close the window the restart would end up starting a second worker
     // beside the one it could not stop.
     if settings.terminal.close.is_off() {
@@ -49,7 +48,32 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
     // after it would have closed the session for nothing.
     let ctx = own_hub_context(server, settings)?;
     let _restarting = Restarting::claim(&session.worktree, "the session")?;
-    let was_running = registry::worker_status(worktree).present;
+    let status = registry::worker_status(worktree);
+    let was_running = status.present;
+    let joined = session
+        .agent_session
+        .as_ref()
+        .and_then(|row| row.session_id.as_deref());
+    let identify_codex =
+        session.agent == "codex" && joined.is_some() && joined == session.conversation.as_deref();
+    if (session.conversation.is_none() || identify_codex)
+        && session.resume_runner_matches == Some(true)
+    {
+        if !was_running || status.pid != session.pid {
+            return Err("the worker changed before restart".to_string());
+        }
+        let id = joined.ok_or("the worker has no joined conversation")?;
+        registry::save_joined_worker_session(
+            worktree,
+            session.pid,
+            session.started_at.as_deref(),
+            id,
+            &session.agent,
+            identify_codex,
+        )?;
+    } else {
+        saved_worker_session(worktree)?;
+    }
     let repo = server.ctx.repo.nwo.clone();
     let closing = crate::lifecycle::worker::close(&ctx.settings, worktree, false)?;
     if let Some(why) = closing.why_not_free() {

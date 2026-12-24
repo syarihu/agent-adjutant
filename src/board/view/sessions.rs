@@ -756,6 +756,7 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
         sessions.push(board::Session {
             id: h.id.clone(),
             conversation,
+            resume_runner_matches: None,
             kind: "hub".to_string(),
             agent,
             model,
@@ -946,9 +947,32 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         &agent_session,
     );
 
+    // A joined id is usable only while this process is alive. Keep it out of
+    // conversation: a normal resume and a checkpoint still require a saved session.
+    let resume_runner = poll.settings.agent_resume_runner.as_deref();
+    let joined_id = agent_session
+        .as_ref()
+        .and_then(|row| row.session_id.as_deref());
+    // A launch setting is a display fallback, never evidence of who owns an id.
+    let owner = ledger_agent
+        .as_deref()
+        .or_else(|| record_found.and_then(|r| r.agent()));
+    let resume_runner_matches = match &saved_session {
+        // Older saves may lack the agent. After /clear the row can describe a
+        // different conversation, so only infer ownership when the ids agree.
+        Some(saved) if owner == Some("codex") && joined_id == Some(&saved.session_id) => {
+            Some(runner::resumes_agent("codex", resume_runner))
+        }
+        Some(saved) => crate::lifecycle::worker::saved_runner_matches(saved, resume_runner),
+        None => joined_id
+            .filter(|id| crate::registry::valid_session_id(id))
+            .and(owner)
+            .map(|owner| runner::resumes_agent(owner, resume_runner)),
+    };
     board::Session {
         id,
         conversation,
+        resume_runner_matches,
         kind: "worker".to_string(),
         agent,
         model,
@@ -1143,6 +1167,12 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
             Some(board::Session {
                 id: "worker-main".to_string(),
                 conversation,
+                resume_runner_matches: saved_session.as_ref().and_then(|saved| {
+                    crate::lifecycle::worker::saved_runner_matches(
+                        saved,
+                        poll.settings.agent_resume_runner.as_deref(),
+                    )
+                }),
                 kind: "worker".to_string(),
                 agent,
                 model,

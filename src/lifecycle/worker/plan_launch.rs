@@ -126,6 +126,9 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
             "agentRunner",
         ),
     };
+    if let Some(saved) = &resumed {
+        super::resume::check_saved_runner(saved, configured)?;
+    }
     let template = configured.unwrap_or(default);
 
     let is_explicit = requested.is_some();
