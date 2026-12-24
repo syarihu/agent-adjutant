@@ -144,6 +144,20 @@ pub struct BoardSummary {
 /// each board's records (see `board_counts`), so one `ps` and one `git worktree list` per
 /// repository serve every board.
 pub fn boards(root: &Path, port: u16, token: &str) -> Vec<BoardSummary> {
+    boards_cached(root, port, token, None)
+}
+
+/// `boards`, reading task records through `cache` when provided.
+///
+/// The resident server passes its `RecordCache`; `adj server status` calls `boards` so it reads
+/// directly from disk. Open gates remain uncached because they are few and still require scanning
+/// the directory.
+pub(crate) fn boards_cached(
+    root: &Path,
+    port: u16,
+    token: &str,
+    cache: Option<&crate::board::RecordCache>,
+) -> Vec<BoardSummary> {
     let addresses = addresses(root);
     let table = crate::registry::ProcessTable::shared();
     // Workers per parent-task hub, counted by the hub their record reports to. Only asked of
@@ -178,7 +192,7 @@ pub fn boards(root: &Path, port: u16, token: &str) -> Vec<BoardSummary> {
                 .ok()
                 .map(|name| crate::registry::hub_status_with(root, &table, &a.slug, &name));
             let present = status.as_ref().is_some_and(|s| s.present);
-            let tasks = task::list(root, &a.slug);
+            let tasks = crate::board::tasks_or_list(cache, root, &a.slug);
             let mut gates = gate::list(root, &a.slug, gate::Shelf::Open);
             let (waiting, working) = board_counts(&tasks, &gates, worker_seen);
             let queued = tasks

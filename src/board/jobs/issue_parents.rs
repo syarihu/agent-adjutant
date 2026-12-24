@@ -128,10 +128,15 @@ pub(super) fn apply(
     said
 }
 
-/// The issues the tasks of `ctx`'s board name on `host`.
-pub(super) fn wanted_of(ctx: &Context, host: &str) -> Vec<Wanted> {
+/// The issues the tasks of `ctx`'s board name on `host`. Reads task records through `cache` when
+/// provided; `issue_to_fetch` and `status` are both kept on cached tasks.
+pub(super) fn wanted_of(
+    ctx: &Context,
+    host: &str,
+    cache: Option<&crate::board::RecordCache>,
+) -> Vec<Wanted> {
     let mut out: Vec<Wanted> = Vec::new();
-    for t in task::list(&ctx.state, &ctx.repo.slug) {
+    for t in crate::board::tasks_or_list(cache, &ctx.state, &ctx.repo.slug) {
         let Some(issue) = task::issue_to_fetch(&t)
             .and_then(task::issue_ref_of)
             .filter(|r| r.host == host)
@@ -164,10 +169,15 @@ impl IssueParents {
     }
 
     /// One round: ask about the issues of `boards` that are due, and forget those no task names.
-    pub(super) fn round(&self, boards: &[Context], host: &str) {
+    pub(super) fn round(
+        &self,
+        boards: &[Context],
+        host: &str,
+        cache: Option<&crate::board::RecordCache>,
+    ) {
         let mut wanted: Vec<Wanted> = Vec::new();
         for ctx in boards {
-            for w in wanted_of(ctx, host) {
+            for w in wanted_of(ctx, host, cache) {
                 match wanted.iter_mut().find(|x| x.issue == w.issue) {
                     Some(x) => x.finished &= w.finished,
                     None => wanted.push(w),

@@ -21,7 +21,7 @@ use crate::mail::RepoHub;
 use crate::registry::{Address, addresses};
 use crate::task;
 
-use super::index::boards;
+use super::index::boards_cached;
 use super::parents::ParentGroup;
 use super::persona::{PersonaCard, PersonaStatus, attach_to_work, characters_of};
 use super::rate_limits::RateLimitsState;
@@ -236,11 +236,16 @@ pub fn work(resident: &Resident) -> WorkState {
     // Only a parent-task hub can be finished, so the index is not read when there is none.
     let all = addresses(&resident.root);
     let finished: Vec<String> = if all.iter().any(|a| a.hub.is_some()) {
-        boards(&resident.root, resident.port, &resident.token)
-            .into_iter()
-            .filter(|b| b.finished)
-            .map(|b| b.slug)
-            .collect()
+        boards_cached(
+            &resident.root,
+            resident.port,
+            &resident.token,
+            Some(&resident.record_cache),
+        )
+        .into_iter()
+        .filter(|b| b.finished)
+        .map(|b| b.slug)
+        .collect()
     } else {
         Vec::new()
     };

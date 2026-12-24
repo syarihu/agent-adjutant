@@ -217,14 +217,19 @@ impl PrPoll {
     }
 
     /// Poll for as long as the process lives. `boards` is asked each round, so a board the
-    /// address book gained since is looked after too.
-    pub fn run(self: Arc<Self>, boards: impl Fn() -> PollBoards) {
+    /// address book gained since is looked after too. When `cache` is provided, issue-parent
+    /// discovery reads task records through it; `card_round` always reads from disk.
+    pub fn run(
+        self: Arc<Self>,
+        cache: Option<&crate::board::RecordCache>,
+        boards: impl Fn() -> PollBoards,
+    ) {
         let mut tried: HashSet<PrRef> = HashSet::new();
         loop {
             // A round that panics is a failed round, not the end of the poll: the thread would
             // die silently and the cards would stay as they were with nothing to say why.
             let round = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.round(&boards(), &mut tried)
+                self.round(&boards(), &mut tried, cache)
             }));
             let pause =
                 round.unwrap_or_else(|panic| self.set(&Outcome::Failed(panic_text(&panic))));
@@ -305,14 +310,19 @@ impl PrPoll {
 
     /// One round: the cards, the branches of the sessions that have none, then the parents of
     /// the tasks' issues. How long to wait after.
-    fn round(&self, boards: &PollBoards, tried: &mut HashSet<PrRef>) -> Duration {
+    fn round(
+        &self,
+        boards: &PollBoards,
+        tried: &mut HashSet<PrRef>,
+        cache: Option<&crate::board::RecordCache>,
+    ) -> Duration {
         let mut named = Named::default();
         let pause = self.card_round(&boards.cards, tried, &mut named);
         // Not skipped when no card holds a PR: a session needs its branch looked up whatever
         // the cards say.
         self.branches
             .round(&boards.branches, HOST, &named.repos, named.all);
-        self.parents.round(&boards.parents, HOST);
+        self.parents.round(&boards.parents, HOST, cache);
         pause
     }
 
