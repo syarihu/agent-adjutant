@@ -31,7 +31,8 @@ pub(crate) struct Server {
     /// own at the pace of the list. A cache: the worktree is the answer.
     pub diffs: Arc<WorktreeDiffs>,
     /// Stat-validated cache of projected tasks, gate records, and answered plan gates read by
-    /// `/api/state`. Never consulted by writers.
+    /// `/api/state`, the resident board index, and background discovery scans. Never consulted by
+    /// writers or actions that re-read a record before acting on it.
     pub record_cache: Arc<RecordCache>,
     /// What the resident last found on this machine. The board terminal is offered only with the
     /// tmux it names, read from the latest check when a request asks. The resident checks again

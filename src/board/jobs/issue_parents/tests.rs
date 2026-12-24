@@ -186,3 +186,83 @@ fn an_issue_github_refuses_waits_the_long_interval_but_a_failed_round_is_retried
     assert_eq!(due(&entries, &wanted, now), [1]);
     assert_eq!(due(&entries, &wanted, now + minutes(8)), [0, 1]);
 }
+
+#[test]
+fn wanted_of_with_cache_matches_uncached() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: "/tmp/acme-widget".to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let ctx = crate::registry::context_of(repo).unwrap();
+    let write = |t: &task::Task| {
+        crate::infra::fs::write_json(
+            &ctx.state
+                .join("tasks")
+                .join(&ctx.repo.slug)
+                .join(format!("{}.json", t.id)),
+            t,
+        )
+        .unwrap();
+    };
+    let mut t_done = task::Task::new(
+        "t1".to_string(),
+        task::Kind::Start,
+        "Done".to_string(),
+        task::DoneWhen::Pr,
+        "20261201T000000Z",
+    );
+    t_done.status = task::Status::Done;
+    t_done.instruction = Some("heavy".to_string());
+    t_done.issue_url = Some("https://github.com/acme/widget/issues/1".to_string());
+
+    let mut t_live = task::Task::new(
+        "t2".to_string(),
+        task::Kind::Start,
+        "Live".to_string(),
+        task::DoneWhen::Pr,
+        "20261201T000001Z",
+    );
+    t_live.status = task::Status::Dispatched;
+    t_live.issue_url = Some("https://github.com/acme/widget/issues/1".to_string());
+
+    let mut t_worker = task::Task::new(
+        "t3".to_string(),
+        task::Kind::Start,
+        "Worker".to_string(),
+        task::DoneWhen::Pr,
+        "20261201T000002Z",
+    );
+    t_worker.status = task::Status::Done;
+    t_worker.issue = Some("https://github.com/acme/widget/issues/2".to_string());
+
+    let mut t_other_host = task::Task::new(
+        "t4".to_string(),
+        task::Kind::Start,
+        "Other host".to_string(),
+        task::DoneWhen::Pr,
+        "20261201T000003Z",
+    );
+    t_other_host.issue_url = Some("https://example.com/acme/widget/issues/3".to_string());
+
+    for t in [&t_done, &t_live, &t_worker, &t_other_host] {
+        write(t);
+    }
+
+    let cache = crate::board::RecordCache::default();
+    let expected = wanted_of(&ctx, "github.com", None);
+    let cold = wanted_of(&ctx, "github.com", Some(&cache));
+    let warm = wanted_of(&ctx, "github.com", Some(&cache));
+
+    assert_eq!(expected, vec![want(1, false), want(2, true)]);
+    assert_eq!(cold, expected);
+    assert_eq!(warm, expected);
+    assert!(cache.has_task(&ctx.repo.slug, "t1.json"));
+    assert!(cache.has_task(&ctx.repo.slug, "t2.json"));
+    assert!(cache.has_task(&ctx.repo.slug, "t3.json"));
+}

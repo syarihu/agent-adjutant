@@ -2369,3 +2369,181 @@ fn a_resident_board_keeps_serving_open_board_when_config_rebuild_fails() {
     assert!(Arc::ptr_eq(&first.last_lines, &reloaded.last_lines));
     assert!(Arc::ptr_eq(&first.prompts, &reloaded.prompts));
 }
+
+#[test]
+fn boards_cached_matches_boards_for_counts_finished_and_order() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let root = sandbox.state();
+    let main_dir = tempfile::tempdir().unwrap();
+    crate::testing::init_repo(main_dir.path(), "main");
+    let main_path = main_dir.path().to_string_lossy().to_string();
+
+    let register = |hub: Option<&str>| -> String {
+        let slug = crate::kernel::identity::slug_for("acme/widget", hub);
+        let repo = crate::kernel::identity::RepoInfo {
+            main: main_path.clone(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: hub.map(str::to_string),
+            slug: slug.clone(),
+            hub_name: format!("adjutant-{slug}"),
+            nwo_source: "dirname",
+        };
+        crate::registry::note_board(&root, &repo);
+        slug
+    };
+    let write_task = |slug: &str, t: &task::Task| {
+        let path = root.join("tasks").join(slug).join(format!("{}.json", t.id));
+        crate::infra::fs::write_json(&path, t).unwrap();
+    };
+
+    // Board A: parent-task hub with only finished tasks that carry heavy text fields stripped by
+    // CachedTask::of.
+    let slug_done = register(Some("ALPHA-1"));
+    let slug_done = slug_done.as_str();
+    let mut done = a_task("t-done", task::Status::Done);
+    done.instruction = Some("long instruction".to_string());
+    done.issue_snapshot = Some(task::IssueSnapshot {
+        url: "https://github.com/acme/widget/issues/1".to_string(),
+        title: "Done issue".to_string(),
+        body: "body".to_string(),
+        truncated: false,
+        fetched_at: "20261201T000000Z".to_string(),
+    });
+    done.plan = Some(task::TaskPlan {
+        problem: Some("p".to_string()),
+        goal: Some("g".to_string()),
+        steps: Vec::new(),
+        decided: None,
+        unsure: None,
+        revision: 1,
+        gate: None,
+        updated_at: "20261201T000000Z".to_string(),
+        extra: Default::default(),
+    });
+    let cancelled = a_task("t-cancel", task::Status::Cancelled);
+    write_task(slug_done, &done);
+    write_task(slug_done, &cancelled);
+
+    // Board B: regular board with mixed statuses and an open gate.
+    let slug_live = register(None);
+    let slug_live = slug_live.as_str();
+    let queued = a_task("t-queued", task::Status::Queued);
+    let working = a_task("t-working", task::Status::Dispatched);
+    let gated = a_task("t-gated", task::Status::Dispatched);
+    let mut pr_waiting = a_task("t-pr", task::Status::Pr);
+    pr_waiting.pr = Some("https://github.com/acme/widget/pull/7".to_string());
+    pr_waiting.pr_status = Some(task::PrStatus {
+        state: "open".to_string(),
+        title: "Open PR".to_string(),
+        review: "none".to_string(),
+        ci: task::CheckCounts::default(),
+        head: None,
+        base: None,
+    });
+    let live_done = a_task("t-live-done", task::Status::Done);
+    for t in [&queued, &working, &gated, &pr_waiting, &live_done] {
+        write_task(slug_live, t);
+    }
+    let open_gate = a_gate("20261201T000005Z-plan", gate::Kind::Plan, "t-gated");
+    crate::infra::fs::write_json(
+        &root
+            .join("gates")
+            .join(slug_live)
+            .join(format!("{}.json", open_gate.id)),
+        &open_gate,
+    )
+    .unwrap();
+
+    // Board C: empty parent-task hub (must not be marked finished).
+    let slug_empty = register(Some("ALPHA-2"));
+    let slug_empty = slug_empty.as_str();
+
+    let cache = RecordCache::default();
+    let expected = serde_json::to_value(crate::board::view::boards(&root, 4577, "tok")).unwrap();
+    let cold = serde_json::to_value(crate::board::view::boards_cached(
+        &root,
+        4577,
+        "tok",
+        Some(&cache),
+    ))
+    .unwrap();
+    let warm = serde_json::to_value(crate::board::view::boards_cached(
+        &root,
+        4577,
+        "tok",
+        Some(&cache),
+    ))
+    .unwrap();
+    assert_eq!(cold, expected);
+    assert_eq!(warm, expected);
+    assert!(cache.has_task(slug_done, "t-done.json"));
+    assert!(cache.has_task(slug_done, "t-cancel.json"));
+    assert!(cache.has_task(slug_live, "t-queued.json"));
+    assert!(cache.has_task(slug_live, "t-pr.json"));
+
+    let done_row = warm
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["slug"] == slug_done)
+        .unwrap();
+    assert_eq!(done_row["open"], 0);
+    assert_eq!(done_row["queued"], 0);
+    assert_eq!(done_row["waiting"], 0);
+    assert_eq!(done_row["working"], 0);
+    assert_eq!(done_row["finished"], true);
+    let empty_row = warm
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["slug"] == slug_empty)
+        .unwrap();
+    assert_eq!(empty_row["finished"], false);
+    let live_row = warm
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["slug"] == slug_live)
+        .unwrap();
+    assert_eq!(live_row["finished"], false);
+    assert_eq!(live_row["open"], 4);
+    assert_eq!(live_row["queued"], 1);
+    assert_eq!(live_row["waiting"], 2);
+    assert_eq!(live_row["working"], 1);
+
+    // Adding a queued task flips counts immediately on the next cached pass.
+    write_task(slug_done, &a_task("t-new", task::Status::Queued));
+    let expected_after =
+        serde_json::to_value(crate::board::view::boards(&root, 4577, "tok")).unwrap();
+    let cached_after = serde_json::to_value(crate::board::view::boards_cached(
+        &root,
+        4577,
+        "tok",
+        Some(&cache),
+    ))
+    .unwrap();
+    assert_eq!(cached_after, expected_after);
+
+    // A pending checkpoint written after a scan is seen immediately via RecordCache.
+    let mut cp_task = a_task("t-working", task::Status::Dispatched);
+    cp_task.checkpoint = Some(task::Checkpoint {
+        worktree: Some("/tmp/wt".to_string()),
+        session_id: Some("s1".to_string()),
+        requested_at: Some("20261201T000010Z".to_string()),
+        ..task::Checkpoint::default()
+    });
+    write_task(slug_live, &cp_task);
+    let pending: Vec<_> = cache
+        .tasks(&root, slug_live)
+        .into_iter()
+        .filter(|c| {
+            c.task
+                .checkpoint
+                .as_ref()
+                .is_some_and(task::Checkpoint::is_pending)
+        })
+        .collect();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].task.id, "t-working");
+}

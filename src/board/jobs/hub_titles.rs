@@ -132,8 +132,13 @@ pub fn cached_title(root: &std::path::Path, slug: &str) -> Option<String> {
 /// The issue the hub's parent task is: the URL a task under the hub names as its parent, else
 /// the one its key stands for in `issueKeys`. None for a key that matches neither, which is
 /// never asked about.
-fn issue_of(ctx: &Context, slug: &str, key: &str) -> Option<String> {
-    let named = task::list(&ctx.state, slug)
+fn issue_of(
+    ctx: &Context,
+    slug: &str,
+    key: &str,
+    cache: Option<&crate::board::RecordCache>,
+) -> Option<String> {
+    let named = crate::board::tasks_or_list(cache, &ctx.state, slug)
         .into_iter()
         .filter_map(|t| t.parent)
         .map(|p| p.trim().to_string())
@@ -230,8 +235,9 @@ impl HubTitles {
         ctx: &Context,
         hub: &RepoHub,
         slugs: &[String],
+        cache: Option<&crate::board::RecordCache>,
     ) -> (Option<String>, Option<HubTitleState>) {
-        let looked = self.look_at(ctx, hub, now_secs());
+        let looked = self.look_at(ctx, hub, now_secs(), cache);
         if let Some(url) = looked.ask {
             let titles = Arc::clone(self);
             let ctx = ctx.clone();
@@ -242,7 +248,13 @@ impl HubTitles {
         (looked.title, looked.state)
     }
 
-    fn look_at(&self, ctx: &Context, hub: &RepoHub, now: i64) -> Looked {
+    fn look_at(
+        &self,
+        ctx: &Context,
+        hub: &RepoHub,
+        now: i64,
+        cache: Option<&crate::board::RecordCache>,
+    ) -> Looked {
         let shown = |title, state| Looked {
             title,
             state: Some(state),
@@ -258,7 +270,7 @@ impl HubTitles {
         let Some(key) = hub.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) else {
             return shown(None, missing(MissingWhy::NoKey, false, None));
         };
-        let Some(url) = issue_of(ctx, &hub.slug, key) else {
+        let Some(url) = issue_of(ctx, &hub.slug, key, cache) else {
             return shown(None, missing(MissingWhy::NoIssue, false, None));
         };
         // Looked at on every poll, so a title another board kept shows here too.
@@ -349,7 +361,7 @@ impl HubTitles {
         if key.is_empty() {
             return Ok(ReadNow::Missing(MissingWhy::NoKey));
         }
-        let Some(url) = issue_of(ctx, slug, key) else {
+        let Some(url) = issue_of(ctx, slug, key, None) else {
             return Ok(ReadNow::Missing(MissingWhy::NoIssue));
         };
         {

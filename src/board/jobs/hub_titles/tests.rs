@@ -58,7 +58,7 @@ fn found(title: &str) -> Outcome {
 }
 
 fn state_of_look(titles: &HubTitles, ctx: &Context, now: i64) -> Looked {
-    titles.look_at(ctx, &hub(true, Some("ALPHA-9")), now)
+    titles.look_at(ctx, &hub(true, Some("ALPHA-9")), now, None)
 }
 
 fn file(ctx: &Context) -> Option<Value> {
@@ -206,7 +206,7 @@ fn a_hub_that_says_nothing_of_its_issue_says_why() {
     let _sandbox = Sandbox::empty();
     let ctx = ctx();
     let titles = HubTitles::default();
-    let state_for = |hub: &RepoHub| titles.look_at(&ctx, hub, 1).state;
+    let state_for = |hub: &RepoHub| titles.look_at(&ctx, hub, 1, None).state;
     assert_eq!(state_for(&hub(false, None)), None);
     let no_key = state_for(&hub(true, Some("  "))).unwrap();
     assert_eq!(
@@ -326,4 +326,36 @@ fn a_title_that_could_not_be_written_down_is_held_and_not_read_again() {
     assert_eq!(looked.ask, None);
     let state = looked.state.unwrap();
     assert_eq!((state.status, state.total), (HubTitleStatus::Read, Some(5)));
+}
+
+#[test]
+fn look_at_with_cache_matches_uncached_and_uses_parent_field() {
+    let _sandbox = Sandbox::empty();
+    let ctx = ctx();
+    let mut t = task::Task::new(
+        "t1".to_string(),
+        task::Kind::Start,
+        "Child task".to_string(),
+        task::DoneWhen::Pr,
+        "20261201T000000Z",
+    );
+    t.status = task::Status::Done;
+    t.instruction = Some("stripped by cache".to_string());
+    t.parent = Some("https://github.com/acme/other/issues/42".to_string());
+    crate::infra::fs::write_json(&ctx.state.join("tasks").join(SLUG).join("t1.json"), &t).unwrap();
+
+    let cache = crate::board::RecordCache::default();
+    let uncached = HubTitles::default().look_at(&ctx, &hub(true, Some("ALPHA-9")), 1, None);
+    let cold = HubTitles::default().look_at(&ctx, &hub(true, Some("ALPHA-9")), 1, Some(&cache));
+    let warm = HubTitles::default().look_at(&ctx, &hub(true, Some("ALPHA-9")), 1, Some(&cache));
+
+    assert_eq!(
+        uncached.ask.as_deref(),
+        Some("https://github.com/acme/other/issues/42")
+    );
+    assert_eq!(cold.ask, uncached.ask);
+    assert_eq!(warm.ask, uncached.ask);
+    assert_eq!(cold.state, uncached.state);
+    assert_eq!(warm.state, uncached.state);
+    assert!(cache.has_task(SLUG, "t1.json"));
 }

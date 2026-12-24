@@ -14,7 +14,7 @@ use super::notify_poll::{json_with, own_notifier, poll_headers};
 use super::routes::{Route, decode_segment, no_such_route, route};
 use crate::board::Resident;
 use crate::board::review::{CloseRefused, RequestRefused};
-use crate::board::view::{boards, others, work};
+use crate::board::view::{boards_cached, others, work};
 use crate::lifecycle::hub::TabOutcome;
 use crate::lifecycle::review::{AskError, CloseError};
 use crate::others::{PushError, ReadMode, Requested, SaveDraftsError, SyncError};
@@ -165,7 +165,12 @@ pub(super) fn route_resident(
                 resident.waits.page_seen(now);
             }
             // Who is open, and the notices queued for the one that is, ride in headers.
-            let mut boards = boards(&resident.root, resident.port, &resident.token);
+            let mut boards = boards_cached(
+                &resident.root,
+                resident.port,
+                &resident.token,
+                Some(&resident.record_cache),
+            );
             for board in &mut boards {
                 board.waits = resident.waits.notices(&board.slug);
             }

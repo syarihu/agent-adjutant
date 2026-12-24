@@ -245,24 +245,32 @@ impl BoundResident {
         {
             let resident = Arc::clone(&resident);
             let poll = Arc::clone(&resident.pr_poll);
+            let cache = Arc::clone(&resident.record_cache);
             std::thread::spawn(move || {
-                poll.run(|| {
+                poll.run(Some(&cache), || {
                     let all = addresses(&resident.root);
+                    // Read each board's tasks once per round via the cache; `pr_poll::card_round`
+                    // still calls `task::candidates` from disk before fetching or updating PRs.
+                    let cached_tasks: Vec<_> = all
+                        .iter()
+                        .map(|a| resident.record_cache.tasks(&resident.root, &a.slug))
+                        .collect();
                     // Only a board with a card on a PR is opened for it: opening one asks git
                     // where the checkout is, which is not worth doing every round for a board
                     // with nothing to look after.
                     let cards = all
                         .iter()
-                        .filter(|a| {
-                            task::list(&resident.root, &a.slug).iter().any(|t| {
-                                t.pr.is_some()
+                        .zip(&cached_tasks)
+                        .filter(|(_, tasks)| {
+                            tasks.iter().any(|c| {
+                                c.task.pr.is_some()
                                     && !matches!(
-                                        t.status,
+                                        c.task.status,
                                         task::Status::Done | task::Status::Cancelled
                                     )
                             })
                         })
-                        .filter_map(|a| resident.board(&a.slug))
+                        .filter_map(|(a, _)| resident.board(&a.slug))
                         .map(|server| server.ctx.clone())
                         .collect();
                     // The branches of a repository's sessions are the same whichever of its
@@ -284,14 +292,15 @@ impl BoundResident {
                     // them is on an issue of the host that is polled.
                     let parents = all
                         .iter()
-                        .filter(|a| {
-                            task::list(&resident.root, &a.slug).iter().any(|t| {
-                                task::issue_to_fetch(t)
+                        .zip(&cached_tasks)
+                        .filter(|(_, tasks)| {
+                            tasks.iter().any(|c| {
+                                task::issue_to_fetch(&c.task)
                                     .and_then(task::issue_ref_of)
                                     .is_some_and(|r| r.host == jobs::HOST)
                             })
                         })
-                        .filter_map(|a| resident.board(&a.slug))
+                        .filter_map(|(a, _)| resident.board(&a.slug))
                         .map(|server| server.ctx.clone())
                         .collect();
                     jobs::PollBoards {
@@ -353,13 +362,19 @@ impl BoundResident {
                     addresses(&resident.root)
                         .iter()
                         .filter_map(|a| {
-                            let pending: Vec<task::Task> = task::list(&resident.root, &a.slug)
+                            // Discovery uses the cache; `close_checkpointed` re-reads each task
+                            // with `task::get` before acting on it.
+                            let pending: Vec<task::Task> = resident
+                                .record_cache
+                                .tasks(&resident.root, &a.slug)
                                 .into_iter()
-                                .filter(|t| {
-                                    t.checkpoint
+                                .filter(|c| {
+                                    c.task
+                                        .checkpoint
                                         .as_ref()
                                         .is_some_and(task::Checkpoint::is_pending)
                                 })
+                                .map(|c| c.task)
                                 .collect();
                             if pending.is_empty() {
                                 return None;

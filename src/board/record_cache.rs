@@ -1,8 +1,9 @@
 //! In-process cache for the task records, gate records, and answered plan gates read by
-//! `/api/state`.
+//! `/api/state`, the resident server's board index, and discovery passes of background jobs.
 //!
-//! Only the read model uses this cache. Writers (`task::update`, `task::edit`, `gate::answer`,
-//! `gate::decide`, etc.) never consult it and continue reading directly from disk.
+//! Only read models and "is there work to do?" scans use this cache. Writers (`task::update`,
+//! `task::edit`, `gate::answer`, `gate::decide`, etc.), explicit refresh actions, and any job
+//! step that acts on a task never consult it and continue reading directly from disk.
 //!
 //! Freshness is checked against `FileStamp` (`len`, `modified`, and on Unix `dev`, `ino`,
 //! `ctime`, and `mtime`) together with a racy-clean margin (`infra::fs::RACY_MARGIN`) so that
@@ -26,7 +27,10 @@ use super::view::{CachedTask, RecordCard};
 ///
 /// A long-history board holds roughly 400 files (tasks, gate records, answered plan gates), so
 /// 4096 entries covers around 10 such boards inside one resident server while keeping memory
-/// bounded because diff bodies and archived task text are stripped before caching.
+/// bounded because diff bodies and archived task text are stripped before caching. Every registered
+/// board — including finished parent-task hubs and unopened boards — now scans its task records
+/// through this shared bound; once total cached files across all boards and shelves exceed 4096,
+/// full-board sweeps will evict entries across shelves and re-read them on subsequent passes.
 pub const DEFAULT_MAX_ENTRIES: usize = 4096;
 
 #[derive(Clone)]
@@ -255,7 +259,8 @@ fn commit_reread<T: Clone>(
     result
 }
 
-/// Stat-validated, LRU-bounded cache of projected records read by `/api/state`.
+/// Stat-validated, LRU-bounded cache of projected records read by `/api/state`, the resident
+/// server's board index, and background discovery scans.
 pub struct RecordCache {
     max_entries: usize,
     margin: Duration,
@@ -445,6 +450,27 @@ impl RecordCache {
             .answered_plans
             .iter()
             .any(|((_, s), dir)| s == slug && dir.contains_key(OsStr::new(name)))
+    }
+}
+
+/// Read `slug`'s task records through `cache` when provided, or directly from disk when `None`.
+///
+/// Returned tasks keep `task::list`'s `(order, created_at)` ordering. When cached, all tasks drop
+/// derived card keys from `extra` (see `CachedTask::of`), and finished tasks also omit
+/// `instruction`, `issue_snapshot`, and `plan`; callers must only pass `Some(cache)` when they do
+/// not read those fields.
+pub(crate) fn tasks_or_list(
+    cache: Option<&RecordCache>,
+    state_dir: &Path,
+    slug: &str,
+) -> Vec<task::Task> {
+    match cache {
+        Some(cache) => cache
+            .tasks(state_dir, slug)
+            .into_iter()
+            .map(|c| c.task)
+            .collect(),
+        None => task::list(state_dir, slug),
     }
 }
 

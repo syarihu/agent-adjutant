@@ -451,7 +451,10 @@ pub fn state_with(
     super::persona::attach_to_hubs(&mut hubs, personas);
     let slugs: Vec<String> = hubs.iter().map(|h| h.slug.clone()).collect();
     for h in &mut hubs {
-        (h.title, h.title_state) = server.hub_titles.look(&server.ctx, h, &slugs);
+        (h.title, h.title_state) =
+            server
+                .hub_titles
+                .look(&server.ctx, h, &slugs, Some(&server.record_cache));
     }
     // A failed listing leaves out the hubs found only through linked worktrees, not gone.
     if listed_ok {
