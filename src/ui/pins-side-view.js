@@ -138,13 +138,26 @@ function pcPinsSync() {
   const focused = side.body.contains(document.activeElement) ? document.activeElement : null;
   const oldIndex = focused?.closest('.pc-pin-item')?.dataset.pinIndex;
   const id = side.ids?.[oldIndex];
+  const focusedLink = focused?.tagName === 'A' ? focused : null;
+  const focusedLinkIndex = focusedLink
+    ? [...(focused.closest('.pc-pin-text')?.querySelectorAll('a') || [])].indexOf(focusedLink)
+    : -1;
   side.ids = [...pins.keys()];
   side.html = html;
   side.body.innerHTML = html;
   if (id) {
-    const action = focused.hasAttribute('data-pin-remove') ? 'remove' : 'jump';
     const index = side.ids.indexOf(id);
-    const target = side.body.querySelector(`[data-pin-index="${index}"] [data-pin-${action}]`);
+    let target = null;
+    if (index >= 0) {
+      if (focused.hasAttribute('data-pin-remove')) {
+        target = side.body.querySelector(`[data-pin-index="${index}"] [data-pin-remove]`);
+      } else if (focused.hasAttribute('data-pin-jump')) {
+        target = side.body.querySelector(`[data-pin-index="${index}"] [data-pin-jump]`);
+      } else if (focusedLinkIndex >= 0) {
+        const candidate = side.body.querySelectorAll(`[data-pin-index="${index}"] .pc-pin-text a`)[focusedLinkIndex];
+        if (candidate && candidate.getAttribute('href') === focusedLink.getAttribute('href')) target = candidate;
+      }
+    }
     (target || side.body).focus({ preventScroll: true });
   }
 }

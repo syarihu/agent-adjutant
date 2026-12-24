@@ -834,6 +834,180 @@ test('other saved conversations stay on their board and a queued removal cannot 
   assert.deepEqual([...c.pcReadPins(old).values()].map(e => e.seq), [2]);
 });
 
+test('pinned replies render Markdown and pinned prompts render autolinked plain text, with jump in its own button outside the body', () => {
+  const xss = '<img src=x onerror=alert(1)>';
+  const reply = [
+    `**bold** and ${xss}`,
+    '',
+    '- item one',
+    '- item two',
+    '',
+    '| col | val |',
+    '| --- | --- |',
+    '| a | b |',
+    '',
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+    'see https://example.com/reply',
+  ].join('\n');
+  const prompt = `**raw** ${xss}\nhttps://example.com/prompt`;
+  const t0 = localSec(2026, 12, 24, 10, 30, 0);
+  const entries = [
+    { seq: 1, at: t0, kind: 'reply', text: reply },
+    { seq: 2, at: t0 + 10, kind: 'prompt', text: prompt },
+  ];
+  const pins = ctx.personaChatParsePins(JSON.stringify(entries));
+  const pane = ctx.personaChatPinsHtml(pins, [entries[1]], `fox ${xss}`);
+
+  // Reply (not in entries -> stale) is still formatted as Markdown with no jump button.
+  assert.match(pane, /<div class="pc-reply-body body">[\s\S]*<b>bold<\/b>[\s\S]*<ul><li>item one<\/li><li>item two<\/li><\/ul>[\s\S]*<table>[\s\S]*<pre><code class="js">const x = 1;<\/code><\/pre>/);
+  assert.ok(pane.includes('<a href="https://example.com/reply" target="_blank" rel="noopener noreferrer">https://example.com/reply</a>'));
+  assert.doesNotMatch(pane, /data-pin-jump="1"/);
+
+  // Prompt (in entries -> live) stays plain text with autolinks and has its own jump button.
+  assert.match(pane, /<div class="pc-prompt-text">\*\*raw\*\* &lt;img src=x onerror=alert\(1\)&gt;\n<a href="https:\/\/example\.com\/prompt" target="_blank" rel="noopener noreferrer">https:\/\/example\.com\/prompt<\/a><\/div>/);
+  assert.match(pane, /<button type="button" class="btn-m3-text pc-pin-jump" data-pin-jump="2" aria-label="会話へ（あなた · 12月24日 10:30）" title="会話で表示">会話へ<\/button>/);
+
+  // Escaping holds for reply, prompt and speaker name (including aria-label on a live reply).
+  const liveReplyPane = ctx.personaChatPinsHtml(pins, entries, `fox ${xss}`);
+  assert.doesNotMatch(liveReplyPane, /<img/);
+  assert.ok(liveReplyPane.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.match(liveReplyPane, /aria-label="会話へ（fox &lt;img src=x onerror=alert\(1\)&gt; · 12月24日 10:30）"/);
+
+  // No link or block element sits inside any <button>.
+  const buttons = [...liveReplyPane.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(m => m[1]);
+  assert.equal(buttons.length, 4);
+  for (const inner of buttons) {
+    assert.doesNotMatch(inner, /<(?:a|div|p|ul|ol|table|pre|blockquote)\b/i);
+  }
+});
+
+test('pcPinsMount jumps only from [data-pin-jump] (never from links in the body) and pcPinsSync restores focus', () => {
+  const listeners = {};
+  const scrolled = [];
+  const focused = [];
+  let active = null;
+  const makeNode = (tag, attrs = {}, extra = {}) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      attrs,
+      dataset: { ...extra.dataset },
+      hasAttribute: name => Object.prototype.hasOwnProperty.call(attrs, name),
+      getAttribute: name => attrs[name] ?? null,
+      focus: opts => { active = el; focused.push([tag, attrs, opts]); },
+      closest: sel => extra.closest?.(sel) ?? null,
+      querySelectorAll: sel => extra.querySelectorAll?.(sel) ?? [],
+    };
+    return el;
+  };
+  const jumpEl = { dataset: { pinJump: '2' } };
+  const msgTarget = {
+    focus: () => focused.push(['msg-target']),
+    closest: () => ({ scrollIntoView: opts => scrolled.push(opts) }),
+  };
+  const body = {
+    innerHTML: '',
+    scrollTop: 0,
+    contains: el => !!el && el._inBody,
+    replaceChildren() {},
+    focus: () => { active = body; focused.push(['body']); },
+    querySelector: sel => sel === '.qd-body' ? body : body._qs?.(sel) ?? null,
+    querySelectorAll: sel => body._qsa?.(sel) ?? [],
+  };
+  const host = {
+    innerHTML: '',
+    classList: { add() {} },
+    querySelector: sel => {
+      if (sel === '.qd-body') return body;
+      if (sel === '.pc-pins-manage') return { hidden: false, textContent: '', addEventListener() {} };
+      if (sel === '.pc-pins-select') return { hidden: true, value: '', replaceChildren() {}, addEventListener() {}, focus() {} };
+      return null;
+    },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+  };
+  let reg = null;
+  const strip = { setPresent() {}, setBadge() {}, close() {} };
+  const t0 = localSec(2026, 12, 24, 11, 0, 0);
+  const entry = { seq: 2, at: t0, kind: 'reply', text: 'see https://example.com/a and https://example.com/b' };
+  const entry2 = { seq: 3, at: t0 + 1, kind: 'prompt', text: 'hi' };
+  const c = vm.createContext({
+    TextEncoder, TextDecoder,
+    CSS: { escape: s => String(s) },
+    window: { addEventListener() {} },
+    document: { get activeElement() { return active; } },
+    sideToolsRegister: def => { reg = def; return strip; },
+    wk: () => ({ classList: { contains: () => false } }),
+    pcEl: () => ({ querySelector: () => msgTarget }),
+    pcCacheGet: () => ({ entries: [entry, entry2] }),
+    pcShell: { board: 'b', key: 'k', pinKey: 'pk', name: 'きつね', pins: new Map() },
+  });
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'pins-side-view.js']) vm.runInContext(read(file), c);
+  c.pcShell.pins = c.personaChatParsePins(JSON.stringify([entry]));
+  reg.mount(host);
+  reg.show({ board: 'b' });
+
+  // Clicking a link inside the formatted body must not trigger jump.
+  const linkEl = { tagName: 'A', getAttribute: () => 'https://example.com/a' };
+  listeners.click({ target: { closest: sel => sel === 'a' ? linkEl : sel === '.pc-pin-text' ? {} : null } });
+  assert.equal(scrolled.length, 0);
+
+  // Clicking the jump button scrolls to the message.
+  listeners.click({ target: { closest: sel => sel === '[data-pin-jump]' ? jumpEl : null } });
+  assert.deepEqual(scrolled, [{ block: 'start' }]);
+
+  // Focus restoration: jump button, remove button, and link inside .pc-pin-text.
+  const id0 = vm.runInContext('personaChatPinId', ctx)(entry);
+  const makePinFocus = (tag, attrs, linkIdx = -1) => {
+    const item = { dataset: { pinIndex: '0' } };
+    const links = [
+      { getAttribute: () => 'https://example.com/a' },
+      { getAttribute: () => 'https://example.com/b' },
+    ];
+    const el = {
+      _inBody: true,
+      tagName: tag.toUpperCase(),
+      hasAttribute: name => Object.prototype.hasOwnProperty.call(attrs, name),
+      getAttribute: name => attrs[name] ?? null,
+      closest: sel => sel === '.pc-pin-item' ? item : sel === '.pc-pin-text' ? { querySelectorAll: () => links } : null,
+    };
+    if (linkIdx >= 0) links[linkIdx] = el;
+    return el;
+  };
+  const restoredLink = makeNode('a', { href: 'https://example.com/b' });
+  const restoredJump = makeNode('button', { 'data-pin-jump': '2' });
+  const restoredRemove = makeNode('button', { 'data-pin-remove': '0' });
+  body._qs = sel => sel === '[data-pin-index="0"] [data-pin-jump]' ? restoredJump
+    : sel === '[data-pin-index="0"] [data-pin-remove]' ? restoredRemove : null;
+  body._qsa = sel => sel === '[data-pin-index="0"] .pc-pin-text a' ? [makeNode('a', { href: 'https://example.com/a' }), restoredLink] : [];
+
+  // Re-render with an extra pin added so the HTML changes while preserving id0 at index 0.
+  c.pcShell.pins = c.personaChatParsePins(JSON.stringify([entry, entry2]));
+  active = makePinFocus('button', { 'data-pin-jump': '2' });
+  c.pcPinsSync();
+  assert.equal(active, restoredJump);
+
+  // Focus on remove button stays on remove button.
+  c.pcShell.pins = c.personaChatParsePins(JSON.stringify([entry]));
+  active = makePinFocus('button', { 'data-pin-remove': '0' });
+  c.pcPinsSync();
+  assert.equal(active, restoredRemove);
+
+  // Focus on the second link stays on the second link.
+  c.pcShell.pins = c.personaChatParsePins(JSON.stringify([entry, entry2]));
+  active = makePinFocus('a', { href: 'https://example.com/b' }, 1);
+  c.pcPinsSync();
+  assert.equal(active, restoredLink);
+
+  // When the focused pin is removed, focus falls back to side.body.
+  c.pcShell.pins = c.personaChatParsePins(JSON.stringify([entry2]));
+  active = makePinFocus('button', { 'data-pin-jump': '2' });
+  assert.equal(vm.runInContext('pcPinsSide.ids[0]', c), id0);
+  c.pcPinsSync();
+  assert.equal(active, body);
+});
+
 test('pin buttons centre their icons and reuse the shared glass tokens without altering .m3-icon-button', () => {
   const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
   const chatCss = strip(read('persona-chat.css'));
@@ -842,7 +1016,7 @@ test('pin buttons centre their icons and reuse the shared glass tokens without a
   const ruleOf = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .find(m => m[1].replace(/\s+/g, ' ').trim() === selector)?.[2] || '';
 
-  const base = ruleOf(chatCss, '.pc-msg .pc-pin, .pc-pin-item > [data-pin-remove]');
+  const base = ruleOf(chatCss, '.pc-msg .pc-pin, .pc-pin-head > [data-pin-remove]');
   assert.match(base, /width:\s*28px/);
   assert.match(base, /height:\s*28px/);
   assert.match(base, /padding:\s*0/);
@@ -851,15 +1025,15 @@ test('pin buttons centre their icons and reuse the shared glass tokens without a
   assert.match(base, /background:\s*var\(--wk-g-kid\)/);
   assert.doesNotMatch(base, /surface-container-lowest/);
 
-  const icon = ruleOf(chatCss, '.pc-pin .material-symbols-outlined, .pc-pin-item > [data-pin-remove] .material-symbols-outlined');
+  const icon = ruleOf(chatCss, '.pc-pin .material-symbols-outlined, .pc-pin-head > [data-pin-remove] .material-symbols-outlined');
   assert.match(icon, /font-size:\s*18px/);
 
   assert.match(
-    ruleOf(chatCss, '.pc-msg .pc-pin:hover, .pc-pin-item > [data-pin-remove]:hover'),
+    ruleOf(chatCss, '.pc-msg .pc-pin:hover, .pc-pin-head > [data-pin-remove]:hover'),
     /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) var\(--wk-g-hover\), var\(--wk-g-kid\)\)/,
   );
   assert.match(
-    ruleOf(chatCss, '.pc-msg .pc-pin:active, .pc-pin-item > [data-pin-remove]:active'),
+    ruleOf(chatCss, '.pc-msg .pc-pin:active, .pc-pin-head > [data-pin-remove]:active'),
     /background:\s*color-mix\(in srgb, var\(--wk-g-ink\) calc\(var\(--wk-g-hover\) \* 2\), var\(--wk-g-kid\)\)/,
   );
 
@@ -879,6 +1053,13 @@ test('pin buttons centre their icons and reuse the shared glass tokens without a
   assert.match(chatCss, /\.pc-msg:not\(:hover\):not\(:focus-within\)\s+\.pc-pin\[aria-pressed="false"\]\s*\{\s*opacity:\s*0;\s*\}/);
   assert.match(workCss, /(?:^|\n):root\s*\{[^}]*--wk-g-kid:/);
   assert.match(workCss, /(?:^|\n):root\s*\{[^}]*--wk-g-sel:/);
+
+  const pinText = ruleOf(chatCss, '.pc-pin-text');
+  assert.doesNotMatch(pinText, /white-space:\s*pre-wrap/);
+  assert.match(pinText, /min-width:\s*0/);
+  assert.match(pinText, /max-width:\s*100%/);
+  assert.match(ruleOf(chatCss, '.pc-pin-jump:hover'), /background:\s*var\(--wk-hover\)/);
+  assert.match(ruleOf(chatCss, '.pc-pin-jump:focus-visible'), /outline:\s*2px solid var\(--md-sys-color-primary\)/);
 
   const shared = ruleOf(boardCss, '.m3-icon-button');
   assert.match(shared, /background:\s*var\(--md-sys-color-surface-container-lowest\)/);
