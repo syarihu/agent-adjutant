@@ -1049,6 +1049,7 @@ fn expected_state(sessions: Value) -> Value {
       },
       "sessionResume": {
         "available": true,
+        "terminalAvailable": true,
         "reason": null
       },
       "sessionStart": {

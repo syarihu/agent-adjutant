@@ -391,6 +391,31 @@ fn hub_with_checkout() -> (crate::testing::Sandbox, crate::registry::Context) {
     (sandbox, ctx)
 }
 
+#[test]
+fn restart_reserves_the_slot_and_refuses_a_replaced_conversation() {
+    let (sandbox, ctx) = hub_with_checkout();
+    let wt = sandbox.state().join("worker");
+    std::fs::create_dir_all(&wt).unwrap();
+    let result = worker::resume_after_close(&ctx, &wt, "original", || {
+        let refusal = worker::start(&ctx, &start_request(&wt, None), false)
+            .err()
+            .unwrap();
+        assert!(refusal.contains("already starting"), "{refusal}");
+        crate::registry::save_worker_session(&wt, "new", None, None, "successor", None, None)?;
+        Ok(())
+    });
+    let error = result.err().unwrap();
+    assert!(error.contains("conversation changed"), "{error}");
+    assert_eq!(
+        worker::saved_worker_session(&wt).unwrap().session_id,
+        "successor"
+    );
+    assert!(!crate::registry::is_starting(
+        &wt,
+        crate::infra::clock::now_secs()
+    ));
+}
+
 /// A mistyped path is refused before anything is marked: marking writes into the worktree and
 /// would create the very directory the check is for, and the slot lock would be left behind.
 #[test]

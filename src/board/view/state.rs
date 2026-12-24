@@ -52,7 +52,7 @@ pub struct BoardState {
     pub session_open: SessionOpen,
     /// Whether the board can resume a stopped worker, so the page offers it only where it
     /// can work, and says why not where it cannot.
-    pub session_resume: Availability,
+    pub session_resume: SessionResume,
     /// The same for restarting a running hub on its conversation, which needs the hub's own
     /// resume line rather than the worker's.
     pub hub_resume: Availability,
@@ -933,10 +933,20 @@ pub(super) fn open_state(
     }
 }
 
-/// What `state` says about resuming: `available`, and the reason when it is not.
-pub(super) fn resume_state(settings: &crate::kernel::config::Settings) -> Availability {
+/// A worker with a known agent can override the configured agent check, but
+/// still needs a terminal that can open a new worker tab.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionResume {
+    pub available: bool,
+    pub reason: Option<String>,
+    pub terminal_available: bool,
+}
+
+pub(super) fn resume_state(settings: &crate::kernel::config::Settings) -> SessionResume {
     let refusal = resume_refusal(settings);
-    Availability {
+    SessionResume {
+        terminal_available: crate::lifecycle::hub::hub_startable(&settings.terminal),
         available: refusal.is_none(),
         reason: refusal,
     }

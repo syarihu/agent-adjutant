@@ -694,6 +694,7 @@ mod tests {
             title: None,
             task_title: None,
             conversation: None,
+            resume_runner_matches: None,
             present: true,
             stale: false,
             pid: None,

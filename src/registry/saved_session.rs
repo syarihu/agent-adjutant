@@ -84,15 +84,7 @@ pub fn save_hub_session(
     Ok(path)
 }
 
-pub fn save_worker_session(
-    worktree: &Path,
-    title: &str,
-    hub: Option<&str>,
-    task: Option<&str>,
-    session_id: &str,
-    model: Option<&str>,
-    started_on: Option<&StartedOn>,
-) -> Result<PathBuf, String> {
+fn fresh_worker_fields(task: Option<&str>) -> Result<Map<String, Value>, String> {
     // A worker with no task holds its persona under a key kept here, made with the session itself
     // and not by a later write that could overwrite a link made in between. Made whatever the
     // persona mode says, and before anything knows whether its board is registered: only the name
@@ -104,9 +96,111 @@ pub fn save_worker_session(
             json!(format!("worker:{}", crate::infra::random::hex(8)?)),
         );
     }
-    write_worker_session(
-        worktree, fields, session_id, title, hub, task, model, started_on,
-    )
+    Ok(fields)
+}
+
+/// A hook id is provisional until close confirms that the worker is gone.
+/// Keep the write preflight before close without changing what a retry sees.
+pub struct PendingSession {
+    staged: PathBuf,
+    destination: PathBuf,
+}
+
+impl PendingSession {
+    pub fn publish(self) -> Result<(), String> {
+        // Never replace a save made by a successor during close.
+        std::fs::hard_link(&self.staged, &self.destination)
+            .map_err(|e| format!("cannot publish {}: {e}", self.destination.display()))
+    }
+}
+
+impl Drop for PendingSession {
+    fn drop(&mut self) {
+        let _ = remove_if_present(&self.staged);
+    }
+}
+
+/// An existing session only needs its owner identified. A new session must be
+/// published by the caller after closing this worker, before reopening the tab.
+pub fn prepare_joined_worker_session(
+    worktree: &Path,
+    pid: Option<u32>,
+    started_at: Option<&str>,
+    id: &str,
+    agent: &str,
+    already_saved: bool,
+) -> Result<Option<PendingSession>, String> {
+    with_worker_session_lock(worktree, || {
+        let Recorded::Found(record) = read_worker_record(worktree) else {
+            return Err("cannot read the running worker".to_string());
+        };
+        if record.pid != pid.map(u64::from) || record.started_at.as_deref() != started_at {
+            return Err("the worker changed before restart".to_string());
+        }
+        let saved = worker_session_checked(worktree)?;
+        if already_saved {
+            let mut saved = saved
+                .filter(|s| s.session_id == id)
+                .ok_or("the saved conversation changed before restart")?;
+            if saved.agent() != Some(agent) {
+                saved.other.insert("agent".to_string(), json!(agent));
+                rewrite_worker_session(
+                    worktree,
+                    &saved,
+                    saved.title.as_deref().unwrap_or_default(),
+                    saved.hub.as_deref(),
+                    saved.task.as_deref(),
+                    saved.model.as_deref(),
+                    None,
+                )?;
+            }
+            return Ok(None);
+        }
+        if saved.is_some() {
+            return Err("the saved conversation changed before restart".to_string());
+        }
+        let task = record.task.as_deref();
+        let mut fields = fresh_worker_fields(task)?;
+        fields.insert("fromLedger".to_string(), json!(true));
+        fields.insert("agent".to_string(), json!(agent));
+        if let Some(runner) = record.runner() {
+            fields.insert("runner".to_string(), json!(runner));
+        }
+        let value = worker_session_value(
+            fields,
+            id,
+            record.title.as_deref().unwrap_or_default(),
+            record.hub.as_deref(),
+            task,
+            None,
+            None,
+        );
+        let destination = worker_session_path(worktree);
+        let dir = destination.parent().ok_or("missing session directory")?;
+        let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+        let staged = crate::infra::fs::stage(dir, &(text + "\n"))?;
+        Ok(Some(PendingSession {
+            staged,
+            destination,
+        }))
+    })?
+    .ok_or("the worker directory disappeared")?
+}
+
+pub fn save_worker_session(
+    worktree: &Path,
+    title: &str,
+    hub: Option<&str>,
+    task: Option<&str>,
+    session_id: &str,
+    model: Option<&str>,
+    started_on: Option<&StartedOn>,
+) -> Result<PathBuf, String> {
+    let fields = fresh_worker_fields(task)?;
+    let value = worker_session_value(fields, session_id, title, hub, task, model, started_on);
+    let path = worker_session_path(worktree);
+    write_json(&path, &value)?;
+    Ok(path)
 }
 
 /// Run `f` holding the lock of the worktree's saved session: for a read, change and write back of it.
@@ -146,8 +240,7 @@ pub fn rewrite_worker_session(
     model: Option<&str>,
     started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
-    write_worker_session(
-        worktree,
+    let value = worker_session_value(
         saved.other.clone(),
         &saved.session_id,
         title,
@@ -155,15 +248,16 @@ pub fn rewrite_worker_session(
         task,
         model,
         started_on,
-    )
+    );
+    let path = worker_session_path(worktree);
+    write_json(&path, &value)?;
+    Ok(path)
 }
 
 /// `fields` is what a newer version wrote that this one does not read, put back under the
 /// keys written here. `started_on` of `None` leaves the agent and runner `fields` carries, so a
 /// rewrite on resume keeps what the fresh start recorded.
-#[allow(clippy::too_many_arguments)]
-fn write_worker_session(
-    worktree: &Path,
+fn worker_session_value(
     mut fields: Map<String, Value>,
     session_id: &str,
     title: &str,
@@ -171,8 +265,7 @@ fn write_worker_session(
     task: Option<&str>,
     model: Option<&str>,
     started_on: Option<&StartedOn>,
-) -> Result<PathBuf, String> {
-    let path = worker_session_path(worktree);
+) -> Value {
     fields.insert("sessionId".to_string(), json!(session_id));
     fields.insert("title".to_string(), json!(title));
     fields.insert("savedAt".to_string(), json!(utc_stamp(now_secs())));
@@ -191,8 +284,7 @@ fn write_worker_session(
     if let Some(started_on) = started_on {
         started_on.write_into(&mut fields);
     }
-    write_json(&path, &Value::Object(fields))?;
-    Ok(path)
+    Value::Object(fields)
 }
 
 /// Forget the hub session saved for `slug`, and when it was last alive.

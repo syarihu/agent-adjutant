@@ -2,8 +2,10 @@ use std::path::Path;
 
 use super::resume::own_hub_context;
 use crate::board::view::find_session;
-use crate::board::{Restarting, Server, resume_refusal, settings_now};
-use crate::lifecycle::worker::{Started, resume_worker, saved_worker_session};
+use crate::board::{Restarting, Server, settings_now, worker_resume_refusal};
+use crate::lifecycle::worker::{
+    Started, close_for_restart, resume_after_close, saved_worker_session,
+};
 use crate::mail;
 use crate::registry;
 
@@ -34,10 +36,9 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
     if registry::is_starting(worktree, crate::infra::clock::now_secs()) {
         return Err("the session is starting".to_string());
     }
-    if let Some(refusal) = resume_refusal(&settings) {
+    if let Some(refusal) = worker_resume_refusal(&settings, &session) {
         return Err(refusal);
     }
-    saved_worker_session(worktree)?;
     // Without a way to close the window the restart would end up starting a second worker
     // beside the one it could not stop.
     if settings.terminal.close.is_off() {
@@ -49,27 +50,63 @@ pub fn restart(server: &Server, id: &str) -> Result<Restarted, String> {
     // after it would have closed the session for nothing.
     let ctx = own_hub_context(server, settings)?;
     let _restarting = Restarting::claim(&session.worktree, "the session")?;
-    let was_running = registry::worker_status(worktree).present;
-    let repo = server.ctx.repo.nwo.clone();
-    let closing = crate::lifecycle::worker::close(&ctx.settings, worktree, false)?;
-    if let Some(why) = closing.why_not_free() {
-        return Err(format!(
-            "the session could not be closed ({why}); nothing was restarted"
-        ));
-    }
-    let (done, checkpoint_unmarked) = match resume_worker(
-        &ctx,
-        Some(&repo),
-        None,
-        &session.worktree,
-        "",
-        None,
-        false,
-        None,
-    ) {
+    let status = registry::worker_status(worktree);
+    let was_running = status.present;
+    let joined = session
+        .agent_session
+        .as_ref()
+        .and_then(|row| row.session_id.as_deref());
+    let saved_id = session.conversation.as_deref();
+    let identify_codex = session.agent == "codex" && joined.is_some() && joined == saved_id;
+    let mut closed = false;
+    let expected = saved_id
+        .or(joined)
+        .ok_or("no saved worker session or joined conversation")?;
+    let result = resume_after_close(&ctx, worktree, expected, || {
+        let pending = if (saved_id.is_none() || identify_codex)
+            && session.resume_runner_matches == Some(true)
+        {
+            if !was_running || status.pid != session.pid {
+                return Err("the worker changed before restart".to_string());
+            }
+            registry::prepare_joined_worker_session(
+                worktree,
+                session.pid,
+                session.started_at.as_deref(),
+                expected,
+                &session.agent,
+                identify_codex,
+            )?
+        } else {
+            let saved = saved_worker_session(worktree)?;
+            if Some(saved.session_id.as_str()) != saved_id {
+                return Err("the saved conversation changed before restart".to_string());
+            }
+            None
+        };
+        let closing = close_for_restart(
+            &ctx.settings,
+            worktree,
+            session.pid,
+            session.started_at.as_deref(),
+        )?;
+        if let Some(why) = closing.why_not_free() {
+            return Err(format!(
+                "the session could not be closed ({why}); nothing was restarted"
+            ));
+        }
+        closed = true;
+        if let Some(pending) = pending {
+            pending.publish()?;
+        }
+        Ok(())
+    });
+    let (done, checkpoint_unmarked) = match result {
         Ok(Started::Opened(done, unmarked)) => (done, unmarked),
         Ok(Started::Full(refusal)) | Err(refusal) => {
-            // Nothing was closed when nothing was running, and saying so would be false.
+            if !closed {
+                return Err(refusal);
+            }
             return Err(match was_running {
                 true => format!("closed the session, but could not start it again: {refusal}"),
                 false => format!("could not start the session again: {refusal}"),

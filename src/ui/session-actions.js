@@ -54,7 +54,7 @@ function hubActionOf(s) {
   return { act: 'hub-start', icon: 'play_arrow', label: 'hub を起動', title: why || 'tmux の新しいウィンドウで adj hub を実行します', disabled: !!why };
 }
 
-const canResume = s => s.kind === 'worker' && !s.present && !!s.conversation && !!state.sessionResume?.available && !restartingNow(s);
+const canResume = s => s.kind === 'worker' && !s.present && !!s.conversation && state.sessionResume?.terminalAvailable !== false && (s.resumeRunnerMatches ?? !!state.sessionResume?.available) && !restartingNow(s);
 
 /* A restart on this page is under way for `s`: from the request until the new process shows. */
 const restartKey = s => `${boardOfSession(s).slug}/${s.id}`;
@@ -71,13 +71,18 @@ function restartingNow(s) {
    first. */
 function restartWhy(s) {
   if (restartingNow(s)) return '再起動しています';
-  if (!s.conversation) return '保存された会話がないため再起動できません';
   if (s.kind === 'hub') {
+    if (!s.conversation) return 'hubRunner に --session-id {sessionId} を指定して起動してください';
     const h = (state.hubs || []).find(x => x.id === s.id);
     if (h && hubResetting.has(h.id)) return 'hub をリセットしています';
     if (!state.hubResume?.available) return state.hubResume?.reason || 'ボードからは再起動できません';
     return h ? hubStartWhy(h) : '';
   }
+  if (state.sessionResume?.terminalAvailable === false) return state.sessionResume.reason || 'terminal.preset に tmux を設定してください';
+  if (s.resumeRunnerMatches === true) return '';
+  if (s.resumeRunnerMatches === false) return `agentResumeRunner に ${s.agent} の会話を {sessionId} で再開するコマンドを設定してください`;
+  if (!s.conversation && s.agentSession?.sessionId) return '会話のエージェントを確認できません。フックの設定を確認してください';
+  if (!s.conversation) return '会話 ID がありません。フックを有効にするか、対応する agentRunner に {sessionId} を指定して起動してください';
   if (!state.sessionResume?.available) return state.sessionResume?.reason || 'ボードからは再起動できません';
   return '';
 }

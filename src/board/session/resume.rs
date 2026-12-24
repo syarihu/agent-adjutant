@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::board::view::find_session;
-use crate::board::{Server, resume_refusal, settings_now};
+use crate::board::{Server, settings_now, worker_resume_refusal};
 use crate::lifecycle::worker::{Started, resume_worker};
 use crate::mail;
 use crate::registry::{self, Context};
@@ -49,7 +49,7 @@ pub fn resume(server: &Server, id: &str) -> Result<Resumed, String> {
     if registry::is_starting(worktree, crate::infra::clock::now_secs()) {
         return Err("the session is starting".to_string());
     }
-    if let Some(refusal) = resume_refusal(&settings) {
+    if let Some(refusal) = worker_resume_refusal(&settings, &session) {
         return Err(refusal);
     }
     let ctx = own_hub_context(server, settings)?;
