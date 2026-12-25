@@ -10,7 +10,7 @@ use crate::infra::notify;
 use crate::infra::terminal::{self, SpawnRequest};
 use crate::kernel::config::Settings;
 use crate::kernel::identity;
-use crate::mail::{self, Message, NotWoken, Reached, deliver_from_worker, deliver_to_worker};
+use crate::mail::{self, Message, NotWoken, Reached, deliver_from_worker, tell_from_hub};
 use crate::registry::{self, Context, context, context_as, context_without_hub, resolve};
 use crate::transport::wording::wake_note_sentence;
 
@@ -72,7 +72,7 @@ pub use serve::serve;
 pub use server::{server_restart, server_start, server_status, server_stop};
 pub use setup::setup;
 pub use skill_outbox::{outbox, skill};
-use stdin::{dash_is_stdin, read_body};
+use stdin::{chat_line_beside_body, dash_is_stdin, read_body, read_chat_line};
 pub use task::{
     add as task_add, brief as task_brief, checkpoint_cmd as task_checkpoint_cmd,
     fetch_issue_cmd as task_fetch_issue_cmd, list as task_list, next_cmd as task_next,

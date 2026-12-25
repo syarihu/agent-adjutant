@@ -19,6 +19,19 @@ pub fn outbox_path(worktree: &Path) -> PathBuf {
     worktree.join(".claude").join("adjutant-outbox.md")
 }
 
+/// The log of what passed between a hub and its workers, for the board's chat view.
+pub(super) fn exchange_dir(root: &Path) -> PathBuf {
+    root.join("exchange")
+}
+
+pub(super) fn exchange_path(root: &Path, slug: &str) -> PathBuf {
+    exchange_dir(root).join(format!("{slug}.jsonl"))
+}
+
+pub(super) fn exchange_lock_path(root: &Path, slug: &str) -> PathBuf {
+    exchange_dir(root).join(format!("{slug}.lock"))
+}
+
 pub(super) fn hold(inbox: &Path, name: &str) -> Result<PathBuf, String> {
     for attempt in 0..CLAIM_ATTEMPTS {
         let path = inbox.join(format!("{HOLDING}{}-{attempt}-{name}", std::process::id()));

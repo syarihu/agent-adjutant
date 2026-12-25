@@ -442,6 +442,11 @@ pub(crate) struct PendingArgs {
     /// File one message away once it has been dealt with
     #[arg(long, value_name = "NAME")]
     pub(crate) ack: Option<String>,
+    /// A short line for the board's chat view, said to the worker that sent the message (display
+    /// only; `-` reads it from stdin). Kept only while persona mode is on and the hub's persona has
+    /// a character
+    #[arg(long, value_name = "LINE", requires = "ack")]
+    pub(crate) chat_line: Option<String>,
 }
 
 #[derive(Args)]
@@ -462,6 +467,11 @@ pub(crate) struct SendArgs {
     pub(crate) subject: Option<String>,
     #[arg(long)]
     pub(crate) body: Option<String>,
+    /// A short line for the board's chat view, in the sender's own words (display only; `-` reads
+    /// it from stdin, and then --body is needed). Kept only while persona mode is on and the
+    /// sending worker's persona has a character
+    #[arg(long, value_name = "LINE")]
+    pub(crate) chat_line: Option<String>,
     /// Say nothing on success
     #[arg(long)]
     pub(crate) quiet: bool,
@@ -522,6 +532,11 @@ pub(crate) struct WorkArgs {
     /// Take the tab's title from this task record instead of --title
     #[arg(long, value_name = "ID", conflicts_with_all = ["title", "resume"])]
     pub(crate) task: Option<String>,
+    /// A short line for the board's chat view, said as the task is handed over (display only; `-`
+    /// reads it from stdin). Kept only while persona mode is on and the hub's persona has a
+    /// character
+    #[arg(long, value_name = "LINE", requires = "task")]
+    pub(crate) chat_line: Option<String>,
     /// Which hub of the repository (default: $ADJUTANT_HUB, then the one agentEnv names; a
     /// worktree's own record is not read here)
     #[arg(long)]
@@ -593,6 +608,11 @@ pub(crate) struct TellArgs {
     pub(crate) subject: String,
     #[arg(long)]
     pub(crate) body: Option<String>,
+    /// A short line for the board's chat view, in the hub's own words (display only; `-` reads it
+    /// from stdin, and then --body is needed). Kept only while persona mode is on and the hub's
+    /// persona has a character
+    #[arg(long, value_name = "LINE")]
+    pub(crate) chat_line: Option<String>,
     /// Who is speaking (default: this repository's hub name)
     #[arg(long)]
     pub(crate) from: Option<String>,
@@ -679,6 +699,11 @@ pub(crate) struct PhaseArgs {
     /// plan | implement | self-review | verify | pr | pr-bots | review | report | merge
     #[arg(long, value_name = "PHASE")]
     pub(crate) set: Option<String>,
+    /// A short line for the board's chat view, said on entering the phase (display only; `-` reads
+    /// it from stdin). Kept only while persona mode is on, the phase changes and the worker's
+    /// persona has a character
+    #[arg(long, value_name = "LINE", requires = "set")]
+    pub(crate) chat_line: Option<String>,
     /// Default: the worktree this is run from
     #[arg(long)]
     pub(crate) worktree: Option<String>,

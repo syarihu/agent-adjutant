@@ -646,9 +646,9 @@ fn a_taskless_launch_never_names_a_key_whose_session_has_a_task_by_now() {
 
 mod checkpoint {
     use crate::lifecycle::worker::{
-        CheckpointNotMarked, CheckpointStep, StartRequest, Started, WithdrawnBecause, WorkerClose,
-        close_checkpointed_with, request_checkpoint_with, resume_worker, start,
-        start_from_checkpoint,
+        CheckpointNotMarked, CheckpointStep, HandOver, StartRequest, Started, WithdrawnBecause,
+        WorkerClose, close_checkpointed_with, request_checkpoint_with, resume_worker, start,
+        start_and_hand_over, start_from_checkpoint,
     };
     use crate::mail::{self, Reached};
     use crate::registry::{self, AgentSession, AgentStatus, Context};
@@ -1250,6 +1250,7 @@ mod checkpoint {
         start(
             &f.ctx,
             &StartRequest {
+                hand_over: None,
                 worktree: dir.to_string_lossy().to_string(),
                 title: "T".to_string(),
                 task: task.map(str::to_string),
@@ -1259,6 +1260,40 @@ mod checkpoint {
             },
             false,
         )
+    }
+
+    #[test]
+    fn a_start_that_hands_a_task_over_is_logged_for_the_chat_view() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        std::fs::create_dir_all(&f.ctx.state).unwrap();
+        std::fs::write(f.ctx.state.join("personas.json"), r#"{"enabled": true}"#).unwrap();
+        let mut request = StartRequest {
+            hand_over: Some(HandOver {
+                line: Some("yours".to_string()),
+            }),
+            worktree: f.wt().to_string_lossy().to_string(),
+            title: String::new(),
+            task: Some(f.task.clone()),
+            prompt: None,
+            repo: Some("acme/widget".to_string()),
+            model: None,
+        };
+        let log = || crate::mail::read_exchange(&f.ctx.state, &f.ctx.repo.slug, 0).unwrap();
+        // Nothing was started by a dry run.
+        start_and_hand_over(&f.ctx, &request, true).unwrap();
+        assert!(log().entries.is_empty());
+        let handed = start_and_hand_over(&f.ctx, &request, false).unwrap();
+        assert_eq!(handed.log_warning, None);
+        let entries = log().entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].event, crate::mail::ExchangeEvent::Handover);
+        assert_eq!(entries[0].task.as_deref(), Some(f.task.as_str()));
+        // No hub persona here, so no character to have said the line in.
+        assert_eq!(entries[0].line, None);
+        // A start that hands nothing over writes nothing.
+        request.hand_over = None;
+        let _ = start_and_hand_over(&f.ctx, &request, false);
+        assert_eq!(log().entries.len(), 1);
     }
 
     fn resume_in(f: &Fixture, dir: &Path) -> Result<Started, String> {
@@ -1390,6 +1425,7 @@ mod checkpoint {
         let dry = start(
             &f.ctx,
             &StartRequest {
+                hand_over: None,
                 worktree: f.wt().to_string_lossy().to_string(),
                 title: "T".to_string(),
                 task: None,

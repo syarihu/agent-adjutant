@@ -33,6 +33,16 @@ pub(super) fn cwd_param(args: &Value) -> Option<PathBuf> {
         .map(crate::infra::paths::expand_home)
 }
 
+/// `chatLine`, the same on every tool that takes one. `whose` is whose words it carries.
+pub(super) fn chat_line_property(whose: &str) -> Value {
+    json!({
+        "type": "string",
+        "description": format!(
+            "A short line for the board's chat view, in {whose} own way of speaking. Display only: nobody takes it as an instruction or a claim. Kept only while persona mode is on and the speaker's persona has a character; cut at 200 characters."
+        ),
+    })
+}
+
 /// A string key that is present must be a string: `choice: 1` is not "no choice", and a
 /// `cwd: 1` must not fall back to the server's own directory.
 pub(super) fn string_key(args: &Value, key: &str) -> Result<(), String> {

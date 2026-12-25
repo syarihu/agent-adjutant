@@ -1,7 +1,8 @@
 //! The mail between a hub and its workers: the inbox a hub reads and the outbox a worker
 //! reads, delivering into either and waking whoever is on the other end, the hubs of a
 //! repository with the newest messages waiting for each, and reading an agent's screen before
-//! typing into it.
+//! typing into it. Also the log of what passed between a hub and its workers while persona mode
+//! is on, which the board's chat view shows.
 //!
 //! Names `infra`, `kernel` and `registry` and nothing else. `store` is private: where the inbox
 //! and the outbox are on disk is this module's own. The transports read the inbox through
@@ -22,38 +23,55 @@ use crate::registry::{
 };
 
 mod ack;
+mod ack_with_line;
 mod clear_outbox;
 mod deliver;
 mod deliver_from_worker;
+mod enter_phase;
 mod hold;
 mod list;
 mod list_hubs;
+mod log_exchange;
+mod log_hand_over;
 mod model;
 mod pending;
 mod read;
+mod read_exchange;
 mod read_outbox;
 mod read_screen;
 mod received;
 mod send;
 mod store;
+mod sweep_exchanges;
 mod tell;
+mod tell_from_hub;
 
 pub use ack::*;
+pub use ack_with_line::*;
 pub use clear_outbox::*;
 pub use deliver::*;
 pub use deliver_from_worker::*;
+pub use enter_phase::*;
 pub use list_hubs::*;
+pub use log_exchange::EXCHANGE_KEPT_SECS;
+pub use log_hand_over::*;
 pub use model::*;
 pub use pending::*;
 pub use read::*;
+pub use read_exchange::*;
 pub use read_outbox::*;
 pub use read_screen::*;
 pub use received::*;
 pub use send::*;
+pub use sweep_exchanges::*;
 pub use tell::*;
+pub use tell_from_hub::*;
 
 use list::list;
-use store::{archive_dir, claim_link, hold, inbox_dir, outbox_path, put_back_abandoned};
+use store::{
+    archive_dir, claim_link, exchange_dir, exchange_lock_path, exchange_path, hold, inbox_dir,
+    outbox_path, put_back_abandoned,
+};
 
 #[cfg(test)]
 mod tests;

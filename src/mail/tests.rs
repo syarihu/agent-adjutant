@@ -1834,3 +1834,535 @@ fn an_unattended_removal_and_a_delivery_exclude_each_other() {
     assert!(guard_empty_outbox(path).is_err());
     assert!(read_outbox(path).text.contains("wait"));
 }
+
+// ── the exchange log and the chat line ───────────────────────────────
+
+/// A main checkout whose worker is this process on task `t1`, a person's persona set in which
+/// the first two have a character and the third none, and persona mode switched by `enabled`.
+struct Exchange {
+    sandbox: Sandbox,
+    main: std::path::PathBuf,
+    ctx: Context,
+    _dir: tempfile::TempDir,
+}
+
+/// The hub's and the worker's pool items in `Exchange::new`.
+const WITH_CHARACTER: (&str, &str) = ("file:01.png", "file:02.png");
+const WITHOUT_CHARACTER: (&str, &str) = ("file:03.png", "file:03.png");
+
+impl Exchange {
+    fn new(enabled: bool, held: (&str, &str)) -> Exchange {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let faces = root.join("faces");
+        std::fs::create_dir_all(&faces).unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(64, 0);
+        for file in ["01.png", "02.png", "03.png"] {
+            std::fs::write(faces.join(file), &png).unwrap();
+        }
+        std::fs::write(
+            faces.join("personas.json"),
+            json!([
+                {"file": "01.png", "name": "くり", "character": "calm"},
+                {"file": "02.png", "name": "かや", "character": "brisk"},
+                {"file": "03.png", "name": "みの"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let sandbox = Sandbox::new(&json!({"personaDir": faces}).to_string());
+        let main = root.join("repo");
+        std::fs::create_dir_all(&main).unwrap();
+        crate::testing::init_repo(&main, "main");
+        write_json(
+            &worker_record_path(&main),
+            &json!({"pid": std::process::id(), "task": "t1"}),
+        )
+        .unwrap();
+        let repo = crate::kernel::identity::resolve_in(Some(&main), None, None).unwrap();
+        let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+        let slug = ctx.repo.slug.clone();
+        std::fs::create_dir_all(sandbox.state()).unwrap();
+        std::fs::write(
+            sandbox.state().join("personas.json"),
+            json!({"enabled": enabled, "assignments": {
+                format!("hub:{slug}"): held.0,
+                format!("task:{slug}/t1"): held.1,
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        Exchange {
+            sandbox,
+            main,
+            ctx,
+            _dir: dir,
+        }
+    }
+
+    fn message(&self, kind: &str) -> Message {
+        Message {
+            from: "w".into(),
+            worktree: Some(self.main.display().to_string()),
+            kind: kind.into(),
+            subject: "s".into(),
+            body: "the body".into(),
+        }
+    }
+
+    /// Sends as `adj send` does, without waking anybody, and returns the inbox file's text.
+    fn send(&self, line: Option<&str>) -> (FromWorker, String) {
+        let sent = deliver_from_worker(&self.ctx, &self.message("done"), false, Some(false), line)
+            .unwrap();
+        let text = std::fs::read_to_string(&sent.outcome.path).unwrap();
+        (sent, text)
+    }
+
+    /// A directory with a worker record for task `t1` whose process is gone, so a tell to it
+    /// wakes nobody.
+    fn gone_worker(&self) -> tempfile::TempDir {
+        let worktree = tempfile::tempdir().unwrap();
+        write_json(
+            &worker_record_path(worktree.path()),
+            &json!({"pid": 999_999_999u32, "task": "t1"}),
+        )
+        .unwrap();
+        worktree
+    }
+
+    fn log(&self) -> Vec<ExchangeEntry> {
+        read_exchange(&self.sandbox.state(), &self.ctx.repo.slug, 0)
+            .unwrap()
+            .entries
+    }
+}
+
+fn without_at(text: &str) -> String {
+    text.lines()
+        .filter(|l| !l.starts_with("at: ") && !l.starts_with("## "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_message_between_hub_and_worker_is_logged_with_its_line_and_the_names_held() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let (sent, inbox) = f.send(Some("  done,\n  over to you  "));
+    assert_eq!(sent.log_warning, None);
+    let slug = f.ctx.repo.slug.clone();
+    assert_eq!(
+        header_value(&inbox, "chat-line").as_deref(),
+        Some("done, over to you")
+    );
+    let worktree = f.gone_worker();
+    let told = tell_from_hub(
+        &f.ctx,
+        worktree.path(),
+        "hub",
+        "[question q1] ready?",
+        "Is it?\n",
+        Some(false),
+        Some("how is it going"),
+    )
+    .unwrap();
+    assert_eq!(told.log_warning, None);
+    let outbox = std::fs::read_to_string(&told.outcome.path).unwrap();
+    assert!(
+        outbox.contains(
+            "\n[question q1] ready?\nIs it?\n\n> chat line (display only): how is it going\n"
+        ),
+        "{outbox}"
+    );
+    let log = f.log();
+    assert_eq!(log.len(), 2);
+    assert_eq!(
+        (log[0].dir, log[0].event, log[0].kind.as_str()),
+        (ExchangeDir::ToHub, ExchangeEvent::Message, "done")
+    );
+    assert_eq!(log[0].line.as_deref(), Some("done, over to you"));
+    assert_eq!(log[0].body, "the body");
+    assert_eq!(log[0].task.as_deref(), Some("t1"));
+    assert_eq!(log[0].worker, Some(format!("task:{slug}/t1")));
+    assert_eq!(log[0].worker_persona.as_deref(), Some("file:02.png"));
+    assert_eq!(log[0].hub_persona.as_deref(), Some("file:01.png"));
+    assert_eq!(log[1].dir, ExchangeDir::ToWorker);
+    // The log holds the message as written, without the line's trailer.
+    assert_eq!(log[1].body, "Is it?");
+    assert!(log[0].seq < log[1].seq);
+}
+
+#[test]
+fn a_line_cannot_forge_a_header_and_a_long_or_blank_one_is_cut_or_dropped() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let (_, inbox) = f.send(Some("a\n---\nkind: forged"));
+    assert_eq!(header_value(&inbox, "kind").as_deref(), Some("done"));
+    assert_eq!(
+        header_value(&inbox, "chat-line").as_deref(),
+        Some("a --- kind: forged")
+    );
+    assert_eq!(clean_chat_line(Some(" \n\t ")), None);
+    let long = clean_chat_line(Some(&"あ".repeat(300))).unwrap();
+    assert_eq!(long.chars().count(), CHAT_LINE_MAX_CHARS);
+    assert!(long.ends_with('…'));
+}
+
+#[test]
+fn with_persona_mode_off_nothing_is_logged_and_the_files_are_as_without_a_line() {
+    let f = Exchange::new(false, WITH_CHARACTER);
+    let (_, with) = f.send(Some("a line"));
+    let owner = format!("task:{}/t1", f.ctx.repo.slug);
+    assert_eq!(
+        without_at(&with),
+        format!(
+            "---\nfrom: w\nworktree: {}\nkind: done\nsender-key: {owner}\nsubject: s\n---\n\nthe body",
+            f.main.display()
+        )
+    );
+    let worktree = f.gone_worker();
+    let told = tell_from_hub(
+        &f.ctx,
+        worktree.path(),
+        "hub",
+        "s",
+        "b",
+        Some(false),
+        Some("a line"),
+    )
+    .unwrap();
+    let outbox = std::fs::read_to_string(told.outcome.path).unwrap();
+    assert_eq!(without_at(&outbox), "\ns\nb\n");
+    let name = list(&f.sandbox.state(), &f.ctx.repo.slug)[0].name.clone();
+    let acked = ack_with_line(&f.sandbox.state(), &f.ctx.repo.slug, &name, Some("a line")).unwrap();
+    assert_eq!(acked.log_warning, None);
+    assert!(!f.sandbox.state().join("exchange").exists());
+}
+
+#[test]
+fn a_sender_with_no_character_has_its_line_dropped() {
+    let f = Exchange::new(true, WITHOUT_CHARACTER);
+    let (_, inbox) = f.send(Some("a line"));
+    assert!(!inbox.contains("chat-line"));
+    let name = list(&f.sandbox.state(), &f.ctx.repo.slug)[0].name.clone();
+    ack_with_line(&f.sandbox.state(), &f.ctx.repo.slug, &name, Some("a line")).unwrap();
+    assert_eq!(enter_phase(&f.main, "plan", Some("a line")).unwrap(), None);
+    // The message is logged, and neither the ack nor the phase is: they were only their lines.
+    let log = f.log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].line, None);
+}
+
+#[test]
+fn a_phase_is_logged_only_when_it_changes_and_has_a_line() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    assert_eq!(enter_phase(&f.main, "plan", None).unwrap(), None);
+    assert_eq!(enter_phase(&f.main, "plan", Some("again")).unwrap(), None);
+    assert!(f.log().is_empty());
+    assert_eq!(
+        enter_phase(&f.main, "implement", Some("on it")).unwrap(),
+        None
+    );
+    let log = f.log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (log[0].event, log[0].subject.as_str(), log[0].dir),
+        (ExchangeEvent::Phase, "implement", ExchangeDir::ToHub)
+    );
+    assert_eq!(worker_status(&f.main).phase.as_deref(), Some("implement"));
+}
+
+#[test]
+fn an_ack_says_its_line_to_the_worker_the_filed_message_names() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    f.send(None);
+    let name = list(&f.sandbox.state(), &f.ctx.repo.slug)[0].name.clone();
+    let acked = ack_with_line(
+        &f.sandbox.state(),
+        &f.ctx.repo.slug,
+        &name,
+        Some("merged, thank you"),
+    )
+    .unwrap();
+    assert_eq!(acked.log_warning, None);
+    let log = f.log();
+    assert_eq!(log.len(), 2);
+    assert_eq!(
+        (log[1].event, log[1].dir, log[1].subject.as_str()),
+        (ExchangeEvent::Ack, ExchangeDir::ToWorker, "s")
+    );
+    assert_eq!(log[1].worker, log[0].worker);
+    assert_eq!(log[1].line.as_deref(), Some("merged, thank you"));
+    // A message from nobody a persona is held for says nothing to anybody.
+    send(
+        &f.sandbox.state(),
+        &f.ctx.repo.slug,
+        &f.ctx.repo.hub_name,
+        &a_message("b"),
+    )
+    .unwrap();
+    let name = list(&f.sandbox.state(), &f.ctx.repo.slug)[0].name.clone();
+    ack_with_line(&f.sandbox.state(), &f.ctx.repo.slug, &name, Some("x")).unwrap();
+    assert_eq!(f.log().len(), 2);
+}
+
+#[test]
+fn a_hand_over_line_is_that_of_the_newest_hand_over_of_the_owner() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let owner = format!("task:{}/t1", f.ctx.repo.slug);
+    let line = || hand_over_line(&f.sandbox.state(), &f.ctx.repo.slug, &owner).unwrap();
+    assert_eq!(line(), None);
+    let at = now_secs();
+    log_hand_over(&f.ctx, "t1", "Title", "/w", Some("first"), at).unwrap();
+    log_hand_over(&f.ctx, "t2", "Other", "/w", Some("not mine"), at).unwrap();
+    assert_eq!(line().as_deref(), Some("first"));
+    log_hand_over(&f.ctx, "t1", "Title", "/w", None, at).unwrap();
+    assert_eq!(line(), None);
+}
+
+#[test]
+fn a_gate_answer_or_a_link_notice_is_not_logged() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let worktree = f.gone_worker();
+    deliver_to_worker(
+        &f.ctx,
+        worktree.path(),
+        "hub",
+        "[gate g] ok",
+        "b",
+        Some(false),
+    )
+    .unwrap();
+    assert!(f.log().is_empty());
+}
+
+#[test]
+fn a_log_that_cannot_be_written_still_delivers_and_says_so() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    std::fs::write(f.sandbox.state().join("exchange"), "not a directory").unwrap();
+    let (sent, inbox) = f.send(Some("a line"));
+    assert!(sent.log_warning.is_some());
+    assert!(inbox.contains("the body"));
+}
+
+#[test]
+fn appends_at_once_keep_seq_unique_and_the_log_is_trimmed() {
+    use super::log_exchange::{log_exchange, log_exchange_capped};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = |at: i64, subject: &str| -> ExchangeEntry {
+        serde_json::from_value(json!({
+            "at": at, "dir": "toHub", "event": "message", "subject": subject,
+        }))
+        .unwrap()
+    };
+    let now = now_secs();
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| log_exchange(root, "s", entry(now, "a")).unwrap());
+        }
+    });
+    let read = read_exchange(root, "s", 0).unwrap();
+    let seqs: std::collections::BTreeSet<u64> = read.entries.iter().map(|e| e.seq).collect();
+    assert_eq!(seqs.len(), 8);
+    assert_eq!(read.last, *seqs.iter().max().unwrap());
+    assert_eq!(read_exchange(root, "s", read.last).unwrap().entries, []);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(root.join("exchange/s.jsonl"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // A newer binary's line is kept as it is; a damaged one and an expired one are not.
+    let newer = format!(r#"{{"seq":1,"at":{now},"dir":"sideways","event":"new","added":true}}"#);
+    let old = format!(
+        r#"{{"seq":2,"at":{},"dir":"toHub","event":"message"}}"#,
+        now - EXCHANGE_KEPT_SECS - 10
+    );
+    std::fs::write(
+        root.join("exchange/s.jsonl"),
+        format!("{newer}\n{old}\nnot json\n"),
+    )
+    .unwrap();
+    assert_eq!(read_exchange(root, "s", 0).unwrap().entries.len(), 1);
+    log_exchange(root, "s", entry(now, "b")).unwrap();
+    let text = std::fs::read_to_string(root.join("exchange/s.jsonl")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert_eq!(text.lines().next(), Some(newer.as_str()));
+
+    // Over the size limit the oldest go, and the newest stays whatever its size.
+    log_exchange_capped(root, "s", entry(now, "c"), 10).unwrap();
+    let read = read_exchange(root, "s", 0).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].subject, "c");
+}
+
+#[test]
+fn a_sweep_removes_only_the_logs_untouched_for_as_long_as_entries_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("exchange")).unwrap();
+    for name in ["old.jsonl", "new.jsonl"] {
+        std::fs::write(root.join("exchange").join(name), "x\n").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now()
+        - std::time::Duration::from_secs(EXCHANGE_KEPT_SECS as u64 + 60);
+    std::fs::File::options()
+        .write(true)
+        .open(root.join("exchange/old.jsonl"))
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    sweep_exchanges(root).unwrap();
+    assert!(!root.join("exchange/old.jsonl").exists());
+    assert!(root.join("exchange/new.jsonl").exists());
+}
+
+#[test]
+fn a_chat_line_has_no_say_in_who_is_woken() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    // A worker that is running, so that a wake would be tried if anything called for one.
+    let not_needed = Reached::Running {
+        wake: NotWoken::NotNeeded,
+    };
+    let told = tell_from_hub(
+        &f.ctx,
+        &f.main,
+        "hub",
+        "a notice",
+        "b",
+        None,
+        Some("[question q1] are you there?"),
+    )
+    .unwrap();
+    assert_eq!(told.outcome.reached, not_needed);
+    // The same for the hub, running as this process.
+    write_json(
+        &hub_record_path(&f.sandbox.state(), &f.ctx.repo.slug),
+        &json!({"pid": std::process::id(), "nameInCommand": false}),
+    )
+    .unwrap();
+    let sent = deliver_from_worker(
+        &f.ctx,
+        &f.message("ack"),
+        false,
+        None,
+        Some("[question q1] are you there?"),
+    )
+    .unwrap();
+    assert_eq!(sent.outcome.reached, not_needed);
+}
+
+#[test]
+fn a_linked_worktree_whose_worker_has_no_key_is_logged_with_no_worker_and_no_line() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let linked = tempfile::tempdir().unwrap();
+    let path = linked.path().canonicalize().unwrap().join("wt");
+    let git = |args: &[&str]| {
+        let out = crate::infra::git::git(args, Some(&f.main)).unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "x",
+    ]);
+    git(&["worktree", "add", "-q", path.to_str().unwrap()]);
+    let mut message = f.message("done");
+    message.worktree = Some(path.display().to_string());
+    let sent = deliver_from_worker(&f.ctx, &message, false, Some(false), Some("a line")).unwrap();
+    assert_eq!(sent.log_warning, None);
+    let inbox = std::fs::read_to_string(&sent.outcome.path).unwrap();
+    assert!(!inbox.contains("chat-line") && !inbox.contains("sender-key"));
+    let log = f.log();
+    assert_eq!(log.len(), 1);
+    assert_eq!((&log[0].worker, &log[0].line), (&None, &None));
+    assert_eq!(log[0].worktree, message.worktree);
+
+    // Its ack says the line to it, also once the worktree is gone.
+    let ack_newest = |line: &str| {
+        let name = list(&f.sandbox.state(), &f.ctx.repo.slug)[0].name.clone();
+        ack_with_line(&f.sandbox.state(), &f.ctx.repo.slug, &name, Some(line)).unwrap()
+    };
+    assert_eq!(ack_newest("thanks").log_warning, None);
+    deliver_from_worker(&f.ctx, &message, false, Some(false), None).unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+    ack_newest("all done");
+    let log = f.log();
+    assert_eq!(log.len(), 4);
+    for (entry, line) in [(&log[1], "thanks"), (&log[3], "all done")] {
+        assert_eq!(entry.event, ExchangeEvent::Ack);
+        assert_eq!((&entry.worker, entry.line.as_deref()), (&None, Some(line)));
+        assert_eq!(entry.worktree, message.worktree);
+    }
+    // One with neither, as from the board, is nobody to say it to.
+    send(
+        &f.sandbox.state(),
+        &f.ctx.repo.slug,
+        &f.ctx.repo.hub_name,
+        &a_message("from the board"),
+    )
+    .unwrap();
+    ack_newest("x");
+    assert_eq!(f.log().len(), 4);
+
+    // What the hub sends itself, from the main checkout, is not an exchange.
+    std::fs::remove_file(worker_record_path(&f.main)).unwrap();
+    deliver_from_worker(&f.ctx, &f.message("question"), false, Some(false), None).unwrap();
+    assert_eq!(f.log().len(), 4);
+}
+
+#[test]
+fn a_long_body_is_kept_whole_in_the_log() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let mut message = f.message("report");
+    message.body = format!("{}the tail", "あ".repeat(9_000));
+    deliver_from_worker(&f.ctx, &message, false, Some(false), None).unwrap();
+    assert_eq!(f.log()[0].body, message.body);
+}
+
+#[test]
+fn a_hub_of_another_repository_records_the_worker_under_its_own_board() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = elsewhere.path().canonicalize().unwrap().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    crate::testing::init_repo(&other, "main");
+    let repo = crate::kernel::identity::resolve_in(Some(&other), None, None).unwrap();
+    let ctx = crate::registry::context_at(repo, f.sandbox.state()).unwrap();
+    assert_ne!(ctx.repo.slug, f.ctx.repo.slug);
+    tell_from_hub(&ctx, &f.main, "hub", "s", "b", Some(false), None).unwrap();
+    let log = read_exchange(&f.sandbox.state(), &ctx.repo.slug, 0)
+        .unwrap()
+        .entries;
+    assert_eq!(log[0].worker, Some(format!("task:{}/t1", f.ctx.repo.slug)));
+    assert_eq!(log[0].task.as_deref(), Some("t1"));
+}
+
+#[test]
+fn a_subject_as_long_as_the_body_does_not_push_the_earlier_entries_out() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    f.send(None);
+    let mut message = f.message("report");
+    message.subject = String::new();
+    message.body = "a".repeat(1_200_000);
+    let sent = deliver_from_worker(&f.ctx, &message, false, Some(false), None).unwrap();
+    let inbox = std::fs::read_to_string(&sent.outcome.path).unwrap();
+    assert!(inbox.len() > 2 * message.body.len(), "delivered whole");
+    let log = f.log();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[1].subject.chars().count(), 500);
+    assert!(log[1].subject.ends_with('…'));
+}

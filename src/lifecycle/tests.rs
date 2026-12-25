@@ -424,6 +424,7 @@ fn starting_a_worker_in_a_path_that_is_not_a_directory_touches_nothing() {
     let (sandbox, ctx) = hub_with_checkout();
     let wt = sandbox.state().join("not-there");
     let request = worker::StartRequest {
+        hand_over: None,
         worktree: wt.to_string_lossy().to_string(),
         title: "x".to_string(),
         task: None,
@@ -453,6 +454,7 @@ fn starting_a_worker_for_a_task_that_does_not_exist_claims_no_slot() {
     let wt = sandbox.state().join("worktree");
     std::fs::create_dir_all(&wt).unwrap();
     let request = worker::StartRequest {
+        hand_over: None,
         worktree: wt.to_string_lossy().to_string(),
         title: String::new(),
         task: Some("nope".to_string()),
@@ -480,6 +482,7 @@ fn starting_a_worker_forwards_model_flag_when_given() {
     let wt = sandbox.state().join("worktree");
     std::fs::create_dir_all(&wt).unwrap();
     let request_with_model = worker::StartRequest {
+        hand_over: None,
         worktree: wt.to_string_lossy().to_string(),
         title: "T".to_string(),
         task: None,
@@ -499,6 +502,7 @@ fn starting_a_worker_forwards_model_flag_when_given() {
     );
 
     let request_without_model = worker::StartRequest {
+        hand_over: None,
         worktree: wt.to_string_lossy().to_string(),
         title: "T".to_string(),
         task: None,
@@ -566,6 +570,7 @@ fn resuming_a_worker_forwards_model_flag_when_given() {
 
 fn start_request(wt: &std::path::Path, model: Option<&str>) -> worker::StartRequest {
     worker::StartRequest {
+        hand_over: None,
         worktree: wt.to_string_lossy().to_string(),
         title: "T".to_string(),
         task: None,

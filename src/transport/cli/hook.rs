@@ -167,6 +167,17 @@ fn record(payload: &Value, agent: HookAgent) -> Result<(), String> {
     };
     let root = registry::hook_state_root(event.cwd.as_deref().map(Path::new));
     let recorded = registry::record_agent_event(&root, &event);
+    // On the occasions the conversation logs are swept. The exchange logs are mail's, so they are
+    // swept from here and not from the registry.
+    let recorded = match event.hook {
+        HookEvent::SessionStart | HookEvent::Stop { .. } => {
+            match (recorded, crate::mail::sweep_exchanges(&root)) {
+                (Err(first), Err(second)) => Err(format!("{first}; {second}")),
+                (first, second) => first.and(second),
+            }
+        }
+        _ => recorded,
+    };
     // Whatever became of the event, the figures are still worth keeping: a failure to sweep
     // other rows says nothing of this one's.
     let limits = match agent {

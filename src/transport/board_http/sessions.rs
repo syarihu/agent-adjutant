@@ -12,7 +12,9 @@ use crate::board::session::{
     StartSession, answer_prompt, checkpoint_close, checkpoint_start, clean_up, inbox_name,
     keep_session, link, open, restart, resume, start,
 };
-use crate::board::view::{find_session, session_git, session_last_message, session_talk_of};
+use crate::board::view::{
+    find_session, session_exchange_of, session_git, session_last_message, session_talk_of,
+};
 use crate::board::{Server, settings_now};
 use crate::infra::http::{self, Request};
 use crate::lifecycle::worker::LinkTo;
@@ -175,6 +177,18 @@ pub(super) fn talk_of_session(
         "entries": entries,
         "last": read.last,
     }))
+}
+
+/// What passed between the session's hub and its workers after `after`, as
+/// `{entries, last, hub, personas}`. `after` is validated before the session is looked up.
+pub(super) fn exchange_of_session(
+    server: &Server,
+    id: &str,
+    after: Option<&str>,
+) -> Result<Value, String> {
+    let after = parse_after(after)?;
+    let read = session_exchange_of(server, id, after)?;
+    serde_json::to_value(read).map_err(|e| format!("cannot describe the exchange: {e}"))
 }
 
 /// One log entry as the page reads it: `failed` is always there, unlike in the stored line;

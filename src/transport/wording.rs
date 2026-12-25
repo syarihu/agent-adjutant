@@ -52,6 +52,11 @@ pub fn refresh_json(refreshed: &task::Refreshed) -> Value {
     })
 }
 
+/// What a transport says when something was done and could not be written to the chat view's log.
+pub fn exchange_not_logged(why: &str) -> String {
+    format!("done, but the chat view's log could not be written: {why}")
+}
+
 /// What a transport says for a warning `task::create` returned.
 pub fn create_warning(warning: &task::CreateWarning) -> String {
     match warning {

@@ -32,6 +32,8 @@ const api = vm.runInContext(`({
   personaChatListHtml,
   personaChatNoticeHtml,
   personaChatShellHtml,
+  personaExchangeMerge,
+  personaChatMergeTimeline,
 })`, ctx);
 const {
   personaChatPlaceholder,
@@ -52,6 +54,8 @@ const {
   personaChatListHtml,
   personaChatNoticeHtml,
   personaChatShellHtml,
+  personaExchangeMerge,
+  personaChatMergeTimeline,
 } = api;
 
 const persona = { key: 'file:fox', name: 'きつね', icon: { shape: 'hexagon', color: 'teal' } };
@@ -1064,4 +1068,176 @@ test('pin buttons centre their icons and reuse the shared glass tokens without a
   const shared = ruleOf(boardCss, '.m3-icon-button');
   assert.match(shared, /background:\s*var\(--md-sys-color-surface-container-lowest\)/);
   assert.doesNotMatch(shared, /justify-content:/);
+});
+
+const worker = { key: 'builtin:2', name: 'すずり', icon: { shape: 'circle', color: 'red' } };
+const mailed = (seq, at, extra = {}) => ({
+  seq, at, dir: 'toHub', event: 'message', kind: 'done', subject: 'subject', worker: 'task:s/t1', task: 't1', worktree: '/w/wt-a', ...extra,
+});
+
+test('the exchange is put in time order beside the conversation, which comes first on the same second', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const talk = [
+    { seq: 900, at: t0, kind: 'reply', text: 'one' },
+    { seq: 901, at: t0 + 20, kind: 'reply', text: 'two' },
+  ];
+  // A hand-over is dated before the tab opened, so its `at` can be older than an earlier `seq`.
+  const merged = personaChatMergeTimeline(talk, [mailed(1, t0 + 20), mailed(2, t0 + 10), mailed(3, t0 + 30)]);
+  assert.deepEqual(merged.map(e => e.x ? `x${e.x.seq}` : `t${e.seq}`), ['t900', 'x2', 't901', 'x1', 'x3']);
+});
+
+test('an exchange entry of a way or kind this version does not know is not drawn', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const merged = personaChatMergeTimeline([], [mailed(1, t0, { dir: 'other' }), mailed(2, t0, { event: 'other' }), mailed(3, t0)]);
+  assert.deepEqual(merged.map(e => e.x.seq), [3]);
+});
+
+test('an exchange entry closes a tool run, ends a speaker group and starts a new day', () => {
+  const t0 = localSec(2026, 12, 16, 23, 59, 0);
+  const talk = [
+    { seq: 1, at: t0, kind: 'reply', text: 'a' },
+    { seq: 2, at: t0 + 1, kind: 'tool', text: 'Read' },
+    { seq: 3, at: t0 + 3, kind: 'tool', text: 'Edit' },
+    { seq: 4, at: t0 + 4, kind: 'reply', text: 'b' },
+  ];
+  const items = personaChatItems(personaChatMergeTimeline(talk, [mailed(5, t0 + 2), mailed(6, t0 + 120)]));
+  assert.deepEqual(items.map(i => i.type), ['day', 'message', 'tools', 'exchange', 'head', 'tools', 'message', 'day', 'exchange']);
+  assert.equal(items[6].grouped, true, 'the header opened after the exchange carries on');
+  assert.equal(items[3].key, 'x:5');
+});
+
+test('an exchange bubble names both sides, escapes what agents wrote and folds the full message', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const exchange = {
+    hub: 'hub:s',
+    personas: { 'hub:s': persona, 'task:s/t1': worker },
+    entries: [mailed(1, t0, { line: '<b>**done**</b> https://example.com', body: '<script>x</script>' })],
+  };
+  const html = personaChatListHtml({ persona, exchange });
+  assert.ok(html.includes('すずり') && html.includes('→ きつね') && html.includes('>完了<'));
+  assert.ok(!html.includes('pc-x-task'), 'a task with no title has no chip');
+  assert.ok(html.includes('&lt;b&gt;**done**&lt;/b&gt; https://example.com'));
+  assert.ok(!html.includes('<a ') && !html.includes('<script>') && !html.includes('data-pc-pin'));
+  assert.ok(html.includes('data-pc-tools="x:1" aria-expanded="false"'));
+  assert.ok(html.includes('<pre class="pc-notice-full" hidden>subject\n\n&lt;script&gt;'));
+  const open = personaChatListHtml({ persona, exchange, openTools: new Set(['x:1']) });
+  assert.ok(open.includes('aria-expanded="true"') && open.includes('<pre class="pc-notice-full">'));
+});
+
+test('a side with no card is called by its worktree, the recorded card wins, and nothing to unfold has no button', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const exchange = {
+    hub: 'hub:s',
+    personas: {},
+    entries: [mailed(1, t0, { dir: 'toWorker', event: 'phase', subject: 'plan', line: 'go' })],
+  };
+  const html = personaChatListHtml({ persona, exchange });
+  assert.ok(html.includes('>ハブ<') && html.includes('→ wt-a') && html.includes('>着手<'));
+  assert.ok(!html.includes('pc-x-more'));
+  exchange.personas['task:s/t1'] = persona;
+  exchange.cards = { 'builtin:2': worker };
+  exchange.entries[0].workerPersona = 'builtin:2';
+  assert.ok(personaChatListHtml({ persona, exchange }).includes('→ すずり'));
+});
+
+test('a failed read of the exchange has its own line and hides nothing', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const html = personaChatListHtml({
+    persona,
+    entries: [{ seq: 1, at: t0, kind: 'reply', text: 'still here' }],
+    exchange: { entries: [], personas: {}, hub: '', error: 'boom' },
+  });
+  assert.ok(html.includes('still here') && html.includes('やり取りを読めませんでした: boom'));
+});
+
+test('exchange answers append by seq, replace the names, and start over when the log did', () => {
+  const first = personaExchangeMerge(null, { entries: [mailed(3, 10)], last: 3, hub: 'hub:s', personas: {} }, 0);
+  const next = personaExchangeMerge(first.state, { entries: [mailed(3, 10), mailed(4, 11)], last: 4, hub: 'hub:s', personas: { 'hub:s': persona } }, 3);
+  assert.deepEqual(next.state.entries.map(e => e.seq), [3, 4]);
+  assert.equal(next.state.personas['hub:s'], persona);
+  assert.equal(personaExchangeMerge(next.state, { entries: [], last: 0 }, 4).reset, true);
+});
+
+test('a bubble keeps the name it was written under when its owner is given another persona', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const answer = (entries, owner) => ({
+    entries, last: 1, hub: 'hub:s', personas: { 'task:s/t1': owner }, cards: { 'builtin:2': worker }, tasks: {},
+  });
+  const first = personaExchangeMerge(null, answer([mailed(1, t0, { workerPersona: 'builtin:2' })], worker), 0);
+  const second = personaExchangeMerge(first.state, answer([], persona), 1);
+  assert.equal(second.reset, false);
+  const html = personaChatListHtml({ persona, exchange: second.state });
+  assert.ok(html.includes('class="pc-author">すずり<'));
+  // An entry with no recorded persona goes by its owner's card.
+  const unrecorded = { ...second.state, entries: [mailed(1, t0)] };
+  assert.ok(personaChatListHtml({ persona, exchange: unrecorded }).includes('class="pc-author">きつね<'));
+});
+
+test('two tasks in one row: an answer for other work starts over, and so does one that would land on nothing', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const of = (entries, owner, last) => ({ entries, owner, last, hub: 'hub:s', personas: {}, cards: {}, tasks: {} });
+  const first = personaExchangeMerge(null, of([mailed(1, t0)], 'task:s/t1', 1), 0);
+  // The log is the hub's, so `last` only went up.
+  assert.equal(personaExchangeMerge(first.state, of([mailed(2, t0)], 'task:s/t2', 2), 1).reset, true);
+  const again = personaExchangeMerge(null, of([mailed(2, t0, { worker: 'task:s/t2' })], 'task:s/t2', 2), 0);
+  assert.deepEqual(again.state.entries.map(e => e.seq), [2]);
+  // What was held was dropped while the request was out.
+  assert.equal(personaExchangeMerge(undefined, of([mailed(3, t0)], 'task:s/t2', 3), 2).reset, true);
+});
+
+test('a task chip shows the title, escaped, and a hand-over with no line leaves it out', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const exchange = { hub: 'hub:s', personas: {}, cards: {}, tasks: { t1: 'Fix "the" list' }, entries: [mailed(1, t0)] };
+  const html = personaChatListHtml({ persona, exchange });
+  assert.ok(html.includes('<span class="pc-x-task" title="Fix &quot;the&quot; list">Fix &quot;the&quot; list</span>'));
+  exchange.entries = [mailed(2, t0, { dir: 'toWorker', event: 'handover', subject: 'Fix it' })];
+  assert.ok(!personaChatListHtml({ persona, exchange }).includes('pc-x-task'));
+  exchange.entries[0].line = 'yours';
+  assert.ok(personaChatListHtml({ persona, exchange }).includes('pc-x-task'));
+});
+
+test('a pending prompt takes its place in time and keeps it once the log has the prompt', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const exchange = { hub: 'hub:s', personas: {}, entries: [mailed(1, t0 - 5, { subject: 'older' }), mailed(2, t0 + 1, { subject: 'newer' })] };
+  const order = html => ['older', 'my words', 'newer'].map(w => html.indexOf(w));
+  const rising = at => at.every((v, i) => v >= 0 && (i === 0 || v > at[i - 1]));
+  const row = { id: 1, text: 'my words', at: t0 };
+  assert.ok(rising(order(personaChatListHtml({ persona, pending: [row], exchange }))));
+  const logged = [{ seq: 7, at: t0 + 30, kind: 'prompt', text: 'my words' }];
+  const sentAt = new Map();
+  assert.deepEqual(personaChatPrunePending([row], logged, t0 + 31, { onAck: (seq, at) => sentAt.set(seq, at) }), []);
+  assert.ok(rising(order(personaChatListHtml({ persona, entries: logged, exchange, sentAt }))));
+});
+
+test('a sent prompt is placed by when it was sent, pending or logged, and the rest stays in log order', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const exchange = { hub: 'hub:s', personas: {}, entries: [mailed(1, t0 + 15, { subject: 'worker said' })] };
+  const order = html => ['my words', 'worker said', 'ran a tool'].map(w => html.indexOf(w));
+  const rising = at => at.every((v, i) => v >= 0 && (i === 0 || v > at[i - 1]));
+  const tool = { seq: 6, at: t0 + 20, kind: 'tool', text: 'ran a tool' };
+  const row = { id: 1, text: 'my words', at: t0 + 10 };
+  assert.ok(rising(order(personaChatListHtml({ persona, entries: [tool], pending: [row], exchange }))));
+  const entries = [tool, { seq: 7, at: t0 + 30, kind: 'prompt', text: 'my words' }];
+  assert.ok(rising(order(personaChatListHtml({ persona, entries, exchange, sentAt: new Map([[7, t0 + 10]]) }))));
+  // An earlier turn's text logged late keeps its place in the log.
+  const late = [{ seq: 1, at: t0 + 40, kind: 'reply', text: 'first logged' }, { seq: 2, at: t0, kind: 'reply', text: 'older text' }];
+  const html = personaChatListHtml({ persona, entries: late });
+  assert.ok(html.indexOf('first logged') < html.indexOf('older text'));
+});
+
+test('an exchange answer for a key that was evicted leaves nothing behind', async () => {
+  const answers = [];
+  const view = vm.createContext({
+    TextEncoder, TextDecoder, setTimeout, clearTimeout,
+    prefs: {}, wk: () => null, document: { querySelector: () => null }, enc: encodeURIComponent,
+    api: () => new Promise(resolve => answers.push(resolve)),
+  });
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'persona-chat-view.js']) vm.runInContext(read(file), view, { filename: file });
+  const held = () => vm.runInContext('[...pcExchange.keys()]', view);
+  const answer = { entries: [], last: 0, personas: {} };
+  vm.runInContext("pcCachePut('b/kept', {}); pcExchangeFetch('b/kept', 'kept'); pcCachePut('b/gone', {}); pcExchangeFetch('b/gone', 'gone');", view);
+  vm.runInContext("pcCache.delete('b/gone');", view);
+  answers.forEach(resolve => resolve(answer));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...held()], ['b/kept']);
 });

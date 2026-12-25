@@ -1,6 +1,6 @@
 use super::args::TellArgs;
 use super::*;
-use crate::transport::wording::{WORKER_NOT_RUNNING, WORKER_RUNNING};
+use crate::transport::wording::{WORKER_NOT_RUNNING, WORKER_RUNNING, exchange_not_logged};
 
 pub fn tell(args: &TellArgs) -> Result<(), String> {
     let ctx = context(args.repo.as_deref(), args.hub.as_deref())?;
@@ -8,13 +8,26 @@ pub fn tell(args: &TellArgs) -> Result<(), String> {
     if !worktree.is_dir() {
         return Err(format!("no such worktree: {}", worktree.display()));
     }
+    let line = chat_line_beside_body(args.chat_line.as_deref(), args.body.as_deref())?;
     let body = read_body(args.body.as_deref())?;
     let from = args
         .from
         .as_deref()
         .unwrap_or(&ctx.repo.hub_name)
         .to_string();
-    let outcome = deliver_to_worker(&ctx, &worktree, &from, &args.subject, &body, args.wake())?;
+    let told = tell_from_hub(
+        &ctx,
+        &worktree,
+        &from,
+        &args.subject,
+        &body,
+        args.wake(),
+        line.as_deref(),
+    )?;
+    if let Some(why) = &told.log_warning {
+        eprintln!("adjutant: {}", exchange_not_logged(why));
+    }
+    let outcome = told.outcome;
 
     if args.quiet {
         return Ok(());

@@ -1,5 +1,6 @@
 use super::args::{PendingArgs, SendArgs};
 use super::*;
+use crate::transport::wording::exchange_not_logged;
 
 // ── pending ──────────────────────────────────────────────────────────
 
@@ -15,8 +16,12 @@ pub fn pending(args: &PendingArgs) -> Result<(), String> {
         return Ok(());
     }
     if let Some(name) = args.ack.as_deref() {
-        let moved = mail::ack(&root, &info.slug, name)?;
-        println!("filed {} ({})", name, moved.display());
+        let line = read_chat_line(args.chat_line.as_deref())?;
+        let acked = mail::ack_with_line(&root, &info.slug, name, line.as_deref())?;
+        if let Some(why) = &acked.log_warning {
+            eprintln!("adjutant: {}", exchange_not_logged(why));
+        }
+        println!("filed {} ({})", name, acked.path.display());
         return Ok(());
     }
 
@@ -67,6 +72,7 @@ pub fn pending(args: &PendingArgs) -> Result<(), String> {
 
 pub fn send(args: &SendArgs) -> Result<(), String> {
     let ctx = context(args.repo.as_deref(), args.hub.as_deref())?;
+    let line = chat_line_beside_body(args.chat_line.as_deref(), args.body.as_deref())?;
     let body = read_body(args.body.as_deref())?;
     let message = Message {
         from: args.from.as_deref().unwrap_or("unknown").to_string(),
@@ -77,7 +83,11 @@ pub fn send(args: &SendArgs) -> Result<(), String> {
         subject: args.subject.as_deref().unwrap_or("").to_string(),
         body,
     };
-    let outcome = deliver_from_worker(&ctx, &message, true, args.wake())?;
+    let delivered = deliver_from_worker(&ctx, &message, true, args.wake(), line.as_deref())?;
+    if let Some(why) = &delivered.log_warning {
+        eprintln!("adjutant: {}", exchange_not_logged(why));
+    }
+    let outcome = delivered.outcome;
 
     if args.quiet {
         return Ok(());

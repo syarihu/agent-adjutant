@@ -22,6 +22,26 @@ pub struct StartRequest {
     pub repo: Option<String>,
     /// The model the worker's agent runs on.
     pub model: Option<String>,
+    /// Set when this start is the hub handing `task` over, to be shown in the board's chat view.
+    pub hand_over: Option<HandOver>,
+}
+
+/// What a hub says as it hands a task over.
+pub struct HandOver {
+    /// The chat line, for display only.
+    pub line: Option<String>,
+}
+
+/// What `start_and_hand_over` came to.
+pub struct HandedOver {
+    pub started: Started,
+    /// Why the hand-over is not in the chat view's log, though the worker was started.
+    pub log_warning: Option<String>,
+}
+
+/// `start_and_hand_over` for a start that hands nothing over.
+pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Started, String> {
+    Ok(start_and_hand_over(ctx, request, dry_run)?.started)
 }
 
 /// Open a tab and start a worker agent in it. One command rather than two so the runner
@@ -31,7 +51,11 @@ pub struct StartRequest {
 ///
 /// `ctx` is the dispatching side's own (see `work`): the hub being handed to the new worker
 /// is the caller's, never one read out of the worktree.
-pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Started, String> {
+pub fn start_and_hand_over(
+    ctx: &Context,
+    request: &StartRequest,
+    dry_run: bool,
+) -> Result<HandedOver, String> {
     // A blank model means none was chosen: nothing is checked or forwarded.
     let model = request.model.as_deref().filter(|m| !m.trim().is_empty());
     if let Some(m) = model {
@@ -68,7 +92,10 @@ pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Sta
         .to_string_lossy()
         .to_string();
     if let Some(refusal) = claim_worker_slot(ctx, std::path::Path::new(&worktree), dry_run)? {
-        return Ok(Started::Full(refusal));
+        return Ok(HandedOver {
+            started: Started::Full(refusal),
+            log_warning: None,
+        });
     }
     // The tab runs `adjutant worker`, not the agent directly. The agent is started by a
     // process that has already written down its own PID and then `exec`s itself away, which
@@ -112,6 +139,8 @@ pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Sta
         std::path::Path::new(&worktree),
         dry_run,
     );
+    // Before the tab opens, so what the worker says is never dated before the hand-over.
+    let handed_at = crate::infra::clock::now_secs();
     let opened = open_worker_tab(
         ctx,
         &worktree,
@@ -129,5 +158,20 @@ pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Sta
         true => super::start_from_checkpoint::mark_used(to_use, std::path::Path::new(&worktree)),
         false => None,
     };
-    Ok(Started::Opened(opened.done, unmarked))
+    let log_warning = match (&request.hand_over, task_id) {
+        (Some(hand_over), Some(task)) if opened.started && !dry_run => crate::mail::log_hand_over(
+            ctx,
+            task,
+            title,
+            &worktree,
+            hand_over.line.as_deref(),
+            handed_at,
+        )
+        .err(),
+        _ => None,
+    };
+    Ok(HandedOver {
+        started: Started::Opened(opened.done, unmarked),
+        log_warning,
+    })
 }

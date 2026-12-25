@@ -19,6 +19,23 @@ pub(super) fn dash_is_stdin(value: &str) -> Result<String, String> {
     Ok(buf.trim_end_matches(['\n', '\r']).to_string())
 }
 
+/// `--chat-line`, `-` read from stdin.
+pub(super) fn read_chat_line(line: Option<&str>) -> Result<Option<String>, String> {
+    line.map(dash_is_stdin).transpose()
+}
+
+/// `--chat-line` where stdin is also where the body comes from without `--body`: `-` is refused
+/// there, since one stream cannot be both.
+pub(super) fn chat_line_beside_body(
+    line: Option<&str>,
+    body: Option<&str>,
+) -> Result<Option<String>, String> {
+    if line == Some("-") && body.is_none_or(|body| body == "-") {
+        return Err("--chat-line - needs --body: stdin is where the body comes from".to_string());
+    }
+    read_chat_line(line)
+}
+
 /// The message body, from the flag or from stdin. Long reports do not belong on a command
 /// line, and the two ways in should behave identically.
 pub(super) fn read_body(body: Option<&str>) -> Result<String, String> {
@@ -38,4 +55,22 @@ pub(super) fn read_body(body: Option<&str>) -> Result<String, String> {
         return Err("the body is empty: pass it with --body or on stdin".to_string());
     }
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_line_from_stdin_is_refused_where_stdin_is_the_body() {
+        for body in [None, Some("-")] {
+            let err = chat_line_beside_body(Some("-"), body).unwrap_err();
+            assert!(err.contains("--body"), "{err}");
+        }
+        assert_eq!(
+            chat_line_beside_body(Some("hi"), None).unwrap().as_deref(),
+            Some("hi")
+        );
+        assert_eq!(chat_line_beside_body(None, None).unwrap(), None);
+    }
 }

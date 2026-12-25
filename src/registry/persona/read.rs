@@ -1,6 +1,6 @@
 //! Looking up the personas of the owners, for the pages and tools that show them.
 
-use super::pool::{PoolItem, persona_pool};
+use super::pool::{PoolItem, built_in, persona_pool};
 use super::state::Book;
 use super::*;
 use std::collections::HashMap;
@@ -35,6 +35,17 @@ impl Personas {
             .find(|item| item.key == key)
             .and_then(|item| item.character.as_deref())
             .filter(|c| !c.trim().is_empty())
+    }
+
+    /// The pool item `key`, whoever holds it now; always `None` while the mode is off. A built-in
+    /// one is found even when the person's folder is the pool, so that a name recorded before the
+    /// folder was set is still shown.
+    pub fn of_key(&self, key: &str) -> Option<PoolItem> {
+        if !self.enabled {
+            return None;
+        }
+        let found = self.pool.iter().find(|item| item.key == key).cloned();
+        found.or_else(|| built_in().into_iter().find(|item| item.key == key))
     }
 
     /// The persona of `owner`; always `None` while the mode is off.
