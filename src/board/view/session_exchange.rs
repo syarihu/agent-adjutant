@@ -59,7 +59,8 @@ pub struct SessionExchange {
     pub personas: BTreeMap<String, PersonaCard>,
     /// The card of every persona key recorded in the log.
     pub cards: BTreeMap<String, PersonaCard>,
-    /// The titles of the entries' tasks by id. A task that cannot be read has none.
+    /// The titles of the entries' tasks by the worker's owner key, as ids are unique only per hub.
+    /// A task that cannot be read has none.
     pub tasks: BTreeMap<String, String>,
 }
 
@@ -113,8 +114,8 @@ pub fn session_exchange_of(
     Ok(out)
 }
 
-/// The titles of the entries' tasks by id, each read from the board its worker's key names. A
-/// record that is not there or cannot be read, or a blank title, is left out.
+/// The titles of the entries' tasks by their worker's owner key, each read from the board that key
+/// names. A record that is not there or cannot be read, or a blank title, is left out.
 fn task_titles(state: &Path, entries: &[ExchangeEntry]) -> BTreeMap<String, String> {
     let owners: BTreeSet<&str> = entries
         .iter()
@@ -126,7 +127,7 @@ fn task_titles(state: &Path, entries: &[ExchangeEntry]) -> BTreeMap<String, Stri
             let (slug, id) = owner.strip_prefix("task:")?.split_once('/')?;
             let title = crate::task::get(state, slug, id).ok()?.title;
             let title = title.trim();
-            (!title.is_empty()).then(|| (id.to_string(), title.to_string()))
+            (!title.is_empty()).then(|| (owner.to_string(), title.to_string()))
         })
         .collect()
 }
@@ -186,5 +187,48 @@ fn exchange_of(
         personas: owners,
         cards,
         ..SessionExchange::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tasks_of_two_boards_sharing_an_id_keep_their_own_titles() {
+        let state = tempfile::tempdir().unwrap();
+        for (slug, title) in [("one", "First"), ("two", "Second")] {
+            let task = crate::task::Task::new(
+                "t1".to_string(),
+                crate::task::Kind::Start,
+                title.to_string(),
+                crate::task::DoneWhen::Pr,
+                "20261001T000000Z",
+            );
+            let dir = state.path().join("tasks").join(slug);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("t1.json"), serde_json::to_string(&task).unwrap()).unwrap();
+        }
+        let entry = |worker: &str| -> ExchangeEntry {
+            serde_json::from_value(serde_json::json!({
+                "at": 0, "dir": "toHub", "event": "message", "worker": worker,
+            }))
+            .unwrap()
+        };
+        let titles = task_titles(
+            state.path(),
+            &[
+                entry("task:one/t1"),
+                entry("task:two/t1"),
+                entry("task:two/gone"),
+            ],
+        );
+        assert_eq!(
+            titles,
+            BTreeMap::from([
+                ("task:one/t1".to_string(), "First".to_string()),
+                ("task:two/t1".to_string(), "Second".to_string()),
+            ])
+        );
     }
 }

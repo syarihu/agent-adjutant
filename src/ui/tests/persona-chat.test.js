@@ -1187,7 +1187,7 @@ test('two tasks in one row: an answer for other work starts over, and so does on
 
 test('a task chip shows the title, escaped, and a hand-over with no line leaves it out', () => {
   const t0 = localSec(2026, 12, 17, 10, 0, 0);
-  const exchange = { hub: 'hub:s', personas: {}, cards: {}, tasks: { t1: 'Fix "the" list' }, entries: [mailed(1, t0)] };
+  const exchange = { hub: 'hub:s', personas: {}, cards: {}, tasks: { 'task:s/t1': 'Fix "the" list' }, entries: [mailed(1, t0)] };
   const html = personaChatListHtml({ persona, exchange });
   assert.ok(html.includes('<span class="pc-x-task" title="Fix &quot;the&quot; list">Fix &quot;the&quot; list</span>'));
   exchange.entries = [mailed(2, t0, { dir: 'toWorker', event: 'handover', subject: 'Fix it' })];
@@ -1223,6 +1223,38 @@ test('a sent prompt is placed by when it was sent, pending or logged, and the re
   const late = [{ seq: 1, at: t0 + 40, kind: 'reply', text: 'first logged' }, { seq: 2, at: t0, kind: 'reply', text: 'older text' }];
   const html = personaChatListHtml({ persona, entries: late });
   assert.ok(html.indexOf('first logged') < html.indexOf('older text'));
+});
+
+test('an incremental answer keeps the names and titles that held entries still use, and drops the others', () => {
+  const t0 = localSec(2026, 12, 17, 10, 0, 0);
+  const answer = (entries, last, extra) => ({ entries, last, hub: 'hub:s', personas: {}, cards: {}, tasks: {}, ...extra });
+  const first = personaExchangeMerge(null, answer([mailed(1, t0, { workerPersona: 'builtin:2' })], 1, {
+    personas: { 'task:s/t1': worker }, cards: { 'builtin:2': worker }, tasks: { 'task:s/t1': 'Old title' },
+  }), 0);
+  // The server has trimmed the first entry, so its answer no longer names it.
+  const next = personaExchangeMerge(first.state, answer([], 1, { cards: { 'builtin:9': persona } }), 1);
+  assert.deepEqual(Object.keys(next.state.cards), ['builtin:2']);
+  assert.equal(next.state.personas['task:s/t1'], worker);
+  assert.equal(next.state.tasks['task:s/t1'], 'Old title');
+  const renamed = personaExchangeMerge(next.state, answer([], 1, { tasks: { 'task:s/t1': 'New title' } }), 1);
+  assert.equal(renamed.state.tasks['task:s/t1'], 'New title');
+  // Once the page drops the entry too, nothing is kept for it.
+  const pushed = personaExchangeMerge(renamed.state, answer([mailed(2, t0, { worker: 'task:s/t2' })], 2), 1, { maxEntries: 1 });
+  assert.deepEqual([pushed.state.cards, pushed.state.personas, pushed.state.tasks].map(Object.keys), [[], [], []]);
+});
+
+test('a prompt sent before midnight and logged after it is shown on the day it was sent', () => {
+  const sent = localSec(2026, 12, 17, 23, 59, 0);
+  const exchange = { hub: 'hub:s', personas: {}, entries: [mailed(1, sent + 120)] };
+  const logged = { seq: 7, at: sent + 360, kind: 'prompt', text: 'late night words' };
+  const entries = [logged, { seq: 8, at: sent + 420, kind: 'reply', text: 'morning' }];
+  const items = personaChatItems(personaChatMergeTimeline([{ ...logged, orderAt: sent }, entries[1]], exchange.entries));
+  assert.deepEqual(items.map(i => i.type), ['day', 'message', 'day', 'exchange', 'message']);
+  assert.deepEqual([items[0].label, items[1].time, items[2].label], ['12月17日', '23:59', '12月18日']);
+  assert.equal(items[1].entry.at, sent + 360);
+  const html = personaChatListHtml({ persona, entries, exchange, sentAt: new Map([[7, sent]]) });
+  assert.equal((html.match(/class="pc-day"/g) || []).length, 2);
+  assert.ok(html.indexOf('12月17日') < html.indexOf('late night words') && html.indexOf('late night words') < html.indexOf('12月18日'));
 });
 
 test('an exchange answer for a key that was evicted leaves nothing behind', async () => {

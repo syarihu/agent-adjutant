@@ -225,7 +225,8 @@ function personaExchangeEmptyHeld() {
 /* Merges one answer into the held exchange. An incremental read (`after > 0`) gives `reset: true`, telling the caller to read again
    from 0, when what is held does not reach `after` (it was dropped while the request was out), the log started over
    (`last < after`), or the answer is for other work (`owner`, as a worker's directory is used again). `personas`, `cards`,
-   `tasks`, `hub` and `owner` are whole on every answer and replace what was held. */
+   `tasks`, `hub` and `owner` are whole on every answer. On an incremental merge a held card or title that a retained entry still
+   uses stays, since the server may have trimmed that entry from its log; the answer's values win. */
 function personaExchangeMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENTRIES } = {}) {
   const cur = held || personaExchangeEmptyHeld();
   const nextLast = Number.isFinite(answer?.last) && answer.last >= 0 ? answer.last : 0;
@@ -242,15 +243,23 @@ function personaExchangeMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENT
     maxSeq = e.seq;
     added.push(e);
   }
+  const entries = base.concat(added).slice(-maxEntries);
+  const hub = typeof answer?.hub === 'string' ? answer.hub : '';
+  const kept = (held, fresh, used) => {
+    if (after === 0) return map(fresh);
+    const all = { ...map(held), ...map(fresh) };
+    return Object.fromEntries(Object.entries(all).filter(([key]) => used.has(key)));
+  };
+  const workers = entries.map(e => e.worker);
   return {
     reset: false,
     state: {
-      entries: base.concat(added).slice(-maxEntries),
+      entries,
       last: Math.max(nextLast, maxSeq),
-      personas: map(answer?.personas),
-      cards: map(answer?.cards),
-      tasks: map(answer?.tasks),
-      hub: typeof answer?.hub === 'string' ? answer.hub : '',
+      personas: kept(cur.personas, answer?.personas, new Set([hub, ...workers])),
+      cards: kept(cur.cards, answer?.cards, new Set(entries.flatMap(e => [e.workerPersona, e.hubPersona]))),
+      tasks: kept(cur.tasks, answer?.tasks, new Set(workers)),
+      hub,
       owner,
       error: null,
       loaded: true,
@@ -320,7 +329,9 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
     if (!e || typeof e !== 'object') continue;
     const isExchange = e.kind === 'exchange' && Boolean(e.x);
     if (!isExchange && !PC_KINDS.has(e.kind)) continue;
-    const { dayKey, dayLabel, time } = personaChatLocalDate(e.at);
+    // A sent prompt is shown at the time it takes its place by; `at` stays, as pins identify by it.
+    const at = e.orderAt ?? e.at;
+    const { dayKey, dayLabel, time } = personaChatLocalDate(at);
     if (dayKey && dayKey !== prevDayKey) {
       items.push({ type: 'day', key: dayKey, label: dayLabel });
       prevDayKey = dayKey;
@@ -340,19 +351,19 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
     if (e.kind === 'tool') {
       const failed = e.failed === true;
       const text = String(e.text ?? '');
-      const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
+      const hasAt = typeof at === 'number' && Number.isFinite(at);
       if (openTools) {
         openTools.entries.push(e);
         if (failed) openTools.failedCount++;
         openTools.latest = text;
       } else {
-        const gapExceeded = lastAt !== null && hasAt && Math.abs(e.at - lastAt) > gapSec;
+        const gapExceeded = lastAt !== null && hasAt && Math.abs(at - lastAt) > gapSec;
         if (lastSpeaker !== 'agent' || gapExceeded) {
           items.push({
             type: 'head',
             speaker: 'agent',
             key: `h:${e.seq != null ? e.seq : items.length}`,
-            at: hasAt ? e.at : null,
+            at: hasAt ? at : null,
             time,
           });
         }
@@ -366,18 +377,18 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
         items.push(openTools);
       }
       lastSpeaker = 'agent';
-      if (hasAt) lastAt = e.at;
+      if (hasAt) lastAt = at;
       continue;
     }
 
     if (personaChatIsNotice(e)) {
       openTools = null;
-      const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
+      const hasAt = typeof at === 'number' && Number.isFinite(at);
       items.push({
         type: 'notice',
         key: `n:${e.seq != null ? e.seq : items.length}`,
         entry: e,
-        at: hasAt ? e.at : null,
+        at: hasAt ? at : null,
         time,
         ...personaChatNoticeInfo(e.text, e.notice),
       });
@@ -392,19 +403,19 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
 
     openTools = null;
     const speaker = e.kind === 'prompt' ? 'user' : 'agent';
-    const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
-    const grouped = lastSpeaker === speaker && lastAt !== null && hasAt && Math.abs(e.at - lastAt) <= gapSec;
+    const hasAt = typeof at === 'number' && Number.isFinite(at);
+    const grouped = lastSpeaker === speaker && lastAt !== null && hasAt && Math.abs(at - lastAt) <= gapSec;
     items.push({
       type: 'message',
       speaker,
       grouped,
-      at: hasAt ? e.at : null,
+      at: hasAt ? at : null,
       time,
       entry: e,
       pending: e.pending === true,
     });
     lastSpeaker = speaker;
-    lastAt = hasAt ? e.at : null;
+    lastAt = hasAt ? at : null;
   }
 
   return items;
@@ -618,7 +629,7 @@ function personaChatExchangeHtml(item, { exchange = null, token = '', open = fal
   const full = [line && !phase ? subject : '', String(x.body ?? '')].filter(Boolean).join('\n\n');
   // The task's title, when there is one. A hand-over with no line already shows it as its text.
   const tasks = exchange?.tasks || {};
-  const title = x.task && Object.hasOwn(tasks, x.task) && !(x.event === 'handover' && !line) ? String(tasks[x.task]) : '';
+  const title = x.worker && Object.hasOwn(tasks, x.worker) && !(x.event === 'handover' && !line) ? String(tasks[x.worker]) : '';
   const fold = !full ? '' : `<button type="button" class="pc-x-more" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}">`
     + `<span class="material-symbols-outlined" aria-hidden="true">${open ? 'expand_less' : 'expand_more'}</span><span>全文</span></button>`
     + `<pre class="pc-notice-full"${open ? '' : ' hidden'}>${esc(full)}</pre>`;

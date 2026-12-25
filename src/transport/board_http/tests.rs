@@ -2757,7 +2757,7 @@ mod session_markdown {
         assert_eq!(body["entries"], serde_json::json!([]));
         assert_eq!(body["personas"][own.as_str()]["name"], "どんぐり");
         assert_eq!(body["cards"]["builtin:2"]["name"], "すずり");
-        assert_eq!(body["tasks"]["t1"], "Fix the list", "{body}");
+        assert_eq!(body["tasks"][own.as_str()], "Fix the list", "{body}");
         assert_eq!(get(Some("x")).0, "HTTP/1.1 400 Bad Request");
 
         // With a folder of the person's own as the pool, a built-in name recorded before is still
@@ -2770,6 +2770,16 @@ mod session_markdown {
         .unwrap();
         let (_, body) = get(None);
         assert_eq!(body["cards"]["builtin:2"]["name"], "すずり", "{body}");
+
+        // A folder that cannot be used hides every name, the recorded built-in ones too.
+        std::fs::write(
+            std::env::var("ADJUTANT_CONFIG").unwrap(),
+            serde_json::json!({"personaDir": "relative"}).to_string(),
+        )
+        .unwrap();
+        let (_, body) = get(None);
+        assert_eq!(body["cards"], serde_json::json!({}), "{body}");
+        assert_eq!(body["personas"], serde_json::json!({}), "{body}");
 
         // The directory goes on to another task: the answer says it is for other work.
         std::fs::write(

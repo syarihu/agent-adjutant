@@ -1292,7 +1292,10 @@ mod checkpoint {
         assert_eq!(entries[0].line, None);
         // A start that hands nothing over writes nothing.
         request.hand_over = None;
-        let _ = start_and_hand_over(&f.ctx, &request, false);
+        // The first start's marker would have the second one refused.
+        registry::unmark_worker_starting(f.wt()).unwrap();
+        let again = start_and_hand_over(&f.ctx, &request, false).unwrap();
+        assert!(matches!(again.started, Started::Opened(..)));
         assert_eq!(log().entries.len(), 1);
     }
 

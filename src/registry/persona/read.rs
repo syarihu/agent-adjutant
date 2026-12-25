@@ -39,9 +39,9 @@ impl Personas {
 
     /// The pool item `key`, whoever holds it now; always `None` while the mode is off. A built-in
     /// one is found even when the person's folder is the pool, so that a name recorded before the
-    /// folder was set is still shown.
+    /// folder was set is still shown. None while names are hidden for an error.
     pub fn of_key(&self, key: &str) -> Option<PoolItem> {
-        if !self.enabled {
+        if !self.enabled || self.error.is_some() {
             return None;
         }
         let found = self.pool.iter().find(|item| item.key == key).cloned();
