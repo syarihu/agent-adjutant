@@ -103,10 +103,10 @@ function stopAtPillHtml(task) {
 }
 
 /* A task the watch took up on its own, not one a person handed over: its PR stays a draft and the
-   person merges it. Only the presence of the record's `pickedUp` is read. */
+   person merges it. An open draft can outlive its local worktree. */
 function pickedUpPillHtml(task) {
   if (!task.pickedUp) return '';
-  return `<span class="m3-pill pill-neutral" title="見張りが自分で拾ったタスク。PR はドラフトのままで、マージは人が決める"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">radar</span>拾った</span>`;
+  return `<span class="m3-pill pill-neutral" title="見張りが自分で拾ったタスク。PR はドラフトのままで、マージは人が決める"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">radar</span>${task.draftWorktreeRemoved ? '拾った・worktree 片付け済み' : '拾った'}</span>`;
 }
 
 function agentCard(task) {
@@ -267,7 +267,8 @@ function agentCard(task) {
   const worktreeSlug = baseName(task.worktree);
   const branchSlug = task.branch || '';
   const hasSlug = worktreeSlug || branchSlug || (!issueNumber && task.id);
-  const hasButtons = task.worktree || task.status === 'backlog';
+  const canOpenIde = task.worktree && !task.draftWorktreeRemoved && (!owner || multiBoard);
+  const hasButtons = canOpenIde || task.status === 'backlog';
 
   if (hasSlug || hasButtons) {
     h += `
@@ -279,7 +280,7 @@ function agentCard(task) {
             : ''}
         </div>
         <div class="card-button-row">
-          ${task.worktree && (!owner || multiBoard) ? `<button type="button" class="m3-icon-button" title="${ideTitle()}" data-ide="${esc(task.worktree)}"><span class="material-symbols-outlined" style="font-size:14px;">code</span><span>IDE</span></button>` : ''}
+          ${canOpenIde ? `<button type="button" class="m3-icon-button" title="${ideTitle()}" data-ide="${esc(task.worktree)}"><span class="material-symbols-outlined" style="font-size:14px;">code</span><span>IDE</span></button>` : ''}
           ${task.status === 'backlog' && (!owner || multiBoard) ? `<button type="button" class="m3-icon-button" style="color:var(--md-sys-color-primary);" title="待ちキューへ渡す" data-hand="${esc(task.id)}"><span class="material-symbols-outlined" style="font-size:14px;">arrow_forward</span><span>渡す</span></button>` : ''}
         </div>
       </div>
@@ -295,7 +296,7 @@ function agentCard(task) {
     if (e.target.closest('button') || e.target.closest('.m3-pill') || e.target.closest('.card-issue-link') || e.target.closest('a')) return;
     openCardTask(task, el);
   };
-  pressableCard(el, task.title || task.id);
+  pressableCard(el, (task.title || task.id) + (task.draftWorktreeRemoved ? '、worktree 片付け済み' : ''));
   return el;
 }
 

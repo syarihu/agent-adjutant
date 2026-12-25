@@ -56,12 +56,13 @@ pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String
     let repo = text(&map, "repo")?.ok_or("repo is required")?;
     let condition = text(&map, "condition")?.ok_or("condition is required")?;
     let check = flag(&map, "writeAccessCheck")?.unwrap_or(false);
-    let added = add_watch(&server.ctx, &repo, &condition, check)?;
+    let cleanup = flag(&map, "cleanupAfterDraft")?.unwrap_or(false);
+    let added = add_watch(&server.ctx, &repo, &condition, check, cleanup)?;
     serde_json::to_value(added).map_err(|e| e.to_string())
 }
 
 /// `POST /api/watches/<owner>/<repo>` with `{"action": ...}`: `edit` (`condition`,
-/// `writeAccessCheck`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
+/// `writeAccessCheck`, `cleanupAfterDraft`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
 pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<Value, String> {
     own_hub(server)?;
     let map = object(body)?;
@@ -72,6 +73,7 @@ pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<V
             let request = EditRequest {
                 condition: text(&map, "condition")?,
                 write_access_check: flag(&map, "writeAccessCheck")?,
+                cleanup_after_draft: flag(&map, "cleanupAfterDraft")?,
             };
             serde_json::to_value(edit_watch(ctx, repo, &request)?).map_err(|e| e.to_string())
         }

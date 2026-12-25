@@ -244,6 +244,9 @@ pub struct IssueSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickedUp {
+    /// Frozen at pickup. A later watch edit or removal cannot authorize cleanup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleanup_after_draft: bool,
     /// The issue's `updatedAt` when it was read: what a later look compares against to tell
     /// that the issue changed after the worker started.
     #[serde(default)]
@@ -257,6 +260,7 @@ pub struct PickedUp {
 /// the file the worker reads. Split in two by `create`; the issue never reaches the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickedUpNew {
+    pub cleanup_after_draft: bool,
     pub issue_updated_at: String,
     pub issue: PickedUpIssue,
 }
@@ -925,6 +929,19 @@ pub fn check_plan_steps<'a>(
 }
 
 impl Task {
+    /// Only an opted-in PR with a known, now absent worktree frees a watch slot.
+    pub fn draft_worktree_removed(&self) -> bool {
+        self.status == Status::Pr
+            && self.pr.is_some()
+            && self
+                .picked_up
+                .as_ref()
+                .is_some_and(|p| p.cleanup_after_draft)
+            && self.worktree.as_deref().is_some_and(|w| {
+                !w.is_empty() && matches!(std::path::Path::new(w).try_exists(), Ok(false))
+            })
+    }
+
     /// The park, as every reader should see it: none when the reason is blank, and none once
     /// the task is done or cancelled, whatever an older binary left on the record.
     pub fn park(&self) -> Option<&Park> {

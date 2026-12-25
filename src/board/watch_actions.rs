@@ -45,8 +45,15 @@ pub fn add_watch(
     repo: &str,
     condition: &str,
     write_access_check: bool,
+    cleanup_after_draft: bool,
 ) -> Result<Changed, String> {
-    let watch = watch::add(ctx, repo, condition, write_access_check)?;
+    let watch = watch::add(
+        ctx,
+        repo,
+        condition,
+        write_access_check,
+        cleanup_after_draft,
+    )?;
     Ok(with_ask(watch, true, ctx))
 }
 

@@ -234,7 +234,7 @@ test('the tick is for the proposal and the generation on screen when it was made
 test('a save of a new watch is one add; an edit sends what changed, then the confirmation the person ticked', () => {
   const plan = a => plain(m.watchSavePlan(a));
   assert.deepStrictEqual(plan({ watch: null, repo: 'acme/widget', condition: ' 誤字 ', writeAccessCheck: false }),
-    [['add', { repo: 'acme/widget', condition: '誤字', writeAccessCheck: false }]]);
+    [['add', { repo: 'acme/widget', condition: '誤字', cleanupAfterDraft: false, writeAccessCheck: false }]]);
   const proposed = watch({ proposedQuery: 'label:typo' });
   // Nothing changed and nothing ticked: no call.
   assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmedFor: null, start: false }), []);
@@ -341,11 +341,11 @@ test('a saved watch that moved under the dialog is followed by its generation to
   assert.strictEqual(m.watchFollowChanged(null, old), false);
   const next = { ...old, generation: 3, condition: 'b', writeAccessCheck: false };
   // Untouched fields take the new saved values.
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false, cleanup: false });
   // A condition the person was editing is their draft, and so is a changed box.
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false });
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false });
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false, cleanup: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false });
   // And the tick made for the old pair is gone once the generation moved.
   const tick = { generation: 2, query: 'q' };
   assert.strictEqual(m.watchConfirmOf({ ...old, generation: 3 }, tick), null);
@@ -526,4 +526,20 @@ test('only an error about the chosen watch (or its whole hub) keeps a missing wa
   assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', repo: 'acme/', error: 'the owner cannot be read' }], at), true);
   assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget', repo: 'zed/', error: 'x' }], at), false);
   assert.strictEqual(m.watchErrorHides([{ slug: 'acme-widget' }], null), false);
+});
+
+test('cleanup is opt-in and saved before a confirmed watch starts', () => {
+  const w = watch({ proposedQuery: 'q' });
+  const plan = args => plain(m.watchSavePlan({ condition: w.condition, cleanupAfterDraft: true, ...args }));
+  assert.equal(plan({ watch: null })[0][1].cleanupAfterDraft, true);
+  assert.deepStrictEqual(plan({ watch: w, start: true, confirmedFor: { generation: w.generation, query: 'q' } }), [
+    ['confirm', { action: 'confirm', query: 'q', generation: w.generation, start: false }],
+    ['edit', { action: 'edit', cleanupAfterDraft: true }],
+    ['start', { action: 'start' }],
+  ]);
+  const on = { ...w, cleanupAfterDraft: true };
+  assert.deepStrictEqual(plan({ watch: on, cleanupAfterDraft: false }), [['edit', { action: 'edit', cleanupAfterDraft: false }]]);
+  assert.equal(m.watchFollowChanged(w, on), true);
+  assert.equal(m.watchDraftAfter(w, on, { cleanup: false }).cleanup, true);
+  assert.equal(m.watchDraftAfter(w, w, { cleanup: true }).cleanup, true);
 });

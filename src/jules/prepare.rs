@@ -887,6 +887,7 @@ mod tests {
             task::NewTask {
                 issue_url: Some(url.to_string()),
                 picked_up: Some(Box::new(task::PickedUpNew {
+                    cleanup_after_draft: false,
                     issue_updated_at: String::new(),
                     issue: task::PickedUpIssue {
                         title: "Crash".to_string(),

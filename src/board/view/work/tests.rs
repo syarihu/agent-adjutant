@@ -340,6 +340,7 @@ fn a_task_whose_pr_waits_on_the_person_is_a_turn_even_with_no_session_or_gate() 
 fn a_picked_up_task_says_so_in_its_row_and_an_ordinary_one_says_nothing() {
     let mut picked = card("1", "Picked up");
     picked.task.picked_up = Some(task::PickedUp {
+        cleanup_after_draft: false,
         issue_updated_at: "20261001T000000Z".to_string(),
         extra: Default::default(),
     });

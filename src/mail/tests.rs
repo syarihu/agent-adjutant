@@ -1822,3 +1822,15 @@ fn a_hub_with_an_unreadable_board_address_is_not_claimed_by_another_repo() {
     assert_eq!(hubs.len(), 1, "{hubs:?}");
     assert_eq!(hubs[0].slug, repo_short.slug);
 }
+
+#[test]
+fn an_unattended_removal_and_a_delivery_exclude_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let guard = guard_empty_outbox(path).unwrap();
+    assert!(tell(path, "hub", "question", "wait").is_err());
+    drop(guard);
+    tell(path, "hub", "question", "wait").unwrap();
+    assert!(guard_empty_outbox(path).is_err());
+    assert!(read_outbox(path).text.contains("wait"));
+}

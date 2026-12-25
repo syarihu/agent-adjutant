@@ -320,7 +320,12 @@ pub fn list(args: &TaskListArgs) -> Result<(), String> {
         path.canonicalize().unwrap_or(path)
     };
     let at = args.worktree.as_deref().map(resolved);
-    let tasks: Vec<Task> = task::list(&ctx.state, &ctx.repo.slug)
+    let records = if args.strict {
+        task::list_checked(&ctx.state, &ctx.repo.slug)?
+    } else {
+        task::list(&ctx.state, &ctx.repo.slug)
+    };
+    let tasks: Vec<Task> = records
         .into_iter()
         .filter(|t| wanted.is_none_or(|w| t.status == w))
         .filter(|t| {

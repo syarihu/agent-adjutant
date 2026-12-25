@@ -114,7 +114,7 @@ otherwise.**
 | The final report | List each confirmation you answered yourself. | Same as `none`. |
 
 Still asked: a missing Base branch line, a failed `adj pr check-base`, a gate that waits while the
-dashboard is `down`, drafts of replies to human reviewers, cleaning up the worktree (§done; not for a PR under Merge by `hub`), and the `result` gate of an investigation-only task.
+dashboard is `down`, drafts of replies to human reviewers, cleaning up the worktree (§done; not for a PR under Merge by `hub` or an eligible opted-in draft), and the `result` gate of an investigation-only task.
 
 A record sent back with `changes` is a person's only brake: read `adjutant_outbox` after opening
 each record and at each phase change (§gate-answer). If `adj gate open` refuses the plan record
@@ -305,9 +305,11 @@ without a prefix; match the language of the message to the repository's recent c
 kept as a record and you carry on is decided by the rules in §wait-or-record (with Stop at `none` or `plan-only`,
 a record unless `verify` failed and could not be fixed). **Always
 open one or the other** — carry on without opening a record and nothing says what was reviewed.
-Either way, put the number of rounds, the `verify` result and the lines changed in `facts`,
+Either way, include the task record id in `task` when available and put the number of rounds, the `verify` result and the lines changed in `facts`,
 `git diff {base ref}...HEAD` in `diff`, the breakdown per round in `reviewRounds`, and the findings
 and what became of them in `findings` (how to write them is in §gate).
+With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line, include the
+full commit SHA from `git rev-parse HEAD` in the diff record's `facts` too.
 
 - **When it waits**, put every rule that applied in `stoppedBy`, and write **the two or three points
   that needed judgement** in `focus`. Do not retell the diff (it is attached). Follow §gate.
@@ -326,6 +328,8 @@ kept as a record is decided by the rules in §wait-or-record, and **one or the o
 always opened**. With Stop at `none` or `plan-only` it is a record, except that a `verify` that failed and could not
 be fixed still waits (`stoppedBy: ["verify-failed"]`; see "When Stop at is `none` or `plan-only`").
 
+- With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line, include
+  `git rev-parse HEAD`'s full SHA in `facts` and the task record id in `task`.
 - Put each `verify` command in `commands`, with its result, how long it took and its output (the
   tail if long). The result of the run after §self-review converged can be used as it is. If you touched the
   code after that, run it again. If something fails, fix it and run again; leave what you could not
@@ -443,6 +447,10 @@ Only when the brief's Done when is "up to a PR", or the user asked for one direc
    `inReviewOptionId`** — on a board that updates Status from the PR automatically, moving it by
    hand does harm, and leaving the key out is how that is said.
 
+**With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line**, go directly
+to §done after step 9 if no bot is expected. Otherwise do so when §review-comments ends,
+including when giving up on a bot. Do not wait for human review first.
+
 **Afterwards**: once review (§review-comments) is done too and this worktree is no longer needed, ask for cleanup
 with §done (when the brief's "Merge by" is `hub`, §done has the hub merge the PR first).
 
@@ -523,7 +531,8 @@ review is in (or you gave up) and you start working through the comments.
    round starts), then offer to mark the PR ready for review (`gh pr ready <n>`; with Stop at `none`, just do it; **with Stop at `plan-only`, do not offer and do not run it: the PR stays as `draftPr` made it; with the brief's "Picked up" line, do not offer and do not run it: the PR stays a draft**). Keep the phase
    as `pr` (`adj phase --set pr`) while waiting for the next review round. With the brief's "Merge by"
    `hub`, once the bots are done do §pr step 9 if it has not been done, then go on to §done's "When the hub
-   merges" instead of waiting in `pr`.
+   merges" instead of waiting in `pr`. With "Cleanup after draft: enabled" on the picked-up
+   brief's Draft PR line, finish §pr step 9 and go to §done then too.
    **Do not end a turn in `pr-bots`.** It says you are the one waiting for the bots, so the card
    stays on the agents' side (unless the PR itself is the person's turn) and is never flagged, even
    once your tab is closed. Left behind, a PR waiting on people never reaches them on the board. Whenever you stop waiting for the
@@ -641,6 +650,29 @@ always `person`, and so is a task whose brief says Stop at `plan-only` (the brie
 merges the PR and cleans up afterwards: follow "When the hub merges" below instead, which has no
 cleanup gate. For any other task under `hub` (no PR), this section applies as written.
 
+**Only for a "Picked up" brief with "Cleanup after draft: enabled" on its Draft PR line**:
+after §pr and any §review-comments, skip the question below only if all these checks pass.
+
+- The task is `pr`. Read its PR with `gh pr view` and check it is OPEN and still a draft,
+  its head branch is this branch and its head OID is `git rev-parse HEAD`.
+- Self-review and review comments left no open `must`. Every bot expected by §pr step 8
+  was handled or had no findings. Giving up, rate limits and missing reviews fail this check.
+- Verify passed on that pushed head. Include the full commit SHA in both records'
+  `facts` and use the current task id on both diff and verify records. If the head changed,
+  repeat review and verification for that head and record the results before proceeding.
+- No gate for this task or worktree is open (`adj gate list --json --strict`), the outbox has no
+  outstanding request, and `git status --short --untracked-files=all` and
+  `git log HEAD --not --remotes` both succeeded and printed nothing.
+
+If all pass, use the send template below **with kind `draft-cleanup` instead of `done`**.
+Never resend it as `done` without the person's approval. Older hubs treat `done` as approved.
+Add `## Draft cleanup` with the diff and
+verify record IDs and the Head, Open must, Read up to (use `none` for no comments or reviews)
+and Review bots lines from "When the hub merges". Never add Ready to merge or mark the PR ready.
+If anything fails (including the strict gate listing) or is unknown, or the hub refuses, keep the worktree, explain why and use
+the ordinary question below once safe. Do not retry automatically. For an opted-in picked-up PR where
+the person chose cleanup, include `## Cleanup approval` with the question gate ID instead.
+
 - **First check that no gate is still open** (`adj gate list`). If one remains, a person has not
   read it yet, so it is too early to ask for cleanup. Come back once it is closed.
 - **Check for yourself before asking.** `git status --short` (uncommitted changes) and
@@ -648,14 +680,14 @@ cleanup gate. For any other task under `hub` (no PR), this section applies as wr
   report only). **If anything is uncommitted or unpushed, deal with it first. If you cannot, do not
   ask.**
 - **Do not send it on your own judgement.** Ask the user following §gate:
-  open a `kind: "question"` gate (`title: "Work done: clean up worktree?"`,
+  open a `kind: "question"` gate (include `task` when available, `title: "Work done: clean up worktree?"`,
   `focus: "The work is done. Ask the hub to remove this worktree, or keep it for now?"`,
   `facts`: what you just checked, such as "uncommitted 0", "unpushed 0" and "PR #N merged" or
   "report only" (write "could not check" for one you could not read, never a guess),
   `choices`: `[{"id": "cleanup", "label": "Ask for cleanup", "recommended": true}, {"id": "keep", "label": "Keep the worktree"}]`,
   `"quick": true`).
   If they choose to keep it, do not send. What disappears is the results, and that cannot be undone.
-- Send `adjutant_send` with `kind` `done` **once**. `subject` is the conclusion in one line.
+- Send `adjutant_send` **once** with `kind` `done` for an approved request or `draft-cleanup` for the automatic request above. `subject` is the conclusion in one line.
   **Pass this worktree's absolute path as `cwd`** — where the hub goes to remove is decided by the
   `worktree` header that comes from it (the path in the body is for people to read and is not an
   address). Forget it and the place the MCP server runs is recorded as the sender, and the hub sees
@@ -676,7 +708,8 @@ cleanup gate. For any other task under `hub` (no PR), this section applies as wr
   coming back to `adjutant_outbox`. Tell the user "I asked the hub to clean up, so the hub will close
   this tab" and end the turn.
 - If the tab is not closed and the hub's `adjutant_tell` wakes you instead, something tripped its
-  safety checks and the worktree was kept. Fix what it says and send again from the top.
+  safety checks and the worktree was kept. After a Draft cleanup refusal, ask the ordinary
+  question once safe and never retry unattended. Otherwise fix what it says and send again from the top.
 
 ### When the hub merges (the brief's "Merge by" is `hub`, and the task ended in a PR)
 

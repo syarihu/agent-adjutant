@@ -174,6 +174,8 @@ pub struct PendingRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCard {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub draft_worktree_removed: bool,
     #[serde(flatten)]
     pub task: task::Task,
     /// Absent on a finished task.
@@ -896,6 +898,7 @@ pub(crate) fn with_cached_records(
                     }
                 });
             TaskCard {
+                draft_worktree_removed: t.draft_worktree_removed(),
                 task: t,
                 live,
                 jules: None,

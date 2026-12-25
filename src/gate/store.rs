@@ -119,8 +119,8 @@ pub(super) fn list_modified_since(dir: &Path, since: SystemTime) -> Vec<Gate> {
 
 /// The gates of `shelf` for a caller that must not take "could not list" for "none": a shelf
 /// that was never created is empty, but a directory that exists and cannot be read is an error.
-/// A single file that cannot be read or parsed is skipped, as `list` skips it.
-pub(super) fn list_checked(dir: &Path) -> Result<Vec<Gate>, String> {
+/// For unattended cleanup even a single unreadable gate must block the operation.
+pub(super) fn list_checked(dir: &Path, strict: bool) -> Result<Vec<Gate>, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -133,11 +133,14 @@ pub(super) fn list_checked(dir: &Path) -> Result<Vec<Gate>, String> {
         if entry.path().extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        if let Some(gate) = std::fs::read_to_string(entry.path())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Gate>(&text).ok())
+        let path = entry.path();
+        match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| serde_json::from_str::<Gate>(&text).map_err(|e| e.to_string()))
         {
-            gates.push(gate);
+            Ok(gate) => gates.push(gate),
+            Err(e) if strict => return Err(format!("cannot read {}: {e}", path.display())),
+            Err(_) => {}
         }
     }
     gates.sort_by(|a, b| a.opened_at.cmp(&b.opened_at));
@@ -226,4 +229,23 @@ fn lock_path(dir: &Path, id: &str) -> PathBuf {
 
 pub(super) fn stamp() -> String {
     crate::infra::clock::utc_stamp(crate::infra::clock::now_secs())
+}
+
+/// Include stopped parent hubs whose open shelf still exists.
+pub(super) fn repo_shelves(root: &Path, nwo: &str) -> Result<Vec<String>, String> {
+    let mut hubs = Vec::new();
+    let entries = match std::fs::read_dir(root.join("gates")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(hubs),
+        result => result.map_err(|e| format!("cannot list gate shelves: {e}"))?,
+    };
+    for entry in entries {
+        let name = entry
+            .map_err(|e| format!("cannot list gate shelves: {e}"))?
+            .file_name();
+        let slug = name.to_string_lossy();
+        if crate::kernel::identity::slug_matches_repo(nwo, &slug) {
+            hubs.push(slug.into_owned());
+        }
+    }
+    Ok(hubs)
 }

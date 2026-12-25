@@ -6,10 +6,19 @@ use super::*;
 /// out in prose is a format that drifts, and the worker reads the `##` heading to know who
 /// is speaking and the first line to know whether it is being asked something.
 pub fn tell(worktree: &Path, from: &str, subject: &str, body: &str) -> Result<PathBuf, String> {
+    // The directory itself survives until removal. A writer arriving during draft
+    // cleanup must fail before accepting a message or recreating a removed checkout.
+    let directory =
+        std::fs::File::open(worktree).map_err(|e| format!("cannot open worktree: {e}"))?;
+    directory
+        .try_lock_shared()
+        .map_err(|e| format!("cannot deliver during cleanup: {e}"))?;
     let path = outbox_path(worktree);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    if let Some(parent) = path.parent()
+        && let Err(e) = std::fs::create_dir(parent)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(format!("cannot create {}: {e}", parent.display()));
     }
     let entry = format!(
         "## {} from {}\n\n{}\n{}\n\n",

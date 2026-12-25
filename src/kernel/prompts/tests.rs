@@ -5302,3 +5302,37 @@ fn adj_worker_review_loop_is_tailored_for_agy_and_claude() {
     assert!(agy_core.contains("invoke_subagent"));
     assert!(!agy_core.contains("<!-- agent:"));
 }
+
+#[test]
+fn draft_cleanup_requires_the_hubs_own_checks() {
+    let worker = flow(&section(find("adj-worker").unwrap().raw_content, "## 9. "));
+    for rule in [
+        "Cleanup after draft: enabled",
+        "no open `must`",
+        "git status --short",
+        "Do not retry automatically",
+        "## Draft cleanup",
+        "kind `draft-cleanup` instead of `done`",
+    ] {
+        assert!(worker.contains(rule), "{rule}");
+    }
+    let hub = parts(find("adj-hub").unwrap())
+        .1
+        .into_iter()
+        .find(|s| s.id == "cleanup-one")
+        .unwrap();
+    let cleanup = flow(hub.text);
+    for rule in [
+        "pickedUp.cleanupAfterDraft",
+        "adj gate show --id",
+        "adj gate list --json --strict",
+        "adj task list --strict --worktree",
+        "--draft-task",
+        ".claude/adjutant-outbox.md",
+        "`isDraft` true",
+        "headRefOid",
+        "until seen merged",
+    ] {
+        assert!(cleanup.contains(rule), "{rule}");
+    }
+}

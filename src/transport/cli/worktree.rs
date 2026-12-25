@@ -39,6 +39,7 @@ pub fn rm(args: &WorktreeRmArgs) -> Result<i32, String> {
         RemoveRequest {
             path: args.path.clone(),
             branch: args.branch.clone(),
+            draft_task: args.draft_task.clone(),
             cwd: None,
         },
     )?;

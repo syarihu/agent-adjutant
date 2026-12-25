@@ -3261,6 +3261,20 @@ fn adding_a_watch_asks_the_hub_for_a_query_once_and_an_edit_of_the_condition_ask
     assert_eq!(code, 200, "{added}");
     assert_eq!(added["watch"]["repo"], "acme/widget");
     assert_eq!(added["watch"]["writeAccessCheck"], true);
+    assert_eq!(added["watch"]["cleanupAfterDraft"], false);
+    let (code, opted_in) = send_json(
+        &server,
+        "POST",
+        "/api/watches/acme/widget",
+        json!({"action": "edit", "cleanupAfterDraft": true}),
+    );
+    assert_eq!(code, 200, "{opted_in}");
+    assert_eq!(opted_in["watch"]["cleanupAfterDraft"], true);
+    assert_eq!(
+        opted_in["watch"]["generation"],
+        added["watch"]["generation"]
+    );
+    assert!(opted_in["asked"].is_null());
     assert_eq!(added["asked"], "posted");
     assert_eq!(added["askError"], serde_json::Value::Null);
     let waiting = the_inbox(&server);
@@ -3306,6 +3320,7 @@ fn adding_a_watch_asks_the_hub_for_a_query_once_and_an_edit_of_the_condition_ask
     );
     assert_eq!(edited["asked"], "posted");
     assert_eq!(edited["watch"]["condition"], "something else");
+    assert_eq!(edited["watch"]["cleanupAfterDraft"], true);
     assert_eq!(the_inbox(&server).len(), 2);
 }
 

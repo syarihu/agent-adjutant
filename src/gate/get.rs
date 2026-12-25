@@ -18,3 +18,11 @@ pub fn get(root: &Path, slug: &str, id: &str) -> Result<Gate, String> {
     }
     Err(format!("no open gate or record: {id}"))
 }
+
+/// Read a person's archived choice separately from open gates and records.
+pub fn get_answered(root: &Path, slug: &str, id: &str) -> Result<Gate, String> {
+    if !report::valid_id(id) {
+        return Err("invalid gate id".into());
+    }
+    load(root, slug, Shelf::Answered, id)
+}
