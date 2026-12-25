@@ -46,9 +46,9 @@ what to tell them, not the words to use.
 - **Do not hand the implementation back to the hub.** Do everything up to the final report
   yourself and **give that report to the user at this tab**. The hub only hands work out; results
   sent to it have nowhere to go. You send the hub
-  only three things on your own: a bug **outside this task**, through the `adj-report` procedure
-  (§outside-bug), a request to clean up (§done), and an investigation result the person answered `task` on,
-  which goes through `adj-report` too (§investigation). **Answering the hub with `kind: answer` when it asks with
+  only these on your own: a bug **outside this task**, through the `adj-report` procedure
+  (§outside-bug), `done` to clean up or to merge (§done), a refused `gh pr ready` (§pr),
+  and an investigation result the person answered `task` on, through `adj-report` too (§investigation). **Answering the hub with `kind: answer` when it asks with
   `[question {id}]` is a different matter** and is fine to do (§outside-bug; the one who asked is waiting, and
   filing stalls until you answer).
 - If asked at the end of a session whether to keep or remove the worktree, **keep it**: it holds
@@ -109,12 +109,12 @@ otherwise.**
 | PR body approval (`skills.createPr` / `skills.prStyle`) | Do not ask. Add a notes part with the row above. | Same as `none`. |
 | Copilot review `ask` (§pr); which findings to address | Do not ask. Take the recommended option (request it; all `must`). | Same as `none`. |
 | Giving up on a bot's review | Carry on; say so in the final report. | Same as `none`. |
-| Offer to mark the PR ready (`gh pr ready`) | Do it (not when "Picked up"). | Neither offer nor run it: the PR stays as `draftPr` made it, and the brief's Merge by is `person`. |
+| Offer to mark the PR ready (`gh pr ready`) | Do it as §pr step 8 says (not when "Picked up"). | Neither offer nor run it: the PR stays as `draftPr` made it, and the brief's Merge by is `person`. |
 | Offer to save to lk | Do not save; list the candidates in the final report. | Same as `none`. |
 | The final report | List each confirmation you answered yourself. | Same as `none`. |
 
 Still asked: a missing Base branch line, a failed `adj pr check-base`, a gate that waits while the
-dashboard is `down`, drafts of replies to human reviewers, cleaning up the worktree (§done; not for a PR under Merge by `hub` or an eligible opted-in draft), and the `result` gate of an investigation-only task.
+dashboard is `down`, a refused `gh pr ready`, drafts of replies to human reviewers, cleaning up the worktree (§done; not for a PR under Merge by `hub` or an eligible opted-in draft), and the `result` gate of an investigation-only task.
 
 A record sent back with `changes` is a person's only brake: read `adjutant_outbox` after opening
 each record and at each phase change (§gate-answer). If `adj gate open` refuses the plan record
@@ -134,7 +134,7 @@ each record and at each phase change (§gate-answer). If `adj gate open` refuses
 | Self-review | A fresh sub-agent (`invoke_subagent`) / codex | Only an agent that does not know the implementation's reasoning avoids endorsing it |
 <!-- /agent -->
 | Handling review | A triage agent (or `general-purpose`) → you | Collecting and classifying is routine; deciding what to address needs a person |
-| Talking to the user, reporting results | **This session** | Sub-agents cannot ask questions. Reports go to the user at this tab ("Where you stand") |
+| Talking to the user, reporting results | **This session** | Sub-agents cannot ask questions ("Where you stand") |
 | Cleaning up the worktree | The hub (asked in §done) | You cannot remove the worktree you stand in |
 
 ## Index of triggers
@@ -150,7 +150,7 @@ Fetch a section with `adj skill adj-worker --section <id>` (or `adjutant_skill` 
 - woken with the wake line, or an answer in `adjutant_outbox` with a `## gate` line → §gate-answer
 - about to decide whether a diff or verify gate waits (`stoppedBy`) → §wait-or-record
 - `adj phase --set verify` → §verify
-- about to open a PR (`adj phase --set pr`) → §pr
+- about to open a PR (`adj phase --set pr`); `gh pr ready` refused → §pr
 - `adj phase --set pr-bots` / `review`, or a review comment arrives on the PR → §review-comments
 - found a bug outside the task, or about to hand over for verification (the stock-take) → §outside-bug
 - outbox first line `[question {id}]` or `[ack]` after a report → §outside-bug
@@ -440,7 +440,10 @@ Only when the brief's Done when is "up to a PR", or the user asked for one direc
    'reviewers[]=Copilot'`
 8. **With the brief's "Picked up" line, never mark the PR ready (`gh pr ready`): it stays a draft for a
    person to decide on (the brief's "Draft PR" says `yes`).** Otherwise, **when the brief's "Merge by" is `hub`, mark the PR ready (`gh pr ready <n>`) without asking** (a
-   draft cannot be merged, and the person has already chosen that the hub merges it). With Merge by
+   draft cannot be merged, and the person has already chosen that the hub merges it; refused → "When
+   marking the PR ready is refused", at the end of this section). A PR that is already not a draft
+   (`gh pr view <n> -R <codeRepo> --json isDraft`, as with `draftPr` false) needs no `gh pr ready`: do
+   not run it. With Merge by
    `person`, or no such line, whether to mark it ready is asked or left as §review-comments says.
    Print the PR's URL. If a bot is going to review it (Copilot was requested, or `reviewBots`
    names a bot the repository runs by itself — Copilot listed there counts only when it was
@@ -462,6 +465,36 @@ including when giving up on a bot. Do not wait for human review first.
 
 **Afterwards**: once review (§review-comments) is done too and this worktree is no longer needed, ask for cleanup
 with §done (when the brief's "Merge by" is `hub`, §done has the hub merge the PR first).
+
+### When marking the PR ready is refused (Merge by `hub`)
+
+This applies when your agent's approval check, or a permission, refuses `gh pr ready`. A network error
+is not a refusal: try again. Do not try another way (another tool, `gh api`, a script, a sub-agent), and
+do not ask the hub to do it: a refusal is the person's to settle. With Merge by `person`, stop there: tell
+the person at this tab, send the hub nothing, and skip the rest of this subsection.
+
+Tell the hub **once**, right away. A later pointer to this subsection does not send it again.
+
+1. Send the hub **one** message: `adjutant_send` with `kind` `needs-user`, `wake: true` (that kind does
+   not wake the hub by itself), `cwd` this worktree's absolute path, `subject`
+   `<key> PR #<n> is not marked ready: refused`, and a `chatLine` in persona mode (§persona). The body is
+   `## worktree`, `## PR` (the URL), `## Refused` (the command and the reason as it was given) and
+   `## Needed` (the person marks the PR ready, or allows you to). **Never send `done` for it**: the hub
+   reads `done` as ready to merge. If this send is refused too, carry on all the same.
+2. Go on with what does not need the PR ready (the bots' reviews in §review-comments, step 9 above), in
+   the phases those steps set. When every other ready condition of §done holds, or all that is left is a bot
+   that has not reviewed the draft (it may be waiting for the PR to be ready), `adj phase --set report`.
+   Any other condition that does not hold is §done's "Not ready", as usual.
+3. Check `isDraft` first (step 4): if the person has marked it ready meanwhile, go on as for `ready` with no
+   gate. Otherwise open a waiting `question` gate (§gate; whatever Stop at says) with the reason in `focus`, `choices`
+   `[{"id": "ready", "label": "I marked it ready"}, {"id": "retry", "label": "Run it again"}, {"id": "keep", "label": "Leave it a draft"}]`
+   and `"quick": true`.
+4. On `ready`, or whenever the person says it is ready: check that `gh pr view <n> -R <codeRepo> --json isDraft`
+   says `false` (still a draft: say so and open the gate again), wait for a bot that has yet to review
+   (§review-comments), then go on to §done "When the hub merges" step 1. On `retry`: if
+   it is ready by now, go on as for `ready`. Otherwise run `gh pr ready <n>` once more, now with the person's
+   answer: if it works, go on as for `ready`; refused again, tell them only they can do it and open the
+   gate again without `retry`. On `keep`: stay at `report`, tell the person at this tab, send no `done`.
 
 <!-- section: review-comments -->
 ## 6. Handle review comments
@@ -537,9 +570,10 @@ review is in (or you gave up) and you start working through the comments.
      if there is one, show a draft, and post only once it is approved. Do not let an agent post it.
 7. Loop back to step 2 until nothing is unresolved (with Stop at `none` or `plan-only`: until no `must` is; list
    the findings left unaddressed in the final report) (run `adj phase --set review` again when a new
-   round starts), then offer to mark the PR ready for review (`gh pr ready <n>`; with Stop at `none`, just do it; **with Stop at `plan-only`, do not offer and do not run it: the PR stays as `draftPr` made it; with the brief's "Picked up" line, do not offer and do not run it: the PR stays a draft**). Keep the phase
+   round starts), then, unless the brief's "Merge by" is `hub`, offer to mark the PR ready for review (`gh pr ready <n>`; with Stop at `none`, just do it; **with Stop at `plan-only`, do not offer and do not run it: the PR stays as `draftPr` made it; with the brief's "Picked up" line, do not offer and do not run it: the PR stays a draft**). Keep the phase
    as `pr` (`adj phase --set pr`) while waiting for the next review round. With the brief's "Merge by"
-   `hub`, once the bots are done do §pr step 9 if it has not been done, then go on to §done's "When the hub
+   `hub` there is no offer: the PR was marked ready in §pr step 8 (refused → §pr "When marking the PR
+   ready is refused"), and once the bots are done do §pr step 9 if it has not been done, then go on to §done's "When the hub
    merges" instead of waiting in `pr`. With "Cleanup after draft: enabled" on the picked-up
    brief's Draft PR line, finish §pr step 9 and go to §done then too.
    **Do not end a turn in `pr-bots`.** It says you are the one waiting for the bots, so the card
@@ -732,7 +766,11 @@ not anything you write. Your part is to say whether the PR is ready and then sto
    `git log --branches --not --remotes` are empty. Deal with what you can; if you cannot, it is not ready.
 2. **Ready means all of these**: no `must` finding is left open, neither from the self-review (the diff record's `findings`, §self-review) nor from review comments (§review-comments), `verify` passed on the
    head you pushed (§verify), and every review bot that was going to review has been handled (its
-   findings addressed, or it said nothing to address).
+   findings addressed, or it said nothing to address). The PR is not a draft either
+   (`gh pr view <n> -R <codeRepo> --json isDraft`): one that was ready before (opened so, or marked)
+   was put back to a draft by someone, so leave it: it is not ready (step 4). Otherwise, one whose
+   `gh pr ready` was refused follows §pr "When marking the PR ready is refused", and one you have not tried to
+   mark ready, run it.
 3. **Ready: do not open the cleanup gate.** Send `adjutant_send` with `kind` `done` **once**, `cwd` this
    worktree's absolute path (the hub finds the worktree by that header), `subject`
    `<key> ready to merge: PR #<n>` (the brief's Task line gives the key; without one, the task's title), and a
@@ -753,7 +791,8 @@ not anything you write. Your part is to say whether the PR is ready and then sto
    Say what is true; the hub refuses to merge while one is `rate limited` or `not started`.
    Then `adj phase --set merge` and end the turn without waiting: tell the person at this tab that the PR
    was handed to the hub to merge.
-4. **Not ready: do not send `done`.** Run `adj phase --set report`, tell the person at this tab why (an open
+4. **Not ready: do not send `done`.** (A draft left only by a refused `gh pr ready` follows §pr "When marking the PR
+   ready is refused" instead.) Run `adj phase --set report`, tell the person at this tab why (an open
    `must`, a failed `verify`, a bot finding left, something unpushed), and let them decide. Once they have
    been dealt with, come back to step 1 of this subsection (not to the cleanup gate above).
 5. **If the hub wakes you** (a late review or comment, red CI, the branch behind its base), the PR was not merged and the worktree

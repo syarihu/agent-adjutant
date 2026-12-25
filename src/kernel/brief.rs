@@ -189,6 +189,46 @@ const REPORT_TO_TASK: &str =
   through `adj-report`.
   (Answering when the hub asks with `[question {id}]` is none of these, and is fine to do)";
 
+/// `REPORT_TO_TASK` where the hub merges: without `done` there, the line reads as forbidding it.
+const REPORT_TO_HUB_MERGES: &str =
+    "**the user at this tab**. Do not send results to the hub — the hub only hands work out and merges
+  the PR, and has nowhere to pass on what it receives. You send the hub only these four things on your own:
+  (a) a bug **outside this task**, through the `adj-report` procedure, (b) `done` once the PR is ready
+  to merge (or a request to clean up, for a task that ended without a PR), (c) an investigation result
+  the person answered `task` on, also through `adj-report`, and (d) a message that marking the PR ready
+  was refused (`adj-worker` §pr).
+  (Answering when the hub asks with `[question {id}]` is none of these, and is fine to do)";
+
+/// Who merges, under the `Merge by` value. The `hub` text says outright that the person allowed
+/// `gh pr ready` and `done`: an approval check reads only the brief, and refused them without it.
+const MERGE_BY_HUB_GLOSS: &str = "(who merges the PR: the hub. The person chose this in the config, and with it gave you permission
+for two things when the task ends in a PR. Mark the PR ready for review with `gh pr ready` once it is open
+and `adj-worker` §pr says to, even if it was opened as a draft. Send the hub `done`, without the cleanup
+gate, once the conditions in `adj-worker` §done are met. Do both without asking the person again)";
+
+const MERGE_BY_PERSON_GLOSS: &str = "(who merges the PR: the person. The hub does not merge it)";
+
+/// What the task's own Stop at means. No text names another value: an approval check read
+/// `plan-only`'s "left as `draftPr` says" as applying to every task.
+fn stop_at_gloss(stop_at: &str) -> &'static str {
+    match stop_at {
+        "plan" => {
+            "(which gates wait on a person: plan approval. The diff and verify wait only when a check needs\na person)"
+        }
+        "diff" => {
+            "(which gates wait on a person: plan approval and the diff review. Verify waits only when a check\nneeds a person)"
+        }
+        "all" => "(which gates wait on a person: plan approval, the diff review and verification)",
+        "none" => {
+            "(which gates wait on a person: none. The plan, the diff and verify are kept as records and you\ncarry on. A verify that failed and could not be fixed still stops)"
+        }
+        STOP_AT_PLAN_ONLY => {
+            "(which gates wait on a person: only plan approval. The diff, verify and the PR body are records,\nand the PR is left as `draftPr` says: never `gh pr ready`. A verify that failed and could not be fixed\nstill stops)"
+        }
+        _ => "(which gates wait on a person)",
+    }
+}
+
 const TASK_OVERRIDES: &str = "Important overrides. If you remember the hub's procedure, the following take precedence:
 
 1. Do not use `isolation: worktree`. It digs yet another worktree.
@@ -360,9 +400,7 @@ pub fn render_task(brief: &TaskBrief) -> String {
         &mut out,
         label::STOP_AT,
         &brief.stop_at,
-        Some(
-            "(which gates wait on a person. `plan` is plan approval, with the diff and verify\nwaiting only when a check needs a person, `diff` the plan and the diff review, `all` the plan, the diff\nreview and verification, `none` nothing waits, `plan-only` only the plan waits and the PR is left as\n`draftPr` says)",
-        ),
+        Some(stop_at_gloss(&brief.stop_at)),
     );
     line(
         &mut out,
@@ -380,19 +418,23 @@ pub fn render_task(brief: &TaskBrief) -> String {
             "(whether to ask Copilot for a review after opening the PR. `ask` asks every time, `always` requests\nit without asking, `never` does not request it and does not ask)",
         ),
     );
+    // A picked-up task is the person's to merge, whatever the config says; so is a task
+    // that stops at the PR, which the person asked to look at.
+    let merge = if brief.picked_up || brief.stop_at == STOP_AT_PLAN_ONLY {
+        "person"
+    } else {
+        &brief.merge
+    };
+    let hub_merges = merge == "hub";
     line(
         &mut out,
         label::MERGE_BY,
-        // A picked-up task is the person's to merge, whatever the config says; so is a task
-        // that stops at the PR, which the person asked to look at.
-        if brief.picked_up || brief.stop_at == STOP_AT_PLAN_ONLY {
-            "person"
+        merge,
+        Some(if hub_merges {
+            MERGE_BY_HUB_GLOSS
         } else {
-            &brief.merge
-        },
-        Some(
-            "(who merges the PR. `person` leaves the merge to the person, as ever. `hub` has the hub merge it\nafter your `done`: you send `done` without the cleanup gate. A brief without this line reads as `person`)",
-        ),
+            MERGE_BY_PERSON_GLOSS
+        }),
     );
     if brief.picked_up {
         if brief.cleanup_after_draft {
@@ -413,7 +455,15 @@ pub fn render_task(brief: &TaskBrief) -> String {
         &one_line(&brief.language),
         Some(LANGUAGE_GLOSS),
     );
-    fixed(&mut out, label::REPORT_TO, REPORT_TO_TASK);
+    fixed(
+        &mut out,
+        label::REPORT_TO,
+        if hub_merges {
+            REPORT_TO_HUB_MERGES
+        } else {
+            REPORT_TO_TASK
+        },
+    );
     let verify: Vec<&String> = brief
         .verify
         .iter()
@@ -713,6 +763,82 @@ mod tests {
         // No other Stop at takes the merge away from the config.
         brief.stop_at = "none".to_string();
         assert!(render_task(&brief).contains("- Merge by: hub\n"));
+    }
+
+    #[test]
+    fn a_brief_where_the_hub_merges_gives_permission_to_mark_ready_and_send_done() {
+        let mut brief = sample();
+        brief.merge = "hub".to_string();
+        for stop_at in ["plan", "diff", "all", "none"] {
+            brief.stop_at = stop_at.to_string();
+            let text = render_task(&brief);
+            assert!(
+                text.contains(MERGE_BY_HUB_GLOSS.lines().next().unwrap()),
+                "{text}"
+            );
+            assert!(text.contains("`gh pr ready`"), "{text}");
+            assert!(text.contains("chose this in the config"), "{text}");
+            assert!(text.contains("without asking the person"), "{text}");
+            // Each action has its own condition: marking ready does not wait for §done's.
+            let gloss = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                gloss.contains("once it is open and `adj-worker` §pr says to"),
+                "{text}"
+            );
+            assert!(
+                gloss.contains("once the conditions in `adj-worker` §done are met"),
+                "{text}"
+            );
+            assert!(text.contains(REPORT_TO_HUB_MERGES), "{text}");
+            assert!(text.contains("(b) `done` once the PR is ready"), "{text}");
+            assert!(!text.contains("plan-only"), "{text}");
+            assert!(!text.contains("draftPr"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_brief_where_the_person_merges_gives_no_such_permission() {
+        let mut person = sample();
+        person.stop_at = "none".to_string();
+        let mut plan_only = sample();
+        plan_only.merge = "hub".to_string();
+        plan_only.stop_at = "plan-only".to_string();
+        let mut picked_up = sample();
+        picked_up.merge = "hub".to_string();
+        picked_up.stop_at = "none".to_string();
+        picked_up.picked_up = true;
+        for brief in [&person, &plan_only, &picked_up] {
+            let text = render_task(brief);
+            assert!(!text.contains("chose this in the config"), "{text}");
+            assert!(!text.contains("without asking the person"), "{text}");
+            assert!(!text.contains("`done`"), "{text}");
+            assert!(text.contains(MERGE_BY_PERSON_GLOSS), "{text}");
+            assert!(text.contains(REPORT_TO_TASK), "{text}");
+        }
+        assert!(render_task(&plan_only).contains("left as `draftPr` says"));
+    }
+
+    #[test]
+    fn a_stop_at_gloss_explains_only_its_own_value() {
+        let values = ["plan", "diff", "all", "none", STOP_AT_PLAN_ONLY];
+        for value in values {
+            let gloss = stop_at_gloss(value);
+            assert_ne!(gloss, stop_at_gloss("bogus"), "{value}");
+            for other in values.iter().filter(|other| **other != value) {
+                assert!(!gloss.contains(&format!("`{other}`")), "{value}: {gloss}");
+            }
+        }
+        for value in ["none", STOP_AT_PLAN_ONLY] {
+            let gloss = stop_at_gloss(value)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                gloss.contains("A verify that failed and could not be fixed still stops"),
+                "{gloss}"
+            );
+        }
+        assert_eq!(stop_at_gloss("bogus"), "(which gates wait on a person)");
     }
 
     #[test]

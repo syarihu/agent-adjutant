@@ -202,7 +202,7 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
 `merge` はリポジトリごと（または `defaults`）に設定します。
 
 - `"person"`（既定）: worker が開いた PR は人がマージします。終わった worker は hub に worktree の片付けを頼み、その依頼は人の返事を待ちます。
-- `"hub"`: hub がマージします。worker が PR の準備ができたと言うと（未対応の `must` の指摘がない、`verify` が通っている、レビュー bot への対応が済んでいる）、片付けの gate を開かずに `done` を送ります。hub は、PR が open で draft でなく、チェックがすべて通り、ベースに対して `CLEAN` で、`done` を送ったあとに何も足されていないときにマージします。マージはマージコミット（`gh pr merge --merge`）で、そのあと worktree を片付けます。hub が判断できないもの（レビューの返事待ち、GitHub が拒むマージ、30 分待ってもチェックが終わらない）は人に任せ、worker が直せるもの（CI の失敗、遅れて来たレビュー）は worker に差し戻します。
+- `"hub"`: hub がマージします。worker が PR の準備ができたと言うと（未対応の `must` の指摘がない、`verify` が通っている、レビュー bot への対応が済んでいる）、片付けの gate を開かずに `done` を送ります。hub は、PR が open で draft でなく、チェックがすべて通り、ベースに対して `CLEAN` で、`done` を送ったあとに何も足されていないときにマージします。マージはマージコミット（`gh pr merge --merge`）で、そのあと worktree を片付けます。hub が判断できないもの（レビューの返事待ち、GitHub が拒むマージ、30 分待ってもチェックが終わらない）は人に任せ、worker が直せるもの（CI の失敗、遅れて来たレビュー）は worker に差し戻します。`"hub"` を選ぶと、worker が自分の PR を（draft で開いたものも）確認なしで ready にすることも許可したことになります。watch が拾ったタスクと `plan-only` のタスクは対象外です。worker のエージェントが ready にする操作を拒んだときは、worker が hub に知らせ、hub が人に伝えます。
 
 `merge` は hub 自身の設定から読み、worker が書いた内容では決まりません。ほかの値は `warnings` に出て、`"person"` として扱われます。
 
@@ -236,7 +236,7 @@ Stop at は、タスクのどの gate で人の返事を待つかを決めます
 - **開始確認を省きます。** 読み取りに未解決の点がない board の依頼が対象です。
 - **進行中のタスクと重なるタスクを待たせます。** 着手の前に、hub は進行中のタスク（issue 本文と、相手 worker の plan の手順）と見比べます。重なっていれば `Waiting for task <key>: overlaps <area>` というメモを書き、`adj task next` はそのタスクを飛ばし、相手が done になるとメモを外します。相手のブランチに積むことはしません。
 
-それでも人が止めるもの: `verify` の失敗、hub が自分で判断できないマージ、`issueCreate.command` の欠落や対話式のもの、別リポジトリ宛ての報告、`needs-user` や報告だけでは決まらない質問、worker からのタスク分割の提案、Jules の plan、`autoStart: false` のタスクの開始確認、未解決の点がある読み取り、既存の Jira チケットへの追記です。
+それでも人が止めるもの: `verify` の失敗、hub が自分で判断できないマージ、`issueCreate.command` の欠落や対話式のもの、別リポジトリ宛ての報告、`needs-user` や報告だけでは決まらない質問、worker のエージェントが拒んだ PR の ready 化、worker からのタスク分割の提案、Jules の plan、`autoStart: false` のタスクの開始確認、未解決の点がある読み取り、既存の Jira チケットへの追記です。
 
 `maxWorkers` のない `autopilot` は `warnings` に出ます。hub は空きがあるときにだけキューのタスクを始めるので、自分では始めません。同じ場所で `autopilot: true` と `merge: "person"` を並べた場合も出ます（`merge` が勝ちます）。`true` / `false` 以外の値は報告され、`false` として扱われます。登録のないリポジトリが autopilot になることはありません。
 

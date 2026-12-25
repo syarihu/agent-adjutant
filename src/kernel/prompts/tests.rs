@@ -221,6 +221,71 @@ fn the_merge_follows_the_brief() {
     // The writer's side of the label is held by the label tests in `transport::cli::task`.
 }
 
+/// A refused `gh pr ready` under `hub` has its own route: the hub is told, never with `done`, and
+/// does not do it in the worker's place.
+#[test]
+fn a_refused_mark_ready_goes_to_the_person_and_not_around_the_refusal() {
+    let worker = find("adj-worker").unwrap().raw_content;
+    let heading = "### When marking the PR ready is refused (Merge by `hub`)";
+    let at = worker.find(heading).expect("no subsection for a refusal");
+    let rest = &worker[at..];
+    let refused = flow(&rest[..rest.find("<!-- section:").unwrap()]);
+    for needle in [
+        "`kind` `needs-user`, `wake: true`",
+        "**Never send `done` for it**",
+        "Do not try another way",
+        "## Refused",
+    ] {
+        assert!(refused.contains(needle), "lacks {needle}: {refused}");
+    }
+    // The hub hears of it at once: a gate that waits first could hold the message back.
+    before(&refused, "Tell the hub **once**, right away", "Go on with");
+    before(
+        &refused,
+        "`kind` `needs-user`",
+        "open a waiting `question` gate",
+    );
+    // The PR step is cut before the subsection, whose own heading would otherwise satisfy it.
+    let pr = section(worker, "## 5. ");
+    let pr = pr.split(heading).next().unwrap();
+    for (from, text) in [
+        ("the PR step", flow(pr)),
+        ("review comments", flow(&section(worker, "## 6. "))),
+        ("done", flow(&section(worker, "## 9. "))),
+    ] {
+        assert!(
+            text.contains("marking the PR ready is refused")
+                || text.contains("\"When marking the PR ready is refused\""),
+            "{from} never points at the refusal route: {text}"
+        );
+    }
+
+    let hub = find("adj-hub").unwrap();
+    // A woken hub has the core: the index has to lead it to the section.
+    assert!(
+        flow(parts(hub).0).contains("worker's `needs-user` → §ready-refused"),
+        "the index does not send a worker's needs-user anywhere"
+    );
+    let handling = parts(hub)
+        .1
+        .into_iter()
+        .find(|s| s.id == "ready-refused")
+        .expect("no ready-refused section");
+    assert!(
+        flow(handling.text).contains("Do not run `gh pr ready` yourself"),
+        "the hub may mark the PR ready in the worker's place"
+    );
+    let merge = parts(hub)
+        .1
+        .into_iter()
+        .find(|s| s.id == "hub-merge")
+        .expect("no hub-merge section");
+    assert!(
+        flow(merge.text).contains("never mark it ready yourself"),
+        "hub-merge may mark a draft ready itself"
+    );
+}
+
 /// The hub merges only when its own `adjutant_config` says `merge: "hub"`. The `done` body is a
 /// worker's claim: a body that says it is ready, or names `hub`, must not decide a merge.
 #[test]
