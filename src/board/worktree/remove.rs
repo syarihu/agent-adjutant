@@ -522,6 +522,52 @@ mod tests {
         assert_eq!(after.status, task::Status::Done);
     }
 
+    #[test]
+    fn local_ancestry_does_not_finish_an_opted_in_draft() {
+        let (_sandbox, _origin, main, ctx) = setup_test_repo();
+        let parent = tempfile::tempdir().unwrap();
+        let path = clean_worktree(main.path(), parent.path(), "draft");
+        let created = task::create(
+            &ctx,
+            task::NewTask {
+                issue_url: Some("https://github.com/acme/widget/issues/12".into()),
+                worktree: Some(path.to_string_lossy().into_owned()),
+                base: Some("origin/main".into()),
+                status: task::Status::Pr,
+                picked_up: Some(Box::new(task::PickedUpNew {
+                    cleanup_after_draft: true,
+                    issue_updated_at: String::new(),
+                    issue: task::PickedUpIssue {
+                        title: "Draft".into(),
+                        ..Default::default()
+                    },
+                })),
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap()
+        .task;
+        let RemoveOutcome::Removed(res) = remove(
+            &ctx,
+            RemoveRequest {
+                path: path.to_string_lossy().into_owned(),
+                branch: None,
+                cwd: Some(main.path().to_path_buf()),
+            },
+        )
+        .unwrap() else {
+            panic!("expected removal")
+        };
+        assert_eq!(res.kept_tasks, vec![created.id.clone()]);
+        assert_eq!(
+            task::get(&ctx.state, &ctx.repo.slug, &created.id)
+                .unwrap()
+                .status,
+            task::Status::Pr
+        );
+    }
+
     fn clean_worktree(main: &Path, parent: &Path, name: &str) -> PathBuf {
         let wt_path = parent.join(name);
         run_git(

@@ -42,6 +42,7 @@ fn changed(watch: &Watch, json: bool) -> Result<(), String> {
         watch.generation
     );
     println!("condition: {}", watch.condition);
+    println!("cleanup after draft: {}", watch.cleanup_after_draft);
     if let Some(query) = &watch.query {
         println!("query: {query}");
     }
@@ -82,7 +83,13 @@ fn asked_word(signal: Signal) -> &'static str {
 pub fn add(args: &WatchAddArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     let condition = super::dash_is_stdin(&args.condition)?;
-    let added = add_watch(&ctx, &args.watched, &condition, args.write_access_check)?;
+    let added = add_watch(
+        &ctx,
+        &args.watched,
+        &condition,
+        args.write_access_check,
+        args.cleanup_after_draft,
+    )?;
     changed_and_asked(&added, args.json)
 }
 
@@ -95,6 +102,7 @@ pub fn edit(args: &WatchEditArgs) -> Result<(), String> {
             .map(super::dash_is_stdin)
             .transpose()?,
         write_access_check: args.write_access_check,
+        cleanup_after_draft: args.cleanup_after_draft,
     };
     changed_and_asked(&edit_watch(&ctx, &args.watched, &request)?, args.json)
 }
@@ -389,6 +397,8 @@ mod tests {
     fn the_verbs_parse() {
         for line in [
             "adj watch add acme/widget --condition x",
+            "adj watch add acme/widget --condition x --cleanup-after-draft true",
+            "adj watch edit acme/widget --cleanup-after-draft false",
             "adj watch edit acme/widget --write-access-check false",
             "adj watch set-query acme/widget --query label:bug",
             "adj watch propose-query acme/widget --generation 2 --query label:bug",

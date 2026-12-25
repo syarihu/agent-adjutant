@@ -489,7 +489,12 @@ pub fn clean_up_worktree(
         .iter()
         .filter(|(_, t)| matches!(t.status, Status::Dispatched | Status::Pr))
     {
-        if policy == CleanUpPolicy::WorktreeRm && t.status == Status::Pr && !is_merged {
+        // Local ancestry cannot tell us that a draft handed off to another machine was merged.
+        // The PR poller finishes it when GitHub confirms the merge.
+        if policy == CleanUpPolicy::WorktreeRm
+            && t.status == Status::Pr
+            && (!is_merged || t.picked_up.as_ref().is_some_and(|p| p.cleanup_after_draft))
+        {
             kept_tasks.push(t.id.clone());
             continue;
         }

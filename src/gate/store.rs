@@ -119,8 +119,8 @@ pub(super) fn list_modified_since(dir: &Path, since: SystemTime) -> Vec<Gate> {
 
 /// The gates of `shelf` for a caller that must not take "could not list" for "none": a shelf
 /// that was never created is empty, but a directory that exists and cannot be read is an error.
-/// A single file that cannot be read or parsed is skipped, as `list` skips it.
-pub(super) fn list_checked(dir: &Path) -> Result<Vec<Gate>, String> {
+/// For unattended cleanup even a single unreadable gate must block the operation.
+pub(super) fn list_checked(dir: &Path, strict: bool) -> Result<Vec<Gate>, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -133,11 +133,14 @@ pub(super) fn list_checked(dir: &Path) -> Result<Vec<Gate>, String> {
         if entry.path().extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        if let Some(gate) = std::fs::read_to_string(entry.path())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Gate>(&text).ok())
+        let path = entry.path();
+        match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| serde_json::from_str::<Gate>(&text).map_err(|e| e.to_string()))
         {
-            gates.push(gate);
+            Ok(gate) => gates.push(gate),
+            Err(e) if strict => return Err(format!("cannot read {}: {e}", path.display())),
+            Err(_) => {}
         }
     }
     gates.sort_by(|a, b| a.opened_at.cmp(&b.opened_at));

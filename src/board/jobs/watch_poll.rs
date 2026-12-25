@@ -246,6 +246,7 @@ mod tests {
             proposed_query: None,
             running,
             write_access_check: false,
+            cleanup_after_draft: false,
             generation: 1,
             nonce: String::new(),
             created_at: String::new(),

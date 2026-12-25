@@ -90,7 +90,11 @@ use crate::transport::wording::{RECORDED, WORKER_RUNNING, open_json, plan_not_wr
 
 pub fn list(args: &GateListArgs) -> Result<(), String> {
     let ctx = crate::registry::context(args.repo.as_deref(), args.hub.as_deref())?;
-    let gates = gate::list(&ctx.state, &ctx.repo.slug, Shelf::Open);
+    let gates = if args.strict {
+        gate::list_open_strict(&ctx.state, &ctx.repo.slug)?
+    } else {
+        gate::list(&ctx.state, &ctx.repo.slug, Shelf::Open)
+    };
     if args.json {
         println!("{}", json!(gates));
         return Ok(());
@@ -113,7 +117,11 @@ pub fn list(args: &GateListArgs) -> Result<(), String> {
 
 pub fn show(args: &GateShowArgs) -> Result<(), String> {
     let ctx = crate::registry::context(args.repo.as_deref(), args.hub.as_deref())?;
-    let gate = gate::get(&ctx.state, &ctx.repo.slug, &args.id)?;
+    let gate = if args.answered {
+        gate::get_answered(&ctx.state, &ctx.repo.slug, &args.id)?
+    } else {
+        gate::get(&ctx.state, &ctx.repo.slug, &args.id)?
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&gate).map_err(|e| e.to_string())?

@@ -182,6 +182,8 @@ pub struct WorkTask {
     /// The watch took the task up on its own; absent for an ordinary one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub picked_up: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub draft_worktree_removed: bool,
 }
 
 /// What a carrier board says that the document is made of.
@@ -576,6 +578,7 @@ fn work_task(card: &TaskCard) -> WorkTask {
         pr_turn_at: card.task.pr_turn_at.clone(),
         parked: card.task.park().cloned(),
         picked_up: card.task.picked_up.is_some(),
+        draft_worktree_removed: card.draft_worktree_removed,
     }
 }
 

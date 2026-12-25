@@ -2943,6 +2943,7 @@ const PICKED_UP_URL: &str = "https://github.com/acme/widget/issues/12";
 
 fn picked_up_new() -> PickedUpNew {
     PickedUpNew {
+        cleanup_after_draft: false,
         issue_updated_at: "2026-01-02T03:04:05Z".to_string(),
         issue: PickedUpIssue {
             title: "Crash on login".to_string(),
@@ -2987,6 +2988,7 @@ fn create_keeps_only_the_marker_on_the_record_and_the_issue_in_its_own_file() {
     assert_eq!(
         task.picked_up,
         Some(PickedUp {
+            cleanup_after_draft: false,
             issue_updated_at: "2026-01-02T03:04:05Z".to_string(),
             extra: Default::default(),
         })

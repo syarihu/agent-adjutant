@@ -984,6 +984,9 @@ pub(crate) struct GateOpenArgs {
 
 #[derive(Args)]
 pub(crate) struct GateListArgs {
+    /// Fail if any open gate cannot be read
+    #[arg(long)]
+    pub(crate) strict: bool,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -994,6 +997,9 @@ pub(crate) struct GateListArgs {
 
 #[derive(Args)]
 pub(crate) struct GateShowArgs {
+    /// Read an archived answer instead of an open gate or record
+    #[arg(long)]
+    pub(crate) answered: bool,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1364,6 +1370,9 @@ pub(crate) struct TaskAddArgs {
 
 #[derive(Args)]
 pub(crate) struct TaskListArgs {
+    /// Fail if any task record cannot be read
+    #[arg(long)]
+    pub(crate) strict: bool,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1610,6 +1619,9 @@ pub(crate) struct WatchAddArgs {
     /// (a public repository is always asked)
     #[arg(long)]
     pub(crate) write_access_check: bool,
+    /// Allow automatic worktree cleanup after the draft PR passes checks (true or false)
+    #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set, default_value_t = false)]
+    pub(crate) cleanup_after_draft: bool,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1628,6 +1640,9 @@ pub(crate) struct WatchEditArgs {
     /// true | false
     #[arg(long, value_name = "BOOL")]
     pub(crate) write_access_check: Option<bool>,
+    /// Allow automatic worktree cleanup after the draft PR passes checks for future pickups (true or false)
+    #[arg(long, value_name = "BOOL")]
+    pub(crate) cleanup_after_draft: Option<bool>,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]

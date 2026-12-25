@@ -163,6 +163,7 @@ pub struct TaskBrief {
     /// The watch picked the task up on its own: the issue text is in `ISSUE_FILE`, never in
     /// the brief, who merges is `person` and the PR is a draft, whatever the rest of this says.
     pub picked_up: bool,
+    pub cleanup_after_draft: bool,
 }
 
 /// The brief of a session that was started with no task.
@@ -394,7 +395,17 @@ pub fn render_task(brief: &TaskBrief) -> String {
         ),
     );
     if brief.picked_up {
-        fixed(&mut out, label::DRAFT_PR, DRAFT_PR_LINE);
+        if brief.cleanup_after_draft {
+            fixed(
+                &mut out,
+                label::DRAFT_PR,
+                &format!(
+                    "{DRAFT_PR_LINE}. Cleanup after draft: enabled (follow adj-worker §done checks)."
+                ),
+            );
+        } else {
+            fixed(&mut out, label::DRAFT_PR, DRAFT_PR_LINE);
+        }
     }
     line(
         &mut out,
@@ -636,6 +647,7 @@ mod tests {
             language: "-".to_string(),
             verify: vec!["cargo test".to_string()],
             picked_up: false,
+            cleanup_after_draft: false,
         }
     }
 
@@ -679,6 +691,11 @@ mod tests {
     fn a_picked_up_brief_has_exactly_the_picked_up_labels() {
         let mut brief = sample();
         brief.picked_up = true;
+        assert!(!render_task(&brief).contains("Cleanup after draft: enabled"));
+        brief.cleanup_after_draft = true;
+        let text = render_task(&brief);
+        assert!(text.contains("Cleanup after draft: enabled"));
+        assert!(text.contains("- Merge by: person"));
         assert_eq!(
             written_labels(&render_task(&brief)),
             label::TASK_BRIEF_PICKED_UP

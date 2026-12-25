@@ -41,6 +41,9 @@ pub struct Watch {
     /// A public repository, or one whose visibility could not be read, is always asked.
     #[serde(default)]
     pub write_access_check: bool,
+    /// Allow unattended cleanup of new tasks once their draft PR passes the checks.
+    #[serde(default)]
+    pub cleanup_after_draft: bool,
     /// Moves on when the condition, the query or `writeAccessCheck` changes. A judgement made
     /// under an older one no longer counts.
     #[serde(default)]

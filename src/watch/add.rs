@@ -144,6 +144,7 @@ pub fn add(
     repo: &str,
     condition: &str,
     write_access_check: bool,
+    cleanup_after_draft: bool,
 ) -> Result<Watch, String> {
     // The hub that picks up the issues is the repository's own: a parent-task hub works on one
     // issue's children, and a watch there would start tasks nobody expects.
@@ -160,6 +161,7 @@ pub fn add(
         proposed_query: None,
         running: false,
         write_access_check,
+        cleanup_after_draft,
         generation: 1,
         nonce: crate::infra::random::hex(12)?,
         created_at: now.clone(),

@@ -231,6 +231,7 @@ function watchRenderChrome() {
   info.innerHTML = `<div class="watch-info-main"><span class="tp-sec-title">拾う条件</span><div class="watch-inst">${esc(w.condition)}</div></div>
     <div class="watch-info-main"><span class="tp-sec-title">hub が作った検索条件</span><div>${query}</div></div>
     <div class="watch-kv"><div class="tp-kv"><span>書き込み権限チェック</span><b>${write.on ? 'オン' : 'オフ'}${esc(write.note)}</b></div>
+    <div class="tp-kv"><span>ドラフト PR 後の自動片付け</span><b>${w.cleanupAfterDraft ? 'オン' : 'オフ'}</b></div>
     <div class="tp-kv"><span>検索条件の確認</span><b>${w.query ? '確認済み' : '未確認'}</b></div></div>`;
   return true;
 }

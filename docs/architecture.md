@@ -103,7 +103,7 @@ fixtures.
   failure comes back as a warning and the gate stands), and `adj task update --plan` writes or clears it.
   Only the latest is kept, with a `revision`; the gate keeps its own copy, what the person was shown and
   answered. `task::check_plan_steps` is the one check of its steps, shared with the gate's content check.
-  A record's `pickedUp` (optional; just `issueUpdatedAt`) marks a task the watch took up on its own.
+  A record's `pickedUp` (optional; `issueUpdatedAt` and the opt-in `cleanupAfterDraft` snapshot) marks a task the watch took up on its own.
   Only `create` writes it, from `NewTask::picked_up`: there is no flag, no request key and no
   `TaskPatch` field for it, so an update cannot set or clear it. The issue's text (title, body,
   comments), written by others, is not on the record, which the board, `adj task show` and

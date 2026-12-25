@@ -212,6 +212,10 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                 language,
                 verify: ctx.settings.verify.clone(),
                 picked_up: record.picked_up.is_some(),
+                cleanup_after_draft: record
+                    .picked_up
+                    .as_ref()
+                    .is_some_and(|p| p.cleanup_after_draft),
             })
         }
         BriefOf::Session { instruction } => {

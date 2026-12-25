@@ -589,7 +589,14 @@ const REPO: &str = "acme/widget";
 
 /// A running watch with a query.
 fn watching(ctx: &Context) -> Watch {
-    add(ctx, "Acme/Widget", "crashes that can be reproduced", false).unwrap();
+    add(
+        ctx,
+        "Acme/Widget",
+        "crashes that can be reproduced",
+        false,
+        false,
+    )
+    .unwrap();
     set_query(ctx, REPO, "label:bug").unwrap();
     start(ctx, REPO).unwrap()
 }
@@ -702,6 +709,7 @@ fn picked_up_at(ctx: &Context, number: u64, status: Status) {
             issue_url: Some(format!("https://github.com/acme/widget/issues/{number}")),
             status,
             picked_up: Some(Box::new(task::PickedUpNew {
+                cleanup_after_draft: false,
                 issue_updated_at: "2026-01-01T00:00:00Z".to_string(),
                 issue: task::PickedUpIssue {
                     title: format!("Issue {number}"),
@@ -729,6 +737,7 @@ fn picked_up_holding_a_slot(ctx: &Context, dir: &std::path::Path, number: u64, s
             status,
             worktree: Some(worktree.to_string_lossy().into_owned()),
             picked_up: Some(Box::new(task::PickedUpNew {
+                cleanup_after_draft: false,
                 issue_updated_at: "2026-01-01T00:00:00Z".to_string(),
                 issue: task::PickedUpIssue {
                     title: format!("Issue {number}"),
@@ -747,7 +756,7 @@ fn picked_up_holding_a_slot(ctx: &Context, dir: &std::path::Path, number: u64, s
 #[test]
 fn add_keeps_the_repository_lowercased_and_is_neither_running_nor_queried() {
     let (_sandbox, ctx) = hub_plain();
-    let watch = add(&ctx, " Acme/Widget ", "  crashes  ", false).unwrap();
+    let watch = add(&ctx, " Acme/Widget ", "  crashes  ", false, false).unwrap();
     assert_eq!(watch.repo, REPO);
     assert_eq!(watch.condition, "crashes");
     assert!(watch.query.is_none() && !watch.running);
@@ -764,7 +773,7 @@ fn add_keeps_the_repository_lowercased_and_is_neither_running_nor_queried() {
         "keyed by hub slug and the lowercased repository"
     );
     assert!(
-        add(&ctx, REPO, "again", false)
+        add(&ctx, REPO, "again", false, false)
             .unwrap_err()
             .contains("already watched")
     );
@@ -787,10 +796,10 @@ fn add_refuses_a_repository_that_is_not_this_hubs_and_writes_nothing() {
         "acme/wid;get",
         "",
     ] {
-        assert!(add(&ctx, bad, "crashes", false).is_err(), "{bad}");
+        assert!(add(&ctx, bad, "crashes", false, false).is_err(), "{bad}");
     }
     assert!(
-        add(&ctx, REPO, "   ", false)
+        add(&ctx, REPO, "   ", false, false)
             .unwrap_err()
             .contains("condition")
     );
@@ -810,10 +819,10 @@ fn a_github_task_sources_issue_repo_may_be_watched() {
         json!({"type": "jira", "issueRepo": "acme/jira"}),
     ];
     assert_eq!(
-        add(&ctx, "acme/tracker", "x", false).unwrap().repo,
+        add(&ctx, "acme/tracker", "x", false, false).unwrap().repo,
         "acme/tracker"
     );
-    assert!(add(&ctx, "acme/jira", "x", false).is_err());
+    assert!(add(&ctx, "acme/jira", "x", false, false).is_err());
 }
 
 #[test]
@@ -866,7 +875,7 @@ fn editing_the_condition_clears_the_query_stops_the_watch_and_moves_the_generati
 #[test]
 fn a_query_with_a_qualifier_that_widens_the_search_is_refused() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "x", false).unwrap();
+    add(&ctx, REPO, "x", false, false).unwrap();
     for bad in [
         "repo:other/repo",
         "label:bug org:acme",
@@ -906,7 +915,7 @@ fn a_query_with_a_qualifier_that_widens_the_search_is_refused() {
 #[test]
 fn start_needs_a_query_and_a_changed_query_stops_the_watch() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "x", false).unwrap();
+    add(&ctx, REPO, "x", false, false).unwrap();
     assert!(start(&ctx, REPO).unwrap_err().contains("no query"));
     set_query(&ctx, REPO, "label:bug").unwrap();
     assert!(start(&ctx, REPO).unwrap().running);
@@ -973,7 +982,7 @@ fn fetch_refuses_a_watch_that_is_not_running_or_has_no_query() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
     assert!(fetch_it(&ctx, &fake).unwrap_err().contains("not watched"));
-    add(&ctx, REPO, "x", false).unwrap();
+    add(&ctx, REPO, "x", false, false).unwrap();
     assert!(fetch_it(&ctx, &fake).unwrap_err().contains("no query"));
     set_query(&ctx, REPO, "label:bug").unwrap();
     assert!(fetch_it(&ctx, &fake).unwrap_err().contains("stopped"));
@@ -2795,6 +2804,76 @@ fn tasks_holding_worker_slots_count_as_active_unless_they_are_at_the_pr_stage() 
 }
 
 #[test]
+fn draft_cleanup_is_opt_in_frozen_at_pickup_and_frees_a_slot_only_after_removal() {
+    let (sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let original = watching(&ctx);
+    let mut legacy = serde_json::to_value(&original).unwrap();
+    legacy.as_object_mut().unwrap().remove("cleanupAfterDraft");
+    assert!(
+        !serde_json::from_value::<Watch>(legacy)
+            .unwrap()
+            .cleanup_after_draft
+    );
+    let toggle = |enabled| {
+        edit(
+            &ctx,
+            REPO,
+            &EditRequest {
+                cleanup_after_draft: Some(enabled),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let on = toggle(true);
+    assert!(on.running && on.cleanup_after_draft);
+    assert_eq!(on.query, original.query);
+    assert_eq!(on.generation, original.generation);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    advance_it(&ctx, &fake);
+    assert!(!toggle(false).cleanup_after_draft);
+    let task = picked_up_tasks(&ctx).remove(0);
+    assert!(task.picked_up.unwrap().cleanup_after_draft);
+    let path = sandbox.state().join("draft");
+    std::fs::create_dir(&path).unwrap();
+    task::update(
+        &ctx,
+        &task.id,
+        &task::TaskPatch {
+            status: Some(Status::Pr),
+            worktree: Some(Some(path.to_string_lossy().into_owned())),
+            pr: Some(Some("https://github.com/acme/widget/pull/42".into())),
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    for n in 101..=109 {
+        picked_up_at(&ctx, n, Status::Pr);
+    }
+    fake.add_issue(2, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 2);
+    assert!(matches!(
+        &moves(advance_it(&ctx, &fake))[..],
+        [(2, Move::Waiting)]
+    ));
+    std::fs::remove_dir(path).unwrap();
+    assert!(matches!(
+        &moves(advance_it(&ctx, &fake))[..],
+        [(2, Move::Started { .. })]
+    ));
+    assert!(
+        picked_up_tasks(&ctx)
+            .iter()
+            .any(|t| t.id == task.id && t.draft_worktree_removed())
+    );
+}
+
+#[test]
 fn ten_open_tasks_hold_back_an_eleventh_even_when_none_is_active() {
     let (_sandbox, ctx) = hub_plain();
     let fake = Fake::new();
@@ -2841,6 +2920,7 @@ fn only_tasks_of_the_watched_repository_count_toward_the_limits() {
                 issue_url: Some(format!("https://github.com/other/repo/issues/{n}")),
                 status: Status::Queued,
                 picked_up: Some(Box::new(task::PickedUpNew {
+                    cleanup_after_draft: false,
                     issue_updated_at: String::new(),
                     issue: task::PickedUpIssue {
                         title: "x".into(),
@@ -3233,7 +3313,7 @@ fn a_task_record_that_cannot_be_read_stops_the_start() {
 fn a_watch_whose_repository_is_no_longer_a_source_can_be_stopped_and_read_but_not_run() {
     let (_sandbox, mut ctx) = hub_plain();
     ctx.settings.task_sources = vec![json!({"type": "github", "issueRepo": "acme/tracker"})];
-    add(&ctx, "acme/tracker", "x", false).unwrap();
+    add(&ctx, "acme/tracker", "x", false, false).unwrap();
     set_query(&ctx, "acme/tracker", "label:bug").unwrap();
     start(&ctx, "acme/tracker").unwrap();
     ctx.settings.task_sources.clear();
@@ -3507,7 +3587,7 @@ fn a_refresh_of_the_checked_text_keeps_the_keys_it_does_not_know() {
 fn list_fails_on_a_watch_it_cannot_read_instead_of_leaving_it_out() {
     let (_sandbox, ctx) = hub_plain();
     assert!(list(&ctx.state, &ctx.repo.slug).unwrap().is_empty());
-    add(&ctx, REPO, "x", false).unwrap();
+    add(&ctx, REPO, "x", false, false).unwrap();
     let broken = ctx.state.join("watch/acme-widget/other/repo");
     std::fs::create_dir_all(&broken).unwrap();
     std::fs::write(broken.join("watch.json"), "{ not json").unwrap();
@@ -3839,7 +3919,7 @@ fn the_account_that_claims_must_be_able_to_assign_whatever_the_watch_asks_of_oth
 #[test]
 fn a_qualifier_is_refused_as_a_whole_word_and_a_longer_one_passes() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "x", false).unwrap();
+    add(&ctx, REPO, "x", false, false).unwrap();
     for ok in [
         "is:private",
         "is:primary",
@@ -3966,7 +4046,7 @@ fn proposed(ctx: &Context, query: &str) -> Watch {
 #[test]
 fn a_watch_is_pending_without_a_query_then_stopped_then_running() {
     let (_sandbox, ctx) = hub_plain();
-    let added = add(&ctx, REPO, "crashes", false).unwrap();
+    let added = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert_eq!(added.state(), WatchState::Pending);
     let queried = set_query(&ctx, REPO, "label:bug").unwrap();
     assert_eq!(queried.state(), WatchState::Stopped);
@@ -3990,7 +4070,7 @@ fn a_watch_is_refused_on_a_parent_task_hub() {
         nwo_source: "dirname",
     };
     let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
-    let err = add(&ctx, REPO, "crashes", false).unwrap_err();
+    let err = add(&ctx, REPO, "crashes", false, false).unwrap_err();
     assert!(err.contains("repository's own hub"), "{err}");
     assert!(list(&ctx.state, &ctx.repo.slug).unwrap().is_empty());
 }
@@ -3998,7 +4078,7 @@ fn a_watch_is_refused_on_a_parent_task_hub() {
 #[test]
 fn a_proposal_is_kept_until_the_condition_or_the_query_changes() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     let w = proposed(&ctx, " label:bug ");
     assert_eq!(w.proposed_query.as_deref(), Some("label:bug"));
     // The proposal does not run anything.
@@ -4040,7 +4120,7 @@ fn a_proposal_is_kept_until_the_condition_or_the_query_changes() {
 #[test]
 fn a_proposal_made_for_an_older_generation_or_with_a_bad_query_is_refused() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     let old = the_watch(&ctx).generation;
     edit(
         &ctx,
@@ -4062,7 +4142,7 @@ fn a_proposal_made_for_an_older_generation_or_with_a_bad_query_is_refused() {
 #[test]
 fn confirm_needs_exactly_the_proposal_and_does_what_set_query_does() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     let generation = the_watch(&ctx).generation;
     // Nothing proposed.
     assert!(confirm(&ctx, REPO, "label:bug", generation, false).is_err());
@@ -4088,7 +4168,7 @@ fn confirm_needs_exactly_the_proposal_and_does_what_set_query_does() {
 #[test]
 fn a_proposal_confirmed_after_the_watch_moved_on_is_refused() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     proposed(&ctx, "label:bug");
     let seen = the_watch(&ctx).generation;
     // The person changes the write access check while the page still shows the proposal.
@@ -4113,7 +4193,7 @@ fn a_proposal_confirmed_after_the_watch_moved_on_is_refused() {
 #[test]
 fn confirm_with_start_runs_the_watch_in_the_same_step() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     proposed(&ctx, "label:bug");
     let w = confirm(&ctx, REPO, "label:bug", the_watch(&ctx).generation, true).unwrap();
     assert_eq!(w.state(), WatchState::Running);
@@ -4334,7 +4414,7 @@ fn candidates_need_the_write_access_check_when_it_is_required_and_the_text_to_ag
 #[test]
 fn candidates_of_a_watch_without_a_poll_record_are_none() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     let found = candidates(&ctx.state, &ctx.repo.slug, REPO, 10).unwrap();
     assert_eq!((found.candidates.len(), found.total), (0, 0));
     assert!(candidates(&ctx.state, &ctx.repo.slug, "acme/other", 10).is_err());
@@ -4509,8 +4589,8 @@ fn the_watchable_repositories_are_the_hubs_own_and_its_issue_repos() {
         watchable_repos(&ctx),
         vec!["acme/widget".to_string(), "acme/tracker".to_string()]
     );
-    assert!(add(&ctx, "acme/tracker", "x", false).is_ok());
-    assert!(add(&ctx, "acme/ignored", "x", false).is_err());
+    assert!(add(&ctx, "acme/tracker", "x", false, false).is_ok());
+    assert!(add(&ctx, "acme/ignored", "x", false, false).is_err());
 }
 
 /// A hub of acme/widget with these task sources and issueKeys.
@@ -4538,10 +4618,10 @@ fn the_issue_keys_widen_the_watchable_repositories_only_with_a_board() {
         watchable_repos(&ctx),
         vec!["acme/widget".to_string(), "example/app".to_string()]
     );
-    assert!(add(&ctx, "example/app", "x", false).is_ok());
-    assert!(add(&ctx, "acme/empty", "x", false).is_err());
-    assert!(add(&ctx, "acme/num", "x", false).is_err());
-    assert!(add(&ctx, "acme/spaced", "x", false).is_err());
+    assert!(add(&ctx, "example/app", "x", false, false).is_ok());
+    assert!(add(&ctx, "acme/empty", "x", false, false).is_err());
+    assert!(add(&ctx, "acme/num", "x", false, false).is_err());
+    assert!(add(&ctx, "acme/spaced", "x", false, false).is_err());
     // Only github sources: the keys do not widen the list. (A sandbox holds a lock: one at a time.)
     drop(_s);
     let (_s, ctx) = board_hub(
@@ -4552,7 +4632,7 @@ fn the_issue_keys_widen_the_watchable_repositories_only_with_a_board() {
         watchable_repos(&ctx),
         vec!["acme/widget".to_string(), "acme/tracker".to_string()]
     );
-    assert!(add(&ctx, "example/app", "x", false).is_err());
+    assert!(add(&ctx, "example/app", "x", false, false).is_err());
 }
 
 #[test]
@@ -4572,7 +4652,7 @@ fn a_board_that_cannot_be_told_offers_no_board_only_repository() {
     ] {
         let (_s, ctx) = board_hub(sources.clone(), keys.clone());
         assert_eq!(watchable_repos(&ctx), own, "{sources}");
-        assert!(add(&ctx, "example/app", "x", false).is_err());
+        assert!(add(&ctx, "example/app", "x", false, false).is_err());
     }
 }
 
@@ -4641,7 +4721,7 @@ fn a_fetch_pins_a_board_repository_to_the_board_and_leaves_the_own_repository_al
         json!({"example/app": "WEB"}),
     );
     for repo in ["acme/widget", "example/app"] {
-        add(&ctx, repo, "x", false).unwrap();
+        add(&ctx, repo, "x", false, false).unwrap();
         set_query(&ctx, repo, "label:bug").unwrap();
         start(&ctx, repo).unwrap();
     }
@@ -4665,7 +4745,7 @@ fn a_fetch_of_a_repository_that_stopped_being_watchable_searches_nothing() {
         json!([board("acme", json!(7))]),
         json!({"example/app": "WEB"}),
     );
-    add(&ctx, "example/app", "x", false).unwrap();
+    add(&ctx, "example/app", "x", false, false).unwrap();
     set_query(&ctx, "example/app", "label:bug").unwrap();
     start(&ctx, "example/app").unwrap();
     // The board is gone from the config.
@@ -4864,8 +4944,8 @@ fn one_watch_record_that_cannot_be_read_does_not_hide_the_others_from_the_job() 
     let (_sandbox, ctx) = hub(
         r#"{"repos": {"acme/widget": {"taskSources": [{"type": "github", "issueRepo": "acme/tracker"}]}}}"#,
     );
-    add(&ctx, "acme/widget", "x", false).unwrap();
-    add(&ctx, "acme/tracker", "y", false).unwrap();
+    add(&ctx, "acme/widget", "x", false, false).unwrap();
+    add(&ctx, "acme/tracker", "y", false, false).unwrap();
     let path = ctx.state.join("watch/acme-widget/acme/tracker/watch.json");
     std::fs::write(&path, "not json").unwrap();
     // The strict list fails as a whole, as `list` always did...
@@ -4955,7 +5035,7 @@ fn a_second_fetch_of_the_same_watch_while_one_runs_does_nothing() {
 #[test]
 fn edit_says_from_its_own_update_whether_the_condition_changed() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     let same = EditRequest {
         condition: Some("crashes".into()),
         ..Default::default()
@@ -5044,8 +5124,8 @@ fn an_owner_directory_that_cannot_be_read_does_not_hide_the_other_owners_watches
     let (_sandbox, ctx) = hub(
         r#"{"repos": {"acme/widget": {"taskSources": [{"type": "github", "issueRepo": "other/tracker"}]}}}"#,
     );
-    add(&ctx, "acme/widget", "x", false).unwrap();
-    add(&ctx, "other/tracker", "y", false).unwrap();
+    add(&ctx, "acme/widget", "x", false, false).unwrap();
+    add(&ctx, "other/tracker", "y", false, false).unwrap();
     let owner = ctx.state.join("watch/acme-widget/other");
     std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o000)).unwrap();
     // A harness that runs as root reads it anyway: there is nothing to test then.
@@ -5201,7 +5281,7 @@ fn removing_a_watch_that_was_never_there_makes_no_directory() {
 #[test]
 fn a_watch_whose_repository_is_no_longer_watchable_can_be_removed() {
     let (_sandbox, ctx) = hub_plain();
-    let mut gone = add(&ctx, REPO, "crashes", false).unwrap();
+    let mut gone = add(&ctx, REPO, "crashes", false, false).unwrap();
     store::remove_watch(&ctx, REPO, None).unwrap();
     gone.repo = "other/repo".to_string();
     store::create_watch(&ctx, &gone).unwrap();
@@ -5219,7 +5299,7 @@ fn a_watch_record_that_cannot_be_read_can_be_removed_and_re_added_above_any_gene
     assert!(list(&ctx.state, &ctx.repo.slug).is_err());
     removed(remove(&ctx, REPO).unwrap());
     assert!(list(&ctx.state, &ctx.repo.slug).unwrap().is_empty());
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     // The generation that was lost cannot be repeated: the mark kept it.
     assert!(again.generation > had, "{} vs {had}", again.generation);
 }
@@ -5232,7 +5312,7 @@ fn a_directory_without_a_mark_falls_back_to_the_clock_for_a_watch_that_cannot_be
     std::fs::remove_file(watch_dir(&ctx).join("generation.json")).unwrap();
     std::fs::write(watch_dir(&ctx).join("watch.json"), "{ not json").unwrap();
     removed(remove(&ctx, REPO).unwrap());
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(again.generation > 1_000_000_000, "{}", again.generation);
 }
 
@@ -5289,9 +5369,9 @@ fn open_picked_up_tasks_of_this_watch_stay_and_are_reported_and_no_others() {
 #[test]
 fn a_removal_that_finds_no_watch_record_clears_leftovers_above_the_old_mark_and_not_for_a_page() {
     let (_sandbox, ctx) = hub_plain();
-    let watch = add(&ctx, REPO, "crashes", false).unwrap();
+    let watch = add(&ctx, REPO, "crashes", false, false).unwrap();
     removed(remove(&ctx, REPO).unwrap());
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(again.generation > watch.generation);
     // The watch's own record is lost, its records are left, and the mark is below the generation it had.
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
@@ -5303,7 +5383,7 @@ fn a_removal_that_finds_no_watch_record_clears_leftovers_above_the_old_mark_and_
     assert!(watch_dir(&ctx).join("issues").join("3.json").exists());
     removed(remove(&ctx, REPO).unwrap());
     assert!(!watch_dir(&ctx).join("issues").join("3.json").exists());
-    assert!(add(&ctx, REPO, "crashes", false).unwrap().generation > again.generation);
+    assert!(add(&ctx, REPO, "crashes", false, false).unwrap().generation > again.generation);
 }
 
 #[test]
@@ -5353,7 +5433,7 @@ fn a_watch_added_again_has_none_of_the_old_records_and_a_higher_generation() {
     // What a write outside the locks puts back while a removal runs is cleared by the next add.
     std::fs::write(watch_dir(&ctx).join("poll.json"), "{}").unwrap();
 
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(again.generation > old.generation, "{}", again.generation);
     assert_eq!(the_watch(&ctx).generation, again.generation);
     assert_ne!(again.nonce, old.nonce);
@@ -5437,7 +5517,7 @@ fn an_interrupted_removal_is_finished_by_the_next_one() {
             .all(|f| f == "generation.json" || f.ends_with(".lock"))
     );
     assert!(remove(&ctx, REPO).unwrap_err().contains("is not watched"));
-    assert!(add(&ctx, REPO, "crashes", false).unwrap().generation >= 6);
+    assert!(add(&ctx, REPO, "crashes", false, false).unwrap().generation >= 6);
 }
 
 #[test]
@@ -5495,7 +5575,7 @@ fn a_generation_is_never_reused_by_unreadable_watches_removed_in_the_same_moment
     let (_sandbox, ctx) = hub_plain();
     let mut seen = Vec::new();
     for round in 0..3 {
-        let added = add(&ctx, REPO, "crashes", false).unwrap();
+        let added = add(&ctx, REPO, "crashes", false, false).unwrap();
         seen.push(added.generation);
         // An edit moves the generation on by one: the one the watch had when it became unreadable.
         let edited = edit(
@@ -5503,7 +5583,7 @@ fn a_generation_is_never_reused_by_unreadable_watches_removed_in_the_same_moment
             REPO,
             &EditRequest {
                 condition: Some(format!("crashes, round {round}")),
-                write_access_check: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -5519,7 +5599,7 @@ fn a_generation_is_never_reused_by_unreadable_watches_removed_in_the_same_moment
 #[test]
 fn a_directory_that_is_a_link_is_refused_and_what_it_points_at_survives() {
     let (sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     let outside = sandbox.state().join("outside-the-watch");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("keep.txt"), "mine").unwrap();
@@ -5529,7 +5609,7 @@ fn a_directory_that_is_a_link_is_refused_and_what_it_points_at_survives() {
     std::os::unix::fs::symlink(&outside, &repo_dir).unwrap();
     assert!(remove(&ctx, REPO).unwrap_err().contains("symbolic link"));
     assert!(
-        add(&ctx, REPO, "crashes", false)
+        add(&ctx, REPO, "crashes", false, false)
             .unwrap_err()
             .contains("symbolic link")
     );
@@ -5616,7 +5696,7 @@ fn a_removal_meant_for_another_watch_is_refused_before_anything_is_stopped() {
     assert!(the_watch(&ctx).running);
     removed(super::remove::remove_shown(&ctx, REPO, &watch.nonce).unwrap());
     // The same page asks again after the watch was added anew: the new one is not its.
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert_ne!(again.nonce, watch.nonce);
     assert!(super::remove::remove_shown(&ctx, REPO, &watch.nonce).is_err());
     assert_eq!(the_watch(&ctx).nonce, again.nonce);
@@ -5625,13 +5705,13 @@ fn a_removal_meant_for_another_watch_is_refused_before_anything_is_stopped() {
 #[test]
 fn a_watch_lost_before_it_was_ever_removed_is_re_added_above_generation_one() {
     let (_sandbox, ctx) = hub_plain();
-    let first = add(&ctx, REPO, "crashes", false).unwrap();
+    let first = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert_eq!(first.generation, 1);
     // The record is lost before a fetch wrote anything: only the lock files are left.
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
     assert!(remove(&ctx, REPO).unwrap_err().contains("is not watched"));
     // What hub asked under generation 1 must not match the next watch.
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(again.generation > first.generation, "{}", again.generation);
 }
 
@@ -5687,7 +5767,7 @@ fn a_linked_issues_directory_is_never_read_as_this_watchs_records() {
     assert!(outside.join("5.json").exists());
     assert!(std::fs::symlink_metadata(watch_dir(&ctx).join("issues")).is_err());
     // The generation floor did not take the other watch's records either.
-    let again = add(&ctx, REPO, "crashes", false).unwrap();
+    let again = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(again.generation < 99999999999999u64);
 }
 
@@ -5719,22 +5799,22 @@ fn a_task_record_that_cannot_be_read_does_not_block_removing_a_watch_that_picked
 #[test]
 fn a_watch_lost_after_an_earlier_removal_does_not_repeat_the_generation_it_had() {
     let (_sandbox, ctx) = hub_plain();
-    let first = add(&ctx, REPO, "crashes", false).unwrap();
+    let first = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert_eq!(first.generation, 1);
     removed(remove(&ctx, REPO).unwrap());
     // The mark says 1, so the next watch is 2; its record is lost before a fetch wrote anything.
-    let second = add(&ctx, REPO, "crashes", false).unwrap();
+    let second = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(second.generation >= 2);
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
     assert!(remove(&ctx, REPO).unwrap_err().contains("is not watched"));
-    let third = add(&ctx, REPO, "crashes", false).unwrap();
+    let third = add(&ctx, REPO, "crashes", false, false).unwrap();
     assert!(third.generation > second.generation, "{}", third.generation);
 }
 
 #[test]
 fn a_watch_record_restored_from_an_older_copy_cannot_publish_a_generation_already_given_out() {
     let (_sandbox, ctx) = hub_plain();
-    add(&ctx, REPO, "crashes", false).unwrap();
+    add(&ctx, REPO, "crashes", false, false).unwrap();
     std::fs::write(
         watch_dir(&ctx).join("generation.json"),
         r#"{"generation": 10, "updatedAt": "t"}"#,
@@ -5750,7 +5830,7 @@ fn a_watch_record_restored_from_an_older_copy_cannot_publish_a_generation_alread
         REPO,
         &EditRequest {
             condition: Some("something else".to_string()),
-            write_access_check: None,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -5760,7 +5840,7 @@ fn a_watch_record_restored_from_an_older_copy_cannot_publish_a_generation_alread
 #[test]
 fn a_removal_that_names_a_watch_that_is_gone_gets_the_way_to_finish_the_cleanup() {
     let (_sandbox, ctx) = hub_plain();
-    let watch = add(&ctx, REPO, "crashes", false).unwrap();
+    let watch = add(&ctx, REPO, "crashes", false, false).unwrap();
     // Half done: the record is gone and records are left.
     std::fs::remove_file(watch_dir(&ctx).join("watch.json")).unwrap();
     std::fs::create_dir_all(watch_dir(&ctx).join("issues")).unwrap();

@@ -410,7 +410,7 @@ impl Run<'_> {
         }
 
         let at = stamp();
-        change_if_running(ctx, repo, number, record, |r| {
+        let watch = change_if_running(ctx, repo, number, record, |r| {
             r.decision = Decision::Starting { at }
         })?;
         let created = task::create(
@@ -420,6 +420,7 @@ impl Run<'_> {
                 stop_at: Some(StopAt::Nothing),
                 status: Status::Queued,
                 picked_up: Some(Box::new(PickedUpNew {
+                    cleanup_after_draft: watch.cleanup_after_draft,
                     issue_updated_at: after.updated_at.clone(),
                     issue: checked.issue,
                 })),
@@ -549,7 +550,9 @@ impl Run<'_> {
                     .as_deref()
                     .is_some_and(|u| u.to_ascii_lowercase().starts_with(&prefix))
             })
-            .filter(|t| !matches!(t.status, Status::Done | Status::Cancelled))
+            .filter(|t| {
+                !matches!(t.status, Status::Done | Status::Cancelled) && !t.draft_worktree_removed()
+            })
             .collect();
         let active = open
             .iter()
@@ -613,7 +616,7 @@ fn change(
     number: u64,
     edit: impl FnOnce(&mut IssueRecord),
 ) -> Result<(), String> {
-    guarded(ctx, repo, number, None, false, edit)
+    guarded(ctx, repo, number, None, false, edit).map(drop)
 }
 
 /// `change`, and only while the watch runs, the record was judged under its current generation,
@@ -624,8 +627,9 @@ pub(super) fn change_if_running(
     number: u64,
     from: &IssueRecord,
     edit: impl FnOnce(&mut IssueRecord),
-) -> Result<(), String> {
-    guarded(ctx, repo, number, Some(from), true, edit)
+) -> Result<Watch, String> {
+    guarded(ctx, repo, number, Some(from), true, edit)?
+        .ok_or_else(|| "missing running watch".to_string())
 }
 
 /// `change`, only while the record is still the one this run started from: what ends a start (a
@@ -636,7 +640,7 @@ fn change_from(
     from: &IssueRecord,
     edit: impl FnOnce(&mut IssueRecord),
 ) -> Result<(), String> {
-    guarded(ctx, repo, from.number, Some(from), false, edit)
+    guarded(ctx, repo, from.number, Some(from), false, edit).map(drop)
 }
 
 fn guarded(
@@ -646,7 +650,8 @@ fn guarded(
     from: Option<&IssueRecord>,
     running: bool,
     edit: impl FnOnce(&mut IssueRecord),
-) -> Result<(), String> {
+) -> Result<Option<Watch>, String> {
+    let mut current = None;
     let saved = store::with_issue(ctx, repo, number, |old| {
         let Some(mut record) = old.filter(|r| r.decision.waits_for_advance()) else {
             return Ok(None);
@@ -659,7 +664,8 @@ fn guarded(
             }
             if running {
                 let watch = store::load_watch(&ctx.state, &ctx.repo.slug, repo)?;
-                if !watch.is_some_and(|w| w.running && w.generation == record.generation) {
+                current = watch.filter(|w| w.running && w.generation == record.generation);
+                if current.is_none() {
                     return Err(format!(
                         "the watch was stopped or changed: #{number} is not started"
                     ));
@@ -670,7 +676,7 @@ fn guarded(
         Ok(Some(record))
     })?;
     saved
-        .map(|_| ())
+        .map(|_| current)
         .ok_or_else(|| format!("#{number} is no longer waiting to be started"))
 }
 

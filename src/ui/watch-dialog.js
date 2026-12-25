@@ -39,6 +39,10 @@ function watchDialogBody(w) {
       <label class="wf-check"><input type="checkbox" data-wf="write"><span>書き込み権限のない人のコメントを指示として拾わない</span></label>
       <span class="wf-note" data-wf="write-note"></span>
     </div>
+    <div class="wf-field"><span>ドラフト PR 作成後</span>
+      <label class="wf-check"><input type="checkbox" data-wf="cleanup"><span>安全確認後に worktree を自動で片付ける</span></label>
+      <span class="wf-note">これから拾うタスクに適用。作業タブを閉じ、PR はドラフトのまま残す</span>
+    </div>
     <p class="wf-error" role="alert" data-wf="error"></p>
   </div>`;
 }
@@ -117,6 +121,7 @@ async function openWatchDialog(w) {
   });
   const layer = watchLayer();
   const write = watchField(layer, 'write');
+  watchField(layer, 'cleanup').checked = !!w?.cleanupAfterDraft;
   write.checked = w ? !!w.writeAccessCheck : true;
   watchFormRender();
   // The repositories the hubs may watch, with their visibility: asked of `gh` by the server, so the dialog does not wait on it.
@@ -160,7 +165,7 @@ function watchFormAwait() {
     try {
       const d = await boardApi(`/b/${slug}`, watchPathOf(repo));
       if (watchLayer() !== layer) return;
-      watchForm.watch = { ...watchForm.watch, ...d };
+      watchApplySaved(layer, d);
       if (d.proposedQuery || d.query) watchForm.making = false;
       watchFormRender();
     } catch { /* the next look tries again */ }
@@ -175,12 +180,17 @@ function watchDialogFollow() {
   const row = watchRowOf(watchForm.slug, watchForm.watch.repo);
   const layer = watchLayer();
   if (!row || !layer || !watchFollowChanged(watchForm.watch, row)) return;
-  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked });
-  watchField(layer, 'condition').value = draft.condition;
-  watchField(layer, 'write').checked = draft.write;
-  watchForm.watch = { ...watchForm.watch, ...row };
+  watchApplySaved(layer, row);
   if (row.proposedQuery || row.query) watchForm.making = false;
   watchFormRender();
+}
+
+function watchApplySaved(layer, row) {
+  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked, cleanup: watchField(layer, 'cleanup').checked });
+  watchField(layer, 'condition').value = draft.condition;
+  watchField(layer, 'write').checked = draft.write;
+  watchField(layer, 'cleanup').checked = draft.cleanup;
+  watchForm.watch = { ...watchForm.watch, ...row };
 }
 
 /* Saved or started: the calls of the plan one after the other, the first that fails stops the rest and is said in the dialog. */
@@ -196,6 +206,7 @@ async function watchFormCommit(start) {
   const calls = watchSavePlan({
     watch: existing, repo: at.repo, condition,
     // A box that is forced on (public, or not known) is not the person's choice: the saved preference is not sent, so a save that changed nothing changes nothing.
+    cleanupAfterDraft: watchField(layer, 'cleanup').checked,
     writeAccessCheck: existing && watchField(layer, 'write').disabled ? undefined : watchField(layer, 'write').checked,
     confirmedFor: watchForm.ticked, start,
   });

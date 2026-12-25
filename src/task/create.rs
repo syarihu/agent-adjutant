@@ -270,11 +270,13 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
     let (marker, issue) = match new.picked_up {
         Some(picked) => {
             let PickedUpNew {
+                cleanup_after_draft,
                 issue_updated_at,
                 issue,
             } = *picked;
             (
                 Some(PickedUp {
+                    cleanup_after_draft,
                     issue_updated_at,
                     extra: Default::default(),
                 }),

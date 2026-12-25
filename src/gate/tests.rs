@@ -1689,3 +1689,23 @@ fn a_plan_that_cannot_be_written_still_opens_the_gate_with_a_warning() {
     // The gate stands.
     assert!(load(&ctx.state, &ctx.repo.slug, Shelf::Open, &gate.id).is_ok());
 }
+
+#[test]
+fn unattended_cleanup_needs_a_complete_gate_listing_and_can_check_an_archived_choice() {
+    let (_sandbox, ctx) = hub();
+    let slug = &ctx.repo.slug;
+    assert!(list_open_strict(&ctx.state, slug).unwrap().is_empty());
+    let mut question = gate(Kind::Question);
+    let path = save(&ctx, Shelf::Open, &question).unwrap();
+    assert_eq!(list_open_strict(&ctx.state, slug).unwrap().len(), 1);
+    std::fs::write(path, "{").unwrap();
+    assert!(list_open_strict(&ctx.state, slug).is_err());
+    assert!(list(&ctx.state, slug, Shelf::Open).is_empty());
+    question.choice = Some("cleanup".into());
+    save(&ctx, Shelf::Answered, &question).unwrap();
+    assert_eq!(
+        get_answered(&ctx.state, slug, &question.id).unwrap().choice,
+        question.choice
+    );
+    assert!(get_answered(&ctx.state, slug, "../question").is_err());
+}

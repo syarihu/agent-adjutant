@@ -148,30 +148,32 @@ function watchFormView({ watch, condition, confirmedFor, vis, making }) {
   };
 }
 
-/* The calls a save or a start makes, in order, as [verb, body]. `add` for a new watch; for an existing one `edit` when the condition or the write
-   access check changed, `confirm` for the pair the person ticked (`confirmedFor`, sent as it was ticked: the server refuses it when the watch has
+/* The calls a save or a start makes, in order, as [verb, body]. `add` for a new watch; for an existing one `edit` when the condition or a
+   setting changed, `confirm` for the pair the person ticked (`confirmedFor`, sent as it was ticked: the server refuses it when the watch has
    moved on), and `start` when 開始 was pressed. A proposal that was not ticked is never confirmed, 開始 or not. A save that changes nothing makes
    no call. `watch` is null when adding.
    A confirmation goes before an edit of the write access check, which moves the generation it was made under; the start goes last, so the watch
    starts with the check as it was saved. */
-function watchSavePlan({ watch, repo, condition, writeAccessCheck, confirmedFor, start }) {
+function watchSavePlan({ watch, repo, condition, writeAccessCheck, cleanupAfterDraft, confirmedFor, start }) {
   const text = String(condition || '').trim();
-  if (!watch) return [['add', { repo, condition: text, writeAccessCheck: !!writeAccessCheck }]];
+  if (!watch) return [['add', { repo, condition: text, cleanupAfterDraft: !!cleanupAfterDraft, writeAccessCheck: !!writeAccessCheck }]];
   const calls = [];
   const condChanged = text !== String(watch.condition || '').trim();
   // `writeAccessCheck` is left out (undefined) when the box is forced on: what is saved stays as it was, and an untouched save moves nothing.
   const checkChanged = writeAccessCheck !== undefined && !!writeAccessCheck !== !!watch.writeAccessCheck;
-  const edit = () => ['edit', { action: 'edit', ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
+  const cleanupChanged = cleanupAfterDraft !== undefined && cleanupAfterDraft !== !!watch.cleanupAfterDraft;
+  const settingsChanged = checkChanged || cleanupChanged;
+  const edit = () => ['edit', { action: 'edit', ...(cleanupChanged ? { cleanupAfterDraft } : {}), ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
   // A changed condition drops the proposal on the server: nothing to confirm after it.
   if (condChanged) return [edit()];
   const confirm = watchConfirmOf(watch, confirmedFor);
   if (confirm) {
-    calls.push(['confirm', { action: 'confirm', query: confirm.query, generation: confirm.generation, start: !!start && !checkChanged }]);
-    if (checkChanged) calls.push(edit());
-    if (start && checkChanged) calls.push(['start', { action: 'start' }]);
+    calls.push(['confirm', { action: 'confirm', query: confirm.query, generation: confirm.generation, start: !!start && !settingsChanged }]);
+    if (settingsChanged) calls.push(edit());
+    if (start && settingsChanged) calls.push(['start', { action: 'start' }]);
     return calls;
   }
-  if (checkChanged) calls.push(edit());
+  if (settingsChanged) calls.push(edit());
   if (start && !watch.proposedQuery && watch.query && watch.state !== 'running') calls.push(['start', { action: 'start' }]);
   return calls;
 }
@@ -190,14 +192,15 @@ function watchFormOnEvent(ticked, watch, ev) {
 
 /* Whether the saved watch moved under an open dialog in a way the dialog shows: the proposal, the query, the state, or the generation. */
 const watchFollowChanged = (old, row) => !!old && !!row && ((old.proposedQuery || null) !== (row.proposedQuery || null) || (old.query || null) !== (row.query || null)
-  || old.state !== row.state || old.generation !== row.generation || old.condition !== row.condition || !!old.writeAccessCheck !== !!row.writeAccessCheck);
+  || old.state !== row.state || old.generation !== row.generation || old.condition !== row.condition || !!old.cleanupAfterDraft !== !!row.cleanupAfterDraft || !!old.writeAccessCheck !== !!row.writeAccessCheck);
 
-/* The condition and the write access box after the saved watch changed under the dialog: a field the person has not touched (it still holds
+/* The condition and the checkboxes after the saved watch changed under the dialog: a field the person has not touched (it still holds
    what was saved before) takes the new saved value; one they changed is their draft and stays. */
 function watchDraftAfter(oldSaved, newSaved, draft) {
   const untouched = (draftValue, saved) => draftValue === saved;
   return {
     condition: untouched(String(draft.condition), String(oldSaved?.condition || '')) ? String(newSaved?.condition || '') : draft.condition,
+    cleanup: untouched(!!draft.cleanup, !!oldSaved?.cleanupAfterDraft) ? !!newSaved?.cleanupAfterDraft : draft.cleanup,
     write: untouched(!!draft.write, !!oldSaved?.writeAccessCheck) ? !!newSaved?.writeAccessCheck : draft.write,
   };
 }

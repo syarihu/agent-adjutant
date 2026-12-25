@@ -9,13 +9,15 @@ use crate::registry::Context;
 pub struct EditRequest {
     pub condition: Option<String>,
     pub write_access_check: Option<bool>,
+    pub cleanup_after_draft: Option<bool>,
 }
 
-/// Change a watch's condition or its write access check.
+/// Change a watch's settings.
 ///
 /// A new condition clears the query and the proposed one and stops the watch: they were made
-/// from the old condition, and a person has to confirm the one made from the new. Either change moves the generation on, so
-/// what was judged before no longer counts.
+/// from the old condition, and a person has to confirm the one made from the new. Changing the
+/// condition or write access check advances the generation, invalidating earlier judgements.
+/// Cleanup does not affect which issues qualify.
 #[cfg(test)]
 pub fn edit(ctx: &Context, repo: &str, request: &EditRequest) -> Result<Watch, String> {
     edit_reporting(ctx, repo, request).map(|(watch, _)| watch)
@@ -34,8 +36,14 @@ pub fn edit_reporting(
         .as_deref()
         .map(super::add::check_condition)
         .transpose()?;
-    if condition.is_none() && request.write_access_check.is_none() {
-        return Err("nothing to change: give a condition or a write access check".to_string());
+    if condition.is_none()
+        && request.write_access_check.is_none()
+        && request.cleanup_after_draft.is_none()
+    {
+        return Err(
+            "nothing to change: give a condition, write access check or cleanup setting"
+                .to_string(),
+        );
     }
     let mut condition_changed = false;
     let watch = store::update_watch(ctx, &repo, |watch| {
@@ -56,6 +64,12 @@ pub fn edit_reporting(
         {
             watch.write_access_check = check;
             watch.generation += 1;
+            changed = true;
+        }
+        if let Some(cleanup) = request.cleanup_after_draft
+            && cleanup != watch.cleanup_after_draft
+        {
+            watch.cleanup_after_draft = cleanup;
             changed = true;
         }
         Ok(changed)

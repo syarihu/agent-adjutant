@@ -21,7 +21,12 @@ pub fn list(root: &Path, slug: &str, shelf: Shelf) -> Vec<Gate> {
 /// `list`, but a shelf directory that exists and cannot be listed is an error rather than an empty
 /// answer (a shelf never created is empty). A file in it that cannot be parsed is still skipped.
 pub fn list_checked_shelf(root: &Path, slug: &str, shelf: Shelf) -> Result<Vec<Gate>, String> {
-    list_checked(&dir(root, slug, shelf))
+    list_checked(&dir(root, slug, shelf), false)
+}
+
+/// Do not infer that cleanup is safe from a partial list.
+pub fn list_open_strict(root: &Path, slug: &str) -> Result<Vec<Gate>, String> {
+    list_checked(&dir(root, slug, Shelf::Open), true)
 }
 
 /// The gates of one kind on `shelf`, told apart by their file names before any is read. For
