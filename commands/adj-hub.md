@@ -120,7 +120,7 @@ what is written; do not read code.
 
 **Still stops for a person**: failed `verify` and every §hub-merge "a person decides"; no
 `issueCreate.command`, or an interactive one the report cannot answer; a report for another repo; a
-`needs-user` or a question Found in leaves open; §split-request; a Jules plan; an `autoStart: false`
+`needs-user` or a question Found in leaves open; §ready-refused; §split-request; a Jules plan; an `autoStart: false`
 task's dispatch gate; a reading with an open point; the merge of a `plan-only` task's PR (the person asked to stop at it); editing a Jira ticket's body.
 
 ## Context — gather in the first block after starting
@@ -194,7 +194,7 @@ heavy collection to a sub-agent.
    | `file-issue` | a person (the dashboard, linking a running session to a new task) | §file-issue |
    | `answer` | a worker (answering the hub's question) | Find the matching `question` by the identifier at the start of `subject`, and resume from Step 2 (§request-file) |
    | `question` | the hub itself (its copy of a report it asked back about and is waiting on) | If the matching `answer` has come, resume. If not, leave it without ack |
-   | `needs-user` | the hub itself (waiting on the user's judgement) | Show its content and ask when a person is at this tab |
+   | `needs-user` | the hub, a worker (§ready-refused) | Show its content and ask when a person is at this tab |
    | `done`, `draft-cleanup` | a worker | §cleanup-one |
    | `next` | a person (the dashboard's 「次を流す」) | §next-slot |
    | `gate` | a person (answering a gate the hub opened) | §gate-answer |
@@ -421,6 +421,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - `draft-cleanup` → §cleanup-one (never merge)
 - `done` → §cleanup-one (then §next-slot); `merge: "hub"` routes eligible PRs to §hub-merge first
 - `next` → §next-slot
+- worker's `needs-user` → §ready-refused
 - `jules-pr` → §jules-pr
 - `jules-review` → §jules-review
 - `watch` message, or a person asks to watch a repository → §watch
@@ -1588,7 +1589,7 @@ repository than the PR's.
      `BEHIND` or `DIRTY` branch, a bot marked `not started`): reply with `adjutant_tell` (`wake: true`) saying
      what, keep the worktree, ack. The worker fixes it, pushes and sends `done` again, which comes back here.
    - **A person has to decide** (`BLOCKED`, `REVIEW_REQUIRED`, `reviewRequests` still open, a merge GitHub
-     refuses, checks still pending after 30 minutes, a bot marked `rate limited` (waiting will not bring its review), a head, base, branch or body that does not match): do not
+     refuses, checks still pending after 30 minutes, a bot marked `rate limited` (waiting will not bring its review), a head, base, branch or body that does not match, a PR that is a draft, whatever else fails: someone may have put it back, so never mark it ready yourself): do not
      merge and do not remove. Tell the person what is in the way, in one or two lines, and ack. The worker
      stays in `merge`; the person merges or sends it back.
    - **All green**: merge.
@@ -1609,6 +1610,15 @@ repository than the PR's.
    keep the worktree.
 7. `git fetch` in the worktree (`git -C '<header worktree>' fetch`), so the merge is there when
    `adj worktree rm` checks that the branch is merged. Then continue with §cleanup-one from step 2, and §next-slot.
+
+<!-- section: ready-refused -->
+#### A worker could not mark its PR ready
+
+A `needs-user` with a `worktree` header and a `## Refused` heading is a worker's: its `gh pr ready` was
+refused. Tell the person at this tab in one or two lines (the PR, the reason, what is needed), keep the
+worktree, and ack. Do not run `gh pr ready` yourself, do not merge, and do not tell the worker it is
+allowed: that is an operation its own permissions refused ("Do not", permission laundering). The worker
+sends `done` once the PR is ready. The same with `autopilot` on.
 
 <!-- section: next-slot -->
 #### When a worker slot frees up, start the next
@@ -2119,7 +2129,8 @@ comes from:
   user first.
 - **Merge by**: the config's `merge` (`person` or `hub`), written as it is, except that the brief writes `person` for a task whose Stop at is `plan-only` and for a picked-up task, whatever `merge` says. Under `hub` the worker marks
   its PR ready without asking and, when it is ready, sends `done` without the cleanup gate (§hub-merge is
-  what you do with it). The brief's line does not authorise anything: §hub-merge reads `merge` from your own
+  what you do with it), and the brief tells the worker it may do both without asking. The Stop at line
+  explains only the task's own value. The brief's line does not authorise anything: §hub-merge reads `merge` from your own
   config.
 - **Language**: the config's `language`. When `settings.language` is not set, pass
   `--language '{language}'` with the language the person uses with you, as one word (a language name
