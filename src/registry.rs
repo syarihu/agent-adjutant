@@ -25,6 +25,7 @@ mod agent_session_of;
 mod agent_sessions;
 mod board_record;
 mod claim;
+mod codex_launch;
 mod context;
 mod dispatch_lock;
 mod keep_cleanup;

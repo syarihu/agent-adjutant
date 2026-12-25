@@ -167,13 +167,19 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
     let hooks = agent_hooks_for(&ctx.state, template);
     let settings = hooks.path().map(|path| path.to_string_lossy());
     let settings = settings.as_deref();
+    let mut started_on = registry::StartedOn::from_runner(template);
+    let prompt = started_on.launch_prompt(prompt.unwrap_or(if resumed.is_some() {
+        runner::WORKER_RESUME_PROMPT
+    } else {
+        runner::WORKER_STARTUP_PROMPT
+    }))?;
     let (command, fresh_session) = match &resumed {
         Some(saved) => {
             let command = runner::worker_resume_command(
                 configured,
                 &agent_env(&ctx),
                 &saved.session_id,
-                prompt.unwrap_or(runner::WORKER_RESUME_PROMPT),
+                &prompt,
                 &worktree_text,
                 &title,
                 settings,
@@ -187,7 +193,7 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
                 configured,
                 &agent_env(&ctx),
                 &session,
-                prompt.unwrap_or(runner::WORKER_STARTUP_PROMPT),
+                &prompt,
                 &worktree_text,
                 &title,
                 settings,
@@ -200,7 +206,7 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
             (command, records.then_some(session))
         }
     };
-    let started_on = registry::StartedOn::from_runner(template);
+
     Ok(Planned::Launch(Box::new(Launch {
         ctx,
         worktree,

@@ -129,13 +129,19 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
         ),
         false => (runner::HUB_STARTUP_PROMPT, runner::HUB_RESUME_PROMPT),
     };
+    let mut started_on = registry::StartedOn::from_runner(template.unwrap_or(default));
+    let prompt = started_on.launch_prompt(if resumed.is_some() {
+        resume_prompt
+    } else {
+        startup_prompt
+    })?;
     let mut command = match &resumed {
         Some(_) => runner::hub_resume_command(
             template,
             &env,
             &ctx.repo.hub_name,
             &session,
-            resume_prompt,
+            &prompt,
             settings,
         ),
         None => runner::hub_command(
@@ -143,7 +149,7 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
             &env,
             &ctx.repo.hub_name,
             &session,
-            startup_prompt,
+            &prompt,
             settings,
         ),
     };
@@ -160,7 +166,7 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
         records,
         auto,
         hooks,
-        started_on: registry::StartedOn::from_runner(template.unwrap_or(default)),
+        started_on,
     }))
 }
 

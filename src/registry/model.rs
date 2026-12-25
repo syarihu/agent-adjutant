@@ -96,6 +96,7 @@ pub(super) fn lift<T>(
 /// row is, and this is what the launcher knew when it started, so it outlives the row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartedOn {
+    pub(super) codex_launch: Option<String>,
     pub agent: String,
     pub runner: String,
 }
@@ -104,6 +105,7 @@ impl StartedOn {
     /// What launching from `template` starts: the agent that template names, and the template.
     pub fn from_runner(template: &str) -> StartedOn {
         StartedOn {
+            codex_launch: None,
             agent: crate::kernel::runner::agent_from_runner(template),
             runner: template.to_string(),
         }

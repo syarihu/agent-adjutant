@@ -628,6 +628,15 @@ const QUIET_ROW_SECS: i64 = 86_400;
 /// session reads the start time again on every event). So is a row without a pid, whatever its
 /// status; one with no time at all has nothing to show it was ever alive.
 pub(super) fn agent_session_dead(row: &AgentSession, table: &ProcessTable, now: i64) -> bool {
+    // Older hooks recorded the shared server itself. Its continued presence
+    // cannot keep a silent row alive indefinitely.
+    if row.agent.as_deref() == Some("codex")
+        && quiet(row, now)
+        && let (Some(pid), Some(home)) = (row.pid, row.config_dir.as_deref())
+        && super::codex_launch::daemon_pid(home) == Some(pid)
+    {
+        return true;
+    }
     match row.pid {
         Some(pid) => match table.lstart(pid) {
             Answer::NoSuchProcess => true,

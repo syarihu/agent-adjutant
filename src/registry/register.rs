@@ -37,7 +37,7 @@ pub fn register_worker(
     // What the worker was launched from, so a row can say which agent it runs on after the
     // setting has changed.
     if let Some(started_on) = started_on {
-        started_on.write_into(&mut other);
+        started_on.write_launch(&mut other);
     }
     let pid = std::process::id();
     let record = WorkerRecord {

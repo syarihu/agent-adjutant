@@ -159,6 +159,8 @@ pub fn record_agent_event_with(
     if !valid_session_id(&event.session_id) {
         return Err(format!("not a usable session id: {:?}", event.session_id));
     }
+    let normalized = super::codex_launch::normalize(root, table, event);
+    let event = normalized.as_ref().unwrap_or(event);
     let id = event.session_id.as_str();
     let located = locate_session(root, id)?;
 
