@@ -271,9 +271,21 @@ pub fn deliver_to_worker(
     wake: Option<bool>,
 ) -> Result<DeliveryOutcome, String> {
     let path = tell(worktree, from, subject, body)?;
+    Ok(follow_up_tell(ctx, worktree, subject, wake, path))
+}
+
+/// The second half of a tell, once the entry is in the outbox at `path`: wake the worker if the
+/// subject, or `wake`, calls for it.
+pub(super) fn follow_up_tell(
+    ctx: &Context,
+    worktree: &std::path::Path,
+    subject: &str,
+    wake: Option<bool>,
+    path: PathBuf,
+) -> DeliveryOutcome {
     let wake_needed = wake.unwrap_or_else(|| should_wake_worker(subject));
     let reached = wake_worker(ctx, worktree, subject, wake_needed, true);
-    Ok(DeliveryOutcome { path, reached })
+    DeliveryOutcome { path, reached }
 }
 
 /// Poke the worker sitting in a worktree with the wake line, without leaving a message for it,

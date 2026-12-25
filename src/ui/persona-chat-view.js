@@ -17,6 +17,9 @@ const PC_STICK_PX = 40;
 const pcCache = new Map();
 /* Keys with a `/talk` fetch currently in flight: never two requests at once for a key. */
 const pcInFlight = new Set();
+/* The hub-worker exchange by key, held and asked for beside the conversation, and the keys with a request in flight. */
+const pcExchange = new Map();
+const pcExInFlight = new Set();
 /* Per-key monotonic request token so a late answer from a superseded request is dropped. */
 const pcReqToken = new Map();
 /* Expanded multi-tool run keys per session key; kept while the page stays open. */
@@ -25,6 +28,8 @@ const pcOpenTools = new Map();
 const pcPending = new Map();
 /* The `seq` of logged prompts that already acknowledged a pending row, per session key, so one prompt never acknowledges two. */
 const pcAcked = new Map();
+/* When the pending row of each acknowledged prompt was sent, by `seq`, per session key: it keeps the prompt's place. */
+const pcSentAt = new Map();
 /* User avatar URLs that failed to load: not asked for again when the list is drawn again. */
 const pcBadMeAvatars = new Set();
 let pcPendingSeq = 0;
@@ -101,6 +106,8 @@ function pcCachePut(key, entry) {
       pcOpenTools.delete(oldest);
       pcPending.delete(oldest);
       pcAcked.delete(oldest);
+      pcExchange.delete(oldest);
+      pcSentAt.delete(oldest);
     }
   }
   pcCache.set(key, entry);
@@ -140,6 +147,7 @@ function pcPollNow() {
   }
   pcStopPoll();
   const { key, sessionId } = pcShell;
+  pcExchangeFetch(key, sessionId);
   if (pcInFlight.has(key)) return;
   const held = pcCacheGet(key);
   const after = held.loaded ? held.last : 0;
@@ -242,6 +250,34 @@ function pcFetch(key, sessionId, after) {
     if (!pcShell || pcShell.key !== key) return;
     pcRenderList();
     pcSchedulePoll(pcPollGen);
+  });
+}
+
+/* Reads `/api/sessions/<id>/exchange?after=<last>` once for `key`, on the conversation's timer. It never schedules a poll of its
+   own, and a failure keeps what was held and shows its own line. */
+function pcExchangeFetch(key, sessionId) {
+  if (pcExInFlight.has(key)) return;
+  pcExInFlight.add(key);
+  const held = pcExchange.get(key) || personaExchangeEmptyHeld();
+  const after = held.loaded ? held.last : 0;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = setTimeout(() => controller?.abort(), PC_FETCH_TIMEOUT_MS);
+  const settle = state => {
+    clearTimeout(timeoutId);
+    pcExInFlight.delete(key);
+    // A key evicted while the request was out keeps nothing.
+    if (!pcCache.has(key)) return;
+    const before = pcExchange.get(key) || personaExchangeEmptyHeld();
+    pcExchange.set(key, state);
+    if (pcShell?.key === key) pcRenderList({ grew: state.last > before.last });
+  };
+  api(`/api/sessions/${enc(sessionId)}/exchange?after=${after}`, controller ? { signal: controller.signal } : {}).then(answer => {
+    const merged = personaExchangeMerge(pcExchange.get(key), answer, after);
+    settle(merged.state);
+    if (merged.reset && pcShell?.key === key) pcExchangeFetch(key, sessionId);
+  }).catch(err => {
+    const msg = err?.name === 'AbortError' ? '時間内に応答がありませんでした' : (err?.message || String(err));
+    settle({ ...(pcExchange.get(key) || personaExchangeEmptyHeld()), error: msg });
   });
 }
 
@@ -374,7 +410,10 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   const rawPending = pcPending.get(key) || [];
   let acked = pcAcked.get(key);
   if (!acked) { acked = new Set(); pcAcked.set(key, acked); }
-  const activePending = personaChatPrunePending(rawPending, held.entries, nowSec, { acked, onAck: seq => acked.add(seq) });
+  let sentAt = pcSentAt.get(key);
+  if (!sentAt) { sentAt = new Map(); pcSentAt.set(key, sentAt); }
+  const activePending = personaChatPrunePending(rawPending, held.entries, nowSec,
+    { acked, onAck: (seq, at) => { acked.add(seq); sentAt.set(seq, at); } });
   if (activePending.length) pcPending.set(key, activePending); else pcPending.delete(key);
 
   const st = stateNow();
@@ -392,6 +431,8 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     error: held.error,
     thinking,
     openTools: pcOpenTools.get(key) || new Set(),
+    exchange: pcExchange.get(key) || null,
+    sentAt,
   });
 
   pcPinsSync();

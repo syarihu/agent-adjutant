@@ -2670,6 +2670,184 @@ mod session_markdown {
     }
 
     #[test]
+    fn the_exchange_route_shows_a_worker_its_own_side_and_keeps_names_after_release() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, _main, _dir) = board_with_worker(&sandbox, false);
+        assert_eq!(
+            parsed("GET", "/api/sessions/worker-a%2Fb/exchange"),
+            Ok(Some(Route::SessionExchange("worker-a/b".to_string())))
+        );
+        assert!(!Route::<String>::SessionExchange("w".to_string()).resident_only());
+
+        let get = |after: Option<&str>| {
+            let mut req = request("GET", "/api/sessions/worker-main/exchange", &TOKEN_HEADER);
+            if let Some(a) = after {
+                req.query = vec![("after".to_string(), a.to_string())];
+            }
+            let (status, _, body) = answered(&server, &req);
+            (
+                status,
+                serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            )
+        };
+        let state = sandbox.state();
+        std::fs::create_dir_all(state.join("exchange")).unwrap();
+        // Keyed by the slug the server works out for its own board.
+        let slug = crate::kernel::identity::slug_for("acme/widget", None);
+        let own = format!("task:{slug}/t1");
+        let now = crate::infra::clock::now_secs();
+        let line = |seq: u64, worker: &str, persona: &str| {
+            serde_json::json!({
+                "seq": seq, "at": now, "dir": "toHub", "event": "message", "kind": "done",
+                "subject": "s", "worker": worker, "workerPersona": persona,
+            })
+            .to_string()
+        };
+        std::fs::write(
+            state.join("exchange").join(format!("{slug}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                line(1, &own, "builtin:2"),
+                line(2, "task:other/t9", "builtin:3")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            crate::registry::worker_record_path(&_main),
+            serde_json::json!({"pid": std::process::id(), "task": "t1"}).to_string(),
+        )
+        .unwrap();
+
+        // Mode off: nothing is shown.
+        let (status, body) = get(None);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body["entries"], serde_json::json!([]));
+
+        // Nobody holds a persona any more: the entry's recorded one names it.
+        std::fs::write(state.join("personas.json"), r#"{"enabled": true}"#).unwrap();
+        let (_, first) = get(None);
+        assert_eq!(first["entries"].as_array().unwrap().len(), 1, "{first}");
+        assert_eq!(first["last"], 2);
+        assert_eq!(first["owner"], own.as_str());
+        assert_eq!(first["entries"][0]["workerPersona"], "builtin:2");
+        assert_eq!(first["cards"]["builtin:2"]["name"], "すずり");
+        assert_eq!(first["personas"][own.as_str()]["name"], "すずり");
+        // No record of the task, so no title.
+        assert_eq!(first["tasks"], serde_json::json!({}));
+        let mut task = crate::task::Task::new(
+            "t1".to_string(),
+            crate::task::Kind::Start,
+            "Fix the list".to_string(),
+            crate::task::DoneWhen::Pr,
+            "20261001T000000Z",
+        );
+        task.status = crate::task::Status::Dispatched;
+        let record = state.join("tasks").join(&slug).join("t1.json");
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, serde_json::to_string(&task).unwrap()).unwrap();
+
+        // The owner has another persona now: the next answer still has the recorded one's card.
+        std::fs::write(
+            state.join("personas.json"),
+            serde_json::json!({"enabled": true, "assignments": {own.as_str(): "builtin:0"}})
+                .to_string(),
+        )
+        .unwrap();
+        let (_, body) = get(Some("2"));
+        assert_eq!(body["entries"], serde_json::json!([]));
+        assert_eq!(body["personas"][own.as_str()]["name"], "どんぐり");
+        assert_eq!(body["cards"]["builtin:2"]["name"], "すずり");
+        assert_eq!(body["tasks"][own.as_str()], "Fix the list", "{body}");
+        assert_eq!(get(Some("x")).0, "HTTP/1.1 400 Bad Request");
+
+        // With a folder of the person's own as the pool, a built-in name recorded before is still
+        // shown.
+        let faces = tempfile::tempdir().unwrap();
+        std::fs::write(
+            std::env::var("ADJUTANT_CONFIG").unwrap(),
+            serde_json::json!({"personaDir": faces.path()}).to_string(),
+        )
+        .unwrap();
+        let (_, body) = get(None);
+        assert_eq!(body["cards"]["builtin:2"]["name"], "すずり", "{body}");
+
+        // A folder that cannot be used hides every name, the recorded built-in ones too.
+        std::fs::write(
+            std::env::var("ADJUTANT_CONFIG").unwrap(),
+            serde_json::json!({"personaDir": "relative"}).to_string(),
+        )
+        .unwrap();
+        let (_, body) = get(None);
+        assert_eq!(body["cards"], serde_json::json!({}), "{body}");
+        assert_eq!(body["personas"], serde_json::json!({}), "{body}");
+
+        // The directory goes on to another task: the answer says it is for other work.
+        std::fs::write(
+            crate::registry::worker_record_path(&_main),
+            serde_json::json!({"pid": std::process::id(), "task": "t2"}).to_string(),
+        )
+        .unwrap();
+        let (_, body) = get(Some("2"));
+        assert_eq!(body["owner"], format!("task:{slug}/t2"), "{body}");
+        let (_, body) = get(None);
+        assert_eq!(body["entries"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_worker_is_told_the_hand_over_line_of_its_task() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (_server, main, _dir) = board_with_worker(&sandbox, false);
+        std::fs::write(
+            crate::registry::worker_record_path(&main),
+            serde_json::json!({"pid": std::process::id(), "task": "t1"}).to_string(),
+        )
+        .unwrap();
+        let context_of_hub = |hub: Option<&str>| {
+            let repo = crate::kernel::identity::resolve_in(Some(&main), None, hub).unwrap();
+            crate::registry::context_at(repo, sandbox.state()).unwrap()
+        };
+        let (own, other) = (context_of_hub(None), context_of_hub(Some("other")));
+        let slug = own.repo.slug.clone();
+        let state = sandbox.state();
+        std::fs::create_dir_all(state.join("exchange")).unwrap();
+        let enabled = |on: bool| {
+            std::fs::write(
+                state.join("personas.json"),
+                serde_json::json!({"enabled": on, "assignments": {
+                    format!("hub:{slug}"): "builtin:1",
+                    format!("hub:{}", other.repo.slug): "builtin:3",
+                }})
+                .to_string(),
+            )
+            .unwrap();
+        };
+        let handed = |seq: u64, line: Option<&str>| {
+            let entry = serde_json::json!({
+                "seq": seq, "at": crate::infra::clock::now_secs(), "dir": "toWorker",
+                "event": "handover", "worker": format!("task:{slug}/t1"), "line": line,
+            });
+            std::fs::write(
+                state.join("exchange").join(format!("{slug}.jsonl")),
+                format!("{entry}\n"),
+            )
+            .unwrap();
+        };
+        let roster = || crate::board::view::persona_roster(&own, Some(&main));
+        enabled(true);
+        handed(1, Some("yours"));
+        assert_eq!(roster()["hub"]["handOverLine"], "yours", "{}", roster());
+        // Asked about another hub, its answer does not carry this one's line.
+        let elsewhere = crate::board::view::persona_roster(&other, Some(&main));
+        assert!(elsewhere["hub"].is_object(), "{elsewhere}");
+        assert!(elsewhere["hub"].get("handOverLine").is_none());
+        handed(2, None);
+        assert!(roster()["hub"].get("handOverLine").is_none());
+        handed(3, Some("yours"));
+        enabled(false);
+        assert_eq!(roster(), serde_json::json!({"enabled": false}));
+    }
+
+    #[test]
     fn the_talk_route_refuses_bad_after_before_lookup_and_returns_entries_with_failed_bool() {
         use crate::registry::{AgentEvent, HookEvent, record_agent_event};
         let sandbox = crate::testing::Sandbox::empty();

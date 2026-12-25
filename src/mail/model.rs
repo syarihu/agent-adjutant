@@ -52,6 +52,88 @@ pub(super) fn one_line(text: &str) -> String {
     collapsed.join(" ")
 }
 
+/// The longest chat line kept, in characters, the `…` of a cut one included.
+pub const CHAT_LINE_MAX_CHARS: usize = 200;
+
+/// The header a message to a hub carries its sender's chat line in.
+pub const CHAT_LINE_TAG: &str = "chat-line";
+
+/// A chat line as it is kept: one line, blank as absent, cut at `CHAT_LINE_MAX_CHARS`. Cut and
+/// not refused, since a refusal would cost the sender a turn or lose what the call was for.
+pub fn clean_chat_line(line: Option<&str>) -> Option<String> {
+    let line = one_line(line?);
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= CHAT_LINE_MAX_CHARS {
+        return Some(line);
+    }
+    let mut cut: String = line.chars().take(CHAT_LINE_MAX_CHARS - 1).collect();
+    cut.push('…');
+    Some(cut)
+}
+
+/// Which way an entry of the exchange log went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExchangeDir {
+    ToHub,
+    ToWorker,
+    /// A value written by a newer binary.
+    #[serde(other)]
+    Other,
+}
+
+/// What an entry of the exchange log records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExchangeEvent {
+    Message,
+    Handover,
+    Phase,
+    Ack,
+    /// A value written by a newer binary.
+    #[serde(other)]
+    Other,
+}
+
+/// One line of `exchange/<slug>.jsonl`: something that passed between a hub and a worker, kept
+/// for the board to show. Nothing decides by it.
+///
+/// Unknown keys stay in `other` so records written by a newer binary survive (rule 10).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExchangeEntry {
+    /// Strictly increasing, assigned when the entry is appended and seeded from `at`.
+    #[serde(default)]
+    pub seq: u64,
+    pub at: i64,
+    pub dir: ExchangeDir,
+    pub event: ExchangeEvent,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// The key the worker's persona is held under (`task:…` or `worker:…`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    /// The pool keys held when the entry was written, so the names survive their release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_persona: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_persona: Option<String>,
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub name: String,

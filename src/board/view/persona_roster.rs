@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::kernel::identity::{linked_worktrees, slug_for};
+use crate::mail::hand_over_line;
 use crate::registry::{
     Context, Personas, persona_hub_owner, persona_owner_of_worker, persona_sender_owner,
     read_machine_personas, worker_hub_key, worker_status, worker_task,
@@ -64,9 +65,25 @@ pub fn persona_roster(ctx: &Context, cwd: Option<&Path>) -> Value {
     }
     let mut out = json!({
         "enabled": true,
-        "me": me_owner.map_or(Value::Null, |owner| named_with_character(&personas, &owner)),
+        "me": me_owner
+            .as_deref()
+            .map_or(Value::Null, |owner| named_with_character(&personas, owner)),
         "hub": named(&personas, &hub_owner),
     });
+    // What the hub said on handing the caller its task, for a worker to answer in kind. Only when
+    // the hub asked about is the one that owns the task, as it is that hub the line is given to.
+    let handed = me_owner.as_deref().and_then(|owner| {
+        let (slug, _) = owner.strip_prefix("task:")?.split_once('/')?;
+        hand_over_line(&ctx.state, slug, owner)
+            .ok()
+            .flatten()
+            .filter(|_| slug == ctx.repo.slug)
+    });
+    if let Some(line) = handed
+        && out["hub"].is_object()
+    {
+        out["hub"]["handOverLine"] = json!(line);
+    }
     // The main checkout can have a running worker of its own (`worker-main`).
     let mut places = vec![ctx.repo.main.clone()];
     match linked_worktrees(&ctx.repo.main) {

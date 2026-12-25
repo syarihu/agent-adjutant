@@ -2,7 +2,9 @@ use crate::mail;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::{cwd_property, hub_property, repo_property, resolve_repo};
+use super::{
+    chat_line_property, cwd_property, hub_property, repo_property, resolve_repo, string_key,
+};
 
 pub(super) fn definition() -> Value {
     json!({
@@ -13,6 +15,7 @@ pub(super) fn definition() -> Value {
             "properties": {
                 "action": { "type": "string", "enum": ["list", "read", "ack"], "description": "Default: list." },
                 "name": { "type": "string", "description": "Message file name, as given by action=list. Required for read and ack." },
+                "chatLine": ack_chat_line(),
                 "repo": repo_property(),
                 "hub": hub_property(),
                 "cwd": cwd_property(),
@@ -21,7 +24,17 @@ pub(super) fn definition() -> Value {
     })
 }
 
+fn ack_chat_line() -> Value {
+    let mut property = chat_line_property("the hub's");
+    let description = property["description"].as_str().unwrap_or_default();
+    property["description"] = json!(format!(
+        "{description} With action=ack only: it is said to the worker that sent the message."
+    ));
+    property
+}
+
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
+    string_key(args, "chatLine")?;
     let info = resolve_repo(args)?;
     let root = crate::registry::state_root(Some(Path::new(&info.main)));
     let action = args["action"].as_str().unwrap_or("list");
@@ -49,8 +62,12 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
         }
         "ack" => {
             let name = args["name"].as_str().unwrap_or("");
-            let moved = mail::ack(&root, &info.slug, name)?;
-            Ok(json!({ "name": name, "archived": moved.to_string_lossy() }))
+            let acked = mail::ack_with_line(&root, &info.slug, name, args["chatLine"].as_str())?;
+            let mut out = json!({ "name": name, "archived": acked.path.to_string_lossy() });
+            if let Some(why) = &acked.log_warning {
+                out["chatLogWarning"] = json!(crate::transport::wording::exchange_not_logged(why));
+            }
+            Ok(out)
         }
         other => Err(format!("action must be list, read or ack: {other}")),
     }

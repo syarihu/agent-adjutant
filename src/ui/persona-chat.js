@@ -183,7 +183,7 @@ function personaChatSameText(logged, sent) {
 /* Drops optimistic pending prompt rows one-to-one once a distinct server `prompt` entry arrives
    (searched in log order, `at >= p.at - 1`, matching text after trimming and collapsing whitespace),
    or once they are at least `ttlSec` (60 s) old. `acked` holds the `seq` of prompts that acknowledged a row on an earlier call,
-   which are skipped; `onAck(seq)` is told each prompt this call uses, for the caller to add to it. */
+   which are skipped; `onAck(seq, sentAt)` is told each prompt this call uses and when its row was sent, for the caller to keep. */
 function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING_TTL_SEC, acked = null, onAck = null } = {}) {
   if (!Array.isArray(pending) || !pending.length) return [];
   const prompts = [];
@@ -204,7 +204,7 @@ function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING
       if (used.has(i)) continue;
       if (prompts[i].at >= p.at - 1 && personaChatSameText(prompts[i].norm, pNorm)) {
         used.add(i);
-        if (typeof onAck === 'function') onAck(prompts[i].seq);
+        if (typeof onAck === 'function') onAck(prompts[i].seq, p.at);
         matched = true;
         break;
       }
@@ -214,12 +214,107 @@ function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING
   return kept;
 }
 
+/* ── The exchange between the hub and its workers (`/api/sessions/<id>/exchange`) ──
+   Held beside the conversation and never in it: its `seq` is another space, and pins, pending rows and reset detection read only
+   the conversation. The two are put in time order when the list is drawn. */
+
+function personaExchangeEmptyHeld() {
+  return { entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '', error: null, loaded: false };
+}
+
+/* Merges one answer into the held exchange. An incremental read (`after > 0`) gives `reset: true`, telling the caller to read again
+   from 0, when what is held does not reach `after` (it was dropped while the request was out), the log started over
+   (`last < after`), or the answer is for other work (`owner`, as a worker's directory is used again). `personas`, `cards`,
+   `tasks`, `hub` and `owner` are whole on every answer. On an incremental merge a held card or title that a retained entry still
+   uses stays, since the server may have trimmed that entry from its log; the answer's values win. */
+function personaExchangeMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENTRIES } = {}) {
+  const cur = held || personaExchangeEmptyHeld();
+  const nextLast = Number.isFinite(answer?.last) && answer.last >= 0 ? answer.last : 0;
+  const owner = typeof answer?.owner === 'string' ? answer.owner : '';
+  if (after > 0 && (!cur.loaded || cur.last < after || nextLast < after || (cur.owner || '') !== owner)) {
+    return { reset: true, state: personaExchangeEmptyHeld() };
+  }
+  const map = value => (value && typeof value === 'object' ? value : {});
+  const base = after > 0 && Array.isArray(cur.entries) ? cur.entries : [];
+  let maxSeq = after > 0 ? (cur.last || 0) : 0;
+  const added = [];
+  for (const e of Array.isArray(answer?.entries) ? answer.entries : []) {
+    if (!e || !Number.isFinite(e.seq) || e.seq <= maxSeq) continue;
+    maxSeq = e.seq;
+    added.push(e);
+  }
+  const entries = base.concat(added).slice(-maxEntries);
+  const hub = typeof answer?.hub === 'string' ? answer.hub : '';
+  const kept = (held, fresh, used) => {
+    if (after === 0) return map(fresh);
+    const all = { ...map(held), ...map(fresh) };
+    return Object.fromEntries(Object.entries(all).filter(([key]) => used.has(key)));
+  };
+  const workers = entries.map(e => e.worker);
+  return {
+    reset: false,
+    state: {
+      entries,
+      last: Math.max(nextLast, maxSeq),
+      personas: kept(cur.personas, answer?.personas, new Set([hub, ...workers])),
+      cards: kept(cur.cards, answer?.cards, new Set(entries.flatMap(e => [e.workerPersona, e.hubPersona]))),
+      tasks: kept(cur.tasks, answer?.tasks, new Set(workers)),
+      hub,
+      owner,
+      error: null,
+      loaded: true,
+    },
+  };
+}
+
+/* The conversation and the exchange in time order. Exchange entries are wrapped as `{ kind: 'exchange', x, at }`, so a kind of a
+   message never meets the conversation's kinds. A conversation entry is placed by `orderAt` when it has one, else `at`. On the
+   same second the conversation comes first, then the exchange by `seq`. */
+function personaChatMergeTimeline(entries, exchange) {
+  const talk = entries || [];
+  const mail = (exchange || [])
+    // A way or a kind only a newer adjutant knows is left out, as an unknown kind of the conversation is.
+    .filter(x => x && Number.isFinite(x.at) && x.dir !== 'other' && x.event !== 'other')
+    .sort((a, b) => a.at - b.at || a.seq - b.seq)
+    .map(x => ({ kind: 'exchange', at: x.at, x }));
+  const out = [];
+  let i = 0;
+  let j = 0;
+  while (i < talk.length && j < mail.length) {
+    if (mail[j].at < (talk[i]?.orderAt ?? talk[i]?.at)) out.push(mail[j++]);
+    else out.push(talk[i++]);
+  }
+  return out.concat(talk.slice(i), mail.slice(j));
+}
+
+/* The conversation with the prompts the person sent from here put where they were sent: the pending rows, and the logged prompts
+   whose send time is kept (the log dates a prompt when the agent took it, which can be later). Each goes before the first entry
+   dated later than its send time and carries that time as `orderAt`. Everything else stays in log order, since the text of an
+   earlier turn can carry an older time. */
+function personaChatPlaceSent(entries, pending, sentAt) {
+  const out = [];
+  const sent = [];
+  for (const e of entries || []) {
+    if (e?.kind === 'prompt' && sentAt.has(e.seq)) sent.push({ ...e, orderAt: sentAt.get(e.seq) });
+    else out.push(e);
+  }
+  for (const p of pending || []) {
+    sent.push({ seq: -1, at: p.at, orderAt: p.at, kind: 'prompt', text: p.text, failed: false, pending: true });
+  }
+  for (const row of sent.sort((a, b) => a.orderAt - b.orderAt)) {
+    const next = out.findIndex(e => (e?.orderAt ?? e?.at) > row.orderAt);
+    out.splice(next < 0 ? out.length : next, 0, row);
+  }
+  return out;
+}
+
 /* Transforms raw log entries (optionally followed by pending prompt rows) into display items:
    - `{ type: 'day', key, label }` when the local calendar date changes;
    - `{ type: 'head', speaker: 'agent', key, at, time }` opening the agent's header before a tool run when no agent group is open;
    - `{ type: 'message', speaker: 'user' | 'agent', grouped, at, time, entry, pending }` for prompts and replies;
    - `{ type: 'notice', key, entry, at, time, label, detail, failed, icon }` for system-injected notifications;
-   - `{ type: 'tools', key, entries, failedCount, latest }` folding each consecutive run of tool entries into one item.
+   - `{ type: 'tools', key, entries, failedCount, latest }` folding each consecutive run of tool entries into one item;
+   - `{ type: 'exchange', key, x, time }` for a wrapped exchange entry, which closes a tool run and ends a speaker's group.
    Unknown entry kinds are ignored. Consecutive messages from the same speaker within `gapSec` (default 5 minutes) of the
    previous message of that run are marked `grouped: true` so the speaker's avatar and name appear once; tool entries open
    or continue the agent's group and advance its timestamp, notices keep an open agent group, and a day change resets grouping. */
@@ -231,8 +326,12 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
   let openTools = null;
 
   for (const e of entries || []) {
-    if (!e || typeof e !== 'object' || !PC_KINDS.has(e.kind)) continue;
-    const { dayKey, dayLabel, time } = personaChatLocalDate(e.at);
+    if (!e || typeof e !== 'object') continue;
+    const isExchange = e.kind === 'exchange' && Boolean(e.x);
+    if (!isExchange && !PC_KINDS.has(e.kind)) continue;
+    // A sent prompt is shown at the time it takes its place by; `at` stays, as pins identify by it.
+    const at = e.orderAt ?? e.at;
+    const { dayKey, dayLabel, time } = personaChatLocalDate(at);
     if (dayKey && dayKey !== prevDayKey) {
       items.push({ type: 'day', key: dayKey, label: dayLabel });
       prevDayKey = dayKey;
@@ -241,22 +340,30 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
       lastAt = null;
     }
 
+    if (isExchange) {
+      items.push({ type: 'exchange', key: `x:${e.x.seq}`, x: e.x, time });
+      openTools = null;
+      lastSpeaker = null;
+      lastAt = null;
+      continue;
+    }
+
     if (e.kind === 'tool') {
       const failed = e.failed === true;
       const text = String(e.text ?? '');
-      const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
+      const hasAt = typeof at === 'number' && Number.isFinite(at);
       if (openTools) {
         openTools.entries.push(e);
         if (failed) openTools.failedCount++;
         openTools.latest = text;
       } else {
-        const gapExceeded = lastAt !== null && hasAt && Math.abs(e.at - lastAt) > gapSec;
+        const gapExceeded = lastAt !== null && hasAt && Math.abs(at - lastAt) > gapSec;
         if (lastSpeaker !== 'agent' || gapExceeded) {
           items.push({
             type: 'head',
             speaker: 'agent',
             key: `h:${e.seq != null ? e.seq : items.length}`,
-            at: hasAt ? e.at : null,
+            at: hasAt ? at : null,
             time,
           });
         }
@@ -270,18 +377,18 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
         items.push(openTools);
       }
       lastSpeaker = 'agent';
-      if (hasAt) lastAt = e.at;
+      if (hasAt) lastAt = at;
       continue;
     }
 
     if (personaChatIsNotice(e)) {
       openTools = null;
-      const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
+      const hasAt = typeof at === 'number' && Number.isFinite(at);
       items.push({
         type: 'notice',
         key: `n:${e.seq != null ? e.seq : items.length}`,
         entry: e,
-        at: hasAt ? e.at : null,
+        at: hasAt ? at : null,
         time,
         ...personaChatNoticeInfo(e.text, e.notice),
       });
@@ -296,19 +403,19 @@ function personaChatItems(entries, { gapSec = PC_GAP_SEC } = {}) {
 
     openTools = null;
     const speaker = e.kind === 'prompt' ? 'user' : 'agent';
-    const hasAt = typeof e.at === 'number' && Number.isFinite(e.at);
-    const grouped = lastSpeaker === speaker && lastAt !== null && hasAt && Math.abs(e.at - lastAt) <= gapSec;
+    const hasAt = typeof at === 'number' && Number.isFinite(at);
+    const grouped = lastSpeaker === speaker && lastAt !== null && hasAt && Math.abs(at - lastAt) <= gapSec;
     items.push({
       type: 'message',
       speaker,
       grouped,
-      at: hasAt ? e.at : null,
+      at: hasAt ? at : null,
       time,
       entry: e,
       pending: e.pending === true,
     });
     lastSpeaker = speaker;
-    lastAt = hasAt ? e.at : null;
+    lastAt = hasAt ? at : null;
   }
 
   return items;
@@ -484,6 +591,60 @@ function personaChatTypingHtml({ persona, token = '' } = {}) {
     + '</div></div>';
 }
 
+/* The label saying what an exchange entry is. A hub's message carries no kind of its own, so its subject's marker says. */
+function personaChatExchangeLabel(x) {
+  if (x.event === 'handover') return '引き継ぎ';
+  if (x.event === 'phase') return x.subject === 'plan' ? '着手' : `フェーズ: ${x.subject}`;
+  if (x.event === 'ack') return '確認';
+  if (x.dir === 'toWorker') {
+    const subject = String(x.subject ?? '').toLowerCase();
+    if (subject.startsWith('[question') || subject.startsWith('[質問')) return '質問';
+    return subject.startsWith('[ack') ? '確認' : '連絡';
+  }
+  const kinds = { report: '報告', question: '質問', answer: '回答', done: '完了', ack: '確認' };
+  return Object.hasOwn(kinds, x.kind) ? kinds[x.kind] : (x.kind || '連絡');
+}
+
+/* The card and name of one side of an entry: the card of the persona recorded in the entry, else its owner's. A worker with no
+   name at all is called by its worktree's own name. */
+function personaChatExchangeParty(x, side, exchange) {
+  const own = (map, key) => (key && Object.hasOwn(map || {}, key) ? map[key] : null);
+  const card = own(exchange?.cards, side === 'hub' ? x.hubPersona : x.workerPersona)
+    || own(exchange?.personas, side === 'hub' ? exchange?.hub : x.worker);
+  const place = side === 'hub' ? 'ハブ' : (String(x.worktree ?? '').split('/').filter(Boolean).pop() || 'ワーカー');
+  return { card, name: personaName(card) || place };
+}
+
+/* Markup for one message between the hub and a worker: a bordered bubble with the sender's icon and name, the receiver, what it
+   is, the task, and the chat line (else the subject), with the full message folded. All of it is text written by an agent, so it
+   is only escaped: no Markdown and no links. */
+function personaChatExchangeHtml(item, { exchange = null, token = '', open = false } = {}) {
+  const x = item.x;
+  const toWorker = x.dir === 'toWorker';
+  const from = personaChatExchangeParty(x, toWorker ? 'hub' : 'worker', exchange);
+  const to = personaChatExchangeParty(x, toWorker ? 'worker' : 'hub', exchange);
+  const line = String(x.line ?? '').trim();
+  const subject = String(x.subject ?? '');
+  const phase = x.event === 'phase';
+  const full = [line && !phase ? subject : '', String(x.body ?? '')].filter(Boolean).join('\n\n');
+  // The task's title, when there is one. A hand-over with no line already shows it as its text.
+  const tasks = exchange?.tasks || {};
+  const title = x.worker && Object.hasOwn(tasks, x.worker) && !(x.event === 'handover' && !line) ? String(tasks[x.worker]) : '';
+  const fold = !full ? '' : `<button type="button" class="pc-x-more" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}">`
+    + `<span class="material-symbols-outlined" aria-hidden="true">${open ? 'expand_less' : 'expand_more'}</span><span>全文</span></button>`
+    + `<pre class="pc-notice-full"${open ? '' : ' hidden'}>${esc(full)}</pre>`;
+  return `<div class="pc-row pc-msg pc-msg-head pc-exchange ${toWorker ? 'pc-x-to-worker' : 'pc-x-to-hub'}">`
+    + `<div class="pc-ava">${personaChatAgentAvatarHtml(from.card, token, 32)}</div>`
+    + '<div class="pc-col">'
+    + `<div class="pc-meta"><span class="pc-author">${esc(from.name)}</span>`
+    + `<span class="pc-x-receiver">→ ${esc(to.name)}</span>`
+    + `<span class="pc-x-label">${esc(personaChatExchangeLabel(x))}</span>`
+    + `${title ? `<span class="pc-x-task" title="${esc(title)}">${esc(title)}</span>` : ''}`
+    + `${item.time ? `<time class="pc-time">${esc(item.time)}</time>` : ''}</div>`
+    + `<div class="pc-x-bubble"><div class="pc-x-line">${esc(line || subject)}</div>${fold}</div>`
+    + '</div></div>';
+}
+
 /* Full list markup: day separators, message groups, folded tool runs and notices, empty/loading/error lines, and the typing row. */
 function personaChatListHtml({
   entries = [],
@@ -497,15 +658,10 @@ function personaChatListHtml({
   pins = new Map(),
   openTools = new Set(),
   gapSec = PC_GAP_SEC,
+  exchange = null,
+  sentAt = new Map(),
 } = {}) {
-  const combined = (entries || []).concat((pending || []).map(p => ({
-    seq: -1,
-    at: p.at,
-    kind: 'prompt',
-    text: p.text,
-    failed: false,
-    pending: true,
-  })));
+  const combined = personaChatMergeTimeline(personaChatPlaceSent(entries, pending, sentAt), exchange?.entries);
   const items = personaChatItems(combined, { gapSec });
   const parts = [];
 
@@ -521,6 +677,8 @@ function personaChatListHtml({
         parts.push(personaChatHeadHtml(item, { persona, token }));
       } else if (item.type === 'tools') {
         parts.push(personaChatToolsHtml(item, { open: openTools.has(item.key) }));
+      } else if (item.type === 'exchange') {
+        parts.push(personaChatExchangeHtml(item, { exchange, token, open: openTools.has(item.key) }));
       } else if (item.type === 'notice') {
         parts.push(personaChatNoticeLineHtml(item, { open: openTools.has(item.key) }));
       } else {
@@ -530,6 +688,8 @@ function personaChatListHtml({
     if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
   }
 
+  // Its own line: a failed read of the exchange hides nothing of the conversation.
+  if (exchange?.error) parts.push(`<p class="pc-error-line" role="alert">やり取りを読めませんでした: ${esc(exchange.error)}</p>`);
   if (thinking) parts.push(personaChatTypingHtml({ persona, token }));
   return parts.join('');
 }

@@ -333,6 +333,54 @@
 }
 .pc-notice-full[hidden] { display: none; }
 
+/* ── Messages between the hub and its workers: tinted, bordered bubbles, unlike the person's own messages ── */
+.pc-x-receiver { color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
+.pc-x-label, .pc-x-task {
+  padding: 0 6px;
+  border-radius: var(--md-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+/* A task's title, kept to one line; the whole of it is in the tooltip. */
+.pc-x-task {
+  min-width: 0;
+  max-width: min(24em, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-x-bubble {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-shape-corner-md);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.pc-x-to-worker .pc-x-bubble {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+.pc-x-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-x-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--md-shape-corner-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.pc-x-more .material-symbols-outlined { font-size: 16px; }
+
 /* ── Empty / loading / error states ── */
 .pc-state-note {
   margin: 32px auto;
@@ -438,6 +486,7 @@
 .pc-list:focus-visible,
 .pc-jump:focus-visible,
 .pc-tools-btn:focus-visible,
+.pc-x-more:focus-visible,
 .pc-open-term:focus-visible,
 .pc-input:focus-visible,
 .pc-send:focus-visible {

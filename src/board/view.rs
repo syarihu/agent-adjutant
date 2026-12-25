@@ -11,6 +11,7 @@ mod persona;
 mod persona_roster;
 mod persona_tasks;
 mod rate_limits;
+mod session_exchange;
 #[cfg(unix)]
 mod session_markdown;
 mod session_talk;
@@ -30,6 +31,7 @@ pub use others::*;
 pub use parents::Progress;
 pub use persona_roster::*;
 pub use persona_tasks::*;
+pub use session_exchange::*;
 #[cfg(unix)]
 pub use session_markdown::*;
 pub use session_talk::*;

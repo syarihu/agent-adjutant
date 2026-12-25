@@ -1,11 +1,12 @@
 use super::args::{FocusArgs, PhaseArgs, SpawnArgs, WorkArgs, WorkerArgs};
 use super::*;
 use crate::lifecycle::worker::{
-    Planned, SessionNote, StartRequest, Started, WorkerRequest, exec_launch, focus_worker,
-    plan_launch, register_launch, resume_worker, saved_worker_session, start_from_checkpoint,
-    unused_checkpoint, worker_worktree,
+    HandOver, Planned, SessionNote, StartRequest, Started, WorkerRequest, exec_launch,
+    focus_worker, plan_launch, register_launch, resume_worker, saved_worker_session,
+    start_and_hand_over, start_from_checkpoint, unused_checkpoint, worker_worktree,
 };
 use crate::lifecycle::{Hooks, title_command};
+use crate::transport::wording::exchange_not_logged;
 
 pub fn spawn(args: &SpawnArgs) -> Result<(), String> {
     let command = args.command();
@@ -59,7 +60,10 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
     // The dispatching side: the identifier being handed to the new worker is this caller's
     // own, never one read out of some worktree it happens to be standing in.
     let ctx = context_as(repo_arg, hub_arg)?;
+    // Read before anything is started. Only a start naming a task is a hand-over.
+    let line = read_chat_line(args.chat_line.as_deref())?;
     let request = StartRequest {
+        hand_over: args.task.as_ref().map(|_| HandOver { line }),
         worktree: args.worktree.clone(),
         title: args.title.clone(),
         task: args.task.clone(),
@@ -67,7 +71,11 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
         repo: args.repo.clone(),
         model: args.model.clone(),
     };
-    match crate::lifecycle::worker::start(&ctx, &request, args.dry_run)? {
+    let handed = start_and_hand_over(&ctx, &request, args.dry_run)?;
+    if let Some(why) = &handed.log_warning {
+        eprintln!("adjutant: {}", exchange_not_logged(why));
+    }
+    match handed.started {
         Started::Full(refusal) => {
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
@@ -231,7 +239,10 @@ pub fn phase(args: &PhaseArgs) -> Result<(), String> {
     let worktree = worker_worktree(args.worktree.as_deref())?;
     match args.set.as_deref() {
         Some(phase) => {
-            registry::set_worker_phase(&worktree, phase)?;
+            let line = read_chat_line(args.chat_line.as_deref())?;
+            if let Some(why) = mail::enter_phase(&worktree, phase, line.as_deref())? {
+                eprintln!("adjutant: {}", exchange_not_logged(&why));
+            }
             println!("phase: {phase}");
         }
         None => match registry::worker_status(&worktree).phase {

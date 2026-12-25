@@ -2,7 +2,9 @@ use crate::mail::{NotWoken, Reached};
 use crate::transport::wording::{WORKER_NOT_RUNNING, WORKER_RUNNING};
 use serde_json::{Value, json};
 
-use super::{cwd_property, hub_property, repo_property, resolve_repo, string_key};
+use super::{
+    chat_line_property, cwd_property, hub_property, repo_property, resolve_repo, string_key,
+};
 
 pub(super) fn definition() -> Value {
     json!({
@@ -16,6 +18,7 @@ pub(super) fn definition() -> Value {
                 "body": { "type": "string", "description": "The message. Markdown." },
                 "from": { "type": "string", "description": "Who is speaking (default: this repository's hub name)." },
                 "wake": { "type": "boolean", "description": "Whether to wake the worker. Defaults to automatic based on the subject: wakes for `[question <id>]`, gate answers and `[checkpoint` requests; delivers without waking for `[ack]` and plain notices." },
+                "chatLine": chat_line_property("the hub's"),
                 "repo": repo_property(),
                 "hub": hub_property(),
                 "cwd": cwd_property(),
@@ -27,6 +30,7 @@ pub(super) fn definition() -> Value {
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     string_key(args, "worktree")?;
+    string_key(args, "chatLine")?;
     let info = resolve_repo(args)?;
     let worktree = crate::infra::paths::expand_home(args["worktree"].as_str().unwrap_or(""));
     if !worktree.is_dir() {
@@ -43,7 +47,16 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
         .unwrap_or(&ctx.repo.hub_name)
         .to_string();
     let wake = args.get("wake").and_then(|v| v.as_bool());
-    let told = crate::mail::deliver_to_worker(&ctx, &worktree, &from, subject, body, wake)?;
+    let said = crate::mail::tell_from_hub(
+        &ctx,
+        &worktree,
+        &from,
+        subject,
+        body,
+        wake,
+        args["chatLine"].as_str(),
+    )?;
+    let told = said.outcome;
     let (note, why) = match &told.reached {
         Reached::Woken => (
             "Woke the worker. Do not wait for a reply, go back to waiting.",
@@ -76,6 +89,9 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     });
     if let Some(why) = why {
         out["wakeNote"] = json!(why);
+    }
+    if let Some(why) = &said.log_warning {
+        out["chatLogWarning"] = json!(crate::transport::wording::exchange_not_logged(why));
     }
     Ok(out)
 }

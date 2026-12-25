@@ -3,7 +3,10 @@ use crate::mail::Message;
 use crate::mail::{NotWoken, Reached};
 use serde_json::{Value, json};
 
-use super::{cwd_param, cwd_property, hub_property, repo_property, resolve_repo};
+use super::{
+    chat_line_property, cwd_param, cwd_property, hub_property, repo_property, resolve_repo,
+    string_key,
+};
 
 pub(super) fn definition() -> Value {
     json!({
@@ -17,6 +20,7 @@ pub(super) fn definition() -> Value {
                 "from": { "type": "string", "description": "Who is sending: your session or worktree name." },
                 "kind": { "type": "string", "description": "report (default) | question | answer | ack | done | draft-cleanup | needs-user | request | next | gate | jules-pr | jules-review" },
                 "wake": { "type": "boolean", "description": "Whether to wake the hub. Defaults to automatic: wakes for actionable messages (reports, answers, done, requests, next, gate, jules-pr, jules-review); delivers without waking for questions, needs-user, ack, or when sending to yourself." },
+                "chatLine": chat_line_property("your"),
                 "repo": repo_property(),
                 "hub": hub_property(),
                 "cwd": cwd_property(),
@@ -27,6 +31,7 @@ pub(super) fn definition() -> Value {
 }
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
+    string_key(args, "chatLine")?;
     let info = resolve_repo(args)?;
     let body = args["body"].as_str().unwrap_or("").trim();
     if body.is_empty() {
@@ -44,7 +49,9 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     };
     let wake = args.get("wake").and_then(|v| v.as_bool());
     let ctx = crate::registry::context_of(info)?;
-    let delivered = crate::mail::deliver_from_worker(&ctx, &message, true, wake)?;
+    let sent =
+        crate::mail::deliver_from_worker(&ctx, &message, true, wake, args["chatLine"].as_str())?;
+    let delivered = sent.outcome;
     let (note, why) = match &delivered.reached {
         Reached::Woken => (
             "Woke the hub; it will pick this up. Do not wait for a reply, go back to your own task.",
@@ -83,6 +90,9 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     });
     if let Some(why) = why {
         out["wakeNote"] = json!(why);
+    }
+    if let Some(why) = &sent.log_warning {
+        out["chatLogWarning"] = json!(crate::transport::wording::exchange_not_logged(why));
     }
     Ok(out)
 }

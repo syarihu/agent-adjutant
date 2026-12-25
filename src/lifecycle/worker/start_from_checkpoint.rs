@@ -172,6 +172,7 @@ pub(super) fn mark_used(
 
 fn request(ctx: &Context, worktree: &Path, saved: &registry::SavedSession) -> StartRequest {
     StartRequest {
+        hand_over: None,
         worktree: worktree.to_string_lossy().to_string(),
         title: saved.title.clone().unwrap_or_default(),
         task: saved.task.clone(),
