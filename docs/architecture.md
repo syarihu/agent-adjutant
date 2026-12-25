@@ -104,7 +104,12 @@ fixtures.
   Only the latest is kept, with a `revision`; the gate keeps its own copy, what the person was shown and
   answered. `task::check_plan_steps` is the one check of its steps, shared with the gate's content check.
   A record's `pickedUp` (optional; `issueUpdatedAt` and the opt-in `cleanupAfterDraft` snapshot) marks a task the watch took up on its own.
-  Only `create` writes it, from `NewTask::picked_up`: there is no flag, no request key and no
+  Automatic cleanup uses a separate `draft-cleanup` message so an older hub cannot interpret
+  it as an approved `done`. The hub checks the PR and records before calling `adj worktree rm`
+  with `--draft-task`. This mode checks the task and open gates across hubs. It holds an exclusive
+  lock on the worktree directory from the empty-outbox check through removal. Delivery takes
+  a shared lock before appending so a message either prevents cleanup or fails to send.
+  Only `create` writes the marker, from `NewTask::picked_up`: there is no flag, no request key and no
   `TaskPatch` field for it, so an update cannot set or clear it. The issue's text (title, body,
   comments), written by others, is not on the record, which the board, `adj task show` and
   `adj task list --json` serialize whole: `create` writes it to `tasks/<slug>/picked-up/<id>.json`

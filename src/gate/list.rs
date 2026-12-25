@@ -82,3 +82,27 @@ pub(crate) fn read_cached_by_name<T>(
 ) -> Option<crate::infra::fs::StampedRead<T>> {
     super::store::read_cached_by_name(&dir(root, slug, shelf), name, margin, project)
 }
+
+/// Task IDs are local to one hub, but a gate elsewhere can name the same worktree.
+pub fn check_draft_cleanup(
+    root: &Path,
+    nwo: &str,
+    slug: &str,
+    task: &str,
+    worktree: &str,
+) -> Result<(), String> {
+    let mut hubs = store::repo_shelves(root, nwo)?;
+    if !hubs.iter().any(|h| h == slug) {
+        hubs.push(slug.to_string());
+    }
+    for hub in hubs {
+        for gate in list_open_strict(root, &hub)? {
+            if (hub == slug && gate.task.as_deref() == Some(task))
+                || crate::infra::paths::same_path(&gate.worktree, worktree)
+            {
+                return Err(format!("gate {} is still open on {hub}", gate.id));
+            }
+        }
+    }
+    Ok(())
+}

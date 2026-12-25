@@ -664,7 +664,9 @@ after §pr and any §review-comments, skip the question below only if all these 
   outstanding request, and `git status --short --untracked-files=all` and
   `git log HEAD --not --remotes` both succeeded and printed nothing.
 
-If all pass, go straight to the ordinary send below. Add `## Draft cleanup` with the diff and
+If all pass, use the send template below **with kind `draft-cleanup` instead of `done`**.
+Never resend it as `done` without the person's approval. Older hubs treat `done` as approved.
+Add `## Draft cleanup` with the diff and
 verify record IDs and the Head, Open must, Read up to (use `none` for no comments or reviews)
 and Review bots lines from "When the hub merges". Never add Ready to merge or mark the PR ready.
 If anything fails (including the strict gate listing) or is unknown, or the hub refuses, keep the worktree, explain why and use
@@ -685,7 +687,7 @@ the person chose cleanup, include `## Cleanup approval` with the question gate I
   `choices`: `[{"id": "cleanup", "label": "Ask for cleanup", "recommended": true}, {"id": "keep", "label": "Keep the worktree"}]`,
   `"quick": true`).
   If they choose to keep it, do not send. What disappears is the results, and that cannot be undone.
-- Send `adjutant_send` with `kind` `done` **once**. `subject` is the conclusion in one line.
+- Send `adjutant_send` **once** with `kind` `done` for an approved request or `draft-cleanup` for the automatic request above. `subject` is the conclusion in one line.
   **Pass this worktree's absolute path as `cwd`** — where the hub goes to remove is decided by the
   `worktree` header that comes from it (the path in the body is for people to read and is not an
   address). Forget it and the place the MCP server runs is recorded as the sender, and the hub sees

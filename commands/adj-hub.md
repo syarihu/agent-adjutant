@@ -195,7 +195,7 @@ heavy collection to a sub-agent.
    | `answer` | a worker (answering the hub's question) | Find the matching `question` by the identifier at the start of `subject`, and resume from Step 2 (§request-file) |
    | `question` | the hub itself (its copy of a report it asked back about and is waiting on) | If the matching `answer` has come, resume. If not, leave it without ack |
    | `needs-user` | the hub itself (waiting on the user's judgement) | Show its content and ask when a person is at this tab |
-   | `done` | a worker (the task is over; please clean up) | §cleanup-one under §cleanup-offer |
+   | `done`, `draft-cleanup` | a worker | §cleanup-one |
    | `next` | a person (the dashboard's 「次を流す」) | §next-slot |
    | `gate` | a person (answering a gate the hub opened) | §gate-answer |
 
@@ -418,7 +418,8 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - `session` → §session-request
 - `file-issue` → §file-issue
 - `gate` whose `## gate` line reads `(dispatch)` → §gate-answer; `(plan)` → §jules-plan-answer; `(relay)` → §jules-review
-- `done` → §cleanup-one (then §next-slot); when your own `adjutant_config` says `merge: "hub"`, §cleanup-one sends it to §hub-merge, which merges the PR first
+- `draft-cleanup` → §cleanup-one (never merge)
+- `done` → §cleanup-one (then §next-slot); `merge: "hub"` routes eligible PRs to §hub-merge first
 - `next` → §next-slot
 - `jules-pr` → §jules-pr
 - `jules-review` → §jules-review
@@ -1417,12 +1418,13 @@ with why), `tasks` set done, `keptTasks` left in `pr`, `taskErrors` and `hooks`.
 <!-- section: cleanup-one -->
 #### Cleaning up one worktree (asked by a worker)
 
-When `kind: done` arrives in the inbox, clean up just that one here. The material for a person to
+When `kind: done` or `kind: draft-cleanup` arrives in the inbox, clean up just that one here. The material for a person to
 read (branch / base branch / result / whether anything is uncommitted or unpushed / task) is in the
 body.
 
-A request with `## Draft cleanup` must only go through the picked-up checks below, never
-to §hub-merge. Missing or ambiguous record or conflicting approval lines: go to 4.
+A `draft-cleanup` header requires `## Draft cleanup` and must only go through the picked-up
+checks below, never to §hub-merge. Reject a Draft cleanup line under any other kind.
+Missing or ambiguous record or conflicting approval lines: go to 4.
 
 **First, whose merge is it?** Read `merge` in your own `adjutant_config` (the repository's entry, with
 `defaults` merged). **But if the task record of the header's worktree (`adj task list --worktree
@@ -1487,6 +1489,10 @@ independently:
      any lookup or read error other than a missing file. Do not rely on `adj outbox` here,
      since it also prints empty on read errors. Use step 2 with all its local safety checks.
      Leave the task in `pr` until the PR is seen merged.
+   - For `draft-cleanup`, append `--draft-task '<task id>'` to the CLI command in step 2.
+     Use the matched task record's ID (refuse a quote), never the body. This checks open
+     gates across hubs and excludes incoming messages through removal. Never fall back to
+     ordinary removal or MCP if the command fails or the flag is unavailable.
 
 2. **Remove the worktree in one call**:
 

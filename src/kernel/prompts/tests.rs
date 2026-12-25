@@ -5312,6 +5312,7 @@ fn draft_cleanup_requires_the_hubs_own_checks() {
         "git status --short",
         "Do not retry automatically",
         "## Draft cleanup",
+        "kind `draft-cleanup` instead of `done`",
     ] {
         assert!(worker.contains(rule), "{rule}");
     }
@@ -5326,6 +5327,7 @@ fn draft_cleanup_requires_the_hubs_own_checks() {
         "adj gate show --id",
         "adj gate list --json --strict",
         "adj task list --strict --worktree",
+        "--draft-task",
         ".claude/adjutant-outbox.md",
         "`isDraft` true",
         "headRefOid",

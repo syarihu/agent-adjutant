@@ -18,6 +18,7 @@ use crate::task;
 /// Request to remove a worktree.
 #[derive(Debug, Clone)]
 pub struct RemoveRequest {
+    pub draft_task: Option<String>,
     pub path: String,
     pub branch: Option<String>,
     pub cwd: Option<PathBuf>,
@@ -146,7 +147,10 @@ pub fn remove(ctx: &Context, request: RemoveRequest) -> Result<RemoveOutcome, St
             force: false,
             confirm: None,
         },
-        CleanUpPolicy::WorktreeRm,
+        request
+            .draft_task
+            .as_deref()
+            .map_or(CleanUpPolicy::WorktreeRm, CleanUpPolicy::Draft),
     )?;
 
     match execution {
@@ -281,6 +285,7 @@ mod tests {
         std::fs::write(wt_path.join("untracked.txt"), "content").unwrap();
 
         let req = RemoveRequest {
+            draft_task: None,
             path: wt_path.to_string_lossy().to_string(),
             branch: None,
             cwd: Some(main.path().to_path_buf()),
@@ -311,6 +316,7 @@ mod tests {
         );
 
         let req = RemoveRequest {
+            draft_task: None,
             path: wt_path.to_string_lossy().to_string(),
             branch: Some("wrong-branch".to_string()),
             cwd: Some(main.path().to_path_buf()),
@@ -343,6 +349,7 @@ mod tests {
         );
 
         let req = RemoveRequest {
+            draft_task: None,
             path: wt_path.to_string_lossy().to_string(),
             branch: None,
             cwd: Some(wt_path.clone()),
@@ -372,6 +379,7 @@ mod tests {
         );
 
         let req = RemoveRequest {
+            draft_task: None,
             path: wt_path.to_string_lossy().to_string(),
             branch: Some("clean-branch".to_string()),
             cwd: Some(main.path().to_path_buf()),
@@ -439,6 +447,7 @@ mod tests {
         let task_id = created.id;
 
         let req = RemoveRequest {
+            draft_task: None,
             path: wt_path.to_string_lossy().to_string(),
             branch: Some("unmerged-branch".to_string()),
             cwd: Some(main.path().to_path_buf()),
@@ -507,6 +516,7 @@ mod tests {
         let outcome = remove(
             &ctx,
             RemoveRequest {
+                draft_task: None,
                 path: wt_path.to_string_lossy().to_string(),
                 branch: None,
                 cwd: Some(main.path().to_path_buf()),
@@ -548,15 +558,29 @@ mod tests {
         )
         .unwrap()
         .task;
-        let RemoveOutcome::Removed(res) = remove(
+        task::update(
             &ctx,
-            RemoveRequest {
-                path: path.to_string_lossy().into_owned(),
-                branch: None,
-                cwd: Some(main.path().to_path_buf()),
+            &created.id,
+            &task::TaskPatch {
+                pr: Some(Some("https://github.com/acme/widget/pull/42".into())),
+                ..Default::default()
             },
+            false,
         )
-        .unwrap() else {
+        .unwrap();
+        let mut request = RemoveRequest {
+            draft_task: Some("wrong-task".into()),
+            path: path.to_string_lossy().into_owned(),
+            branch: None,
+            cwd: Some(main.path().to_path_buf()),
+        };
+        assert!(remove(&ctx, request.clone()).is_err());
+        request.draft_task = Some(created.id.clone());
+        mail::tell(&path, "hub", "wait", "new work").unwrap();
+        assert!(remove(&ctx, request.clone()).is_err());
+        assert!(path.exists());
+        mail::clear_outbox(&path).unwrap();
+        let RemoveOutcome::Removed(res) = remove(&ctx, request).unwrap() else {
             panic!("expected removal")
         };
         assert_eq!(res.kept_tasks, vec![created.id.clone()]);
@@ -588,6 +612,7 @@ mod tests {
         let outcome = remove(
             ctx,
             RemoveRequest {
+                draft_task: None,
                 path: wt_path.to_string_lossy().to_string(),
                 branch: None,
                 cwd: Some(main.to_path_buf()),

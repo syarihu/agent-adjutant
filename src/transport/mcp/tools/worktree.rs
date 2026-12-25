@@ -91,6 +91,7 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
                 return Err("pass `path`: the worktree path to remove".to_string());
             };
             let req = worktree::RemoveRequest {
+                draft_task: None,
                 path: path.to_string(),
                 branch: text_param(args, "branch").map(str::to_string),
                 cwd: cwd_param(args),

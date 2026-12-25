@@ -1709,3 +1709,18 @@ fn unattended_cleanup_needs_a_complete_gate_listing_and_can_check_an_archived_ch
     );
     assert!(get_answered(&ctx.state, slug, "../question").is_err());
 }
+
+#[test]
+fn a_gate_on_another_hub_blocks_draft_cleanup_by_worktree_only() {
+    let (_sandbox, mut ctx) = hub();
+    let own = ctx.repo.slug.clone();
+    let nwo = ctx.repo.nwo.clone();
+    ctx.repo.slug = crate::kernel::identity::slug_for(&nwo, Some("WID-7"));
+    let g = gate(Kind::Question);
+    save(&ctx, Shelf::Open, &g).unwrap();
+    let check = |worktree| {
+        check_draft_cleanup(&ctx.state, &nwo, &own, g.task.as_deref().unwrap(), worktree)
+    };
+    assert!(check("/tmp/another").is_ok());
+    assert!(check(&g.worktree).is_err());
+}

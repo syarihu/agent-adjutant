@@ -116,11 +116,13 @@ impl serde::Serialize for Loss {
 
 /// How branch deletion and task completion are handled upon removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CleanUpPolicy {
-    /// The board's policy: forced removal allowed, branch deleted always, dispatched and pr tasks set done.
+pub enum CleanUpPolicy<'a> {
+    /// The board's policy: forced removal allowed, branch deleted always, finish dispatched and PR tasks except opted-in drafts.
     Board,
-    /// `adj worktree rm` policy: never forced, branch deleted only if merged, pr tasks left in pr if not merged.
+    /// `adj worktree rm` policy: never forced, branch deleted only if merged, keep unmerged PR tasks and opted-in drafts.
     WorktreeRm,
+    /// An unattended request is tied to a single opted-in task of the repository hub.
+    Draft(&'a str),
 }
 
 /// How a clean-up execution came out when nothing refused it outright.
@@ -277,7 +279,7 @@ pub fn clean_up_worktree(
     branch_hint: Option<String>,
     base: Option<String>,
     request: CleanUpRequest,
-    policy: CleanUpPolicy,
+    policy: CleanUpPolicy<'_>,
 ) -> Result<CleanUpExecution, String> {
     let CleanUpRequest { force, confirm } = request;
     let repo = &ctx.repo;
@@ -300,7 +302,12 @@ pub fn clean_up_worktree(
     let hubs = mail::all_repo_hubs(&ctx.state, repo);
     let mut tasks: Vec<(String, task::Task)> = Vec::new();
     for hub in &hubs {
-        for t in task::list(&ctx.state, &hub.slug) {
+        let records = if matches!(policy, CleanUpPolicy::Draft(_)) {
+            task::list_checked(&ctx.state, &hub.slug)?
+        } else {
+            task::list(&ctx.state, &hub.slug)
+        };
+        for t in records {
             if t.worktree
                 .as_deref()
                 .is_some_and(|w| same_path(w, worktree))
@@ -309,6 +316,30 @@ pub fn clean_up_worktree(
             }
         }
     }
+    // Keep the outbox closed to new deliveries until the directory is removed.
+    let _draft_guard = if let CleanUpPolicy::Draft(id) = policy {
+        let mut active = tasks
+            .iter()
+            .filter(|(_, t)| !matches!(t.status, Status::Done | Status::Cancelled));
+        let Some((slug, t)) = active.next() else {
+            return Err("no active draft task".into());
+        };
+        if active.next().is_some()
+            || slug != &repo.slug
+            || t.id != id
+            || t.status != Status::Pr
+            || t.pr.is_none()
+            || !t.picked_up.as_ref().is_some_and(|p| p.cleanup_after_draft)
+            || force
+        {
+            return Err("expected one opted-in PR task for draft cleanup".into());
+        }
+        let guard = mail::guard_empty_outbox(Path::new(worktree))?;
+        crate::gate::check_draft_cleanup(&ctx.state, &repo.nwo, &repo.slug, id, worktree)?;
+        Some(guard)
+    } else {
+        None
+    };
     let is_starting = registry::is_starting(Path::new(worktree), crate::infra::clock::now_secs());
     let task_slices: Vec<task::Task> = tasks.iter().map(|(_, t)| t.clone()).collect();
     let refusals = task_and_session_refusals(&task_slices, is_starting);
@@ -421,6 +452,9 @@ pub fn clean_up_worktree(
         }
         registry::mark_worktree_removing(main, Path::new(worktree))
     })??;
+    if let CleanUpPolicy::Draft(id) = policy {
+        crate::gate::check_draft_cleanup(&ctx.state, &repo.nwo, &repo.slug, id, worktree)?;
+    }
     let removed = remove_worktree(&ctx.state, &repo.main, worktree, force);
     // Released only now, whatever the removal came to.
     drop(removing);
@@ -441,7 +475,7 @@ pub fn clean_up_worktree(
                 kept: None,
             })
         }
-        (CleanUpPolicy::WorktreeRm, Some(name)) => {
+        (CleanUpPolicy::WorktreeRm | CleanUpPolicy::Draft(_), Some(name)) => {
             let is_merged = state.as_ref().and_then(|s| s.merged.merged) == Some(true);
             if is_merged {
                 let deleted = delete_branch(&repo.main, &name);
@@ -491,9 +525,9 @@ pub fn clean_up_worktree(
     {
         // Local ancestry cannot tell us that a draft handed off to another machine was merged.
         // The PR poller finishes it when GitHub confirms the merge.
-        if policy == CleanUpPolicy::WorktreeRm
-            && t.status == Status::Pr
-            && (!is_merged || t.picked_up.as_ref().is_some_and(|p| p.cleanup_after_draft))
+        if t.status == Status::Pr
+            && ((policy != CleanUpPolicy::Board && !is_merged)
+                || t.picked_up.as_ref().is_some_and(|p| p.cleanup_after_draft))
         {
             kept_tasks.push(t.id.clone());
             continue;

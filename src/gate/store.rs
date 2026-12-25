@@ -230,3 +230,22 @@ fn lock_path(dir: &Path, id: &str) -> PathBuf {
 pub(super) fn stamp() -> String {
     crate::infra::clock::utc_stamp(crate::infra::clock::now_secs())
 }
+
+/// Include stopped parent hubs whose open shelf still exists.
+pub(super) fn repo_shelves(root: &Path, nwo: &str) -> Result<Vec<String>, String> {
+    let mut hubs = Vec::new();
+    let entries = match std::fs::read_dir(root.join("gates")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(hubs),
+        result => result.map_err(|e| format!("cannot list gate shelves: {e}"))?,
+    };
+    for entry in entries {
+        let name = entry
+            .map_err(|e| format!("cannot list gate shelves: {e}"))?
+            .file_name();
+        let slug = name.to_string_lossy();
+        if crate::kernel::identity::slug_matches_repo(nwo, &slug) {
+            hubs.push(slug.into_owned());
+        }
+    }
+    Ok(hubs)
+}

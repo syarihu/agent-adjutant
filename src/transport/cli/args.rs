@@ -232,6 +232,9 @@ pub(crate) struct WorktreeLsArgs {
 
 #[derive(Args)]
 pub(crate) struct WorktreeRmArgs {
+    /// Require this opted-in PR task, no pending mail and no open gates across hubs
+    #[arg(long, requires = "branch")]
+    pub(crate) draft_task: Option<String>,
     /// Path to the worktree to remove
     #[arg(long)]
     pub(crate) path: String,
@@ -451,7 +454,7 @@ pub(crate) struct SendArgs {
     /// Who is sending: your session or worktree name
     #[arg(long)]
     pub(crate) from: Option<String>,
-    /// report | question | answer | ack | done | needs-user | request | next | gate
+    /// report | question | answer | ack | done | draft-cleanup | needs-user | request | next | gate
     #[arg(long, default_value = "report")]
     pub(crate) kind: String,
     /// One line stating the conclusion
