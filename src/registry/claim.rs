@@ -41,7 +41,7 @@ pub fn claim_hub(
     // `hubRunner` says by the time it looks.
     let mut other = Map::new();
     if let Some(started_on) = started_on {
-        started_on.write_into(&mut other);
+        started_on.write_launch(&mut other);
     }
     // `terminal` is where this hub runs, so that something outside its tab — the board's stop
     // button — can find its pane without guessing from the pid. Absent for a record written

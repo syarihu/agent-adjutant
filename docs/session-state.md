@@ -490,6 +490,15 @@ existing entries are kept, a rerun changes nothing, and `--remove` takes out onl
   workers and hubs join by that pair. The join can cross a wrapper shell but stops at another
   agent, so a nested `codex exec` in the same worktree cannot take the outer session's place.
   Without a pid the 24-hour fallback still applies.
+- When that ancestor matches `$CODEX_HOME/app-server-daemon/daemon.pid`, the hook ignores
+  its shared pid. For interactive Codex runners (except explicit `--no-daemon`), adjutant
+  prefixes the initial prompt with a fresh `[adjutant-launch <uuid>]` line. It is visible
+  to Codex. The first `UserPromptSubmit` matches it against `codexLaunch` in the live worker
+  or hub record and checks the terminal pid and start time. The ledger then uses that pair,
+  so a surviving daemon cannot keep a closed terminal alive. Later hooks retain the pair.
+  Sub-agent prompts cannot claim a launch. Without a match (including launches before this
+  change), the directory alone never identifies a conversation. Direct Codex processes,
+  including older versions, still join by process ancestry.
 - Codex chooses its own session id. For a matching launch the hook keeps that id in
   `.claude/adjutant-session.talk` (worker) or `sessions/<slug>.talk` (hub). The talk endpoint
   can still read the log after the row goes away. This does not enable resume. A fresh launch

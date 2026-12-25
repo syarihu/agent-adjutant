@@ -333,3 +333,87 @@ fn codex_worker_and_hub_keep_their_own_talk_after_the_rows_end() {
     assert_eq!(worker_talk_id(&tree), None);
     assert_eq!(hub_talk_id(root, slug), None);
 }
+
+#[test]
+fn shared_codex_hooks_follow_the_launch_and_die_with_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let tree = root.join("tree");
+    let slug = "acme-widget";
+    write_json(
+        &root.join("app-server-daemon/daemon.pid"),
+        &json!({"pid":9}),
+    )
+    .unwrap();
+    let launch = |path: &Path, pid, start| {
+        let mut on = StartedOn::from_runner("codex {prompt}");
+        let prompt = on.launch_prompt("start").unwrap();
+        let mut record = json!({"pid":pid,"psStarted":start});
+        on.write_launch(record.as_object_mut().unwrap());
+        write_json(path, &record).unwrap();
+        prompt
+    };
+    let worker = launch(&worker_record_path(&tree), 5, "A");
+    let hub = launch(&hub_record_path(root, slug), 6, "B");
+    let processes = ProcessTable::fixed(Some(HashMap::from([
+        (5, "A".into()),
+        (6, "B".into()),
+        (9, "daemon".into()),
+    ])));
+    let record = |id: &str, hook, sub: bool| {
+        let event = AgentEvent {
+            agent: "codex".into(),
+            session_id: id.into(),
+            hook,
+            pid: Some(9),
+            cwd: Some(tree.to_string_lossy().into_owned()),
+            at: now_secs(),
+            agent_id: sub.then(|| "sub".into()),
+            agent_type: None,
+            summary: None,
+            config_dir: Some(root.to_string_lossy().into_owned()),
+            turn_texts: vec![],
+            prompt_id: None,
+        };
+        record_agent_event_with(root, &event, &processes).unwrap();
+    };
+    let submit = |prompt: &str| HookEvent::UserPromptSubmit {
+        typed: true,
+        prompt: Some(prompt.into()),
+    };
+    for id in ["worker", "hub", "nested"] {
+        record(id, HookEvent::SessionStart, false);
+    }
+    record("nested", submit("start"), false);
+    record("nested", submit(&worker), true);
+    assert!(worker_agent_session(root, &processes, &tree).is_none());
+    record("worker", submit(&worker), false);
+    record("hub", submit(&hub), false);
+    record("worker", HookEvent::PostToolUse, false);
+    record("nested", submit(&worker), false);
+    record("nested", submit(&hub), false);
+    assert_eq!(
+        worker_agent_session(root, &processes, &tree)
+            .unwrap()
+            .session_id,
+        "worker"
+    );
+    assert_eq!(
+        hub_agent_session(root, &processes, slug)
+            .unwrap()
+            .session_id,
+        "hub"
+    );
+    assert_eq!(worker_talk_id(&tree).as_deref(), Some("worker"));
+    assert_eq!(hub_talk_id(root, slug).as_deref(), Some("hub"));
+    let remaining = ProcessTable::fixed(Some(HashMap::from([(9, "daemon".into())])));
+    let rows = agent_sessions_with(root, &remaining).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_id, "nested");
+    assert_eq!(rows[0].pid, None);
+    assert!(agent_session_dead(&rows[0], &remaining, now_secs() + 86401));
+    let mut legacy = rows[0].clone();
+    legacy.pid = Some(9);
+    legacy.ps_started = Some("daemon".into());
+    assert!(agent_session_dead(&legacy, &remaining, now_secs() + 86401));
+}
