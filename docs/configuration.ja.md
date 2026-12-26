@@ -202,7 +202,7 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
 `merge` はリポジトリごと（または `defaults`）に設定します。
 
 - `"person"`（既定）: worker が開いた PR は人がマージします。終わった worker は hub に worktree の片付けを頼み、その依頼は人の返事を待ちます。
-- `"hub"`: hub がマージします。worker が PR の準備ができたと言うと（未対応の `must` の指摘がない、`verify` が通っている、レビュー bot への対応が済んでいる）、片付けの gate を開かずに `done` を送ります。hub は、PR が open で draft でなく、チェックがすべて通り、ベースに対して `CLEAN` で、`done` を送ったあとに何も足されていないときにマージします。マージはマージコミット（`gh pr merge --merge`）で、そのあと worktree を片付けます。hub が判断できないもの（レビューの返事待ち、GitHub が拒むマージ、30 分待ってもチェックが終わらない）は人に任せ、worker が直せるもの（CI の失敗、遅れて来たレビュー）は worker に差し戻します。`"hub"` を選ぶと、worker が自分の PR を（draft で開いたものも）確認なしで ready にすることも許可したことになります。watch が拾ったタスクと `plan-only` のタスクは対象外です。worker のエージェントが ready にする操作を拒んだときは、worker が hub に知らせ、hub が人に伝えます。
+- `"hub"`: hub がマージします。worker が PR の準備ができたと言うと（未対応の `must` の指摘がない、`verify` が通っている、レビュー bot への対応が済んでいる）、片付けの gate を開かずに `done` を送ります。hub は、PR が open で draft でなく、チェックがすべて通り、ベースに対して `CLEAN` で、worker が最後に読んで対応したレビューやコメントのあとに、worker 以外からのレビューやコメントが足されていないときにマージします。マージはマージコミット（`gh pr merge --merge`）で、そのあと worktree を片付けます。hub が判断できないもの（レビューの返事待ち、GitHub が拒むマージ、30 分待ってもチェックが終わらない）は人に任せ、worker が直せるもの（CI の失敗、遅れて来たレビュー）は worker に差し戻します。`"hub"` を選ぶと、worker が自分の PR を（draft で開いたものも）確認なしで ready にすることも許可したことになります。watch が拾ったタスクと `plan-only` のタスクは対象外です。worker のエージェントが ready にする操作を拒んだときは、worker が hub に知らせ、hub が人に伝えます。
 
 `adj worktree add --pr` で引き継いだ PR は、`merge` や `autopilot` の設定にかかわらず人がマージします。これを変える設定はありません。印はこのPCのブランチに付くので、別のPCの hub がその PR を `merge: "hub"` のもとで開いていた場合、そちらの hub は止まりません。
 

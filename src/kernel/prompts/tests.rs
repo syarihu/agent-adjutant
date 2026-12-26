@@ -2216,7 +2216,7 @@ fn the_parent_route_keeps_the_selection_step_s_rules_when_it_skips_the_fetch() {
 /// get from "1. Pick the task" because it deliberately skips that fetch; and the resolved
 /// branch, without which "3. Create the worktree" rebuilds one from `branchPattern` — a
 /// shape Linear's branches do not come in. The worktree path is the fourth: a child
-/// that already has one is offered for `git worktree add -b`, which fails on an
+/// that already has one is offered for `adj worktree add`, which fails on an
 /// existing branch, and on a machine without proctor nothing checks first.
 #[test]
 fn a_row_handed_to_the_claim_step_travels_whole_rather_than_column_by_column() {
@@ -2251,7 +2251,7 @@ fn a_row_handed_to_the_claim_step_travels_whole_rather_than_column_by_column() {
         "a child that is already under way is sent to create a worktree: {startup}"
     );
     assert!(
-        flowed.contains("do not run `git worktree add -b`"),
+        flowed.contains("do not run `adj worktree add`"),
         "nothing says which command must not run on an existing branch: {startup}"
     );
     assert!(
@@ -2877,7 +2877,7 @@ fn a_filed_issue_s_board_item_is_found_by_its_repository_and_number() {
         "the lookup is not addressed by the repo the issue was filed into: {claim}"
     );
     assert!(
-        flowed.contains("select(.project.number == <projectNumber>)"),
+        flowed.contains("select(.project.id == \"<projectFields.projectId>\")"),
         "the lookup does not pick the item on this board: {claim}"
     );
     // Zero was already handled; several went through as one `--id`.
@@ -3888,11 +3888,11 @@ fn a_request_from_the_form_is_read_and_confirmed_before_anything_starts() {
         "{answers}"
     );
     assert!(answers.contains("§board-request"), "{answers}");
-    let table = hub
+    let line = hub
         .lines()
-        .find(|l| l.trim_start().starts_with("| `request` |"))
+        .find(|l| l.starts_with("- `request` →"))
         .unwrap();
-    assert!(!table.contains("from Step 2"), "{table}");
+    assert!(!line.contains("from Step 2"), "{line}");
 }
 
 /// A free slot is filled from `adj task next`, not by re-deriving its rule from a listing.
@@ -4371,7 +4371,7 @@ fn a_failed_lookup_in_the_parent_task_collection_must_not_read_as_none() {
         "the start path does not fail closed when a fresh lookup still fails: {startup}"
     );
     // A `?` carried over from the old row would reach the claim as the item id or
-    // `git worktree add -b` as the branch, so the re-fetch takes those columns too.
+    // `adj worktree add --branch` as the branch, so the re-fetch takes those columns too.
     assert!(
         startup_flowed.contains("A column the old row carried as `?` is not carried"),
         "the start path carries a `?` item or branch from the old row: {startup}"
@@ -5399,5 +5399,132 @@ fn draft_cleanup_requires_the_hubs_own_checks() {
         "until seen merged",
     ] {
         assert!(cleanup.contains(rule), "{rule}");
+    }
+}
+
+/// `--branches` also lists what other worktrees have not pushed, so a finished worker would
+/// read their commits as its own and never ask for cleanup.
+#[test]
+fn unpushed_commits_are_looked_for_on_this_branch_only() {
+    for prompt in &PROMPTS {
+        assert!(
+            !prompt.raw_content.contains("--branches --not --remotes"),
+            "{}: counts other worktrees' commits",
+            prompt.name
+        );
+    }
+    // The draft cleanup, the ordinary cleanup and the hub merge each check for themselves.
+    let done = part("adj-worker", "done");
+    assert_eq!(
+        done.matches("`git log HEAD --not --remotes`").count(),
+        3,
+        "{done}"
+    );
+}
+
+/// `git worktree add` by hand skips the base check and `postCreate` that `adj worktree add` has.
+#[test]
+fn no_procedure_adds_a_worktree_with_git_itself() {
+    for prompt in &PROMPTS {
+        assert!(
+            !flow(prompt.raw_content).contains("git worktree add -b"),
+            "{}: adds a worktree by hand",
+            prompt.name
+        );
+    }
+}
+
+/// `adj worktree add` has already run `postCreate`, so telling the hub to run it does it twice.
+#[test]
+fn a_session_request_does_not_run_post_create_again() {
+    let session = part("adj-hub", "session-request");
+    assert!(!session.contains("postCreate"), "{session}");
+    // `adj jules prepare` does not run it, so the switch to a worker still has to.
+    let switch = part("adj-hub", "jules-to-worker");
+    assert!(switch.contains("Run the config's `postCreate`"), "{switch}");
+}
+
+/// Two owners' boards can share a number, so the number alone moves the other board's item.
+#[test]
+fn a_board_item_is_never_selected_by_project_number_alone() {
+    let claim = flow(&part("adj-hub", "claim"));
+    assert!(claim.contains("project { id }"), "{claim}");
+    assert!(!claim.contains(".project.number"), "{claim}");
+
+    let sources = flow(&part("adj-hub", "task-sources"));
+    for needle in [
+        "project { number owner { ... on User { login } ... on Organization { login } } }",
+        "select(.project.number == <projectNumber> and (.project.owner.login // \"\" | ascii_downcase) == (\"<projectOwner>\" | ascii_downcase))",
+    ] {
+        assert!(sources.contains(needle), "lacks {needle}: {sources}");
+    }
+}
+
+/// With `none` / `plan-only` there may be nobody to answer, so a report that asks first stops
+/// a task that was told to run unattended.
+#[test]
+fn a_bug_report_is_not_asked_about_when_the_task_runs_unattended() {
+    let report = find("adj-report").unwrap().raw_content;
+    assert!(
+        flow(report).contains("from its \"Task\" line down to its \"Stop at\" line"),
+        "the report does not read the brief as far as Stop at"
+    );
+    let ask = flow(&between(report, "### 3. ", "### 4. "));
+    before(
+        &ask,
+        "When the brief's Stop at is `none` or `plan-only`, skip this step",
+        "`AskUserQuestion`",
+    );
+    assert!(ask.contains("leave `## Scope` out"), "{ask}");
+
+    let core = parts(find("adj-worker").unwrap()).0;
+    let row = core
+        .lines()
+        .find(|l| l.starts_with("| A bug outside the task (`adj-report`)"))
+        .expect("the Stop at table has no row for a bug report");
+    assert!(
+        row.contains("unasked")
+            && row.contains("`## Scope` left out")
+            && row.contains("| Same as `none`. |"),
+        "{row}"
+    );
+}
+
+/// A second table of kinds in the hub's core drifts from the index, and a kind missing from
+/// the one list left is a message nothing handles.
+#[test]
+fn the_hub_core_lists_the_inbox_kinds_once() {
+    let core = parts(find("adj-hub").unwrap()).0;
+    assert!(!core.contains("| `kind` |"), "a second kind table");
+    let index = between(
+        core,
+        "### A message in the inbox (`kind`)",
+        "### What you are about to do",
+    );
+    for kind in [
+        "report",
+        "answer",
+        "question",
+        "request",
+        "session",
+        "file-issue",
+        "gate",
+        "draft-cleanup",
+        "done",
+        "next",
+        "needs-user",
+        "jules-pr",
+        "jules-review",
+        "watch",
+    ] {
+        // Before the arrow: another kind's entry may mention this one after it.
+        assert!(
+            index
+                .lines()
+                .filter(|l| l.starts_with('-'))
+                .filter_map(|l| l.split_once('→'))
+                .any(|(entry, _)| entry.contains(&format!("`{kind}`"))),
+            "the index has no line for {kind}: {index}"
+        );
     }
 }

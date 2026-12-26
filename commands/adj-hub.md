@@ -182,22 +182,9 @@ heavy collection to a sub-agent.
    not the Dashboard but the parent task collection** (§parent-hub, §parent-list). The
    repository-wide list is not that hub's business. If it does not match, it stays the Dashboard.
    Whether to collect is decided the same way for both, and both take this one slot at startup.
-4. **Empty the inbox.** Sort what is waiting in Context's `adjutant_pending` by `kind`. When one is
-   done, clear its name with `adjutant_pending` `action: ack` (it moves to `read/`, so it is not
-   processed twice):
-
-   | `kind` | Written by | What the hub does |
-   | --- | --- | --- |
-   | `report` | a worker | Run §request-read from Step 0 |
-   | `request` | a person (the dashboard, or a session through `adjutant_request`) | Run §board-request (it says where to start) |
-   | `session` | a person (the dashboard's session start) | §session-request |
-   | `file-issue` | a person (the dashboard, linking a running session to a new task) | §file-issue |
-   | `answer` | a worker (answering the hub's question) | Find the matching `question` by the identifier at the start of `subject`, and resume from Step 2 (§request-file) |
-   | `question` | the hub itself (its copy of a report it asked back about and is waiting on) | If the matching `answer` has come, resume. If not, leave it without ack |
-   | `needs-user` | the hub, a worker (§ready-refused) | Show its content and ask when a person is at this tab |
-   | `done`, `draft-cleanup` | a worker | §cleanup-one |
-   | `next` | a person (the dashboard's 「次を流す」) | §next-slot |
-   | `gate` | a person (answering a gate the hub opened) | §gate-answer |
+4. **Empty the inbox.** Sort what is waiting in Context's `adjutant_pending` by `kind`, as "A
+   message in the inbox (`kind`)" in the Index of triggers says. When one is done, clear its name with
+   `adjutant_pending` `action: ack` (it moves to `read/`, so it is not processed twice).
 
    **Pairs are matched by the identifier at the start of `subject`.** When the hub asks back, it
    shapes `subject` as `[question {YYYYMMDD-HHMMSS}] …` and writes the same string into the
@@ -409,16 +396,21 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 
 ### A message in the inbox (`kind`)
 
-- `report` → §request-read (a body with `## Kind split` → §split-request)
-- `answer` (to a `[question {id}]` you asked) → §request-read, then §request-file from Step 2
-- `request` → §board-request
-- `session` → §session-request
-- `file-issue` → §file-issue
-- `gate` whose `## gate` line reads `(dispatch)` → §gate-answer; `(plan)` → §jules-plan-answer; `(relay)` → §jules-review
-- `draft-cleanup` → §cleanup-one (never merge)
-- `done` → §cleanup-one (then §next-slot); `merge: "hub"` routes eligible PRs to §hub-merge first
-- `next` → §next-slot
-- worker's `needs-user` → §ready-refused
+- `report` → §request-read from Step 0 (a body with `## Kind split` → §split-request)
+- `answer` (to a `[question {id}]` you asked) → match its `question` by the identifier at the start of
+  `subject`; §request-read, then §request-file from Step 2
+- `question` (your own copy of what you asked back about) → resume if the matching `answer` has come;
+  if not, leave it without ack
+- `request` → §board-request (it says where to start); from a person, through the dashboard or a
+  session's `adjutant_request`
+- `session` → §session-request; from the dashboard's session start
+- `file-issue` → §file-issue; from the dashboard, linking a running session to a new task
+- `gate` (a person's answer to a gate you opened) whose `## gate` line reads `(dispatch)` → §gate-answer; `(plan)` → §jules-plan-answer; `(relay)` → §jules-review
+- `draft-cleanup` → §cleanup-one (never merge); from a worker
+- `done` (from a worker) → §cleanup-one (then §next-slot); `merge: "hub"` routes eligible PRs to §hub-merge first
+- `next` → §next-slot; from the dashboard's 「次を流す」
+- worker's `needs-user` → §ready-refused when it has `## Refused`; any other `needs-user` → show
+  its content and ask when a person is at this tab
 - `jules-pr` → §jules-pr
 - `jules-review` → §jules-review
 - `watch` message, or a person asks to watch a repository → §watch
@@ -709,7 +701,7 @@ it" comes from this row here**:
   `adjutant work` names the tab from through `--task`, so the title is never written on a command
   line. step 1 of §start-worker saying "the title is held by §pick-task" is about
   that route, and **this route does not pass through it**.
-- **The resolved branch** (`branch`) — this value is what goes to `git worktree add -b`, and **it is
+- **The resolved branch** (`branch`) — this value is what goes to `adj worktree add --branch`, and **it is
   not fetched again in §worktree**. That step builds it from `branchPattern`, but a
   `linear` branch is `gitBranchName` and does not come from a pattern (§task-sources `linear`). The
   path for its location may come from the conventions (§proctor or `adj worktree-path`) — only the
@@ -743,20 +735,20 @@ has to be done here yourself:
   same as §claim.
 - **Do not create a worktree for a row that has already started.** When a row under "in progress" or
   "held by others" is named, look at the machine row's `worktree` path and `prState`. **If the path
-  is filled in, do not run `git worktree add -b`** — it fails on a branch that already exists. Use
+  is filled in, do not run `adj worktree add`** — it refuses an existing path or local branch. Use
   that worktree as it is and hand it to step 4 of §existing-worktree (start a
   worker, or open it in the IDE). With proctor installed, the start of §worktree
-  notices, but **on a machine without it nobody is looking**. **For a row whose `prState` is `OPEN`
-  but which has no worktree**, growing one with `-b` makes something other than that PR's branch, so
-  go to §take-over-pr instead.
+  notices; **on a machine without it only that refusal does**. **For a row whose `prState` is `OPEN`
+  but which has no worktree**, `adj worktree add` without `--pr` refuses an origin branch with
+  commits the base lacks, so go to §take-over-pr instead.
 - **A row whose `prState` is `MERGED` or `CLOSED` and which has no worktree, wherever it is
   listed** (a `MERGED` one under "done", a `CLOSED` one under "next candidates" too), starts only
   once its branch is gone from the remote: run `git fetch --prune origin`, and if it fails, say so
   and stop (with no fetch, an empty answer below says nothing); then `git branch -r --list
-  'origin/{branch}'` must print nothing. If it prints the branch, `-b` cuts a branch of the same
-  name from the base, with a history the remote one does not share, and the worker's push is
-  refused (or, forced, overwrites the old PR's commits); say so and stop, and let the person delete
-  the remote branch or name another. **This stop is about the branch, not the PR**: GitHub keeps
+  'origin/{branch}'` must print nothing. If it prints the branch, say so and stop, and let the
+  person delete the remote branch or name another: `adj worktree add` refuses one with commits the
+  base lacks, but not one the base fully contains.
+  **This stop is about the branch, not the PR**: GitHub keeps
   the branch of a PR closed without merging, so it is common, and it is the branch that clashes.
   With the branch gone, a `MERGED` row is done: if a person names it, say which PR merged it and
   confirm once before starting it again (it may be follow-up work). A `CLOSED` row does not stop
@@ -771,7 +763,7 @@ has to be done here yourself:
   failed and stop: do not start it; the person can name it again once the lookup works (fail closed,
   the same as the parent lookup in §parent-foreign-key). A column the old row
   carried as `?` is not carried: `item` and `branch` are taken from the fresh row too, since a `?`
-  there would reach §claim as the item id or `git worktree add -b` as the branch. The same
+  there would reach §claim as the item id or `adj worktree add --branch` as the branch. The same
   holds for the fresh row a stale listing is re-fetched into: a fresh row with `?` left in any
   column stops here too. A fresh row that does read is matched as usual against the bullets here.
 - **Ask which route.** Ask "leave it to a worker / worktree only" with `AskUserQuestion` — the end of
@@ -1785,7 +1777,7 @@ for one board), a task offered from another source may sit on the failed one too
 the source with `projectFields`), so before §claim always fetch the chosen task directly, and stop
 if that fails. For the `github` family that is `gh issue view` with `id` in `--json`, then one
 `nodes(ids:)` for that id with its `projectItems` and their Status (the query in §task-sources
-`github-project`, but without its `select(.project.number == ...)` and `[0]`, so that every board's item comes
+`github-project`, but without its `select(...)` and `[0]`, so that every board's item comes
 back), whether or not the item id is needed. Read its status on every board it is on
 (all of its `projectItems`, not only the item of the source the row came from), and if any of those
 boards that has `projectFields` shows it in progress, do not start it. If the worktree
@@ -1845,12 +1837,14 @@ Everything here uses **the selected task's own source**, not the repo's first on
   **For a selected task the item id is already at hand** — the fetch in §pick-task returns
   `projectItems.nodes.id`. Do not fetch it twice. **Only for a new issue the hub filed** is it not at
   hand, so fetch it once there, by asking the issue for its items — addressed by the repo it was
-  filed into and its number:
+  filed into and its number. Pick the item by the board's project id, not its number (two owners'
+  boards can share a number). Unless the source omits `projectFields` or `inProgressOptionId` on
+  purpose (the status update is then skipped, below), look a missing `projectId` up first (below):
 
   ```bash
   gh api graphql -f query='{ repository(owner: "<owner>", name: "<name>") {
-    issue(number: <n>) { projectItems(first: 20) { nodes { id project { number } } } } } }' \
-    --jq '.data.repository.issue.projectItems.nodes[] | select(.project.number == <projectNumber>) | .id'
+    issue(number: <n>) { projectItems(first: 20) { nodes { id project { id } } } } } }' \
+    --jq '.data.repository.issue.projectItems.nodes[] | select(.project.id == "<projectFields.projectId>") | .id'
   ```
 
   `<owner>/<name>` is the repo the issue was filed into, not `projectOwner`. A board holds issues
@@ -2924,10 +2918,8 @@ with no open point skips the gate: "When `autopilot` is on").
   skip it as §claim says), move it to In Progress once `adjutant work`
   in §worker-spawn has exited 0 (not on exit 3: the task is still queued), and only while the record
   has no `pr` (a resumed worker's issue may already be In Review: do not move it back). The item id is not at hand, so
-  look it up as §claim does for a new issue the hub filed, by the issue's own repo and number, but ask
-  for `project { id }` and keep only the item whose project id is `projectFields.projectId` (two owners'
-  boards can share a number); then `item-edit`. Zero or several ids: skip the status update and say which
-  issue in `--note`.
+  look it up as §claim does for a new issue the hub filed, by the issue's own repo and number; then
+  `item-edit`. Zero or several ids: skip the status update and say which issue in `--note`.
 - **A record with `worktree` written was queued waiting for a slot** (exit code 3 in §worker-spawn). If the
   worktree and the brief are still there, run only the `adjutant work` of §worker-spawn. If the worktree is gone,
   create it again (with `takenOver` or a `pr`, by §take-over-pr).
@@ -2956,7 +2948,7 @@ made or picked there and the session is told; that is not the hub's step.
    which prints `name`, `branch`, `path` and `main` for the first of `{name}`, `{name}-2`, `{name}-3`…
    that nothing holds yet. Use `branch` and `path` from that answer as they are, even where proctor is
    installed (it does not know a task-less name is free). The branching point is the usual one
-   ("Base branch", the config's `baseBranch`). Then run the config's `postCreate` commands.
+   ("Base branch", the config's `baseBranch`).
    The name is already checked for a safe charset where it came in, so it may be put on a command line;
    the instruction may not.
 2. **Write the brief.** Write the instruction verbatim (or `-`, when there is none) to
@@ -3472,10 +3464,13 @@ old `repository(owner, name) { ... }` form could not do:
 ```bash
 gh api graphql -f query="{ nodes(ids: [$idlist]) { ... on Issue {
   number title url repository { nameWithOwner }
-  projectItems(first: 10) { nodes { id project { number }
+  projectItems(first: 10) { nodes { id
+    project { number owner { ... on User { login } ... on Organization { login } } }
     fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }" \
   --jq '.data.nodes[] | . as $i
-        | ([$i.projectItems.nodes[] | select(.project.number == <projectNumber>)][0]) as $it
+        | ([$i.projectItems.nodes[] | select(.project.number == <projectNumber>
+            and (.project.owner.login // "" | ascii_downcase)
+              == ("<projectOwner>" | ascii_downcase))][0]) as $it
         | {identifier: "\($i.repository.nameWithOwner)#\($i.number)", title: $i.title, url: $i.url, status: ($it.fieldValueByName.name // "N/A"), item: ($it.id // "no-item")}'
 ```
 
