@@ -240,7 +240,7 @@ fn slot_for(template: &str, agent: Option<String>) -> ModelSlot {
 pub fn program_word(template: &str) -> Option<(Range<usize>, String)> {
     shell_words(template)
         .into_iter()
-        .find(|(_, word)| word != "env" && !word.contains('=') && !agent_name(word).is_empty())
+        .find(|(_, word)| !word.contains('=') && !matches!(agent_name(word).as_str(), "" | "env"))
         .map(|(span, word)| (span, agent_name(&word)))
 }
 
@@ -307,6 +307,16 @@ impl AgentCommand {
             None => wants_settings(&self.template),
         };
         !passed && wanted
+    }
+
+    /// Whether the command names an MCP config of its own, whose servers are then the ones that
+    /// count or are added to the person's.
+    pub fn names_mcp_config(&self) -> bool {
+        let names = |word: &str| word == "--mcp-config" || word.starts_with("--mcp-config=");
+        shell_words(&self.template)
+            .iter()
+            .any(|(_, word)| names(word))
+            || self.args.iter().any(|arg| names(arg))
     }
 
     /// Whether starting this command records a session id.

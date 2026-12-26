@@ -501,6 +501,7 @@ pub fn agent_finding(
                     format!("run `{}` to see what it says", login(program, "status"))
                 }
                 AgentCheckId::Program => "check that it is on that PATH".to_string(),
+                AgentCheckId::Mcp => "check that adjutant is among its MCP servers".to_string(),
                 _ => "look at the file".to_string(),
             }),
         ),

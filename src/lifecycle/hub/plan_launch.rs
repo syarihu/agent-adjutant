@@ -152,8 +152,10 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
         agent_name.as_deref(),
     );
     // Saved with a fresh session, so that a resume runs on it whatever the entry says by then.
+    // One written into the command, or typed after `--`, counts as well: the last one is used.
     if resumed.is_none() && agent_command.name.is_some() {
-        started_on.model = model.clone();
+        let typed = crate::infra::template::sh_join(&request.extra);
+        started_on.model = runner::model_from_runner(&format!("{} {typed}", started_on.runner));
     }
     let prompt = started_on.launch_prompt(if resumed.is_some() {
         resume_prompt

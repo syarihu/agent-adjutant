@@ -311,3 +311,21 @@ fn agys_hooks_under_a_switched_off_entry_are_missing() {
     let (checks, _) = machine.check(&settings, &[legacy(Role::Worker, "agy -i {prompt}")]);
     assert_eq!(found(&checks[0], AgentCheckId::Hooks), Some(&Found::No));
 }
+
+#[test]
+fn an_mcp_config_of_the_commands_own_leaves_the_registration_untold() {
+    let settings = settings(json!({}));
+    for template in [
+        "claude --strict-mcp-config --mcp-config /team/mcp.json {prompt}",
+        "claude --mcp-config=/team/mcp.json {prompt}",
+    ] {
+        let (checks, _) = Machine::new().check(&settings, &[legacy(Role::Worker, template)]);
+        assert!(
+            matches!(
+                found(&checks[0], AgentCheckId::Mcp),
+                Some(Found::CannotTell(_))
+            ),
+            "{template}"
+        );
+    }
+}

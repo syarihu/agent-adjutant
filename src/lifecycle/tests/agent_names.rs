@@ -464,6 +464,39 @@ fn a_hub_is_resumed_on_the_model_it_was_started_on() {
 }
 
 #[test]
+fn a_model_written_into_the_hub_command_or_typed_is_the_one_saved() {
+    let _sandbox = Sandbox::new(
+        r#"{"repos": {}, "defaults": {"agents": {
+            "claude": {"hubRunner": "claude -n {name} --model haiku --session-id {sessionId} {prompt}",
+                       "hubResumeRunner": "claude -n {name} --resume {sessionId} {prompt}"},
+            "plain": {"runner": "claude {prompt}",
+                      "hubRunner": "/usr/bin/env A=b claude -n {name} {prompt}"}}}}"#,
+    );
+    let ctx = hub_ctx();
+    let launch = hub_launch(&ctx, HubStart::New, "claude").unwrap();
+    assert_eq!(launch.started_on.model.as_deref(), Some("haiku"));
+
+    let request = hub::HubRequest {
+        start: HubStart::New,
+        dashboard: None,
+        extra: vec!["--model".to_string(), "opus".to_string()],
+    };
+    for (name, program) in [("claude", "claude"), ("plain", "claude")] {
+        let hub::Planned::Launch(launch) = hub::plan_launch_as(&ctx, &request, name).unwrap()
+        else {
+            panic!("nothing runs here");
+        };
+        assert_eq!(launch.started_on.model.as_deref(), Some("opus"), "{name}");
+        assert_eq!(launch.started_on.agent, program);
+        assert!(
+            launch.command.contains(" --settings "),
+            "{}",
+            launch.command
+        );
+    }
+}
+
+#[test]
 fn a_hub_of_a_runner_of_ones_own_saves_no_model() {
     let _sandbox = Sandbox::new(
         r#"{"repos": {}, "defaults": {

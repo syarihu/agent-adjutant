@@ -227,6 +227,7 @@ fn check_one(
             };
         let assigned = plain.as_ref().map_or(&[][..], |p| p.assigned.as_slice());
         let seen = Seen {
+            own_mcp: known.name == "claude" && command.names_mcp_config(),
             found,
             elsewhere,
             assigned,
@@ -250,6 +251,8 @@ fn check_one(
 
 /// What the command and `agentEnv` showed of the program before it is looked into.
 struct Seen<'a> {
+    /// The command names an MCP config beside the person's own.
+    own_mcp: bool,
     /// The program word, when it is there.
     found: Option<&'a str>,
     /// Another config directory is named for it.
@@ -267,6 +270,7 @@ fn look(
     findings: &mut Vec<AgentFinding>,
 ) {
     let Seen {
+        own_mcp,
         found,
         elsewhere,
         assigned,
@@ -343,6 +347,8 @@ fn look(
     }
     let answer = if elsewhere {
         Found::OtherConfigDir
+    } else if own_mcp {
+        Found::CannotTell("the command names an MCP config of its own".to_string())
     } else {
         let path = Some(mcp.clone());
         match registered(&path, |text| match known.name {
