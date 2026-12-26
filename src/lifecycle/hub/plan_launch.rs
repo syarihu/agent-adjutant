@@ -1,6 +1,6 @@
 use super::{HubStart, asked_session, hub_env, own_hub_runner_refusal};
 use crate::kernel::agents::{self, Role};
-use crate::kernel::runner;
+use crate::kernel::runner::{self, AgentCommand};
 use crate::lifecycle::{Hooks, agent_hooks_for, resume_command_for};
 use crate::registry::{self, Context};
 
@@ -33,6 +33,9 @@ pub struct Launch {
     pub hooks: Hooks,
     /// The agent and runner template this hub is launched from.
     pub started_on: registry::StartedOn,
+    /// What the line was made from, with what was typed after `--` among its arguments: for the
+    /// check of what the agent is missing.
+    pub checked: AgentCommand,
 }
 
 /// What a plain `adj hub` made of the session it had, for the caller to say.
@@ -155,7 +158,8 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
     // One written into the command, or typed after `--`, counts as well: the last one is used.
     if resumed.is_none() && agent_command.name.is_some() {
         let typed = crate::infra::template::sh_join(&request.extra);
-        started_on.model = runner::model_from_runner(&format!("{} {typed}", started_on.runner));
+        started_on.model = runner::model_from_runner(&format!("{} {typed}", started_on.runner))
+            .or_else(|| model.clone());
     }
     let prompt = started_on.launch_prompt(if resumed.is_some() {
         resume_prompt
@@ -176,7 +180,10 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
             crate::infra::template::sh_join(&request.extra)
         );
     }
+    let mut checked = agent_command;
+    checked.args.extend(request.extra.iter().cloned());
     Ok(Planned::Launch(Launch {
+        checked,
         command,
         session,
         resumed,

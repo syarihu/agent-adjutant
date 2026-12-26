@@ -525,7 +525,7 @@ pub fn agent_finding(
                 ),
                 AgentCheckId::Mcp => (
                     format!(
-                        "the adjutant MCP server is not registered in {at}, so it has no adjutant_* tools"
+                        "the adjutant MCP server is not registered in {at}; unless the repository or a plugin adds it, there are no adjutant_* tools"
                     ),
                     match program {
                         "claude" => "adjutant install-mcp".to_string(),

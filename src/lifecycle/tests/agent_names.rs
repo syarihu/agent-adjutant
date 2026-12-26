@@ -470,7 +470,9 @@ fn a_model_written_into_the_hub_command_or_typed_is_the_one_saved() {
             "claude": {"hubRunner": "claude -n {name} --model haiku --session-id {sessionId} {prompt}",
                        "hubResumeRunner": "claude -n {name} --resume {sessionId} {prompt}"},
             "plain": {"runner": "claude {prompt}",
-                      "hubRunner": "/usr/bin/env A=b claude -n {name} {prompt}"}}}}"#,
+                      "hubRunner": "/usr/bin/env A=b claude -n {name} {prompt}"},
+            "wrapped": {"runner": "wrapper {prompt}", "model": "sonnet",
+                        "hubRunner": "wrapper --profile {model} {prompt}"}}}}"#,
     );
     let ctx = hub_ctx();
     let launch = hub_launch(&ctx, HubStart::New, "claude").unwrap();
@@ -481,6 +483,14 @@ fn a_model_written_into_the_hub_command_or_typed_is_the_one_saved() {
         dashboard: None,
         extra: vec!["--model".to_string(), "opus".to_string()],
     };
+    // A wrapper takes the entry's model by an option of its own.
+    let launch = hub_launch(&ctx, HubStart::New, "wrapped").unwrap();
+    assert!(
+        launch.command.contains("--profile sonnet"),
+        "{}",
+        launch.command
+    );
+    assert_eq!(launch.started_on.model.as_deref(), Some("sonnet"));
     for (name, program) in [("claude", "claude"), ("plain", "claude")] {
         let hub::Planned::Launch(launch) = hub::plan_launch_as(&ctx, &request, name).unwrap()
         else {
@@ -488,6 +498,7 @@ fn a_model_written_into_the_hub_command_or_typed_is_the_one_saved() {
         };
         assert_eq!(launch.started_on.model.as_deref(), Some("opus"), "{name}");
         assert_eq!(launch.started_on.agent, program);
+        assert!(launch.checked.args.ends_with(&request.extra));
         assert!(
             launch.command.contains(" --settings "),
             "{}",

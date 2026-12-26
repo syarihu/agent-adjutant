@@ -2,7 +2,6 @@ use super::args::{HubArgs, HubCloseArgs, HubStopArgs};
 use super::worker::say_agent_problems;
 use super::*;
 use crate::kernel::agents::Role;
-use crate::kernel::runner::AgentCommand;
 use crate::lifecycle::Hooks;
 use crate::lifecycle::hub::{
     AutoResume, Claimed, HubRequest, Planned, Skip, TabOutcome, claim_launch, ensure_home,
@@ -148,9 +147,7 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
     }
 
     // Before the agent takes over the terminal. A hub that is already running returned above.
-    let mut checked = AgentCommand::legacy(&launch.started_on.runner, "hubRunner");
-    checked.name = launch.started_on.agent_name.clone();
-    say_agent_problems(&ctx.settings, Role::Hub, checked, dry_run);
+    say_agent_problems(&ctx.settings, Role::Hub, launch.checked.clone(), dry_run);
 
     // Only past the dry run: claiming the record is a write, and a dry run that cleared a
     // live hub's registration would make that hub permanently unreachable — nothing then

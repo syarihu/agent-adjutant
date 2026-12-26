@@ -329,3 +329,16 @@ fn an_mcp_config_of_the_commands_own_leaves_the_registration_untold() {
         );
     }
 }
+
+#[test]
+fn a_hub_with_an_mcp_config_or_settings_of_its_own_is_reported_apart_from_the_worker() {
+    for args in [
+        ["--mcp-config", "/team/mcp.json"],
+        ["--settings", "/team/s.json"],
+    ] {
+        let settings = settings(json!({"agents": {"claude": {"hubArgs": args}}}));
+        let (checks, _) = Machine::new().check(&settings, &default_agents(&settings));
+        assert_eq!(checks.len(), 2, "{args:?}");
+        assert_eq!(found(&checks[0], AgentCheckId::Mcp), Some(&Found::No));
+    }
+}

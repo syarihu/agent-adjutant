@@ -164,6 +164,8 @@ pub fn check_agents_with(
                 && runner::plain_program(&other.template)
                     == runner::plain_program(&command.template)
                 && other.program() == command.program()
+                && other.names_mcp_config() == command.names_mcp_config()
+                && other.wants_settings() == command.wants_settings()
         });
         match same {
             Some((_, roles)) => roles.push(*role),
