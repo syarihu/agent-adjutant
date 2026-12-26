@@ -4,8 +4,8 @@ use crate::mail::{NotWoken, Reached};
 use serde_json::{Value, json};
 
 use super::{
-    chat_line_property, cwd_param, cwd_property, hub_property, repo_property, resolve_repo,
-    string_key,
+    bool_param, chat_line_property, cwd_param, cwd_property, hub_property, repo_property,
+    resolve_repo, string_key,
 };
 
 pub(super) fn definition() -> Value {
@@ -31,7 +31,10 @@ pub(super) fn definition() -> Value {
 }
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
-    string_key(args, "chatLine")?;
+    for key in ["body", "subject", "from", "kind", "chatLine"] {
+        string_key(args, key)?;
+    }
+    let wake = bool_param(args, "wake")?;
     let info = resolve_repo(args)?;
     let body = args["body"].as_str().unwrap_or("").trim();
     if body.is_empty() {
@@ -47,7 +50,6 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
         subject: args["subject"].as_str().unwrap_or("").to_string(),
         body: body.to_string(),
     };
-    let wake = args.get("wake").and_then(|v| v.as_bool());
     let ctx = crate::registry::context_of(info)?;
     let sent =
         crate::mail::deliver_from_worker(&ctx, &message, true, wake, args["chatLine"].as_str())?;

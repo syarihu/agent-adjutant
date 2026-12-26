@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::text_param;
+use super::{string_key, text_param};
 
 pub(super) fn definition() -> Value {
     json!({
@@ -18,6 +18,9 @@ pub(super) fn definition() -> Value {
 }
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
+    for key in ["board", "id"] {
+        string_key(args, key)?;
+    }
     let board = text_param(args, "board").ok_or("a gate is found by its board: pass `board`")?;
     let id = text_param(args, "id").ok_or("a gate needs an id")?;
     let root = crate::registry::state_root(None);

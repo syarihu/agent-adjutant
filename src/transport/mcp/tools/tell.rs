@@ -3,7 +3,8 @@ use crate::transport::wording::{WORKER_NOT_RUNNING, WORKER_RUNNING};
 use serde_json::{Value, json};
 
 use super::{
-    chat_line_property, cwd_property, hub_property, repo_property, resolve_repo, string_key,
+    bool_param, chat_line_property, cwd_property, hub_property, repo_property, resolve_repo,
+    string_key,
 };
 
 pub(super) fn definition() -> Value {
@@ -30,13 +31,11 @@ pub(super) fn definition() -> Value {
 }
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
-    string_key(args, "worktree")?;
-    string_key(args, "chatLine")?;
-    let reply = match &args["reply"] {
-        Value::Null => false,
-        Value::Bool(reply) => *reply,
-        _ => return Err("`reply` must be a boolean".to_string()),
-    };
+    for key in ["worktree", "subject", "body", "from", "chatLine"] {
+        string_key(args, key)?;
+    }
+    let reply = bool_param(args, "reply")?.unwrap_or(false);
+    let wake = bool_param(args, "wake")?;
     let info = resolve_repo(args)?;
     let worktree = crate::infra::paths::expand_home(args["worktree"].as_str().unwrap_or(""));
     if !worktree.is_dir() {
@@ -52,7 +51,6 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
         .as_str()
         .unwrap_or(&ctx.repo.hub_name)
         .to_string();
-    let wake = args.get("wake").and_then(|v| v.as_bool());
     let said = crate::mail::tell_from_hub(
         &ctx,
         &worktree,

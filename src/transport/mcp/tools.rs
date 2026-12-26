@@ -52,6 +52,15 @@ pub(super) fn string_key(args: &Value, key: &str) -> Result<(), String> {
     }
 }
 
+/// An optional boolean: `wake: "true"` is an error, not "no wake given".
+pub(super) fn bool_param(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    match &args[key] {
+        Value::Null => Ok(None),
+        Value::Bool(b) => Ok(Some(*b)),
+        _ => Err(format!("`{key}` must be a boolean")),
+    }
+}
+
 /// A string argument, with blank the same as absent.
 pub(super) fn text_param<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
