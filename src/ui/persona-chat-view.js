@@ -286,6 +286,7 @@ function pcUnmountShell() {
   pcStopPoll();
   ++pcPollGen;
   pcSetInert(false);
+  pcShell?.paneWatch?.disconnect();
   const el = pcEl();
   if (el) {
     el.innerHTML = '';
@@ -390,6 +391,184 @@ function pcWatchMeAvatars(root) {
   }
 }
 
+/* ── The popover of an exchange message ──
+   One element in the shell, beside the list and not in it, since the list's content is replaced on every change. `pcShell.pop` is
+   the key of the message it is open for, or null; it goes with the shell. Elements of the list are found again by that key, never
+   kept: a redraw replaces them. */
+
+const pcPopEl = () => pcEl()?.querySelector('.pc-x-pop') || null;
+const pcMention = key => [...(pcEl()?.querySelectorAll('[data-pc-mention]') || [])].find(b => b.dataset.pcMention === key) || null;
+const pcPopEntry = key => (pcExchange.get(pcShell.key)?.entries || []).find(x => `x:${x.seq}` === key) || null;
+/* Whether the task of a message can be opened from here, as the card's detail dialog is opened from the heading. */
+const pcCanOpenTask = (slug, id) => !!withPanelState(() => findPersonaHistoryTask(slug, id));
+
+/* Whether `node` is in the open popover or is its mention: focus between the two has not left. */
+const pcPopPaired = node => !!node && (!!pcPopEl()?.contains(node) || node.dataset?.pcMention === pcShell.pop);
+
+/* Gives a mention the focus. `reveal` also scrolls it into view when it is not wholly in the list's visible part, so the focus is
+   not where it cannot be seen. Not left to `focus()`, which scrolls nothing for an element that already holds the focus. */
+function pcFocusMention(mention, reveal) {
+  mention.focus({ preventScroll: true });
+  const list = reveal && pcEl()?.querySelector('.pc-list');
+  if (!list) return;
+  const r = mention.getBoundingClientRect();
+  const view = list.getBoundingClientRect();
+  if (r.top < view.top || r.bottom > view.bottom) mention.scrollIntoView({ block: 'nearest' });
+}
+
+/* Writes the popover's content when it changed, keeping where it was scrolled to and the focus on the task's button. */
+function pcPopDraw(pop, x) {
+  const parts = personaChatExchangePopHtml(x, pcExchange.get(pcShell.key), pcCanOpenTask);
+  pop.setAttribute('aria-label', parts.label);
+  if (pcShell.popHtml === parts.html) return;
+  const held = document.activeElement !== pop && pop.contains(document.activeElement);
+  const top = pop.scrollTop;
+  pop.innerHTML = parts.html;
+  pcShell.popHtml = parts.html;
+  pop.scrollTop = top;
+  // The button that held the focus is a new element now, or is gone.
+  if (held) (pop.querySelector('[data-pc-x-task]') || pop).focus({ preventScroll: true });
+}
+
+/* Puts the open popover beside its mention. The natural height is read from `scrollHeight` with `maxHeight` left in place, and
+   not from the box on screen, which the entrance animation scales (motion.css). */
+function pcPopPlace() {
+  const pop = pcShell?.pop ? pcPopEl() : null;
+  const body = pop && pcEl().querySelector('.pc-body');
+  const mention = pop && pcMention(pcShell.pop);
+  if (!body || !mention) return;
+  const top = pop.scrollTop;
+  const pane = body.getBoundingClientRect();
+  const r = mention.getBoundingClientRect();
+  const at = personaChatPopPlace({
+    pane: { width: body.clientWidth, height: body.clientHeight },
+    anchor: { left: r.left - pane.left, top: r.top - pane.top, bottom: r.bottom - pane.top },
+    width: pop.offsetWidth,
+    height: pop.scrollHeight + pop.offsetHeight - pop.clientHeight,
+  });
+  pop.style.left = `${at.left}px`;
+  pop.style.top = `${at.top}px`;
+  pop.style.maxHeight = `${at.maxHeight}px`;
+  pop.scrollTop = top;
+}
+
+/* Closes the popover. `refocus` says where the focus goes: 'mention', 'list', or nowhere, when it has its own way to go. */
+function pcPopClose(refocus = '') {
+  const key = pcShell?.pop;
+  if (!key) return;
+  // First: the focus moving below must not be taken for it leaving an open popover.
+  pcShell.pop = null;
+  pcShell.popHtml = null;
+  // A press on its mention has nothing left to settle.
+  pcShell.press = null;
+  const mention = pcMention(key);
+  mention?.setAttribute('aria-expanded', 'false');
+  if (refocus === 'mention' && mention) pcFocusMention(mention, true);
+  else if (refocus) pcEl()?.querySelector('.pc-list')?.focus({ preventScroll: true });
+  const pop = pcPopEl();
+  if (pop) {
+    pop.hidden = true;
+    pop.innerHTML = '';
+  }
+}
+
+/* After the list was drawn again, or left as it was: the popover is brought up to what is held now and put beside its mention,
+   which may be a new element. It closes when its message is no longer drawn. */
+function pcPopSync() {
+  if (!pcShell?.pop) return;
+  const pop = pcPopEl();
+  const x = pcPopEntry(pcShell.pop);
+  const mention = pcMention(pcShell.pop);
+  if (!pop || !x || !mention) return void pcPopClose(pop?.contains(document.activeElement) ? 'list' : '');
+  pcPopDraw(pop, x);
+  mention.setAttribute('aria-expanded', 'true');
+  pcPopPlace();
+}
+
+function pcPopOpen(key) {
+  const pop = pcPopEl();
+  if (!pop || !pcPopEntry(key)) return;
+  pcPopClose();
+  pcShell.pop = key;
+  // Shown before it is measured.
+  pop.hidden = false;
+  pcPopSync();
+  pop.scrollTop = 0;
+  pop.focus({ preventScroll: true });
+}
+
+/* A press outside closes the popover at once, except on its own mention, whose click closes it. What the press leaves to be
+   decided is kept in `pcShell.press`, `{ key, own }` (`own`: it was on the open mention), until it is over. */
+function pcPopPointerDown(e) {
+  if (!pcShell) return;
+  pcShell.press = null;
+  if (!pcShell.pop) return;
+  const pop = pcPopEl();
+  if (!pop || pop.contains(e.target)) return;
+  const key = pcShell.pop;
+  const own = e.target.closest?.('[data-pc-mention]')?.dataset.pcMention === key;
+  if (!own) pcPopClose();
+  pcShell.press = { key, own };
+}
+
+/* The press is over. Waited out for a tick: a touch moves the focus only after the pointer is up, however long it was down. */
+function pcPopRelease() {
+  const shell = pcShell;
+  const press = shell?.press;
+  if (!press) return;
+  setTimeout(() => {
+    if (pcShell !== shell || shell.press !== press) return;
+    shell.press = null;
+    pcPopSettle(press);
+  });
+}
+
+/* Where the press left the focus says what is still to do. It goes back to the mention only when the press took it nowhere; the
+   list counts as nowhere, since a press on the text of a message focuses it. */
+function pcPopSettle({ key, own }) {
+  // An outside press: nothing when it opened a popover. A press on the open mention: nothing when its click came and closed it, or
+  // when the focus is still with the two (dragged off where a pressed button is focused).
+  if (own ? pcShell.pop !== key || pcPopPaired(document.activeElement) : pcShell.pop) return;
+  const at = document.activeElement;
+  const nowhere = !at || at === document.body || at === pcEl()?.querySelector('.pc-list');
+  // Dragged off the mention, with no click to close it.
+  if (own) pcPopClose();
+  const mention = nowhere && pcMention(key);
+  if (mention) pcFocusMention(mention, false);
+}
+
+/* The popover and its open mention are one pair: focus leaving the pair for something else closes the popover, and stays where it
+   went. A focus that goes nowhere is not leaving, since a redraw of the list removes the focused mention. */
+function pcPopFocusOut(e) {
+  // While the open mention is pressed, WebKit gives the focus to the list around it before the click: that is not leaving.
+  if (!pcShell?.pop || pcShell.press?.own) return;
+  const to = e.relatedTarget;
+  if (!to || !pcPopPaired(e.target) || pcPopPaired(to)) return;
+  pcPopClose();
+}
+
+/* The task's button: the card's detail dialog, as the heading's 「タスク詳細」 opens it. */
+function pcPopOpenTask(button) {
+  const raw = button.dataset.pcXTask;
+  const slash = raw.indexOf('/');
+  const shell = pcShell;
+  const key = shell.pop;
+  withPanelState(() => {
+    const task = findPersonaHistoryTask(raw.slice(0, slash), raw.slice(slash + 1));
+    if (!task) return void note('タスクを開く', true, 'このタスクはいまのボードの一覧にありません');
+    pcPopClose('mention');
+    // A poll replaces the mention while the dialog is open, so it is looked up again when the dialog gives the focus back.
+    const mention = () => (pcShell === shell ? pcMention(key) : null);
+    openTaskDetail(task, {
+      get isConnected() { return !!mention(); },
+      focus: () => {
+        const back = mention();
+        if (back) pcFocusMention(back, true);
+      },
+    });
+  });
+}
+
 /* Renders only the message list inside the open chat shell, preserving scroll position when scrolled up and restoring focus
    on an interactive toggle button inside the list if one was active. */
 function pcRenderList({ forceScroll = false, grew = false, preserveScroll = false } = {}) {
@@ -444,15 +623,18 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
       const jump = el.querySelector('[data-pc-jump]');
       if (jump) jump.hidden = true;
     }
+    pcPopSync();
     return;
   }
 
   const atBottom = pcAtBottom(list);
-  const shouldStick = !preserveScroll && (forceScroll || pcShell.stickBottom || atBottom);
+  // While a popover is open the list holds still, so the message it belongs to stays where it is being read.
+  const shouldStick = !preserveScroll && (forceScroll || (!pcShell.pop && (pcShell.stickBottom || atBottom)));
   const prevTop = list.scrollTop;
   const active = list.contains(document.activeElement) ? document.activeElement : null;
   const focusSel = active?.dataset?.pcPin != null ? `[data-pc-pin="${CSS.escape(active.dataset.pcPin)}"]`
-    : active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]` : null;
+    : active?.dataset?.pcTools != null ? `[data-pc-tools="${CSS.escape(active.dataset.pcTools)}"]`
+    : active?.dataset?.pcMention != null ? `[data-pc-mention="${CSS.escape(active.dataset.pcMention)}"]` : null;
 
   list.innerHTML = html;
   pcShell.listHtml = html;
@@ -474,6 +656,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   if (focusSel && !list.contains(document.activeElement)) {
     list.querySelector(focusSel)?.focus({ preventScroll: true });
   }
+  pcPopSync();
 }
 
 /* Synchronises the composer's disabled state and notice banner. Left untouched while a send is in flight (`workSending`).
@@ -531,6 +714,8 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
     moveFocus = focusComposer || !!host?.contains(active) || (fromSelection && (!active || active === document.body));
     pcStopPoll();
     ++pcPollGen;
+    // Another session's shell is replaced without being unmounted.
+    pcShell?.paneWatch?.disconnect();
     el.innerHTML = personaChatShellHtml({ persona, key, id: PC_ID });
     const box = el.querySelector('.pc-input');
     if (box) box.value = workSendDrafts.get(key) || '';
@@ -546,7 +731,16 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       noticeHtml: null,
       stickBottom: true,
       hasNew: false,
+      pop: null,
+      popHtml: null,
+      press: null,
+      paneWatch: null,
     };
+    const body = el.querySelector('.pc-body');
+    if (body && typeof ResizeObserver === 'function') {
+      pcShell.paneWatch = new ResizeObserver(() => pcPopPlace());
+      pcShell.paneWatch.observe(body);
+    }
     mountedNow = true;
   }
 
@@ -668,6 +862,13 @@ const personaChatSendSafely = () => personaChatSend()
   });
 
   root.addEventListener('click', e => {
+    const mention = e.target.closest('[data-pc-mention]');
+    if (mention && pcShell) {
+      const mKey = mention.dataset.pcMention;
+      return void (pcShell.pop === mKey ? pcPopClose('mention') : pcPopOpen(mKey));
+    }
+    const task = e.target.closest('[data-pc-x-task]');
+    if (task && pcShell?.pop) return void pcPopOpenTask(task);
     if (e.target.closest('[data-pc-open-term]')) return void personaChatClose();
     const sendBtn = e.target.closest('[data-pc-send]');
     if (sendBtn && !sendBtn.disabled) return void personaChatSendSafely();
@@ -701,6 +902,8 @@ const personaChatSendSafely = () => personaChatSend()
     if (e.key === 'Escape' && pcShell) {
       e.preventDefault();
       e.stopPropagation();
+      // An open popover is what Escape closes first; the chat stays.
+      if (pcShell.pop) return void pcPopClose('mention');
       return void personaChatClose();
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && e.target.matches?.('.pc-input')) {
@@ -717,8 +920,16 @@ const personaChatSendSafely = () => personaChatSend()
     else workSendDrafts.delete(pcShell.draftKey);
   });
 
+  // Outside presses are seen on the whole page, and so is a release, which can land anywhere.
+  document.addEventListener('pointerdown', pcPopPointerDown);
+  document.addEventListener('pointerup', pcPopRelease);
+  document.addEventListener('pointercancel', pcPopRelease);
+  root.addEventListener('focusout', pcPopFocusOut);
+
   root.addEventListener('scroll', e => {
     if (!pcShell || !e.target?.matches?.('.pc-list')) return;
+    // A scroll never closes the popover: it follows its mention.
+    pcPopPlace();
     const atBottom = pcAtBottom(e.target);
     pcShell.stickBottom = atBottom;
     if (atBottom) {

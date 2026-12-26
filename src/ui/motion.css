@@ -35,7 +35,8 @@
   .qd-layer.mo-from-right, .wk-qa-layer.mo-from-right { animation: mo-from-right 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
   .qd-layer.mo-from-left, .wk-qa-layer.mo-from-left { animation: mo-from-left 300ms var(--md-sys-motion-spring-fast-effects) backwards; }
   /* The menus and popovers that open on hover or a press: the organisation switch, the repository filter, the TODO's and a stack's
-     popover. Each turns from display: none, so this runs on every open; refilling one while open does not replay it. A soft,
-     decelerating drop out of a slight blur (M3's emphasized-decelerate curve); closing stays instant. */
-  .org-menu, .wk-repo-menu, .todo-pop { transform-origin: top center; animation: mo-drop 320ms cubic-bezier(.05, .7, .1, 1) backwards; }
+     popover, and the chat view's popover of a message. Each turns from display: none, so this runs on every open; refilling one
+     while open does not replay it. A soft, decelerating drop out of a slight blur (M3's emphasized-decelerate curve); closing
+     stays instant. */
+  .org-menu, .wk-repo-menu, .todo-pop, .pc-x-pop { transform-origin: top center; animation: mo-drop 320ms cubic-bezier(.05, .7, .1, 1) backwards; }
 }
