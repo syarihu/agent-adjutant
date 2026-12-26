@@ -662,7 +662,7 @@ A read-through of version 1 is drawn in the same view: 見るポイント and �
   and an empty list says how many are hidden, with 「終わったものも表示」. The rail's レビュー count and 新着 are not narrowed by it.
 - **Notification.** The tab whose sync answered 200 with a non-empty `arrived` rings 「レビュー依頼」 once, with the tag `adj-review-<lastSync.at>`:
   the PR's title for one, 「レビュー依頼 N 件」 for several. A push alone is not in `arrived`, so it does not ring. It is a choice in the page's
-  notification dialog, on by default.
+  notification settings, on by default.
 - **AI 下読み.** A row offers 「下読みする」 on a `requested` or `pushed` PR with no read, 「下読みし直す」 when the read is stale (shown
   as `下読み済み（前の push 時点 <sha7>）`) and 「もう一度 AI 下読み」 after a failure. A queued read says its place, `（N 番目）`, by
   `startedAt` and then `id`. The buttons work only while `hub.canRead` is true; otherwise they are disabled and the hub's `why`

@@ -1,4 +1,4 @@
-/* The desktop app's window, in the display settings: what is behind the board (the macOS material, which blurs it,
+/* The desktop app's window, in the settings: what is behind the board (the macOS material, which blurs it,
    or nothing) and how opaque the board's surfaces stay over it. Only the app has these: its init script
    (app/src-tauri/src/js/shell.js) stamps `data-shell="app"` on <html> and puts the current values in
    `window.__adjAppearance`. A browser has neither, so the section stays hidden and nothing here runs; so does an

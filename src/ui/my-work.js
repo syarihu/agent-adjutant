@@ -1740,7 +1740,7 @@ function drawWorkTerm() {
     return void sideToolsSync();
   }
   const review = nav.list === 'review';
-  // Review requests turned off in the display settings: the review list's middle says so, whatever PR the address names.
+  // Review requests turned off in the settings: the review list's middle says so, whatever PR the address names.
   const hiddenReview = review && !prefs.useReviews;
   // With nothing selected the middle is the empty state in the place of the terminal and the read-through.
   const empty = !nav.task || hiddenReview;

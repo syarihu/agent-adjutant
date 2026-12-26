@@ -1,4 +1,4 @@
-/* The display dialog's persona switch (drawPersonasSetting, changePersonasSetting in src/ui/actions.js), run with `node --test`:
+/* The settings' persona switch (drawPersonasSetting, changePersonasSetting in src/ui/actions.js), run with `node --test`:
    a change that is still out and a dialog opened again. */
 const test = require('node:test');
 const assert = require('node:assert');

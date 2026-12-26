@@ -354,7 +354,7 @@ function othersSig(doc, nowEst) {
 function othersHiddenHtml() {
   return '<div class="wk-empty">'
     + '<div class="tp-ph-head">レビュー依頼は隠しています</div>'
-    + '<p class="tp-muted">表示の設定で「レビュー依頼を使う」をオフにしています。左の「表示」からオンにすると、ここに一覧が戻ります。</p>'
-    + '<div><button type="button" class="btn-m3-tonal" data-action="display">表示の設定を開く</button></div>'
+    + '<p class="tp-muted">「設定」の「レビュー」で「レビュー依頼を使う」をオフにしています。そこでオンにすると、ここに一覧が戻ります。</p>'
+    + '<div><button type="button" class="btn-m3-tonal" data-action="settings" data-settings-section="reviews">設定を開く</button></div>'
     + '</div>';
 }

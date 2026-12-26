@@ -59,7 +59,7 @@ function renderOthersStaleDot() {
   if (dot) dot.hidden = !prefs.useReviews || !(others.doc && othersStale(others.doc.lastSync, othersNowEst()));
 }
 
-/* Apply `prefs.useReviews` without a reload: hide or show the rail entry, redraw the marks, the notify dialog if open, and the
+/* Apply `prefs.useReviews` without a reload: hide or show the rail entry, redraw the marks, the settings' notification section if open, and the
    review list / middle if on screen. `fetch` reads the records again when the setting is on (boot reads them by itself). */
 function applyReviewsPref(fetch = true) {
   // Records read before it was turned off are let go, so no PR route keeps reaching them; turning it on reads them again.
@@ -73,7 +73,7 @@ function applyReviewsPref(fetch = true) {
   renderOthersStaleDot();
   if (typeof renderWorkBadge === 'function') renderWorkBadge();
   if (typeof updateNotifyButton === 'function') updateNotifyButton();
-  if (document.getElementById('notify-dialog')?.open && typeof drawNotifyDialog === 'function') drawNotifyDialog();
+  if (document.getElementById('settings-dialog')?.open && typeof drawNotifyDialog === 'function') drawNotifyDialog();
   if (view === 'work' && nav.list === 'review') {
     renderOthersList(true);
     renderWorkTerm();

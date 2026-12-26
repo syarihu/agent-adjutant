@@ -13,21 +13,21 @@ fn the_page_pieces_join_into_one_document() {
     // A piece left out or put out of order shows here rather than as a blank page.
     assert!(UI_HTML.starts_with("<!DOCTYPE html>"));
     assert!(UI_HTML.trim_end().ends_with("</html>"));
-    for tag in [
-        "<style>",
-        "</style>",
-        "<script>",
-        "</script>",
-        "<body>",
-        "</body>",
-    ] {
+    for tag in ["<style>", "</style>", "<body>", "</body>"] {
         assert_eq!(UI_HTML.matches(tag).count(), 1, "{tag}");
+    }
+    // The page's script, and the small one in the head that applies the chosen theme.
+    for tag in ["<script>", "</script>"] {
+        assert_eq!(UI_HTML.matches(tag).count(), 2, "{tag}");
     }
     let at = |tag: &str| UI_HTML.find(tag).unwrap();
     assert!(at("<style>") < at("</style>"));
     assert!(at("</style>") < at("<body>"));
-    assert!(at("<script>") < at("</script>"));
-    assert!(at("</script>") < at("</body>"));
+    assert!(at("</script>") < at("<style>"));
+    let last = |tag: &str| UI_HTML.rfind(tag).unwrap();
+    assert!(at("<body>") < last("<script>"));
+    assert!(last("<script>") < last("</script>"));
+    assert!(last("</script>") < at("</body>"));
 }
 
 #[test]
@@ -1632,7 +1632,7 @@ fn the_page_has_the_work_view_and_no_review_queue() {
         "id=\"work-view\"",
         "id=\"wk-term-host\"",
         // The page's own notification settings, and the end-of-turn notifications read from the document.
-        "id=\"notify-dialog\"",
+        "id=\"settings-dialog\"",
         "function notifyEndEvents",
         "id=\"list-resize\"",
         // The list column is hidden from the toggle at the head of the middle, in this view only, and the choice is kept.
@@ -1776,10 +1776,7 @@ fn every_icon_only_button_has_a_name() {
             continue;
         };
         let close = at + inner[at..].find("</span>").unwrap() + "</span>".len();
-        // #btn-notify gets its visible label from updateNotifyButton on the first render.
-        if !(inner[..at].trim().is_empty() && inner[close..].trim().is_empty())
-            || tag.contains("id=\"btn-notify\"")
-        {
+        if !(inner[..at].trim().is_empty() && inner[close..].trim().is_empty()) {
             continue;
         }
         seen += 1;

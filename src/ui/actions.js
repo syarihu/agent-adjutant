@@ -1031,21 +1031,21 @@ async function setPark(task, base, parked) {
 /* The notification settings: the browser's permission, and which kinds of the page's notifications ring. */
 const NOTIFY_BOXES = { waiting: 'notify-waiting', done: 'notify-done', failed: 'notify-failed', review: 'notify-review' };
 function drawNotifyDialog() {
-  const perm = Notification.permission;
-  parkEl('notify-permission-text').textContent = perm === 'granted' ? 'ブラウザの通知は許可されています'
+  // null: a browser without the API, where the kinds can be read but not changed.
+  const perm = 'Notification' in window ? Notification.permission : null;
+  parkEl('notify-permission-text').textContent = perm === null ? 'このブラウザはデスクトップ通知に対応していません'
+    : perm === 'granted' ? 'ブラウザの通知は許可されています'
     : perm === 'denied' ? 'ブラウザの設定で通知がブロックされています。アドレスバーのサイト設定から許可してください' : 'ブラウザの通知はまだ許可されていません';
   // A blocked permission can only be given back in the browser's settings, which a button here cannot open.
   parkEl('notify-permission-btn').hidden = perm !== 'default';
-  for (const [kind, id] of Object.entries(NOTIFY_BOXES)) parkEl(id).checked = prefs.notify[kind];
+  for (const [kind, id] of Object.entries(NOTIFY_BOXES)) {
+    parkEl(id).checked = prefs.notify[kind];
+    parkEl(id).disabled = perm === null;
+  }
   const row = parkEl('notify-review-row');
   if (row) row.hidden = !prefs.useReviews;
   const disabledNote = parkEl('notify-review-disabled');
   if (disabledNote) disabledNote.hidden = prefs.useReviews;
-}
-
-function openNotifyDialog() {
-  drawNotifyDialog();
-  parkEl('notify-dialog').showModal();
 }
 
 for (const [kind, id] of Object.entries(NOTIFY_BOXES)) {
@@ -1058,10 +1058,10 @@ for (const [kind, id] of Object.entries(NOTIFY_BOXES)) {
 
 async function requestNotifyFromDialog() {
   await requestNotifyPermission();
-  if (parkEl('notify-dialog').open) drawNotifyDialog();
+  if (parkEl('settings-dialog').open) drawNotifyDialog();
 }
 
-/* The display settings dialog: browser-local switches (review requests, experimental persona chat). */
+/* The settings' browser-local switches (review requests, experimental persona chat). */
 function drawDisplayDialog() {
   const cb = parkEl('display-use-reviews');
   if (cb) cb.checked = prefs.useReviews;
@@ -1071,13 +1071,7 @@ function drawDisplayDialog() {
   if (pcg) pcg.checked = prefs.personaChatGithub;
 }
 
-function openDisplayDialog() {
-  drawDisplayDialog();
-  parkEl('display-dialog').showModal();
-  drawPersonasSetting();
-}
-
-/* The persona switch is the machine's, kept by the server, so it is read when the dialog opens and written when it changes: unlike the
+/* The persona switch is the machine's, kept by the server, so it is read when its section is shown and written when it changes: unlike the
    settings around it, it is not in `prefs`. It stays disabled until the server has answered, so a click is never made on a guess. */
 let personasAsk = 0;
 /* The change this page has out, if any. A dialog opened again reads the switch only after it has landed, so the read is not

@@ -84,7 +84,7 @@ struct Appearance {
     opacity: f64,
 }
 
-/// The appearance as the page reads it (shell.js and the board's display settings).
+/// The appearance as the page reads it (shell.js and the board's settings).
 #[derive(Clone, Serialize)]
 struct AppearanceView {
     background: &'static str,
@@ -209,7 +209,7 @@ fn zoom(app: AppHandle, direction: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The board's display settings (app-appearance.js): either half of the appearance, or both. The
+/// The board's window settings (app-appearance.js): either half of the appearance, or both. The
 /// slider sends every step as it moves with `persist` false, and the last one with it true, so the
 /// file is written once per drag. A background is always saved. A save that fails is reported to
 /// the page, which shows it; what the window shows has changed all the same.
@@ -604,7 +604,7 @@ fn watch_server(app: &AppHandle) {
 fn build_menu(app: &AppHandle, background: Background) -> tauri::Result<Menu<tauri::Wry>> {
     // The default menu keeps App / Edit / Window, so that Cmd+C, V, X, A and Z reach the page.
     let menu = Menu::default(app)?;
-    // Only the background: the opacity is a slider in the board's display settings.
+    // Only the background: the opacity is a slider in the board's settings.
     let items = Background::ALL
         .into_iter()
         .map(|b| {
@@ -657,10 +657,34 @@ fn build_menu(app: &AppHandle, background: Background) -> tauri::Result<Menu<tau
             menu.append(&view)?;
         }
     }
+
+    // Where macOS apps have it: in the app's own menu (the first), below About. The page opens the board's settings.
+    #[cfg(target_os = "macos")]
+    {
+        let app_menu = menu.items()?.into_iter().find_map(|item| match item {
+            MenuItemKind::Submenu(s) => Some(s),
+            _ => None,
+        });
+        if let Some(app_menu) = app_menu {
+            let settings = MenuItem::with_id(app, "settings", "設定…", true, Some("CmdOrCtrl+,"))?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            // After About and the separator under it.
+            app_menu.insert_items(&[&settings, &separator], 2)?;
+        }
+    }
     Ok(menu)
 }
 
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
+    if event.id().as_ref() == "settings" {
+        show_main(app);
+        // Only the board's page defines it, and opening what is already open does nothing, so
+        // the page hearing the same key press as well is harmless.
+        if let Some(window) = app.get_webview_window(MAIN) {
+            let _ = window.eval("window.__adjOpenSettings && window.__adjOpenSettings()");
+        }
+        return;
+    }
     if let Some(change) = event
         .id()
         .as_ref()

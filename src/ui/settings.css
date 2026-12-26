@@ -1,0 +1,65 @@
+/* The settings screen (#settings-dialog, settings.js): the sections' tabs beside their panels. Only the panels scroll, so the head, the
+   tabs and the close button stay in view however small the window is. The height is fixed, so changing section does not move anything. */
+#settings-dialog { width: min(760px, 94vw); height: min(560px, calc(100vh - 32px)); }
+/* Only while open: a display of its own would show a closed dialog. */
+#settings-dialog[open] { display: flex; flex-direction: column; }
+#settings-dialog .head { flex: none; }
+.settings-main { flex: 1; min-height: 0; display: flex; }
+.settings-tabs {
+  flex: none;
+  width: 188px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--md-sys-color-outline-variant);
+}
+.settings-tab {
+  flex: none;
+  border: 0;
+  border-radius: var(--md-shape-corner-full);
+  padding: 8px 14px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-tab[hidden] { display: none; }
+.settings-tab:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
+.settings-tab[aria-selected="true"] { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); font-weight: 700; }
+/* Drawn inside: the tab list scrolls, which would cut an outline outside the tab. */
+.settings-tab:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+#settings-dialog .settings-panels { min-width: 0; }
+.settings-panel { display: flex; flex-direction: column; gap: 16px; }
+.settings-panel[hidden] { display: none; }
+/* A panel takes the focus so that the keyboard can scroll it: WebKit gives a scrolling box no tab stop of its own. */
+.settings-panel:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 6px; border-radius: var(--md-shape-corner-xs); }
+.settings-panel fieldset { min-width: 0; }
+/* `.btn-m3-text` sets its own display, which beats the attribute. */
+.settings-panel .btn-m3-text[hidden] { display: none; }
+/* The radios' hidden inputs stay on their labels, so focusing one does not scroll somewhere else. */
+.settings-panel .radios label { position: relative; }
+
+@media (max-width: 720px) {
+  .settings-main { flex-direction: column; }
+  .settings-tabs {
+    width: auto;
+    flex-direction: row;
+    padding: 8px 12px;
+    overflow: auto hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+}
+/* The app zoomed far in leaves very little height (900x600 at 300% is 300x200). */
+@media (max-height: 420px) {
+  #settings-dialog { height: calc(100vh - 8px); max-height: calc(100vh - 8px); }
+  #settings-dialog .head { padding: 6px 12px; font-size: 15px; }
+  .settings-tabs { padding: 4px 8px; }
+  .settings-tab { padding: 4px 10px; }
+  #settings-dialog .settings-panels { padding: 8px 12px; }
+}

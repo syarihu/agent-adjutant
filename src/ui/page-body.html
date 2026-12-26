@@ -36,14 +36,8 @@
     <span class="material-symbols-outlined rail-pill" aria-hidden="true">search</span><span class="rail-lbl">検索</span>
   </button>
 
-  <button type="button" class="rail-btn" id="btn-display" data-action="display" title="表示の設定">
-    <span class="material-symbols-outlined rail-pill" aria-hidden="true">tune</span><span class="rail-lbl">表示</span>
-  </button>
-  <button type="button" class="rail-btn" id="btn-notify" data-action="notify" title="デスクトップ通知を設定">
-    <span class="material-symbols-outlined rail-pill" aria-hidden="true">notifications</span><span class="rail-lbl">通知</span>
-  </button>
-  <button type="button" class="rail-btn" data-action="theme" title="テーマ切替">
-    <span class="material-symbols-outlined rail-pill" aria-hidden="true">contrast</span><span class="rail-lbl">テーマ</span>
+  <button type="button" class="rail-btn" id="btn-settings" data-action="settings" title="設定" aria-label="設定">
+    <span class="material-symbols-outlined rail-pill" aria-hidden="true">settings</span><span class="rail-lbl">設定</span>
   </button>
   <div class="todo-pop" id="todo-pop" role="dialog" aria-label="あなたの番" hidden></div>
 </nav>
@@ -302,84 +296,89 @@
   </form>
 </dialog>
 
-<dialog id="display-dialog" aria-labelledby="display-title">
-  <form method="dialog" id="display-form">
-    <div class="head">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;color:var(--md-sys-color-primary);">tune</span>
-        <span id="display-title">表示の設定</span>
+<!-- Every setting of the board, a section a tab (settings.js). Changes apply at once, so there is nothing to save. -->
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <div class="head">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;color:var(--md-sys-color-primary);">settings</span>
+      <span id="settings-title">設定</span>
+    </div>
+    <button type="button" class="m3-icon-button" style="padding:4px;" data-dialog-close="settings-dialog" title="閉じる" aria-label="閉じる">
+      <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>
+    </button>
+  </div>
+  <div class="settings-main">
+    <div class="settings-tabs" role="tablist" aria-label="設定の分類" aria-orientation="vertical">
+      <button type="button" role="tab" class="settings-tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true">全般</button>
+      <button type="button" role="tab" class="settings-tab" id="settings-tab-notify" data-settings-tab="notify" aria-controls="settings-panel-notify" aria-selected="false" tabindex="-1">通知</button>
+      <button type="button" role="tab" class="settings-tab" id="settings-tab-personas" data-settings-tab="personas" aria-controls="settings-panel-personas" aria-selected="false" tabindex="-1">呼び名とチャット</button>
+      <button type="button" role="tab" class="settings-tab" id="settings-tab-reviews" data-settings-tab="reviews" aria-controls="settings-panel-reviews" aria-selected="false" tabindex="-1">レビュー</button>
+      <button type="button" role="tab" class="settings-tab" id="settings-tab-window" data-settings-tab="window" aria-controls="settings-panel-window" aria-selected="false" tabindex="-1">ウィンドウ</button>
+    </div>
+    <div class="body settings-panels">
+      <div role="tabpanel" class="settings-panel" id="settings-panel-general" tabindex="0" aria-labelledby="settings-tab-general">
+        <fieldset class="field" aria-describedby="settings-theme-help">
+          <legend>テーマ</legend>
+          <div class="radios">
+            <label><input type="radio" name="settings-theme" value="system"> システムに合わせる</label>
+            <label><input type="radio" name="settings-theme" value="light"> ライト</label>
+            <label><input type="radio" name="settings-theme" value="dark"> ダーク</label>
+          </div>
+          <span class="note" id="settings-theme-help">設定はこのブラウザにのみ保存されます</span>
+        </fieldset>
       </div>
-      <button type="button" class="m3-icon-button" style="padding:4px;" data-dialog-close="display-dialog" title="閉じる" aria-label="閉じる">
-        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>
-      </button>
-    </div>
-    <div class="body">
-      <fieldset class="field notify-kinds" aria-describedby="display-help">
-        <legend>レビュー</legend>
-        <label><input type="checkbox" id="display-use-reviews" aria-describedby="display-help"> レビュー依頼を使う</label>
-        <span class="note" id="display-help">オフにすると、画面左の「レビュー」と件数、同期の古さを示す印、レビュー依頼のデスクトップ通知を隠し、一覧の取得を止めます。タスク自身の「AI 下読み」には影響しません。設定はこのブラウザにのみ保存されます</span>
-      </fieldset>
-      <fieldset class="field notify-kinds" aria-describedby="display-personas-help">
-        <legend>呼び名</legend>
-        <label><input type="checkbox" id="display-personas" aria-describedby="display-personas-help" disabled> セッションに名前とアイコンをつける</label>
-        <span class="note" id="display-personas-help">オンにすると、worker と hub に adjutant が名前とアイコンをつけて、ボードに出します。GitHub のユーザーではありません。エージェント同士もこの名前で呼び合いますが、宛先はこれまでどおり worktree と hub の id です。ほかの項目と違い、この設定はブラウザではなくこのマシン全体に保存されます</span>
-        <span class="note err" id="display-personas-error" role="alert" hidden></span>
-      </fieldset>
-      <fieldset class="field notify-kinds">
-        <legend>実験的な機能</legend>
-        <label><input type="checkbox" id="display-persona-chat" aria-describedby="display-persona-chat-help"> キャラクターのあるセッションとチャットで話す</label>
-        <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの代わりに会話と送信欄のチャット画面を出します。見出しの右端のボタンで、ターミナルとチャットを切り替えられます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
-        <label><input type="checkbox" id="display-persona-chat-github" aria-describedby="display-persona-chat-github-help"> チャットで自分を GitHub のアカウントで表示する</label>
-        <span class="note" id="display-persona-chat-github-help">オンにすると、チャット画面のあなたの発言に、gh でログインしている GitHub アカウントの名前とアイコンを出します。アカウントを読めるまでは「あなた」と人のマークのままで、アイコンを読めなかったときは名前だけを出して人のマークを使います。設定はこのブラウザにのみ保存されます</span>
-      </fieldset>
-      <fieldset class="field notify-kinds" id="display-app" aria-describedby="display-app-help" hidden>
-        <legend>アプリのウィンドウ</legend>
-        <label><input type="radio" name="display-app-background" value="material"> マテリアル（ぼかし）</label>
-        <label><input type="radio" name="display-app-background" value="none"> ぼかしなし</label>
-        <label class="app-opacity">不透明度
-          <input type="range" id="display-app-opacity" min="30" max="100" step="1" aria-describedby="display-app-help">
-          <output id="display-app-opacity-value" for="display-app-opacity"></output>
-        </label>
-        <span class="note err" id="display-app-error" role="alert" hidden></span>
-        <span class="note" id="display-app-help">マテリアルは macOS の半透明の素材で、後ろのウィンドウをぼかします。ぼかしなしでは後ろのウィンドウがそのまま見えます。不透明度を下げるほどボードの面が透けます。設定はアプリに保存され、背景はメニューの「表示」→「背景」からも切り替えられます</span>
-      </fieldset>
-    </div>
-    <div class="foot">
-      <button type="button" class="btn-m3-text" data-dialog-close="display-dialog">閉じる</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="notify-dialog" aria-labelledby="notify-title">
-  <form method="dialog" id="notify-form">
-    <div class="head">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;color:var(--md-sys-color-primary);">notifications</span>
-        <span id="notify-title">デスクトップ通知</span>
+      <div role="tabpanel" class="settings-panel" id="settings-panel-notify" tabindex="0" aria-labelledby="settings-tab-notify" hidden>
+        <div class="field">
+          <span id="notify-permission-text"></span>
+          <button type="button" class="btn-m3-text" id="notify-permission-btn" data-action="notify-permission">ブラウザに通知を許可する</button>
+        </div>
+        <fieldset class="field notify-kinds" aria-describedby="notify-help">
+          <legend>いつ通知しますか</legend>
+          <label><input type="checkbox" id="notify-waiting"> 確認待ち（確認依頼が届いたとき、入力や許可を待ち始めたとき）</label>
+          <label class="notify-multi"><input type="checkbox" id="notify-done"> 完了（worker のターンが終わったとき）</label>
+          <label class="notify-multi"><input type="checkbox" id="notify-failed"> 失敗（セッションが失敗したとき）</label>
+          <label class="notify-multi" id="notify-review-row"><input type="checkbox" id="notify-review"> レビュー依頼（同期で、レビューの依頼か頼み直しが届いたとき）</label>
+          <span class="note notify-multi" id="notify-review-disabled" hidden>レビュー依頼の通知は、レビュー依頼を使わないようにしているので出ません <button type="button" class="btn-m3-text" data-action="settings" data-settings-section="reviews">「レビュー」の設定を開く</button></span>
+          <span class="note" id="notify-help">通知を押すと「いまの仕事」でそのタスクを開きます。置いているタスクと、いま開いている行（このタブを見ている間）には通知しません。確認待ちがオンでブラウザが通知を許可しているあいだ、このページが確認待ちを通知し、サーバーの <code>notification</code> は鳴らしません。オフにしたとき（約90秒以内）や、このページを開いていないときは、サーバーの <code>notification</code> が鳴ります（確認依頼もこのとき鳴ります）。レビュー依頼は、同期をしたタブが同期のたびに 1 回だけ通知し、push だけでは鳴りません。通知の種類はこのブラウザにのみ保存されます</span>
+        </fieldset>
       </div>
-      <button type="button" class="m3-icon-button" style="padding:4px;" data-dialog-close="notify-dialog" title="閉じる" aria-label="閉じる">
-        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>
-      </button>
-    </div>
-    <div class="body">
-      <div class="field">
-        <span id="notify-permission-text"></span>
-        <button type="button" class="btn-m3-text" id="notify-permission-btn" data-action="notify-permission">ブラウザに通知を許可する</button>
+      <div role="tabpanel" class="settings-panel" id="settings-panel-personas" tabindex="0" aria-labelledby="settings-tab-personas" hidden>
+        <fieldset class="field notify-kinds" aria-describedby="display-personas-help">
+          <legend>呼び名</legend>
+          <label><input type="checkbox" id="display-personas" aria-describedby="display-personas-help" disabled> セッションに名前とアイコンをつける</label>
+          <span class="note" id="display-personas-help">オンにすると、worker と hub に adjutant が名前とアイコンをつけて、ボードに出します。GitHub のユーザーではありません。エージェント同士もこの名前で呼び合いますが、宛先はこれまでどおり worktree と hub の id です。この設定はブラウザではなく、このマシン全体に保存されます</span>
+          <span class="note err" id="display-personas-error" role="alert" hidden></span>
+        </fieldset>
+        <fieldset class="field notify-kinds">
+          <legend>実験的な機能</legend>
+          <label><input type="checkbox" id="display-persona-chat" aria-describedby="display-persona-chat-help"> キャラクターのあるセッションとチャットで話す</label>
+          <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの代わりに会話と送信欄のチャット画面を出します。見出しの右端のボタンで、ターミナルとチャットを切り替えられます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
+          <label><input type="checkbox" id="display-persona-chat-github" aria-describedby="display-persona-chat-github-help"> チャットで自分を GitHub のアカウントで表示する</label>
+          <span class="note" id="display-persona-chat-github-help">オンにすると、チャット画面のあなたの発言に、gh でログインしている GitHub アカウントの名前とアイコンを出します。アカウントを読めるまでは「あなた」と人のマークのままで、アイコンを読めなかったときは名前だけを出して人のマークを使います。設定はこのブラウザにのみ保存されます</span>
+        </fieldset>
       </div>
-      <fieldset class="field notify-kinds" aria-describedby="notify-help">
-        <legend>いつ通知しますか</legend>
-        <label><input type="checkbox" id="notify-waiting"> 確認待ち（確認依頼が届いたとき、入力や許可を待ち始めたとき）</label>
-        <label class="notify-multi"><input type="checkbox" id="notify-done"> 完了（worker のターンが終わったとき）</label>
-        <label class="notify-multi"><input type="checkbox" id="notify-failed"> 失敗（セッションが失敗したとき）</label>
-        <label class="notify-multi" id="notify-review-row"><input type="checkbox" id="notify-review"> レビュー依頼（同期で、レビューの依頼か頼み直しが届いたとき）</label>
-        <span class="note" id="notify-review-disabled" hidden>レビュー依頼の通知は、表示の設定でレビュー依頼を使わないようにしているので出ません</span>
-        <span class="note" id="notify-help">通知を押すと「いまの仕事」でそのタスクを開きます。置いているタスクと、いま開いている行（このタブを見ている間）には通知しません。確認待ちがオンでブラウザが通知を許可しているあいだ、このページが確認待ちを通知し、サーバーの <code>notification</code> は鳴らしません。オフにしたとき（約90秒以内）や、このページを開いていないときは、サーバーの <code>notification</code> が鳴ります（確認依頼もこのとき鳴ります）。レビュー依頼は、同期をしたタブが同期のたびに 1 回だけ通知し、push だけでは鳴りません</span>
-      </fieldset>
+      <div role="tabpanel" class="settings-panel" id="settings-panel-reviews" tabindex="0" aria-labelledby="settings-tab-reviews" hidden>
+        <fieldset class="field notify-kinds" aria-describedby="display-help">
+          <legend>レビュー</legend>
+          <label><input type="checkbox" id="display-use-reviews" aria-describedby="display-help"> レビュー依頼を使う</label>
+          <span class="note" id="display-help">オフにすると、画面左の「レビュー」と件数、同期の古さを示す印、レビュー依頼のデスクトップ通知を隠し、一覧の取得を止めます。タスク自身の「AI 下読み」には影響しません。設定はこのブラウザにのみ保存されます</span>
+        </fieldset>
+      </div>
+      <div role="tabpanel" class="settings-panel" id="settings-panel-window" tabindex="0" aria-labelledby="settings-tab-window" hidden>
+        <fieldset class="field notify-kinds" id="display-app" aria-describedby="display-app-help" hidden>
+          <legend>アプリのウィンドウ</legend>
+          <label><input type="radio" name="display-app-background" value="material"> マテリアル（ぼかし）</label>
+          <label><input type="radio" name="display-app-background" value="none"> ぼかしなし</label>
+          <label class="app-opacity">不透明度
+            <input type="range" id="display-app-opacity" min="30" max="100" step="1" aria-describedby="display-app-help">
+            <output id="display-app-opacity-value" for="display-app-opacity"></output>
+          </label>
+          <span class="note err" id="display-app-error" role="alert" hidden></span>
+          <span class="note" id="display-app-help">マテリアルは macOS の半透明の素材で、後ろのウィンドウをぼかします。ぼかしなしでは後ろのウィンドウがそのまま見えます。不透明度を下げるほどボードの面が透けます。設定はアプリに保存され、背景はメニューの「表示」→「背景」からも切り替えられます</span>
+        </fieldset>
+      </div>
     </div>
-    <div class="foot">
-      <button type="button" class="btn-m3-text" data-dialog-close="notify-dialog">閉じる</button>
-    </div>
-  </form>
+  </div>
 </dialog>
 
 <dialog id="park-dialog" aria-labelledby="park-title">
