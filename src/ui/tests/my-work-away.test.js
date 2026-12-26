@@ -256,3 +256,64 @@ test('a parent with only merged children that have no row says nothing when they
   assert.deepEqual(plain(m.events.map(x => [x.title, x.turn])), [['E', 'merged']]);
   assert.equal(m.now, '');
 });
+
+// Each way a session can be waiting: what the session says, then the kind and the words in the timeline and in the now line.
+const WAITS = [
+  [{ request: 'AskUserQuestion: どちら？' }, undefined, 'question', '質問した — どちら？', 'worker が質問の答えを待っている — どちら？'],
+  [{ request: 'ask_question: どちら？' }, undefined, 'question', '質問した — どちら？', 'worker が質問の答えを待っている — どちら？'],
+  [{ request: 'AskUserQuestion' }, undefined, 'question', '質問した', 'worker が質問の答えを待っている'],
+  [{ request: 'Bash: make' }, undefined, 'permission', '許可を求めた — Bash: make', 'worker が許可を待っている — Bash: make'],
+  [{}, undefined, 'input', '入力を求めた', 'worker が入力を待っている'],
+  [{}, { kind: 'choice', question: 'どれ？' }, 'question', '質問した — どれ？', 'worker が質問の答えを待っている — どれ？'],
+  [{}, { kind: 'choice' }, 'question', '質問した', 'worker が質問の答えを待っている'],
+  [{}, { kind: 'permission', detail: ['Bash', 'make'] }, 'permission', '許可を求めた — Bash: make', 'worker が許可を待っている — Bash: make'],
+  [{}, { kind: 'permission', detail: ['Bash'] }, 'permission', '許可を求めた', 'worker が許可を待っている'],
+];
+const waitingOn = (extra, prompt) => session('w1', { agentSession: agent('waiting', T0 + 30, extra), ...(prompt ? { prompt } : {}) });
+
+test('a question is worded as a question, a tool permission as a permission, and the rest as input', () => {
+  for (const [extra, prompt, kind, away, nowText] of WAITS) {
+    const e = entryOf(waitingOn(extra, prompt), task('1'));
+    const why = JSON.stringify([extra, prompt]);
+    const evs = workAwayEvents(e, T0);
+    assert.deepEqual(plain(kinds(evs)), [kind], why);
+    assert.equal(workAwayText(evs[0]), away, why);
+    assert.equal(workNowOf(e, NOW).kind, kind, why);
+    assert.equal(workNowText(e, NOW), nowText, why);
+  }
+});
+
+test('a question gate and a question in the terminal are two events', () => {
+  const e = entryOf(session('w1', { waiting: waiting('g1', T0 + 20, 'question', 'Q'), agentSession: agent('waiting', T0 + 30, { request: 'AskUserQuestion: どちら？' }) }), task('1'));
+  assert.deepEqual(workAwayEvents(e, T0).map(workAwayText), ['質問が来た『Q』', '質問した — どちら？']);
+});
+
+test('now reads the ledger as the list does: idle and quiet are not at work', () => {
+  const at = (extra, t = task('1')) => workNowOf(entryOf(session('w1', { phase: 'implement', ...extra }), t), NOW);
+  const idle = { agentSession: agent('idle', T0) };
+  const quiet = { lastActivityAt: NOW - 600, agentSession: agent('running', T0) };
+  assert.deepEqual(plain(at(idle)), { kind: 'done', text: 'worker は次の指示待ち' });
+  assert.deepEqual(plain(at(quiet)), { kind: 'idle', text: 'worker は待機中（出力なし）' });
+  // The PR says whom a quiet worker waits on.
+  const checks = task('1', { prTurn: 'checks' });
+  assert.equal(at(quiet, checks).text, 'PR は bot・CI 待ち');
+  assert.equal(at(quiet, task('1', { prTurn: 'other-reviewer' })).text, 'PR は他の人のレビュー待ち');
+  assert.equal(at(idle, checks).text, 'worker は次の指示待ち');
+});
+
+test('now of an entry with no session says there is no worker', () => {
+  const e = { ...entryOf(session('w1'), task('1')), session: null };
+  assert.equal(workNowText(e, NOW), 'worker はいません');
+});
+
+test('a parent counts questions, permissions, inputs and quiet children apart', () => {
+  const kid = (id, agentSession, extra = {}) => ({ title: id, entry: entryOf(session(id, { agentSession, ...extra }), task(id)), mark: { left: T0 - 10 } });
+  const m = workParentAway([
+    kid('a', agent('running', T0), { lastActivityAt: NOW - 600 }),
+    kid('b', agent('waiting', T0)),
+    kid('c', agent('waiting', T0, { request: 'Bash: make' })),
+    kid('d', agent('waiting', T0, { request: 'AskUserQuestion: どちら？' })),
+    kid('e', agent('running', T0)),
+  ], NOW);
+  assert.equal(m.now, '質問への回答待ち 1 · 許可待ち 1 · 入力待ち 1 · 作業中 1 · 待機中（出力なし） 1');
+});

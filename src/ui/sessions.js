@@ -11,17 +11,32 @@ const FINISHED_PHASES = ['pr', 'pr-bots', 'review', 'report', 'merge'];
 /* What a `permission` session is called where it is drawn from its own session. The ledger's
    `waiting` also covers other dialogs the agent asks, so it is 許可待ち only with a request to
    say what is asked; the tables below hold the neutral word, for where there is no session. */
-const permissionLabel = s => isQuestion(s) || (!s?.agentSession?.request && s?.prompt?.kind === 'choice')
-  ? '質問への回答待ち'
-  : (s?.agentSession?.request || s?.prompt?.kind === 'permission')
-    ? '許可待ち'
-    : '入力待ち';
+const PERMISSION_LABELS = { question: '質問への回答待ち', permission: '許可待ち', input: '入力待ち' };
+const permissionLabel = s => PERMISSION_LABELS[askOf(s).kind];
 /* A question the agent asks with its AskUserQuestion (Claude Code) or ask_question (Antigravity)
    tool reaches the ledger as a permission request whose text starts with one of these
    (src/transport/cli/hook.rs, tool_summary / agy_tool_summary). */
 const QUESTION_TOOLS = ['AskUserQuestion', 'ask_question'];
 const questionToolOf = request => QUESTION_TOOLS.find(t => request === t || request.startsWith(`${t}: `)) || null;
 const isQuestion = s => !!questionToolOf(s?.agentSession?.request || '');
+/* The question in the request of a question tool, '' when it carries none; null when the request is not one. */
+const questionOf = request => {
+  const tool = questionToolOf(request);
+  return tool ? request.slice(tool.length + 2).trim() : null;
+};
+/* What a waiting session asks: `{ kind: 'question' | 'permission' | 'input', text }`, `text` without the tool's name and
+   maybe ''. The ledger's request goes first; the prompt on the pane tells only when there is none. */
+const askOf = s => {
+  const request = s?.agentSession?.request || '';
+  if (request) {
+    const question = questionOf(request);
+    return question === null ? { kind: 'permission', text: request } : { kind: 'question', text: question };
+  }
+  const p = s?.prompt;
+  if (p?.kind === 'choice') return { kind: 'question', text: p.question || '' };
+  if (p?.kind === 'permission') return { kind: 'permission', text: p.detail?.length >= 2 ? `${p.detail[0]}: ${p.detail[1]}` : '' };
+  return { kind: 'input', text: '' };
+};
 /* Seconds a status change must follow a gate's opening to count as the worker going on past it: the PostToolUse of
    `adj gate open` itself, after a permission prompt or a hub wake-up, lands a few seconds after, and a person rarely
    types an answer within half a minute. */
@@ -60,9 +75,8 @@ const taskPassedGate = (task, data = state) => !!task && sessionPassedGates(sess
 /* What the agent asks, in a sentence: a question, or the permission for a tool. Plain text. */
 const requestText = s => {
   const request = s?.agentSession?.request || '';
-  const tool = questionToolOf(request);
-  if (!tool) return `許可を求めています: ${request}`;
-  const question = request.slice(tool.length + 2).trim();
+  const question = questionOf(request);
+  if (question === null) return `許可を求めています: ${request}`;
   return question ? `質問しています: ${question}` : '質問しています';
 };
 const STATE_ORDER = { waiting: 0, permission: 1, stopped: 2, restarting: 2, failed: 2, idle: 3, done: 3, unknown: 3, working: 4, ended: 5, none: 6 };
@@ -102,7 +116,7 @@ function sessionActivity(s, data = state) {
     ? 'idle' : 'working';
 }
 
-/* The agent ledger's statuses this page knows, as its states (my-work-away.js keeps the same words). */
+/* The agent ledger's statuses this page knows, as its states. */
 const AGENT_STATES = { running: 'working', waiting: 'permission', idle: 'done', done: 'done', failed: 'failed' };
 
 /* What the agent's hooks say, as a state of this page, or null when there is no row, the ledger
