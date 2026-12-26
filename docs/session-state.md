@@ -503,6 +503,9 @@ existing entries are kept, a rerun changes nothing, and `--remove` takes out onl
   `.claude/adjutant-session.talk` (worker) or `sessions/<slug>.talk` (hub). The talk endpoint
   can still read the log after the row goes away. This does not enable resume. A fresh launch
   without a saved session clears the previous log reference.
+- A session started from the [`agents`](configuration.md#agents-by-name-agents) registry also records
+  `agentName`. A `codex` or `agy` worker is resumed from the id its hooks reported, which is saved when the
+  board restarts it while it runs; their hubs are not resumed.
 - `--status-line` is for Claude Code and Antigravity; with `codex` it only says so on stderr.
 - Codex has no status line and no rate limits in a hook payload, but every `token_count` event in
   its session rollout (`transcript_path` of the payload, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`,

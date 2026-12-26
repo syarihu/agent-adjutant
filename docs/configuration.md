@@ -86,6 +86,56 @@ A config that sets only `terminal.spawn` keeps its own spawn, but focus, close a
   - PR material and `context-summary.json` are fetched by `adj review run` before starting the agent, and `./read-through.json` is collected and validated outside the sandbox after the reader finishes (so the reader needs no network access and no writes to `~/.local/state/adjutant/`). Custom templates using `{name}`, `{sessionId}`, `{prompt}`, `{settings}` continue to work, including runners without adjutant's hooks (collected once `read-through.json` stays unchanged or the process exits).
 - `agentResumeRunner` / `hubResumeRunner`: Invoked when resuming existing conversations via `--resume`.
 
+### Agents by name (`agents`)
+
+`agents` is a registry of coding agents, keyed by name. `claude`, `codex` and `agy` are built in, so nothing has to be written to have them. An entry changes a built-in agent or adds one of your own.
+
+```json
+"agents": {
+  "claude":  { "model": "opus", "workerArgs": ["--append-system-prompt", "Keep planning here."] },
+  "myagent": { "runner": "myagent run {sessionId} {prompt}", "resumeRunner": "myagent resume {sessionId} {prompt}" }
+}
+```
+
+Sessions are started as `claude` for now. Choosing an agent per role or per task is not available yet; to run another agent today, use the runner keys above.
+
+| Field | Meaning |
+| --- | --- |
+| `runner` | Command that starts a worker. The only field an added agent must have |
+| `resumeRunner` | Command that reopens a worker. Needs `{sessionId}` |
+| `hubRunner`, `hubResumeRunner` | The same for a hub. An added agent without `hubRunner` cannot be a hub |
+| `model` | Default model for both roles. An explicit `--model`, then the model saved with the session, win |
+| `args` | Extra arguments for workers and hubs: an array of strings, one element per argument |
+| `workerArgs`, `hubArgs` | The same for one role, added after `args` |
+
+**Merging.** `agents` can be written at the top level, in `defaults` and in a repository entry, and is merged field by field: the repository entry wins over `defaults`, and `defaults` over the top level.
+
+- An array replaces the inherited array. `[]` means no arguments.
+- `null` for a field clears what was inherited (a built-in agent then has its built-in value).
+- `null` for an agent drops everything inherited under that name: an added agent is gone, and a built-in one is as shipped.
+- A blank string is the same as unset, so the inherited value stays.
+- A name is 1 to 32 characters of `a-z`, `0-9`, `_` and `-`, starting with a letter or digit. `auto`, `generic`, `claude-code` and `antigravity` are reserved.
+- Keys starting with `//` are comments.
+
+**Arguments.** Adjutant shell-quotes each element, and never reads it for placeholders: quotes, newlines and a literal `{prompt}` arrive as written. `""` is an empty argument. An array holding anything but strings is ignored. `{args}` in a command of `agents` says where they go. A command without `{args}` whose program is `claude` gets them right after `claude`; any other command without `{args}` gets none. For `claude`, `codex` and `agy`, an array that chooses a model (`--model`, `-m`, `--model=…`, `-m=…`) is ignored: set `model` instead. A `--settings` argument for Claude Code is passed, and adjutant then passes no hooks file of its own.
+
+**Built-in commands.** `claude` uses the defaults listed under [Runners](#runners). The others are:
+
+- `codex`: `codex {args} --no-daemon --model {model} --approve-for-me {prompt}`, resumed with `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
+- `agy`: `agy --mode auto --model {model} {args} -i {prompt}`, resumed with `agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}`
+
+**The runner keys switch the registry off, per role.** Workers ignore `agents` as soon as `agentRunner` or `agentResumeRunner` is set, and hubs as soon as `hubRunner` or `hubResumeRunner` is set, at any level. The commands of that role are then the ones described above, and a `model` or `args` of `agents` that does not apply is reported in `warnings`. In those runner keys `{args}` is plain text, and so is `{model}` in `hubRunner` and `hubResumeRunner`.
+
+**Resuming.** A session started from `agents` records its name (`agentName`) and is reopened as that entry, even if a runner key has been set since. The one exception: a `claude` session uses `agentResumeRunner` / `hubResumeRunner` when one is set and its program is not `codex` or `agy`. A name that is no longer registered is refused. A session without a recorded name is resumed as before. There are three cases:
+
+- **From a saved ID**: the start command takes `{sessionId}` (`claude`, or an added agent that does). `adj work --resume` and `adj hub --resume` work.
+- **Only by restarting while running**: `codex` and `agy` workers choose their own ID, which their hooks report. The board can restart a running worker. A worker that was stopped first cannot be resumed. A resume command of these programs has to take `{sessionId}` where the program reads it (`codex resume {sessionId}`).
+- **Not at all**: `codex` and `agy` hubs (their ID is not saved), an added agent without `resumeRunner` (or `hubResumeRunner`), an added agent of another program without `{sessionId}` in its start command, a resume command without `{sessionId}`, and a built-in agent whose start command you changed without giving the matching resume command.
+
+**Checks.** `adj work` and `adj hub` say on stderr what the agent they start is missing: the program on `PATH`, the login (`claude`, `codex`), adjutant's hooks (`codex`, `agy`), the MCP server, and for `agy` the `mcp(adjutant/*)` permission. Nothing is refused over it, and a dry run says nothing. `adj server status` lists all of it for the worker's and the hub's agent of the repository it is run in (`agents` in `--json`), including what the agent cannot do. When the command or `agentEnv` points an agent at another config directory, its login, hooks and MCP server are not looked at.
+
+`adj config` shows the merged registry. `capabilities` in that output is worked out from the entry and is not a field you can set.
+
 ### Agent Model Selection (`--model`)
 - **CLI flag**: `--model <MODEL>` on `adj work` or `adj worker` selects the agent model for that worker session.
 - **`{model}` placeholder**: Worker runner templates (`agentRunner`, `agentResumeRunner`) can place `{model}` where the model argument belongs. The value is shell-quoted when rendered; do not quote it in the template. If no model is specified, `{model}` is removed. When the preceding word is a model option (exactly `-m`, or starting with `--` and containing `model`, e.g. `--model {model}`, `-m {model}`, `--agent-model {model}`) or the word is `--*model*={model}`, the option word is removed together with the placeholder so no empty argument or double space remains.
@@ -97,7 +147,7 @@ A config that sets only `terminal.spawn` keeps its own spawn, but focus, close a
 - **Auto-resume window (`hubAutoResumeHours`)**: A plain `adj hub` automatically reopens the previous session if it ended within this window (default: 3 hours). After this window expires, a clean session is created.
 - **Idle readers (`readerIdleMinutes`)**: A PR reader (AI 下読み) that has handed in its read-through and that nobody has talked to for this many minutes (default: 60) is closed by the resident board server; the read-through, the drafts and the record stay, only the session goes. Nobody talking is told by the `updatedAt` of the reader's agent-session row, which moves whenever the session's status changes (a turn starts or ends, a permission prompt opens or is answered). Only a session whose last turn has ended (`idle`, `done` or `failed`) is closed, never one that is running or waiting for permission, nor one with no status or one this version does not know; a reader without an agent-session row (a `reviewerRunner` without adjutant's hooks) is not closed this way either. Like the other closes, it closes the reader's tmux pane, so a reader outside tmux stays open and the board server logs why. `0` turns it off.
 - **Session IDs**: Runners that accept `{sessionId}` persist the identifier in `~/.local/state/adjutant/sessions/` (for hubs) or `.claude/adjutant-session.json` (for workers).
-- **Restarting a running worker**: If `agentRunner` omits `{sessionId}`, the board can still restart a worker once its hooks report a conversation ID for the running process. The board reserves the worker slot and stages the ID before closing the worker. It saves the ID for resume only after the worker stops. Stopping it first loses this option. A previously saved ID takes precedence even after `/clear`. The default resume runner is for Claude Code. For Codex, set `agentResumeRunner` to `codex resume {sessionId} {prompt}`. Use a single command for the same agent. For Codex, put `{sessionId}` directly after `resume` or `exec resume` and place options after the ID. For Claude Code, use `--resume {sessionId}`. Hubs still need a saved ID.
+- **Restarting a running worker**: If `agentRunner` omits `{sessionId}`, the board can still restart a worker once its hooks report a conversation ID for the running process. The board reserves the worker slot and stages the ID before closing the worker. It saves the ID for resume only after the worker stops. Stopping it first loses this option. A previously saved ID takes precedence even after `/clear`. With the runner keys, the default resume runner is for Claude Code (the built-in `codex` and `agy` entries of [`agents`](#agents-by-name-agents) have their own). For Codex, set `agentResumeRunner` to `codex resume {sessionId} {prompt}`. Use a single command for the same agent. For Codex, put `{sessionId}` directly after `resume` or `exec resume` and place options after the ID. For Claude Code, use `--resume {sessionId}`. Hubs still need a saved ID.
 - **Liveness tracking**: Active hub sessions update a heartbeat file (`sessions/<slug>.alive`) once every minute and upon pipe termination, preventing stale sessions from being misidentified as alive.
 
 ### Running Workers with Antigravity CLI (`agy`)
@@ -126,8 +176,8 @@ Points to keep in mind when running workers on `agy`:
   ```
 
 - **Accounts and environments without `auto`**: `--mode auto` requires a personal account and a supported OS sandbox. On Business / Enterprise accounts, or where the OS sandbox is not available, `agy` falls back to asking for confirmation. In those environments, use `agy --dangerously-skip-permissions -i {prompt}` if you still want workers to run unattended (it approves every tool request without confirmation).
-- **Session resume (`{sessionId}`)**: `agy` takes no `--session-id` flag at startup, so an `agentResumeRunner` built on `{sessionId}` (`adj work --resume` / `adj worker --resume`) does not apply to it.
-- **Board visibility and notifications**: Until hook integration lands ([#520](https://github.com/syarihu/agent-adjutant/issues/520)), an `agy` worker has no row in `adj agent-sessions`. When it stops on a permission prompt in tmux, the board still shows it through the tmux screen, but it sends no wait notification.
+- **Session resume**: `agy` takes no `--session-id` flag at startup, so its conversation ID is known only from its hooks (`adj setup agy`). Restart a running worker from the board, with `"agentResumeRunner": "agy --mode auto --conversation {sessionId} -i {prompt}"`.
+- **Board visibility**: After `adj setup agy`, an `agy` worker has a row in `adj agent-sessions`. Tool-confirmation prompts, the model and context use are reported only if your statusLine script also pipes to `adj hook agy --status-line`.
 
 ---
 

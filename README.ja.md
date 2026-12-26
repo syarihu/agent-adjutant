@@ -248,6 +248,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
 | `terminal.preset` | `"tmux"` | 既定は組み込み tmux バックエンドで、tmux のインストールが必要です。`"iterm2"` を指定すると iTerm2 バックエンドになります（macOS のみ） |
+| `agents` | `claude`、`codex`、`agy` | 名前で登録するコーディングエージェント。コマンド、既定のモデル、追加の引数を指定します。今のところセッションは `claude` で起動します（[設定](docs/configuration.ja.md#名前で指定するエージェントagents)） |
 | `agentRunner` | `claude ...` | worker エージェントを起動するコマンドテンプレート |
 | `hubRunner` | `claude ...` | リポジトリ hub を起動するコマンドテンプレート |
 | `reviewerRunner` | `claude ...` | PR の読み手（AI 下読み）を起動するコマンドテンプレート |

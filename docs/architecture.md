@@ -64,7 +64,7 @@ is one example. The solid chain shows the order, not who calls whom: `lifecycle`
 `board` has ten public submodules on unix and nine elsewhere (`board::emulator` is unix only): `board::personas` (persona mode across every board, one file for each: `live_personas` (who is kept and who has a session to be named), `assign_live_personas`, `record_task_personas` (recording each assigned custom persona's record key onto its task record), `sweep_personas` (it notes who holds a name before it reads the boards, so a name given meanwhile is not freed) and `switch_personas`; the page's toggle and the resident's minute round, `jobs::personas` — which records before sweeping and again after assigning — call it), `board::hub` and `board::session` (what a person runs from the
 page), `board::worktree` (adding, listing and removing linked worktrees), `board::review` (asking for a read of a PR, closing its reader, the sync that closes finished readers, and starting the code-review hub), `board::view`
 (the read model), `board::jobs` (background work), `board::watch_actions` (what a person does to a watch from the page: add one or change its condition, and have the hub asked to make a query for it), `board::watch_signal` (telling the hub that a watch has something for it, as a message in its inbox) and `board::emulator` (the operations on emulators, which the panel, `adj emulator` and `adjutant_emulator` all call: the overview, starting, stopping, waiting for an emulator to boot and dismissing a start; `Env` says where to look and `LAUNCHES` holds the starts of the process). The rest of `board`
-(`daemon`, `resident`, `server`, `dedicated`, `check_machine`, `token`, `url`, `last_lines`, `record_cache`, `model`) is private and
+(`daemon`, `resident`, `server`, `dedicated`, `check_machine`, `check_agent`, `token`, `url`, `last_lines`, `record_cache`, `model`) is private and
 re-exported from `src/board.rs`.
 
 Not every directory under `src/` is a module. `src/bin/` is the `adj` binary, `src/ui/` is the
@@ -79,8 +79,13 @@ fixtures.
   (`Agent`), `notify`, `ide`, `template`, `pty` (unix only), `http`, `ws`, `protobuf`, `hpack`, `h2`, `grpc` (a small gRPC client over cleartext HTTP/2, std only), `emulator` (the running Android emulators and the few calls of their control service), `avd` (the AVDs, the SDK's emulator program, starting one apart from the server, what a process knows of its own starts that are under way or failed, and the claims that let the board, `adj emulator` and the MCP server see each other's), `random` (hex from the operating system's entropy). It names no other module, reads no
   config and knows no domain type (task, gate, hub record).
 - `kernel`: `config` (location, defaults, resolve), `identity` (repository identity, worktrees),
-  `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `brief`, `taken_over`
-  (the branch config of a taken-over PR). It names only `infra` and holds no records on disk
+  `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `agents`, `brief`, `taken_over`
+  (the branch config of a taken-over PR). `agents` is the registry of coding agents by name: the built-in
+  entries, the table of what each program does (read by the wake, liveness and the template scanners), what
+  each entry can do, and the commands that start and reopen it; `config` merges the `agents` key over it. It
+  is looked up beside the four runner keys and never written into them. A session started from it keeps the
+  registry name in the optional `agentName` key of its live record and saved session, beside `agent`, which
+  stays the program's name. It names only `infra` and holds no records on disk
   (`taken_over` keeps its keys in git's config).
 - `registry`: who is running and where. `Context` (repo, settings, resolved config, state dir),
   addressing, hub and worker records, `hub_status` / `worker_status`, saved sessions, the agent
@@ -224,7 +229,9 @@ fixtures.
   through their operations.
 - `board`: the resident daemon and server, a hub's or `adj serve`'s own board (`dedicated`), the read model, the
   background jobs, and the page's actions. The `watch_poll` job runs every 5 minutes in the resident server (each round starts 5 minutes after the one before started). For each repository hub it reads the watches one by one (`watch::list_each`: a record that cannot be read is said once on stderr and the others go on). A watch that runs and has a query gets `fetch` then `advance` (a failed fetch still advances; a busy `fetch` or `advance` is another run doing it; a start that failed is a failure of the pass), then `board::watch_signal::signal_candidates`, and only then is a failure written to `poll.error` as a fixed sentence (what `gh` said goes to the server's log, said once for each different text). `signal_candidates` is the one operation that tells the hub by a `watch` message, with a count and no issue text, when there are candidates it was not told about and no unread `watch` message for the same repository and ask (`candidates`) waits; `ask_for_query` does the same for `query`, per repository and generation (the `watch-generation` tag), when a person adds a watch or changes its condition, and the job calls it again for a watch with neither query nor proposal. A `fetch` takes a per-watch try-lock, so a second one answers busy. `board::view::watches` reads the watches for the page, each on its own (`list_each` and `overview`, so one broken record is an entry of `errors` and the others are listed): `GET /api/watches` and `GET /api/watches/repos` (the repositories a hub may watch, with `gh`-read visibility kept 10 minutes) on the resident server, and on a board `GET /api/watches/<owner>/<repo>` plus `POST /api/watches` and `POST /api/watches/<owner>/<repo>` with `{action: edit|confirm|start|stop|remove}` (`remove` takes the watch's `nonce` and answers `{removed}`, or `{busy, stopped}` while a pass of the watch is still running); the path segments are validated as `owner/repo` and never decoded. `check_machine` looks at the machine (tmux, `gh` and its login, the MCP
-  registration, the config) and `MachineState` keeps the resident's latest result; `transport::wording` words it for `adj server`
+  registration, the config) and `MachineState` keeps the resident's latest result. `check_agent` looks at the agent a session is
+  started with (program, login, hooks, MCP registration, `agy`'s permission) and says what it cannot do;
+  `adj server status`, `adj work` and `adj hub` run it themselves, not the resident. `transport::wording` words both for `adj server`
   and the board's banner. `board::review::hand_to_worker` reads the drafts of a task's PR (`others`) and hands them to the
   task's worker through `gate::send_back_read`; it writes nothing to `others`. It does not name `transport` or parse HTTP (see
   [How the board gets its handler](#how-the-board-gets-its-handler)).
