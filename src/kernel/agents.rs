@@ -36,7 +36,7 @@ impl Role {
 }
 
 /// One agent after the config has been laid over what is built in. The field names are the ones
-/// the config takes, so `adj config` prints an entry that can be read back.
+/// the config takes, except `capabilities`, which is worked out and is not a field of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDef {

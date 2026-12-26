@@ -344,10 +344,10 @@ fn is_agent_by_pid(pid: u32) -> Option<bool> {
 }
 
 fn is_agent(name: &str) -> bool {
-    matches!(
-        Path::new(name.trim()).file_name().and_then(|n| n.to_str()),
-        Some("codex" | "claude" | "agy" | "antigravity")
-    )
+    Path::new(name.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(crate::kernel::agents::is_agent_process)
 }
 
 /// The pid, parent pid, start time and command of each line of `ps -A -o pid=,ppid=,lstart=,comm=`.

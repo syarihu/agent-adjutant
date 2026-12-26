@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use super::Settings;
 use super::resolve::shape_of;
 use crate::kernel::agents::{
-    AgentDef, Capabilities, Role, builtin_agents, builtin_commands, registry_on,
+    AgentDef, Capabilities, Role, builtin_agents, builtin_commands, program, registry_on,
 };
 use crate::kernel::runner::{self, check_model};
 
@@ -256,7 +256,7 @@ fn lay_over_builtin(name: &str, said: &mut Said, warnings: &mut Vec<String>) -> 
 /// do what they are for, and what the agent can do.
 fn finish(name: &str, agent: &mut AgentDef, warnings: &mut Vec<String>) {
     let kind = runner::agent_from_runner(&agent.runner);
-    if matches!(kind.as_str(), "claude" | "codex" | "agy") {
+    if program(&kind).is_some() {
         for (field, list) in [
             ("args", &mut agent.args),
             ("workerArgs", &mut agent.worker_args),

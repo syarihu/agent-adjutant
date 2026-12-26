@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use crate::infra::template::{Sub, contains_placeholder, render, sh_quote};
+use crate::kernel::agents::program;
 use crate::kernel::config;
 use crate::kernel::identity;
 
@@ -198,16 +199,17 @@ pub fn model_slot(template: &str) -> ModelSlot {
     }
     // The executable may be quoted (`"/usr/local/bin/claude"`); unquote it for this decision only.
     let agent = agent_token(template).map(|span| unquoted_word(&template[span]));
-    let is_claude = agent
+    let appends = agent
         .as_deref()
-        .is_some_and(|word| agent_name(word) == "claude");
+        .and_then(|word| program(&agent_name(word)))
+        .is_some_and(|p| p.appends_model);
     // Match on the unquoted words, so `--model` inside another option's quoted value is not
     // mistaken for the option itself while `"--model"` is.
     let passes_own = shell_words(template)
         .iter()
         .any(|(_, word)| word == "--model" || word.starts_with("--model="));
 
-    if is_claude {
+    if appends {
         if passes_own {
             ModelSlot::Refused("already passes --model; write {model} there instead".to_string())
         } else {
@@ -260,7 +262,7 @@ impl AgentCommand {
     /// Whether the hook settings file is wanted. Not when an argument passes `--settings` to
     /// Claude Code, for the reason a template that does is left alone.
     pub fn wants_settings(&self) -> bool {
-        let passed = agent_from_runner(&self.template) == "claude"
+        let passed = takes_settings(&agent_from_runner(&self.template))
             && self
                 .args
                 .iter()
@@ -643,8 +645,12 @@ pub fn wants_settings(template: &str) -> bool {
     if contains_placeholder(template, SETTINGS_PLACEHOLDER) {
         return true;
     }
-    agent_token(template).is_some_and(|span| agent_name(&template[span]) == "claude")
+    agent_token(template).is_some_and(|span| takes_settings(&agent_name(&template[span])))
         && !passes_own_settings(template)
+}
+
+fn takes_settings(name: &str) -> bool {
+    program(name).is_some_and(|p| p.takes_settings)
 }
 
 /// Whether the template already passes a `--settings` flag. Claude Code takes the last

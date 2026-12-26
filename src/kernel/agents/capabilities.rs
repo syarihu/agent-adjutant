@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use super::AgentDef;
+use super::{AgentDef, program};
 use crate::kernel::runner::{self, ModelSlot};
 
 /// How a session that has ended is reopened.
@@ -62,9 +62,9 @@ impl Capabilities {
     /// what its commands show.
     pub fn of(agent: &AgentDef) -> Capabilities {
         let kind = runner::agent_from_runner(&agent.runner);
-        let known = matches!(kind.as_str(), "claude" | "codex" | "agy");
-        // Codex and agy choose their own ids, which their hooks report.
-        let reports_id = matches!(kind.as_str(), "codex" | "agy");
+        let program = program(&kind);
+        let known = program.is_some();
+        let reports_id = program.is_some_and(|p| p.id_from_hooks);
         let resume_of = |start: Option<&str>, resume: Option<&str>, field: &str, worker: bool| {
             let no = |reason: String| Resume::No { reason };
             let Some(resume) = resume else {
@@ -98,9 +98,9 @@ impl Capabilities {
             model: !matches!(runner::model_slot(&agent.runner), ModelSlot::Refused(_)),
             reports_state: known,
             shows_conversation: known,
-            wake: match kind.as_str() {
-                "claude" | "agy" => WakeBy::ReadingScreen,
-                _ => WakeBy::TypingBlind,
+            wake: match program.and_then(|p| p.screen) {
+                Some(_) => WakeBy::ReadingScreen,
+                None => WakeBy::TypingBlind,
             },
             resume: resume_of(
                 Some(&agent.runner),
