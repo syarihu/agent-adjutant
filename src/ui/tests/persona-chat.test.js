@@ -1647,3 +1647,93 @@ test('the dialog of a task, closing, reveals a mention that is out of view by th
   assert.equal(v.active(), v.mention());
   assert.equal(v.mention().revealed?.block, 'nearest');
 });
+
+/* `pcExchangeFetch` of the view, with each `api` call held until the test answers it. */
+function exchangeFetcher() {
+  const calls = [];
+  const renders = [];
+  const c = vm.createContext({
+    setTimeout, clearTimeout, enc: encodeURIComponent,
+    document: { querySelector: () => null, addEventListener: () => {} },
+    wk: () => null,
+    api: url => new Promise((resolve, reject) => calls.push({ url, resolve, reject })),
+  });
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'persona-chat-view.js']) vm.runInContext(read(file), c);
+  vm.runInContext('pcRenderList = opts => noteRender(opts)', Object.assign(c, { noteRender: opts => renders.push(opts) }));
+  const run = code => vm.runInContext(code, c);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  return { calls, renders, run, tick };
+}
+
+const exchangeAnswer = (seqs, owner) => ({ entries: seqs.map(seq => ({ seq, at: seq })), last: seqs.at(-1), owner });
+
+async function heldExchange() {
+  const f = exchangeFetcher();
+  f.run(`pcShell = { key: 'k' }; pcCache.set('k', {}); pcExchangeFetch('k', 's')`);
+  f.calls[0].resolve(exchangeAnswer([1, 2], 'a'));
+  await f.tick();
+  // Another owner: what is held does not follow on.
+  f.run(`pcExchangeFetch('k', 's')`);
+  f.calls[1].resolve(exchangeAnswer([2], 'b'));
+  await f.tick();
+  return f;
+}
+const heldSeqs = f => [...f.run(`pcExchange.get('k').entries.map(e => e.seq)`)];
+
+test('an exchange that is read again from the start stays on screen until the answer lands', async () => {
+  const f = await heldExchange();
+  assert.deepEqual(f.calls.map(c => c.url.split('after=')[1]), ['0', '2', '0']);
+  assert.deepEqual(heldSeqs(f), [1, 2]);
+  assert.equal(f.renders.length, 1, 'nothing is drawn for the reset itself');
+  f.calls[2].resolve(exchangeAnswer([1, 2], 'b'));
+  await f.tick();
+  assert.equal(f.renders.at(-1).grew, false, 'a refill is not a new message');
+  assert.equal(f.calls.length, 3, 'a read from the start never asks for another');
+});
+
+test('a failed read from the start drops what no longer follows on, and a risen last counts as growth', async () => {
+  const f = await heldExchange();
+  f.calls[2].reject(new Error('boom'));
+  await f.tick();
+  assert.deepEqual(heldSeqs(f), []);
+  assert.equal(f.run(`pcExchange.get('k').error`), 'boom');
+  f.run(`pcExchangeFetch('k', 's')`);
+  assert.ok(f.calls[3].url.endsWith('after=0'), 'the next poll reads from the start');
+  f.calls[3].resolve(exchangeAnswer([2], 'b'));
+  await f.tick();
+
+  const risen = await heldExchange();
+  risen.calls[2].resolve(exchangeAnswer([2, 3], 'b'));
+  await risen.tick();
+  assert.deepEqual(heldSeqs(risen), [2, 3]);
+  assert.equal(risen.renders.at(-1).grew, true);
+});
+
+test('a key dropped while the exchange is read from the start leaves nothing behind', async () => {
+  const f = await heldExchange();
+  f.run(`pcCache.delete('k'); pcExchange.delete('k')`);
+  f.calls[2].resolve(exchangeAnswer([2], 'b'));
+  await f.tick();
+  assert.equal(f.run(`pcExchange.has('k') || pcExInFlight.has('k')`), false);
+});
+
+test('an exchange answer from another hub\'s log starts over', () => {
+  const held = personaExchangeMerge(null, { ...exchangeAnswer([1, 2], 'worker:a'), hub: 'hub:one' }).state;
+  assert.equal(personaExchangeMerge(held, { ...exchangeAnswer([3], 'worker:a'), hub: 'hub:two' }, 2).reset, true);
+  assert.equal(personaExchangeMerge(held, { ...exchangeAnswer([3], 'worker:a'), hub: 'hub:one' }, 2).reset, false);
+});
+
+test('an exchange of another hub is taken off the screen before it is read from the start', async () => {
+  const f = exchangeFetcher();
+  f.run(`pcShell = { key: 'k' }; pcCache.set('k', {}); pcExchangeFetch('k', 's')`);
+  f.calls[0].resolve({ ...exchangeAnswer([1, 2], 'a'), hub: 'hub:one' });
+  await f.tick();
+  f.run(`pcExchangeFetch('k', 's')`);
+  f.calls[1].resolve({ ...exchangeAnswer([3], 'a'), hub: 'hub:two' });
+  await f.tick();
+  assert.deepEqual(heldSeqs(f), []);
+  assert.ok(f.calls[2].url.endsWith('after=0'));
+  f.calls[2].resolve({ ...exchangeAnswer([1, 3], 'a'), hub: 'hub:two' });
+  await f.tick();
+  assert.deepEqual(heldSeqs(f), [1, 3]);
+});

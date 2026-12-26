@@ -1959,11 +1959,14 @@ fn a_message_between_hub_and_worker_is_logged_with_its_line_and_the_names_held()
     let told = tell_from_hub(
         &f.ctx,
         worktree.path(),
-        "hub",
-        "[question q1] ready?",
-        "Is it?\n",
-        Some(false),
-        Some("how is it going"),
+        &HubSays {
+            from: "hub",
+            subject: "[question q1] ready?",
+            body: "Is it?\n",
+            wake: Some(false),
+            chat_line: Some("how is it going"),
+            reply: false,
+        },
     )
     .unwrap();
     assert_eq!(told.log_warning, None);
@@ -2023,11 +2026,14 @@ fn with_persona_mode_off_nothing_is_logged_and_the_files_are_as_without_a_line()
     let told = tell_from_hub(
         &f.ctx,
         worktree.path(),
-        "hub",
-        "s",
-        "b",
-        Some(false),
-        Some("a line"),
+        &HubSays {
+            from: "hub",
+            subject: "s",
+            body: "b",
+            wake: Some(false),
+            chat_line: Some("a line"),
+            reply: false,
+        },
     )
     .unwrap();
     let outbox = std::fs::read_to_string(told.outcome.path).unwrap();
@@ -2222,6 +2228,30 @@ fn a_sweep_removes_only_the_logs_untouched_for_as_long_as_entries_are_kept() {
 }
 
 #[test]
+fn a_reply_is_marked_in_the_log_and_changes_nothing_that_is_delivered() {
+    let f = Exchange::new(true, WITH_CHARACTER);
+    let worktree = f.gone_worker();
+    let tell = |reply: bool| {
+        let says = HubSays {
+            from: "hub",
+            subject: "merged",
+            body: "b",
+            reply,
+            ..Default::default()
+        };
+        let told = tell_from_hub(&f.ctx, worktree.path(), &says).unwrap();
+        let outbox = std::fs::read_to_string(&told.outcome.path).unwrap();
+        std::fs::remove_file(&told.outcome.path).unwrap();
+        (told.outcome.reached, without_at(&outbox))
+    };
+    assert_eq!(tell(false), tell(true));
+    let log = f.log();
+    assert_eq!((log[0].reply, log[1].reply), (None, Some(true)));
+    let raw = serde_json::to_string(&log[0]).unwrap();
+    assert!(!raw.contains("reply"), "{raw}");
+}
+
+#[test]
 fn a_chat_line_has_no_say_in_who_is_woken() {
     let f = Exchange::new(true, WITH_CHARACTER);
     // A worker that is running, so that a wake would be tried if anything called for one.
@@ -2231,11 +2261,13 @@ fn a_chat_line_has_no_say_in_who_is_woken() {
     let told = tell_from_hub(
         &f.ctx,
         &f.main,
-        "hub",
-        "a notice",
-        "b",
-        None,
-        Some("[question q1] are you there?"),
+        &HubSays {
+            from: "hub",
+            subject: "a notice",
+            body: "b",
+            chat_line: Some("[question q1] are you there?"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(told.outcome.reached, not_needed);
@@ -2343,7 +2375,14 @@ fn a_hub_of_another_repository_records_the_worker_under_its_own_board() {
     let repo = crate::kernel::identity::resolve_in(Some(&other), None, None).unwrap();
     let ctx = crate::registry::context_at(repo, f.sandbox.state()).unwrap();
     assert_ne!(ctx.repo.slug, f.ctx.repo.slug);
-    tell_from_hub(&ctx, &f.main, "hub", "s", "b", Some(false), None).unwrap();
+    let says = HubSays {
+        from: "hub",
+        subject: "s",
+        body: "b",
+        wake: Some(false),
+        ..Default::default()
+    };
+    tell_from_hub(&ctx, &f.main, &says).unwrap();
     let log = read_exchange(&f.sandbox.state(), &ctx.repo.slug, 0)
         .unwrap()
         .entries;

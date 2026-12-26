@@ -14,18 +14,31 @@ pub struct Told {
     pub log_warning: Option<String>,
 }
 
+/// What the hub says to a worker.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HubSays<'a> {
+    pub from: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+    pub wake: Option<bool>,
+    pub chat_line: Option<&'a str>,
+    /// It replies to something the worker raised itself (a report, a question, its `done`), not
+    /// an answer to a question of the hub's. Only the chat view reads it.
+    pub reply: bool,
+}
+
 /// `deliver_to_worker`, logged for the chat view while persona mode is on. `chat_line` is kept
 /// when the hub's persona has a character, and then closes the outbox entry, after the body.
 /// Whether the worker is woken is decided by the subject alone, as without it.
-pub fn tell_from_hub(
-    ctx: &Context,
-    worktree: &Path,
-    from: &str,
-    subject: &str,
-    body: &str,
-    wake: Option<bool>,
-    chat_line: Option<&str>,
-) -> Result<Told, String> {
+pub fn tell_from_hub(ctx: &Context, worktree: &Path, says: &HubSays) -> Result<Told, String> {
+    let &HubSays {
+        from,
+        subject,
+        body,
+        wake,
+        chat_line,
+        reply,
+    } = says;
     let personas = personas_on(&ctx.state);
     let line = personas
         .as_ref()
@@ -52,6 +65,7 @@ pub fn tell_from_hub(
         entry.subject = one_line(subject);
         entry.body = body.trim_end().to_string();
         entry.line = line.clone();
+        entry.reply = reply.then_some(true);
         entry.worktree = Some(worktree.display().to_string());
         log_exchange(&ctx.state, &ctx.repo.slug, entry).err()
     });

@@ -2695,7 +2695,7 @@ mod session_markdown {
         let now = crate::infra::clock::now_secs();
         let line = |seq: u64, worker: &str, persona: &str| {
             serde_json::json!({
-                "seq": seq, "at": now, "dir": "toHub", "event": "message", "kind": "done",
+                "seq": seq, "at": now, "dir": "toHub", "event": "message", "kind": "answer",
                 "subject": "s", "worker": worker, "workerPersona": persona,
             })
             .to_string()
@@ -2725,7 +2725,7 @@ mod session_markdown {
         let (_, first) = get(None);
         assert_eq!(first["entries"].as_array().unwrap().len(), 1, "{first}");
         assert_eq!(first["last"], 2);
-        assert_eq!(first["owner"], own.as_str());
+        assert_eq!(first["owner"], format!("{own} hub-closed"));
         assert_eq!(first["entries"][0]["workerPersona"], "builtin:2");
         assert_eq!(first["cards"]["builtin:2"]["name"], "すずり");
         assert_eq!(first["personas"][own.as_str()]["name"], "すずり");
@@ -2785,9 +2785,232 @@ mod session_markdown {
         )
         .unwrap();
         let (_, body) = get(Some("2"));
-        assert_eq!(body["owner"], format!("task:{slug}/t2"), "{body}");
+        assert_eq!(
+            body["owner"],
+            format!("task:{slug}/t2 hub-closed"),
+            "{body}"
+        );
         let (_, body) = get(None);
         assert_eq!(body["entries"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn each_exchange_entry_is_in_at_most_one_view_and_in_one_while_its_worktree_stays() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let (server, main, dir) = board_with_worker(&sandbox, false);
+        let state = sandbox.state();
+        let faces = dir.path().join("faces");
+        std::fs::create_dir_all(&faces).unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&[0; 16]);
+        for file in ["01.png", "02.png", "03.png"] {
+            std::fs::write(faces.join(file), &png).unwrap();
+        }
+        std::fs::write(
+            faces.join("personas.json"),
+            serde_json::json!([
+                {"file": "01.png", "name": "a", "character": "Calm."},
+                {"file": "02.png", "name": "b", "character": "Brisk."},
+                {"file": "03.png", "name": "c"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            std::env::var("ADJUTANT_CONFIG").unwrap(),
+            serde_json::json!({"personaDir": faces}).to_string(),
+        )
+        .unwrap();
+
+        let slug = crate::kernel::identity::slug_for("acme/widget", None);
+        let own = format!("task:{slug}/t1");
+        let other = format!("task:{slug}/t9");
+        std::fs::create_dir_all(&state).unwrap();
+        let assign = |hub: &str, worker: &str| {
+            std::fs::write(
+                state.join("personas.json"),
+                serde_json::json!({"enabled": true, "assignments": {
+                    format!("hub:{slug}"): hub,
+                    own.as_str(): worker,
+                    other.as_str(): "file:02.png",
+                }})
+                .to_string(),
+            )
+            .unwrap();
+        };
+        assign("file:01.png", "file:02.png");
+
+        let worker_of = |worktree: &std::path::Path, task: &str| {
+            let record = crate::registry::worker_record_path(worktree);
+            std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+            std::fs::write(
+                record,
+                serde_json::json!({"pid": std::process::id(), "task": task}).to_string(),
+            )
+            .unwrap();
+        };
+        worker_of(&main, "t1");
+        let git = |args: &[&str]| {
+            let out = crate::infra::git::git(args, Some(&main)).unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "x",
+        ]);
+        let linked = dir.path().canonicalize().unwrap().join("wt");
+        git(&["worktree", "add", "-q", linked.to_str().unwrap()]);
+        worker_of(&linked, "t9");
+        // The key the linked worker held before its task was linked to it.
+        std::fs::write(
+            linked.join(".claude").join("adjutant-session.json"),
+            serde_json::json!({"sessionId": "s", "personaKey": "worker:old"}).to_string(),
+        )
+        .unwrap();
+
+        // (dir, event, kind, subject, reply), each said by every worker: `shapes` adds the worker.
+        let shapes: Vec<_> = [
+            ("toWorker", "handover", "handover", "t", false),
+            ("toHub", "phase", "phase", "plan", false),
+            ("toHub", "message", "answer", "s", false),
+            ("toHub", "message", "done", "s", false),
+            ("toWorker", "message", "tell", "[question q] s", false),
+            ("toWorker", "message", "tell", "[ack] s", false),
+            ("toWorker", "message", "tell", "s", false),
+            ("toWorker", "message", "tell", "s", true),
+            ("toWorker", "ack", "answer", "s", false),
+            ("toWorker", "ack", "done", "s", false),
+        ]
+        .into_iter()
+        .flat_map(|(dir, event, kind, subject, reply)| {
+            [
+                Some(own.as_str()),
+                Some(other.as_str()),
+                Some("worker:old"),
+                Some("task:another-board/t1"),
+                None,
+            ]
+            .map(|worker| (dir, event, kind, subject, reply, worker))
+        })
+        .collect();
+        let now = crate::infra::clock::now_secs();
+        let log: String = shapes
+            .iter()
+            .enumerate()
+            .map(|(i, (dir, event, kind, subject, reply, worker))| {
+                let entry = serde_json::json!({
+                    "seq": i + 1, "at": now, "dir": dir, "event": event, "kind": kind,
+                    "subject": subject, "reply": reply, "worker": worker,
+                });
+                format!("{entry}\n")
+            })
+            .collect();
+        std::fs::create_dir_all(state.join("exchange")).unwrap();
+        std::fs::write(state.join("exchange").join(format!("{slug}.jsonl")), log).unwrap();
+
+        let view = |id: &str| {
+            let read = crate::board::view::session_exchange_of(&server, id, 0).unwrap();
+            let seqs: std::collections::BTreeSet<u64> =
+                read.entries.iter().map(|e| e.seq).collect();
+            (seqs, read.owner)
+        };
+        let linked_id = || {
+            let (sessions, _) =
+                crate::board::view::board_sessions(&server, &crate::board::settings_now(&server));
+            sessions
+                .into_iter()
+                .find(|s| s.kind != "hub" && s.worktree == linked.to_string_lossy())
+                .unwrap()
+                .id
+        };
+        // Every entry is in the hub's view or in exactly one of the views of `workers`.
+        let exactly_one = |workers: &[&str]| {
+            let mut all: Vec<u64> = view("hub").0.into_iter().collect();
+            for id in workers {
+                all.extend(view(id).0);
+            }
+            all.sort_unstable();
+            assert_eq!(all, (1..=shapes.len() as u64).collect::<Vec<_>>());
+        };
+        let has = |id: &str, worker: Option<&str>| {
+            let seqs = view(id).0;
+            shapes
+                .iter()
+                .enumerate()
+                .filter(|(i, shape)| shape.5 == worker && seqs.contains(&(*i as u64 + 1)))
+                .count()
+        };
+
+        let wt = linked_id();
+        exactly_one(&["worker-main", &wt]);
+        // The channels as they are: the hub's has what a worker raised and the replies to it.
+        assert_eq!(has("hub", Some(&own)), 4);
+        assert_eq!(has("worker-main", Some(&own)), 6);
+        assert_eq!(has(&wt, Some("worker:old")), 6);
+        assert_eq!(has("hub", None), 10);
+        // A worker of another board reads that board's log, and so never this one.
+        assert_eq!(has("hub", Some("task:another-board/t1")), 10);
+        let owner = view("hub").1;
+        assert_eq!(owner, format!("{own} {other} worker:old"));
+
+        // A worker with no character has no view to open, so the hub's has all of its entries.
+        assign("file:01.png", "file:03.png");
+        exactly_one(&[&wt]);
+        assert_eq!(has("hub", Some(&own)), 10);
+        assert_eq!(view("hub").1, format!("{other} worker:old unopened:{own}"));
+        assign("file:01.png", "file:02.png");
+
+        // A hub with no character has no view to open, so a worker's has its own of both channels.
+        assign("file:03.png", "file:02.png");
+        assert_eq!(has("worker-main", Some(&own)), 10);
+        assert_eq!(has(&wt, Some(&other)), 10);
+        assert_eq!(view("worker-main").1, format!("{own} hub-closed"));
+        assign("file:01.png", "file:02.png");
+
+        // A worker that went on to another hub of the repository reads that hub's log.
+        std::fs::write(
+            crate::registry::worker_record_path(&linked),
+            serde_json::json!({"pid": std::process::id(), "task": "t9", "hub": "elsewhere"})
+                .to_string(),
+        )
+        .unwrap();
+        assert_eq!(has("hub", Some("worker:old")), 10);
+        worker_of(&linked, "t9");
+
+        git(&["worktree", "remove", "--force", linked.to_str().unwrap()]);
+        // What was in the removed worker's channel by rule went with it: the hub's view has what
+        // was its own and the tell that nothing places.
+        let (hubs, owner) = view("hub");
+        for (i, (_, event, kind, subject, reply, worker)) in shapes.iter().enumerate() {
+            if *worker != Some(other.as_str()) && *worker != Some("worker:old") {
+                continue;
+            }
+            let in_hub = (*event == "message" && *kind == "done")
+                || (*event == "ack" && *kind == "done")
+                || *subject == "[ack] s"
+                || *reply
+                || (*event == "message" && *kind == "tell" && *subject == "s");
+            assert_eq!(
+                hubs.contains(&(i as u64 + 1)),
+                in_hub,
+                "{event} {kind} {subject} {reply} {worker:?}"
+            );
+        }
+        assert_eq!(has("hub", Some(&other)), 5);
+        assert_eq!(has("hub", Some("worker:old")), 5);
+        assert_eq!(has("hub", Some(&own)), 4);
+        assert_eq!(has("hub", None), 10);
+        assert_eq!(owner, own);
     }
 
     #[test]

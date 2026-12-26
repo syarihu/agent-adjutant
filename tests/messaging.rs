@@ -470,3 +470,40 @@ fn a_hub_that_is_running_gets_woken_and_the_sender_is_told_so() {
     let quiet = fixture.ok(&["send", "--subject", "s3", "--body", "b3"]);
     assert!(quiet.contains("The hub is running"), "{quiet}");
 }
+
+/// `--reply` is only for the chat view: it is logged, and the message is left as without it.
+#[test]
+fn a_reply_told_on_the_command_line_is_logged_as_one() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(fixture.state.join("personas.json"), r#"{"enabled": true}"#).unwrap();
+    let outbox = |extra: &[&str]| {
+        let mut args = vec![
+            "tell",
+            "--worktree",
+            &worktree,
+            "--subject",
+            "s",
+            "--body",
+            "b",
+        ];
+        args.extend_from_slice(extra);
+        let said = fixture.ok(&args);
+        let read = fixture.ok(&["outbox", "--worktree", &worktree]);
+        fixture.ok(&["outbox", "--worktree", &worktree, "--clear"]);
+        let without_stamp: Vec<&str> = read.lines().filter(|l| !l.starts_with("## ")).collect();
+        (said, without_stamp.join("\n"))
+    };
+    assert_eq!(outbox(&[]), outbox(&["--reply"]));
+    let log = std::fs::read_to_string(fixture.state.join("exchange").join(format!("{SLUG}.jsonl")))
+        .unwrap();
+    let replies: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["reply"].clone())
+        .collect();
+    assert_eq!(
+        replies,
+        [serde_json::Value::Null, serde_json::Value::Bool(true)]
+    );
+}

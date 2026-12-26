@@ -97,6 +97,16 @@ pub enum ExchangeEvent {
     Other,
 }
 
+/// Whose chat view an entry is shown in (`exchange_channel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExchangeChannel {
+    Hub,
+    /// The worker's, by what the entry is.
+    Worker,
+    /// The worker's only because nothing tells what it replies to.
+    WorkerByDefault,
+}
+
 /// One line of `exchange/<slug>.jsonl`: something that passed between a hub and a worker, kept
 /// for the board to show. Nothing decides by it.
 ///
@@ -130,6 +140,9 @@ pub struct ExchangeEntry {
     pub worker_persona: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub_persona: Option<String>,
+    /// Set on a hub's message that replies to something the worker raised itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<bool>,
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
 }
@@ -392,7 +405,7 @@ pub struct RepoHubState {
     pub started_at: Option<String>,
 }
 
-fn has_bracketed_tag(first_line: &str, tag: &str) -> bool {
+pub(super) fn has_bracketed_tag(first_line: &str, tag: &str) -> bool {
     let lower = first_line.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix(tag) {
         rest.starts_with(' ') || rest.starts_with(':') || rest.starts_with(']')

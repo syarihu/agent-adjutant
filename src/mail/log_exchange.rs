@@ -65,6 +65,7 @@ pub(super) fn entry_between(
         worktree: None,
         worker_persona: worker.and_then(key_of),
         hub_persona: key_of(&persona_hub_owner(slug)),
+        reply: None,
         other: Default::default(),
     }
 }

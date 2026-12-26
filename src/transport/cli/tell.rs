@@ -18,11 +18,14 @@ pub fn tell(args: &TellArgs) -> Result<(), String> {
     let told = tell_from_hub(
         &ctx,
         &worktree,
-        &from,
-        &args.subject,
-        &body,
-        args.wake(),
-        line.as_deref(),
+        &HubSays {
+            from: &from,
+            subject: &args.subject,
+            body: &body,
+            wake: args.wake(),
+            chat_line: line.as_deref(),
+            reply: args.reply,
+        },
     )?;
     if let Some(why) = &told.log_warning {
         eprintln!("adjutant: {}", exchange_not_logged(why));

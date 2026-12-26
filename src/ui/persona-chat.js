@@ -229,14 +229,15 @@ function personaExchangeEmptyHeld() {
 
 /* Merges one answer into the held exchange. An incremental read (`after > 0`) gives `reset: true`, telling the caller to read again
    from 0, when what is held does not reach `after` (it was dropped while the request was out), the log started over
-   (`last < after`), or the answer is for other work (`owner`, as a worker's directory is used again). `personas`, `cards`,
+   (`last < after`), the entries are picked otherwise (`owner`), or they are from another hub's log (`hub`, whose `seq` is its own). `personas`, `cards`,
    `tasks`, `hub` and `owner` are whole on every answer. On an incremental merge a held card or title that a retained entry still
    uses stays, since the server may have trimmed that entry from its log; the answer's values win. */
 function personaExchangeMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENTRIES } = {}) {
   const cur = held || personaExchangeEmptyHeld();
   const nextLast = Number.isFinite(answer?.last) && answer.last >= 0 ? answer.last : 0;
   const owner = typeof answer?.owner === 'string' ? answer.owner : '';
-  if (after > 0 && (!cur.loaded || cur.last < after || nextLast < after || (cur.owner || '') !== owner)) {
+  const hub = typeof answer?.hub === 'string' ? answer.hub : '';
+  if (after > 0 && (!cur.loaded || cur.last < after || nextLast < after || (cur.owner || '') !== owner || (cur.hub || '') !== hub)) {
     return { reset: true, state: personaExchangeEmptyHeld() };
   }
   const map = value => (value && typeof value === 'object' ? value : {});
@@ -249,7 +250,6 @@ function personaExchangeMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENT
     added.push(e);
   }
   const entries = base.concat(added).slice(-maxEntries);
-  const hub = typeof answer?.hub === 'string' ? answer.hub : '';
   const kept = (held, fresh, used) => {
     if (after === 0) return map(fresh);
     const all = { ...map(held), ...map(fresh) };

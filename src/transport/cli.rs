@@ -10,7 +10,7 @@ use crate::infra::notify;
 use crate::infra::terminal::{self, SpawnRequest};
 use crate::kernel::config::Settings;
 use crate::kernel::identity;
-use crate::mail::{self, Message, NotWoken, Reached, deliver_from_worker, tell_from_hub};
+use crate::mail::{self, HubSays, Message, NotWoken, Reached, deliver_from_worker, tell_from_hub};
 use crate::registry::{self, Context, context, context_as, context_without_hub, resolve};
 use crate::transport::wording::wake_note_sentence;
 
