@@ -135,11 +135,10 @@ pub fn resume_command_for(
     let key = role.legacy_keys()[1];
     if let Some(name) = agent_name {
         let own = configured.filter(|template| {
+            // A program that chooses its own id is positively another agent than claude.
             name == agents::DEFAULT_AGENT
-                && !matches!(
-                    runner::agent_from_runner(template).as_str(),
-                    "codex" | "agy"
-                )
+                && !agents::program(&runner::agent_from_runner(template))
+                    .is_some_and(|program| program.id_from_hooks)
         });
         if own.is_none() {
             return agents::registry_resume_command(settings, role, name);

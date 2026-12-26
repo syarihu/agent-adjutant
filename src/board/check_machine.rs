@@ -112,31 +112,45 @@ pub struct Probes<'a> {
     pub codex_config: Option<PathBuf>,
 }
 
+/// The file each agent registers its MCP servers in.
+pub(super) struct McpConfigs {
+    pub claude: PathBuf,
+    pub agy: PathBuf,
+    pub codex: PathBuf,
+}
+
+impl McpConfigs {
+    /// Under `home`, with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as read.
+    pub fn of(home: &Path, claude_dir: Option<&str>, codex_home: Option<&str>) -> McpConfigs {
+        McpConfigs {
+            // Claude Code keeps `.claude.json` in its config directory when one is named, and
+            // beside the default one (`~/.claude.json`, not `~/.claude/.claude.json`) when none is.
+            claude: crate::infra::paths::dir_said(claude_dir)
+                .map(|dir| dir.join(".claude.json"))
+                .unwrap_or_else(|| home.join(".claude.json")),
+            agy: crate::infra::paths::agy_config_dir_from(home).join("mcp_config.json"),
+            codex: crate::infra::paths::codex_home_from(codex_home, home).join("config.toml"),
+        }
+    }
+}
+
 /// The machine as it is now. `nwo` picks the repository's entry of the config, or is empty
 /// outside a repository.
 pub fn check_machine(nwo: &str) -> MachineChecks {
-    let home = crate::infra::paths::home_dir();
-    // Claude Code keeps `.claude.json` in its config directory when one is named, and beside the
-    // default one (`~/.claude.json`, not `~/.claude/.claude.json`) when none is.
-    let claude_config = Some(
-        crate::infra::paths::dir_said(
-            std::env::var(crate::infra::env::CLAUDE_CONFIG_DIR_ENV)
-                .ok()
-                .as_deref(),
-        )
-        .map(|dir| dir.join(".claude.json"))
-        .unwrap_or_else(|| home.join(".claude.json")),
+    let said = |name| std::env::var(name).ok();
+    let paths = McpConfigs::of(
+        &crate::infra::paths::home_dir(),
+        said(crate::infra::env::CLAUDE_CONFIG_DIR_ENV).as_deref(),
+        said(crate::infra::env::CODEX_HOME_ENV).as_deref(),
     );
-    let codex_config = Some(crate::infra::paths::codex_home().join("config.toml"));
-    let agy_config = Some(home.join(".gemini").join("config").join("mcp_config.json"));
     check_machine_with(
         nwo,
         &Probes {
             run: &run_program,
             resolve: &crate::kernel::config::resolve_config,
-            claude_config,
-            agy_config,
-            codex_config,
+            claude_config: Some(paths.claude),
+            agy_config: Some(paths.agy),
+            codex_config: Some(paths.codex),
         },
     )
 }

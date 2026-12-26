@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::check_machine::{Registered, RunError, json_registers, registered, toml_registers};
+use super::check_machine::{
+    McpConfigs, Registered, RunError, json_registers, registered, toml_registers,
+};
 use crate::kernel::agent_hooks::{
     GlobalHookAgent, add_global_hooks, count_global_hooks, global_hooks_path,
 };
@@ -247,15 +249,15 @@ fn look(
         "agy" => Some(GlobalHookAgent::Agy),
         _ => None,
     };
-    let claude_config = crate::infra::paths::dir_said(probes.claude_config_dir.as_deref())
-        .map(|dir| dir.join(".claude.json"))
-        .unwrap_or_else(|| probes.home.join(".claude.json"));
-    let codex_home =
-        crate::infra::paths::codex_home_from(probes.codex_home.as_deref(), &probes.home);
+    let configs = McpConfigs::of(
+        &probes.home,
+        probes.claude_config_dir.as_deref(),
+        probes.codex_home.as_deref(),
+    );
     let mcp = match known.name {
-        "claude" => claude_config,
-        "codex" => codex_home.join("config.toml"),
-        _ => crate::infra::paths::agy_config_dir_from(&probes.home).join("mcp_config.json"),
+        "claude" => configs.claude,
+        "codex" => configs.codex,
+        _ => configs.agy,
     };
     let hooks = hooks.map(|agent| {
         let path = global_hooks_path(

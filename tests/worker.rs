@@ -1027,3 +1027,35 @@ fn a_worker_runner_that_is_not_claude_is_given_no_hook_settings() {
     assert!(!out.contains("--settings"), "{out}");
     assert!(!fixture.state.join("agent-hooks").exists());
 }
+
+/// A real start says on stderr that the program is not there, and a dry run says nothing. The
+/// runner keys keep the check to a program nothing else is known of, so no file of the machine
+/// is read for it.
+#[test]
+fn work_says_what_the_agent_is_missing_and_not_on_a_dry_run() {
+    let fixture = Fixture::new(
+        r#"{"repos": {}, "terminal": {"preset": "tmux", "spawn": "true"},
+            "defaults": {"agentRunner": "/nowhere/at/all/mytool {prompt}"}}"#,
+    );
+    let worktree = fixture.repo.join("wt");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let args = [
+        "work",
+        "--worktree",
+        worktree.to_str().unwrap(),
+        "--title",
+        "T",
+    ];
+    let said = |extra: &[&str]| {
+        let out = fixture.cmd(&[&args[..], extra].concat());
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{stderr}");
+        stderr
+    };
+    assert!(!said(&["--dry-run"]).contains("was not found"));
+    let stderr = said(&[]);
+    assert!(
+        stderr.contains("mytool: /nowhere/at/all/mytool was not found"),
+        "{stderr}"
+    );
+}

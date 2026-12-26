@@ -669,6 +669,57 @@ pub fn agent_checks_json(checks: &[AgentCheck]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use crate::board::{AgentCheck, AgentCheckId, AgentFinding, AgentNote, Found};
+
+    fn agent(name: &str, found: Found, added_unknown: bool) -> AgentCheck {
+        AgentCheck {
+            name: Some(name.to_string()),
+            program: name.to_string(),
+            roles: vec![crate::kernel::agents::Role::Worker],
+            findings: vec![AgentFinding {
+                id: AgentCheckId::Login,
+                found,
+                at: name.to_string(),
+            }],
+            notes: vec![AgentNote::NoState, AgentNote::WakeBlind],
+            added_unknown,
+        }
+    }
+
+    #[test]
+    fn a_start_says_nothing_of_a_built_in_agent_that_has_everything() {
+        // Its limits are not problems, and are left to `adj server status`.
+        let checks = [agent("codex", Found::Yes, false)];
+        assert!(super::agent_start_lines(&checks).is_empty());
+        let status = super::agent_status_lines(&checks);
+        assert_eq!(status.len(), 3, "{status:?}");
+        assert!(
+            status[0].starts_with("ok    codex (worker): "),
+            "{status:?}"
+        );
+    }
+
+    #[test]
+    fn a_start_gives_an_added_unknown_agent_one_line() {
+        let lines = super::agent_start_lines(&[agent("mine", Found::Yes, true)]);
+        assert_eq!(
+            lines,
+            ["mine: its state is not reported; it is woken by typing without reading its screen"]
+        );
+    }
+
+    #[test]
+    fn what_could_not_be_told_is_not_said_to_be_missing() {
+        let checks = [agent("claude", Found::CannotTell("slow".into()), false)];
+        let lines = super::agent_start_lines(&checks);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("could not tell"), "{lines:?}");
+        assert!(!lines[0].contains("not logged in"), "{lines:?}");
+        let json = super::agent_checks_json(&checks);
+        assert!(json[0]["checks"][0]["ok"].is_null(), "{json}");
+        assert_eq!(json[0]["unavailable"].as_array().unwrap().len(), 2);
+    }
+
     use super::close_warning;
     use super::*;
     use crate::lifecycle::worker::CheckpointNotMarked;
