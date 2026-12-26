@@ -34,7 +34,9 @@ fn ack_chat_line() -> Value {
 }
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
-    string_key(args, "chatLine")?;
+    for key in ["action", "name", "chatLine"] {
+        string_key(args, key)?;
+    }
     let info = resolve_repo(args)?;
     let root = crate::registry::state_root(Some(Path::new(&info.main)));
     let action = args["action"].as_str().unwrap_or("list");

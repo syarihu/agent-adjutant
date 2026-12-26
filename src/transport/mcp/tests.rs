@@ -1102,6 +1102,136 @@ fn outbox_and_skill_refuse_a_worktree_or_cwd_that_is_not_a_string() {
 }
 
 #[test]
+fn tools_refuse_an_argument_of_the_wrong_type() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let strings: [(&str, &[&str]); 7] = [
+        (
+            "adjutant_tell",
+            &["worktree", "subject", "body", "from", "chatLine"],
+        ),
+        (
+            "adjutant_send",
+            &["body", "subject", "from", "kind", "chatLine"],
+        ),
+        ("adjutant_gate_close", &["id", "comment"]),
+        ("adjutant_pending", &["action", "name", "chatLine"]),
+        ("adjutant_outbox", &["action"]),
+        ("adjutant_skill", &["name", "arguments", "section", "agent"]),
+        ("adjutant_gate_read", &["board", "id"]),
+    ];
+    for (name, keys) in strings {
+        for key in keys {
+            let err = call_tool(name, &json!({ *key: 1 })).unwrap_err();
+            assert!(
+                err.contains(&format!("`{key}` must be a string")),
+                "{name} with {key}: {err}"
+            );
+        }
+    }
+    for (name, key) in [
+        ("adjutant_tell", "wake"),
+        ("adjutant_tell", "reply"),
+        ("adjutant_send", "wake"),
+        ("adjutant_gate_close", "terminal"),
+    ] {
+        for val in [json!("true"), json!(1)] {
+            let err = call_tool(name, &json!({ key: val })).unwrap_err();
+            assert!(
+                err.contains(&format!("`{key}` must be a boolean")),
+                "{name} with {key}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_boolean_left_out_or_null_is_not_read_as_false() {
+    // `false` would keep a `[question <id>]` from waking its receiver; "not given" does not.
+    for (args, read) in [
+        (json!({}), None),
+        (json!({"wake": null}), None),
+        (json!({"wake": false}), Some(false)),
+        (json!({"wake": true}), Some(true)),
+    ] {
+        assert_eq!(tools::bool_param(&args, "wake"), Ok(read), "{args}");
+    }
+}
+
+#[test]
+fn a_wake_that_is_not_a_boolean_delivers_nothing() {
+    let _sandbox = crate::testing::Sandbox::empty();
+    let main = tempfile::tempdir().unwrap();
+    crate::testing::init_repo(main.path(), "main");
+    let origin = ["remote", "add", "origin", "git@github.com:acme/widget.git"];
+    assert!(
+        crate::infra::git::git(&origin, Some(main.path()))
+            .unwrap()
+            .status
+            .success()
+    );
+    let worktree = tempfile::tempdir().unwrap();
+    let cwd = main.path().to_string_lossy();
+    let wt = worktree.path().to_string_lossy();
+
+    // A plain notice and an ack, so the calls that go through wake nobody.
+    let tell = |wake: Value| {
+        call_tool(
+            "adjutant_tell",
+            &json!({"cwd": cwd, "worktree": wt, "subject": "A notice", "body": "text", "wake": wake}),
+        )
+    };
+    let send = |wake: Value| {
+        call_tool(
+            "adjutant_send",
+            &json!({"cwd": cwd, "kind": "ack", "subject": "Got it", "body": "text", "wake": wake}),
+        )
+    };
+    let told = || call_tool("adjutant_outbox", &json!({"worktree": wt})).unwrap();
+    let sent = || call_tool("adjutant_pending", &json!({"cwd": cwd})).unwrap();
+
+    for val in [json!("true"), json!(1)] {
+        for result in [tell(val.clone()), send(val.clone())] {
+            let err = result.unwrap_err();
+            assert!(err.contains("`wake` must be a boolean"), "{err}");
+        }
+    }
+    assert_eq!(told()["empty"], true);
+    assert_eq!(sent()["count"], 0);
+
+    tell(Value::Null).unwrap();
+    send(Value::Null).unwrap();
+    assert_eq!(told()["empty"], false);
+    assert_eq!(sent()["count"], 1);
+}
+
+#[test]
+fn a_close_with_an_argument_of_the_wrong_type_leaves_the_gate_open() {
+    let _lock = TEST_MUTEX.lock().unwrap();
+    let sandbox = crate::testing::Sandbox::empty();
+    let (main, _worktree, slug) = a_git_board_with_a_gate(&sandbox);
+    let cwd = main.path().to_string_lossy();
+    let before = snapshot(&sandbox.state());
+    for (key, val, kind) in [
+        ("terminal", json!("true"), "boolean"),
+        ("comment", json!(1), "string"),
+    ] {
+        let args = json!({"cwd": cwd, "repo": "acme/widget", "id": "g1", key: val});
+        let err = call_tool("adjutant_gate_close", &args).unwrap_err();
+        assert!(err.contains(&format!("`{key}` must be a {kind}")), "{err}");
+    }
+    assert!(open_gate_file(&sandbox, &slug).exists());
+    assert_eq!(snapshot(&sandbox.state()), before);
+
+    // The same call without the bad key closes it.
+    call_tool(
+        "adjutant_gate_close",
+        &json!({"cwd": cwd, "repo": "acme/widget", "id": "g1"}),
+    )
+    .unwrap();
+    assert!(!open_gate_file(&sandbox, &slug).exists());
+}
+
+#[test]
 fn work_and_reviews_refuse_a_repo_that_is_not_a_string() {
     let _sandbox = crate::testing::Sandbox::empty();
     for name in ["adjutant_work", "adjutant_reviews"] {

@@ -23,7 +23,7 @@ pub(super) fn definition() -> Value {
 }
 
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
-    for key in ["worktree", "cwd"] {
+    for key in ["name", "arguments", "section", "agent", "worktree", "cwd"] {
         string_key(args, key)?;
     }
     let worktree = args["worktree"]
