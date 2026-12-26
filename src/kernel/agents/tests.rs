@@ -450,3 +450,21 @@ fn a_claude_resume_command_that_selects_no_session_cannot_be_resumed() {
         "{refused}"
     );
 }
+
+#[test]
+fn an_agy_resume_command_has_to_name_the_id_as_the_conversation() {
+    let resumed = |line: &str| {
+        let (settings, _) =
+            agents(json!({"mine": {"runner": "agy -i {prompt}", "resumeRunner": line}}));
+        registry_resume_command(&settings, Role::Worker, "mine").is_ok()
+    };
+    assert!(!resumed("agy -i {sessionId}"));
+    assert!(!resumed("antigravity --prompt-interactive={sessionId}"));
+    for line in [
+        "agy --conversation {sessionId} -i {prompt}",
+        "agy --conversation={sessionId}",
+        "env A=b antigravity -r {sessionId}",
+    ] {
+        assert!(resumed(line), "{line}");
+    }
+}

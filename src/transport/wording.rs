@@ -500,6 +500,7 @@ pub fn agent_finding(
                 AgentCheckId::Login => {
                     format!("run `{}` to see what it says", login(program, "status"))
                 }
+                AgentCheckId::Program => "check that it is on that PATH".to_string(),
                 _ => "look at the file".to_string(),
             }),
         ),
@@ -515,7 +516,11 @@ pub fn agent_finding(
                 ),
                 AgentCheckId::Hooks => (
                     format!("adjutant's hooks are not all in {at}, so its state is not reported"),
-                    format!("adj setup {program}"),
+                    match program {
+                        // Setup leaves a disabled entry disabled.
+                        "agy" => "adj setup agy, and take \"enabled\": false out of its adjutant entry if it is there".to_string(),
+                        _ => format!("adj setup {program}"),
+                    },
                 ),
                 AgentCheckId::Mcp => (
                     format!(

@@ -220,13 +220,38 @@ fn a_command_that_is_not_one_plain_command_says_nothing_of_its_program() {
         "$(which claude) {prompt}",
         "./bin/claude {prompt}",
         "env -i claude {prompt}",
-        "env PATH=/x claude {prompt}",
     ] {
         let (checks, _) = machine.check(&settings, &[legacy(Role::Worker, template)]);
         assert_eq!(found(&checks[0], AgentCheckId::Program), None, "{template}");
     }
     let (checks, _) = machine.check(
         &settings,
+        &[legacy(Role::Worker, "/nowhere/at/all/claude {prompt}")],
+    );
+    assert_eq!(found(&checks[0], AgentCheckId::Program), Some(&Found::No));
+}
+
+#[test]
+fn a_bare_program_started_with_another_path_cannot_be_told_about() {
+    let mut machine = Machine::new();
+    machine.on_path = false;
+    let plain = settings(json!({}));
+    let with_path = settings(json!({"agentEnv": {"PATH": "/opt/team/bin"}}));
+    for (settings, template) in [
+        (&plain, "env PATH=/x claude {prompt}"),
+        (&with_path, "claude {prompt}"),
+    ] {
+        let (checks, _) = machine.check(settings, &[legacy(Role::Worker, template)]);
+        assert!(
+            matches!(
+                found(&checks[0], AgentCheckId::Program),
+                Some(Found::CannotTell(_))
+            ),
+            "{template}"
+        );
+    }
+    let (checks, _) = machine.check(
+        &with_path,
         &[legacy(Role::Worker, "/nowhere/at/all/claude {prompt}")],
     );
     assert_eq!(found(&checks[0], AgentCheckId::Program), Some(&Found::No));

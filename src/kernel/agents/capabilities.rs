@@ -89,7 +89,9 @@ impl Capabilities {
                 }
                 // The command has to take the id where its program reads the session to
                 // resume, as a legacy resume runner has to for an id from hooks.
-                if !runner::resumes_agent(&opens, Some(resume)) {
+                if !runner::resumes_agent(&opens, Some(resume))
+                    || (other.name == "agy" && !runner::selects_agy_conversation(resume))
+                {
                     return no(format!(
                         "its {field} would not hand {opens} the id as the session to resume"
                     ));

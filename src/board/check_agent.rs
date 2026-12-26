@@ -193,8 +193,16 @@ fn check_one(
             .is_some_and(|p| p.assigned.iter().any(|name| name == key))
             || settings.agent_env.iter().any(|(name, _)| name == key)
     };
-    let found = plain.as_ref().filter(|_| !sets("PATH")).and_then(|plain| {
+    let found = plain.as_ref().and_then(|plain| {
         let word = plain.program.as_str();
+        if !word.contains('/') && sets("PATH") {
+            findings.push(AgentFinding {
+                id: AgentCheckId::Program,
+                found: Found::CannotTell("it is started with a PATH of its own".to_string()),
+                at: word.to_string(),
+            });
+            return None;
+        }
         let there = if !word.contains('/') {
             (probes.on_path)(word)
         } else if Path::new(word).is_absolute() {

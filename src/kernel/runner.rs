@@ -884,6 +884,20 @@ pub fn resumes_agent(agent: &str, template: Option<&str>) -> bool {
     }
 }
 
+/// Whether a registry command of agy names `{sessionId}` as the conversation to resume, and not
+/// as its prompt. `resumes_agent` takes any place for it, as it always did for the runner keys.
+pub fn selects_agy_conversation(template: &str) -> bool {
+    const SELECTORS: [&str; 3] = ["--conversation", "--resume", "-r"];
+    let id = format!("{{{SESSION_PLACEHOLDER}}}");
+    let words = shell_words(template);
+    words.iter().enumerate().any(|(i, (_, word))| {
+        SELECTORS.contains(&word.as_str()) && words.get(i + 1).is_some_and(|(_, v)| *v == id)
+            || word
+                .split_once('=')
+                .is_some_and(|(option, value)| SELECTORS.contains(&option) && value == id)
+    })
+}
+
 /// Slice `s` up to the first unquoted shell command boundary (`;`, `|`, `&`, or newline), so
 /// `model_from_runner` never reads flags from a subsequent command even without spaces around
 /// the operator (e.g. `claude {prompt};git commit -m done`).
