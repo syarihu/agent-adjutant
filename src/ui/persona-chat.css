@@ -19,6 +19,13 @@
   --pc-ava: 32px;
   --pc-gap: 10px;
   --pc-indent: calc(var(--pc-ava) + var(--pc-gap));
+  /* The hue of each kind of folded line, and the fill under its tint (app-shell.css swaps the fill for its veil). */
+  --pc-tone-tool: var(--md-sys-color-primary);
+  --pc-tone-task: var(--md-sys-color-success);
+  --pc-tone-agent: var(--md-sys-color-tertiary);
+  --pc-tone-failed: var(--md-sys-color-error);
+  --pc-line-fill: var(--md-sys-color-surface-container-low);
+  --pc-line-fill-hover: var(--md-sys-color-surface-container);
 }
 .wk-term-chat:empty { display: none; }
 /* What the chat stands in for keeps its box, so `#wk-term-host` never resizes: the terminal, the buttons over it, and the persona bar's
@@ -250,7 +257,25 @@
   display: block;
   margin: 4px 0;
   padding-left: var(--pc-indent);
+  /* A line with no tone: gray, with no tint and no edge. */
+  --pc-tint: transparent;
+  --pc-edge: transparent;
+  --pc-list-edge: var(--md-sys-color-outline-variant);
+  --pc-ico: currentColor;
 }
+.pc-tools.pc-tone-tool { --pc-tone: var(--pc-tone-tool); }
+.pc-tools.pc-tone-task { --pc-tone: var(--pc-tone-task); }
+.pc-tools.pc-tone-agent { --pc-tone: var(--pc-tone-agent); }
+.pc-tools.pc-tools-failed { --pc-tone: var(--pc-tone-failed); }
+/* Composed on the row: a property composed on the chat would resolve there, before any row has its tone. */
+.pc-tools:is(.pc-tone-tool, .pc-tone-task, .pc-tone-agent, .pc-tools-failed) {
+  --pc-tint: color-mix(in srgb, var(--pc-tone) 6%, transparent);
+  --pc-edge: color-mix(in srgb, var(--pc-tone) 55%, transparent);
+  --pc-list-edge: var(--pc-edge);
+  --pc-ico: var(--pc-tone);
+}
+/* A failure stays the most noticeable: its edge is the full colour. */
+.pc-tools.pc-tools-failed { --pc-edge: var(--pc-tone); }
 .pc-tools-line, .pc-tools-btn {
   display: flex;
   align-items: center;
@@ -258,28 +283,33 @@
   max-width: 100%;
   min-width: 0;
   padding: 3px 8px;
-  border-radius: var(--md-shape-corner-sm);
+  border-radius: 0 var(--md-shape-corner-sm) var(--md-shape-corner-sm) 0;
   font: inherit;
   font-size: 13px;
   line-height: 1.4;
   color: var(--md-sys-color-on-surface-variant);
   text-align: left;
 }
-.pc-tools-line { background: var(--md-sys-color-surface-container-low); }
 .pc-tools-btn {
   width: 100%;
   border: 1px solid transparent;
-  background: var(--md-sys-color-surface-container-low);
   cursor: pointer;
 }
+/* The fill is the last layer, as the app's hover fill is itself two layers. The edge follows the button's `border` shorthand. */
+.pc-tools-line, .pc-tools-btn {
+  border-left: 2px solid var(--pc-edge);
+  background: linear-gradient(var(--pc-tint) 0 0), var(--pc-line-fill);
+}
 .pc-tools-btn:hover {
-  background: var(--md-sys-color-surface-container);
-  border-color: var(--md-sys-color-outline-variant);
+  background: linear-gradient(var(--pc-tint) 0 0), var(--pc-line-fill-hover);
+  border-top-color: var(--md-sys-color-outline-variant);
+  border-right-color: var(--md-sys-color-outline-variant);
+  border-bottom-color: var(--md-sys-color-outline-variant);
 }
 .pc-tools-failed .pc-tools-line, .pc-tools-failed .pc-tools-btn {
   color: var(--md-sys-color-error);
 }
-.pc-tool-ico { flex: none; font-size: 15px; opacity: .8; }
+.pc-tool-ico { flex: none; font-size: 15px; opacity: .8; color: var(--pc-ico); }
 .pc-tool-count { flex: none; font-weight: 700; white-space: nowrap; }
 .pc-tool-text {
   flex: 1 1 auto;
@@ -298,7 +328,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  border-left: 2px solid var(--md-sys-color-outline-variant);
+  border-left: 2px solid var(--pc-list-edge);
   background: var(--md-sys-color-surface-container-low);
   border-radius: 0 var(--md-shape-corner-sm) var(--md-shape-corner-sm) 0;
   font-family: var(--font-mono);
@@ -321,7 +351,7 @@
   padding: 6px 10px;
   max-height: 320px;
   overflow: auto;
-  border-left: 2px solid var(--md-sys-color-outline-variant);
+  border-left: 2px solid var(--pc-list-edge);
   background: var(--md-sys-color-surface-container-low);
   border-radius: 0 var(--md-shape-corner-sm) var(--md-shape-corner-sm) 0;
   font-family: var(--font-mono);

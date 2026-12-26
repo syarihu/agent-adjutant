@@ -64,17 +64,19 @@
 
 /* The persona chat view, shown in the terminal's place (persona-chat.css): its backdrop is already transparent, so the window shows
    through it as through the terminal. What fills a row of it a step apart from the page (the composer's band, the tool-run lines and
-   the lists they open, code) is the veil; the input is the page's own colour. A hovered tool line takes a second veil, as it steps
-   from `surface-container-low` to `surface-container`. The avatars, the failed and error marks, the notice over the composer and the
+   the lists they open, code) is the veil; the input is the page's own colour. The tool lines lay their tint over the fill, so only
+   the fill is swapped for the veil here; a hovered one takes a second veil, as it steps from `surface-container-low` to
+   `surface-container`. The avatars, the failed and error marks, the notice over the composer and the
    jump to new messages keep their own colours: they are signals, not surfaces. */
+[data-shell="app"] .wk-term-chat {
+  --pc-line-fill: var(--app-veil);
+  --pc-line-fill-hover: linear-gradient(var(--app-veil) 0 0), var(--app-veil);
+}
 [data-shell="app"] .wk-term-chat .pc-foot,
-[data-shell="app"] .wk-term-chat .pc-tools-line,
-[data-shell="app"] .wk-term-chat .pc-tools-btn,
 [data-shell="app"] .wk-term-chat .pc-tools-list,
 [data-shell="app"] .wk-term-chat .pc-notice-full,
 [data-shell="app"] .wk-term-chat .pc-reply-body pre,
 [data-shell="app"] .wk-term-chat .pc-reply-body :not(pre) > code { background: var(--app-veil); }
-[data-shell="app"] .wk-term-chat .pc-tools-btn:hover { background: linear-gradient(var(--app-veil) 0 0), var(--app-veil); }
 [data-shell="app"] .wk-term-chat .pc-input { background: transparent; }
 
 /* The board's list layout: its heads stay put while the rows scroll under them. Over the material they are see-through and
