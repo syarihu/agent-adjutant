@@ -1,10 +1,12 @@
 //! Restarting a worker that was started as an added agent of the registry.
 
 use super::session;
-use crate::board::worker_resume_refusal;
+use crate::board::view::board_session;
+use crate::board::{Server, worker_resume_refusal};
 use crate::kernel::config;
 use crate::lifecycle::worker::{Planned, Started, WorkerRequest, plan_launch, resume_after_close};
 use crate::registry::{self, StartedOn};
+use std::sync::Arc;
 
 const CONFIG: &str = r#"{"repos": {},
     "terminal": {"preset": "tmux", "spawn": "true"},
@@ -109,4 +111,87 @@ fn the_name_is_carried_into_the_session_a_restart_saves_and_reopens() {
         launch.command
     );
     assert_eq!(launch.started_on.agent_name.as_deref(), Some("mine"));
+}
+
+/// The row of a running worker takes its name from the record when nothing is saved, which is
+/// what a restart from the joined conversation goes by.
+#[test]
+fn a_running_named_worker_can_be_restarted_from_its_joined_conversation() {
+    let sandbox = crate::testing::Sandbox::new(CONFIG);
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(&main).unwrap();
+    crate::testing::init_repo(&main, "main");
+    let register = |name: &str| {
+        registry::register_worker(
+            &main,
+            "WID-1",
+            None,
+            None,
+            None,
+            Some(&StartedOn::from_runner("codex {prompt}").named(Some(name))),
+        )
+        .unwrap();
+    };
+    register("mine");
+    registry::record_agent_event(
+        &sandbox.state(),
+        &registry::AgentEvent {
+            agent: "codex".to_string(),
+            session_id: "sid-joined".to_string(),
+            hook: registry::HookEvent::SessionStart,
+            agent_id: None,
+            agent_type: None,
+            cwd: Some(main.to_string_lossy().to_string()),
+            summary: None,
+            pid: Some(std::process::id()),
+            config_dir: None,
+            turn_texts: Vec::new(),
+            prompt_id: None,
+            at: crate::infra::clock::now_secs(),
+        },
+    )
+    .unwrap();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: main.to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let server = Server {
+        ctx: registry::context_of(repo).unwrap(),
+        token: String::new(),
+        port: 0,
+        resident: false,
+        jules: Arc::default(),
+        hub_titles: Arc::default(),
+        last_lines: Arc::default(),
+        prompts: Arc::default(),
+        diffs: Arc::default(),
+        record_cache: Arc::default(),
+        machine: Default::default(),
+        terminals: Arc::default(),
+        pr_poll: None,
+        waits: Arc::default(),
+    };
+    // Read with a terminal that touches no tmux server.
+    let mut settings = config::resolve_config("acme/widget").unwrap().settings;
+    settings.terminal.preset = Some("iterm2".to_string());
+    settings.terminal.spawn = None;
+    let mut tmux = settings.clone();
+    tmux.terminal.preset = Some("tmux".to_string());
+
+    let row = board_session(&server, &settings, "worker-main").unwrap();
+    assert_eq!(row.agent_name.as_deref(), Some("mine"));
+    assert_eq!(row.resume_runner_matches, Some(true));
+    assert_eq!(worker_resume_refusal(&tmux, &row), None);
+
+    register("gone");
+    let row = board_session(&server, &settings, "worker-main").unwrap();
+    assert_eq!(row.resume_runner_matches, Some(false));
+    let refusal = worker_resume_refusal(&tmux, &row).unwrap();
+    assert!(refusal.starts_with("gone is not an agent"), "{refusal}");
 }

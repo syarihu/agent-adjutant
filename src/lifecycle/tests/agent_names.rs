@@ -288,3 +288,38 @@ fn a_named_hub_that_cannot_be_reopened_is_not_resumed_uninvited() {
     assert!(hub_launch(&ctx, HubStart::Resume, "claude").is_err());
     assert!(hub::hub_resume_check(&ctx).is_err());
 }
+
+#[test]
+fn a_legacy_key_leaves_its_role_alone_and_the_other_role_on_the_registry() {
+    for (key, value) in [
+        ("agentRunner", "claude --session-id {sessionId} {prompt}"),
+        (
+            "hubRunner",
+            "claude -n {name} --session-id {sessionId} {prompt}",
+        ),
+    ] {
+        let _sandbox = Sandbox::new(&format!(
+            r#"{{"repos": {{}}, "defaults": {{"{key}": "{value}",
+                "agents": {{"claude": {{"model": "opus", "args": ["--extra"]}}}}}}}}"#
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let worker = start(dir.path(), "claude");
+        let hub = hub_launch(&hub_ctx(), HubStart::New, "claude").unwrap();
+        let (legacy, registry) = match key {
+            "agentRunner" => (
+                (&worker.command, &worker.started_on),
+                (&hub.command, &hub.started_on),
+            ),
+            _ => (
+                (&hub.command, &hub.started_on),
+                (&worker.command, &worker.started_on),
+            ),
+        };
+        assert!(!legacy.0.contains("--extra"), "{}", legacy.0);
+        assert!(!legacy.0.contains("--model"), "{}", legacy.0);
+        assert_eq!(legacy.1.agent_name, None);
+        assert!(registry.0.contains("--extra"), "{}", registry.0);
+        assert!(registry.0.contains("--model opus"), "{}", registry.0);
+        assert_eq!(registry.1.agent_name.as_deref(), Some("claude"));
+    }
+}

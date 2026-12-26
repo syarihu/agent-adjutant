@@ -403,3 +403,14 @@ fn an_inserted_hooks_flag_follows_the_extra_arguments() {
         "claude --allowedTools a --settings /h.json go"
     );
 }
+
+#[test]
+fn a_resume_command_that_would_misplace_a_reported_id_cannot_be_resumed() {
+    let (settings, _) = agents(json!({
+        "my-codex": {"runner": "codex {prompt}", "resumeRunner": "codex exec {sessionId}"},
+        "wrapped": {"runner": "codex {prompt}", "resumeRunner": "my-wrap {sessionId}"},
+    }));
+    let refused = registry_resume_command(&settings, Role::Worker, "my-codex").unwrap_err();
+    assert!(refused.contains("would not hand codex the id"), "{refused}");
+    assert!(registry_resume_command(&settings, Role::Worker, "wrapped").is_ok());
+}

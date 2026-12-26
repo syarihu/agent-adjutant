@@ -75,6 +75,17 @@ impl Capabilities {
                     "its {field} has no {{sessionId}}, so it cannot be told which session to reopen"
                 ));
             }
+            // The id of a codex or agy session comes from its hooks, so a command of that
+            // program has to take it where the program reads a session id, as a legacy resume
+            // runner has to. A wrapper is taken at its word.
+            if reports_id
+                && runner::agent_from_runner(resume) == kind
+                && !runner::resumes_agent(&kind, Some(resume))
+            {
+                return no(format!(
+                    "its {field} would not hand {kind} the id as the session to resume"
+                ));
+            }
             match start {
                 Some(start) if runner::records_session(Some(start), "") => Resume::SavedId,
                 _ if reports_id && worker => Resume::WhileRunning,
