@@ -2548,3 +2548,5 @@ fn boards_cached_matches_boards_for_counts_finished_and_order() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].task.id, "t-working");
 }
+
+mod agent_pins;
