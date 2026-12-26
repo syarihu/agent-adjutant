@@ -14,6 +14,8 @@ pub struct HubRequest {
 
 /// What starting the hub came to.
 #[derive(Debug)]
+// One is made per start and matched at once, so the size of the larger one costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum Planned {
     Running(registry::HubStatus),
     Launch(Launch),
@@ -92,9 +94,8 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
     };
     let (agent_command, agent_name) = match &resumed {
         Some(saved) => {
-            let name = saved.agent_name();
-            let command = resume_command_for(&ctx.settings, Role::Hub, name)?;
-            (command, name.map(str::to_string))
+            let command = resume_command_for(&ctx.settings, Role::Hub, saved.named_as().as_ref())?;
+            (command, saved.agent_name().map(str::to_string))
         }
         None => {
             let command = agents::start_command(&ctx.settings, Role::Hub, agent)?;
@@ -145,9 +146,15 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
         .filter(|_| agent_command.name.is_some())
         .filter(|m| runner::check_model(m).is_ok())
         .filter(|_| !matches!(agent_command.model_slot(), runner::ModelSlot::Refused(_)));
-    let mut started_on =
-        registry::StartedOn::from_runner(&agent_command.template_with_model(model.as_deref()))
-            .named(agent_name.as_deref());
+    let mut started_on = registry::StartedOn::from_command(
+        &agent_command,
+        &agent_command.template_with_model(model.as_deref()),
+        agent_name.as_deref(),
+    );
+    // Saved with a fresh session, so that a resume runs on it whatever the entry says by then.
+    if resumed.is_none() && agent_command.name.is_some() {
+        started_on.model = model.clone();
+    }
     let prompt = started_on.launch_prompt(if resumed.is_some() {
         resume_prompt
     } else {
@@ -203,8 +210,8 @@ fn recent_hub_session(ctx: &Context) -> (Option<registry::SavedSession>, Option<
     }
     // A resume template that cannot be told the session would make this refuse, and a
     // refusal is the wrong answer to a command that was not asked to resume anything.
-    let named = saved.agent_name();
-    if let Err(why) = resume_command_for(&ctx.settings, Role::Hub, named) {
+    let named = saved.named_as();
+    if let Err(why) = resume_command_for(&ctx.settings, Role::Hub, named.as_ref()) {
         let skip = match named {
             Some(_) => Skip::Unresumable(why),
             None => Skip::ResumeTemplateHasNoSessionId,

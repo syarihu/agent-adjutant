@@ -5,6 +5,7 @@ use crate::kernel::agents::{self, Role};
 use crate::kernel::config::Settings;
 use crate::kernel::runner::{self, AgentCommand};
 use crate::registry;
+use crate::registry::NamedAs;
 
 // ── spawn / focus / close / work / ide ───────────────────────────────
 
@@ -112,15 +113,17 @@ pub fn resume_template<'a>(
     }
 }
 
-/// What reopens a session of `role` that was saved with the registry name `agent_name`.
+/// What reopens a session of `role` that was started as `named`.
 ///
 /// Without a name the session was started from the runner keys and is reopened by them, or by
 /// the built-in runner. With one it follows the registry, except that the default agent keeps a
 /// resume runner of one's own, which was how its sessions were reopened before it had a name.
+/// An entry that has since been changed to run another program than the session was started on
+/// cannot reopen it.
 pub fn resume_command_for(
     settings: &Settings,
     role: Role,
-    agent_name: Option<&str>,
+    named: Option<&NamedAs>,
 ) -> Result<AgentCommand, String> {
     let (configured, default) = match role {
         Role::Worker => (
@@ -133,15 +136,29 @@ pub fn resume_command_for(
         ),
     };
     let key = role.legacy_keys()[1];
-    if let Some(name) = agent_name {
+    if let Some(named) = named {
+        let name = named.name.as_str();
         let own = configured.filter(|template| {
             // A program that chooses its own id is positively another agent than claude.
             name == agents::DEFAULT_AGENT
-                && !agents::program(&runner::agent_from_runner(template))
+                && !agents::program_of_process(&runner::registry_program(template))
                     .is_some_and(|program| program.id_from_hooks)
         });
         if own.is_none() {
-            return agents::registry_resume_command(settings, role, name);
+            let command = agents::registry_resume_command(settings, role, name)?;
+            // A wrapper is taken at its word: only two programs that are both known differ.
+            let started = named.program.as_deref();
+            if let Some(started) = started.and_then(agents::program_of_process)
+                && let Some(opens) = agents::program_of_process(&command.program())
+                && started.name != opens.name
+            {
+                return Err(format!(
+                    "{name} cannot be resumed: the session was started on {}, and agents.{name} \
+                     now reopens with {}",
+                    started.name, opens.name
+                ));
+            }
+            return Ok(command);
         }
     }
     let template = resume_template(configured, key)?.unwrap_or(default);

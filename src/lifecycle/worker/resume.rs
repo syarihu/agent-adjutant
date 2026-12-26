@@ -39,7 +39,7 @@ fn check_resumable(
     settings: &Settings,
     saved: &registry::SavedSession,
 ) -> Result<AgentCommand, String> {
-    let command = resume_command_for(settings, Role::Worker, saved.agent_name())?;
+    let command = resume_command_for(settings, Role::Worker, saved.named_as().as_ref())?;
     if saved.agent_name().is_none() {
         check_saved_runner(saved, settings.agent_resume_runner.as_deref())?;
     }
@@ -119,6 +119,15 @@ pub(crate) fn resume_after_close(
     }
     if let Some(refusal) = claim_worker_slot(ctx, worktree, false)? {
         return Err(refusal);
+    }
+    // A named session is refused before the worker is closed. One of the runner keys is
+    // checked after, on the session as the close leaves it.
+    let refused = registry::worker_session(worktree)
+        .filter(|saved| saved.session_id == expected_id && saved.agent_name().is_some())
+        .and_then(|saved| check_resumable(&ctx.settings, &saved).err());
+    if let Some(why) = refused {
+        let _ = registry::unmark_worker_starting(worktree);
+        return Err(why);
     }
     let prepared = close().and_then(|()| {
         let saved = saved_worker_session(worktree)?;

@@ -50,7 +50,7 @@ pub fn asked_session(
     match start {
         HubStart::Resume => {
             let saved = saved_hub_session(ctx)?;
-            resume_command_for(&ctx.settings, Role::Hub, saved.agent_name())?;
+            resume_command_for(&ctx.settings, Role::Hub, saved.named_as().as_ref())?;
             Ok(Some(saved))
         }
         HubStart::Auto | HubStart::New => Ok(None),

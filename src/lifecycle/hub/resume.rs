@@ -12,7 +12,7 @@ use crate::registry::{self, Context};
 /// built-in runner reopen it; a button that stops a running hub is not asking anyone.
 pub fn hub_resume_check(ctx: &Context) -> Result<registry::SavedSession, String> {
     let saved = saved_hub_session(ctx)?;
-    resume_command_for(&ctx.settings, Role::Hub, saved.agent_name())?;
+    resume_command_for(&ctx.settings, Role::Hub, saved.named_as().as_ref())?;
     if saved.agent_name().is_none()
         && let Some(refusal) = own_hub_runner_refusal(&ctx.settings)
     {

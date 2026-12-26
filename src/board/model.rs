@@ -15,6 +15,7 @@ use crate::kernel::agents::{DEFAULT_AGENT, Role, registry_on};
 use crate::kernel::runner;
 use crate::lifecycle::hub::{hub_startable, own_hub_runner_refusal};
 use crate::lifecycle::{resume_command_for, resume_template};
+use crate::registry::NamedAs;
 
 /// An agent session running under adjutant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,9 +68,10 @@ pub struct Session {
     /// from the board-wide terminal and template checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_runner_matches: Option<bool>,
-    /// The registry name the conversation was started as, which decides what reopens it.
+    /// The registry name and program the conversation was started as, which decide what
+    /// reopens it.
     #[serde(skip)]
-    pub agent_name: Option<String>,
+    pub named: Option<NamedAs>,
     /// Process is alive and matches recorded identity.
     pub present: bool,
     /// Recorded process is no longer running.
@@ -376,9 +378,9 @@ pub fn worker_resume_refusal(
     settings: &crate::kernel::config::Settings,
     session: &Session,
 ) -> Option<String> {
-    if let Some(name) = &session.agent_name {
+    if let Some(named) = &session.named {
         return resume_terminal_refusal(settings)
-            .or_else(|| resume_command_for(settings, Role::Worker, Some(name)).err());
+            .or_else(|| resume_command_for(settings, Role::Worker, Some(named)).err());
     }
     match session.resume_runner_matches {
         Some(false) => Some(format!(
@@ -397,7 +399,7 @@ pub fn resume_refusal(settings: &crate::kernel::config::Settings) -> Option<Stri
         return runner_resume_refusal(settings);
     }
     resume_terminal_refusal(settings)
-        .or_else(|| resume_command_for(settings, Role::Worker, Some(DEFAULT_AGENT)).err())
+        .or_else(|| resume_command_for(settings, Role::Worker, Some(&default_named())).err())
 }
 
 fn resume_terminal_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
@@ -458,16 +460,22 @@ pub fn checkpoint_start_refusal(settings: &crate::kernel::config::Settings) -> O
 /// looking at a hub. The per-hub half (a saved conversation, a parent key that is known) is
 /// checked by the restart itself.
 pub fn hub_resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
-    hub_session_resume_refusal(
-        settings,
-        registry_on(settings, Role::Hub).then_some(DEFAULT_AGENT),
-    )
+    let named = registry_on(settings, Role::Hub).then(default_named);
+    hub_session_resume_refusal(settings, named.as_ref())
 }
 
-/// The same for a hub whose saved conversation was started as `agent_name`.
+/// The default agent with no session to say what it was started on.
+fn default_named() -> NamedAs {
+    NamedAs {
+        name: DEFAULT_AGENT.to_string(),
+        program: None,
+    }
+}
+
+/// The same for a hub whose saved conversation was started as `named`.
 pub fn hub_session_resume_refusal(
     settings: &crate::kernel::config::Settings,
-    agent_name: Option<&str>,
+    named: Option<&NamedAs>,
 ) -> Option<String> {
     if !hub_startable(&settings.terminal) {
         return Some(
@@ -475,10 +483,10 @@ pub fn hub_session_resume_refusal(
                 .to_string(),
         );
     }
-    if let Err(refusal) = resume_command_for(settings, Role::Hub, agent_name) {
+    if let Err(refusal) = resume_command_for(settings, Role::Hub, named) {
         return Some(refusal);
     }
-    match agent_name {
+    match named {
         Some(_) => None,
         None => own_hub_runner_refusal(settings),
     }
@@ -528,7 +536,7 @@ mod tests {
             task_title: None,
             conversation: None,
             resume_runner_matches: None,
-            agent_name: None,
+            named: None,
             present: true,
             stale: false,
             pid: None,

@@ -13,7 +13,7 @@ use super::check_machine::{
     McpConfigs, Registered, RunError, json_registers, registered, toml_registers,
 };
 use crate::kernel::agent_hooks::{
-    GlobalHookAgent, add_global_hooks, count_global_hooks, global_hooks_path,
+    GlobalHookAgent, add_global_hooks, count_global_hooks, global_hook_command, global_hooks_path,
 };
 use crate::kernel::agents::{
     BUILTIN_AGENTS, Capabilities, Program, Resume, Role, WakeBy, default_command, program,
@@ -163,8 +163,7 @@ pub fn check_agents_with(
             other.name == command.name
                 && runner::plain_program(&other.template)
                     == runner::plain_program(&command.template)
-                && runner::agent_from_runner(&other.template)
-                    == runner::agent_from_runner(&command.template)
+                && other.program() == command.program()
         });
         match same {
             Some((_, roles)) => roles.push(*role),
@@ -183,7 +182,7 @@ fn check_one(
     roles: Vec<Role>,
     probes: &AgentProbes<'_>,
 ) -> AgentCheck {
-    let kind = runner::agent_from_runner(&command.template);
+    let kind = command.program();
     let known = program(&kind);
     let mut findings = Vec::new();
     let plain = runner::plain_program(&command.template);
@@ -218,7 +217,13 @@ fn check_one(
                 "codex" => sets(crate::infra::env::CODEX_HOME_ENV),
                 _ => false,
             };
-        look(settings, known, found, elsewhere, probes, &mut findings);
+        let assigned = plain.as_ref().map_or(&[][..], |p| p.assigned.as_slice());
+        let seen = Seen {
+            found,
+            elsewhere,
+            assigned,
+        };
+        look(settings, known, seen, probes, &mut findings);
     }
 
     let builtin = command
@@ -235,15 +240,29 @@ fn check_one(
     }
 }
 
+/// What the command and `agentEnv` showed of the program before it is looked into.
+struct Seen<'a> {
+    /// The program word, when it is there.
+    found: Option<&'a str>,
+    /// Another config directory is named for it.
+    elsewhere: bool,
+    /// The variables the command line itself sets.
+    assigned: &'a [String],
+}
+
 /// The login, hooks, MCP registration and permission of a known program.
 fn look(
     settings: &Settings,
     known: &Program,
-    found: Option<&str>,
-    elsewhere: bool,
+    seen: Seen<'_>,
     probes: &AgentProbes<'_>,
     findings: &mut Vec<AgentFinding>,
 ) {
+    let Seen {
+        found,
+        elsewhere,
+        assigned,
+    } = seen;
     let hooks = match known.name {
         "codex" => Some(GlobalHookAgent::Codex),
         "agy" => Some(GlobalHookAgent::Agy),
@@ -286,6 +305,9 @@ fn look(
     if let (Some(args), Some(word)) = (known.login, found) {
         let answer = if elsewhere {
             Found::OtherConfigDir
+        } else if !assigned.is_empty() {
+            // Their values are the shell's to read, so the login is not asked with them.
+            Found::CannotTell(format!("the command sets {} for it", assigned.join(", ")))
         } else {
             match (probes.run)(
                 word,
@@ -348,16 +370,24 @@ fn read_json(path: &Path) -> Result<Option<serde_json::Value>, String> {
 }
 
 fn hooks_in(path: &Path, agent: GlobalHookAgent) -> Found {
-    let doc = match read_json(path) {
+    let mut doc = match read_json(path) {
         Ok(Some(doc)) => doc,
         Ok(None) => return Found::No,
         Err(why) => return Found::CannotTell(why),
     };
-    // A file `adj setup` would refuse to edit cannot be counted in either.
-    if let Err(why) = add_global_hooks(&doc, "adj", agent) {
-        return Found::CannotTell(why);
+    // Antigravity does not run a named entry that is switched off.
+    if agent == GlobalHookAgent::Agy
+        && let Some(entries) = doc.as_object_mut()
+    {
+        entries.retain(|_, entry| entry["enabled"] != false);
     }
-    match count_global_hooks(&doc, agent) >= agent.events().len() {
+    // Whether `adj setup` would still add a handler: a total alone would let one event listed
+    // twice hide another that is missing. A file it would refuse to edit cannot be read here.
+    let complete = match add_global_hooks(&doc, &global_hook_command("adj", agent), agent) {
+        Ok(complete) => complete,
+        Err(why) => return Found::CannotTell(why),
+    };
+    match count_global_hooks(&doc, agent) == count_global_hooks(&complete, agent) {
         true => Found::Yes,
         false => Found::No,
     }

@@ -150,19 +150,21 @@ pub fn registry_resume_command(
     }
 }
 
-/// The template a session of `role` nobody named an agent for is started from, when anything
-/// says: the legacy start key, or the default agent's entry where the registry is on.
-pub fn configured_runner(settings: &Settings, role: Role) -> Option<&str> {
+/// A line naming the program a session of `role` nobody named an agent for is started with,
+/// when anything says: the legacy start key as written, or the program of the default agent's
+/// entry where the registry is on. For readers that only take the program out of it.
+pub fn configured_runner(settings: &Settings, role: Role) -> Option<String> {
     if registry_on(settings, role) {
         let agent = settings.agents.get(DEFAULT_AGENT)?;
-        return match role {
+        let template = match role {
             Role::Worker => Some(agent.runner.as_str()),
             Role::Hub => agent.hub_runner.as_deref(),
         };
+        return template.map(runner::registry_program);
     }
     match role {
-        Role::Worker => settings.agent_runner.as_deref(),
-        Role::Hub => settings.hub_runner.as_deref(),
+        Role::Worker => settings.agent_runner.clone(),
+        Role::Hub => settings.hub_runner.clone(),
     }
 }
 

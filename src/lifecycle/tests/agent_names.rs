@@ -323,3 +323,155 @@ fn a_legacy_key_leaves_its_role_alone_and_the_other_role_on_the_registry() {
         assert_eq!(registry.1.agent_name.as_deref(), Some("claude"));
     }
 }
+
+/// A registry whose `claude` entry runs Codex for workers. Its hub is the built-in one, so a
+/// hub session started on Codex is from before the entry was changed back.
+const CHANGED: &str = r#"{"repos": {}, "terminal": {"preset": "tmux", "spawn": "true"},
+    "defaults": {"agents": {"claude": {
+        "runner": "codex {prompt}", "resumeRunner": "codex resume {sessionId} {prompt}"}}}}"#;
+
+#[test]
+fn a_session_is_not_reopened_by_an_entry_changed_to_another_program() {
+    let _sandbox = Sandbox::new(CHANGED);
+    let dir = tempfile::tempdir().unwrap();
+    let wt = dir.path();
+    let refused = resume(wt, Some("claude"), "claude {prompt}").err().unwrap();
+    assert!(
+        refused.contains("started on claude") && refused.contains("reopens with codex"),
+        "{refused}"
+    );
+    // A restart from the board refuses before the worker is closed.
+    let ctx = registry::context_of(RepoInfo {
+        main: wt.to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    })
+    .unwrap();
+    let refused = worker::resume_after_close(&ctx, wt, "sid-1", || {
+        panic!("the worker must not be closed")
+    })
+    .err()
+    .unwrap();
+    assert!(refused.contains("started on claude"), "{refused}");
+    assert!(!registry::is_starting(wt, crate::infra::clock::now_secs()));
+    // The entry opens a session of the program it runs now.
+    assert!(resume(wt, Some("claude"), "codex").is_ok());
+}
+
+#[test]
+fn a_hub_is_not_reopened_by_an_entry_changed_to_another_program() {
+    let _sandbox = Sandbox::new(CHANGED);
+    let ctx = hub_ctx();
+    registry::save_hub_session(
+        &ctx.state,
+        &ctx.repo.slug,
+        &ctx.repo.nwo,
+        None,
+        &ctx.repo.hub_name,
+        "sid-hub",
+        Some(&StartedOn::from_runner("codex").named(Some("claude"))),
+    )
+    .unwrap();
+    registry::touch_hub_session(&ctx.state, &ctx.repo.slug, "sid-hub").unwrap();
+    for refused in [
+        hub_launch(&ctx, HubStart::Resume, "claude").err(),
+        hub::hub_resume_check(&ctx).err(),
+    ] {
+        let refused = refused.unwrap();
+        assert!(refused.contains("started on codex"), "{refused}");
+    }
+    let launch = hub_launch(&ctx, HubStart::Auto, "claude").unwrap();
+    assert!(launch.resumed.is_none());
+}
+
+#[test]
+fn antigravity_and_agy_are_one_program() {
+    let _sandbox = Sandbox::new(
+        r#"{"repos": {}, "defaults": {"agents": {"mine": {"runner": "agy -i {prompt}",
+            "resumeRunner": "antigravity --conversation {sessionId} -i {prompt}"}}}}"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    assert!(resume(dir.path(), Some("mine"), "agy").is_ok());
+}
+
+#[test]
+fn a_quoted_executable_of_the_registry_is_read_as_its_program() {
+    let _sandbox = Sandbox::new(
+        r#"{"repos": {}, "defaults": {"agents": {
+            "claude": {"runner": "\"/opt/my tools/claude\" --session-id {sessionId} {prompt}",
+                       "model": "opus", "args": ["--x"]},
+            "codex": {"runner": "\"/opt/bin/codex\" {prompt}",
+                      "resumeRunner": "\"/opt/bin/codex\" resume {sessionId} {prompt}"}}}}"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let launch = start(dir.path(), "claude");
+    assert!(
+        launch
+            .command
+            .starts_with("\"/opt/my tools/claude\" --model opus --x --settings "),
+        "{}",
+        launch.command
+    );
+    assert_eq!(launch.started_on.agent, "claude");
+
+    let launch = start(dir.path(), "codex");
+    assert_eq!(launch.started_on.agent, "codex");
+    // Without `--no-daemon` a Codex prompt carries its launch id.
+    assert!(
+        launch.command.contains("[adjutant-launch "),
+        "{}",
+        launch.command
+    );
+    let again = resume(dir.path(), Some("codex"), "codex").unwrap();
+    assert!(
+        again
+            .command
+            .starts_with("\"/opt/bin/codex\" resume sid-1 "),
+        "{}",
+        again.command
+    );
+}
+
+#[test]
+fn a_hub_is_resumed_on_the_model_it_was_started_on() {
+    let config = |model: &str| {
+        format!(
+            r#"{{"repos": {{}}, "defaults": {{"agents": {{"claude": {{"model": "{model}"}}}}}}}}"#
+        )
+    };
+    let sandbox = Sandbox::new(&config("opus"));
+    let ctx = hub_ctx();
+    let launch = hub_launch(&ctx, HubStart::New, "claude").unwrap();
+    hub::claim_launch(&ctx, &launch).unwrap();
+    let saved = registry::hub_session(&ctx.state, &ctx.repo.slug).unwrap();
+    assert_eq!(saved.model.as_deref(), Some("opus"));
+    std::fs::remove_file(registry::hub_record_path(&ctx.state, &ctx.repo.slug)).unwrap();
+
+    let path = std::env::var("ADJUTANT_CONFIG").unwrap();
+    std::fs::write(path, config("sonnet")).unwrap();
+    let ctx = hub_ctx();
+    let launch = hub_launch(&ctx, HubStart::Resume, "claude").unwrap();
+    assert!(
+        launch.command.contains("--model opus"),
+        "{}",
+        launch.command
+    );
+    drop(sandbox);
+}
+
+#[test]
+fn a_hub_of_a_runner_of_ones_own_saves_no_model() {
+    let _sandbox = Sandbox::new(
+        r#"{"repos": {}, "defaults": {
+            "hubRunner": "claude -n {name} --model opus --session-id {sessionId} {prompt}"}}"#,
+    );
+    let ctx = hub_ctx();
+    let launch = hub_launch(&ctx, HubStart::New, "claude").unwrap();
+    hub::claim_launch(&ctx, &launch).unwrap();
+    let saved = registry::hub_session(&ctx.state, &ctx.repo.slug).unwrap();
+    assert_eq!(saved.model, None);
+}

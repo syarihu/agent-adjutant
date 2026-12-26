@@ -130,7 +130,7 @@ fn work_resumed(
             if let Ok(path) = worker_worktree(Some(worktree))
                 && let Some(saved) = registry::worker_session(&path)
                 && let Ok(command) =
-                    resume_command_for(&ctx.settings, Role::Worker, saved.agent_name())
+                    resume_command_for(&ctx.settings, Role::Worker, saved.named_as().as_ref())
             {
                 say_agent_problems(&ctx.settings, Role::Worker, command, dry_run);
             }

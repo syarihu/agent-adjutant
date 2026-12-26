@@ -662,10 +662,10 @@ pub(super) fn sessions_of(
             state_dir: server.ctx.state.clone(),
             read: HashMap::new(),
         },
-        hub_agent: runner::agent_from_runner(&hub_command.template),
+        hub_agent: hub_command.program(),
         // A template's own `--model` leaves no room for the entry's.
         hub_model: runner::model_from_runner(&hub_command.template).or(hub_command.model),
-        worker_agent: runner::agent_from_runner(&worker_command.template),
+        worker_agent: worker_command.program(),
         worker_model: runner::model_from_runner(&worker_command.template).or(worker_command.model),
         screens: HashSet::new(),
         prompt_screens: HashSet::new(),
@@ -754,7 +754,7 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             id: h.id.clone(),
             conversation,
             resume_runner_matches: None,
-            agent_name: None,
+            named: None,
             kind: "hub".to_string(),
             agent,
             model,
@@ -957,17 +957,16 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         .or_else(|| record_found.and_then(|r| r.agent()));
     // A saved conversation says which agent it was started as, as the resume itself reads
     // it. Without one the running worker's record does, unless a ledger names another program.
-    let agent_name = match &saved_session {
-        Some(saved) => saved.agent_name(),
+    let named = match &saved_session {
+        Some(saved) => saved.named_as(),
         None => record_found
             .filter(|record| ledger_agent.is_none() || ledger_agent.as_deref() == record.agent())
-            .and_then(crate::registry::WorkerRecord::agent_name),
-    }
-    .map(str::to_string);
-    let named_matches = agent_name.as_deref().and_then(|name| {
+            .and_then(crate::registry::WorkerRecord::named_as),
+    };
+    let named_matches = named.as_ref().and_then(|named| {
         let known =
             saved_session.is_some() || joined_id.is_some_and(crate::registry::valid_session_id);
-        known.then(|| resume_command_for(poll.settings, Role::Worker, Some(name)).is_ok())
+        known.then(|| resume_command_for(poll.settings, Role::Worker, Some(named)).is_ok())
     });
     let resume_runner_matches = named_matches.or_else(|| match &saved_session {
         // Older saves may lack the agent. After /clear the row can describe a
@@ -985,7 +984,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         id,
         conversation,
         resume_runner_matches,
-        agent_name,
+        named,
         kind: "worker".to_string(),
         agent,
         model,
@@ -1181,9 +1180,9 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 id: "worker-main".to_string(),
                 conversation,
                 resume_runner_matches: saved_session.as_ref().and_then(|saved| {
-                    match saved.agent_name() {
-                        Some(name) => Some(
-                            resume_command_for(poll.settings, Role::Worker, Some(name)).is_ok(),
+                    match saved.named_as() {
+                        Some(named) => Some(
+                            resume_command_for(poll.settings, Role::Worker, Some(&named)).is_ok(),
                         ),
                         None => crate::lifecycle::worker::saved_runner_matches(
                             saved,
@@ -1191,10 +1190,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                         ),
                     }
                 }),
-                agent_name: saved_session
-                    .as_ref()
-                    .and_then(|saved| saved.agent_name())
-                    .map(str::to_string),
+                named: saved_session.as_ref().and_then(|saved| saved.named_as()),
                 kind: "worker".to_string(),
                 agent,
                 model,

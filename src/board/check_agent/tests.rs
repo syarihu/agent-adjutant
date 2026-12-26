@@ -141,6 +141,17 @@ fn the_hooks_of_codex_and_agy_are_counted_in_the_file_setup_writes() {
             add_global_hooks(&json!({}), &global_hook_command("/bin/adj", agent), agent).unwrap();
         machine.write(file, &added.to_string());
         assert_eq!(hooks(), Some(Found::Yes), "{name}");
+        // One event listed twice does not make up for another that is missing.
+        let mut uneven = added.clone();
+        let events = match name {
+            "codex" => &mut uneven["hooks"],
+            _ => uneven.as_object_mut().unwrap().values_mut().next().unwrap(),
+        };
+        let twice = events["PostToolUse"][0].clone();
+        events["PostToolUse"].as_array_mut().unwrap().push(twice);
+        events.as_object_mut().unwrap().remove("Stop").unwrap();
+        machine.write(file, &uneven.to_string());
+        assert_eq!(hooks(), Some(Found::No), "{name}");
         machine.write(file, "[");
         assert!(matches!(hooks(), Some(Found::CannotTell(_))));
     }
@@ -245,4 +256,33 @@ fn an_added_agent_of_an_unknown_program_says_what_it_cannot_do() {
     // A runner of one's own is not an added agent.
     let (checks, _) = Machine::new().check(&settings, &[legacy(Role::Worker, "mytool {prompt}")]);
     assert!(!checks[0].added_unknown);
+}
+
+#[test]
+fn the_login_is_not_asked_without_the_variables_the_command_sets() {
+    let settings = settings(json!({}));
+    let (checks, calls) = Machine::new().check(
+        &settings,
+        &[legacy(Role::Worker, "env TOKEN=x claude {prompt}")],
+    );
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(
+        matches!(found(&checks[0], AgentCheckId::Login), Some(Found::CannotTell(why)) if why.contains("TOKEN")),
+        "{checks:?}"
+    );
+}
+
+#[test]
+fn agys_hooks_under_a_switched_off_entry_are_missing() {
+    let settings = settings(json!({}));
+    let machine = Machine::new();
+    let agent = GlobalHookAgent::Agy;
+    let mut hooks =
+        add_global_hooks(&json!({}), &global_hook_command("/bin/adj", agent), agent).unwrap();
+    for entry in hooks.as_object_mut().unwrap().values_mut() {
+        entry["enabled"] = json!(false);
+    }
+    machine.write(".gemini/config/hooks.json", &hooks.to_string());
+    let (checks, _) = machine.check(&settings, &[legacy(Role::Worker, "agy -i {prompt}")]);
+    assert_eq!(found(&checks[0], AgentCheckId::Hooks), Some(&Found::No));
 }

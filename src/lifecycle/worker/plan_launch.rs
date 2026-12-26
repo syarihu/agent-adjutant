@@ -119,7 +119,8 @@ pub fn plan_launch_as(request: &WorkerRequest, agent: &str) -> Result<Planned, S
     let (command, agent_name) = match &resumed {
         Some(saved) => {
             let name = saved.agent_name();
-            let command = resume_command_for(&ctx.settings, Role::Worker, name)?;
+            let command =
+                resume_command_for(&ctx.settings, Role::Worker, saved.named_as().as_ref())?;
             if name.is_none() {
                 super::resume::check_saved_runner(
                     saved,
@@ -177,7 +178,7 @@ pub fn plan_launch_as(request: &WorkerRequest, agent: &str) -> Result<Planned, S
     let settings = hooks.path().map(|path| path.to_string_lossy());
     let settings = settings.as_deref();
     let mut started_on =
-        registry::StartedOn::from_runner(&command.template).named(agent_name.as_deref());
+        registry::StartedOn::from_command(&command, &command.template, agent_name.as_deref());
     let prompt = started_on.launch_prompt(prompt.unwrap_or(if resumed.is_some() {
         runner::WORKER_RESUME_PROMPT
     } else {

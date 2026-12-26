@@ -65,6 +65,13 @@ pub fn program(name: &str) -> Option<&'static Program> {
     PROGRAMS.iter().find(|program| program.name == name)
 }
 
+/// The program that goes by `name`, under any of the names its process is known by.
+pub fn program_of_process(name: &str) -> Option<&'static Program> {
+    PROGRAMS
+        .iter()
+        .find(|program| program.process_names.contains(&name))
+}
+
 /// Whether a process with the base name `name` is one of these agents.
 pub fn is_agent_process(name: &str) -> bool {
     PROGRAMS

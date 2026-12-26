@@ -133,15 +133,15 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 
 ランナーのキーを指定すると、その役割では `agents` を使いません。どの階層であっても、`agentRunner` か `agentResumeRunner` があれば worker が、`hubRunner` か `hubResumeRunner` があれば hub が対象です。コマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。ランナーのキーに書いた `{args}` は置き換えません。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
 
-`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。名前の記録がないセッションは、これまでどおり再開します。
+`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。起動したときと違うプログラム（`claude`、`codex`、`agy` のいずれか）で再開する内容にエントリが変わった場合も同じです。再開コマンドがこの 3 つのどれかを実行する場合は、そのプログラムが再開先のセッションを読む位置に `{sessionId}` を置いてください（`claude --resume {sessionId}`、`codex resume {sessionId}`）。`agents` から起動した hub は、起動時のモデルで再開します。名前の記録がないセッションは、これまでどおり再開します。
 
 再開できるかどうかは、次の 3 通りです。
 
 - **保存した ID で再開できる**: 起動コマンドが `{sessionId}` を受け取る場合です（`claude` と、そのように書いた追加エージェント）。`adj work --resume` と `adj hub --resume` が使えます。
-- **実行中の再起動だけができる**: `codex` と `agy` の worker は自分で ID を決め、フックで報告します。実行中の worker はボードから再起動できますが、先に停止すると再開できません。この 2 つのプログラムの再開コマンドでは、プログラムが ID を読む位置に `{sessionId}` を置いてください（`codex resume {sessionId}`）。
-- **再開できない**: `codex` と `agy` の hub（ID を保存しません）、`resumeRunner`（hub では `hubResumeRunner`）がない追加エージェント、起動コマンドに `{sessionId}` がないほかのプログラムの追加エージェント、再開コマンドに `{sessionId}` がない場合、組み込みエージェントの起動コマンドを変えて対応する再開コマンドを書いていない場合です。
+- **実行中の再起動だけができる**: `codex` と `agy` の worker は自分で ID を決め、フックで報告します。実行中の worker はボードから再起動できますが、先に停止すると再開できません。
+- **再開できない**: `codex` と `agy` の hub（ID を保存しません）、`resumeRunner`（hub では `hubResumeRunner`）がない追加エージェント、起動コマンドに `{sessionId}` がないほかのプログラムの追加エージェント、再開コマンドに `{sessionId}` がない場合、起動コマンドが `codex` なのに再開コマンドが `claude` というように `claude`、`codex`、`agy` のうち別のプログラムを使う場合、組み込みエージェントの起動コマンドを変えて対応する再開コマンドを書いていない場合です。
 
-`adj work` と `adj hub` は、起動するエージェントに足りないものを標準エラー出力に表示します。調べるのは、`PATH` 上のプログラム、ログイン（`claude`、`codex`）、adjutant のフック（`codex`、`agy`）、MCP サーバー、`agy` の `mcp(adjutant/*)` の許可です。足りないものがあっても起動し、dry run では何も表示しません。`adj server status` は、実行したリポジトリの worker と hub のエージェントについて、できないことも含めて一覧にします（`--json` では `agents`）。コマンドや `agentEnv` で別の設定ディレクトリを指定したエージェントは、ログイン、フック、MCP サーバーを調べません。
+`adj work` と `adj hub` は、起動するエージェントに足りないものを標準エラー出力に表示します。調べるのは、`PATH` 上のプログラム、ログイン（`claude`、`codex`）、adjutant のフック（`codex`、`agy`）、MCP サーバー、`agy` の `mcp(adjutant/*)` の許可です。足りないものがあっても起動し、dry run では何も表示しません。`adj server status` は、実行したリポジトリの worker と hub のエージェントについて、できないことも含めて一覧にします（`--json` では `agents`）。コマンドや `agentEnv` で別の設定ディレクトリを指定したエージェントは、ログイン、フック、MCP サーバーを調べません。コマンド自体がエージェント向けの変数を設定している場合、ログインは確認できないものとして表示します。
 
 マージした結果は `adj config` で確認できます。出力の `capabilities` はエントリから算出した値なので、設定には書けません。
 

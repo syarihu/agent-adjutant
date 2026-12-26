@@ -255,7 +255,7 @@ fn lay_over_builtin(name: &str, said: &mut Said, warnings: &mut Vec<String>) -> 
 /// What holds only of the merged entry: arguments that cannot be passed, commands that cannot
 /// do what they are for, and what the agent can do.
 fn finish(name: &str, agent: &mut AgentDef, warnings: &mut Vec<String>) {
-    let kind = runner::agent_from_runner(&agent.runner);
+    let kind = runner::registry_program(&agent.runner);
     if program(&kind).is_some() {
         for (field, list) in [
             ("args", &mut agent.args),
@@ -296,7 +296,7 @@ fn finish(name: &str, agent: &mut AgentDef, warnings: &mut Vec<String>) {
         let Some(template) = template else {
             continue;
         };
-        let program = runner::agent_from_runner(template);
+        let program = runner::registry_program(template);
         if !template.contains("{args}") && program != "claude" && !agent.args_for(role).is_empty() {
             warnings.push(format!(
                 "agents.{name}.{field} has no {{args}}, so its extra arguments are not passed"
@@ -321,7 +321,7 @@ fn finish(name: &str, agent: &mut AgentDef, warnings: &mut Vec<String>) {
     // A worker says so when it is started; a hub has nowhere to say it.
     if agent.model.is_some()
         && let Some(template) = &agent.hub_runner
-        && let runner::ModelSlot::Refused(reason) = runner::model_slot(template)
+        && let runner::ModelSlot::Refused(reason) = runner::registry_model_slot(template)
     {
         warnings.push(format!(
             "agents.{name}.model is not passed to a hub: agents.{name}.hubRunner {reason}"

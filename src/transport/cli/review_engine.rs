@@ -124,7 +124,9 @@ fn tuning_note(tuning: &ReviewTuning) -> String {
 pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
     let ctx = crate::registry::context_without_hub(args.repo.as_deref())?;
     let setting = &ctx.settings.review_engine;
-    let runner_agent = configured_runner(&ctx.settings, Role::Worker).map(agent_from_runner);
+    let runner_agent = configured_runner(&ctx.settings, Role::Worker)
+        .as_deref()
+        .map(agent_from_runner);
     let worker_agent = resolve_agent(args.agent.as_deref(), None, runner_agent.as_deref());
 
     let config_dir = crate::infra::paths::claude_config_dir();

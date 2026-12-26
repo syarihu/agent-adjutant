@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use super::{AgentDef, program};
+use super::{AgentDef, program, program_of_process};
 use crate::kernel::runner::{self, ModelSlot};
 
 /// How a session that has ended is reopened.
@@ -61,7 +61,7 @@ impl Capabilities {
     /// An agent whose program is claude, codex or agy has that program's; any other has only
     /// what its commands show.
     pub fn of(agent: &AgentDef) -> Capabilities {
-        let kind = runner::agent_from_runner(&agent.runner);
+        let kind = runner::registry_program(&agent.runner);
         let program = program(&kind);
         let known = program.is_some();
         let reports_id = program.is_some_and(|p| p.id_from_hooks);
@@ -75,16 +75,25 @@ impl Capabilities {
                     "its {field} has no {{sessionId}}, so it cannot be told which session to reopen"
                 ));
             }
-            // The id of a codex or agy session comes from its hooks, so a command of that
-            // program has to take it where the program reads a session id, as a legacy resume
-            // runner has to. A wrapper is taken at its word.
-            if reports_id
-                && runner::agent_from_runner(resume) == kind
-                && !runner::resumes_agent(&kind, Some(resume))
-            {
-                return no(format!(
-                    "its {field} would not hand {kind} the id as the session to resume"
-                ));
+            // An id of one known program means nothing to another. A wrapper is taken at its word.
+            let opens = runner::registry_program(resume);
+            if let Some(other) = program_of_process(&opens) {
+                if let Some(own) =
+                    start.and_then(|s| program_of_process(&runner::registry_program(s)))
+                    && own.name != other.name
+                {
+                    return no(format!(
+                        "its {field} runs {opens}, which cannot reopen a {} session",
+                        own.name
+                    ));
+                }
+                // The command has to take the id where its program reads the session to
+                // resume, as a legacy resume runner has to for an id from hooks.
+                if !runner::resumes_agent(&opens, Some(resume)) {
+                    return no(format!(
+                        "its {field} would not hand {opens} the id as the session to resume"
+                    ));
+                }
             }
             match start {
                 Some(start) if runner::records_session(Some(start), "") => Resume::SavedId,
@@ -95,7 +104,10 @@ impl Capabilities {
         };
         Capabilities {
             hub: agent.hub_runner.is_some(),
-            model: !matches!(runner::model_slot(&agent.runner), ModelSlot::Refused(_)),
+            model: !matches!(
+                runner::registry_model_slot(&agent.runner),
+                ModelSlot::Refused(_)
+            ),
             reports_state: known,
             shows_conversation: known,
             wake: match program.and_then(|p| p.screen) {

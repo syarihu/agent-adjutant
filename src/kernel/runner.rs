@@ -194,14 +194,23 @@ pub enum ModelSlot {
 /// - `Appended`: no `{model}`, the agent is `claude`, and the template does not pass `--model` of its own.
 /// - `Refused`: anything else: a non-claude agent without `{model}`, or a claude template that already passes `--model`.
 pub fn model_slot(template: &str) -> ModelSlot {
+    // The executable may be quoted (`"/usr/local/bin/claude"`); unquote it for this decision only.
+    let agent = agent_token(template).map(|span| agent_name(&unquoted_word(&template[span])));
+    slot_for(template, agent)
+}
+
+/// `model_slot` for a command of the registry, where the program is read as a shell word.
+pub fn registry_model_slot(template: &str) -> ModelSlot {
+    slot_for(template, program_word(template).map(|(_, program)| program))
+}
+
+fn slot_for(template: &str, agent: Option<String>) -> ModelSlot {
     if contains_placeholder(template, MODEL_PLACEHOLDER) {
         return ModelSlot::Placeholder;
     }
-    // The executable may be quoted (`"/usr/local/bin/claude"`); unquote it for this decision only.
-    let agent = agent_token(template).map(|span| unquoted_word(&template[span]));
     let appends = agent
         .as_deref()
-        .and_then(|word| program(&agent_name(word)))
+        .and_then(program)
         .is_some_and(|p| p.appends_model);
     // Match on the unquoted words, so `--model` inside another option's quoted value is not
     // mistaken for the option itself while `"--model"` is.
@@ -216,13 +225,28 @@ pub fn model_slot(template: &str) -> ModelSlot {
             ModelSlot::Appended
         }
     } else {
-        let agent = agent
-            .map(|word| agent_name(&word))
-            .unwrap_or_else(|| agent_from_runner(template));
+        let agent = agent.unwrap_or_else(|| agent_from_runner(template));
         ModelSlot::Refused(format!(
             "has no {{{MODEL_PLACEHOLDER}}}, so a model cannot be passed to {agent}"
         ))
     }
+}
+
+/// The program of a command as the shell reads it, unquoted and without its directory, and
+/// the byte span of its word. The first word that is not `env` or an assignment.
+///
+/// For commands of the registry. A command of the runner keys is read by `agent_token`, which
+/// splits on whitespace and leaves quotes, and keeps reading as it did.
+pub fn program_word(template: &str) -> Option<(Range<usize>, String)> {
+    shell_words(template)
+        .into_iter()
+        .find(|(_, word)| word != "env" && !word.contains('=') && !agent_name(word).is_empty())
+        .map(|(span, word)| (span, agent_name(&word)))
+}
+
+/// `agent_from_runner` for a command of the registry.
+pub fn registry_program(template: &str) -> String {
+    program_word(template).map_or_else(|| "claude".to_string(), |(_, program)| program)
 }
 
 /// The placeholder a registry command puts an agent's extra arguments in.
@@ -255,19 +279,34 @@ impl AgentCommand {
         }
     }
 
+    /// The base name of the program this command runs.
+    pub fn program(&self) -> String {
+        match self.name {
+            Some(_) => registry_program(&self.template),
+            None => agent_from_runner(&self.template),
+        }
+    }
+
     pub fn model_slot(&self) -> ModelSlot {
-        model_slot(&self.template)
+        match self.name {
+            Some(_) => registry_model_slot(&self.template),
+            None => model_slot(&self.template),
+        }
     }
 
     /// Whether the hook settings file is wanted. Not when an argument passes `--settings` to
     /// Claude Code, for the reason a template that does is left alone.
     pub fn wants_settings(&self) -> bool {
-        let passed = takes_settings(&agent_from_runner(&self.template))
+        let passed = takes_settings(&self.program())
             && self
                 .args
                 .iter()
                 .any(|a| a == "--settings" || a.starts_with("--settings="));
-        !passed && wants_settings(&self.template)
+        let wanted = match self.name {
+            Some(_) => registry_wants_settings(&self.template),
+            None => wants_settings(&self.template),
+        };
+        !passed && wanted
     }
 
     /// Whether starting this command records a session id.
@@ -280,7 +319,7 @@ impl AgentCommand {
     pub fn template_with_model(&self, model: Option<&str>) -> String {
         match model {
             Some(model) if self.name.is_some() => render(
-                &model_template(&self.template, Some(model)),
+                &model_template(&self.template, Some(model), true),
                 &[(MODEL_PLACEHOLDER, Sub::Quoted(model))],
             ),
             _ => self.template.clone(),
@@ -304,8 +343,8 @@ impl AgentCommand {
         if template.contains(&placeholder) {
             return (template, Some(args));
         }
-        match agent_token(&template) {
-            Some(span) if agent_name(&template[span.clone()]) == "claude" => (
+        match program_word(&template) {
+            Some((span, program)) if program == "claude" => (
                 format!(
                     "{} {placeholder}{}",
                     &template[..span.end],
@@ -332,8 +371,10 @@ impl AgentCommand {
         let flag = settings_flag(settings);
         // The arguments go in after the settings, so that an inserted `--settings <file>` follows
         // them: an option taking several values then stops at that flag, not at the prompt.
-        let (template, args) = self.with_args(settings_template(&self.template, settings));
-        let template = model_template(&template, model);
+        let registry = self.name.is_some();
+        let (template, args) =
+            self.with_args(settings_template(&self.template, settings, registry));
+        let template = model_template(&template, model, registry);
         let mut subs = vec![
             (SESSION_PLACEHOLDER, Sub::Quoted(session)),
             ("prompt", Sub::Quoted(prompt)),
@@ -369,10 +410,12 @@ impl AgentCommand {
         model: Option<&str>,
     ) -> String {
         let flag = settings_flag(settings);
-        let (mut template, args) = self.with_args(settings_template(&self.template, settings));
+        let registry = self.name.is_some();
+        let (mut template, args) =
+            self.with_args(settings_template(&self.template, settings, registry));
         let model = model.filter(|_| self.name.is_some());
         if self.name.is_some() {
-            template = model_template(&template, model);
+            template = model_template(&template, model, true);
         }
         let mut subs = vec![
             ("name", Sub::Quoted(name)),
@@ -489,11 +532,15 @@ pub fn worker_resume_command(
     .worker_line(env, session, prompt, worktree, title, settings, model)
 }
 
-fn model_template(template: &str, model: Option<&str>) -> String {
+fn model_template(template: &str, model: Option<&str>, registry: bool) -> String {
+    let slot = match registry {
+        true => registry_model_slot(template),
+        false => model_slot(template),
+    };
     match model {
-        Some(_) => match model_slot(template) {
+        Some(_) => match slot {
             ModelSlot::Placeholder => template.to_string(),
-            ModelSlot::Appended => match agent_token(template) {
+            ModelSlot::Appended => match program_span(template, registry) {
                 Some(span) => format!(
                     "{} --model {{{MODEL_PLACEHOLDER}}}{}",
                     &template[..span.end],
@@ -649,6 +696,20 @@ pub fn wants_settings(template: &str) -> bool {
         && !passes_own_settings(template)
 }
 
+/// Where the program's word is, read the way the command's origin reads it.
+fn program_span(template: &str, registry: bool) -> Option<Range<usize>> {
+    match registry {
+        true => program_word(template).map(|(span, _)| span),
+        false => agent_token(template),
+    }
+}
+
+/// `wants_settings` for a command of the registry.
+fn registry_wants_settings(template: &str) -> bool {
+    contains_placeholder(template, SETTINGS_PLACEHOLDER)
+        || takes_settings(&registry_program(template)) && !passes_own_settings(template)
+}
+
 fn takes_settings(name: &str) -> bool {
     program(name).is_some_and(|p| p.takes_settings)
 }
@@ -669,10 +730,14 @@ fn passes_own_settings(template: &str) -> bool {
 /// No attempt is made to read a template the shell would not take as one command (a pipe,
 /// `;`): the placeholder goes after the agent's name, and a template that needs it elsewhere
 /// names it there.
-fn settings_template(template: &str, settings: Option<&str>) -> String {
+fn settings_template(template: &str, settings: Option<&str>, registry: bool) -> String {
     let named = contains_placeholder(template, SETTINGS_PLACEHOLDER);
+    let wanted = match registry {
+        true => registry_wants_settings(template),
+        false => wants_settings(template),
+    };
     match (settings, named) {
-        (Some(_), false) if wants_settings(template) => match agent_token(template) {
+        (Some(_), false) if wanted => match program_span(template, registry) {
             Some(span) => format!(
                 "{} {{{SETTINGS_PLACEHOLDER}}}{}",
                 &template[..span.end],
@@ -939,9 +1004,9 @@ fn agent_token(runner: &str) -> Option<Range<usize>> {
 pub fn runner_for_procedure(settings: &config::Settings, procedure: &str) -> Option<String> {
     use crate::kernel::agents::{Role, configured_runner};
     match procedure {
-        "adj-hub" | "adj-review-hub" => configured_runner(settings, Role::Hub).map(str::to_string),
+        "adj-hub" | "adj-review-hub" => configured_runner(settings, Role::Hub),
         "adj-reviewer" => settings.reviewer_runner.clone(),
-        _ => configured_runner(settings, Role::Worker).map(str::to_string),
+        _ => configured_runner(settings, Role::Worker),
     }
 }
 

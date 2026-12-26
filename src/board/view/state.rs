@@ -11,7 +11,6 @@ use crate::gate;
 use crate::infra::terminal;
 use crate::kernel::agents::{Role, default_command};
 use crate::kernel::identity::Worktree;
-use crate::kernel::runner;
 use crate::task;
 
 use super::columns::{HumanCol, waits_on_person};
@@ -673,7 +672,7 @@ pub fn state_with(
         hub_resume: hub_resume_state(&settings),
         hub_runner: default_command(&settings, Role::Hub).template,
         session_start: SessionStart {
-            agent: runner::agent_from_runner(&default_command(&settings, Role::Worker).template),
+            agent: default_command(&settings, Role::Worker).program(),
         },
         sessions,
         rate_limits,

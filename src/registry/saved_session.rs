@@ -79,6 +79,9 @@ pub fn save_hub_session(
         && let Some(fields) = record.as_object_mut()
     {
         started_on.write_into(fields);
+        if let Some(model) = &started_on.model {
+            fields.insert("model".to_string(), json!(model));
+        }
     }
     write_json(&path, &record)?;
     Ok(path)

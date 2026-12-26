@@ -414,3 +414,39 @@ fn a_resume_command_that_would_misplace_a_reported_id_cannot_be_resumed() {
     assert!(refused.contains("would not hand codex the id"), "{refused}");
     assert!(registry_resume_command(&settings, Role::Worker, "wrapped").is_ok());
 }
+
+#[test]
+fn a_resume_command_of_another_known_program_cannot_reopen_the_session() {
+    let (settings, _) = agents(json!({
+        "mixed": {
+            "runner": "codex {prompt}", "resumeRunner": "claude --resume {sessionId}",
+            "hubRunner": "claude -n {name} --session-id {sessionId}",
+            "hubResumeRunner": "agy --conversation {sessionId}",
+        },
+        "same": {"runner": "agy -i {prompt}", "resumeRunner": "antigravity --conversation {sessionId}"},
+    }));
+    let refused = registry_resume_command(&settings, Role::Worker, "mixed").unwrap_err();
+    assert!(
+        refused.contains("cannot reopen a codex session"),
+        "{refused}"
+    );
+    let refused = registry_resume_command(&settings, Role::Hub, "mixed").unwrap_err();
+    assert!(
+        refused.contains("cannot reopen a claude session"),
+        "{refused}"
+    );
+    assert!(registry_resume_command(&settings, Role::Worker, "same").is_ok());
+}
+
+#[test]
+fn a_claude_resume_command_that_selects_no_session_cannot_be_resumed() {
+    let (settings, _) = agents(json!({"mine": {
+        "runner": "claude --session-id {sessionId} {prompt}",
+        "resumeRunner": "claude --session-id {sessionId} {prompt}",
+    }}));
+    let refused = registry_resume_command(&settings, Role::Worker, "mine").unwrap_err();
+    assert!(
+        refused.contains("would not hand claude the id"),
+        "{refused}"
+    );
+}

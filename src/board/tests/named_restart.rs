@@ -67,13 +67,24 @@ fn the_name_is_carried_into_the_session_a_restart_saves_and_reopens() {
     // The configured terminal of this test cannot open a tab from the board, which is the one
     // refusal left: the registry entry itself can be resumed.
     let mut row = session("worker-a", "tmux", None, false);
-    row.agent_name = saved.agent_name().map(str::to_string);
+    row.named = saved.named_as();
     let refusal = worker_resume_refusal(&settings, &row).unwrap();
     assert!(refusal.contains("terminal.preset"), "{refusal}");
     let mut tmux = settings.clone();
     tmux.terminal.spawn = None;
     assert_eq!(worker_resume_refusal(&tmux, &row), None);
-    row.agent_name = Some("gone".to_string());
+    // What the board's restart asks before it closes anything: a session started on another
+    // program than the entry now runs is refused.
+    row.named = Some(registry::NamedAs {
+        name: "mine".to_string(),
+        program: Some("claude".to_string()),
+    });
+    let refusal = worker_resume_refusal(&tmux, &row).unwrap();
+    assert!(refusal.contains("started on claude"), "{refusal}");
+    row.named = Some(registry::NamedAs {
+        name: "gone".to_string(),
+        program: None,
+    });
     let refusal = worker_resume_refusal(&tmux, &row).unwrap();
     assert!(refusal.starts_with("gone is not an agent"), "{refusal}");
 
@@ -185,7 +196,7 @@ fn a_running_named_worker_can_be_restarted_from_its_joined_conversation() {
     tmux.terminal.preset = Some("tmux".to_string());
 
     let row = board_session(&server, &settings, "worker-main").unwrap();
-    assert_eq!(row.agent_name.as_deref(), Some("mine"));
+    assert_eq!(row.named.as_ref().map(|n| n.name.as_str()), Some("mine"));
     assert_eq!(row.resume_runner_matches, Some(true));
     assert_eq!(worker_resume_refusal(&tmux, &row), None);
 

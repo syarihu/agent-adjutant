@@ -12,8 +12,8 @@ pub fn restart(server: &Server, hub: &RepoHub) -> Result<Reopened, String> {
     // saved conversation included: a restart that cannot reopen it has only taken the
     // hub down. The saved session file is not touched; `--resume` reads it as it is.
     let saved = crate::registry::hub_session(&server.ctx.state, &hub.slug);
-    let agent_name = saved.as_ref().and_then(|saved| saved.agent_name());
-    if let Some(refusal) = hub_session_resume_refusal(&settings, agent_name) {
+    let named = saved.as_ref().and_then(|saved| saved.named_as());
+    if let Some(refusal) = hub_session_resume_refusal(&settings, named.as_ref()) {
         return Err(refusal);
     }
     let start_ctx = start_context(server, hub, settings.clone())?;
