@@ -423,10 +423,10 @@ test('notice entries and legacy notification prompts classify by shape, status a
     );
   }
 
-  assert.deepEqual({ ...personaChatNoticeInfo(genericNotice) }, { label: '通知', detail: '', failed: false, icon: 'notifications' });
+  assert.deepEqual({ ...personaChatNoticeInfo(genericNotice) }, { label: '通知', detail: '', failed: false, icon: 'notifications', tone: '' });
   assert.deepEqual(
     { ...personaChatNoticeInfo('<task-notification>\n<summary>Done?</summary>\n</task-notification>') },
-    { label: 'バックグラウンドタスクの通知', detail: 'Done?', failed: false, icon: 'notifications' },
+    { label: 'バックグラウンドタスクの通知', detail: 'Done?', failed: false, icon: 'notifications', tone: '' },
     'a notice without a status is not taken as finished',
   );
   assert.equal(personaChatNoticeInfo(unknownStatusTask).icon, 'notifications');
@@ -1736,4 +1736,120 @@ test('an exchange of another hub is taken off the screen before it is read from 
   f.calls[2].resolve({ ...exchangeAnswer([1, 3], 'a'), hub: 'hub:two' });
   await f.tick();
   assert.deepEqual(heldSeqs(f), [1, 3]);
+});
+
+/* The class list of each folded line in `html`, in order. */
+const toolRowClasses = html => [...html.matchAll(/<div class="(pc-row pc-tools[^"]*)">/g)].map(m => m[1].split(' '));
+const toneClasses = classes => classes.filter(c => c.startsWith('pc-tone-'));
+
+test('each kind of folded line carries its tone class, other notices none, and a failure only the failed mark', () => {
+  const t0 = localSec(2026, 12, 17, 20, 0, 0);
+  const task = status => `<task-notification>\n<status>${status}</status>\n</task-notification>`;
+  const rowsOf = entries => toolRowClasses(personaChatListHtml({ entries, persona }));
+  const toneOf = entry => rowsOf([{ seq: 1, at: t0, failed: false, ...entry }]).map(toneClasses);
+
+  assert.deepEqual(toneOf({ kind: 'tool', text: 'Read a' }), [['pc-tone-tool']]);
+  assert.deepEqual(rowsOf([
+    { seq: 1, at: t0, kind: 'tool', text: 'Read a', failed: false },
+    { seq: 2, at: t0 + 1, kind: 'tool', text: 'Edit a', failed: false },
+  ]).map(toneClasses), [['pc-tone-tool']]);
+  assert.deepEqual(toneOf({ kind: 'notice', text: task('completed') }), [['pc-tone-task']]);
+  assert.deepEqual(toneOf({ kind: 'notice', text: '<agent-message from="a">x</agent-message>' }), [['pc-tone-agent']]);
+  for (const entry of [
+    { kind: 'notice', notice: 'started', text: 'go' },
+    { kind: 'notice', notice: 'resumed', text: 'go' },
+    { kind: 'notice', text: task('paused') },
+    { kind: 'notice', text: 'Custom runtime notice' },
+  ]) assert.deepEqual(toneOf(entry), [[]], JSON.stringify(entry));
+
+  const failedRows = [
+    ...rowsOf([{ seq: 1, at: t0, kind: 'tool', text: 'x', failed: true }]),
+    ...rowsOf([
+      { seq: 1, at: t0, kind: 'tool', text: 'x', failed: false },
+      { seq: 2, at: t0 + 1, kind: 'tool', text: 'y', failed: true },
+    ]),
+    ...rowsOf([{ seq: 1, at: t0, kind: 'notice', text: task('failed'), failed: false }]),
+    ...rowsOf([{ seq: 1, at: t0, kind: 'notice', text: task('killed'), failed: false }]),
+  ];
+  assert.equal(failedRows.length, 4);
+  for (const classes of failedRows) {
+    assert.ok(classes.includes('pc-tools-failed'), classes.join(' '));
+    assert.deepEqual(toneClasses(classes), []);
+  }
+
+  const unknown = personaChatNoticeLineHtml({ key: 'n:1', entry: { text: '' }, failed: false, tone: 'x" onclick="y' });
+  assert.deepEqual(toolRowClasses(unknown).map(toneClasses), [[]], 'only the known tones become a class');
+});
+
+const stripCssComments = css => css.replace(/\/\*[\s\S]*?\*\//g, '');
+const cssRules = css => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .map(m => ({ selector: m[1].replace(/\s+/g, ' ').trim(), body: m[2] }));
+
+test('the app swaps only the fill under the folded lines, so their tint stays', () => {
+  const rules = cssRules(stripCssComments(read('app-shell.css')));
+  for (const r of rules) {
+    if (/\.pc-tools-(line|btn)/.test(r.selector)) assert.doesNotMatch(r.body, /background/, r.selector);
+  }
+  const chat = rules.find(r => r.selector === '[data-shell="app"] .wk-term-chat');
+  assert.match(chat.body, /--pc-line-fill:\s*var\(--app-veil\);/);
+  assert.match(chat.body, /--pc-line-fill-hover:\s*linear-gradient\(var\(--app-veil\) 0 0\), var\(--app-veil\);/);
+});
+
+test('the text of a tinted line keeps its contrast, in a browser and over the translucent app window', () => {
+  const tokens = stripCssComments(read('tokens.css'));
+  const chatCss = stripCssComments(read('persona-chat.css'));
+  const shellCss = stripCssComments(read('app-shell.css'));
+
+  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const mix = (top, alpha, under) => top.map((v, i) => v * alpha + under[i] * (1 - alpha));
+  const luminance = color => color
+    .map(v => v / 255)
+    .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  const tint = Number(chatCss.match(/--pc-tint:\s*color-mix\(in srgb, var\(--pc-tone\) ([\d.]+)%/)[1]) / 100;
+  const veil = Number(shellCss.match(/--app-veil:\s*color-mix\(in srgb, var\(--md-sys-color-on-surface\) ([\d.]+)%/)[1]) / 100;
+  const toneTokens = [...chatCss.matchAll(/--pc-tone-(\w+):\s*var\((--md-sys-color-[\w-]+)\)/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(toneTokens.map(t => t[0]), ['tool', 'task', 'agent', 'failed']);
+
+  for (const theme of ['light', 'dark']) {
+    const block = cssRules(tokens).find(r => r.selector === `:root[data-theme="${theme}"]`).body;
+    const color = name => rgb(block.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})\\b`))[1]);
+    const surface = color('--md-sys-color-surface');
+    const ink = color('--md-sys-color-on-surface');
+    const onVeils = (base, count) => count ? onVeils(mix(ink, veil, base), count - 1) : base;
+
+    for (const [tone, token] of toneTokens) {
+      const hue = color(token);
+      const text = color(tone === 'failed' ? token : '--md-sys-color-on-surface-variant');
+      const tinted = fill => mix(hue, tint, fill);
+      const at = `${theme} ${tone}`;
+
+      for (const [where, fill] of [
+        ['browser', color('--md-sys-color-surface-container-low')],
+        ['browser hover', color('--md-sys-color-surface-container')],
+        ['app', onVeils(surface, 1)],
+        ['app hover', onVeils(surface, 2)],
+      ]) {
+        const ratio = contrast(text, tinted(fill));
+        assert.ok(ratio >= 4.5, `${at}, ${where}: ${ratio.toFixed(2)}`);
+      }
+
+      // What is behind a translucent window is unknown, so the tint is held against the same line without it.
+      // 0.3 is the least the app's opacity slider takes.
+      for (const alpha of [0.3, 0.8]) {
+        for (const behind of [[0, 0, 0], [255, 255, 255]]) {
+          for (const veils of [1, 2]) {
+            const fill = onVeils(mix(surface, alpha, behind), veils);
+            const kept = contrast(text, tinted(fill)) / contrast(text, fill);
+            assert.ok(kept >= 0.85, `${at}, ${veils} veil(s) at ${alpha} over ${behind}: ${kept.toFixed(3)}`);
+          }
+        }
+      }
+    }
+  }
 });

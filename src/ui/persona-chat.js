@@ -36,19 +36,20 @@ function personaChatIsNotice(entry) {
   return entry.kind === 'prompt' && !entry.pending && Boolean(personaChatNoticeTag(entry.text));
 }
 
-/* Summarises a notification entry's raw text (and optional `notice` sub-kind) into `{ label, detail, failed, icon }`
-   for its folded system line. Only a completed task gets the check mark; a missing or unknown status is not taken as finished. */
+/* Summarises a notification entry's raw text (and optional `notice` sub-kind) into `{ label, detail, failed, icon, tone }`
+   for its folded system line. Only a completed task gets the check mark; a missing or unknown status is not taken as finished.
+   `tone` names the line's colour ('task' for a completed task, 'agent' for a sub-agent's report, '' for gray). */
 function personaChatNoticeInfo(text, notice = null) {
   if (notice === 'started') {
-    return { label: 'adjutant がセッションを始めました', detail: '', failed: false, icon: 'play_circle' };
+    return { label: 'adjutant がセッションを始めました', detail: '', failed: false, icon: 'play_circle', tone: '' };
   }
   if (notice === 'resumed') {
-    return { label: 'adjutant がセッションを再開しました', detail: '', failed: false, icon: 'replay' };
+    return { label: 'adjutant がセッションを再開しました', detail: '', failed: false, icon: 'replay', tone: '' };
   }
   const raw = String(text ?? '');
   const tag = personaChatNoticeTag(raw);
   if (tag === 'agent') {
-    return { label: 'サブエージェントの報告が届きました', detail: '', failed: false, icon: 'smart_toy' };
+    return { label: 'サブエージェントの報告が届きました', detail: '', failed: false, icon: 'smart_toy', tone: 'agent' };
   }
   if (tag === 'task') {
     const statusMatch = raw.match(/<status>([\s\S]*?)<\/status>/);
@@ -56,17 +57,17 @@ function personaChatNoticeInfo(text, notice = null) {
     const summaryMatch = raw.match(/<summary>([\s\S]*?)<\/summary>/);
     const detail = summaryMatch ? summaryMatch[1].replace(/\s+/g, ' ').trim() : '';
     if (status === 'failed') {
-      return { label: 'バックグラウンドタスクが失敗しました', detail, failed: true, icon: 'error' };
+      return { label: 'バックグラウンドタスクが失敗しました', detail, failed: true, icon: 'error', tone: '' };
     }
     if (status === 'killed') {
-      return { label: 'バックグラウンドタスクが止められました', detail, failed: true, icon: 'error' };
+      return { label: 'バックグラウンドタスクが止められました', detail, failed: true, icon: 'error', tone: '' };
     }
     if (status === 'completed') {
-      return { label: 'バックグラウンドタスクが終わりました', detail, failed: false, icon: 'task_alt' };
+      return { label: 'バックグラウンドタスクが終わりました', detail, failed: false, icon: 'task_alt', tone: 'task' };
     }
-    return { label: 'バックグラウンドタスクの通知', detail, failed: false, icon: 'notifications' };
+    return { label: 'バックグラウンドタスクの通知', detail, failed: false, icon: 'notifications', tone: '' };
   }
-  return { label: '通知', detail: '', failed: false, icon: 'notifications' };
+  return { label: '通知', detail: '', failed: false, icon: 'notifications', tone: '' };
 }
 
 /* Placeholder text for the composer, naming the persona and the Enter / Shift+Enter rule. */
@@ -317,7 +318,7 @@ function personaChatPlaceSent(entries, pending, sentAt) {
    - `{ type: 'day', key, label }` when the local calendar date changes;
    - `{ type: 'head', speaker: 'agent', key, at, time }` opening the agent's header before a tool run when no agent group is open;
    - `{ type: 'message', speaker: 'user' | 'agent', grouped, at, time, entry, pending }` for prompts and replies;
-   - `{ type: 'notice', key, entry, at, time, label, detail, failed, icon }` for system-injected notifications;
+   - `{ type: 'notice', key, entry, at, time, label, detail, failed, icon, tone }` for system-injected notifications;
    - `{ type: 'tools', key, entries, failedCount, latest }` folding each consecutive run of tool entries into one item;
    - `{ type: 'exchange', key, x, time }` for a wrapped exchange entry, which closes a tool run and ends a speaker's group.
    Unknown entry kinds are ignored. Consecutive messages from the same speaker within `gapSec` (default 5 minutes) of the
@@ -466,8 +467,11 @@ function personaChatToolsHtml(item, { open = false } = {}) {
     ? `<span class="pc-failed">${item.failedCount > 1 ? `失敗 ${item.failedCount} 件` : '失敗'}</span>`
     : '';
 
+  // A failed run takes the failure's colour alone.
+  const stateCls = hasFailed ? ' pc-tools-failed' : ' pc-tone-tool';
+
   if (count === 1) {
-    return `<div class="pc-row pc-tools${hasFailed ? ' pc-tools-failed' : ''}">`
+    return `<div class="pc-row pc-tools${stateCls}">`
       + `<div class="pc-tools-line" title="${esc(latest)}">`
       + '<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">build</span>'
       + `${failedBadge}<span class="pc-tool-text">${esc(latest)}</span>`
@@ -481,7 +485,7 @@ function personaChatToolsHtml(item, { open = false } = {}) {
       + `${failed ? '<span class="pc-failed">失敗</span>' : ''}<span class="pc-tool-item-text">${esc(line)}</span></li>`;
   }).join('');
 
-  return `<div class="pc-row pc-tools${hasFailed ? ' pc-tools-failed' : ''}">`
+  return `<div class="pc-row pc-tools${stateCls}">`
     + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(latest)}">`
     + '<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">build</span>'
     + `<span class="pc-tool-count">ツール ${count} 件</span>${failedBadge}`
@@ -501,7 +505,8 @@ function personaChatNoticeLineHtml(item, { open = false } = {}) {
   const label = item.label || '通知';
   const detail = item.detail || '';
   const tip = detail || label;
-  return `<div class="pc-row pc-tools pc-notice-row${failed ? ' pc-tools-failed' : ''}">`
+  const toneCls = item.tone === 'task' ? ' pc-tone-task' : item.tone === 'agent' ? ' pc-tone-agent' : '';
+  return `<div class="pc-row pc-tools pc-notice-row${failed ? ' pc-tools-failed' : toneCls}">`
     + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(tip)}">`
     + `<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">${esc(icon)}</span>`
     + `<span class="pc-tool-count">${esc(label)}</span>`
