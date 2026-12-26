@@ -159,6 +159,10 @@ fn transcript(config: &str) -> String {
     let mut out = String::new();
     writeln!(out, "settings: {}", settings_text(settings)).unwrap();
     for warning in &resolved.warnings {
+        // The sandbox's own terminal preset, warned about everywhere but on macOS.
+        if warning.starts_with("terminal.preset") {
+            continue;
+        }
         writeln!(out, "warning: {warning}").unwrap();
     }
 
