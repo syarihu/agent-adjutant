@@ -2,6 +2,23 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 // ── messages ─────────────────────────────────────────────────────────
+/// The kinds a message to a hub is documented to have. The kind stays free text and another one
+/// is delivered all the same; the board's page needs a word for each of these (a test checks).
+pub const MESSAGE_KINDS: [&str; 12] = [
+    "report",
+    "question",
+    "answer",
+    "ack",
+    "done",
+    "draft-cleanup",
+    "needs-user",
+    "request",
+    "next",
+    "gate",
+    "jules-pr",
+    "jules-review",
+];
+
 #[derive(Debug, Clone, Default)]
 pub struct Message {
     /// Who is speaking. A worker's session name, or whatever the sending agent calls itself.
@@ -18,7 +35,7 @@ pub struct Message {
     /// `None` when the sender could not be placed in a worktree at all, and then the header
     /// is left out rather than written empty.
     pub worktree: Option<String>,
-    /// `report`, `question`, `answer`, `ack`, `done`, or anything the two sides agree on.
+    /// One of [`MESSAGE_KINDS`], or anything the two sides agree on.
     pub kind: String,
     /// The one line a human will actually read.
     pub subject: String,

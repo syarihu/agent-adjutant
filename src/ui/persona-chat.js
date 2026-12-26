@@ -601,6 +601,22 @@ function personaChatTypingHtml({ persona, token = '' } = {}) {
     + '</div></div>';
 }
 
+/* The word for each kind of a worker's message to its hub. */
+const PC_X_KIND_LABEL = {
+  report: '報告',
+  question: '質問',
+  answer: '回答',
+  ack: '確認',
+  done: '完了',
+  'draft-cleanup': '片付けの依頼',
+  'needs-user': '確認待ち',
+  request: '依頼',
+  next: '次のタスクの依頼',
+  gate: '確認への回答',
+  'jules-pr': 'Jules の PR',
+  'jules-review': 'Jules の PR へのレビュー',
+};
+
 /* The label saying what an exchange entry is. A hub's message carries no kind of its own, so its subject's marker says. */
 function personaChatExchangeLabel(x) {
   if (x.event === 'handover') return '引き継ぎ';
@@ -611,8 +627,8 @@ function personaChatExchangeLabel(x) {
     if (subject.startsWith('[question') || subject.startsWith('[質問')) return '質問';
     return subject.startsWith('[ack') ? '確認' : '連絡';
   }
-  const kinds = { report: '報告', question: '質問', answer: '回答', done: '完了', ack: '確認' };
-  return Object.hasOwn(kinds, x.kind) ? kinds[x.kind] : (x.kind || '連絡');
+  // The kind is free text, so one with no word gets the general label rather than its raw id.
+  return Object.hasOwn(PC_X_KIND_LABEL, x.kind) ? PC_X_KIND_LABEL[x.kind] : '連絡';
 }
 
 /* The card and name of one side of an entry: the card of the persona recorded in the entry, else its owner's. A worker with no

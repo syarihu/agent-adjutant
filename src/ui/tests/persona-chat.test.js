@@ -1156,6 +1156,18 @@ test('the popover holds the kind, the task, the subject and the full message, es
   assert.ok(plain.includes('<span class="pc-x-pop-task">Fix &quot;the&quot; list</span>') && !plain.includes('data-pc-x-task'));
 });
 
+test('the popover names the kind in words, and never shows one it has no word for', () => {
+  const kindOf = kind => personaChatExchangePopHtml(mailed(1, 0, { kind }), { hub: 'hub:s', personas: {} }).html;
+  const labelled = word => `<span class="pc-x-pop-kind">${word}</span>`;
+  assert.ok(kindOf('needs-user').includes(labelled('確認待ち')));
+  assert.ok(kindOf('draft-cleanup').includes(labelled('片付けの依頼')));
+  for (const kind of ['some-new-kind', 'constructor', undefined]) {
+    const html = kindOf(kind);
+    assert.ok(html.includes(labelled('連絡')), String(kind));
+    if (kind) assert.ok(!html.includes(kind), kind);
+  }
+});
+
 test('the popover leaves out a subject that says nothing more, and what it does not have', () => {
   const exchange = { hub: 'hub:s', personas: {}, tasks: { 'task:s/t1': 'Fix it' } };
   const pop = extra => personaChatExchangePopHtml(mailed(1, 0, extra), exchange, () => true).html;

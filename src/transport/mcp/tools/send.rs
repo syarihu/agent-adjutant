@@ -1,6 +1,5 @@
 use crate::kernel::identity;
-use crate::mail::Message;
-use crate::mail::{NotWoken, Reached};
+use crate::mail::{MESSAGE_KINDS, Message, NotWoken, Reached};
 use serde_json::{Value, json};
 
 use super::{
@@ -9,6 +8,10 @@ use super::{
 };
 
 pub(super) fn definition() -> Value {
+    // `report` is what `call` falls back to.
+    let kinds = MESSAGE_KINDS
+        .join(" | ")
+        .replacen("report", "report (default)", 1);
     json!({
         "name": "adjutant_send",
         "description": "Deliver a message to a repository's hub. Never fails for want of a listener: if the hub is not running the message waits in its inbox and is picked up when it next starts, and the reply says which of the two happened. Use for bug reports found mid-task, answers to a hub's question, acknowledgements, and telling the hub a task is finished so it can close this tab and clear the worktree. The message records the worktree you are sending from, derived from `cwd`, so pass `cwd` whenever you are not in it.",
@@ -18,7 +21,7 @@ pub(super) fn definition() -> Value {
                 "body": { "type": "string", "description": "The message. Markdown; keep it under 30 lines — the hub reshapes it into an issue." },
                 "subject": { "type": "string", "description": "One line stating the conclusion. This is all a human sees in a listing." },
                 "from": { "type": "string", "description": "Who is sending: your session or worktree name." },
-                "kind": { "type": "string", "description": "report (default) | question | answer | ack | done | draft-cleanup | needs-user | request | next | gate | jules-pr | jules-review" },
+                "kind": { "type": "string", "description": kinds },
                 "wake": { "type": "boolean", "description": "Whether to wake the hub. Defaults to automatic: wakes for actionable messages (reports, answers, done, requests, next, gate, jules-pr, jules-review); delivers without waking for questions, needs-user, ack, or when sending to yourself." },
                 "chatLine": chat_line_property("your"),
                 "repo": repo_property(),

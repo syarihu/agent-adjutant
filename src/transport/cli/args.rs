@@ -462,8 +462,7 @@ pub(crate) struct SendArgs {
     /// Who is sending: your session or worktree name
     #[arg(long)]
     pub(crate) from: Option<String>,
-    /// report | question | answer | ack | done | draft-cleanup | needs-user | request | next | gate
-    #[arg(long, default_value = "report")]
+    #[arg(long, default_value = "report", help = crate::mail::MESSAGE_KINDS.join(" | "))]
     pub(crate) kind: String,
     /// One line stating the conclusion
     #[arg(long)]

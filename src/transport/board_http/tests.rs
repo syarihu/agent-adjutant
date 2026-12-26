@@ -786,7 +786,6 @@ fn assert_words(table: &str, names: impl IntoIterator<Item = impl AsRef<str>>) {
 // - TASK_HAND_WHY, TASK_READ_WHY, MV_REASONS: a miss shows the server's own sentence.
 // - WORK_AGENT_TONE: a colour, neutral for an agent the page does not know.
 // - TERMINAL_ENDS: close codes, checked by src/ui/tests/terminal-ends.test.js.
-// - The labels of a message's kind in persona-chat.js: the kind is free text.
 
 #[test]
 fn the_page_has_a_word_for_every_value_the_server_sends() {
@@ -796,6 +795,7 @@ fn the_page_has_a_word_for_every_value_the_server_sends() {
 
     assert_words("PHASE_LABEL", crate::registry::PHASES);
     assert_words("AGENT_COL_OF_PHASE", crate::registry::PHASES);
+    assert_words("PC_X_KIND_LABEL", crate::mail::MESSAGE_KINDS);
     // Listed by hand, as `every!` cannot take a tuple variant. `Other` is a newer binary's word,
     // which the page maps to "unknown" on purpose.
     let statuses = [
