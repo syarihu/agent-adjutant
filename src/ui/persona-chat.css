@@ -3,7 +3,8 @@
    is shown the terminal, its buttons and the persona bar are hidden but keep their boxes (`visibility: hidden`, not `display: none`),
    so neither the terminal's size nor its PTY's changes. Nothing is behind the chat then, so it paints no surface of its own over the
    pane: in the desktop app the window shows through it as it does through the terminal (app-shell.css).
-   Team-chat layout: every row is left-aligned with an avatar column on the left and a text column beside it; no bubbles, no split. */
+   Team-chat layout: every row is left-aligned with an avatar column on the left and a text column beside it, no split. Only a
+   message between the hub and a worker has a bubble. */
 
 .wk-term-chat {
   position: absolute;
@@ -334,22 +335,6 @@
 .pc-notice-full[hidden] { display: none; }
 
 /* ── Messages between the hub and its workers: tinted, bordered bubbles, unlike the person's own messages ── */
-.pc-x-receiver { color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
-.pc-x-label, .pc-x-task {
-  padding: 0 6px;
-  border-radius: var(--md-shape-corner-full);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  font-size: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-/* A task's title, kept to one line; the whole of it is in the tooltip. */
-.pc-x-task {
-  min-width: 0;
-  max-width: min(24em, 100%);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .pc-x-bubble {
   display: inline-block;
   max-width: 100%;
@@ -365,21 +350,70 @@
   color: var(--md-sys-color-on-surface);
 }
 .pc-x-line { white-space: pre-wrap; overflow-wrap: anywhere; }
-.pc-x-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-top: 2px;
-  padding: 0 4px;
+/* The receiver's mention, on its own line over what was said: a button that opens the rest. */
+.pc-x-mention {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
   border: 0;
   border-radius: var(--md-shape-corner-xs);
   background: transparent;
-  color: inherit;
+  color: var(--md-sys-color-primary);
   font: inherit;
-  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-.pc-x-more .material-symbols-outlined { font-size: 16px; }
+.pc-x-mention:hover { text-decoration: underline; }
+
+/* The popover of a mention, placed by persona-chat-view.js inside `.pc-body`, over the list and the 「新しいメッセージ」 button.
+   It is its own scroll container. */
+.pc-x-pop {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-shape-corner-md);
+  box-shadow: var(--md-elevation-3);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pc-x-pop[hidden] { display: none; }
+.pc-x-pop-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.pc-x-pop-kind {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.pc-x-pop-task { min-width: 0; color: var(--md-sys-color-on-surface-variant); }
+button.pc-x-pop-task {
+  padding: 0;
+  border: 0;
+  border-radius: var(--md-shape-corner-xs);
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pc-x-pop-subject { margin-top: 6px; font-weight: 700; white-space: pre-wrap; }
+.pc-x-pop-body { margin-top: 8px; white-space: pre-wrap; }
 
 /* ── Empty / loading / error states ── */
 .pc-state-note {
@@ -486,7 +520,9 @@
 .pc-list:focus-visible,
 .pc-jump:focus-visible,
 .pc-tools-btn:focus-visible,
-.pc-x-more:focus-visible,
+.pc-x-mention:focus-visible,
+button.pc-x-pop-task:focus-visible,
+.pc-x-pop:focus-visible,
 .pc-open-term:focus-visible,
 .pc-input:focus-visible,
 .pc-send:focus-visible {

@@ -15,6 +15,11 @@ const PC_PENDING_TTL_SEC = 60;
 const PC_ASKING_TEXT = 'ターミナルが答えを待っています。ターミナルで答えるまで送れません（書いておくことはできます）';
 /* Entry kinds shown in the chat log; any other kind is ignored. */
 const PC_KINDS = new Set(['prompt', 'notice', 'tool', 'reply']);
+/* The popover of an exchange message: its distance from the pane's edges and from the mention, and the least height a side of the
+   mention has to offer before the popover takes the pane's whole height instead. */
+const PC_POP_MARGIN = 8;
+const PC_POP_GAP = 4;
+const PC_POP_MIN_PX = 120;
 
 /* Identifies the Claude Code notification wrapper at the start of `text` ('task', 'agent', or ''). */
 function personaChatNoticeTag(text) {
@@ -615,34 +620,77 @@ function personaChatExchangeParty(x, side, exchange) {
   return { card, name: personaName(card) || place };
 }
 
-/* Markup for one message between the hub and a worker: a bordered bubble with the sender's icon and name, the receiver, what it
-   is, the task, and the chat line (else the subject), with the full message folded. All of it is text written by an agent, so it
-   is only escaped: no Markdown and no links. */
-function personaChatExchangeHtml(item, { exchange = null, token = '', open = false } = {}) {
-  const x = item.x;
+/* The two sides of an entry: who sent it and who it was sent to. */
+function personaChatExchangeSides(x, exchange) {
   const toWorker = x.dir === 'toWorker';
-  const from = personaChatExchangeParty(x, toWorker ? 'hub' : 'worker', exchange);
-  const to = personaChatExchangeParty(x, toWorker ? 'worker' : 'hub', exchange);
+  return {
+    from: personaChatExchangeParty(x, toWorker ? 'hub' : 'worker', exchange),
+    to: personaChatExchangeParty(x, toWorker ? 'worker' : 'hub', exchange),
+  };
+}
+
+/* Markup for one message between the hub and a worker, drawn as a message in a group chat: the sender's icon and name, the time,
+   and a bubble holding only a mention of the receiver and the chat line (else the subject). The mention is a button that opens the
+   rest in a popover (persona-chat-view.js). The markup never says which popover is open: `aria-expanded` is set on the element,
+   so opening and closing do not draw the list again. All of it is text written by an agent, so it is only escaped: no Markdown
+   and no links. */
+function personaChatExchangeHtml(item, { exchange = null, token = '' } = {}) {
+  const x = item.x;
+  const { from, to } = personaChatExchangeSides(x, exchange);
   const line = String(x.line ?? '').trim();
-  const subject = String(x.subject ?? '');
-  const phase = x.event === 'phase';
-  const full = [line && !phase ? subject : '', String(x.body ?? '')].filter(Boolean).join('\n\n');
-  // The task's title, when there is one. A hand-over with no line already shows it as its text.
-  const tasks = exchange?.tasks || {};
-  const title = x.worker && Object.hasOwn(tasks, x.worker) && !(x.event === 'handover' && !line) ? String(tasks[x.worker]) : '';
-  const fold = !full ? '' : `<button type="button" class="pc-x-more" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}">`
-    + `<span class="material-symbols-outlined" aria-hidden="true">${open ? 'expand_less' : 'expand_more'}</span><span>全文</span></button>`
-    + `<pre class="pc-notice-full"${open ? '' : ' hidden'}>${esc(full)}</pre>`;
-  return `<div class="pc-row pc-msg pc-msg-head pc-exchange ${toWorker ? 'pc-x-to-worker' : 'pc-x-to-hub'}">`
+  return `<div class="pc-row pc-msg pc-msg-head pc-exchange ${x.dir === 'toWorker' ? 'pc-x-to-worker' : 'pc-x-to-hub'}">`
     + `<div class="pc-ava">${personaChatAgentAvatarHtml(from.card, token, 32)}</div>`
     + '<div class="pc-col">'
     + `<div class="pc-meta"><span class="pc-author">${esc(from.name)}</span>`
-    + `<span class="pc-x-receiver">→ ${esc(to.name)}</span>`
-    + `<span class="pc-x-label">${esc(personaChatExchangeLabel(x))}</span>`
-    + `${title ? `<span class="pc-x-task" title="${esc(title)}">${esc(title)}</span>` : ''}`
     + `${item.time ? `<time class="pc-time">${esc(item.time)}</time>` : ''}</div>`
-    + `<div class="pc-x-bubble"><div class="pc-x-line">${esc(line || subject)}</div>${fold}</div>`
+    + '<div class="pc-x-bubble">'
+    + `<button type="button" class="pc-x-mention" data-pc-mention="${esc(item.key)}" aria-haspopup="dialog" aria-expanded="false"`
+    + ` aria-label="${esc(`${from.name} から @${to.name} 宛てのメッセージの全文を開く`)}">@${esc(to.name)}</button>`
+    + `<div class="pc-x-line">${esc(line || String(x.subject ?? ''))}</div></div>`
     + '</div></div>';
+}
+
+/* The popover of one message's mention, `{ label, html }`: what it is, the task, the subject and the full message, all escaped
+   only. The task's title is a button when `canOpen(slug, id)` says the task can be opened from here, else plain text. The subject
+   is left out of a `phase` entry, where it is an internal word, and when it only repeats the title above it. */
+function personaChatExchangePopHtml(x, exchange, canOpen = () => false) {
+  const { from, to } = personaChatExchangeSides(x, exchange);
+  const tasks = exchange?.tasks || {};
+  const title = x.worker && Object.hasOwn(tasks, x.worker) ? String(tasks[x.worker]) : '';
+  const ref = /^task:([^/]*)\/(.+)$/.exec(String(x.worker ?? ''));
+  let task = '';
+  if (title) {
+    task = ref && canOpen(ref[1], ref[2])
+      ? `<button type="button" class="pc-x-pop-task" data-pc-x-task="${esc(`${ref[1]}/${ref[2]}`)}">${esc(title)}</button>`
+      : `<span class="pc-x-pop-task">${esc(title)}</span>`;
+  }
+  const subject = x.event === 'phase' || String(x.subject ?? '') === title ? '' : String(x.subject ?? '');
+  const body = String(x.body ?? '');
+  return {
+    label: `${from.name} から ${to.name} へのメッセージ`,
+    html: `<div class="pc-x-pop-head"><span class="pc-x-pop-kind">${esc(personaChatExchangeLabel(x))}</span>${task}</div>`
+      + `${subject ? `<div class="pc-x-pop-subject">${esc(subject)}</div>` : ''}`
+      + `${body ? `<div class="pc-x-pop-body">${esc(body)}</div>` : ''}`,
+  };
+}
+
+/* Where the popover goes, `{ left, top, maxHeight }` relative to the pane: below the mention (`anchor`, also relative to the pane)
+   when it fits there, else on the side with more room, scrolling within `maxHeight`. An anchor scrolled out of the pane counts as
+   being at its edge, and a pane too short for either side gives the popover its whole height. */
+function personaChatPopPlace({ pane, anchor, width, height }) {
+  const margin = PC_POP_MARGIN;
+  const gap = PC_POP_GAP;
+  const left = Math.max(margin, Math.min(anchor.left, pane.width - width - margin));
+  const within = y => Math.max(margin - gap, Math.min(y, pane.height - margin + gap));
+  const top = within(anchor.top);
+  const bottom = within(anchor.bottom);
+  const below = pane.height - margin - gap - bottom;
+  const above = top - gap - margin;
+  if (height <= below) return { left, top: bottom + gap, maxHeight: below };
+  const up = above > below;
+  const room = up ? above : below;
+  if (room < Math.min(height, PC_POP_MIN_PX)) return { left, top: margin, maxHeight: Math.max(0, pane.height - margin * 2) };
+  return { left, top: up ? top - gap - Math.min(height, room) : bottom + gap, maxHeight: room };
 }
 
 /* Full list markup: day separators, message groups, folded tool runs and notices, empty/loading/error lines, and the typing row. */
@@ -678,7 +726,7 @@ function personaChatListHtml({
       } else if (item.type === 'tools') {
         parts.push(personaChatToolsHtml(item, { open: openTools.has(item.key) }));
       } else if (item.type === 'exchange') {
-        parts.push(personaChatExchangeHtml(item, { exchange, token, open: openTools.has(item.key) }));
+        parts.push(personaChatExchangeHtml(item, { exchange, token }));
       } else if (item.type === 'notice') {
         parts.push(personaChatNoticeLineHtml(item, { open: openTools.has(item.key) }));
       } else {
@@ -710,6 +758,7 @@ function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
   return `<section class="pc" data-key="${esc(key)}" role="region" aria-label="${esc(personaChatLabel(name))}">`
     + '<div class="pc-body">'
     + '<div class="pc-list" tabindex="0" role="region" aria-label="会話"></div>'
+    + '<div class="pc-x-pop" role="dialog" tabindex="-1" hidden></div>'
     + '<button type="button" class="pc-jump" data-pc-jump hidden>'
     + '<span class="material-symbols-outlined" aria-hidden="true">arrow_downward</span>'
     + '<span>新しいメッセージ</span></button>'
