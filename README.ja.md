@@ -211,6 +211,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `adj task checkpoint --id <id>` | worker 専用。ボードに頼まれたあと、続きに必要な状態をタスクレコードへ書く（JSON を標準入力から）。そのあとボードがセッションを閉じる |
 | `adj pr check-base --pr <n>` | worker の PR の base が brief の Base branch と違うときに付け替える。できないときは理由を出して exit 1 |
 | `adj worktree add [--repo …] [--name …] [--branch …]` | 解決された base から worktree とブランチを作成（`git worktree` の代わりに使用） |
+| `adj worktree add --pr <n\|URL> [--path …]` | 別のPCなどで開かれた PR を引き継ぎ（PR のブランチをチェックアウトし、`origin` の同じ名前を上流にする。worker はブランチ名を指定して push する。fork、マージ済み、クローズ済みの PR は拒否。引き継いだタスクは `merge` や `autopilot` の設定にかかわらず人がマージ） |
 | `adj worktree ls [--repo …] [--json]` | リンクされた worktree（メインチェックアウトを除く）をタスクや削除可能状態とともに一覧表示 |
 | `adj worktree rm --path <p> [--branch <b>]` | worktree を安全に削除し実行中セッションを終了。未コミット・未追跡・未プッシュの変更がある場合は削除を拒否 |
 | `adj personas [on\|off] [--json]` | 呼び名モードがオンのとき、hub と worker にadjutant がつけた名前の一覧（`adjutant_personas` も同じ）。`on` / `off` でこのマシン全体のモードを切り替える（ボードの「表示の設定」のスイッチと同じ） |

@@ -73,6 +73,7 @@ pub fn check_pr_base(
         pr,
         repo,
         &|| current_branch(dir),
+        &|| Ok(crate::kernel::taken_over::read(dir)?.is_some()),
         &|args, deadline| crate::infra::gh::run(None, args, deadline),
     )
 }
@@ -91,13 +92,15 @@ fn current_branch(dir: &Path) -> Result<String, String> {
     Ok(branch)
 }
 
-/// Same as `check_pr_base`, but taking the worktree's branch and the `gh` runner so tests can run
-/// without git or `gh`. The branch is asked for only once the brief has named a base.
+/// Same as `check_pr_base`, but taking the worktree's branch, whether it was taken over and the
+/// `gh` runner, so tests can run without git or `gh`. The branch is asked for only once the
+/// brief has named a base, the takeover only when the base differs.
 pub fn check_pr_base_with(
     worktree: Option<&Path>,
     pr: u64,
     repo: Option<&str>,
     head: &dyn Fn() -> Result<String, String>,
+    taken_over: &dyn Fn() -> Result<bool, String>,
     gh: &GhRunner<'_>,
 ) -> Result<CheckPrBaseResult, String> {
     let worktree_dir = worktree.unwrap_or_else(|| Path::new("."));
@@ -182,6 +185,13 @@ pub fn check_pr_base_with(
         });
     }
 
+    // A PR taken over from somebody else's session keeps the base it was opened against.
+    if taken_over()? {
+        return Err(format!(
+            "PR #{pr} was taken over: its own base {current_base} stands and is not edited (the brief says {wanted_base})"
+        ));
+    }
+
     let edit_args = ["pr", "edit", &pr_str, "-R", &repo, "--base", wanted_base];
     let edit_deadline = Instant::now() + crate::infra::env::deadline(TIMEOUT);
     // `gh` that could not be run or did not finish in time may still have reached GitHub.
@@ -249,6 +259,10 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    fn not_taken() -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn head() -> Result<String, String> {
         Ok("syarihu/x".to_string())
     }
@@ -290,8 +304,15 @@ mod tests {
             panic!("unexpected gh call: {args:?}");
         };
 
-        let result =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap();
+        let result = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap();
         assert_eq!(edit_called.load(Ordering::SeqCst), 0);
         assert_eq!(result.pr, 12);
         assert_eq!(result.repo, "acme/widget");
@@ -348,8 +369,15 @@ mod tests {
             panic!("too many gh calls");
         };
 
-        let result =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap();
+        let result = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap();
         assert_eq!(call_count.load(Ordering::SeqCst), 3);
         assert_eq!(result.pr, 12);
         assert_eq!(result.repo, "acme/widget");
@@ -382,8 +410,15 @@ mod tests {
             panic!("unexpected gh call: {args:?}");
         };
 
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(
             err.contains("base branch does not exist on remote"),
             "{err}"
@@ -421,8 +456,15 @@ mod tests {
             panic!("too many gh calls");
         };
 
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(err.contains("still main"), "{err}");
     }
 
@@ -442,8 +484,15 @@ mod tests {
             panic!("unexpected gh call: {args:?}");
         };
 
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(err.contains("Could not resolve to a PullRequest"), "{err}");
     }
 
@@ -453,8 +502,15 @@ mod tests {
         let gh = |_args: &[&str], _deadline: Instant| -> Result<GhRun, String> {
             panic!("gh should not be called when brief is missing");
         };
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(err.contains("brief") && err.contains("not found"), "{err}");
     }
 
@@ -465,8 +521,15 @@ mod tests {
         let gh = |_args: &[&str], _deadline: Instant| -> Result<GhRun, String> {
             panic!("gh should not be called when base is -");
         };
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(
             err.contains("names no base") && err.contains("never guess the default branch"),
             "{err}"
@@ -475,8 +538,15 @@ mod tests {
         // Empty base
         let temp2 = tempfile::tempdir().unwrap();
         make_brief(temp2.path(), "   ");
-        let err2 = check_pr_base_with(Some(temp2.path()), 12, Some("acme/widget"), &head, &gh)
-            .unwrap_err();
+        let err2 = check_pr_base_with(
+            Some(temp2.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(
             err2.contains("names no base") && err2.contains("never guess the default branch"),
             "{err2}"
@@ -487,8 +557,15 @@ mod tests {
         let claude = temp3.path().join(".claude");
         std::fs::create_dir_all(&claude).unwrap();
         std::fs::write(claude.join("task-brief.md"), "- Task: 1\n").unwrap();
-        let err3 = check_pr_base_with(Some(temp3.path()), 12, Some("acme/widget"), &head, &gh)
-            .unwrap_err();
+        let err3 = check_pr_base_with(
+            Some(temp3.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(
             err3.contains("names no base") && err3.contains("never guess the default branch"),
             "{err3}"
@@ -508,8 +585,15 @@ mod tests {
                 stderr: String::new(),
             })
         };
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(err.contains("not this worktree's branch"), "{err}");
     }
 
@@ -539,8 +623,15 @@ mod tests {
                 },
             })
         };
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(
             err.contains("moved PR #12 to release/1.2 but could not confirm it")
                 && err.contains("HTTP 502"),
@@ -574,7 +665,7 @@ mod tests {
                 stderr: String::new(),
             })
         };
-        let result = check_pr_base_with(Some(dir), 12, None, &head, &gh).unwrap();
+        let result = check_pr_base_with(Some(dir), 12, None, &head, &not_taken, &gh).unwrap();
         assert_eq!(result.repo, "acme/from-origin");
         assert!(!result.changed);
     }
@@ -586,8 +677,15 @@ mod tests {
         let gh = |_args: &[&str], _deadline: Instant| -> Result<GhRun, String> {
             panic!("gh should not be called when the base names no branch");
         };
-        let err =
-            check_pr_base_with(Some(temp.path()), 12, Some("acme/widget"), &head, &gh).unwrap_err();
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &not_taken,
+            &gh,
+        )
+        .unwrap_err();
         assert!(err.contains("names no branch"), "{err}");
     }
 
@@ -597,5 +695,31 @@ mod tests {
         assert_eq!(strip_origin("origin/release/1.2"), "release/1.2");
         assert_eq!(strip_origin("main"), "main");
         assert_eq!(strip_origin("release/1.2"), "release/1.2");
+    }
+
+    #[test]
+    fn a_taken_over_pr_is_never_edited() {
+        let temp = tempfile::tempdir().unwrap();
+        make_brief(temp.path(), "origin/main");
+        let taken = || -> Result<bool, String> { Ok(true) };
+        let gh = |args: &[&str], _: Instant| -> Result<GhRun, String> {
+            assert_ne!(args[1], "edit", "a taken-over PR was edited");
+            Ok(GhRun {
+                ok: true,
+                stdout: r#"{"baseRefName":"release","headRefName":"syarihu/x","url":"u"}"#
+                    .to_string(),
+                stderr: String::new(),
+            })
+        };
+        let err = check_pr_base_with(
+            Some(temp.path()),
+            12,
+            Some("acme/widget"),
+            &head,
+            &taken,
+            &gh,
+        )
+        .unwrap_err();
+        assert!(err.contains("its own base release stands"), "{err}");
     }
 }

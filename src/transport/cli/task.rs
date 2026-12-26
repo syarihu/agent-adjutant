@@ -207,6 +207,7 @@ pub fn update_cmd(args: &TaskUpdateArgs) -> Result<(), String> {
         instruction: text(instruction.as_deref()),
         plan,
         parked: None,
+        taken_over: None,
     };
     // A request is never the kind that only tells an existing worktree something.
     if patch.kind == Some(task::Kind::TellWorker) {

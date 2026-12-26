@@ -211,6 +211,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | `adj task checkpoint --id <id>` | Worker only, after the board asked for it: write the state to carry on from into the task record (JSON on stdin), before the board closes the session |
 | `adj pr check-base --pr <n>` | Move a worker's PR to the brief's Base branch when its base differs; exits 1 with the reason when it cannot |
 | `adj worktree add [--repo …] [--name …] [--branch …]` | Make a worktree and its branch on the resolved base, whenever a worktree is made instead of `git worktree` |
+| `adj worktree add --pr <n\|URL> [--path …]` | Take over an open PR (opened on another machine, say): check out its own branch, with that branch on `origin` as upstream; the worker pushes to it by name. Forks, merged and closed PRs are refused. A task on such a worktree is merged by the person only, whatever `merge` and `autopilot` say |
 | `adj worktree ls [--repo …] [--json]` | List linked worktrees (leaving out the main checkout) with their tasks and removable state |
 | `adj worktree rm --path <p> [--branch <b>]` | Safely remove a worktree and close any running session; refuses if uncommitted, untracked, or unpushed work would be lost |
 | `adj personas [on\|off] [--json]` | Who is who while persona mode is on (the names adjutant gave the hub and its workers; also `adjutant_personas`). `on` / `off` switch the mode for the whole machine, as the toggle in the board's display settings does |

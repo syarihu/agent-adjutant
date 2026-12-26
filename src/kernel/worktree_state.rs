@@ -109,9 +109,10 @@ pub fn worktree_git_state(
 
     // Exit 1 is the answer "no": a detached HEAD has no branch, an unborn one no commit.
     // Any other failure is git not answering, and is not read as either.
-    let branch = git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
+    // The full ref, stripped here: `--short` answers `heads/<name>` when a tag has the name.
+    let branch = git(&["symbolic-ref", "-q", "HEAD"])?;
     let branch = match branch.code {
-        Some(0) => line(branch),
+        Some(0) => line(branch).map(|r| r.strip_prefix("refs/heads/").unwrap_or(&r).to_string()),
         Some(1) => None,
         _ => return Err("git could not read the branch".to_string()),
     };
@@ -176,6 +177,12 @@ pub fn worktree_git_state(
         unpushed,
         merged,
     }))
+}
+
+/// How many commits of HEAD no remote-tracking ref has, whatever the upstream says: for a
+/// look after a ref was fetched that the upstream count does not see.
+pub fn only_here(worktree: &Path, deadline: std::time::Instant) -> Result<usize, String> {
+    count_unpushed(&|args| git_until(args, worktree, deadline), false)
 }
 
 /// The revisions that name the commits only here: after the upstream when it is the branch's

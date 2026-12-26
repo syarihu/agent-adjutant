@@ -34,6 +34,9 @@ pub struct WorktreeRow {
     pub session: WorktreeSessionRow,
     pub removable: bool,
     pub blockers: Vec<String>,
+    /// The URL of the open PR the branch was taken over from (`adj worktree add --pr`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken_over_pr: Option<String>,
 }
 
 /// A task record associated with a worktree.
@@ -89,15 +92,30 @@ pub fn list(ctx: &Context) -> Result<ListOutcome, String> {
             }
         }
 
-        let base = raw_tasks.iter().find_map(|t| t.base.as_deref());
+        let takeover = match &branch {
+            Some(name) => crate::kernel::taken_over::read_branch(Path::new(&ctx.repo.main), name),
+            None => Ok(None),
+        };
+        let base = raw_tasks
+            .iter()
+            .find_map(|t| t.base.as_deref())
+            .or_else(|| takeover.as_ref().ok()?.as_ref()?.base.as_deref());
         let deadline = Instant::now() + Duration::from_secs(crate::board::view::GIT_CHECK_SECS);
         let git_res =
             crate::kernel::worktree_state::worktree_git_state(Path::new(&path), base, deadline);
 
-        let (git, error) = match git_res.as_ref() {
+        let (git, mut error) = match git_res.as_ref() {
             Ok(Some(state)) => (Some(state.clone()), None),
             Ok(None) => (None, Some("worktree does not exist on disk".to_string())),
             Err(e) => (None, Some(e.clone())),
+        };
+
+        let taken_over_pr = match &takeover {
+            Ok(t) => t.as_ref().map(|t| t.pr.clone()),
+            Err(e) => {
+                error.get_or_insert_with(|| e.clone());
+                None
+            }
         };
 
         let running = registry::worker_status(Path::new(&path)).present;
@@ -117,6 +135,7 @@ pub fn list(ctx: &Context) -> Result<ListOutcome, String> {
             session,
             removable,
             blockers,
+            taken_over_pr,
         });
     }
 

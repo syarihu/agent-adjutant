@@ -136,6 +136,14 @@ pub fn remove(ctx: &Context, request: RemoveRequest) -> Result<RemoveOutcome, St
             })
             .and_then(|t| t.base)
     });
+    // With no record to say it, a taken-over branch knows its PR's base itself.
+    let base = base.or_else(|| {
+        let branch = entry.branch.as_deref()?;
+        crate::kernel::taken_over::read_branch(Path::new(&ctx.repo.main), branch)
+            .ok()
+            .flatten()?
+            .base
+    });
 
     let execution = clean_up_worktree(
         ctx,

@@ -330,6 +330,7 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         personas: Vec::new(),
         issue_snapshot: None,
         picked_up: None,
+        taken_over: None,
         title_pending: false,
         needs_reading: false,
         pr_status: None,

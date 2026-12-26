@@ -28,6 +28,11 @@ pub fn update_checked(
 ) -> Result<(Task, Option<DeliveryOutcome>), String> {
     // Before the lock, so a refusal takes nothing.
     patch.check()?;
+    // Read before the lock too: it asks git. An undo restores the marker it carries instead.
+    let takeover = match (&patch.worktree, &patch.taken_over) {
+        (Some(Some(worktree)), None) => taken_over::read(&create::resolved_worktree(worktree))?,
+        _ => None,
+    };
     let lock = store::lock(ctx, id)?;
     let mut task = get(&ctx.state, &ctx.repo.slug, id)?;
     check(&task)?;
@@ -74,6 +79,9 @@ pub fn update_checked(
     if let Some(executor) = patch.executor {
         if executor == Executor::Jules && task.picked_up.is_some() {
             return Err(create::PICKED_UP_JULES.to_string());
+        }
+        if executor == Executor::Jules && task.taken_over.is_some() {
+            return Err(taken_over::TAKEN_OVER_JULES.to_string());
         }
         task.executor = executor;
     }
@@ -153,6 +161,11 @@ pub fn update_checked(
     }
     if let Some(after) = &patch.after {
         task.after = normalize_after(after.clone());
+    }
+    if let Some(marker) = &patch.taken_over {
+        task.taken_over.clone_from(marker);
+    } else if let Some(takeover) = &takeover {
+        taken_over::stamp(ctx, &mut task, takeover)?;
     }
     // What the board has brought to the hub belongs to the PR it read. Another PR starts over:
     // kept, the count would leave a new PR at the limit before its first review.
