@@ -346,15 +346,51 @@ function othersSig(doc, nowEst) {
   const recs = (doc?.records || []).map(r => [r.id, r.title, r.author, r.repo, r.registered, r.state, r.doneReason, r.rerequest, r.additions, r.deletions,
     r.changedFiles, othersOutOfReview(r), r.requestedAt, r.commitsSinceReview, r.myReview?.state, r.events, r.ai, r.ai?.stale, r.url]);
   const ls = doc?.lastSync;
-  return JSON.stringify([recs, ls ? [ls.at, ls.complete, ls.truncated, (ls.failed || []).length, ls.error, ls.errorAt] : null, doc?.hub ?? null,
+  return JSON.stringify([recs, ls ? [ls.at, ls.complete, ls.truncated, (ls.failed || []).length, ls.error, ls.errorAt, ls.owners, ls.skipped] : null, doc?.hub ?? null,
     Math.floor(nowEst / 60), othersStale(ls, nowEst)]);
 }
 
-/* What is shown in place of the review list, the middle and the PR panel when `prefs.useReviews` is off. */
-function othersHiddenHtml() {
+/* ── on or off per organisation ──
+   `p.useReviews` says that some organisation is on, and `p.reviewsOff` names the ones that are off while it is. An older page
+   reads the first and keeps the second. `login` is lower case; null or '' (no owner) follows `useReviews`. */
+const othersOn = (p, login) => !!p.useReviews && !(p.reviewsOff || []).includes(login);
+
+/* The organisations that have a setting: the registered ones (`orgList`) with an owner, as GitHub has none without. */
+const othersRows = orgs => (orgs || []).filter(o => o.login);
+
+/* The two prefs after the box of `login` is set to `on`, with `logins` the rows. A login that has no row now is kept as it
+   was. With no row at all the box is `useReviews` itself. */
+function othersToggled(p, logins, login, on) {
+  const off = p.reviewsOff || [];
+  if (!logins.length) return { useReviews: on, reviewsOff: off };
+  const kept = off.filter(l => !logins.includes(l));
+  const rowsOff = logins.filter(l => l === login ? !on : !othersOn(p, l));
+  return rowsOff.length < logins.length
+    ? { useReviews: true, reviewsOff: [...kept, ...rowsOff] }
+    : { useReviews: false, reviewsOff: kept };
+}
+
+/* Whether the last sync left `login` out, because the browser that asked for it had it off. An older binary keeps `skipped`
+   but rewrites `owners`, so an owner listed there was searched since. */
+function othersSkipped(lastSync, login) {
+  return !!login && (lastSync?.skipped || []).includes(login) && !(lastSync.owners || []).includes(login);
+}
+
+/* The settings' checkboxes. `known` is false until every repository has been read, as the rows are not all known before that.
+   One organisation, or none, is one box that reads as the switch it was. */
+function othersSettingsHtml(rows, p, known) {
+  const box = (login, checked, label) => `<label><input type="checkbox" data-review-org="${esc(login)}" aria-describedby="display-help"${checked ? ' checked' : ''}${known ? '' : ' disabled'}> ${label}</label>`;
+  if (rows.length > 1) return rows.map(o => box(o.login, othersOn(p, o.login), esc(o.name))).join('');
+  const only = rows[0]?.login || '';
+  return box(only, othersOn(p, only), 'レビュー依頼を使う');
+}
+
+/* What is shown in place of the review list, the middle and the PR panel when review requests are off. `name` is the
+   organisation's, when there is one to name. */
+function othersHiddenHtml(name) {
   return '<div class="wk-empty">'
     + '<div class="tp-ph-head">レビュー依頼は隠しています</div>'
-    + '<p class="tp-muted">「設定」の「レビュー」で「レビュー依頼を使う」をオフにしています。そこでオンにすると、ここに一覧が戻ります。</p>'
+    + `<p class="tp-muted">「設定」の「レビュー」で${name ? ` ${esc(name)} の` : ''}レビュー依頼をオフにしています。そこでオンにすると、ここに一覧が戻ります。</p>`
     + '<div><button type="button" class="btn-m3-tonal" data-action="settings" data-settings-section="reviews">設定を開く</button></div>'
     + '</div>';
 }

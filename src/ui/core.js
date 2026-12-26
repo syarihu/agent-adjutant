@@ -71,6 +71,9 @@ prefs.panelDialog = prefs.panelDialog === true;
 prefs.railHidden = prefs.railHidden === true;
 prefs.questionWide = prefs.questionWide === true;
 prefs.useReviews = prefs.useReviews !== false;
+// The organisations turned off while `useReviews` is on: lower-case logins.
+const cleanReviewsOff = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase()))] : [];
+prefs.reviewsOff = cleanReviewsOff(prefs.reviewsOff);
 prefs.personaChat = prefs.personaChat === true;
 prefs.personaChatGithub = prefs.personaChatGithub !== false;
 // Not shrunk to the window here: that would be saved back. The panel's max-width bounds it.
@@ -719,8 +722,8 @@ async function fetchBoards() {
     renderBoardHead();
     // The hub panel reads the list for its origin, address and counts.
     redrawHubPanel();
-    // So is the rail's レビュー count, by the organisations the list adds.
-    renderOthersCount();
+    // So are the rail's 「レビュー」, its count and the settings' list, by the organisations the list adds.
+    syncReviewRail();
     // The first-run guide and the banner it stands in for follow the list (scDraw draws both).
     scDraw();
   } catch {

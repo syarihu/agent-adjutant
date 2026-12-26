@@ -47,15 +47,22 @@ pub enum SyncError {
     Failed(String),
 }
 
-/// Sync with the real `gh` and the real clock.
-pub fn sync(root: &Path) -> Result<Synced, SyncError> {
-    sync_with(root, &scope(root), now_secs(), &|args, deadline| {
+/// Sync with the real `gh` and the real clock. `skip` names owners (any case) not to search; it
+/// can only narrow the address book.
+pub fn sync(root: &Path, skip: &[String]) -> Result<Synced, SyncError> {
+    sync_with(root, &scope(root), skip, now_secs(), &|args, deadline| {
         crate::infra::gh::run(None, args, deadline)
     })
 }
 
 /// `sync`, with the scope, the time and the way to run `gh` handed in.
-pub(crate) fn sync_with(root: &Path, scope: &Scope, now: i64, gh: Gh) -> Result<Synced, SyncError> {
+pub(crate) fn sync_with(
+    root: &Path,
+    scope: &Scope,
+    skip: &[String],
+    now: i64,
+    gh: Gh,
+) -> Result<Synced, SyncError> {
     let _sync = match store::try_lock_sync(root) {
         Ok(Some(lock)) => lock,
         Ok(None) => return Err(SyncError::Busy),
@@ -66,11 +73,16 @@ pub(crate) fn sync_with(root: &Path, scope: &Scope, now: i64, gh: Gh) -> Result<
     let whole = |why: String| failed_as_a_whole(root, &stamp, why);
 
     let me = github::viewer(gh, deadline).map_err(whole)?;
+    let (skipped, owners): (Vec<String>, Vec<String>) = scope
+        .owners
+        .iter()
+        .cloned()
+        .partition(|o| skip.iter().any(|s| s.eq_ignore_ascii_case(o)));
     // With no owner there is nothing to search: no `--owner` would search all of GitHub.
-    let (hits, truncated) = if scope.owners.is_empty() {
+    let (hits, truncated) = if owners.is_empty() {
         (Vec::new(), false)
     } else {
-        github::search(gh, &scope.owners, deadline).map_err(whole)?
+        github::search(gh, &owners, deadline).map_err(whole)?
     };
 
     // The hits, and every record that is not done (or is, with a reader still open): GitHub stops listing you as a reviewer once
@@ -117,7 +129,8 @@ pub(crate) fn sync_with(root: &Path, scope: &Scope, now: i64, gh: Gh) -> Result<
     let mut last = store::read_last_sync(root).unwrap_or_default();
     last.at = Some(stamp.clone());
     last.complete = failed.is_empty();
-    last.owners = scope.owners.clone();
+    last.owners = owners;
+    last.skipped = skipped;
     last.truncated = truncated;
     last.failed = failed;
     last.error = None;

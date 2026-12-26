@@ -440,7 +440,7 @@ test('read-all marks only the new records, hidden or not, with the document\'s n
 function listOf(doc, { repo = '', stage = '', marks = {}, hub = '', hideDone } = {}) {
   const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   const cut = (src, re) => { const m = src.match(re); assert.ok(m); return m[0]; };
-  Object.assign(ctx, { others: { doc, error: null }, prefs: { othersRepo: repo, othersStage: stage, othersHideDone: hideDone, useReviews: true }, othersMarks: () => marks, othersNowEst: () => T0 + 60,
+  Object.assign(ctx, { others: { doc, error: null }, prefs: { othersRepo: repo, othersStage: stage, othersHideDone: hideDone, useReviews: true, reviewsOff: [] }, othersHiddenBy: () => undefined, currentOrg: () => 'acme', othersMarks: () => marks, othersNowEst: () => T0 + 60,
     othersSyncButtonHtml: () => '<sync>', othersHubHtml: () => hub, othersNotes: () => [], othersRowHtml: () => '<row>', othersInOrg: () => doc?.records || [] });
   vm.runInContext(cut(read('my-work.js'), /^function workReadAllButtonHtml[\s\S]*?^}/m), ctx);
   vm.runInContext(cut(read('my-work-others-view.js'), /^function othersListHtml[\s\S]*?^}/m), ctx);
@@ -629,7 +629,8 @@ test('othersHiddenHtml names the setting and its button opens the settings on �
   const html = othersHiddenHtml();
   assert.ok(html.includes('レビュー依頼は隠しています'));
   assert.ok(html.includes('「設定」の「レビュー」'));
-  assert.ok(html.includes('レビュー依頼を使う'));
+  assert.ok(html.includes('レビュー依頼をオフにしています'));
+  assert.ok(othersHiddenHtml('A<cme').includes('A&lt;cme のレビュー依頼をオフ'));
   assert.ok(html.includes('<button type="button" class="btn-m3-tonal" data-action="settings" data-settings-section="reviews">設定を開く</button>'));
 });
 
@@ -638,7 +639,7 @@ test('page-body.html and main.js wire the settings button, dialog, and action', 
   assert.ok(bodyHtml.includes('id="btn-settings"'));
   assert.ok(bodyHtml.includes('data-action="settings"'));
   assert.ok(bodyHtml.includes('id="settings-dialog"'));
-  assert.ok(bodyHtml.includes('id="display-use-reviews"'));
+  assert.ok(bodyHtml.includes('id="display-reviews-orgs"'));
   assert.ok(bodyHtml.includes('id="notify-review-row"'));
   assert.ok(bodyHtml.includes('id="notify-review-disabled"'));
 

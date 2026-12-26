@@ -298,6 +298,11 @@ pub fn unknown_read_mode() -> &'static str {
     "mode must be \"read\" or \"split\""
 }
 
+/// Why the body of a request for a sync is refused.
+pub fn bad_skip_owners() -> &'static str {
+    "skipOwners must be a list of strings"
+}
+
 /// What the queue of readers could not do after a request, a hand-in or a failure was taken, as
 /// the CLI and the board both say it.
 pub fn queue_warning(why: &str) -> String {

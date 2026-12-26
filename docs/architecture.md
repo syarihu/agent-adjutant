@@ -574,7 +574,7 @@ the contract for the pages and workers that read them; the names below are the J
   up to 0.5 s, as every `infra::fs::try_lock` does, since a forked child can briefly hold a copy of a lock that was just released), and 400
   `{"error": <why>}` when it could not be done at all (`gh` missing or not logged in, the search
   failing, the deadline passing before the search answered); then only `lastSync.error` and
-  `lastSync.errorAt` are written. A PR that could not be read is not a failure of the sync: it is in
+  `lastSync.errorAt` are written. The body is optional, `{"skipOwners": [<login>]}`: the owners of the address book not to search, compared ignoring case, which can only narrow the search (the records already known are still read by number). A `skipOwners` of `null` is as absent; a body that is not a JSON object, or a `skipOwners` that is not a list of strings, is 400 before anything runs. A PR that could not be read is not a failure of the sync: it is in
   `lastSync.failed`, `lastSync.complete` is `false`, and its record stays as it was. `arrived` lists
   the ids whose request or re-request is new; `removed`, the ids taken away for having been done for
   a day. Neither route exists on a board served alone.
@@ -614,9 +614,9 @@ Every time is an adj UTC stamp, `YYYYMMDDTHHMMSSZ`, so times compare as strings.
 | `pendingReviewAt` | time adj last put drafts into your pending review on GitHub (`POST /api/others/pending`); absent until then. Acting on the row, like starting a read: the page reads it with `ai.startedAt` to take the row off 新着. Not an event |
 | `firstSeenAt`, `readAt` | the first sync that recorded it, and the last that read it |
 
-`lastSync` is `{at, complete, owners, truncated, failed, error, errorAt}`. `at` is the last sync
+`lastSync` is `{at, complete, owners, skipped, truncated, failed, error, errorAt}`. `at` is the last sync
 whose search succeeded (`null` before the first); `owners` are the owners searched; `truncated`
-says the search returned its 100 and there may be more; `failed` is `[{id, why}]`.
+says the search returned its 100 and there may be more; `failed` is `[{id, why}]`. `skipped` are the owners left out of that search by `skipOwners`, and the key is absent when there are none. An older binary keeps it but rewrites `owners`, so an owner counts as left out only while it is in `skipped` and not in `owners`.
 
 `state` is never read from disk: it is derived from the facts on every load and save
 (`others::derive`), so a writer sets only a fact. A merged or closed PR is `done`. While you are
@@ -637,6 +637,8 @@ The rail's 「レビュー」 (`/?view=review`) is a place of its own, with the 
 「いまの仕事」 has no switch to it. It reads `GET /api/others` with the other polls
 (every 2 s while the work view is open, every 10 s elsewhere) and calls `POST /api/others/sync` only when the person presses 「同期」. A read
 that fails keeps the list and the count as they were.
+
+Review requests are on or off per organisation, a choice of the page (`prefs.useReviews` says that some organisation is on, `prefs.reviewsOff` names the lower-case logins off while it is; the pure rules are in `my-work-others.js`). The sync is asked with `skipOwners` = `reviewsOff`, `arrived` is narrowed to the organisations on before it rings, and a selected organisation that the last sync left out is said so instead of an empty list.
 
 Selecting a row opens the PR (see [A task's PR](#a-tasks-pr) for a task's own): the address is `/?view=review&task=pr:<id>` (`<id>` is `owner/repo#N`,
 escaped; `view=work` from older links lands on the same) with `pane=detail` (the default) on board `all`; any other `pane`, such as the `diff` or `drafts` of an older address, is `detail`: the middle is one view, with no tabs, and it holds the read-through. The reader's

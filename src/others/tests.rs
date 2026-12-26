@@ -395,7 +395,9 @@ fn acme() -> Scope {
 }
 
 fn sync_at(root: &Path, scope: &Scope, now: i64, fake: &Fake) -> Result<Synced, SyncError> {
-    sync_with(root, scope, now, &|args, deadline| fake.run(args, deadline))
+    sync_with(root, scope, &[], now, &|args, deadline| {
+        fake.run(args, deadline)
+    })
 }
 
 fn open_pr(head: &str) -> Value {
@@ -943,7 +945,7 @@ fn a_pr_with_more_files_than_a_page_reads_the_rest_once_per_head() {
         }
         fake.run(args, deadline)
     };
-    sync_with(root.path(), &acme(), NOW, &more).unwrap();
+    sync_with(root.path(), &acme(), &[], NOW, &more).unwrap();
     let r = record_of(root.path(), 7).unwrap();
     assert_eq!(r.files.len(), 3);
     assert!(r.files_complete);
@@ -953,7 +955,7 @@ fn a_pr_with_more_files_than_a_page_reads_the_rest_once_per_head() {
         assert!(!args.contains(&"after=c1"), "asked for a page again");
         fake.run(args, deadline)
     };
-    sync_with(root.path(), &acme(), NOW + 60, &refuse).unwrap();
+    sync_with(root.path(), &acme(), &[], NOW + 60, &refuse).unwrap();
     assert_eq!(record_of(root.path(), 7).unwrap().files.len(), 3);
 }
 
@@ -1032,7 +1034,7 @@ fn running_out_of_time_on_file_pages_does_not_fail_a_pr_that_was_read() {
         }
         fake.run(args, deadline)
     };
-    let synced = sync_with(root.path(), &acme(), NOW, &gh).unwrap();
+    let synced = sync_with(root.path(), &acme(), &[], NOW, &gh).unwrap();
     assert!(synced.last_sync.failed.is_empty());
     assert!(synced.last_sync.complete);
     for n in [7, 8] {
@@ -1426,4 +1428,43 @@ fn tracking_while_a_sync_runs_writes_nothing_and_says_so() {
     assert!(track(root.path(), &pr(7), &link("t1"), &fake).is_ok());
     // And the sync can run after it: tracking let go of the lock.
     assert!(sync_at(root.path(), &acme(), NOW, &fake).is_ok());
+}
+
+#[test]
+fn an_owner_left_out_is_not_searched_but_its_records_are_still_read() {
+    let root = tempfile::tempdir().unwrap();
+    let scope = Scope {
+        owners: vec!["acme".to_string(), "beta".to_string()],
+        registered: ["acme/widget".to_string()].into(),
+    };
+    let fake = Fake::new(&[7]).with(7, open_pr("h1"));
+    let skipping = |skip: &[&str], now: i64| {
+        let skip: Vec<String> = skip.iter().map(|s| s.to_string()).collect();
+        sync_with(root.path(), &scope, &skip, now, &|args, deadline| {
+            fake.run(args, deadline)
+        })
+        .unwrap()
+    };
+
+    let synced = skipping(&["Beta", "nobody"], NOW);
+    assert_eq!(synced.last_sync.owners, ["acme"]);
+    assert_eq!(synced.last_sync.skipped, ["beta"]);
+    let search = fake.calls.lock().unwrap()[1].clone();
+    assert!(search.contains(&"--owner=acme".to_string()), "{search:?}");
+    assert!(!search.contains(&"--owner=beta".to_string()), "{search:?}");
+
+    // Every owner left out: no search (one with no `--owner` would search all of GitHub), while the
+    // record already known is read by number.
+    let searched = fake.asked(&["search"]);
+    let synced = skipping(&["acme", "beta"], NOW + 60);
+    assert_eq!(fake.asked(&["search"]), searched);
+    assert_eq!(synced.records[0].read_at, utc_stamp(NOW + 60));
+    assert!(synced.last_sync.owners.is_empty());
+    assert_eq!(synced.last_sync.skipped, ["acme", "beta"]);
+
+    // A sync that leaves nothing out clears it, and the key is then absent.
+    let synced = skipping(&[], NOW + 120);
+    assert!(synced.last_sync.skipped.is_empty());
+    let written = serde_json::to_value(last_sync(root.path()).unwrap()).unwrap();
+    assert!(written.get("skipped").is_none(), "{written}");
 }

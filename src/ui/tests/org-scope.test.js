@@ -11,7 +11,8 @@ const cutFrom = (file, re) => { const m = read(file).match(re); assert.ok(m, `${
 const plain = v => JSON.parse(JSON.stringify(v));
 const scopeOf = (current, known) => () => ({ current, known: new Set(known) });
 // The page's own `orgOf` and `orgInScope` (org.js), so the tests follow its rule rather than a copy of it.
-const orgHelpers = cutFrom('org.js', /^const orgOf = [^\n]*;/m) + '\n' + cutFrom('org.js', /^const orgInScope = [^\n]*;/m);
+const orgHelpers = cutFrom('org.js', /^const orgOf = [^\n]*;/m) + '\n' + cutFrom('org.js', /^const orgInScope = [^\n]*;/m)
+  + '\n' + cutFrom('my-work-others.js', /^const othersOn = [^\n]*;/m);
 
 function run(code, vars = {}) {
   const ctx = vm.createContext({ ...vars });
@@ -99,7 +100,7 @@ test('boardFollowOrg: nothing for 「すべて」, nothing recorded while the bo
 
 test('othersInOrg keeps the selected organisation\'s review records and an unlisted organisation\'s, and drops another listed one\'s', () => {
   const records = [{ id: 'a', repo: 'acme/x' }, { id: 'b', repo: 'beta/y' }, { id: 'g', repo: 'ghost/z' }];
-  const ctx = run(cutFrom('my-work-others-view.js', /^const othersInOrg = [^\n]*;/m), { othersRecords: () => records, orgScope: scopeOf('beta', ['acme', 'beta']) });
+  const ctx = run(cutFrom('my-work-others-view.js', /^const othersInOrg = [^\n]*;/m), { othersRecords: () => records, orgScope: scopeOf('beta', ['acme', 'beta']), prefs: { useReviews: true } });
   vm.runInContext(cutFrom('todo-view.js', /^const todoInScope = [^\n]*;/m), ctx);
   assert.deepStrictEqual(plain(vm.runInContext('othersInOrg()', ctx)).map(r => r.id), ['b', 'g']);
   ctx.orgScope = scopeOf('acme', ['acme', 'beta']);
@@ -109,7 +110,7 @@ test('othersInOrg keeps the selected organisation\'s review records and an unlis
 test('othersNewCount counts only the selected organisation\'s new review records, as the rail\'s レビュー count is scoped', () => {
   const records = [{ id: 'a', repo: 'acme/x' }, { id: 'b', repo: 'beta/y' }, { id: 'b2', repo: 'beta/z' }, { id: 'old', repo: 'beta/y' }];
   const ctx = run(cutFrom('my-work-others-view.js', /^const othersInOrg = [^\n]*;/m) + cutFrom('my-work-others-view.js', /^const othersNewCount = \(\) => \{[\s\S]*?^};/m), {
-    others: { doc: {} }, prefs: { useReviews: true }, othersRecords: () => records, othersMarks: () => ({}),
+    others: { doc: {} }, prefs: { useReviews: true }, currentOrg: () => ctx.orgScope().current, othersRecords: () => records, othersMarks: () => ({}),
     othersNewIds: (rs, marks) => rs.filter(r => r.id !== 'old').map(r => r.id),
     orgScope: scopeOf('beta', ['acme', 'beta']),
   });
@@ -130,7 +131,7 @@ test('chooseOrg clears a selected review PR of another listed organisation, and 
   const gone = [];
   const recs = { 'acme/x#1': { id: 'acme/x#1', repo: 'acme/x' }, 'ghost/q#2': { id: 'ghost/q#2', repo: 'ghost/q' } };
   const ctx = run(cutFrom('org-switch.js', /^function chooseOrg[\s\S]*?^function switchOrg[\s\S]*?^}/m) + '\nvar workFollowedAddr = null;\n' + cutFrom('todo-view.js', /^const todoInScope = [^\n]*;/m), {
-    closeOrgMenu: () => {}, cur: 'acme', currentOrg: () => ctx.cur, setCurrentOrg: l => { ctx.cur = l; },
+    prefs: { useReviews: true }, closeOrgMenu: () => {}, cur: 'acme', currentOrg: () => ctx.cur, setCurrentOrg: l => { ctx.cur = l; },
     go: a => { gone.push(a); }, othersById: id => recs[id] || null, isPrRef: x => String(x).startsWith('pr:'), prIdOfRef: x => x.slice(3),
     orgScope: () => ({ current: ctx.cur, known: new Set(['acme', 'beta']) }), boards: [], work: { doc: {} }, view: 'work',
     nav: { board: 'all', list: 'review', task: 'pr:acme/x#1' }, workSelectFirst: () => 'first', workSelected: () => null,

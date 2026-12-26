@@ -234,25 +234,7 @@ pub(super) fn route_resident(
         ),
         // Run on this connection's own thread, as the resident gives each one: a sync takes up
         // to its 30 seconds without holding any other request up.
-        ("POST", "/api/others/sync") => match crate::board::review::sync(&resident.root) {
-            Ok((synced, failures)) => {
-                let mut answer = serde_json::to_value(&synced).unwrap_or_default();
-                // The sync stands when a reader could not be closed: its words, not an error.
-                if !failures.is_empty() {
-                    answer["closeWarning"] =
-                        json!(crate::transport::wording::close_warning(&failures));
-                }
-                http::json(out, 200, &answer.to_string())
-            }
-            Err(SyncError::Busy) => http::json(
-                out,
-                409,
-                &json!({ "error": "a sync is already running", "busy": true }).to_string(),
-            ),
-            Err(SyncError::Failed(why)) => {
-                http::json(out, 400, &json!({ "error": why }).to_string())
-            }
-        },
+        ("POST", "/api/others/sync") => sync_others(resident, req, out),
         ("POST", "/api/others/ai") => ask_for_read(resident, req, out),
         ("POST", "/api/others/reader/close") => close_reader(resident, req, out),
         ("POST", "/api/others/hub/start") => start_review_hub(resident, req, out),
@@ -264,6 +246,50 @@ pub(super) fn route_resident(
         ("POST", "/api/others/drafts") => save_drafts(resident, req, out),
         ("POST", "/api/others/pending") => push_pending(resident, req, out),
         _ => no_such_route(out),
+    }
+}
+
+/// The owners a request for a sync asks to leave out (`skipOwners` of its body), lower case. No
+/// body, and `skipOwners` absent or null, leave out none; anything else that is not a list of
+/// strings is refused, and the caller answers 400 before anything is run.
+fn skip_owners_of(body: &[u8]) -> Result<Vec<String>, &'static str> {
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refused = crate::transport::wording::bad_skip_owners();
+    let input: serde_json::Value = serde_json::from_slice(body).map_err(|_| refused)?;
+    match input.as_object().ok_or(refused)?.get("skipOwners") {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(value) => value
+            .as_array()
+            .ok_or(refused)?
+            .iter()
+            .map(|o| o.as_str().map(str::to_ascii_lowercase).ok_or(refused))
+            .collect(),
+    }
+}
+
+/// `POST /api/others/sync`: search GitHub and read the records again.
+fn sync_others(resident: &Resident, req: &Request, out: &mut impl Write) -> std::io::Result<()> {
+    let skip = match skip_owners_of(&req.body) {
+        Ok(skip) => skip,
+        Err(why) => return http::json(out, 400, &json!({ "error": why }).to_string()),
+    };
+    match crate::board::review::sync(&resident.root, &skip) {
+        Ok((synced, failures)) => {
+            let mut answer = serde_json::to_value(&synced).unwrap_or_default();
+            // The sync stands when a reader could not be closed: its words, not an error.
+            if !failures.is_empty() {
+                answer["closeWarning"] = json!(crate::transport::wording::close_warning(&failures));
+            }
+            http::json(out, 200, &answer.to_string())
+        }
+        Err(SyncError::Busy) => http::json(
+            out,
+            409,
+            &json!({ "error": "a sync is already running", "busy": true }).to_string(),
+        ),
+        Err(SyncError::Failed(why)) => http::json(out, 400, &json!({ "error": why }).to_string()),
     }
 }
 

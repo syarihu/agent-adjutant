@@ -31,6 +31,8 @@ function orgWatchAvatars(root) {
 }
 
 function renderOrgSwitch() {
+  // The selected organisation can change with no event (the document read, a repository unregistered).
+  if (typeof syncReviewRail === 'function') syncReviewRail();
   const btn = orgEl('org-btn');
   if (!btn) return;
   const menu = orgEl('org-menu');
@@ -112,9 +114,11 @@ function switchOrg(login, { focusTerm = false } = {}) {
   if (view === 'work' && nav.list === 'review' && isPrRef(nav.task)) {
     // The choice outranks the PR in the address: its record, if it is not in yet, must not switch back when it comes.
     workFollowedAddr = `${nav.board}/${nav.task}`;
-    const rec = othersById(prIdOfRef(nav.task));
-    // An organisation the page does not list stays in every list, so its PR is not cleared.
-    if (rec && !todoInScope()(rec.repo)) return go({ board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' });
+    const id = prIdOfRef(nav.task);
+    const rec = othersById(id);
+    // An organisation the page does not list stays in every list, so its PR is not cleared. A PR of an organisation that is off
+    // has no record, and leaving it clears the PR too, or the middle would stay on the hidden text.
+    if (rec ? !todoInScope()(rec.repo) : !othersOn(prefs, orgOf(id)) && orgOf(id) !== currentOrg()) return go({ board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' });
   }
   if (view === 'work' && nav.list !== 'review') return workSelectFirst({ focusTerm });
   // The board in the address is of another organisation: its row is not in the list any more, so leave it for 「すべて」 of this one.

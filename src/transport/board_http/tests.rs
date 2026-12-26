@@ -2344,6 +2344,41 @@ mod others_drafts {
     }
 
     #[test]
+    fn a_sync_body_that_is_not_a_list_of_owners_is_refused_before_anything_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let r = resident(root.path());
+        // Held as a second process would hold it: a body that is taken answers 409 without `gh`.
+        let _held = crate::infra::fs::try_lock(&root.path().join("others/sync.lock"))
+            .unwrap()
+            .unwrap();
+        let status = |body: &str| {
+            let mut req = request("POST", "/api/others/sync", &[]);
+            req.body = body.as_bytes().to_vec();
+            let mut out = Vec::new();
+            route_resident(&r, &req, &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            text.split(' ').nth(1).unwrap().to_string()
+        };
+        for body in [
+            "",
+            "{}",
+            r#"{"skipOwners": null}"#,
+            r#"{"skipOwners": ["Acme"]}"#,
+        ] {
+            assert_eq!(status(body), "409", "{body}");
+        }
+        for body in [
+            "nope",
+            "[]",
+            "null",
+            r#"{"skipOwners": "acme"}"#,
+            r#"{"skipOwners": [1]}"#,
+        ] {
+            assert_eq!(status(body), "400", "{body}");
+        }
+    }
+
+    #[test]
     fn one_record_is_served_by_its_id_and_no_record_is_not_a_record_that_cannot_be_read() {
         let root = tempfile::tempdir().unwrap();
         let r = resident(root.path());
