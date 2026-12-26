@@ -339,6 +339,7 @@
           <label class="notify-multi"><input type="checkbox" id="notify-failed"> 失敗（セッションが失敗したとき）</label>
           <label class="notify-multi" id="notify-review-row"><input type="checkbox" id="notify-review"> レビュー依頼（同期で、レビューの依頼か頼み直しが届いたとき）</label>
           <span class="note notify-multi" id="notify-review-disabled" hidden>レビュー依頼の通知は、レビュー依頼を使わないようにしているので出ません <button type="button" class="btn-m3-text" data-action="settings" data-settings-section="reviews">「レビュー」の設定を開く</button></span>
+          <span class="note notify-multi" id="notify-review-some-off" hidden><span id="notify-review-off-names"></span> <button type="button" class="btn-m3-text" data-action="settings" data-settings-section="reviews">「レビュー」の設定を開く</button></span>
           <span class="note" id="notify-help">通知を押すと「いまの仕事」でそのタスクを開きます。置いているタスクと、いま開いている行（このタブを見ている間）には通知しません。確認待ちがオンでブラウザが通知を許可しているあいだ、このページが確認待ちを通知し、サーバーの <code>notification</code> は鳴らしません。オフにしたとき（約90秒以内）や、このページを開いていないときは、サーバーの <code>notification</code> が鳴ります（確認依頼もこのとき鳴ります）。レビュー依頼は、同期をしたタブが同期のたびに 1 回だけ通知し、push だけでは鳴りません。通知の種類はこのブラウザにのみ保存されます</span>
         </fieldset>
       </div>
@@ -359,9 +360,9 @@
       </div>
       <div role="tabpanel" class="settings-panel" id="settings-panel-reviews" tabindex="0" aria-labelledby="settings-tab-reviews" hidden>
         <fieldset class="field notify-kinds" aria-describedby="display-help">
-          <legend>レビュー</legend>
-          <label><input type="checkbox" id="display-use-reviews" aria-describedby="display-help"> レビュー依頼を使う</label>
-          <span class="note" id="display-help">オフにすると、画面左の「レビュー」と件数、同期の古さを示す印、レビュー依頼のデスクトップ通知を隠し、一覧の取得を止めます。タスク自身の「AI 下読み」には影響しません。設定はこのブラウザにのみ保存されます</span>
+          <legend>レビュー依頼を使う組織</legend>
+          <div id="display-reviews-orgs"></div>
+          <span class="note" id="display-help">チェックを外した組織では、画面左の「レビュー」と件数、同期の古さを示す印を隠します。その組織の依頼はほかの件数に含めず、デスクトップ通知もせず、同期で新しい依頼を探しません（一覧にある PR は読み直します）。すべて外すと一覧の取得を止めます。タスク自身の「AI 下読み」には影響しません。設定はこのブラウザにのみ保存されます</span>
         </fieldset>
       </div>
       <div role="tabpanel" class="settings-panel" id="settings-panel-window" tabindex="0" aria-labelledby="settings-tab-window" hidden>

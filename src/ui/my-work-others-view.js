@@ -24,9 +24,20 @@ const others = {
 /* The server's clock now, as far as this page can tell: the document's `now` and the time since it was read. */
 const othersNowEst = () => others.doc ? others.doc.now + (Date.now() - others.fetchedMs) / 1000 : Date.now() / 1000;
 const othersRecords = () => others.doc?.records || [];
-const othersById = id => othersRecords().find(r => r.id === id) || null;
+// Null too for a PR whose organisation is off.
+const othersById = id => othersOn(prefs, orgOf(id)) && othersRecords().find(r => r.id === id) || null;
 // The records of the selected organisation: what the list shows and the counts count.
-const othersInOrg = () => { const inScope = todoInScope(); return othersRecords().filter(r => inScope(r.repo)); };
+const othersInOrg = () => { const inScope = todoInScope(); return othersRecords().filter(r => inScope(r.repo) && othersOn(prefs, orgOf(r.repo))); };
+/* The organisation whose setting hides 「レビュー」, or the PR `id` when given: the selected one first, then the PR's own.
+   Undefined while neither does (null is an answer: every organisation is off and none is selected). */
+function othersHiddenBy(id) {
+  const here = currentOrg();
+  if (!othersOn(prefs, here)) return here;
+  if (id && !othersOn(prefs, orgOf(id))) return orgOf(id);
+  return undefined;
+}
+// The owner-less one has no box to name.
+const othersHiddenFor = login => othersHiddenHtml(login ? orgList(boards, work.doc).find(o => o.login === login)?.name || login : '');
 
 /* The marks of this browser, read from storage every time so that what another tab wrote is what is read. */
 function othersMarks() {
@@ -49,17 +60,32 @@ function othersWriteMarks(patches) {
 /* How many records of the selected organisation are new, whatever the list is narrowed to: the page title's share, scoped as the rail's
    レビュー count is. Nothing before the first read; a failed read keeps the last. */
 const othersNewCount = () => {
-  if (!prefs.useReviews || !others.doc) return 0;
+  if (!othersOn(prefs, currentOrg()) || !others.doc) return 0;
   return othersNewIds(othersInOrg(), othersMarks()).length;
 };
 
-/* The dot on the switch's 「AI 下読み」: the last sync is more than 30 minutes old. */
+/* The dot on the switch's 「AI 下読み」: the last sync is more than 30 minutes old, or left the selected organisation out. */
 function renderOthersStaleDot() {
   const dot = wk('ov-stale-dot');
-  if (dot) dot.hidden = !prefs.useReviews || !(others.doc && othersStale(others.doc.lastSync, othersNowEst()));
+  if (!dot) return;
+  const org = currentOrg();
+  const ls = others.doc?.lastSync;
+  dot.hidden = !othersOn(prefs, org) || !(others.doc && (othersStale(ls, othersNowEst()) || othersSkipped(ls, org)));
 }
 
-/* Apply `prefs.useReviews` without a reload: hide or show the rail entry, redraw the marks, the settings' notification section if open, and the
+/* The rail entry, and the settings' checkboxes if open, after the selected organisation or the list of them changed. */
+function syncReviewRail() {
+  const navReview = document.getElementById('nav-review');
+  if (navReview) navReview.hidden = !othersOn(prefs, currentOrg());
+  renderOthersCount();
+  renderOthersStaleDot();
+  if (document.getElementById('settings-dialog')?.open) {
+    if (typeof drawReviewsSetting === 'function') drawReviewsSetting();
+    if (typeof drawNotifyDialog === 'function') drawNotifyDialog();
+  }
+}
+
+/* Apply the review prefs without a reload: hide or show the rail entry, redraw the marks, the settings' notification section if open, and the
    review list / middle if on screen. `fetch` reads the records again when the setting is on (boot reads them by itself). */
 function applyReviewsPref(fetch = true) {
   // Records read before it was turned off are let go, so no PR route keeps reaching them; turning it on reads them again.
@@ -67,13 +93,9 @@ function applyReviewsPref(fetch = true) {
     others.doc = null;
     others.error = null;
   }
-  const navReview = document.getElementById('nav-review');
-  if (navReview) navReview.hidden = !prefs.useReviews;
-  renderOthersCount();
-  renderOthersStaleDot();
+  syncReviewRail();
   if (typeof renderWorkBadge === 'function') renderWorkBadge();
   if (typeof updateNotifyButton === 'function') updateNotifyButton();
-  if (document.getElementById('settings-dialog')?.open && typeof drawNotifyDialog === 'function') drawNotifyDialog();
   if (view === 'work' && nav.list === 'review') {
     renderOthersList(true);
     renderWorkTerm();
@@ -124,24 +146,25 @@ async function refreshOthers(force = false) {
 function renderOthersCount() {
   const badge = document.getElementById('review-count');
   if (!badge) return;
-  if (!prefs.useReviews) {
+  if (!othersOn(prefs, currentOrg())) {
     badge.textContent = '0';
     badge.classList.add('zero');
     motionForget('rail-review');
     return;
   }
-  const n = othersWaiting(othersRecords(), todoInScope()).length;
+  const n = othersWaiting(othersInOrg()).length;
   badge.textContent = n;
   badge.classList.toggle('zero', n === 0);
   // Going up bumps it; not the first count read, nor another organisation's.
   if (!others.doc) motionForget('rail-review');
   else if (motionCountedUp('rail-review', String(currentOrg()), n)) replayClass(badge, 'mo-bump', 300);
 }
-// Another organisation was selected: the count, the list and the empty middle are of that one.
+// Another organisation was selected: the rail entry, the list, the middle and the panel are of that one.
 onOrgChange(() => {
-  renderOthersCount();
+  syncReviewRail();
   if (view === 'work') renderOthersList();
-  if (view === 'work' && nav.list === 'review' && !nav.task) renderWorkTerm();
+  if (view === 'work' && nav.list === 'review') renderWorkTerm();
+  if (isPrRef(selectedTaskId)) renderTaskPanel();
 });
 
 /* Open the PR in the panel and the middle, as a task opens (pr-panel.js); selecting a row does not read it. */
@@ -151,20 +174,27 @@ function othersSelect(rec) {
 
 /* ── sync ── */
 
-/* The click on a notification of review requests: this page, on the 「レビュー」 list. */
-function openReviewNotified(notification) {
+/* The click on a notification of review requests: this page, on the 「レビュー」 list. `ids` are the PRs it was about: when the
+   selected organisation is off, one of theirs is selected, else the first that is on. */
+function openReviewNotified(notification, ids = []) {
   try { notification?.close(); } catch {}
   window.focus();
+  if (!othersOn(prefs, currentOrg())) {
+    const on = othersRows(orgList(boards, work.doc)).map(o => o.login).filter(l => othersOn(prefs, l));
+    const login = ids.map(orgOf).find(l => on.includes(l)) ?? on[0];
+    if (login != null) setCurrentOrg(login);
+  }
   go({ board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' });
 }
 
 /* One desktop notification for what a sync brought in, from the tab that synced; the tag makes the next sync's replace it. */
 function ringReviewRequests(res) {
-  const content = notifyReviewContent(res.arrived, res.records);
+  const arrived = (res.arrived || []).filter(id => othersOn(prefs, orgOf(id)));
+  const content = notifyReviewContent(arrived, res.records);
   const eff = notifyEffective(prefs.notify, prefs.useReviews);
   if (!content || !eff.review || !(window.Notification && Notification.permission === 'granted')) return;
   const n = new Notification(content.title, { body: content.body, tag: `adj-review-${res.lastSync?.at || ''}` });
-  n.onclick = () => openReviewNotified(n);
+  n.onclick = () => openReviewNotified(n, arrived);
 }
 
 async function syncOthers() {
@@ -175,7 +205,7 @@ async function syncOthers() {
   let busyElsewhere = false;
   let res = null;
   try {
-    res = await boardApi('', '/api/others/sync', { method: 'POST' });
+    res = await boardApi('', '/api/others/sync', { method: 'POST', body: JSON.stringify({ skipOwners: prefs.reviewsOff }) });
   } catch (e) {
     // Another process is syncing: not a failure, and what it reads is what the next read shows.
     if (e.status === 409) {
@@ -396,8 +426,8 @@ function othersSyncButtonHtml(lastSync, nowEst, stale, label = '', lite = false)
   return `<button type="button" class="ov-sync-btn${stale ? ' stale' : ''}${lite ? ' lite' : ''}" data-ov-sync${others.syncing ? ' aria-disabled="true"' : ''}${tip ? ` title="${esc(tip)}"` : ''}><span class="material-symbols-outlined" aria-hidden="true">sync</span>${esc(words)}</button>`;
 }
 
-/* What the last sync could not do, one line each. */
-function othersNotes(lastSync) {
+/* What the last sync could not do, one line each. `skipped` is that it left the selected organisation out. */
+function othersNotes(lastSync, skipped = false) {
   const out = [];
   const failedAfter = lastSync?.error && lastSync.errorAt && (!lastSync.at || lastSync.errorAt > lastSync.at) ? lastSync.error : null;
   const why = others.syncError || failedAfter;
@@ -407,11 +437,13 @@ function othersNotes(lastSync) {
     out.push({ text: n ? `${n} 件を読めませんでした` : '一部を読めませんでした' });
   }
   if (lastSync?.truncated) out.push({ text: '100 件を超えたため一部だけです' });
+  if (skipped) out.push({ text: '前回の同期はこの組織を対象にしていません。「同期」を押すと、この組織の依頼も読み込みます' });
   return out;
 }
 
 function othersListHtml() {
-  if (!prefs.useReviews) return othersHiddenHtml();
+  const hidden = othersHiddenBy();
+  if (hidden !== undefined) return othersHiddenFor(hidden);
   const doc = others.doc;
   if (!doc) return `<div class="wk-empty">${esc(others.error ? `読み込めませんでした: ${others.error}` : '読み込み中…')}</div>`;
   const nowEst = othersNowEst();
@@ -419,6 +451,7 @@ function othersListHtml() {
   const all = doc.records || [];
   const records = othersInOrg();
   const lastSync = doc.lastSync;
+  const skipped = othersSkipped(lastSync, currentOrg());
   const stale = othersStale(lastSync, nowEst);
   const hideDone = othersHidesDone(prefs.othersHideDone);
   const shown = othersShown(records, hideDone);
@@ -439,14 +472,15 @@ function othersListHtml() {
     ? `<button type="button" class="ov-chip" data-ov-done aria-pressed="${hideDone}" title="マージ・クローズ・取り下げ・承認で終わった PR を隠します">終わったものを除く</button>` : '';
   const alerts = [
     ...(others.error ? [{ alert: true, text: '最新の状態を読めませんでした（表示は前回のものです）' }] : []),
-    ...othersNotes(lastSync),
+    ...othersNotes(lastSync, skipped),
   ].map(n => n.alert ? `<div class="wk-notice" role="alert">${esc(n.text)}</div>` : `<div class="ov-note">${esc(n.text)}</div>`).join('');
 
   let body;
   if (never && !records.length) {
     body = `<div class="wk-empty">あなたにレビューを頼んでいる PR は、同期すると読み込みます<br>${othersSyncButtonHtml(lastSync, nowEst, false, 'いま同期する', true)}</div>`;
   } else if (!records.length) {
-    body = '<div class="wk-empty">あなたにレビューを頼んでいる PR はありません</div>';
+    // A sync that did not look cannot say there are none: the note above says why.
+    body = skipped ? '' : '<div class="wk-empty">あなたにレビューを頼んでいる PR はありません</div>';
   } else {
     const groups = othersGroups(shown, repo, stage, nowEst);
     if (!groups.length) {
@@ -454,7 +488,7 @@ function othersListHtml() {
       const hiddenN = hideDone ? othersGroups(records, repo, stage, nowEst).reduce((n, g) => n + g.rows.length, 0) : 0;
       const showBtn = '<button type="button" class="ov-sync-btn lite" data-ov-done><span class="material-symbols-outlined" aria-hidden="true">visibility</span>終わったものも表示</button>';
       const label = stage ? stageChips.find(c => c.key === stage)?.label || '' : '';
-      const text = stage ? `「${label}」の PR はありません` : '終わっていない PR はありません';
+      const text = stage ? `「${label}」の PR はありません` : skipped ? '読み込んだ PR に、終わっていないものはありません' : '終わっていない PR はありません';
       body = `<div class="wk-empty">${esc(text)}${hiddenN > 0 ? `。終わった PR ${hiddenN} 件を隠しています<br>${showBtn}` : ''}</div>`;
     } else body = groups.map(g => `<section class="wk-group" aria-label="${esc(g.label)}">
       <div class="wk-head repo"><span class="wk-head-main"><span class="wk-head-name">${esc(g.label)}${g.unregistered ? ' <span class="ov-unreg" title="adj に登録していないリポジトリです（同じオーナーなので依頼だけ出ます）">未登録</span>' : ''}</span></span><span class="wk-count">${g.rows.length}</span></div>
@@ -489,7 +523,7 @@ function othersHeldSel(el) {
 function renderOthersList(force = false) {
   const root = wk('ov-groups');
   if (!root || nav.list !== 'review') return;
-  const sig = JSON.stringify([prefs.useReviews, others.doc ? othersSig(others.doc, othersNowEst()) : null, prefs.othersRepo, prefs.othersStage, prefs.othersHideDone, othersMarks(), others.error, others.syncing, others.syncError, [...others.asking], [...others.closing], others.starting, others.stopping, nav.task, currentOrg()]);
+  const sig = JSON.stringify([prefs.useReviews, prefs.reviewsOff, others.doc ? othersSig(others.doc, othersNowEst()) : null, prefs.othersRepo, prefs.othersStage, prefs.othersHideDone, othersMarks(), others.error, others.syncing, others.syncError, [...others.asking], [...others.closing], others.starting, others.stopping, nav.task, currentOrg()]);
   if (!force && sig === others.sig) return;
   others.sig = sig;
   const scroll = root.closest('.wk-list-scroll');

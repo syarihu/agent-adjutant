@@ -31,7 +31,7 @@ function world() {
   const dlg = { open: true, close() { this.open = false; w.closed++; },
     querySelector: sel => sel === '#card-dialog-title' ? titleEl : sel === '.card-dialog-body' ? body : sel === '.card-dialog-index' ? index : null };
   const c = vm.createContext({
-    selectedTaskId: 'pr:acme/widget#12', document: { get activeElement() { return w.focus; } }, tp: () => ({ hidden: false }), esc: x => String(x), CSS: { escape: x => x },
+    prefs: { useReviews: true }, selectedTaskId: 'pr:acme/widget#12', document: { get activeElement() { return w.focus; } }, tp: () => ({ hidden: false }), esc: x => String(x), CSS: { escape: x => x },
     others: w.others, othersById: () => w.rec, othersRecords: () => [w.rec], othersHubView: () => ({ canRead: true, why: '' }), othersNowEst: () => 0,
     isPrRef: id => typeof id === 'string' && id.startsWith('pr:'), prIdOfRef: id => id.slice(3),
     prReadOf: () => w.read, prReadEntry: () => w.readEntry, prDraftsEntry: () => w.entry, prDoc: () => w.doc, cardDialogHead: a => { w.head = a; }, PR_HOOKS: { diff: null },
@@ -41,7 +41,7 @@ function world() {
     clearTimeout() {}, secTitle: t => `<div class="tp-sec-title">${t}</div>`,
   });
   vm.runInContext([
-    read('util.js'), read('my-work-seen.js'), read('my-work-others.js'),
+    read('util.js'), read('my-work-seen.js'), read('my-work-others.js'), cut(read('org.js'), /^const orgOf = [^\n]*;/m),
     read('pr-read.js'), read('pr-diff.js'),
     cut(dlgSrc, /^const cardDialog = \{[\s\S]*?\n\};/m),
     cut(dlgSrc, /^const cardDialogSigOf = [^\n]*;/m), cut(dlgSrc, /^const cardDialogCardSigs = [^\n]*;/m),
@@ -56,6 +56,18 @@ function world() {
   const state = expr => vm.runInContext(expr, c);
   return { w, c, col, content, sync, state };
 }
+
+test('a PR whose organisation was turned off shuts the dialog quietly, not told it is gone', () => {
+  const { w, c, sync, state } = world();
+  c.prefs.reviewsOff = ['acme'];
+  const stripped = [];
+  c.cardDialogStrip = text => { stripped.push(text); };
+  c.othersById = () => null;
+  sync(true, true);
+  assert.strictEqual(w.closed, 1);
+  assert.strictEqual(state('cardDialog.quiet'), true);
+  assert.deepStrictEqual(stripped, []);
+});
 
 test('the first fill marks nothing, and what is drawn is the groups of the read-through', () => {
   const { w, col, content, sync, state } = world();

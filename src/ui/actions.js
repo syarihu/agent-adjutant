@@ -1046,6 +1046,25 @@ function drawNotifyDialog() {
   if (row) row.hidden = !prefs.useReviews;
   const disabledNote = parkEl('notify-review-disabled');
   if (disabledNote) disabledNote.hidden = prefs.useReviews;
+  const off = prefs.useReviews ? reviewsOffNames() : [];
+  const someNote = parkEl('notify-review-some-off');
+  if (someNote) someNote.hidden = !off.length;
+  if (off.length) parkEl('notify-review-off-names').textContent = `${off.join('、')} のレビュー依頼は、オフにしているので通知しません`;
+}
+
+/* The names of the organisations that have review requests off, for the notification settings. */
+const reviewsOffNames = () => othersRows(orgList(boards, work.doc)).filter(o => !othersOn(prefs, o.login)).map(o => o.name);
+
+/* The settings' checkboxes of review requests, one per organisation. Drawn again only when they change, keeping the keyboard. */
+function drawReviewsSetting() {
+  const box = parkEl('display-reviews-orgs');
+  if (!box) return;
+  const html = othersSettingsHtml(othersRows(orgList(boards, work.doc)), prefs, boardsLoaded && !!work.doc);
+  if (box.dataset.sig === html) return;
+  const held = box.contains(document.activeElement) ? document.activeElement.dataset.reviewOrg : null;
+  box.dataset.sig = html;
+  box.innerHTML = html;
+  if (held != null) (box.querySelector(`[data-review-org="${CSS.escape(held)}"]`) || box.querySelector('[data-review-org]'))?.focus({ preventScroll: true });
 }
 
 for (const [kind, id] of Object.entries(NOTIFY_BOXES)) {
@@ -1063,8 +1082,7 @@ async function requestNotifyFromDialog() {
 
 /* The settings' browser-local switches (review requests, experimental persona chat). */
 function drawDisplayDialog() {
-  const cb = parkEl('display-use-reviews');
-  if (cb) cb.checked = prefs.useReviews;
+  drawReviewsSetting();
   const pc = parkEl('display-persona-chat');
   if (pc) pc.checked = prefs.personaChat;
   const pcg = parkEl('display-persona-chat-github');
@@ -1132,8 +1150,11 @@ function changePersonasSetting(cb) {
 
 parkEl('display-personas')?.addEventListener('change', e => { changePersonasSetting(e.target); });
 
-parkEl('display-use-reviews')?.addEventListener('change', e => {
-  prefs.useReviews = e.target.checked;
+parkEl('display-reviews-orgs')?.addEventListener('change', e => {
+  const login = e.target.dataset?.reviewOrg;
+  if (login == null) return;
+  const logins = othersRows(orgList(boards, work.doc)).map(o => o.login);
+  Object.assign(prefs, othersToggled(prefs, logins, login, e.target.checked));
   savePrefs();
   applyReviewsPref();
 });

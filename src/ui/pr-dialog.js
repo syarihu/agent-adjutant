@@ -97,6 +97,12 @@ function prDialogSync(force = false, initial = false) {
   const dlg = cardDialogEl();
   if (!dlg.open && !initial) return;
   const id = isPrRef(cardDialog.subject) ? prIdOfRef(cardDialog.subject) : null;
+  // Turned off for this PR's organisation from the settings, opened over the dialog: it is shut, not told the PR is gone.
+  if (id && !othersOn(prefs, orgOf(id))) {
+    cardDialog.quiet = true;
+    if (dlg.open) dlg.close();
+    return;
+  }
   const rec = id ? othersById(id) : null;
   // Checked first, as the task's is: what was shown stays, read-only in the sense that nothing here can reach the PR any more.
   if (!rec && others.doc) {

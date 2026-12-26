@@ -60,8 +60,8 @@ pub fn close(root: &Path, id: &str) -> Result<ClosedReader, CloseRefused> {
 /// A task's PR that nobody requested of you is not in them: it is not on the list.
 /// The failures are the PRs whose reader could not be closed, by id, and why; the sync itself
 /// stands.
-pub fn sync(root: &Path) -> Result<(Synced, Vec<(String, String)>), SyncError> {
-    let mut synced = others::sync(root)?;
+pub fn sync(root: &Path, skip: &[String]) -> Result<(Synced, Vec<(String, String)>), SyncError> {
+    let mut synced = others::sync(root, skip)?;
     let failures = review::close_finished_readers(root);
     synced.records = others::list(root)
         .into_iter()

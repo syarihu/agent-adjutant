@@ -359,6 +359,11 @@ pub struct LastSync {
     /// The owners searched, lower case, sorted.
     #[serde(default)]
     pub owners: Vec<String>,
+    /// Owners of the address book left out of the last successful search because the page that
+    /// asked had them off. An older binary keeps the key but rewrites `owners`, so one that is in
+    /// both was searched since.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     /// The search returned its limit; there may be more.
     #[serde(default)]
     pub truncated: bool,

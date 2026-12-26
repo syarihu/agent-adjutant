@@ -1279,11 +1279,12 @@ const WORK_MIDDLE_EMPTY_HTML = '<div class="wk-mid-empty-in"><span class="materi
    records are not here, 'loading' or 'failed' (with `error`): nothing is claimed about a list that is not known. */
 /* Which of those the middle says: nothing is claimed before the records have come, and an empty list is 「ありません」 only after a sync
    that finished (none ran, or the last one was cut short or failed: the list may be missing requests). */
-function reviewMiddleKind(doc, error) {
+function reviewMiddleKind(doc, error, skipped = false) {
   if (!doc) return error ? 'failed' : 'loading';
   if ((doc.records || []).length > 0) return 'some';
   const ls = doc.lastSync;
   if (!ls?.at) return 'unsynced';
+  if (skipped) return 'skipped';
   return ls.complete === false || ls.truncated || ls.error || (ls.failed || []).length ? 'partial' : 'none';
 }
 
@@ -1293,6 +1294,7 @@ function reviewMiddleEmptyHtml(kind, error = '') {
     none: ['レビューする PR はありません', 'レビューを頼まれた PR と、同期したリポジトリの PR がここに出ます。'],
     unsynced: ['まだ同期していません', '左の「同期」を押すと、レビューを頼まれた PR がここに出ます。'],
     partial: ['PR が見つかりませんでした', '最後の同期が終わりきっていないので、一覧に出ていない PR があるかもしれません。'],
+    skipped: ['まだ読み込んでいません', '前回の同期はこの組織を対象にしていません。左の「同期」を押すと、この組織の依頼も読み込みます。'],
     loading: ['読み込み中…', ''],
     failed: ['読み込めませんでした', error],
   }[kind] || ['', ''];
@@ -1740,12 +1742,13 @@ function drawWorkTerm() {
     return void sideToolsSync();
   }
   const review = nav.list === 'review';
-  // Review requests turned off in the settings: the review list's middle says so, whatever PR the address names.
-  const hiddenReview = review && !prefs.useReviews;
+  // Review requests off for the selected organisation, or for the PR's: the middle says so.
+  const offBy = review ? othersHiddenBy(isPrRef(nav.task) ? prIdOfRef(nav.task) : null) : undefined;
+  const hiddenReview = offBy !== undefined;
   // With nothing selected the middle is the empty state in the place of the terminal and the read-through.
   const empty = !nav.task || hiddenReview;
   wk('wk-term').classList.toggle('wk-mid-empty-on', empty);
-  setWorkTermPart('empty', wk('wk-mid-empty'), !empty ? '' : hiddenReview ? othersHiddenHtml() : review ? reviewMiddleEmptyHtml(reviewMiddleKind(others.doc && { ...others.doc, records: othersInOrg() }, others.error), others.error || '') : WORK_MIDDLE_EMPTY_HTML);
+  setWorkTermPart('empty', wk('wk-mid-empty'), !empty ? '' : hiddenReview ? othersHiddenFor(offBy) : review ? reviewMiddleEmptyHtml(reviewMiddleKind(others.doc && { ...others.doc, records: othersInOrg() }, others.error, othersSkipped(others.doc?.lastSync, currentOrg())), others.error || '') : WORK_MIDDLE_EMPTY_HTML);
   wk('wk-mid-empty').hidden = !empty;
   // No session's terminal stays in the middle under the review list.
   if (empty && review) { disposeTermSlot(workTerm); workTerm.board = null; }

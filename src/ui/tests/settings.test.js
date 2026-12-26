@@ -155,7 +155,7 @@ test('without the Notification API the settings say so and nothing throws', () =
   const parkEl = id => (els[id] ||= { textContent: '', hidden: false, checked: false, disabled: false });
   const prefs = { useReviews: true, notify: { waiting: true, done: false, failed: false, review: false } };
   const btn = { title: '', getAttribute: () => '設定 (⌘,)' };
-  const ctx = vm.createContext({ window: {}, parkEl, prefs, document: { getElementById: () => btn } });
+  const ctx = vm.createContext({ window: {}, reviewsOffNames: () => [], parkEl, prefs, document: { getElementById: () => btn } });
   vm.runInContext([cut(actions, /^const NOTIFY_BOXES = .*$/m), cut(actions, /^function drawNotifyDialog[\s\S]*?^}/m), cut(core, /^function updateNotifyButton[\s\S]*?^}/m)].join('\n'), ctx);
   ctx.drawNotifyDialog();
   ctx.updateNotifyButton();
