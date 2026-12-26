@@ -28,7 +28,7 @@ in this procedure says what to tell them, not the words to use.
   the side that claims it and the side that looks for it go through the same derivation; a copy of
   the rule drifts the moment it is made.
 - `git rev-parse --show-toplevel` and `git branch --show-current`
-- The first 12 lines of `.claude/task-brief.md`, if it exists
+- `.claude/task-brief.md`, if it exists: from its "Task" line down to its "Stop at" line
 
 ## Steps
 
@@ -69,6 +69,11 @@ To propose a split instead, see §kind-split; for an investigation result the pe
   template, so raw material is enough here.
 
 ### 3. Show it to the user and get a go-ahead
+
+**When the brief's Stop at is `none` or `plan-only`, skip this step**: ask nothing, leave `## Scope`
+out and go on to step 4 (the hub uses its default). A §kind-split proposal too: the hub asks a person
+before filing it. (§from-investigation sets its own `## Scope`.) With no brief, or no Stop at line,
+ask as below.
 
 **Text written in the same turn as `AskUserQuestion` does not reach the user's screen.** Put the
 body into the `preview` of Q1's "Send as is" option, so one call shows it while asking. If the body

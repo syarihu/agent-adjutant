@@ -111,6 +111,7 @@ otherwise.**
 | Giving up on a bot's review | Carry on; say so in the final report. | Same as `none`. |
 | Offer to mark the PR ready (`gh pr ready`) | Do it as §pr step 8 says (not when "Picked up" or taken over). | Neither offer nor run it: the PR stays as `draftPr` made it, and the brief's Merge by is `person`. |
 | Offer to save to lk | Do not save; list the candidates in the final report. | Same as `none`. |
+| A bug outside the task (`adj-report`) | Send unasked, `## Scope` left out; list it in the final report. | Same as `none`. |
 | The final report | List each confirmation you answered yourself. | Same as `none`. |
 
 Still asked: a missing Base branch line, a failed `adj pr check-base`, a gate that waits while the
@@ -152,9 +153,8 @@ Fetch a section with `adj skill adj-worker --section <id>` (or `adjutant_skill` 
 - `adj phase --set verify` → §verify
 - about to open a PR (`adj phase --set pr`); `gh pr ready` refused → §pr
 - `adj phase --set pr-bots` / `review`, or a review comment arrives on the PR → §review-comments
-- found a bug outside the task, or about to hand over for verification (the stock-take) → §outside-bug
-- outbox first line `[question {id}]` or `[ack]` after a report → §outside-bug
-- about to propose splitting this task into several → §outside-bug
+- a bug outside the task, the pre-verify stock-take, a split to propose, outbox `[question {id}]` /
+  `[ack]` → §outside-bug
 - about to send `kind: done` / asked whether to clean up (with Merge by `hub`: ready to merge) → §done
 - outbox `[linked {id}]` → this index again: the section matching where the work stands
 - outbox `[checkpoint]`, or a prompt naming `.claude/adjutant-checkpoint.md` → §checkpoint
@@ -599,6 +599,8 @@ If you run into a bug unrelated to the current task, **do not fix it**. Hand it 
 `adj skill adj-report` procedure (or `adjutant_skill` `name=adj-report`), and go back to your task.
 The worker's job is to hand over the symptom, `file:line`, Found in and Parent task; filing and
 deciding whether to start are the hub's.
+With Stop at `none` or `plan-only`, send it unasked, leave `## Scope` out, and list it in the final
+report.
 
 **Names, when persona mode is on.** Check `adjutant_personas` right before you write to the hub (a report, an
 answer, `done`); the mode can be switched at any time, and it answers `{enabled: false}` when it is off. When it is
@@ -733,7 +735,7 @@ the person chose cleanup, include `## Cleanup approval` with the question gate I
 - **First check that no gate is still open** (`adj gate list`). If one remains, a person has not
   read it yet, so it is too early to ask for cleanup. Come back once it is closed.
 - **Check for yourself before asking.** `git status --short` (uncommitted changes) and
-  `git log --branches --not --remotes` (unpushed commits), plus where the results live (a PR, or a
+  `git log HEAD --not --remotes` (unpushed commits), plus where the results live (a PR, or a
   report only). **If anything is uncommitted or unpushed, deal with it first. If you cannot, do not
   ask.**
 - **Do not send it on your own judgement.** Ask the user following §gate:
@@ -775,7 +777,7 @@ no cleanup gate: the merge is the hub's, and the hub's own `adjutant_config` is 
 not anything you write. Your part is to say whether the PR is ready and then stop.
 
 1. **No gate is still open** (`adj gate list`), and `git status --short` and
-   `git log --branches --not --remotes` are empty. Deal with what you can; if you cannot, it is not ready.
+   `git log HEAD --not --remotes` are empty. Deal with what you can; if you cannot, it is not ready.
 2. **Ready means all of these**: no `must` finding is left open, neither from the self-review (the diff record's `findings`, §self-review) nor from review comments (§review-comments), `verify` passed on the
    head you pushed (§verify), and every review bot that was going to review has been handled (its
    findings addressed, or it said nothing to address). The PR is not a draft either
