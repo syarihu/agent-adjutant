@@ -109,6 +109,14 @@ exit 127
         std::fs::write(&tmp, script).unwrap();
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&tmp, &target).unwrap();
+        // `adj work` and `adj hub` ask these whether they are logged in: a test child gets one
+        // that says yes, not the developer's own.
+        for name in ["claude", "codex"] {
+            let tmp = dir.join(format!("{name}.tmp-{}", std::process::id()));
+            std::fs::write(&tmp, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&tmp, dir.join(name)).unwrap();
+        }
         // The directory outlives the run, so a log an earlier binary left under the same pid
         // would otherwise be blamed on this one.
         let _ = std::fs::remove_file(dir.join(format!("test-{}.log", std::process::id())));

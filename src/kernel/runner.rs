@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use crate::infra::template::{Sub, contains_placeholder, render, sh_quote};
+use crate::kernel::agents::program;
 use crate::kernel::config;
 use crate::kernel::identity;
 
@@ -193,33 +194,262 @@ pub enum ModelSlot {
 /// - `Appended`: no `{model}`, the agent is `claude`, and the template does not pass `--model` of its own.
 /// - `Refused`: anything else: a non-claude agent without `{model}`, or a claude template that already passes `--model`.
 pub fn model_slot(template: &str) -> ModelSlot {
+    // The executable may be quoted (`"/usr/local/bin/claude"`); unquote it for this decision only.
+    let agent = agent_token(template).map(|span| agent_name(&unquoted_word(&template[span])));
+    slot_for(template, agent)
+}
+
+/// `model_slot` for a command of the registry, where the program is read as a shell word.
+pub fn registry_model_slot(template: &str) -> ModelSlot {
+    slot_for(template, program_word(template).map(|(_, program)| program))
+}
+
+fn slot_for(template: &str, agent: Option<String>) -> ModelSlot {
     if contains_placeholder(template, MODEL_PLACEHOLDER) {
         return ModelSlot::Placeholder;
     }
-    // The executable may be quoted (`"/usr/local/bin/claude"`); unquote it for this decision only.
-    let agent = agent_token(template).map(|span| unquoted_word(&template[span]));
-    let is_claude = agent
+    let appends = agent
         .as_deref()
-        .is_some_and(|word| agent_name(word) == "claude");
+        .and_then(program)
+        .is_some_and(|p| p.appends_model);
     // Match on the unquoted words, so `--model` inside another option's quoted value is not
     // mistaken for the option itself while `"--model"` is.
     let passes_own = shell_words(template)
         .iter()
         .any(|(_, word)| word == "--model" || word.starts_with("--model="));
 
-    if is_claude {
+    if appends {
         if passes_own {
             ModelSlot::Refused("already passes --model; write {model} there instead".to_string())
         } else {
             ModelSlot::Appended
         }
     } else {
-        let agent = agent
-            .map(|word| agent_name(&word))
-            .unwrap_or_else(|| agent_from_runner(template));
+        let agent = agent.unwrap_or_else(|| agent_from_runner(template));
         ModelSlot::Refused(format!(
             "has no {{{MODEL_PLACEHOLDER}}}, so a model cannot be passed to {agent}"
         ))
+    }
+}
+
+/// The program of a command as the shell reads it, unquoted and without its directory, and
+/// the byte span of its word. The first word that is not `env` or an assignment.
+///
+/// For commands of the registry. A command of the runner keys is read by `agent_token`, which
+/// splits on whitespace and leaves quotes, and keeps reading as it did.
+pub fn program_word(template: &str) -> Option<(Range<usize>, String)> {
+    shell_words(template)
+        .into_iter()
+        .find(|(_, word)| !word.contains('=') && !matches!(agent_name(word).as_str(), "" | "env"))
+        .map(|(span, word)| (span, agent_name(&word)))
+}
+
+/// `agent_from_runner` for a command of the registry.
+pub fn registry_program(template: &str) -> String {
+    program_word(template).map_or_else(|| "claude".to_string(), |(_, program)| program)
+}
+
+/// The placeholder a registry command puts an agent's extra arguments in.
+pub const ARGS_PLACEHOLDER: &str = "args";
+
+/// A command to start or reopen a session with, and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCommand {
+    pub template: String,
+    /// Extra arguments of a registry command, one per argument, quoted when the line is
+    /// rendered and never read for placeholders.
+    pub args: Vec<String>,
+    /// The model to run on when nothing else chooses one.
+    pub model: Option<String>,
+    /// The registry name; `None` for a command of the four runner keys.
+    pub name: Option<String>,
+    /// The config key the template is, for a refusal to name.
+    pub key: String,
+}
+
+impl AgentCommand {
+    /// A command as the runner keys give it: `{args}` is plain text in it, as it always was.
+    pub fn legacy(template: &str, key: &str) -> AgentCommand {
+        AgentCommand {
+            template: template.to_string(),
+            args: Vec::new(),
+            model: None,
+            name: None,
+            key: key.to_string(),
+        }
+    }
+
+    /// The base name of the program this command runs.
+    pub fn program(&self) -> String {
+        match self.name {
+            Some(_) => registry_program(&self.template),
+            None => agent_from_runner(&self.template),
+        }
+    }
+
+    pub fn model_slot(&self) -> ModelSlot {
+        match self.name {
+            Some(_) => registry_model_slot(&self.template),
+            None => model_slot(&self.template),
+        }
+    }
+
+    /// Whether the hook settings file is wanted. Not when an argument passes `--settings` to
+    /// Claude Code, for the reason a template that does is left alone.
+    pub fn wants_settings(&self) -> bool {
+        let passed = takes_settings(&self.program())
+            && self
+                .args
+                .iter()
+                .any(|a| a == "--settings" || a.starts_with("--settings="));
+        let wanted = match self.name {
+            Some(_) => registry_wants_settings(&self.template),
+            None => wants_settings(&self.template),
+        };
+        !passed && wanted
+    }
+
+    /// Whether the command names an MCP config of its own, whose servers are then the ones that
+    /// count or are added to the person's.
+    pub fn names_mcp_config(&self) -> bool {
+        self.passes("--mcp-config")
+    }
+
+    /// Whether the template or an argument passes `option`, alone or as `option=value`.
+    pub fn passes(&self, option: &str) -> bool {
+        let is = |word: &str| {
+            word.strip_prefix(option)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        };
+        shell_words(&self.template).iter().any(|(_, word)| is(word))
+            || self.args.iter().any(|arg| is(arg))
+    }
+
+    /// Whether starting this command records a session id.
+    pub fn records_session(&self) -> bool {
+        records_session(Some(&self.template), "")
+    }
+
+    /// What the record keeps as the runner of a hub started on `model`: the template with the
+    /// model written in, so that whoever reads it later sees the model.
+    pub fn template_with_model(&self, model: Option<&str>) -> String {
+        match model {
+            Some(model) if self.name.is_some() => render(
+                &model_template(&self.template, Some(model), true),
+                &[(MODEL_PLACEHOLDER, Sub::Quoted(model))],
+            ),
+            _ => self.template.clone(),
+        }
+    }
+
+    /// The template with `{args}` settled, and the text it stands for. A legacy template is
+    /// returned as written.
+    fn with_args(&self, template: String) -> (String, Option<String>) {
+        if self.name.is_none() {
+            return (template, None);
+        }
+        let placeholder = format!("{{{ARGS_PLACEHOLDER}}}");
+        let template = template
+            .replace(&format!("'{placeholder}'"), &placeholder)
+            .replace(&format!("\"{placeholder}\""), &placeholder);
+        if self.args.is_empty() {
+            return (drop_placeholder(&template, ARGS_PLACEHOLDER), None);
+        }
+        let args = crate::infra::template::sh_join(&self.args);
+        if template.contains(&placeholder) {
+            return (template, Some(args));
+        }
+        match program_word(&template) {
+            Some((span, program)) if program == "claude" => (
+                format!(
+                    "{} {placeholder}{}",
+                    &template[..span.end],
+                    &template[span.end..]
+                ),
+                Some(args),
+            ),
+            _ => (template, None),
+        }
+    }
+
+    /// The command line that starts or reopens a worker.
+    #[allow(clippy::too_many_arguments)]
+    pub fn worker_line(
+        &self,
+        env: &[(String, String)],
+        session: &str,
+        prompt: &str,
+        worktree: &str,
+        title: &str,
+        settings: Option<&str>,
+        model: Option<&str>,
+    ) -> String {
+        let flag = settings_flag(settings);
+        // The arguments go in after the settings, so that an inserted `--settings <file>` follows
+        // them: an option taking several values then stops at that flag, not at the prompt.
+        let registry = self.name.is_some();
+        let (template, args) =
+            self.with_args(settings_template(&self.template, settings, registry));
+        let template = model_template(&template, model, registry);
+        let mut subs = vec![
+            (SESSION_PLACEHOLDER, Sub::Quoted(session)),
+            ("prompt", Sub::Quoted(prompt)),
+            ("worktree", Sub::Quoted(worktree)),
+            ("title", Sub::Quoted(title)),
+            (SETTINGS_PLACEHOLDER, Sub::Raw(&flag)),
+        ];
+        if let Some(args) = &args {
+            subs.push((ARGS_PLACEHOLDER, Sub::Raw(args)));
+        }
+        if let Some(m) = model {
+            subs.push((MODEL_PLACEHOLDER, Sub::Quoted(m)));
+        }
+        let mut command = render(&template, &subs);
+        // A template with nowhere to put the prompt would start an agent with no instructions,
+        // which looks like a hung worker rather than a config mistake. Appending is the reading
+        // that matches every CLI agent's own argument order.
+        if !contains_placeholder(&template, "prompt") {
+            command = format!("{command} {}", sh_quote(prompt));
+        }
+        with_env(env, command)
+    }
+
+    /// The command line that starts or reopens the hub session called `name`. `model` is read
+    /// for a registry command only: a runner of one's own keeps `{model}` as written.
+    pub fn hub_line(
+        &self,
+        env: &[(String, String)],
+        name: &str,
+        session: &str,
+        prompt: &str,
+        settings: Option<&str>,
+        model: Option<&str>,
+    ) -> String {
+        let flag = settings_flag(settings);
+        let registry = self.name.is_some();
+        let (mut template, args) =
+            self.with_args(settings_template(&self.template, settings, registry));
+        let model = model.filter(|_| self.name.is_some());
+        if self.name.is_some() {
+            template = model_template(&template, model, true);
+        }
+        let mut subs = vec![
+            ("name", Sub::Quoted(name)),
+            (SESSION_PLACEHOLDER, Sub::Quoted(session)),
+            ("prompt", Sub::Quoted(prompt)),
+            (SETTINGS_PLACEHOLDER, Sub::Raw(&flag)),
+        ];
+        if let Some(args) = &args {
+            subs.push((ARGS_PLACEHOLDER, Sub::Raw(args)));
+        }
+        if let Some(m) = model {
+            subs.push((MODEL_PLACEHOLDER, Sub::Quoted(m)));
+        }
+        let mut command = render(&template, &subs);
+        if !contains_placeholder(&template, "prompt") {
+            command = format!("{command} {}", sh_quote(prompt));
+        }
+        with_env(env, command)
     }
 }
 
@@ -229,7 +459,9 @@ pub fn records_session(template: Option<&str>, default: &str) -> bool {
     contains_placeholder(template.unwrap_or(default), SESSION_PLACEHOLDER)
 }
 
-/// The command line that starts a hub session called `name`.
+/// The command line that starts a hub session called `name`, from a runner of one's own or the
+/// built-in one.
+#[cfg(test)]
 pub fn hub_command(
     template: Option<&str>,
     env: &[(String, String)],
@@ -238,14 +470,8 @@ pub fn hub_command(
     prompt: &str,
     settings: Option<&str>,
 ) -> String {
-    hub_line(
-        template.unwrap_or(DEFAULT_HUB_RUNNER),
-        env,
-        name,
-        session,
-        prompt,
-        settings,
-    )
+    AgentCommand::legacy(template.unwrap_or(DEFAULT_HUB_RUNNER), "hubRunner")
+        .hub_line(env, name, session, prompt, settings, None)
 }
 
 /// The command line that starts the reader session `name` of a PR.
@@ -257,17 +483,15 @@ pub fn reviewer_command(
     prompt: &str,
     settings: Option<&str>,
 ) -> String {
-    hub_line(
+    AgentCommand::legacy(
         template.unwrap_or(DEFAULT_REVIEWER_RUNNER),
-        env,
-        name,
-        session,
-        prompt,
-        settings,
+        "reviewerRunner",
     )
+    .hub_line(env, name, session, prompt, settings, None)
 }
 
 /// The command line that reopens the hub session `session`.
+#[cfg(test)]
 pub fn hub_resume_command(
     template: Option<&str>,
     env: &[(String, String)],
@@ -276,39 +500,11 @@ pub fn hub_resume_command(
     prompt: &str,
     settings: Option<&str>,
 ) -> String {
-    hub_line(
+    AgentCommand::legacy(
         template.unwrap_or(DEFAULT_HUB_RESUME_RUNNER),
-        env,
-        name,
-        session,
-        prompt,
-        settings,
+        "hubResumeRunner",
     )
-}
-
-fn hub_line(
-    template: &str,
-    env: &[(String, String)],
-    name: &str,
-    session: &str,
-    prompt: &str,
-    settings: Option<&str>,
-) -> String {
-    let flag = settings_flag(settings);
-    let template = settings_template(template, settings);
-    let mut command = render(
-        &template,
-        &[
-            ("name", Sub::Quoted(name)),
-            (SESSION_PLACEHOLDER, Sub::Quoted(session)),
-            ("prompt", Sub::Quoted(prompt)),
-            (SETTINGS_PLACEHOLDER, Sub::Raw(&flag)),
-        ],
-    );
-    if !contains_placeholder(&template, "prompt") {
-        command = format!("{command} {}", sh_quote(prompt));
-    }
-    with_env(env, command)
+    .hub_line(env, name, session, prompt, settings, None)
 }
 
 /// The command line that starts a worker, ready to hand to `terminal::spawn`.
@@ -316,6 +512,7 @@ fn hub_line(
 /// `env` is prepended as `env K=V …` rather than being set on the child directly, because
 /// the command does not run here — it is typed into a tab by the terminal, and only the
 /// command line survives that trip.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn worker_command(
     template: Option<&str>,
@@ -327,19 +524,12 @@ pub fn worker_command(
     settings: Option<&str>,
     model: Option<&str>,
 ) -> String {
-    worker_line(
-        template.unwrap_or(DEFAULT_AGENT_RUNNER),
-        env,
-        session,
-        prompt,
-        worktree,
-        title,
-        settings,
-        model,
-    )
+    AgentCommand::legacy(template.unwrap_or(DEFAULT_AGENT_RUNNER), "agentRunner")
+        .worker_line(env, session, prompt, worktree, title, settings, model)
 }
 
 /// The command line that reopens the worker session `session`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn worker_resume_command(
     template: Option<&str>,
@@ -351,57 +541,22 @@ pub fn worker_resume_command(
     settings: Option<&str>,
     model: Option<&str>,
 ) -> String {
-    worker_line(
+    AgentCommand::legacy(
         template.unwrap_or(DEFAULT_AGENT_RESUME_RUNNER),
-        env,
-        session,
-        prompt,
-        worktree,
-        title,
-        settings,
-        model,
+        "agentResumeRunner",
     )
+    .worker_line(env, session, prompt, worktree, title, settings, model)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn worker_line(
-    template: &str,
-    env: &[(String, String)],
-    session: &str,
-    prompt: &str,
-    worktree: &str,
-    title: &str,
-    settings: Option<&str>,
-    model: Option<&str>,
-) -> String {
-    let flag = settings_flag(settings);
-    let template = settings_template(template, settings);
-    let template = model_template(&template, model);
-    let mut subs = vec![
-        (SESSION_PLACEHOLDER, Sub::Quoted(session)),
-        ("prompt", Sub::Quoted(prompt)),
-        ("worktree", Sub::Quoted(worktree)),
-        ("title", Sub::Quoted(title)),
-        (SETTINGS_PLACEHOLDER, Sub::Raw(&flag)),
-    ];
-    if let Some(m) = model {
-        subs.push((MODEL_PLACEHOLDER, Sub::Quoted(m)));
-    }
-    let mut command = render(&template, &subs);
-    // A template with nowhere to put the prompt would start an agent with no instructions,
-    // which looks like a hung worker rather than a config mistake. Appending is the reading
-    // that matches every CLI agent's own argument order.
-    if !contains_placeholder(&template, "prompt") {
-        command = format!("{command} {}", sh_quote(prompt));
-    }
-    with_env(env, command)
-}
-
-fn model_template(template: &str, model: Option<&str>) -> String {
+fn model_template(template: &str, model: Option<&str>, registry: bool) -> String {
+    let slot = match registry {
+        true => registry_model_slot(template),
+        false => model_slot(template),
+    };
     match model {
-        Some(_) => match model_slot(template) {
+        Some(_) => match slot {
             ModelSlot::Placeholder => template.to_string(),
-            ModelSlot::Appended => match agent_token(template) {
+            ModelSlot::Appended => match program_span(template, registry) {
                 Some(span) => format!(
                     "{} --model {{{MODEL_PLACEHOLDER}}}{}",
                     &template[..span.end],
@@ -553,8 +708,26 @@ pub fn wants_settings(template: &str) -> bool {
     if contains_placeholder(template, SETTINGS_PLACEHOLDER) {
         return true;
     }
-    agent_token(template).is_some_and(|span| agent_name(&template[span]) == "claude")
+    agent_token(template).is_some_and(|span| takes_settings(&agent_name(&template[span])))
         && !passes_own_settings(template)
+}
+
+/// Where the program's word is, read the way the command's origin reads it.
+fn program_span(template: &str, registry: bool) -> Option<Range<usize>> {
+    match registry {
+        true => program_word(template).map(|(span, _)| span),
+        false => agent_token(template),
+    }
+}
+
+/// `wants_settings` for a command of the registry.
+fn registry_wants_settings(template: &str) -> bool {
+    contains_placeholder(template, SETTINGS_PLACEHOLDER)
+        || takes_settings(&registry_program(template)) && !passes_own_settings(template)
+}
+
+fn takes_settings(name: &str) -> bool {
+    program(name).is_some_and(|p| p.takes_settings)
 }
 
 /// Whether the template already passes a `--settings` flag. Claude Code takes the last
@@ -573,10 +746,14 @@ fn passes_own_settings(template: &str) -> bool {
 /// No attempt is made to read a template the shell would not take as one command (a pipe,
 /// `;`): the placeholder goes after the agent's name, and a template that needs it elsewhere
 /// names it there.
-fn settings_template(template: &str, settings: Option<&str>) -> String {
+fn settings_template(template: &str, settings: Option<&str>, registry: bool) -> String {
     let named = contains_placeholder(template, SETTINGS_PLACEHOLDER);
+    let wanted = match registry {
+        true => registry_wants_settings(template),
+        false => wants_settings(template),
+    };
     match (settings, named) {
-        (Some(_), false) if wants_settings(template) => match agent_token(template) {
+        (Some(_), false) if wanted => match program_span(template, registry) {
             Some(span) => format!(
                 "{} {{{SETTINGS_PLACEHOLDER}}}{}",
                 &template[..span.end],
@@ -611,6 +788,41 @@ fn with_env(env: &[(String, String)], command: String) -> String {
         .map(|(k, v)| format!("{}={}", sh_quote(k), sh_quote(v)))
         .collect();
     format!("env {} {command}", assignments.join(" "))
+}
+
+/// The program of a command that is one plain command, and the variables set for it on the
+/// line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlainProgram {
+    /// The program word, unquoted: a bare name or a path.
+    pub program: String,
+    pub assigned: Vec<String>,
+}
+
+/// `None` when the line is not one plain command (a pipe, `;`, `$(`) or its program word is not
+/// one that can be read without the shell, so that nothing has to be guessed.
+pub fn plain_program(template: &str) -> Option<PlainProgram> {
+    let line = template.trim();
+    if first_shell_command(line) != line || line.contains("$(") || line.contains('`') {
+        return None;
+    }
+    let mut assigned = Vec::new();
+    for (span, word) in shell_words(line) {
+        if line[span].starts_with('#') {
+            return None;
+        }
+        if let Some((key, _)) = word.split_once('=') {
+            assigned.push(key.to_string());
+        } else if agent_name(&word) != "env" {
+            let guessed =
+                word.starts_with('-') || word.contains(['$', '{', '~', '<', '>', '(', ')']);
+            return (!guessed).then_some(PlainProgram {
+                program: word,
+                assigned,
+            });
+        }
+    }
+    None
 }
 
 /// Extract the agent harness / program name from a runner command template.
@@ -686,6 +898,20 @@ pub fn resumes_agent(agent: &str, template: Option<&str>) -> bool {
         }
         _ => true,
     }
+}
+
+/// Whether a registry command of agy names `{sessionId}` as the conversation to resume, and not
+/// as its prompt. `resumes_agent` takes any place for it, as it always did for the runner keys.
+pub fn selects_agy_conversation(template: &str) -> bool {
+    const SELECTORS: [&str; 3] = ["--conversation", "--resume", "-r"];
+    let id = format!("{{{SESSION_PLACEHOLDER}}}");
+    let words = shell_words(template);
+    words.iter().enumerate().any(|(i, (_, word))| {
+        SELECTORS.contains(&word.as_str()) && words.get(i + 1).is_some_and(|(_, v)| *v == id)
+            || word
+                .split_once('=')
+                .is_some_and(|(option, value)| SELECTORS.contains(&option) && value == id)
+    })
 }
 
 /// Slice `s` up to the first unquoted shell command boundary (`;`, `|`, `&`, or newline), so
@@ -806,10 +1032,11 @@ fn agent_token(runner: &str) -> Option<Range<usize>> {
 }
 
 pub fn runner_for_procedure(settings: &config::Settings, procedure: &str) -> Option<String> {
+    use crate::kernel::agents::{Role, configured_runner};
     match procedure {
-        "adj-hub" | "adj-review-hub" => settings.hub_runner.clone(),
+        "adj-hub" | "adj-review-hub" => configured_runner(settings, Role::Hub),
         "adj-reviewer" => settings.reviewer_runner.clone(),
-        _ => settings.agent_runner.clone(),
+        _ => configured_runner(settings, Role::Worker),
     }
 }
 

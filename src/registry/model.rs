@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::infra::terminal::SessionTerminal;
+use crate::kernel::runner::AgentCommand;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use std::collections::BTreeMap;
@@ -99,6 +100,20 @@ pub struct StartedOn {
     pub(super) codex_launch: Option<String>,
     pub agent: String,
     pub runner: String,
+    /// The registry name, for a session started from `agents`. `agent` stays the program's
+    /// name, which hooks and liveness compare.
+    pub agent_name: Option<String>,
+    /// The model a registry hub is started on, for its saved session alone: a worker's is
+    /// saved beside it, and the live record has none.
+    pub(crate) model: Option<String>,
+}
+
+/// The registry name a session was started as and the program it was started on, which between
+/// them decide what reopens it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedAs {
+    pub name: String,
+    pub program: Option<String>,
 }
 
 impl StartedOn {
@@ -108,7 +123,25 @@ impl StartedOn {
             codex_launch: None,
             agent: crate::kernel::runner::agent_from_runner(template),
             runner: template.to_string(),
+            agent_name: None,
+            model: None,
         }
+    }
+
+    /// What launching `command` starts, with `runner` as what is recorded of it and `name` as
+    /// the registry name. The program of a registry command is read as the shell reads it.
+    pub fn from_command(command: &AgentCommand, runner: &str, name: Option<&str>) -> StartedOn {
+        let mut started = StartedOn::from_runner(runner).named(name);
+        if command.name.is_some() {
+            started.agent = command.program();
+        }
+        started
+    }
+
+    /// The same, started as the agent `name` of the registry, or as none.
+    pub fn named(mut self, name: Option<&str>) -> StartedOn {
+        self.agent_name = name.map(str::to_string);
+        self
     }
 
     /// Put `agent` and `runner` into a record's unknown keys, where they round-trip without
@@ -116,6 +149,10 @@ impl StartedOn {
     pub(super) fn write_into(&self, fields: &mut Map<String, Value>) {
         fields.insert("agent".to_string(), json!(self.agent));
         fields.insert("runner".to_string(), json!(self.runner));
+        match &self.agent_name {
+            Some(name) => fields.insert("agentName".to_string(), json!(name)),
+            None => fields.remove("agentName"),
+        };
     }
 }
 
@@ -333,6 +370,19 @@ impl WorkerRecord {
         other_text(&self.other, "runner")
     }
 
+    /// The registry name the worker was started as.
+    pub fn agent_name(&self) -> Option<&str> {
+        other_text(&self.other, "agentName")
+    }
+
+    /// The name and program it was started as; `None` for one started from the runner keys.
+    pub fn named_as(&self) -> Option<NamedAs> {
+        Some(NamedAs {
+            name: self.agent_name()?.to_string(),
+            program: self.agent().map(str::to_string),
+        })
+    }
+
     /// When the process started, for telling it from whatever is handed its pid later. Blank
     /// counts as absent.
     pub(super) fn anchor(&self) -> Option<&str> {
@@ -535,6 +585,19 @@ impl SavedSession {
     /// The runner template the session was started from.
     pub fn runner(&self) -> Option<&str> {
         other_text(&self.other, "runner")
+    }
+
+    /// The registry name the session was started as; none for one started from the runner keys.
+    pub fn agent_name(&self) -> Option<&str> {
+        other_text(&self.other, "agentName")
+    }
+
+    /// The name and program it was started as; `None` for one started from the runner keys.
+    pub fn named_as(&self) -> Option<NamedAs> {
+        Some(NamedAs {
+            name: self.agent_name()?.to_string(),
+            program: self.agent().map(str::to_string),
+        })
     }
 }
 

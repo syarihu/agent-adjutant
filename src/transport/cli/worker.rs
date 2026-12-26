@@ -1,11 +1,17 @@
 use super::args::{FocusArgs, PhaseArgs, SpawnArgs, WorkArgs, WorkerArgs};
 use super::*;
+use crate::board::check_agents;
+use crate::kernel::agents::{Role, default_command};
+use crate::kernel::config::Settings;
+use crate::kernel::runner::AgentCommand;
+use crate::lifecycle::resume_command_for;
 use crate::lifecycle::worker::{
     HandOver, Planned, SessionNote, StartRequest, Started, WorkerRequest, exec_launch,
     focus_worker, plan_launch, register_launch, resume_worker, saved_worker_session,
     start_and_hand_over, start_from_checkpoint, unused_checkpoint, worker_worktree,
 };
 use crate::lifecycle::{Hooks, title_command};
+use crate::transport::wording::agent_start_lines;
 use crate::transport::wording::exchange_not_logged;
 
 pub fn spawn(args: &SpawnArgs) -> Result<(), String> {
@@ -84,6 +90,8 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
             print_performed(&done, args.dry_run);
             say_unwatched(&ctx, args.dry_run);
             say_unmarked(unmarked.as_ref());
+            let command = default_command(&ctx.settings, Role::Worker);
+            say_agent_problems(&ctx.settings, Role::Worker, command, args.dry_run);
             Ok(0)
         }
     }
@@ -118,6 +126,14 @@ fn work_resumed(
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
             say_unmarked(unmarked.as_ref());
+            // The session was just reopened, so the command that does it is there.
+            if let Ok(path) = worker_worktree(Some(worktree))
+                && let Some(saved) = registry::worker_session(&path)
+                && let Ok(command) =
+                    resume_command_for(&ctx.settings, Role::Worker, saved.named_as().as_ref())
+            {
+                say_agent_problems(&ctx.settings, Role::Worker, command, dry_run);
+            }
             if let Some(task) = saved_state.filter(|_| !dry_run && unmarked.is_none()) {
                 println!(
                     "note: task {task} had saved state that was not used. This reopened the old \
@@ -159,8 +175,27 @@ fn work_from_checkpoint(
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
             say_unmarked(unmarked.as_ref());
+            let command = default_command(&ctx.settings, Role::Worker);
+            say_agent_problems(&ctx.settings, Role::Worker, command, dry_run);
             Ok(0)
         }
+    }
+}
+
+/// What the agent just started is missing, said on stderr and never refused over. Nothing on a
+/// dry run.
+pub(super) fn say_agent_problems(
+    settings: &Settings,
+    role: Role,
+    command: AgentCommand,
+    dry_run: bool,
+) {
+    if dry_run {
+        return;
+    }
+    let checks = check_agents(settings, &[(role, command)]);
+    for line in agent_start_lines(&checks) {
+        eprintln!("adjutant: {line}");
     }
 }
 

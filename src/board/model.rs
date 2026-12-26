@@ -11,9 +11,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::infra::terminal::SessionTerminal;
+use crate::kernel::agents::{DEFAULT_AGENT, Role, registry_on};
 use crate::kernel::runner;
 use crate::lifecycle::hub::{hub_startable, own_hub_runner_refusal};
-use crate::lifecycle::resume_template;
+use crate::lifecycle::{resume_command_for, resume_template};
+use crate::registry::NamedAs;
 
 /// An agent session running under adjutant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +68,10 @@ pub struct Session {
     /// from the board-wide terminal and template checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_runner_matches: Option<bool>,
+    /// The registry name and program the conversation was started as, which decide what
+    /// reopens it.
+    #[serde(skip)]
+    pub named: Option<NamedAs>,
     /// Process is alive and matches recorded identity.
     pub present: bool,
     /// Recorded process is no longer running.
@@ -372,24 +378,39 @@ pub fn worker_resume_refusal(
     settings: &crate::kernel::config::Settings,
     session: &Session,
 ) -> Option<String> {
+    if let Some(named) = &session.named {
+        return resume_terminal_refusal(settings)
+            .or_else(|| resume_command_for(settings, Role::Worker, Some(named)).err());
+    }
     match session.resume_runner_matches {
         Some(false) => Some(format!(
             "agentResumeRunner cannot reopen this {} conversation",
             session.agent
         )),
         Some(true) if hub_startable(&settings.terminal) => None,
-        _ => resume_refusal(settings),
+        _ => runner_resume_refusal(settings),
     }
 }
 
 /// Why no session can be resumed from the board with these settings, or `None` when one can.
-/// The board-wide half of `resume`'s refusals, known without looking at a session.
+/// The board-wide half of `resume`'s refusals, known without looking at a session. It holds for
+/// a session with no registry name; one with a name says for itself (`resume_runner_matches`),
+/// so what the default agent's entry says now is not asked here.
 pub fn resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
-    if !hub_startable(&settings.terminal) {
-        return Some(
-            "resuming a session from the board needs terminal.preset \"tmux\" and no terminal.spawn"
-                .to_string(),
-        );
+    runner_resume_refusal(settings)
+}
+
+fn resume_terminal_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
+    (!hub_startable(&settings.terminal)).then(|| {
+        "resuming a session from the board needs terminal.preset \"tmux\" and no terminal.spawn"
+            .to_string()
+    })
+}
+
+/// What the runner keys say about a session that has no registry name.
+fn runner_resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
+    if let Some(refusal) = resume_terminal_refusal(settings) {
+        return Some(refusal);
     }
     // Only the built-in resume line knows how to reopen a Claude conversation. Another agent
     // given it would start something unrelated in the worktree and look like a resumed worker.
@@ -433,20 +454,40 @@ pub fn checkpoint_start_refusal(settings: &crate::kernel::config::Settings) -> O
 }
 
 /// Why no hub can be resumed from the board with these settings, or `None` when one can: what
-/// `hub_startable` and `hubResumeRunner` say, known without looking at a hub. The per-hub half
-/// (a saved conversation, a parent key that is known) is checked by the restart itself.
+/// `hub_startable` and `hubResumeRunner` say, or the default agent's entry, known without
+/// looking at a hub. The per-hub half (a saved conversation, a parent key that is known) is
+/// checked by the restart itself.
 pub fn hub_resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
+    let named = registry_on(settings, Role::Hub).then(default_named);
+    hub_session_resume_refusal(settings, named.as_ref())
+}
+
+/// The default agent with no session to say what it was started on.
+fn default_named() -> NamedAs {
+    NamedAs {
+        name: DEFAULT_AGENT.to_string(),
+        program: None,
+    }
+}
+
+/// The same for a hub whose saved conversation was started as `named`.
+pub fn hub_session_resume_refusal(
+    settings: &crate::kernel::config::Settings,
+    named: Option<&NamedAs>,
+) -> Option<String> {
     if !hub_startable(&settings.terminal) {
         return Some(
             "restarting a hub from the board needs terminal.preset \"tmux\" and no terminal.spawn"
                 .to_string(),
         );
     }
-    if let Err(refusal) = resume_template(settings.hub_resume_runner.as_deref(), "hubResumeRunner")
-    {
+    if let Err(refusal) = resume_command_for(settings, Role::Hub, named) {
         return Some(refusal);
     }
-    own_hub_runner_refusal(settings)
+    match named {
+        Some(_) => None,
+        None => own_hub_runner_refusal(settings),
+    }
 }
 
 /// A tmux window id: `@` and digits, the only thing a record's `window` is allowed to be.
@@ -493,6 +534,7 @@ mod tests {
             task_title: None,
             conversation: None,
             resume_runner_matches: None,
+            named: None,
             present: true,
             stale: false,
             pid: None,

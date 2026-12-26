@@ -29,6 +29,7 @@ pub mod watch_signal;
 pub mod worktree;
 
 mod ask_resident;
+mod check_agent;
 mod check_machine;
 mod daemon;
 mod dedicated;
@@ -44,6 +45,7 @@ mod url;
 mod worktree_diffs;
 
 pub use ask_resident::*;
+pub use check_agent::*;
 pub use check_machine::*;
 pub use daemon::*;
 pub use dedicated::*;

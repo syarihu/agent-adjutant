@@ -1,4 +1,4 @@
-use crate::infra::env::{CLAUDE_CONFIG_DIR_ENV, CODEX_HOME_ENV, STATE_DIR_ENV};
+use crate::infra::env::{CLAUDE_CONFIG_DIR_ENV, STATE_DIR_ENV};
 use std::path::{Path, PathBuf};
 
 /// `ADJUTANT_STATE_DIR` wins, then `$XDG_STATE_HOME/adjutant`, then `~/.local/state/adjutant`.
@@ -91,11 +91,6 @@ pub fn claude_config_dir_from(var: Option<&str>, home: &Path) -> PathBuf {
 }
 
 /// Where Codex keeps its files: `CODEX_HOME` when it says something, else `~/.codex`.
-pub fn codex_home() -> PathBuf {
-    codex_home_from(std::env::var(CODEX_HOME_ENV).ok().as_deref(), &home_dir())
-}
-
-/// `codex_home` for a value and a home handed in.
 pub fn codex_home_from(var: Option<&str>, home: &Path) -> PathBuf {
     dir_said(var).unwrap_or_else(|| home.join(".codex"))
 }

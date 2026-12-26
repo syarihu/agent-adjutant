@@ -5,7 +5,9 @@
 //! this is only the table that makes Claude Code call it, as the settings file passed with
 //! `--settings`.
 
+use crate::infra::paths::{agy_config_dir_from, claude_config_dir_from, codex_home_from};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 use crate::infra::template::sh_quote;
 
@@ -252,6 +254,22 @@ fn is_ours(handler: &Value, agent: GlobalHookAgent) -> bool {
         .get("command")
         .and_then(Value::as_str)
         .is_some_and(|command| is_global_hook_command(command, agent))
+}
+
+/// The user-level hooks file of `agent`, which `adj setup` writes: `settings.json` in the
+/// Claude config directory, `hooks.json` in Codex's, and Antigravity's under `~/.gemini`.
+/// `claude_dir` and `codex_home` are `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as read.
+pub fn global_hooks_path(
+    agent: GlobalHookAgent,
+    claude_dir: Option<&str>,
+    codex_home: Option<&str>,
+    home: &Path,
+) -> PathBuf {
+    match agent {
+        GlobalHookAgent::Claude => claude_config_dir_from(claude_dir, home).join("settings.json"),
+        GlobalHookAgent::Codex => codex_home_from(codex_home, home).join("hooks.json"),
+        GlobalHookAgent::Agy => agy_config_dir_from(home).join("hooks.json"),
+    }
 }
 
 /// How many handlers in `settings` are ours.

@@ -86,6 +86,65 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
   - PR の資料と `context-summary.json` はエージェント起動前に `adj review run` が取得して配置し、読み手の終了後に `./read-through.json` をサンドボックス外で回収・検証します（読み手自身はネットワーク通信や `~/.local/state/adjutant/` への書き込みを必要としません）。同じプレースホルダ（`{name}` / `{sessionId}` / `{prompt}` / `{settings}`）を使うカスタムテンプレートや、フック無しのランナーも引き続き動作します（`read-through.json` の更新停止またはプロセス終了後に回収）。
 - `agentResumeRunner` / `hubResumeRunner`: `--resume` 指定時に既存の会話を再開するためのテンプレート。
 
+### 名前で指定するエージェント（`agents`）
+
+`agents` には、コーディングエージェントを名前をキーにして登録します。`claude`、`codex`、`agy` は組み込みなので、何も書かなくても使える状態で登録されています。エントリを書くと、組み込みのエージェントを変更したり、独自のエージェントを追加したりできます。
+
+```json
+"agents": {
+  "claude":  { "model": "opus", "workerArgs": ["--append-system-prompt", "Keep planning here."] },
+  "myagent": { "runner": "myagent run {sessionId} {prompt}", "resumeRunner": "myagent resume {sessionId} {prompt}" }
+}
+```
+
+今のところ、セッションは `claude` として起動します。役割ごとやタスクごとにエージェントを選ぶ機能はまだありません。別のエージェントを使う場合は、上のランナーのキーを指定してください。
+
+エントリに書けるフィールドは次のとおりです。
+
+| フィールド | 内容 |
+| --- | --- |
+| `runner` | worker を起動するコマンド。追加するエージェントで必須なのはこのフィールドだけです |
+| `resumeRunner` | worker を再開するコマンド。`{sessionId}` が必要です |
+| `hubRunner`、`hubResumeRunner` | hub 用の起動コマンドと再開コマンド。`hubRunner` がない追加エージェントは hub にできません |
+| `model` | 両方の役割で使う既定のモデル。`--model` の指定、セッションに保存されたモデル、この値の順に優先します |
+| `args` | worker と hub に渡す追加の引数。文字列の配列で、1 要素が 1 引数です |
+| `workerArgs`、`hubArgs` | 片方の役割だけに渡す引数。`args` の後ろに並びます |
+
+`agents` はトップレベル、`defaults`、リポジトリのエントリに書けます。設定はフィールドごとにマージし、リポジトリのエントリ、`defaults`、トップレベルの順に優先します。
+
+- **配列**: 下の階層の配列を置き換えます。`[]` は「引数なし」です。
+- **フィールドの `null`**: 下の階層から引き継いだ値を消します。組み込みのエージェントは、組み込みの値に戻ります。
+- **エージェントの `null`**: その名前で引き継いだ内容をすべて捨てます。追加したエージェントはなくなり、組み込みのエージェントは初期状態に戻ります。
+- **空白だけの文字列**: 未指定と同じ扱いで、引き継いだ値が残ります。
+- **名前**: `a-z`、`0-9`、`_`、`-` の 1〜32 文字で、先頭は英数字にします。`auto`、`generic`、`claude-code`、`antigravity` は予約済みです。
+- **コメント**: `//` で始まるキーは無視します。
+
+追加の引数とコマンドは次のように扱います。
+
+- **クォート**: 各要素は adjutant がシェル用にクォートします。プレースホルダとして解釈しないので、引用符、改行、`{prompt}` という文字列も書いたまま渡ります。`""` は空の引数になります。文字列以外を含む配列は無視します。
+- **引数の位置**: `agents` のコマンドでは、`{args}` の位置に引数が入ります。`{args}` がないコマンドは、プログラムが `claude` なら `claude` の直後に引数を入れます。それ以外のプログラムには渡しません。
+- **モデルの指定**: `claude`、`codex`、`agy` では、`--model`、`-m`、`--model=…`、`-m=…` を含む配列を無視します。モデルは `model` に書いてください。
+- **`--settings`**: Claude Code への `--settings` 引数はそのまま渡します。この場合、adjutant はフックのファイルを渡しません。
+
+組み込みの `claude` は、[各種ランナー](#各種ランナー)の既定値を使います。`codex` と `agy` のコマンドは次のとおりです。
+
+- `codex` の起動は `codex {args} --no-daemon --model {model} --approve-for-me {prompt}`、再開は `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
+- `agy` の起動は `agy --mode auto --model {model} {args} -i {prompt}`、再開は `agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}`
+
+ランナーのキーを指定すると、その役割では `agents` を使いません。どの階層であっても、`agentRunner` か `agentResumeRunner` があれば worker が、`hubRunner` か `hubResumeRunner` があれば hub が対象です。コマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。ランナーのキーに書いた `{args}` は置き換えません。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
+
+`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。起動したときと違うプログラム（`claude`、`codex`、`agy` のいずれか）で再開する内容に、エントリやランナーのキーが変わった場合も同じです。再開コマンドがこの 3 つのどれかを実行する場合は、そのプログラムが再開先のセッションを読む位置に `{sessionId}` を置いてください（`claude --resume {sessionId}`、`codex resume {sessionId}`）。`agents` から起動した hub は、起動時のモデルで再開します。名前の記録がないセッションは、これまでどおり再開します。
+
+再開できるかどうかは、次の 3 通りです。
+
+- **保存した ID で再開できる**: 起動コマンドが `{sessionId}` を受け取る場合です（`claude` と、そのように書いた追加エージェント）。`adj work --resume` と `adj hub --resume` が使えます。
+- **実行中の再起動だけができる**: `codex` と `agy` の worker は自分で ID を決め、フックで報告します。実行中の worker はボードから再起動できますが、先に停止すると再開できません。
+- **再開できない**: `codex` と `agy` の hub（ID を保存しません）、`resumeRunner`（hub では `hubResumeRunner`）がない追加エージェント、起動コマンドに `{sessionId}` がないほかのプログラムの追加エージェント、再開コマンドに `{sessionId}` がない場合、起動コマンドが `codex` なのに再開コマンドが `claude` というように `claude`、`codex`、`agy` のうち別のプログラムを使う場合、組み込みエージェントの起動コマンドを変えて対応する再開コマンドを書いていない場合です。
+
+`adj work` と `adj hub` は、起動するエージェントに足りないものを標準エラー出力に表示します。調べるのは、`PATH` 上のプログラム、ログイン（`claude`、`codex`）、adjutant のフック（`codex`、`agy`）、MCP サーバー、`agy` の `mcp(adjutant/*)` の許可です。足りないものがあっても起動し、dry run では何も表示しません。`adj server status` は、実行したリポジトリの worker と hub のエージェントについて、できないことも含めて一覧にします（`--json` では `agents`）。コマンドや `agentEnv` で別の設定ディレクトリを指定したエージェントは、ログイン、フック、MCP サーバーを調べません。コマンド自体がエージェント向けの変数を設定している場合、ログインは確認できないものとして表示します。Claude Code のコマンドに `--mcp-config` がある場合の MCP サーバーも同じです。
+
+マージした結果は `adj config` で確認できます。出力の `capabilities` はエントリから算出した値なので、設定には書けません。
+
 ### エージェントのモデル指定（`--model`）
 - **CLI フラグ**: `adj work` / `adj worker` に `--model <MODEL>` を付けると、その worker セッションのモデルを指定できます。
 - **`{model}` プレースホルダ**: worker のランナーテンプレート（`agentRunner`、`agentResumeRunner`）では、モデルを渡したい位置に `{model}` を書けます。値はシェル用にクォートして埋め込まれるため、テンプレート側でクォートしないでください。モデルを指定しなかったときは `{model}` を取り除きます。直前の単語がモデル指定オプション（`-m` や、`--` で始まって名前に `model` を含む `--model`、`--agent-model` 等）の場合、または `--*model*={model}` の形式の場合は、オプション語ごと取り除いて空の引数や二重の空白が残らないようにします。
@@ -97,7 +156,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 - **自動再開の有効期間（`hubAutoResumeHours`）**: hub の終了からこの時間（既定: 3時間）以内であれば、素の `adj hub` を実行するだけで前回の会話を自動的に再開します。有効期間を過ぎている場合は空の会話で新しく立ち上がります。
 - **話しかけられていない読み手を閉じる（`readerIdleMinutes`）**: 下読みを提出した PR の読み手（AI 下読み）に、この分数（既定: 60分）のあいだ誰も話しかけなかった場合、常駐のボードサーバーがそのセッションを閉じます。閉じるのはセッションだけで、下読み結果・下書き・レコードは残ります。話しかけられたかどうかは、読み手の agent-session の行の `updatedAt`（status が変わるたびに動く。ターンの開始と終了、権限の承認待ちに入るときと抜けるとき）で見ます。閉じるのは最後のターンが終わっているセッション（`idle`・`done`・`failed`）だけで、実行中や権限の承認待ちのセッション、status が無いか、このバージョンが知らない status のセッションは閉じません。agent-session の行が無い読み手（adjutant のフックを入れていない `reviewerRunner` など）も閉じません。ほかの閉じ方と同じく読み手の tmux ペインを閉じるので、tmux の外で動く読み手は開いたまま残り、ボードサーバーのログに理由が出ます。`0` で無効になります。
 - **セッション ID の管理**: ランナーに `{sessionId}` を含めると、ID を `~/.local/state/adjutant/sessions/`（hub）または `.claude/adjutant-session.json`（worker）に保持し、次回以降の確実な再開に利用します。
-- **実行中の worker の再起動**: `agentRunner` に `{sessionId}` がなくても、フックが実行中のプロセスの会話 ID を報告すると、ボードから再起動できます。ボードは再起動用の枠を確保して ID を一時ファイルに書き、worker の終了を確認してから再開用に保存します。先に停止すると、この方法は使えません。保存済みの ID がある場合は `/clear` 後もその ID を優先します。既定の再開ランナーは Claude Code 用です。Codex では `agentResumeRunner` に `codex resume {sessionId} {prompt}` を指定してください。同じエージェントの単一のコマンドを使います。Codex では `resume` または `exec resume` の直後に `{sessionId}` を置き、オプションはその後に指定します。Claude Code では `--resume {sessionId}` を使います。hub の再起動には引き続き保存済みの ID が必要です。
+- **実行中の worker の再起動**: `agentRunner` に `{sessionId}` がなくても、フックが実行中のプロセスの会話 ID を報告すると、ボードから再起動できます。ボードは再起動用の枠を確保して ID を一時ファイルに書き、worker の終了を確認してから再開用に保存します。先に停止すると、この方法は使えません。保存済みの ID がある場合は `/clear` 後もその ID を優先します。ランナーのキーを使う場合、既定の再開ランナーは Claude Code 用です（[`agents`](#名前で指定するエージェントagents) の組み込みの `codex` と `agy` は専用の再開コマンドを持ちます）。Codex では `agentResumeRunner` に `codex resume {sessionId} {prompt}` を指定してください。同じエージェントの単一のコマンドを使います。Codex では `resume` または `exec resume` の直後に `{sessionId}` を置き、オプションはその後に指定します。Claude Code では `--resume {sessionId}` を使います。hub の再起動には引き続き保存済みの ID が必要です。
 - **生存監視**: 稼働中の hub は1分ごとおよび終了時にハートビートファイル（`sessions/<slug>.alive`）を更新します。これにより、予期せず終了したプロセスが稼働中と誤認されるのを防ぎます。
 
 ### Antigravity CLI（`agy`）で worker を動かす
@@ -126,8 +185,8 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
   ```
 
 - `--mode auto` を使うには個人アカウントと対応 OS サンドボックスが必要です。Business / Enterprise アカウントや OS サンドボックスが使えない環境では、確認を求める通常モードにフォールバックします。こうした環境で無人のまま動かしたい場合は、代替として `agy --dangerously-skip-permissions -i {prompt}` を使ってください（すべてのツール実行を無条件で承認します）。
-- `agy` は起動時の `--session-id` 指定に対応していないため、`{sessionId}` を使う `agentResumeRunner`（`adj work --resume` / `adj worker --resume`）は利用できません。
-- フック連携が入るまで（[#520](https://github.com/syarihu/agent-adjutant/issues/520)）、`agy` の worker は `adj agent-sessions` に行を持ちません。許可プロンプトで止まったときは tmux の画面読み取りを通じてボード上に表示されますが、確認待ちの通知は送られません。
+- `agy` は起動時の `--session-id` 指定に対応していないため、会話 ID はフック（`adj setup agy`）の報告でだけ分かります。`"agentResumeRunner": "agy --mode auto --conversation {sessionId} -i {prompt}"` を指定すると、実行中の worker をボードから再起動できます。
+- `adj setup agy` を実行すると、`agy` の worker は `adj agent-sessions` に行を持ちます。ツール実行の確認待ち、モデル、コンテキスト使用率は、statusLine スクリプトから `adj hook agy --status-line` にもパイプしている場合に報告されます。
 
 ---
 

@@ -1,6 +1,7 @@
 use super::{saved_worker_session, worker_worktree};
+use crate::kernel::agents::{self, Role};
 use crate::kernel::{identity, runner};
-use crate::lifecycle::{Hooks, agent_hooks_for, resume_template};
+use crate::lifecycle::{Hooks, agent_hooks_for, resume_command_for};
 use crate::registry::{self, Context, SavedSession, agent_env, context_as, context_of};
 use std::path::PathBuf;
 
@@ -55,6 +56,12 @@ pub struct Launch {
 /// This is the deciding half: nothing is registered. When a worker is already running here
 /// it gives back the slot `adj work` marked and returns `Running`, saying nothing.
 pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
+    plan_launch_as(request, agents::DEFAULT_AGENT)
+}
+
+/// `plan_launch`, with the agent of the registry a fresh start is for. A resume follows what
+/// the session was started on, and so does a role the runner keys decide.
+pub fn plan_launch_as(request: &WorkerRequest, agent: &str) -> Result<Planned, String> {
     // A blank model means none was chosen, so a resume falls back to the saved one.
     let requested = request.model.as_deref().filter(|m| !m.trim().is_empty());
     if let Some(m) = requested {
@@ -109,54 +116,57 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
         .unwrap_or("")
         .to_string();
     let prompt = request.prompt.as_deref();
-    // The hook settings are a file, not a record: written on a dry run too, and the same
-    // bytes every time for one binary.
-    let (configured, default, config_key) = match &resumed {
-        Some(_) => (
-            resume_template(
-                ctx.settings.agent_resume_runner.as_deref(),
-                "agentResumeRunner",
-            )?,
-            runner::DEFAULT_AGENT_RESUME_RUNNER,
-            "agentResumeRunner",
-        ),
-        None => (
-            ctx.settings.agent_runner.as_deref(),
-            runner::DEFAULT_AGENT_RUNNER,
-            "agentRunner",
-        ),
+    let (command, agent_name) = match &resumed {
+        Some(saved) => {
+            let name = saved.agent_name();
+            let command =
+                resume_command_for(&ctx.settings, Role::Worker, saved.named_as().as_ref())?;
+            if name.is_none() {
+                super::resume::check_saved_runner(
+                    saved,
+                    ctx.settings.agent_resume_runner.as_deref(),
+                )?;
+            }
+            (command, name.map(str::to_string))
+        }
+        None => {
+            let command = agents::start_command(&ctx.settings, Role::Worker, agent)?;
+            let name = command.name.clone();
+            (command, name)
+        }
     };
-    if let Some(saved) = &resumed {
-        super::resume::check_saved_runner(saved, configured)?;
-    }
-    let template = configured.unwrap_or(default);
 
     let is_explicit = requested.is_some();
-    let candidate = requested
+    let chosen = requested
         .map(str::to_string)
         .or_else(|| resumed.as_ref().and_then(|saved| saved.model.clone()));
+    // The model of the registry entry, when nothing chose one.
+    let is_default = chosen.is_none();
+    let candidate = chosen.or_else(|| command.model.clone());
 
     let mut model_to_pass: Option<String> = None;
     let mut launch_model: Option<String> = None;
     let mut model_note: Option<String> = None;
+    let key = &command.key;
 
     if let Some(m) = candidate {
         if !is_explicit && let Err(err) = runner::check_model(&m) {
             model_note = Some(format!("the saved model {m} is not passed: {err}"));
             launch_model = Some(m);
         } else {
-            match runner::model_slot(template) {
+            match command.model_slot() {
                 runner::ModelSlot::Placeholder | runner::ModelSlot::Appended => {
                     model_to_pass = Some(m.clone());
                     launch_model = Some(m);
                 }
                 runner::ModelSlot::Refused(reason) => {
                     if is_explicit {
-                        return Err(format!("{config_key} {reason}"));
+                        return Err(format!("{key} {reason}"));
+                    } else if is_default {
+                        model_note = Some(format!("the model {m} is not passed: {key} {reason}"));
                     } else {
-                        model_note = Some(format!(
-                            "the saved model {m} is not passed: {config_key} {reason}"
-                        ));
+                        model_note =
+                            Some(format!("the saved model {m} is not passed: {key} {reason}"));
                         launch_model = Some(m);
                     }
                 }
@@ -164,48 +174,33 @@ pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
         }
     }
 
-    let hooks = agent_hooks_for(&ctx.state, template);
+    let hooks = agent_hooks_for(&ctx.state, &command);
     let settings = hooks.path().map(|path| path.to_string_lossy());
     let settings = settings.as_deref();
-    let mut started_on = registry::StartedOn::from_runner(template);
+    let mut started_on =
+        registry::StartedOn::from_command(&command, &command.template, agent_name.as_deref());
     let prompt = started_on.launch_prompt(prompt.unwrap_or(if resumed.is_some() {
         runner::WORKER_RESUME_PROMPT
     } else {
         runner::WORKER_STARTUP_PROMPT
     }))?;
-    let (command, fresh_session) = match &resumed {
-        Some(saved) => {
-            let command = runner::worker_resume_command(
-                configured,
-                &agent_env(&ctx),
-                &saved.session_id,
-                &prompt,
-                &worktree_text,
-                &title,
-                settings,
-                model_to_pass.as_deref(),
-            );
-            (command, None)
-        }
+    let (session, fresh_session) = match &resumed {
+        Some(saved) => (saved.session_id.clone(), None),
         None => {
             let session = registry::new_session_id()?;
-            let command = runner::worker_command(
-                configured,
-                &agent_env(&ctx),
-                &session,
-                &prompt,
-                &worktree_text,
-                &title,
-                settings,
-                model_to_pass.as_deref(),
-            );
-            let records = runner::records_session(
-                ctx.settings.agent_runner.as_deref(),
-                runner::DEFAULT_AGENT_RUNNER,
-            );
-            (command, records.then_some(session))
+            let records = command.records_session();
+            (session.clone(), records.then_some(session))
         }
     };
+    let command = command.worker_line(
+        &agent_env(&ctx),
+        &session,
+        &prompt,
+        &worktree_text,
+        &title,
+        settings,
+        model_to_pass.as_deref(),
+    );
 
     Ok(Planned::Launch(Box::new(Launch {
         ctx,

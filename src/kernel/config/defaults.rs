@@ -64,7 +64,7 @@ pub const DEFAULT_WORKTREE_NAME: &str = "{issuekey-lowercase}-{issue}";
 
 /// Keys that configure *the machine*, not the work. They are resolved into `Settings` and
 /// kept out of the per-repo config so there is only ever one copy of each.
-pub(super) const SETTING_KEYS: [&str; 21] = [
+pub(super) const SETTING_KEYS: [&str; 22] = [
     "terminal",
     "notification",
     "agentRunner",
@@ -110,6 +110,9 @@ pub(super) const SETTING_KEYS: [&str; 21] = [
     // Which language the person reads what agents write for the board in. About the person at
     // this machine, not the repository's work, which keeps its own conventions.
     "language",
+    // The agents there are to start, by name. About what is installed and signed in on this
+    // machine, like the runners above.
+    "agents",
 ];
 
 /// How long a worker may sit in one phase before the board calls it stuck, when nothing is

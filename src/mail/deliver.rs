@@ -1,6 +1,7 @@
 use super::*;
 use crate::infra::notify;
 use crate::infra::terminal::{self, Wake};
+use crate::kernel::agents::{Role, configured_runner};
 use crate::kernel::config::Settings;
 
 /// What a message came to, given whether anyone was there to read it, whether it called for a
@@ -63,18 +64,18 @@ pub(crate) fn keep_seen_screen(
 
 /// What a wake in one direction is made with: the hook, the built-in line, the runner whose
 /// screen is read.
-fn wake_settings(settings: &Settings, to_hub: bool) -> (&Wake, &'static str, Option<&str>) {
+fn wake_settings(settings: &Settings, to_hub: bool) -> (&Wake, &'static str, Option<String>) {
     if to_hub {
         (
             &settings.hub_wake,
             terminal::HUB_WAKE_LINE,
-            settings.hub_runner.as_deref(),
+            configured_runner(settings, Role::Hub),
         )
     } else {
         (
             &settings.worker_wake,
             terminal::WORKER_WAKE_LINE,
-            settings.agent_runner.as_deref(),
+            configured_runner(settings, Role::Worker),
         )
     }
 }
@@ -85,7 +86,7 @@ pub fn wake_looks_at_screen(settings: &Settings, to_hub: bool) -> bool {
     !wake.hook.is_off()
         && wake.hook.template().is_none()
         && settings.terminal.is_tmux()
-        && look_before_typing(wake_agent(runner)).is_some()
+        && look_before_typing(wake_agent(runner.as_deref())).is_some()
 }
 
 /// Leave a message for the hub, poke its tab if needed, and tell the person.
@@ -170,7 +171,7 @@ pub fn wake_hub(ctx: &Context, subject: &str) -> Option<Result<terminal::Perform
                 pid,
                 subject,
                 default_line,
-                look_before_typing(wake_agent(runner)),
+                look_before_typing(wake_agent(runner.as_deref())),
                 false,
             )
             .map(|done| keep_seen_screen(&ctx.state, pid, done))
@@ -318,7 +319,7 @@ pub fn wake_worker(
                     pid,
                     subject,
                     default_line,
-                    look_before_typing(wake_agent(runner)),
+                    look_before_typing(wake_agent(runner.as_deref())),
                     false,
                 )
                 .map(|done| keep_seen_screen(&ctx.state, pid, done)),

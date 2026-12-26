@@ -545,9 +545,7 @@ pub(crate) fn wake_agent(runner: Option<&str>) -> crate::infra::agent::Agent {
     };
     // The program the line runs, past `env` and `KEY=VALUE` words: a runner is often written
     // `env CLAUDE_CONFIG_DIR=… claude --resume {sessionId}`.
-    match crate::kernel::runner::agent_from_runner(runner).as_str() {
-        "claude" => Agent::Claude,
-        "agy" => Agent::Agy,
-        _ => Agent::Generic,
-    }
+    crate::kernel::agents::program(&crate::kernel::runner::agent_from_runner(runner))
+        .and_then(|program| program.screen)
+        .unwrap_or(Agent::Generic)
 }

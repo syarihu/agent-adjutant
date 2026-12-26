@@ -10,6 +10,7 @@ use super::args::ReviewEngineArgs;
 use crate::infra::agent::Agent;
 use crate::infra::env::CODEX_HOME_ENV;
 use crate::infra::paths::{codex_home_from, home_dir};
+use crate::kernel::agents::{Role, configured_runner};
 use crate::kernel::config::ReviewTuning;
 use crate::kernel::prompts::resolve_agent;
 use crate::kernel::runner::agent_from_runner;
@@ -123,7 +124,9 @@ fn tuning_note(tuning: &ReviewTuning) -> String {
 pub fn run(args: &ReviewEngineArgs) -> Result<(), String> {
     let ctx = crate::registry::context_without_hub(args.repo.as_deref())?;
     let setting = &ctx.settings.review_engine;
-    let runner_agent = ctx.settings.agent_runner.as_deref().map(agent_from_runner);
+    let runner_agent = configured_runner(&ctx.settings, Role::Worker)
+        .as_deref()
+        .map(agent_from_runner);
     let worker_agent = resolve_agent(args.agent.as_deref(), None, runner_agent.as_deref());
 
     let config_dir = crate::infra::paths::claude_config_dir();

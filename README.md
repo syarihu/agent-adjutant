@@ -248,6 +248,7 @@ Configuration lives at `~/.config/adjutant/config.json` (`$XDG_CONFIG_HOME` and 
 | Key | Default | Description |
 | --- | --- | --- |
 | `terminal.preset` | `"tmux"` | The built-in tmux backend is the default and needs tmux installed. `"iterm2"` selects the iTerm2 backend (macOS only) |
+| `agents` | `claude`, `codex`, `agy` | Coding agents by name: their commands, default model and extra arguments. Sessions start as `claude` for now (see [Configuration](docs/configuration.md#agents-by-name-agents)) |
 | `agentRunner` | `claude ...` | Command template used to start worker agents |
 | `hubRunner` | `claude ...` | Command template used to start repository hubs |
 | `reviewerRunner` | `claude ...` | Command template used to start sandboxed PR readers (AI 下読み) |

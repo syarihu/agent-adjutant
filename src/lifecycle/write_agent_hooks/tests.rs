@@ -76,11 +76,11 @@ fn a_relative_path_is_refused_rather_than_written() {
 fn a_runner_that_wants_no_hooks_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        agent_hooks_for(dir.path(), "codex exec {prompt}"),
+        agent_hooks_for(dir.path(), &legacy("codex exec {prompt}")),
         Hooks::NotWanted
     );
     assert_eq!(
-        agent_hooks_for(dir.path(), "claude --settings x {prompt}"),
+        agent_hooks_for(dir.path(), &legacy("claude --settings x {prompt}")),
         Hooks::NotWanted
     );
     assert!(!dir.path().join("agent-hooks").exists());
@@ -89,7 +89,7 @@ fn a_runner_that_wants_no_hooks_writes_nothing() {
 #[test]
 fn a_claude_runner_gets_the_file_of_this_binary() {
     let dir = tempfile::tempdir().unwrap();
-    let Hooks::Injected(path) = agent_hooks_for(dir.path(), "claude {prompt}") else {
+    let Hooks::Injected(path) = agent_hooks_for(dir.path(), &legacy("claude {prompt}")) else {
         panic!("not injected");
     };
     let exe = std::env::current_exe().unwrap();
@@ -97,4 +97,8 @@ fn a_claude_runner_gets_the_file_of_this_binary() {
         binary_of(&read_json(&path).unwrap()).as_deref(),
         exe.to_str()
     );
+}
+
+fn legacy(template: &str) -> crate::kernel::runner::AgentCommand {
+    crate::kernel::runner::AgentCommand::legacy(template, "agentRunner")
 }

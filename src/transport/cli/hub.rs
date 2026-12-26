@@ -1,5 +1,7 @@
 use super::args::{HubArgs, HubCloseArgs, HubStopArgs};
+use super::worker::say_agent_problems;
 use super::*;
+use crate::kernel::agents::Role;
 use crate::lifecycle::Hooks;
 use crate::lifecycle::hub::{
     AutoResume, Claimed, HubRequest, Planned, Skip, TabOutcome, claim_launch, ensure_home,
@@ -117,11 +119,11 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
              adj hub --tab starts it in the tmux session instead"
         );
     }
-    match launch.auto {
+    match &launch.auto {
         Some(AutoResume::Resuming { ended_secs_ago }) => eprintln!(
             "adjutant: resuming the session that ended {} ago (within hubAutoResumeHours); \
              `adj hub --new` starts a fresh one instead",
-            ago(ended_secs_ago)
+            ago(*ended_secs_ago)
         ),
         Some(AutoResume::Skipped(Skip::ResumeTemplateHasNoSessionId)) => eprintln!(
             "adjutant: not resuming the last session: hubResumeRunner has no {{sessionId}}"
@@ -130,6 +132,9 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
             "adjutant: not resuming the last session: hubRunner is your own and hubResumeRunner \
              is not set, so the built-in one would reopen it"
         ),
+        Some(AutoResume::Skipped(Skip::Unresumable(why))) => {
+            eprintln!("adjutant: not resuming the last session: {why}")
+        }
         None => {}
     }
     if let Hooks::Skipped(why) = &launch.hooks {
@@ -140,6 +145,9 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
         println!("{}", launch.command);
         return Ok(());
     }
+
+    // Before the agent takes over the terminal. A hub that is already running returned above.
+    say_agent_problems(&ctx.settings, Role::Hub, launch.checked.clone(), dry_run);
 
     // Only past the dry run: claiming the record is a write, and a dry run that cleared a
     // live hub's registration would make that hub permanently unreachable — nothing then

@@ -2,6 +2,7 @@
 //! the runner and the brief.
 
 pub mod agent_hooks;
+pub mod agents;
 pub mod brief;
 pub mod config;
 pub mod identity;

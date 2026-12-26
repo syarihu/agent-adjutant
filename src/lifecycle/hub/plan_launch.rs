@@ -1,6 +1,7 @@
 use super::{HubStart, asked_session, hub_env, own_hub_runner_refusal};
-use crate::kernel::runner;
-use crate::lifecycle::{Hooks, agent_hooks_for, resume_template};
+use crate::kernel::agents::{self, Role};
+use crate::kernel::runner::{self, AgentCommand};
+use crate::lifecycle::{Hooks, agent_hooks_for, resume_command_for};
 use crate::registry::{self, Context};
 
 /// What `adj hub` was asked to start.
@@ -13,6 +14,8 @@ pub struct HubRequest {
 
 /// What starting the hub came to.
 #[derive(Debug)]
+// One is made per start and matched at once, so the size of the larger one costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum Planned {
     Running(registry::HubStatus),
     Launch(Launch),
@@ -30,20 +33,25 @@ pub struct Launch {
     pub hooks: Hooks,
     /// The agent and runner template this hub is launched from.
     pub started_on: registry::StartedOn,
+    /// What the line was made from, with what was typed after `--` among its arguments: for the
+    /// check of what the agent is missing.
+    pub checked: AgentCommand,
 }
 
 /// What a plain `adj hub` made of the session it had, for the caller to say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutoResume {
     Resuming { ended_secs_ago: i64 },
     Skipped(Skip),
 }
 
 /// Why a plain `adj hub` did not come back to a session that ended recently enough.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Skip {
     ResumeTemplateHasNoSessionId,
     OwnRunner,
+    /// The agent the session was started as cannot reopen it; why.
+    Unresumable(String),
 }
 
 /// What starting the hub `ctx` addresses comes to — already running, or the line to run and
@@ -60,6 +68,12 @@ pub enum Skip {
 /// environment variable rather than resolved here, because the thing that reads it is the
 /// hub's procedure, which asks `adjutant_config` for the *resolved* settings.
 pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, String> {
+    plan_launch_as(ctx, request, agents::DEFAULT_AGENT)
+}
+
+/// `plan_launch`, with the agent of the registry a fresh start is for. A resume follows what
+/// the session was started on, and so does a role the runner keys decide.
+pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Result<Planned, String> {
     // Asked before the command is even built, so the common "it is already up" case costs
     // nothing. It is not what *enforces* one hub per repository — `claim_launch` is.
     let status = registry::hub_status(&ctx.state, &ctx.repo.slug, &ctx.repo.hub_name);
@@ -81,11 +95,18 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
         Some(saved) => saved.session_id.clone(),
         None => registry::new_session_id()?,
     };
-    let records = resumed.is_some()
-        || runner::records_session(
-            ctx.settings.hub_runner.as_deref(),
-            runner::DEFAULT_HUB_RUNNER,
-        );
+    let (agent_command, agent_name) = match &resumed {
+        Some(saved) => {
+            let command = resume_command_for(&ctx.settings, Role::Hub, saved.named_as().as_ref())?;
+            (command, saved.agent_name().map(str::to_string))
+        }
+        None => {
+            let command = agents::start_command(&ctx.settings, Role::Hub, agent)?;
+            let name = command.name.clone();
+            (command, name)
+        }
+    };
+    let records = resumed.is_some() || agent_command.records_session();
     let mut env = hub_env(ctx, request.dashboard);
     // The session this hub runs as, for the MCP server the agent is about to start: it is
     // what keeps `lastAlive` current, and what the next plain `adj hub` reads to decide
@@ -109,17 +130,7 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
     }
     // The hook settings are a file, not a record: written on a dry run too, and the same
     // bytes every time for one binary.
-    let (template, default) = match &resumed {
-        Some(_) => (
-            resume_template(ctx.settings.hub_resume_runner.as_deref(), "hubResumeRunner")?,
-            runner::DEFAULT_HUB_RESUME_RUNNER,
-        ),
-        None => (
-            ctx.settings.hub_runner.as_deref(),
-            runner::DEFAULT_HUB_RUNNER,
-        ),
-    };
-    let hooks = agent_hooks_for(&ctx.state, template.unwrap_or(default));
+    let hooks = agent_hooks_for(&ctx.state, &agent_command);
     let settings = hooks.path().map(|path| path.to_string_lossy());
     let settings = settings.as_deref();
     let (startup_prompt, resume_prompt) = match ctx.repo.is_review() {
@@ -129,37 +140,50 @@ pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, Strin
         ),
         false => (runner::HUB_STARTUP_PROMPT, runner::HUB_RESUME_PROMPT),
     };
-    let mut started_on = registry::StartedOn::from_runner(template.unwrap_or(default));
+    // The model saved with the session, then the entry's; one the command cannot take is
+    // said by the config's warnings and left out.
+    let model = resumed
+        .as_ref()
+        .and_then(|saved| saved.model.clone())
+        .or_else(|| agent_command.model.clone())
+        .filter(|_| agent_command.name.is_some())
+        .filter(|m| runner::check_model(m).is_ok())
+        .filter(|_| !matches!(agent_command.model_slot(), runner::ModelSlot::Refused(_)));
+    let mut started_on = registry::StartedOn::from_command(
+        &agent_command,
+        &agent_command.template_with_model(model.as_deref()),
+        agent_name.as_deref(),
+    );
+    // Saved with a fresh session, so that a resume runs on it whatever the entry says by then.
+    // One written into the command, or typed after `--`, counts as well: the last one is used.
+    if resumed.is_none() && agent_command.name.is_some() {
+        let typed = crate::infra::template::sh_join(&request.extra);
+        started_on.model = runner::model_from_runner(&format!("{} {typed}", started_on.runner))
+            .or_else(|| model.clone());
+    }
     let prompt = started_on.launch_prompt(if resumed.is_some() {
         resume_prompt
     } else {
         startup_prompt
     })?;
-    let mut command = match &resumed {
-        Some(_) => runner::hub_resume_command(
-            template,
-            &env,
-            &ctx.repo.hub_name,
-            &session,
-            &prompt,
-            settings,
-        ),
-        None => runner::hub_command(
-            template,
-            &env,
-            &ctx.repo.hub_name,
-            &session,
-            &prompt,
-            settings,
-        ),
-    };
+    let mut command = agent_command.hub_line(
+        &env,
+        &ctx.repo.hub_name,
+        &session,
+        &prompt,
+        settings,
+        model.as_deref(),
+    );
     if !request.extra.is_empty() {
         command = format!(
             "{command} {}",
             crate::infra::template::sh_join(&request.extra)
         );
     }
+    let mut checked = agent_command;
+    checked.args.extend(request.extra.iter().cloned());
     Ok(Planned::Launch(Launch {
+        checked,
         command,
         session,
         resumed,
@@ -195,16 +219,18 @@ fn recent_hub_session(ctx: &Context) -> (Option<registry::SavedSession>, Option<
     }
     // A resume template that cannot be told the session would make this refuse, and a
     // refusal is the wrong answer to a command that was not asked to resume anything.
-    if resume_template(ctx.settings.hub_resume_runner.as_deref(), "hubResumeRunner").is_err() {
-        return (
-            None,
-            Some(AutoResume::Skipped(Skip::ResumeTemplateHasNoSessionId)),
-        );
+    let named = saved.named_as();
+    if let Err(why) = resume_command_for(&ctx.settings, Role::Hub, named.as_ref()) {
+        let skip = match named {
+            Some(_) => Skip::Unresumable(why),
+            None => Skip::ResumeTemplateHasNoSessionId,
+        };
+        return (None, Some(AutoResume::Skipped(skip)));
     }
     // A hub started by a runner of its own would be reopened by the built-in one — without
     // whatever that runner added, or as another agent entirely. Asked for outright, that is
     // the person's call and `--resume` makes it; uninvited, it is not.
-    if own_hub_runner_refusal(&ctx.settings).is_some() {
+    if named.is_none() && own_hub_runner_refusal(&ctx.settings).is_some() {
         return (None, Some(AutoResume::Skipped(Skip::OwnRunner)));
     }
     (

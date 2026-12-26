@@ -1,9 +1,11 @@
 use std::time::Duration;
 
 use crate::infra::paths::exe_path;
+use crate::kernel::agents::{self, Role};
 use crate::kernel::config::Settings;
-use crate::kernel::runner;
+use crate::kernel::runner::{self, AgentCommand};
 use crate::registry;
+use crate::registry::NamedAs;
 
 // ── spawn / focus / close / work / ide ───────────────────────────────
 
@@ -109,6 +111,61 @@ pub fn resume_template<'a>(
         )),
         other => Ok(other),
     }
+}
+
+/// What reopens a session of `role` that was started as `named`.
+///
+/// Without a name the session was started from the runner keys and is reopened by them, or by
+/// the built-in runner. With one it follows the registry, except that the default agent keeps a
+/// resume runner of one's own, which was how its sessions were reopened before it had a name.
+/// Neither can reopen it when it now runs another program than the session was started on.
+pub fn resume_command_for(
+    settings: &Settings,
+    role: Role,
+    named: Option<&NamedAs>,
+) -> Result<AgentCommand, String> {
+    let (configured, default) = match role {
+        Role::Worker => (
+            settings.agent_resume_runner.as_deref(),
+            runner::DEFAULT_AGENT_RESUME_RUNNER,
+        ),
+        Role::Hub => (
+            settings.hub_resume_runner.as_deref(),
+            runner::DEFAULT_HUB_RESUME_RUNNER,
+        ),
+    };
+    let key = role.legacy_keys()[1];
+    if let Some(named) = named {
+        let name = named.name.as_str();
+        let own = configured.filter(|template| {
+            // A program that chooses its own id is positively another agent than claude.
+            name == agents::DEFAULT_AGENT
+                && !agents::program_of_process(&runner::registry_program(template))
+                    .is_some_and(|program| program.id_from_hooks)
+        });
+        let command = match own {
+            Some(template) => {
+                resume_template(Some(template), key)?;
+                AgentCommand::legacy(template, key)
+            }
+            None => agents::registry_resume_command(settings, role, name)?,
+        };
+        // A wrapper is taken at its word: only two programs that are both known differ.
+        let started = named.program.as_deref();
+        if let Some(started) = started.and_then(agents::program_of_process)
+            && let Some(opens) = agents::program_of_process(&command.program())
+            && started.name != opens.name
+        {
+            return Err(format!(
+                "{name} cannot be resumed: the session was started on {}, and {} now reopens \
+                 with {}",
+                started.name, command.key, opens.name
+            ));
+        }
+        return Ok(command);
+    }
+    let template = resume_template(configured, key)?.unwrap_or(default);
+    Ok(AgentCommand::legacy(template, key))
 }
 
 /// How long to wait for a closed tab's worker to actually be gone, and how often to look.
