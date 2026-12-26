@@ -1,6 +1,6 @@
 /* ── The desktop app (app/src-tauri): translucent surfaces over the window's background ──
    Everything here is scoped to `[data-shell="app"]`, which only the app stamps on <html> (its init script), so a browser
-   renders none of it. `--app-alpha` (1 = opaque) is the app's own setting: the opacity slider in the display settings
+   renders none of it. `--app-alpha` (1 = opaque) is the app's own setting: the opacity slider in the settings
    (app-appearance.js). Behind the page the window has the macOS material (blurred) or no effect at all, as chosen there.
 
    The window is painted once: `body` fills it with the page's surface mixed down to `--app-alpha`, and nothing that fills
@@ -141,7 +141,7 @@
 }
 [data-shell="app"] body:has(> dialog:modal) > :not(dialog):not([popover]) { filter: blur(4px); }
 
-/* The display settings' row for the app's opacity (app-appearance.js): the slider takes the room between the label and
+/* The settings' row for the app's opacity (app-appearance.js): the slider takes the room between the label and
    the value. The section itself is hidden in a browser. */
 [data-shell="app"] #display-app .app-opacity { display: flex; align-items: center; gap: 8px; }
 [data-shell="app"] #display-app .app-opacity input[type="range"] { flex: 1; }

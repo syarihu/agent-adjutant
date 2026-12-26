@@ -132,6 +132,10 @@ Pull requests waiting on your review are read the same way. The comments you cho
 
 ![The stages in the list layout, with a task on every stage](docs/images/board-boards-list.gif)
 
+### Settings with ⌘,
+
+The rail's 「設定」 button, or ⌘, (Ctrl+, outside macOS), opens the board's settings: the theme, desktop notifications, personas and chat, review requests, and in the desktop app the window. The shortcut also works from a session terminal and a text field, and the desktop app has it in its menu as 「設定…」. A browser may keep the key for itself; use the button then.
+
 ### Find a session with ⌘K
 
 ⌘K (Ctrl+K outside macOS) opens a search over the sessions, with the ones waiting for your answer first. Type to narrow them by title, key, branch or repository, and press Enter to open one.
@@ -148,9 +152,9 @@ On macOS the board can also run in its own window, with native notifications and
 
 ### Names and a character for each session (persona mode)
 
-Persona mode gives each hub and worker a name and an icon, and a set of your own can also give each one a character to talk in when it chats with you. Switch it on with `adj personas on` or in the board's display settings.
+Persona mode gives each hub and worker a name and an icon, and a set of your own can also give each one a character to talk in when it chats with you. Switch it on with `adj personas on` or in the board's settings.
 
-Display settings also have an experimental, browser-only toggle that, for a session whose persona has a character, shows a chat view in place of the terminal, showing the conversation and sending messages (with your own messages optionally shown under your `gh` GitHub account and avatar), while questions and permission prompts stay in the terminal.
+The board's settings also have an experimental, browser-only toggle that, for a session whose persona has a character, shows a chat view in place of the terminal, showing the conversation and sending messages (with your own messages optionally shown under your `gh` GitHub account and avatar), while questions and permission prompts stay in the terminal.
 The chat view also shows what the hub and its workers sent each other, in time order, as messages with the sender's name and icon; a worker's chat view shows its own side. A sender with a character can add a short line in it (`--chat-line`). The bubble holds only a mention of the receiver and that line (the subject when there is none), and pressing the mention opens a popover with the kind, the task, the subject and the full message. The line is for display only, and nothing decides by it.
 Pin a message to save its text in this browser until you unpin it or clear site data. The pin icon on the right lists this session’s pins. Select one to jump to it while it is still in the chat history. To remove pins from a conversation you can no longer open, use the panel’s management button and select its conversation ID on the same board. When chat is closed, the pin icon opens the conversation selector directly.
 
@@ -214,7 +218,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | `adj worktree add --pr <n\|URL> [--path …]` | Take over an open PR (opened on another machine, say): check out its own branch, with that branch on `origin` as upstream; the worker pushes to it by name. Forks, merged and closed PRs are refused. A task on such a worktree is merged by the person only, whatever `merge` and `autopilot` say |
 | `adj worktree ls [--repo …] [--json]` | List linked worktrees (leaving out the main checkout) with their tasks and removable state |
 | `adj worktree rm --path <p> [--branch <b>]` | Safely remove a worktree and close any running session; refuses if uncommitted, untracked, or unpushed work would be lost |
-| `adj personas [on\|off] [--json]` | Who is who while persona mode is on (the names adjutant gave the hub and its workers; also `adjutant_personas`). `on` / `off` switch the mode for the whole machine, as the toggle in the board's display settings does |
+| `adj personas [on\|off] [--json]` | Who is who while persona mode is on (the names adjutant gave the hub and its workers; also `adjutant_personas`). `on` / `off` switch the mode for the whole machine, as the toggle in the board's settings does |
 | `adj emulator ls [--json]`, `launch <avd> [--no-wait] [--timeout <s>]`, `wait <avd> [--timeout <s>] [--json]`, `stop <id>` | List the emulators that run (id, adb serial, AVD) and the AVDs; start an AVD and wait until it has booted (exit 0 `booted`, or `running` where boot could not be confirmed, so read the printed state; 1 refused or failed; 3 still booting at the timeout, default 90 s; `--no-wait` returns 0 once started); wait for one being started; ask one to shut down. Shares its starts with the board |
 | `adj jules prepare --issue <n> \| --id <task>` | Before a Jules task is planned: assign its issue, cut a detached worktree, write the record and print what the planning agent needs (several in one call) |
 | `adj jules hand-over --id <task> [--discard]` | Once its plan is approved: check the planning worktree is clean and detached, start the Jules session, remove the worktree (`--discard`: remove it without a session) |

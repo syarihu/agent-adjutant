@@ -118,7 +118,7 @@ test('othersNewCount counts only the selected organisation\'s new review records
   assert.strictEqual(vm.runInContext('othersNewCount()', ctx), 2);
   ctx.orgScope = scopeOf('acme', ['acme', 'beta']);
   assert.strictEqual(vm.runInContext('othersNewCount()', ctx), 1);
-  // Review requests turned off in the display settings: records read before do not count in the page title.
+  // Review requests turned off in the settings: records read before do not count in the page title.
   ctx.prefs = { useReviews: false };
   assert.strictEqual(vm.runInContext('othersNewCount()', ctx), 0);
   ctx.prefs = { useReviews: true };

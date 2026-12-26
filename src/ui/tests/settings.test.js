@@ -1,0 +1,194 @@
+/* The settings screen (src/ui/settings.js) and the theme (src/ui/core.js, page-head.html), run with `node --test`. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const src = read('settings.js');
+const core = read('core.js');
+const cut = (text, re) => { const m = text.match(re); assert.ok(m, `not found: ${re}`); return m[0]; };
+
+/* The pure half: everything before the drawing. */
+const pure = vm.createContext({ IS_MAC: false });
+vm.runInContext(src.slice(0, src.indexOf('/* ── drawing and keys ── */')), pure);
+const run = code => vm.runInContext(code, pure);
+const plain = v => JSON.parse(JSON.stringify(v));
+
+const key = (over = {}) => ({ type: 'keydown', key: ',', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, keyCode: 188, ...over });
+
+test('the shortcut is Cmd+, on macOS and Ctrl+, elsewhere, with no other modifier', () => {
+  assert.ok(pure.isSettingsShortcut(key({ metaKey: true }), true));
+  assert.ok(pure.isSettingsShortcut(key({ ctrlKey: true }), false));
+  assert.ok(pure.isSettingsShortcut(key({ ctrlKey: true, key: '、' }), false));
+  assert.ok(!pure.isSettingsShortcut(key({ ctrlKey: true }), true));
+  assert.ok(!pure.isSettingsShortcut(key({ metaKey: true }), false));
+  for (const extra of [{ altKey: true }, { shiftKey: true }, { ctrlKey: true }]) assert.ok(!pure.isSettingsShortcut(key({ metaKey: true, ...extra }), true));
+  assert.ok(!pure.isSettingsShortcut(key(), false));
+  assert.ok(!pure.isSettingsShortcut(key({ ctrlKey: true, key: '.' }), false));
+});
+
+test('the shortcut is a keydown outside an IME conversion', () => {
+  assert.ok(!pure.isSettingsShortcut(key({ ctrlKey: true, type: 'keyup' }), false));
+  assert.ok(!pure.isSettingsShortcut(key({ ctrlKey: true, isComposing: true }), false));
+  assert.ok(!pure.isSettingsShortcut(key({ ctrlKey: true, keyCode: 229 }), false));
+});
+
+test('a board served alone has no personas or reviews, and only the app has a window', () => {
+  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: false, app: false })), ['general', 'notify']);
+  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: true, app: false })), ['general', 'notify', 'personas', 'reviews']);
+  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: true, app: true })), ['general', 'notify', 'personas', 'reviews', 'window']);
+});
+
+test('the section asked for wins over the one viewed last, and one that is not there is 全般', () => {
+  const all = ['general', 'notify', 'personas', 'reviews'];
+  assert.strictEqual(pure.settingsSection(undefined, null, all), 'general');
+  assert.strictEqual(pure.settingsSection(undefined, 'notify', all), 'notify');
+  assert.strictEqual(pure.settingsSection('reviews', 'notify', all), 'reviews');
+  assert.strictEqual(pure.settingsSection('window', 'notify', all), 'general');
+  assert.strictEqual(pure.settingsSection('nope', 'notify', all), 'general');
+  assert.strictEqual(pure.settingsSection(undefined, 'window', all), 'general');
+});
+
+test('arrows, Home and End move over the tabs shown', () => {
+  const two = ['general', 'notify'];
+  assert.strictEqual(pure.settingsTabStep('ArrowDown', 'notify', two), 'general');
+  assert.strictEqual(pure.settingsTabStep('ArrowLeft', 'general', two), 'notify');
+  assert.strictEqual(pure.settingsTabStep('Home', 'notify', two), 'general');
+  assert.strictEqual(pure.settingsTabStep('End', 'general', two), 'notify');
+  assert.strictEqual(pure.settingsTabStep('a', 'general', two), null);
+});
+
+test('the focus goes back to the opener, else the dialog beneath, else the rail button', () => {
+  const usable = el => el.ok;
+  const opener = { ok: true }, gone = { ok: false }, beneath = {}, button = {};
+  assert.strictEqual(pure.settingsReturnTarget(opener, beneath, button, usable), opener);
+  assert.strictEqual(pure.settingsReturnTarget(gone, beneath, button, usable), beneath);
+  assert.strictEqual(pure.settingsReturnTarget(gone, null, button, usable), button);
+  assert.strictEqual(pure.settingsReturnTarget(null, null, button, usable), button);
+});
+
+test('whether an element can take the focus back is found by giving it, whatever kind of element it is', () => {
+  const doc = { body: {}, activeElement: null };
+  const ctx = vm.createContext({ document: doc });
+  vm.runInContext(cut(src, /^function settingsTakesFocus[\s\S]*?^}/m), ctx);
+  const taking = { focus() { doc.activeElement = this; } };
+  assert.strictEqual(ctx.settingsTakesFocus(taking), true);
+  assert.strictEqual(ctx.settingsTakesFocus({ focus() {} }), false, 'gone, hidden, disabled or inert');
+  assert.strictEqual(ctx.settingsTakesFocus(doc.body), false);
+  // Already back where it was: it is not given again.
+  assert.strictEqual(ctx.settingsTakesFocus(Object.assign(taking, { focus: () => assert.fail('focused again') })), true);
+});
+
+test('Escape in the settings reaches nothing else and closes them, and an IME keeps its own', () => {
+  const inside = {}, body = {}, other = {};
+  const dlg = { open: true, contains: t => t === inside };
+  const press = (over, open = true) => {
+    const taken = { stopped: 0, prevented: 0 };
+    const e = { key: 'Escape', target: inside, keyCode: 27, stopPropagation: () => taken.stopped++, preventDefault: () => taken.prevented++, ...over };
+    return [pure.settingsEscape(e, { ...dlg, open }, [body]), taken.stopped, taken.prevented];
+  };
+  assert.deepStrictEqual(press({}), ['close', 1, 1]);
+  assert.deepStrictEqual(press({ target: body }), ['close', 1, 1]);
+  assert.deepStrictEqual(press({ isComposing: true }), ['ime', 1, 0]);
+  assert.deepStrictEqual(press({ keyCode: 229 }), ['ime', 1, 0]);
+  assert.deepStrictEqual(press({ target: other }), [null, 0, 0]);
+  assert.deepStrictEqual(press({}, false), [null, 0, 0]);
+  assert.deepStrictEqual(press({ key: 'a' }), [null, 0, 0]);
+});
+
+test('opening what is already open keeps the first focus target and the section', () => {
+  const tabs = {}, reads = [];
+  const el = id => (tabs[id] ||= { id, hidden: false, setAttribute() {}, focus() { doc.activeElement = this; }, querySelector: () => ({}) });
+  const dlg = Object.assign(el('settings-dialog'), { open: false, showModal() { this.open = true; }, contains: () => false });
+  el('display-app').hidden = true;
+  const opener = { closest: () => null };
+  const doc = { activeElement: opener, getElementById: el, querySelectorAll: () => [] };
+  const ctx = vm.createContext({ document: doc, multiBoard: true, prefs: {}, drawDisplayDialog() {}, drawNotifyDialog: () => reads.push('notify'), drawPersonasSetting: () => reads.push('personas') });
+  const part = re => cut(src, re);
+  vm.runInContext([
+    part(/^const SETTINGS_SECTIONS = .*$/m), part(/^function settingsAvailable[\s\S]*?^}/m), part(/^function settingsSection\([\s\S]*?^}/m),
+    part(/^const settingsUi = .*$/m), part(/^const settingsEl = .*$/m), part(/^const settingsShown = .*$/m),
+    part(/^function showSettingsSection[\s\S]*?^}/m), part(/^const focusSettingsTab = .*$/m), part(/^function drawSettings[\s\S]*?^}/m),
+    part(/^function openSettings[\s\S]*?^}/m),
+  ].join('\n'), ctx);
+  const state = () => vm.runInContext('[settingsUi.last, settingsUi.opener]', ctx);
+  ctx.openSettings('notify');
+  assert.strictEqual(dlg.open, true);
+  ctx.openSettings();
+  assert.strictEqual(state()[0], 'notify');
+  assert.strictEqual(state()[1], opener);
+  ctx.openSettings('reviews');
+  assert.strictEqual(state()[0], 'reviews');
+  assert.strictEqual(state()[1], opener);
+  // A control inside them has the focus: opening again leaves it there.
+  const radio = { id: 'radio' };
+  dlg.contains = x => x === radio;
+  doc.activeElement = radio;
+  ctx.openSettings();
+  assert.strictEqual(doc.activeElement, radio);
+  // What is kept outside the page is read again each time its section is shown.
+  reads.length = 0;
+  ctx.openSettings('personas');
+  ctx.openSettings('notify');
+  ctx.openSettings('personas');
+  assert.deepStrictEqual(reads, ['personas', 'notify', 'personas']);
+});
+
+test('settings opened before the page knows it serves several boards get the missing sections once it does', () => {
+  let shown = 0;
+  const dlg = { open: true };
+  const ctx = vm.createContext({ settingsEl: () => dlg, showSettingsSection: () => { shown++; } });
+  vm.runInContext(cut(src, /^function settingsBoardsKnown[\s\S]*?^}/m), ctx);
+  ctx.settingsBoardsKnown();
+  assert.strictEqual(shown, 1);
+  dlg.open = false;
+  ctx.settingsBoardsKnown();
+  assert.strictEqual(shown, 1);
+  assert.match(read('main.js'), /await probeBoards\(\);\n.*\n  settingsBoardsKnown\(\);/);
+});
+
+test('without the Notification API the settings say so and nothing throws', () => {
+  const actions = read('actions.js');
+  const els = {};
+  const parkEl = id => (els[id] ||= { textContent: '', hidden: false, checked: false, disabled: false });
+  const prefs = { useReviews: true, notify: { waiting: true, done: false, failed: false, review: false } };
+  const btn = { title: '', getAttribute: () => '設定 (⌘,)' };
+  const ctx = vm.createContext({ window: {}, parkEl, prefs, document: { getElementById: () => btn } });
+  vm.runInContext([cut(actions, /^const NOTIFY_BOXES = .*$/m), cut(actions, /^function drawNotifyDialog[\s\S]*?^}/m), cut(core, /^function updateNotifyButton[\s\S]*?^}/m)].join('\n'), ctx);
+  ctx.drawNotifyDialog();
+  ctx.updateNotifyButton();
+  assert.match(els['notify-permission-text'].textContent, /対応していません/);
+  assert.strictEqual(els['notify-permission-btn'].hidden, true);
+  for (const id of ['notify-waiting', 'notify-done', 'notify-failed', 'notify-review']) assert.strictEqual(els[id].disabled, true);
+  assert.strictEqual(btn.title, '設定 (⌘,)');
+});
+
+test('a text button hidden in the settings is not shown by the display its class sets', () => {
+  assert.match(read('settings.css'), /\.settings-panel \.btn-m3-text\[hidden\] \{ display: none; \}/);
+});
+
+test('only light and dark are kept as a theme; anything else follows the system', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(cut(core, /^const cleanTheme = .*$/m), ctx);
+  const clean = v => vm.runInContext(`cleanTheme(${JSON.stringify(v)})`, ctx);
+  assert.strictEqual(clean('light'), 'light');
+  assert.strictEqual(clean('dark'), 'dark');
+  for (const v of ['system', 'Dark', '', 1, null]) assert.strictEqual(clean(v), undefined);
+});
+
+test('the head script applies the saved theme from the same key core.js writes', () => {
+  const storageKey = cut(core, /^const PREF_KEY = .*$/m).match(/'([^']+)'/)[1];
+  const script = read('page-head.html').match(/<script>([\s\S]*?)<\/script>/)[1];
+  const apply = stored => {
+    const dataset = {};
+    vm.runInContext(script, vm.createContext({
+      localStorage: { getItem: k => (k === storageKey ? stored : null) }, document: { documentElement: { dataset } },
+    }));
+    return dataset.theme;
+  };
+  assert.strictEqual(apply('{"theme":"dark"}'), 'dark');
+  assert.strictEqual(apply('{"theme":"light"}'), 'light');
+  for (const stored of [null, '{}', '{"theme":"blue"}', 'not json', 'null']) assert.strictEqual(apply(stored), undefined);
+});

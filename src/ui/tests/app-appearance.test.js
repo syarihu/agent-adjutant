@@ -1,4 +1,4 @@
-/* The app's window settings in the display settings (src/ui/app-appearance.js), run with `node --test`.
+/* The app's window settings in the board's settings (src/ui/app-appearance.js), run with `node --test`.
    A browser, and an app that does not hand the page its appearance, keep the section hidden; the app shows it, draws
    its values and sends what the person changes to the `set_appearance` command. */
 const test = require('node:test');

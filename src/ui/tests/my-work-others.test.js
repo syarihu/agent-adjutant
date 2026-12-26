@@ -625,29 +625,29 @@ test('hiding finished PRs changes neither the rail\'s count nor 新着', () => {
   assert.ok(!listOf(doc).includes('data-ov-read-all') === (othersNewIds(doc.records, {}).length === 0));
 });
 
-test('othersHiddenHtml names the setting and carries the data-action="display" button', () => {
+test('othersHiddenHtml names the setting and its button opens the settings on レビュー', () => {
   const html = othersHiddenHtml();
   assert.ok(html.includes('レビュー依頼は隠しています'));
-  assert.ok(html.includes('表示の設定'));
+  assert.ok(html.includes('「設定」の「レビュー」'));
   assert.ok(html.includes('レビュー依頼を使う'));
-  assert.ok(html.includes('<button type="button" class="btn-m3-tonal" data-action="display">表示の設定を開く</button>'));
+  assert.ok(html.includes('<button type="button" class="btn-m3-tonal" data-action="settings" data-settings-section="reviews">設定を開く</button>'));
 });
 
-test('page-body.html and main.js wire the display setting button, dialog, and action', () => {
+test('page-body.html and main.js wire the settings button, dialog, and action', () => {
   const bodyHtml = fs.readFileSync(path.join(__dirname, '..', 'page-body.html'), 'utf8');
-  assert.ok(bodyHtml.includes('id="btn-display"'));
-  assert.ok(bodyHtml.includes('data-action="display"'));
-  assert.ok(bodyHtml.includes('id="display-dialog"'));
+  assert.ok(bodyHtml.includes('id="btn-settings"'));
+  assert.ok(bodyHtml.includes('data-action="settings"'));
+  assert.ok(bodyHtml.includes('id="settings-dialog"'));
   assert.ok(bodyHtml.includes('id="display-use-reviews"'));
   assert.ok(bodyHtml.includes('id="notify-review-row"'));
   assert.ok(bodyHtml.includes('id="notify-review-disabled"'));
 
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  assert.ok(mainJs.includes('display: () => openDisplayDialog(),'));
+  assert.ok(mainJs.includes('settings: el => openSettings(el.dataset.settingsSection),'));
   assert.ok(mainJs.includes('applyReviewsPref(false);'));
 });
 
-test('the notification dialog hides the レビュー依頼 row by its hidden attribute, which the label rule would otherwise override', () => {
+test('the notification settings hide the レビュー依頼 row by its hidden attribute, which the label rule would otherwise override', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'my-work.css'), 'utf8');
   assert.match(css, /\.notify-kinds label \{ display: block;/);
   assert.match(css, /\.notify-kinds label\[hidden\] \{ display: none; \}/);

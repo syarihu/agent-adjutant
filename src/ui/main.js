@@ -115,12 +115,6 @@ async function refreshAll(base = BASE) {
 }
 
 
-function toggleTheme() {
-  const cur = document.documentElement.dataset.theme ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  document.documentElement.dataset.theme = cur === 'dark' ? 'light' : 'dark';
-}
-
 /* 「レビュー」 in the rail: the PR shown last opens again while its record is still in the selected organisation's list (else that organisation would be switched back), else the list with nothing selected. */
 function openReviewList() {
   if (view === 'work' && nav.list === 'review') return;
@@ -139,10 +133,8 @@ const ACTIONS = {
   watch: () => watchOpen(),
   'watch-add': () => openWatchDialog(null),
   'rail-toggle': () => { prefs.railHidden = !prefs.railHidden; applyLayout(); },
-  display: () => openDisplayDialog(),
-  notify: () => toggleNotify(),
+  settings: el => openSettings(el.dataset.settingsSection),
   'notify-permission': () => requestNotifyFromDialog(),
-  theme: () => toggleTheme(),
   palette: () => openPalette(),
   // A board served alone: its hub's panel, where its detail (再同期 among it) and its terminal are.
   'own-hub': () => openTaskPanel(HUB_REF + (pageHub()?.id || 'hub'), 'term'),
@@ -170,6 +162,7 @@ async function probeBoards() {
 async function boot() {
   await probeBoards();
   document.body.classList.toggle('single-board', !multiBoard);
+  settingsBoardsKnown();
   // And #task/<id>/<tab>, from before the panel had the tabs: the task's panel on that tab.
   const deepTask = location.hash.match(/^#task\/([^/]+)(?:\/(\w+))?$/);
   // A malformed escape in a hand-edited link would throw here, before the polling below starts,

@@ -1,10 +1,18 @@
 <!DOCTYPE html>
-<!-- No data-theme stamp: the OS preference decides, and the toggle overrides it. -->
+<!-- No data-theme stamp: the OS preference decides, unless a theme was chosen in the settings (the script below, then core.js). -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>adj</title>
+
+<!-- Before the first paint, so a chosen theme does not flash the system's. The key is core.js's PREF_KEY. -->
+<script>
+try {
+  const theme = JSON.parse(localStorage.getItem('adj-board-split'))?.theme;
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+} catch {}
+</script>
 
 <!-- Google Material Symbols Outlined -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200">

@@ -71,7 +71,7 @@
   };
 
   // The app calls this when a page loads and whenever the appearance changes (its menu, or the
-  // board's display settings). `window.__adjAppearance` is what the board's display settings read
+  // board's settings). `window.__adjAppearance` is what the board's settings read
   // (src/ui/app-appearance.js); they hear a change through the `adj-appearance` event.
   window.__adjShell = appearance => {
     window.__adjAppearance = appearance;

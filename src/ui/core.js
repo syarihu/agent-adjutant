@@ -161,6 +161,14 @@ function cleanListCols(v) {
    content-sized default for the rest, and 0 for 親 and 待っているもの when the window is narrow). */
 const listColVars = widths => Object.fromEntries(LIST_COLS.filter(c => widths[c.id] != null).map(c => [`--lc-${c.id}`, `${widths[c.id]}px`]));
 prefs.boardListCols = cleanListCols(prefs.boardListCols);
+// The theme chosen in the settings: 'light' or 'dark', or no key at all to follow the system. page-head.html applies it before the first
+// paint from the same storage key.
+const cleanTheme = v => v === 'light' || v === 'dark' ? v : undefined;
+if (cleanTheme(prefs.theme) === undefined) delete prefs.theme;
+function applyTheme() {
+  const root = document.documentElement;
+  if (prefs.theme) root.dataset.theme = prefs.theme; else delete root.dataset.theme;
+}
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch {} };
 
 /* The list column's toggle: its icon, and its name, which carries the 新着 count its badge shows while the column is hidden (the label
@@ -504,31 +512,23 @@ function notifyKindsText() {
   return on.length ? on.join('・') : 'なし';
 }
 
+/* The notification state is told in the title of the rail's 「設定」 button, after its name and shortcut (its aria-label, set by
+   settings.js). The button is never hidden or relabelled. */
 function updateNotifyButton() {
-  const btn = document.getElementById('btn-notify');
-  if (!btn || !('Notification' in window)) {
-    if (btn) btn.style.display = 'none';
+  const btn = document.getElementById('btn-settings');
+  if (!btn) return;
+  const name = btn.getAttribute('aria-label') || '設定';
+  if (!('Notification' in window)) {
+    btn.title = name;
     return;
   }
-  if (Notification.permission === 'granted') {
-    btn.innerHTML = '<span class="material-symbols-outlined rail-pill" aria-hidden="true">notifications_active</span><span class="rail-lbl">通知ON</span>';
-    btn.title = `デスクトップ通知が有効です（${notifyKindsText()}）。クリックで設定`;
-  } else if (Notification.permission === 'denied') {
-    btn.innerHTML = '<span class="material-symbols-outlined rail-pill" aria-hidden="true">notifications_off</span><span class="rail-lbl">通知OFF</span>';
-    btn.title = 'ブラウザの設定で通知がブロックされています';
-  } else {
-    btn.innerHTML = '<span class="material-symbols-outlined rail-pill" aria-hidden="true">notifications</span><span class="rail-lbl">通知を許可</span>';
-    btn.title = `通知を許可すると、確認待ち・完了・失敗・レビュー依頼のデスクトップ通知を選んで受け取れます（いまは ${notifyKindsText()}）`;
-  }
+  const state = Notification.permission === 'granted' ? `デスクトップ通知は有効です（${notifyKindsText()}）`
+    : Notification.permission === 'denied' ? 'デスクトップ通知はブラウザの設定でブロックされています'
+      : `デスクトップ通知はまだ許可されていません（いまは ${notifyKindsText()}）`;
+  btn.title = `${name}。${state}`;
 }
 
-/* The button opens the settings; the dialog asks the browser's permission and keeps the choice of kinds. */
-function toggleNotify() {
-  if (!('Notification' in window)) return;
-  openNotifyDialog();
-}
-
-/* Ask the browser's permission to notify: the dialog's button. */
+/* Ask the browser's permission to notify: the button in the settings' 通知. */
 async function requestNotifyPermission() {
   if (!('Notification' in window)) return;
   if (Notification.permission === 'default') {
