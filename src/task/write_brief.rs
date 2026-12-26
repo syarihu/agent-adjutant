@@ -66,10 +66,17 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
     }
     // Read from the worktree rather than taken as an argument: it is the branch the worker
     // will be on, and a typed one is a second answer to a question git already has.
-    let branch = crate::infra::git::git(&["symbolic-ref", "-q", "--short", "HEAD"], Some(worktree))
+    // The full ref, stripped here: `--short` answers `heads/<name>` when a tag has the name,
+    // and a push would name a branch of that spelling.
+    let branch = crate::infra::git::git(&["symbolic-ref", "-q", "HEAD"], Some(worktree))
         .ok()
         .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .map(|out| {
+            let full = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            full.strip_prefix("refs/heads/")
+                .map(str::to_string)
+                .unwrap_or(full)
+        })
         .filter(|name| !name.is_empty())
         .ok_or_else(|| {
             format!(
@@ -81,6 +88,9 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
     if base.is_empty() {
         return Err("--base is empty: pass the commit-ish the worktree was cut from, or -".into());
     }
+
+    // What the worktree's branch says about a takeover, whatever the record says.
+    let takeover = crate::kernel::taken_over::read(worktree)?;
 
     // Written once for both kinds of brief. What the person set wins over the hub's guess at
     // it; `-` is "not known", and the worker then falls back to the language the person uses
@@ -123,6 +133,19 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
             if record.executor == Executor::Jules {
                 return Err(format!(
                     "task {id} is handed to Jules: no worker is started, so no brief is written"
+                ));
+            }
+            // A record that took a PR over is briefed only where that PR's branch is.
+            if let Some(marker) = &record.taken_over
+                && !takeover
+                    .as_ref()
+                    .is_some_and(|t| taken_over::same_pr(ctx, &marker.pr, &t.pr))
+            {
+                return Err(format!(
+                    "task {id} took over {}, but {} is not on that PR's branch: make its worktree with `adj worktree add --pr {}`",
+                    marker.pr,
+                    worktree.display(),
+                    marker.pr
                 ));
             }
             // An empty URL is none: `--issue-url ''` stores one.
@@ -216,6 +239,10 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                     .picked_up
                     .as_ref()
                     .is_some_and(|p| p.cleanup_after_draft),
+                taken_over: takeover
+                    .as_ref()
+                    .map(|t| t.pr.clone())
+                    .or_else(|| record.taken_over.as_ref().map(|t| t.pr.clone())),
             })
         }
         BriefOf::Session { instruction } => {
@@ -228,6 +255,7 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                 base: base.to_string(),
                 language,
                 instruction,
+                taken_over: takeover.as_ref().map(|t| t.pr.clone()),
             })
         }
     };

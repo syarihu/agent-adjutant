@@ -386,6 +386,9 @@ fn prepare_one(
             if t.picked_up.is_some() {
                 return Err(task::PICKED_UP_JULES.to_string());
             }
+            if t.taken_over.is_some() {
+                return Err(task::TAKEN_OVER_JULES.to_string());
+            }
             if t.executor != task::Executor::Jules {
                 return Err(format!(
                     "{} is to be implemented by its worker; `adj task update --id {} --executor jules` first",
@@ -440,6 +443,9 @@ fn prepare_one(
             if let Some(t) = existing {
                 if t.picked_up.is_some() {
                     return Err(task::PICKED_UP_JULES.to_string());
+                }
+                if t.taken_over.is_some() {
+                    return Err(task::TAKEN_OVER_JULES.to_string());
                 }
                 if t.executor != task::Executor::Jules {
                     return Err(format!(

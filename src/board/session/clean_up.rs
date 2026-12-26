@@ -347,13 +347,7 @@ pub fn clean_up_worktree(
         return Err(first);
     }
 
-    let deadline = std::time::Instant::now()
-        + std::time::Duration::from_secs(crate::board::view::GIT_CHECK_SECS);
-    let state = crate::kernel::worktree_state::worktree_git_state(
-        Path::new(worktree),
-        base.as_deref(),
-        deadline,
-    );
+    let state = look_at_worktree(&repo.main, worktree, base.as_deref());
     let reasons = loss_reasons(&state);
     if !reasons.is_empty() && !force {
         return Ok(CleanUpExecution::Kept {
@@ -420,13 +414,7 @@ pub fn clean_up_worktree(
     // look and its tab closing has made work the first look did not see, and `branch -D`
     // below would drop it.
     if !force {
-        let again_deadline = std::time::Instant::now()
-            + std::time::Duration::from_secs(crate::board::view::GIT_CHECK_SECS);
-        let again = crate::kernel::worktree_state::worktree_git_state(
-            Path::new(worktree),
-            base.as_deref(),
-            again_deadline,
-        );
+        let again = look_at_worktree(&repo.main, worktree, base.as_deref());
         let reasons = loss_reasons(&again);
         if !reasons.is_empty() {
             return Ok(CleanUpExecution::Kept {
@@ -460,12 +448,25 @@ pub fn clean_up_worktree(
     drop(removing);
     removed?;
 
+    // No state is no look: a directory already gone, or a forced removal git could not read.
+    let loss_free = state.is_some() && loss_reasons(&Ok(state.clone())).is_empty();
+
     // The worker's record, its saved session and its outbox live inside the worktree, so the
     // session is off the board with it; nothing of it is kept in the state directory.
     let branch_name = state
         .as_ref()
         .and_then(|s| s.branch.clone())
         .or(branch_hint);
+    // Read before the branch goes, and its config with it. A read that fails leaves the
+    // stricter ways below.
+    let takeover = branch_name.as_deref().and_then(|name| {
+        crate::kernel::taken_over::read_branch(main, name)
+            .ok()
+            .flatten()
+    });
+    // A branch `adj worktree add --pr` made holds nothing that is only here once the loss
+    // check passed: its commits are on origin or in the PR's ref.
+    let made_for_pr = takeover.as_ref().is_some_and(|t| t.created) && loss_free;
     let branch = match (policy, branch_name) {
         (CleanUpPolicy::Board, Some(name)) => {
             let deleted = delete_branch(&repo.main, &name);
@@ -477,7 +478,7 @@ pub fn clean_up_worktree(
         }
         (CleanUpPolicy::WorktreeRm | CleanUpPolicy::Draft(_), Some(name)) => {
             let is_merged = state.as_ref().and_then(|s| s.merged.merged) == Some(true);
-            if is_merged {
+            if is_merged || made_for_pr {
                 let deleted = delete_branch(&repo.main, &name);
                 Some(CleanUpBranch {
                     name,
@@ -502,6 +503,13 @@ pub fn clean_up_worktree(
         }
         (_, None) => None,
     };
+    // The PR's ref goes with the branch, and stays while the branch does.
+    let branch_gone = branch
+        .as_ref()
+        .is_some_and(|b| b.deleted.is_ok() && b.kept.is_none());
+    let ref_error = takeover
+        .filter(|_| branch_gone)
+        .and_then(|t| crate::kernel::taken_over::drop_pr_ref(main, t.number()).err());
 
     let hooks = crate::kernel::worktree_hooks::run_remove_hooks(
         &ctx.repo.nwo,
@@ -564,6 +572,9 @@ pub fn clean_up_worktree(
     // lookup or write fails is left in the book rather than released: the board's round records it
     // before it sweeps and frees the name.
     let mut warnings = Vec::new();
+    if let Some(e) = ref_error {
+        warnings.push(format!("the PR's ref was not dropped: {e}"));
+    }
     let mut freed: Vec<String> = session_owner.into_iter().collect();
     for (slug, id, owner) in finished_owners {
         let recorded = match registry::machine_task_persona_record(&ctx.state, &owner) {
@@ -603,6 +614,53 @@ pub fn clean_up_worktree(
         hooks,
         warnings,
     }))
+}
+
+/// What the worktree holds, fetching the head of a taken-over PR first when commits look
+/// unpushed: a squash merge that deleted the branch leaves them on no ref but that one. A
+/// fetch that fails leaves the stricter answer.
+fn look_at_worktree(
+    main: &str,
+    worktree: &str,
+    base: Option<&str>,
+) -> Result<Option<GitState>, String> {
+    let look = || {
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(crate::board::view::GIT_CHECK_SECS);
+        crate::kernel::worktree_state::worktree_git_state(Path::new(worktree), base, deadline)
+    };
+    let state = look();
+    let unpushed = loss_reasons(&state)
+        .iter()
+        .any(|loss| matches!(loss, Loss::Unpushed(_)));
+    let Some(branch) = state
+        .as_ref()
+        .ok()
+        .and_then(|s| s.as_ref())
+        .and_then(|s| s.branch.as_deref())
+        .filter(|_| unpushed)
+    else {
+        return state;
+    };
+    let main = Path::new(main);
+    match crate::kernel::taken_over::read_branch(main, branch) {
+        Ok(Some(takeover))
+            if crate::kernel::taken_over::fetch_pr_ref(main, takeover.number()).is_ok() =>
+        {
+            let mut again = look();
+            // The upstream may be a branch made again under the head's name, which the
+            // PR's commits are not on.
+            let deadline = std::time::Instant::now()
+                + std::time::Duration::from_secs(crate::board::view::GIT_CHECK_SECS);
+            let here = crate::kernel::worktree_state::only_here(Path::new(worktree), deadline);
+            if let (Ok(Some(state)), Ok(0)) = (&mut again, here) {
+                state.unpushed.count = 0;
+                state.unpushed.commits.clear();
+            }
+            again
+        }
+        _ => state,
+    }
 }
 
 /// Refusals that prevent worktree removal due to tasks or a starting session.

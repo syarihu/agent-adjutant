@@ -144,10 +144,18 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
     } else {
         ""
     };
+    let taken = match &linked.taken_over {
+        Some(taken) => format!(
+            "This worktree took over the open PR {}: continue it on this branch and do not open \
+             another; the person merges it.\n\n",
+            taken.pr
+        ),
+        None => String::new(),
+    };
     let body = format!(
         "From now on your Task record is {} and your hub is {}. Fetch the core of adj-worker \
          (`adj skill adj-worker`) and follow it from where the work stands, fetching the \
-         sections its index names.\n\n{filing}{}",
+         sections its index names.\n\n{taken}{filing}{}",
         linked.id,
         ctx.repo.hub_name,
         task::render_request(&linked)
@@ -262,6 +270,10 @@ fn take(
                 worktree: Some(existing.worktree.clone()),
                 status: Some(existing.status),
                 note: Some(existing.note.clone()),
+                // Stamped from the worktree, so an undo puts them back with it.
+                pr: Some(existing.pr.clone()),
+                base: Some(existing.base.clone()),
+                taken_over: Some(existing.taken_over.clone()),
                 ..TaskPatch::default()
             };
             Ok(())
@@ -293,4 +305,50 @@ fn make(
     let created = task::create(ctx, new, false)?.task;
     done.push(Done::Created(created.id.clone()));
     Ok(created)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The link's undo puts back what stamping the worktree changed, not only what the link
+    /// wrote itself.
+    #[test]
+    fn an_undone_link_takes_the_takeover_off_again() {
+        let _sandbox = crate::testing::Sandbox::empty();
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path();
+        crate::testing::init_repo(main, "feature");
+        crate::kernel::taken_over::write(
+            main,
+            "feature",
+            &crate::kernel::taken_over::Takeover {
+                pr: "https://github.com/acme/widget/pull/7".to_string(),
+                base: Some("origin/release".to_string()),
+                created: false,
+            },
+        )
+        .unwrap();
+        let repo =
+            crate::kernel::identity::resolve_in(Some(main), Some("acme/widget"), None).unwrap();
+        let ctx = crate::registry::context_of(repo).unwrap();
+        let new = NewTask {
+            title: Some("t".to_string()),
+            ..NewTask::default()
+        };
+        let before = task::create(&ctx, new, false).unwrap().task;
+
+        let mut done = Vec::new();
+        let path = main.to_string_lossy().to_string();
+        let taken = take(&ctx, &path, None, &before.id, &mut done).unwrap();
+        assert!(taken.taken_over.is_some());
+        assert_eq!(taken.base.as_deref(), Some("origin/release"));
+
+        undo(&ctx, done).unwrap();
+        let after = task::get(&ctx.state, &ctx.repo.slug, &before.id).unwrap();
+        assert_eq!(after.taken_over, None);
+        assert_eq!(after.pr, None);
+        assert_eq!(after.base, None);
+        assert_eq!(after.worktree, None);
+    }
 }

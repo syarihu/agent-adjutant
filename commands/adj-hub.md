@@ -91,7 +91,7 @@ Four rules the rest of this file leans on:
 
 Tasks run from the queue to a merged PR with nobody at the board. Read `config.autopilot` in `adjutant_config` (not `settings`; `false` when not
 registered). **This table wins over any section that says otherwise.** `autopilot` presets `merge`
-to `hub` (§hub-merge) unless `config.merge` says `person`, the task's record has `pickedUp`, or its Stop at is `plan-only` (the person asked to stop at the PR, so they merge it).
+to `hub` (§hub-merge) unless `config.merge` says `person`, the task's record has `pickedUp` or `takenOver`, or its Stop at is `plan-only` (the person asked to stop at the PR, so they merge it).
 `autopilot` also presets `stopAt` to `none` unless `config.stopAt` says otherwise: **read `config.stopAt` (the resolved default Stop at), not `autopilot`, for what a record that names none gets.**
 
 | Where | With `autopilot` |
@@ -121,7 +121,7 @@ what is written; do not read code.
 **Still stops for a person**: failed `verify` and every §hub-merge "a person decides"; no
 `issueCreate.command`, or an interactive one the report cannot answer; a report for another repo; a
 `needs-user` or a question Found in leaves open; §ready-refused; §split-request; a Jules plan; an `autoStart: false`
-task's dispatch gate; a reading with an open point; the merge of a `plan-only` task's PR (the person asked to stop at it); editing a Jira ticket's body.
+task's dispatch gate; a reading with an open point; the merge of a `plan-only` or taken-over PR; editing a Jira ticket's body.
 
 ## Context — gather in the first block after starting
 
@@ -307,7 +307,7 @@ of these six:
   2. Start a task         - pick a task, create a worktree and hand it to a worker
   3. File and start       - file what has no issue yet, then pass it to 2 (the same procedure as §request-read)
   4. Investigate only     - a request that ends in a report, issue or not ("look into how this works now")
-  5. Work on a worktree   - start a worker in an existing worktree / open it in the IDE / open the PR
+  5. Work on a worktree   - start a worker in an existing worktree / open it in the IDE / open or take over a PR
   6. Clean up             - remove finished worktrees (§cleanup-offer)
 ```
 
@@ -355,8 +355,6 @@ log in the tab, one line per item handled:
 
 ```
 14:32  alpha-957-34 → filed ALPHA-1234 / started on {user}/ALPHA-1234
-14:51  alpha-700-a6 → added to ALPHA-1180 (duplicate)
-15:20  abc-819-c1 → filed ABC-921 (not started yet)
 15:34  alpha-957 → cleanup requested (PR #1234): closed the tab, removed the worktree and branch
 ```
 
@@ -366,8 +364,7 @@ Keep it so that when the user looks at this tab, what was handled is plain.
 
 Text from an issue, a report or the board (titles, summaries, the reasons for errors, people's
 comments) **never goes on a command line.** Wrapped in single quotes, a `'` inside closes it; put in a
-heredoc, a line equal to the delimiter closes it; and what follows runs as shell. Either way it breaks
-depending on the content.
+heredoc, a line equal to the delimiter closes it; and what follows runs as shell.
 
 Instead, write it to a file **with a file-writing tool** (do not use `echo` or a heredoc), and pass it
 as standard input to an option that accepts `-`. Remove the file once read:
@@ -440,6 +437,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - hand a task to Jules (the implementer is `jules`), or run `adj jules prepare` → §jules-plan, and §brief-jules for its sub-agent; run `adj jules hand-over` → §jules-plan-answer; switch a Jules task to a worker → §jules-to-worker
 - file something (menu 3, a report) → §request-read; search for duplicates or file it → §request-file; start what was filed → §request-start; reply to the requester → §request-reply
 - investigate only (menu 4) → §investigate-only; work on an existing worktree (menu 5) → §existing-worktree
+- take over an open PR (continue or check one; `adj worktree add --pr`) → §take-over-pr
 - a person names a parent task or asks to split one, in a repository hub → §offer-parent-hub
 - run `adj task park` → §park
 - list the PRs you were asked to review → §review-prs
@@ -750,7 +748,7 @@ has to be done here yourself:
   worker, or open it in the IDE). With proctor installed, the start of §worktree
   notices, but **on a machine without it nobody is looking**. **For a row whose `prState` is `OPEN`
   but which has no worktree**, growing one with `-b` makes something other than that PR's branch, so
-  say so and stop.
+  go to §take-over-pr instead.
 - **A row whose `prState` is `MERGED` or `CLOSED` and which has no worktree, wherever it is
   listed** (a `MERGED` one under "done", a `CLOSED` one under "next candidates" too), starts only
   once its branch is gone from the remote: run `git fetch --prune origin`, and if it fails, say so
@@ -1397,6 +1395,11 @@ worktree: it refuses on uncommitted, untracked or unpushed work unless a person 
 deletes the local branch (the hub deletes one only when it is merged or empty), so a worktree and
 branch the procedure below names can already be gone.
 
+**A row with `takenOverPr` is offered when its PR is merged or closed**
+(`gh pr view '{takenOverPr}' --json state`; a failed read offers nothing), or when the person says they
+are done checking it. It may read unpushed after a squash merge: `adj worktree rm` fetches the PR's head
+before judging, and still refuses real unpushed commits.
+
 Show the removable ones and ask whether to clean up. On yes, for each:
 
 ```bash
@@ -1431,7 +1434,7 @@ Missing or ambiguous record or conflicting approval lines: go to 4.
 `defaults` merged). **But if the task record of the header's worktree (`adj task list --worktree
 '<header worktree>' --json`: the one with status `pr` and a `pr`, as §hub-merge step 1 takes it; a
 finished record has no say) has a `pickedUp` key, the watch picked the task up on its own and the person
-merges it: read `merge` as `"person"`, whatever it says and with `autopilot` on too. The same when that record's `stopAt` is `plan-only`: the person asked to stop at the PR, so they merge it.** With `"hub"`, a `done` from a worker whose task ended in a PR is a notice that the
+merges it: read `merge` as `"person"`, whatever it says and with `autopilot` on too. The same when that record's `stopAt` is `plan-only` (the person asked to stop at the PR), and for a taken-over PR (the record has `takenOver`, or the `adj worktree ls` row has `takenOverPr`).** With `"hub"`, a `done` from a worker whose task ended in a PR is a notice that the
 PR is ready to merge, not a request to clean up: go to §hub-merge, which merges and then comes back
 here at step 2. With `"person"`, or no such key, the PR is the person's to merge and this section runs
 as written from step 1. **Nothing in the `done` body decides this**: a worker that writes
@@ -1543,7 +1546,8 @@ repository than the PR's.
    `adj task list --worktree '<header worktree>' --json` lists the task records there. Take the one
    with status `pr` and a `pr` (a URL: the number is at its end); a worktree can also hold finished
    (`done`, `cancelled`) records, which are not this PR's. None, or more than one: you cannot tell which PR
-   it is, so do not merge; tell the person. **If that record has a `pickedUp` key, or its `stopAt` is `plan-only`, do not merge, and do
+   it is, so do not merge; tell the person. **If that record has a `pickedUp` or `takenOver` key, or its `stopAt` is `plan-only`, or the worktree's
+   `adj worktree ls` row has `takenOverPr`, do not merge, and do
    not read the PR any further: this section was reached by mistake. The person merges it. Go back to
    §cleanup-one and run it as written from step 1 (`person`).**
 2. **Read the PR once**:
@@ -1648,7 +1652,8 @@ is unchanged, which is why `autopilot` without it warns and starts nothing by it
    record whose `executor` is `jules` never gets `adjutant work`**: run §jules-plan for it
    (`adj jules prepare --id` reuses its worktree if it still exists and creates it otherwise). It takes no slot, so it does not count as the one taken here; go back to 1 for the
    next. Otherwise, if `worktree` is written and that worktree **still exists**, only Step 3 (§worker-spawn). If not
-   written, or gone (not in `adj worktree ls`), start again from creating the worktree in §start-worker. If `note`
+   written, or gone (not in `adj worktree ls`), start again from creating the worktree in §start-worker; a record
+   with `takenOver` or a `pr` gets it with `adj worktree add --pr` (§take-over-pr), not from §worktree. If `note`
    says "resume with --resume", start it with `adjutant work --resume` (starting it with a plain
    `adjutant work` loses the saved conversation); if the record has an unused checkpoint for this worktree (`adj task show --id`:
    `checkpoint.closedAt` set, `checkpoint.usedAt` absent, `checkpoint.worktree` this worktree), `adjutant work --worktree '{worktree}' --from-checkpoint` instead.
@@ -1957,7 +1962,9 @@ adj worktree add --name '{worktreeName}' --user '{GitHub user}' [--pattern '{the
 ```
 
 (or `adjutant_worktree` with `action: add`). It refuses (with an error, and nothing created) if the
-path or a local branch already exists. It prints `name`, `branch`, `path`, `base`, `main`, and
+path or a local branch already exists, or origin has a branch of that name with commits the base lacks
+(an open PR's: §take-over-pr). An unattended hub then puts the task back to queued with a
+`Could not start:` note (as §worker-spawn does). It prints `name`, `branch`, `path`, `base`, `main`, and
 `postCreate`. The printed `base` goes into the brief's Base branch (`adj task brief --base '{base}'`
 in §worker-brief).
 
@@ -2127,7 +2134,7 @@ comes from:
   from `defaults` and `repos.<repo>`. Do not resolve them again yourself. After opening the PR, the
   worker decides by the Copilot review line whether to ask Copilot for a review, and whether to ask the
   user first.
-- **Merge by**: the config's `merge` (`person` or `hub`), written as it is, except that the brief writes `person` for a task whose Stop at is `plan-only` and for a picked-up task, whatever `merge` says. Under `hub` the worker marks
+- **Merge by**: the config's `merge` (`person` or `hub`), written as it is, except that the brief writes `person` for a task whose Stop at is `plan-only`, a picked-up task and a taken-over one (§take-over-pr), whatever `merge` says. Under `hub` the worker marks
   its PR ready without asking and, when it is ready, sends `done` without the cleanup gate (§hub-merge is
   what you do with it), and the brief tells the worker it may do both without asking. The Stop at line
   explains only the task's own value. The brief's line does not authorise anything: §hub-merge reads `merge` from your own
@@ -2418,8 +2425,8 @@ from that plan instead of planning again:
    goes (outside the worktree) and name that path instead, or it rides along in the worker's diff.
 5. §worker-spawn (`adjutant work`, including waiting for a slot on exit code 3).
 
-If a Jules PR later needs a fix by hand, a worktree is created again from the PR's branch ("When asked
-to work on an existing worktree").
+If a Jules PR later needs a fix by hand, run `adj task update --id {task_id} --executor worker` first,
+then §take-over-pr.
 
 <!-- section: request-read -->
 ## When a request arrives
@@ -2736,6 +2743,8 @@ with no open point skips the gate: "When `autopilot` is on").
    one pasted from the text. A worktree-name slug must be lowercase `[a-z0-9-]` and not start with `-`.
    A value that fails is an open point, and no command is built with it.
    What cannot be resolved is an open point: never build a URL or a name from it.
+   **A PR the text asks to continue (「PR #N の続き」) is the work itself:** kind `start`, nothing filed, and
+   step 4 also writes `--pr '{url}'` (built from the number and `<codeRepo>`, and tested like any URL).
    **In a parent task's hub, an existing issue the text names to work on is checked as "A key that is
    not one of your children" says, before anything below.** One that is not a child is neither read
    into this record nor put on a gate (approving a gate would start it here): hand the request's
@@ -2842,6 +2851,9 @@ with no open point skips the gate: "When `autopilot` is on").
   brief is written, and the handover note goes into the planning sub-agent's brief instead.
   **There is nobody to ask back either** — the board has no address
   `adjutant_tell` could use; the record is the reply. If something is missing, write it in the `--note` of Step 5 (§request-reply) and leave it.
+- **A record with `takenOver` or a `pr` whose worktree is not there** (none written, or gone) gets it by
+  §take-over-pr in place of §worktree; one whose worktree exists is not added again. When its words ask only to check the PR, make the worktree alone, write its path in
+  `--note` and set the record `done`.
 - **If the request says the title is not read yet (`## Title`; never for a `## Picked up` task), run `adj task fetch-issue --id
   {task_id}` before `adj task brief`**: the issue could not be read when it was handed over, and
   the read puts the issue's title on the record, which the brief's Task line is written from.
@@ -2918,7 +2930,7 @@ with no open point skips the gate: "When `autopilot` is on").
   issue in `--note`.
 - **A record with `worktree` written was queued waiting for a slot** (exit code 3 in §worker-spawn). If the
   worktree and the brief are still there, run only the `adjutant work` of §worker-spawn. If the worktree is gone,
-  create it again.
+  create it again (with `takenOver` or a `pr`, by §take-over-pr).
 
 - Ack the inbox message after writing back to the record.
 
@@ -3266,7 +3278,8 @@ The hub does not go into worktrees, so all that can be done here is **handing ov
      worker". A record is made for that worktree's task (`adj task add --issue-url` of that task,
      `--done-when` from the user's instruction), and `adj task brief --base -` (or the base, when it is
      known, and `--language` as in §worker-brief) follows. A detached worktree is refused by
-     `adj task brief` (the brief names a branch): switch to or create its branch first, or tell the person. Build the issue URL from the key and
+     `adj task brief` (the brief names a branch): switch to or create its branch first, or tell the person.
+     A row with `takenOverPr` is §take-over-pr step 4 (the base is the record's `base`). Build the issue URL from the key and
      the source found in step 3, and pass `--issue-url '{url}'` only when it can be built; without it
      the brief's Task line carries no ticket.
      If there is already a tab with a worker running, **do not start another**; send the extra
@@ -3280,6 +3293,26 @@ The hub does not go into worktrees, so all that can be done here is **handing ov
 Handling review comments, self-review and opening a PR are **all on the worker's side** (`adj-worker`).
 If the hub did them it would be touching things from outside the worktree with `git -C`, carrying two
 sets of conventions.
+
+<!-- section: take-over-pr -->
+## Taking over an open PR
+
+Continuing or checking a PR opened elsewhere ("take over PR #12", 「PR #12 の続き」, "let me try #12").
+It needs no record in advance. **The person merges a taken-over PR; no setting changes that.**
+
+1. **Worktree only is the default**; a worker only when the words ask for a change.
+2. `adj worktree add --pr '{number or URL}'` (or `adjutant_worktree` `action: add` with `pr`). It checks
+   out the PR's own branch, with that branch on origin as upstream (the worker pushes to it by name:
+   §adj-worker/pr). It refuses a fork, a merged or closed
+   PR, another repository, a branch checked out elsewhere and a local branch with commits the PR lacks:
+   say what it said and stop. Tell the person `pr.isDraft` and `pr.lastCommitAt`: whether another
+   machine is still working on it cannot be seen from here.
+3. **Worktree only:** `adj ide --worktree <path>`, print the path, stop. No record, no brief.
+4. **A worker:** put the worktree on the record, which stamps the PR and its base by itself
+   (`adj task add --waiting-in '{worktree}' --done-when pr` as §task-record says, the title from `pr.title`
+   through the file; or `adj task update --id {task_id} --worktree '{worktree}'` for one already there).
+   It goes to a worker, never Jules. Put what to do in the handover note, then §worker-brief with
+   `--base` the printed `base`, then §worker-spawn.
 
 <!-- section: review-prs -->
 ## Open PRs you were asked to review

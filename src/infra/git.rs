@@ -58,6 +58,16 @@ pub(crate) fn git(args: &[&str], cwd: Option<&Path>) -> Result<std::process::Out
     run(args, cwd, None, false)
 }
 
+/// `git`, killed when `deadline` passes. For a call that writes or reaches the network, where
+/// `git_until` (a read-only look) is not the thing to use.
+pub(crate) fn git_deadline(
+    args: &[&str],
+    cwd: &Path,
+    deadline: std::time::Instant,
+) -> Result<std::process::Output, String> {
+    run(args, Some(cwd), Some(deadline), false)
+}
+
 /// One pipe of git's output, read to its end on a thread of its own.
 fn drain<R: std::io::Read + Send + 'static>(
     mut pipe: R,

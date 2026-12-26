@@ -18,6 +18,21 @@ pub struct AddRequest {
     pub branch: Option<String>,
     pub path: Option<String>,
     pub base: Option<String>,
+    /// An open pull request to take over (a number or URL). Takes `path` only.
+    pub pr: Option<String>,
+}
+
+/// The pull request a worktree was made for.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedPr {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub is_draft: bool,
+    /// The committer date of its newest commit on origin: whether another session is still at
+    /// work on it cannot be seen from here.
+    pub last_commit_at: String,
 }
 
 /// The result of creating a worktree.
@@ -30,10 +45,20 @@ pub struct AddOutcome {
     pub base: String,
     pub main: String,
     pub post_create: Vec<HookRun>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr: Option<AddedPr>,
 }
 
 /// Add a new worktree and branch, run postCreate hooks, and return the outcome.
 pub fn add(ctx: &Context, request: AddRequest) -> Result<AddOutcome, String> {
+    // A blank `pr` is none, like the other fields.
+    if request
+        .pr
+        .as_deref()
+        .is_some_and(|pr| !pr.trim().is_empty())
+    {
+        return super::add_from_pr(ctx, request);
+    }
     let name = request
         .name
         .map(|s| s.trim().to_string())
@@ -151,6 +176,7 @@ pub fn add(ctx: &Context, request: AddRequest) -> Result<AddOutcome, String> {
         }
     };
     let resolved_base = crate::jules::decide_base(&ctx.repo.main, &ctx.repo.nwo, &candidate_base)?;
+    refuse_unfinished_origin_branch(&ctx.repo.main, &branch, &resolved_base)?;
 
     let add_out = crate::infra::git::git(
         &[
@@ -188,7 +214,72 @@ pub fn add(ctx: &Context, request: AddRequest) -> Result<AddOutcome, String> {
         base: resolved_base,
         main: ctx.repo.main.clone(),
         post_create,
+        pr: None,
     })
+}
+
+/// A branch of this name on origin with commits `base` does not have is someone's work: a new
+/// local branch from `base` could not be pushed to it. One the base holds entirely is finished.
+fn refuse_unfinished_origin_branch(main: &str, branch: &str, base: &str) -> Result<(), String> {
+    let remote = format!("refs/remotes/origin/{branch}");
+    let git = |args: &[&str]| crate::infra::git::git(args, Some(Path::new(main)));
+    if !fetch_uncovered_branch(main, branch)? {
+        return Ok(());
+    }
+    match git(&["rev-parse", "-q", "--verify", &remote])?
+        .status
+        .code()
+    {
+        Some(0) => {}
+        Some(1) => return Ok(()),
+        _ => return Err(format!("git could not look for origin/{branch}")),
+    }
+    match git(&["merge-base", "--is-ancestor", &remote, base])?
+        .status
+        .code()
+    {
+        Some(0) => Ok(()),
+        Some(1) => Err(format!(
+            "origin/{branch} has commits {base} does not: for an open PR use `adj worktree add --pr <number>`, otherwise delete the remote branch or use another name"
+        )),
+        _ => Err(format!("git could not compare origin/{branch} with {base}")),
+    }
+}
+
+/// Fetch `branch` when the clone's refspec does not: a single-branch clone's `git fetch` brings
+/// only its own, and a branch it left on origin would look like none. `false` when origin was
+/// asked and has no such branch; a look that fails is an error.
+fn fetch_uncovered_branch(main: &str, branch: &str) -> Result<bool, String> {
+    let git = |args: &[&str]| crate::infra::git::git(args, Some(Path::new(main)));
+    let configured = git(&["config", "--get-all", "remote.origin.fetch"])?;
+    if !matches!(configured.status.code(), Some(0 | 1)) {
+        return Err("git could not read remote.origin.fetch".to_string());
+    }
+    let everything = "+refs/heads/*:refs/remotes/origin/*";
+    let refspecs = String::from_utf8_lossy(&configured.stdout);
+    // A negative refspec beside the default one leaves branches out of the fetch.
+    if refspecs.lines().any(|refspec| refspec == everything)
+        && !refspecs.lines().any(|refspec| refspec.starts_with('^'))
+    {
+        return Ok(true);
+    }
+    let full = format!("refs/heads/{branch}");
+    let listed = git(&["ls-remote", "--heads", "origin", &full])?;
+    if !listed.status.success() {
+        return Err(format!("git could not ask origin for {branch}"));
+    }
+    // The pattern matches a tail, so the name is compared whole.
+    let there = String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .any(|line| line.split('\t').nth(1) == Some(full.as_str()));
+    if there {
+        let refspec = format!("+{full}:refs/remotes/origin/{branch}");
+        let fetched = git(&["fetch", "--no-tags", "origin", &refspec])?;
+        if !fetched.status.success() {
+            return Err(format!("git could not fetch {branch} from origin"));
+        }
+    }
+    Ok(there)
 }
 
 #[cfg(test)]

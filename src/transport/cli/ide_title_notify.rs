@@ -104,16 +104,22 @@ fn worktree_name_free(
     if std::path::Path::new(&path).exists() || listed.contains(&path) {
         return Ok(false);
     }
-    let taken = crate::infra::git::git(
-        &[
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-        Some(std::path::Path::new(main)),
-    )?;
-    Ok(!taken.status.success())
+    // A branch of the name on origin is somebody's work too, as of the last fetch.
+    for place in ["refs/heads", "refs/remotes/origin"] {
+        let taken = crate::infra::git::git(
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("{place}/{branch}"),
+            ],
+            Some(std::path::Path::new(main)),
+        )?;
+        if taken.status.success() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// `--name` answers the branch *and* the path, as JSON — the two are always needed together,

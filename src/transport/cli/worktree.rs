@@ -15,6 +15,7 @@ pub fn add(args: &WorktreeAddArgs) -> Result<(), String> {
             branch: args.branch.clone(),
             path: args.path.clone(),
             base: args.base.clone(),
+            pr: args.pr.clone(),
         },
     )?;
     let rendered = serde_json::to_string_pretty(&outcome)

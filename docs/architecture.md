@@ -79,8 +79,9 @@ fixtures.
   (`Agent`), `notify`, `ide`, `template`, `pty` (unix only), `http`, `ws`, `protobuf`, `hpack`, `h2`, `grpc` (a small gRPC client over cleartext HTTP/2, std only), `emulator` (the running Android emulators and the few calls of their control service), `avd` (the AVDs, the SDK's emulator program, starting one apart from the server, what a process knows of its own starts that are under way or failed, and the claims that let the board, `adj emulator` and the MCP server see each other's), `random` (hex from the operating system's entropy). It names no other module, reads no
   config and knows no domain type (task, gate, hub record).
 - `kernel`: `config` (location, defaults, resolve), `identity` (repository identity, worktrees),
-  `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `brief`. It names only
-  `infra` and holds no records on disk.
+  `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `brief`, `taken_over`
+  (the branch config of a taken-over PR). It names only `infra` and holds no records on disk
+  (`taken_over` keeps its keys in git's config).
 - `registry`: who is running and where. `Context` (repo, settings, resolved config, state dir),
   addressing, hub and worker records, `hub_status` / `worker_status`, saved sessions, the agent
   session ledger (what each agent's hooks last said, and its sweep), liveness,
@@ -119,6 +120,14 @@ fixtures.
   (its `Task` line has no title), `Merge by: person` and `Draft PR: yes` whatever the config says.
   Nothing reads the issue again: `fetch_issue` refuses and `needs_snapshot` is none. The hub never
   merges such a task or hands it to Jules, and the board marks its card.
+  A record's `takenOver` (`{pr}`, optional) marks a task that continues an open PR taken over on
+  this machine. `adj worktree add --pr` (`board::worktree`) records the takeover in git's branch
+  config (`kernel::taken_over`), and `create` and `update` stamp the record with it, with `pr` and
+  `base`, whenever they write a `worktree` on that branch. There is no flag or request key for it;
+  the `TaskPatch` field exists for the undo of a link. The brief gets a `Taken over` line and
+  `Merge by: person` when the record or the worktree says so, the hub does not merge it,
+  `check_pr_base` does not edit its PR, and it is not handed to Jules. A limit: the mark is local, so
+  another machine's hub that opened the PR under `merge: "hub"` is not stopped by it.
   A record's `after` lists the sibling tasks (same parent) it comes after without being stacked on
   them; the parents view in `board::view` resolves each entry against that parent's children and
   drops the ones that name nothing there or would close a loop. The same view takes a child's base
@@ -518,6 +527,9 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `<worktree>/.claude/adjutant-outbox.md` | messages to the worker | mail (`store.rs`) |
 | `<worktree>/.claude/task-brief.md` | the worker's brief | task (`write_brief.rs`) |
 | `<worktree>/.claude/task-issue.md` | the issue a picked-up task (record key `pickedUp`) was frozen from, quoted as data; written only for such a task, and never pasted into the brief | task (`write_brief.rs`) |
+| `branch.<name>.adjutantPr`, `adjutantPrBase`, `adjutantPrCreated` in the repository's git config | the PR a branch was taken over from, its base as `origin/<branch>`, and whether the takeover made the local branch; the takeover also sets the branch's `remote`, `merge` and `pushRemote` to its own name on `origin`; all go with `git branch -D` | kernel (`taken_over.rs`) |
+| `refs/remotes/adjutant-pr/<n>` in the repository | the head of a taken-over PR, fetched only when cleanup sees unpushed commits (a squash merge with the branch deleted); dropped with the branch | kernel (`taken_over.rs`) |
+| `<main>/.claude/adjutant-takeover.lock` | held while `adj worktree add --pr` checks, marks, adds and takes back a worktree, so one takeover's rollback cannot reach into another's | board (`worktree/add_from_pr.rs`) |
 | `<main>/.claude/adjutant-dispatch.lock`, `<main>/.claude/adjutant-removing/` | dispatch lock, removal markers | registry (`dispatch_lock.rs`, `store.rs`) |
 | the temp dir: `adjutant-wake-locks/<key>.lock`, and staged `adjutant-spawn-*.sh` scripts | wake locks, tab launch scripts | infra (`terminal/verbs.rs`) |
 

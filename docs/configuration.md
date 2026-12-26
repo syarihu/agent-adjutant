@@ -204,6 +204,8 @@ Both are set per repository (or under `defaults`), as objects keyed by review en
 - `"person"` (default): the person merges the PR a worker opens. A worker that has finished asks its hub to clean up the worktree, and that request waits for the person's answer.
 - `"hub"`: the hub merges it. When the worker says the PR is ready (no open `must` finding, `verify` passed, review bots handled), it sends `done` without the cleanup gate and the hub merges once the PR is open and not a draft, its checks have passed, it is `CLEAN` against its base, and nothing has been added to it since the `done` was sent. It merges with a merge commit (`gh pr merge --merge`), then removes the worktree. Anything it cannot settle itself (a review still owed, a merge GitHub refuses, checks still pending after 30 minutes) is left for the person; what the worker can fix (red CI, a late review) is sent back to it. Choosing `"hub"` is also the permission for the worker to mark its PR ready (even one opened as a draft) without asking, except for picked-up and `plan-only` tasks. If the worker's agent refuses to do it, the worker tells the hub and the person is asked.
 
+A PR taken over with `adj worktree add --pr` is merged by the person whatever `merge` and `autopilot` say; there is no setting for it. The mark is on this machine's branch, so a hub on another machine that opened the PR under `merge: "hub"` is not stopped by it.
+
 The hub reads `merge` from its own config, not from what a worker writes. Any other value is reported in `warnings` and treated as `"person"`.
 
 ---

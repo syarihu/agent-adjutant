@@ -135,7 +135,7 @@ pub(crate) enum Commands {
 
 #[derive(Subcommand)]
 pub(crate) enum WorktreeAction {
-    /// Make a worktree and its branch on the resolved base, whenever a worktree is made instead of `git worktree`
+    /// Make a worktree and its branch on the resolved base (or, with --pr, on an open PR's branch), whenever a worktree is made instead of `git worktree`
     Add(WorktreeAddArgs),
     /// List the repository's linked worktrees, their tasks and removable state, whenever worktrees are listed instead of `git worktree`
     Ls(WorktreeLsArgs),
@@ -218,6 +218,9 @@ pub(crate) struct WorktreeAddArgs {
     /// Branching point on origin (default: repository baseBranch or auto)
     #[arg(long)]
     pub(crate) base: Option<String>,
+    /// Take over this open PR (number or URL): check out its own branch instead of making one. Only --path and --repo go with it; the person merges such a PR
+    #[arg(long)]
+    pub(crate) pr: Option<String>,
 }
 
 #[derive(Args)]

@@ -265,6 +265,14 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
     } else {
         return Err("a task needs content or a title".to_string());
     };
+    // Read before an id is claimed, so a refusal leaves nothing behind.
+    let takeover = match new.worktree.as_deref() {
+        Some(worktree) => taken_over::read(&resolved_worktree(worktree))?,
+        None => None,
+    };
+    if takeover.is_some() && new.executor == Executor::Jules {
+        return Err(taken_over::TAKEN_OVER_JULES.to_string());
+    }
     let id = store::claim_id(ctx, &stamp, &title)?;
     // Split here: the record keeps the marker, and the issue goes to its own file.
     let (marker, issue) = match new.picked_up {
@@ -293,7 +301,7 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
         let _ = std::fs::remove_file(store::path_of(&store::dir_of(ctx), &id));
         return Err(e);
     }
-    let task = Task {
+    let mut task = Task {
         id,
         kind: new.kind,
         title,
@@ -329,6 +337,7 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
         issue_snapshot: snapshot,
         // Only code that picks an issue up on its own sets it; see `PickedUp`.
         picked_up: marker,
+        taken_over: None,
         title_pending: pending,
         needs_reading: new.needs_reading,
         pr_status: None,
@@ -339,6 +348,10 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
         updated_at: stamp,
         extra: Default::default(),
     };
+
+    if let Some(takeover) = &takeover {
+        taken_over::stamp(ctx, &mut task, takeover)?;
+    }
 
     // Written before the message is sent, and never the other way round: the record is what
     // the hub checks when it is about to act, so a message that arrived first would name a

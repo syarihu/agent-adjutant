@@ -256,6 +256,22 @@ pub struct PickedUp {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// The marker of a task that continues an open pull request taken over on this machine
+/// (`adj worktree add --pr`). Its PR is merged by the person only.
+///
+/// Stamped by code from the worktree's branch config (`kernel::taken_over`) whenever a
+/// worktree is written to the record: no command line and no request body can set or clear
+/// it. It stays when the worktree, the PR or the base are later changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenOver {
+    /// The pull request that was taken over.
+    pub pr: String,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
 /// What `create` takes for a picked-up task: the marker's fields, and the issue to freeze into
 /// the file the worker reads. Split in two by `create`; the issue never reaches the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -585,6 +601,9 @@ pub struct Task {
     /// unchanged. Written only by `create`, from `NewTask::picked_up`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked_up: Option<PickedUp>,
+    /// Present on a task that continues a pull request taken over here; see `TakenOver`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_over: Option<TakenOver>,
     /// The title was made from the issue URL (`owner/repo#N`) because the issue could not be
     /// read when the task was created. The first successful read replaces it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1116,6 +1135,9 @@ pub struct TaskPatch {
     /// `Some(Some(_))` parks the task, `Some(None)` takes the park back. Checked by `check`;
     /// `update` stamps when it was parked.
     pub parked: Option<Option<ParkRequest>>,
+    /// Restores the takeover marker, for the undo of a link. Only code sets it, never a
+    /// request or a flag; an update that carries it stamps nothing from the worktree.
+    pub taken_over: Option<Option<TakenOver>>,
 }
 
 impl TaskPatch {
@@ -1181,6 +1203,8 @@ impl TaskPatch {
             note: text_field(input, "note")?,
             instruction: text_field(input, "instruction")?,
             plan: None,
+            // Not a caller's to say.
+            taken_over: None,
             parked: match input.get("parked") {
                 None => None,
                 Some(Value::Null) => Some(None),
@@ -1286,6 +1310,10 @@ pub fn one_line_title(text: &str) -> Option<String> {
 /// rest), since `create` itself asks for neither.
 pub fn check_startable(task: &Task) -> Result<(), String> {
     let has = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    // A task that continues a pull request has that to work from.
+    if has(&task.pr) {
+        return Ok(());
+    }
     let ok = match task.kind {
         Kind::Start => has(&task.issue_url),
         _ => has(&task.issue_url) || has(&task.worktree_name),
@@ -1395,6 +1423,12 @@ pub fn render_request(task: &Task) -> String {
     // watch's to freeze, nor hand the task to Jules.
     if task.picked_up.is_some() {
         out.push_str("## Picked up     yes (the watch picked this issue up on its own: do not read the issue, do not hand it to Jules; the person merges the PR)\n");
+    }
+    if let Some(taken) = &task.taken_over {
+        out.push_str(&format!(
+            "## Taken over    yes (continues the open PR {}: push to its branch, do not open another; the person merges it)\n",
+            taken.pr
+        ));
     }
     if task.title_pending {
         out.push_str("## Title         not read yet (the issue could not be read; the title is its reference)\n");
