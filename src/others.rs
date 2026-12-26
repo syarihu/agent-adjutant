@@ -51,6 +51,8 @@ pub use open_reader::*;
 pub use pr_of::*;
 pub use push_pending::*;
 pub use read_context::*;
+#[cfg(test)]
+pub(crate) use read_through::{Category, Outcome as ReadOutcome};
 pub use read_through::{MAX_READ_BYTES, Side};
 pub use read_through_get::*;
 pub use reader_dir::*;
