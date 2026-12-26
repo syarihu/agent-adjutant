@@ -1828,11 +1828,52 @@ fn an_unattended_removal_and_a_delivery_exclude_each_other() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     let guard = guard_empty_outbox(path).unwrap();
-    assert!(tell(path, "hub", "question", "wait").is_err());
+    let refused = tell(path, "hub", "question", "wait").unwrap_err();
+    assert!(
+        refused.starts_with("cannot deliver during cleanup"),
+        "{refused}"
+    );
+    assert_eq!(read_outbox(path).text, "");
     drop(guard);
     tell(path, "hub", "question", "wait").unwrap();
-    assert!(guard_empty_outbox(path).is_err());
+    let refused = guard_empty_outbox(path).unwrap_err();
+    assert_eq!(
+        refused,
+        "the worker outbox is not empty or is not a regular file"
+    );
     assert!(read_outbox(path).text.contains("wait"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_delivery_right_after_a_removal_let_go_is_not_refused_while_a_fork_holds_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let guard = guard_empty_outbox(path).unwrap();
+    let mut told = None;
+    crate::infra::fs::let_go_in_a_fork_window(
+        || drop(guard),
+        || told = Some(tell(path, "hub", "question", "wait").map(|_| ())),
+    );
+    assert_eq!(told, Some(Ok(())));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_right_after_a_delivery_let_go_is_not_refused_while_a_fork_holds_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    // The shared lock is taken as `tell` takes it, before the fork: a `tell` run inside the
+    // window would open the directory after the child had forked, and prove nothing.
+    let directory = std::fs::File::open(path).unwrap();
+    directory.try_lock_shared().unwrap();
+    let delivering = crate::infra::fs::UnlockOnDrop(directory);
+    let mut guarded = None;
+    crate::infra::fs::let_go_in_a_fork_window(
+        || drop(delivering),
+        || guarded = Some(guard_empty_outbox(path).map(|_| ())),
+    );
+    assert_eq!(guarded, Some(Ok(())));
 }
 
 // ── the exchange log and the chat line ───────────────────────────────

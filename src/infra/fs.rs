@@ -108,6 +108,20 @@ pub(crate) fn lock(path: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+/// A locked file that is unlocked, not just closed, when dropped. A lock belongs to the open
+/// file description, so a child another thread is starting keeps a copy between fork and exec
+/// and a lock released only by closing outlives the close. Unlocking releases it whatever copies
+/// exist.
+#[derive(Debug)]
+pub(crate) struct UnlockOnDrop(pub(crate) std::fs::File);
+
+impl Drop for UnlockOnDrop {
+    fn drop(&mut self) {
+        // Nothing to do about a failure: closing the file follows.
+        let _ = self.0.unlock();
+    }
+}
+
 /// How long `try_lock` keeps asking before it believes a lock is held elsewhere: a child
 /// between fork and exec gets a copy of every open file descriptor, lock files included,
 /// and keeps it until it execs (`O_CLOEXEC` closes it only at exec). So for that window a

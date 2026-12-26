@@ -116,6 +116,8 @@ fixtures.
   with `--draft-task`. This mode checks the task and open gates across hubs. It holds an exclusive
   lock on the worktree directory from the empty-outbox check through removal. Delivery takes
   a shared lock before appending so a message either prevents cleanup or fails to send.
+  Both release the lock with an explicit unlock, not only by closing the directory: the lock
+  belongs to the open file, so a child being forked keeps it past the close until it execs.
   Only `create` writes the marker, from `NewTask::picked_up`: there is no flag, no request key and no
   `TaskPatch` field for it, so an update cannot set or clear it. The issue's text (title, body,
   comments), written by others, is not on the record, which the board, `adj task show` and

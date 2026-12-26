@@ -1,4 +1,5 @@
 use super::*;
+use crate::infra::fs::UnlockOnDrop;
 
 /// Append one entry to the worker's outbox.
 ///
@@ -13,6 +14,8 @@ pub fn tell(worktree: &Path, from: &str, subject: &str, body: &str) -> Result<Pa
     directory
         .try_lock_shared()
         .map_err(|e| format!("cannot deliver during cleanup: {e}"))?;
+    // Held until the entry is written.
+    let _locked = UnlockOnDrop(directory);
     let path = outbox_path(worktree);
     if let Some(parent) = path.parent()
         && let Err(e) = std::fs::create_dir(parent)
