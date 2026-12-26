@@ -68,7 +68,7 @@ page), `board::worktree` (adding, listing and removing linked worktrees), `board
 re-exported from `src/board.rs`.
 
 Not every directory under `src/` is a module. `src/bin/` is the `adj` binary, `src/ui/` is the
-board page's HTML, JS and CSS (`make check` runs `node --check` on `src/ui/*.js` and `node --test` on `src/ui/tests/*.test.js`, which loads the pure scripts into one context the way the page's shared scope does), and `src/fixtures/` holds test
+board page's HTML, JS and CSS (`make check` runs `node --check` on `src/ui/*.js` and `node --test` on `src/ui/tests/*.test.js`, which loads the pure scripts into one context the way the page's shared scope does; one of these tests compiles the scripts joined in the order of `assets.rs` and checks that list against `src/ui/`), and `src/fixtures/` holds test
 fixtures.
 
 ## What each module holds
