@@ -73,6 +73,28 @@ test('agentFactsHtml shows the session model from fallback even without a ledger
   assert.strictEqual(stopped, '');
 });
 
+test('agentFactsHtml words what a waiting session asks: a question, or the permission for a tool', () => {
+  // With the real helpers of sessions.js, which the context above stubs.
+  const real = vm.createContext({ state: { now: 1000 }, BASE: '', minutesSince: (a, b) => (b - a) / 60, agoLabel: m => `${m}分前`, lastMessageHtml: () => '' });
+  vm.runInContext([
+    read('util.js'),
+    read('sessions.js'),
+    cut(read('task-panel.js'), /^const kv = [^\n]*\nconst monoKv = [^\n]*\n/m),
+    cut(read('sessions-side.js'), /^function agentFactsHtml\(.*\) \{[\s\S]*?\n\}/m),
+  ].join('\n'), real);
+  const facts = request => real.agentFactsHtml({ id: 'w1', present: true, agentSession: { status: 'waiting', request } });
+  const question = facts('AskUserQuestion: <どちら？>');
+  assert.ok(question.includes('質問の内容') && question.includes('&lt;どちら？&gt;'), question);
+  assert.ok(!question.includes('AskUserQuestion') && !question.includes('許可'), question);
+  const bare = facts('AskUserQuestion');
+  assert.ok(bare.includes('質問への回答待ち'), bare);
+  assert.ok(!bare.includes('質問の内容') && !bare.includes('許可') && !bare.includes('AskUserQuestion'), bare);
+  const permission = facts('Bash: make');
+  assert.ok(permission.includes('許可を求めている内容') && permission.includes('Bash: make'), permission);
+  // Without a request there is nothing to show, whatever the pane asks.
+  assert.ok(!facts(undefined).includes('内容'));
+});
+
 test('workHubInfoHtml asks for the whole text, draws the expanded body and drops the expand button', () => {
   detailCalls.length = 0;
   ctx.ensureLastMessage = s => { ensured.push(s); };

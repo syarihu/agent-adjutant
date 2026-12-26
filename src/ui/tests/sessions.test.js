@@ -103,13 +103,6 @@ test('the row pill of an unknown session does not read as running', () => {
   assert.notStrictEqual(table("ROW_LABEL['unknown']"), table("ROW_LABEL['working']"));
 });
 
-test('the away summary knows the same ledger statuses as the page', () => {
-  const awaySrc = fs.readFileSync(path.join(__dirname, '..', 'my-work-away.js'), 'utf8');
-  const m = awaySrc.match(/^const WORK_NOW_STATUSES = (\[[^\]]*\]);/m);
-  assert.ok(m, 'WORK_NOW_STATUSES not found');
-  assert.deepStrictEqual(plain(vm.runInNewContext(m[1])).sort(), plain(Object.keys(table('AGENT_STATES'))).sort());
-});
-
 // openSessionRef reads the page's globals when called; set the ones the scripts above do not define, then put them back.
 const openWith = (over, ref = 'w1') => {
   const keys = ['multiBoard', 'view', 'nav', 'go', 'openTaskPanel', 'openTaskDetail', 'onBoard', 'taskOfSession', 'hasSession', 'HUB_REF', 'SESS_REF', 'state'];
@@ -359,4 +352,19 @@ test('a checkpoint warning from the board is read as text, and nothing else is',
   assert.strictEqual(warn({ checkpointWarning: 3 }), '');
   assert.strictEqual(warn({}), '');
   assert.strictEqual(warn(null), '');
+});
+
+test('what a session asks is told apart as a question, a permission or input', () => {
+  const of = (request, prompt) => plain(table('askOf')(session({ ...(request ? { agentSession: { request } } : {}), ...(prompt ? { prompt } : {}) })));
+  assert.deepStrictEqual(of('AskUserQuestion: どちら？'), { kind: 'question', text: 'どちら？' });
+  assert.deepStrictEqual(of('ask_question'), { kind: 'question', text: '' });
+  assert.deepStrictEqual(of('Bash: make'), { kind: 'permission', text: 'Bash: make' });
+  // The ledger's request goes before what the pane shows.
+  assert.deepStrictEqual(of('Bash: make', { kind: 'choice', question: 'どれ？' }), { kind: 'permission', text: 'Bash: make' });
+  assert.deepStrictEqual(of('', { kind: 'choice', question: 'どれ？' }), { kind: 'question', text: 'どれ？' });
+  assert.deepStrictEqual(of('', { kind: 'choice' }), { kind: 'question', text: '' });
+  assert.deepStrictEqual(of('', { kind: 'permission', detail: ['Bash', 'make'] }), { kind: 'permission', text: 'Bash: make' });
+  assert.deepStrictEqual(of('', { kind: 'permission', detail: ['Bash'] }), { kind: 'permission', text: '' });
+  assert.deepStrictEqual(of(''), { kind: 'input', text: '' });
+  assert.deepStrictEqual(plain(table('askOf')(null)), { kind: 'input', text: '' });
 });

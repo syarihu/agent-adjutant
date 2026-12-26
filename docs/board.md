@@ -162,7 +162,7 @@ Holds items waiting for your action:
 Items leave 新着 when acted upon (answering the gate, typing in the terminal, or clicking `done` / `done_all`).
 
 #### 離れていた間に (While You Were Away)
-Shows a summary block at the top of a task panel detailing events that occurred since you last interacted with or viewed that row (e.g. phase transitions, gates opened, permission waits, turn completions).
+Shows a summary block at the top of a task panel detailing events that occurred since you last interacted with or viewed that row (e.g. phase transitions, gates opened, questions asked in the terminal, permission waits, turn completions).
 
 #### Parking a Task (タスクを置く)
 Temporarily set aside a task while waiting on external feedback (e.g. PdM, designer, external review, or merge timing):

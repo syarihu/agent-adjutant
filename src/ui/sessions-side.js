@@ -181,7 +181,8 @@ function agentFactsHtml(s, opts = {}) {
   if (a.error) return (modelRow ? `<div class="tp-kvs">${modelRow}</div>` : '') + `<div class="tp-muted">${esc(`エージェントの状態を読めません: ${a.error}`)}</div>`;
   const known = agentStateOf(s) && ledgerState(s, state);
   const mins = a.updatedAt != null && state.now != null ? minutesSince(a.updatedAt, state.now) : null;
-  const doing = known === 'permission' && a.request ? monoKv('許可を求めている内容', a.request)
+  const ask = known === 'permission' && a.request ? askOf(s) : null;
+  const doing = ask ? (ask.text ? monoKv(ask.kind === 'question' ? '質問の内容' : '許可を求めている内容', ask.text) : '')
     : a.activity && known === 'working' ? monoKv('作業中', a.activity) : '';
   return `<div class="tp-kvs">
     ${modelRow}

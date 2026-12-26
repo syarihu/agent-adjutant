@@ -1,12 +1,12 @@
 /* ── いまの仕事: what happened while the person was away (#556) ─────────────────────────────────
    Pure, like my-work-seen.js: these read an entry of the work document (`workEntries`) and the read mark of its
    row, and return data, touching neither the page nor local storage, so `src/ui/tests/my-work-away.test.js`
-   runs them under `node --test`. Loaded after sessions.js (`sessionPassedGates`) and my-work-seen.js (`workActedAt`), and before my-work.js, which draws.
+   runs them under `node --test`. Loaded after sessions.js (`sessionPassedGates`, `ledgerState`, `askOf`) and my-work-seen.js (`workActedAt`), and before my-work.js, which draws.
 
    "Away" starts at the later of the time the person left the row (`mark.left`) and the time they last acted on it
    (reading a row writes `left` too, so 既読 also starts a new away span). What counts is what the work document itself shows, so the
-   count on a row and the timeline in the panel cannot disagree: phase moves, gates opened, a permission wait, a
-   turn that ended or failed, and the PR's turn changing. Not events: records, answers (they are the person's own
+   count on a row and the timeline in the panel cannot disagree: phase moves, gates opened, a wait on a question,
+   a permission or input, a turn that ended or failed, and the PR's turn changing. Not events: records, answers (they are the person's own
    acts, and are the last action), sub-agents and other fine-grained activity. */
 
 /* What a PR's turn says in 新着 (my-work-seen.js has the words of a parked row). */
@@ -65,7 +65,7 @@ function workAwayEvents(e, since, until = Infinity) {
   if (a && !a.error) {
     // `updatedAt` is when the status last changed (docs/session-state.md), so it is when each of these began.
     const at = awaySecs(a.updatedAt);
-    if (a.status === 'waiting') add(at, { kind: 'permission', request: a.request || '' });
+    if (a.status === 'waiting') add(at, askOf(e.session));
     else if (a.status === 'failed') add(at, { kind: 'failed' });
     // As `workItems`: a turn that ended at an open gate is the gate's, and a hub has no turn to clear.
     else if (a.status === 'done' && !e.isHub && !e.gates.length) {
@@ -99,7 +99,9 @@ function workAwayText(ev) {
       const title = ev.title ? `『${ev.title}』` : '';
       return ev.gate === 'question' ? `質問が来た${title}` : `${kindOf(ev.gate)[0]}が開いた${title}`;
     }
-    case 'permission': return ev.request ? `許可を求めた — ${ev.request}` : '許可を求めた';
+    case 'question': return ev.text ? `質問した — ${ev.text}` : '質問した';
+    case 'permission': return ev.text ? `許可を求めた — ${ev.text}` : '許可を求めた';
+    case 'input': return '入力を求めた';
     case 'done': {
       const line = awayFirstLine(ev.message);
       return line ? `worker が手を止めた — 『${line}』` : 'worker が手を止めた';
@@ -140,17 +142,15 @@ function phaseWord(phase) {
   return `${/^[A-Za-z0-9]/.test(label) ? ' ' : ''}${label}${/[A-Za-z0-9]$/.test(label) ? ' ' : ''}中`;
 }
 
-/* The statuses of the agent ledger this page knows: the keys of AGENT_STATES in sessions.js (a test keeps them equal). */
-const WORK_NOW_STATUSES = ['running', 'waiting', 'idle', 'done', 'failed'];
+/* What a worker that waits is said to wait for, by the kind `askOf` gives. */
+const WORK_NOW_WAITS = { question: 'worker が質問の答えを待っている', permission: 'worker が許可を待っている', input: 'worker が入力を待っている' };
 
 /* What the entry waits on now, first match first: `{ kind, text }`. `now` is the server's seconds. */
 function workNowOf(e, now) {
   const t = e.task;
   const s = e.session;
-  const a = s?.present ? s.agentSession : null;
-  const live = a && !a.error ? a : null;
-  // Running with nothing usable from its hooks (no row, unreadable, a word this page does not know): not said to be at work.
-  const unknown = !!s?.present && !(live && WORK_NOW_STATUSES.includes(live.status));
+  // As the list reads it; null without a running worker.
+  const st = s?.present ? ledgerState(s, { now }) : null;
   const from = secs => Number.isFinite(secs) && Number.isFinite(now) ? `（${agoLabel(minutesSince(secs, now))}から）` : '';
   const park = parkOf(t);
   if (park) return { kind: 'parked', text: `置いている — ${parkText(park)}${from(awaySecs(park.since))}` };
@@ -161,15 +161,21 @@ function workNowOf(e, now) {
   // A worker that went on past the gate is said by its own state first; the gate stays open, so it is said second.
   const also = passed ? `${gateNow(gate)}（答えないまま進行中）` : '';
   const say = r => also ? { ...r, also } : r;
-  if (live?.status === 'waiting') return say({ kind: 'permission', text: `worker が許可を待っている${live.request ? ` — ${live.request}` : ''}` });
-  if (live?.status === 'failed') return say({ kind: 'failed', text: 'worker がエラーで止まっている' });
+  if (st === 'permission') {
+    const { kind, text } = askOf(s);
+    return say({ kind, text: `${WORK_NOW_WAITS[kind]}${text ? ` — ${text}` : ''}` });
+  }
+  if (st === 'failed') return say({ kind: 'failed', text: 'worker がエラーで止まっている' });
   if (t?.waitsOnPerson && WORK_PR_NOW[t.prTurn]) return say({ kind: 'pr', text: WORK_PR_NOW[t.prTurn] });
-  if (live?.status === 'done') return say({ kind: 'done', text: 'worker は次の指示待ち' });
-  if (live && s.phase && !unknown) return say({ kind: 'running', text: `worker が${phaseWord(s.phase)}${from(awaySecs(s.phaseAt))}` });
+  if (st === 'done') return say({ kind: 'done', text: 'worker は次の指示待ち' });
+  if (st === 'working' && s.phase) return say({ kind: 'running', text: `worker が${phaseWord(s.phase)}${from(awaySecs(s.phaseAt))}` });
   if (t?.prTurn === 'checks') return say({ kind: 'checks', text: 'PR は bot・CI 待ち' });
   if (t?.prTurn === 'other-reviewer') return say({ kind: 'checks', text: 'PR は他の人のレビュー待ち' });
-  if (!s?.present) return say({ kind: 'none', text: 'worker はいません' });
-  if (unknown) return say({ kind: 'unknown', text: 'worker の状態は不明' });
+  // After the PR's lines: they say whom a quiet worker waits on.
+  if (st === 'idle') return say({ kind: 'idle', text: 'worker は待機中（出力なし）' });
+  if (!st) return say({ kind: 'none', text: 'worker はいません' });
+  // Running with nothing usable from its hooks (no row, unreadable, a word this page does not know): not said to be at work.
+  if (st === 'unknown') return say({ kind: 'unknown', text: 'worker の状態は不明' });
   return say({ kind: 'running', text: 'worker が動いている' });
 }
 function workNowText(e, now) {
@@ -196,8 +202,8 @@ function workAwayModel(e, mark, answered, now, until = Infinity) {
 
 /* How a parent's children are counted by what each waits on, in the order they are said. */
 const WORK_NOW_KINDS = [
-  ['gate', '判定待ち'], ['permission', '許可待ち'], ['failed', 'エラー'], ['pr', 'PR の対応待ち'], ['done', '指示待ち'],
-  ['running', '作業中'], ['unknown', '状態不明'], ['checks', 'PR は bot・他のレビュー待ち'], ['parked', '置いている'], ['none', 'worker なし'],
+  ['gate', '判定待ち'], ['question', '質問への回答待ち'], ['permission', '許可待ち'], ['input', '入力待ち'], ['failed', 'エラー'], ['pr', 'PR の対応待ち'], ['done', '指示待ち'],
+  ['running', '作業中'], ['idle', '待機中（出力なし）'], ['unknown', '状態不明'], ['checks', 'PR は bot・他のレビュー待ち'], ['parked', '置いている'], ['none', 'worker なし'],
 ];
 
 /* The block of a parent: the children's events, each child by its own `since`, time-sorted with the child's title; what
