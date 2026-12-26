@@ -585,7 +585,11 @@ mod tests {
         assert!(remove(&ctx, request.clone()).is_err());
         request.draft_task = Some(created.id.clone());
         mail::tell(&path, "hub", "wait", "new work").unwrap();
-        assert!(remove(&ctx, request.clone()).is_err());
+        let refused = remove(&ctx, request.clone()).err().unwrap();
+        assert!(
+            refused.contains("the worker outbox is not empty"),
+            "{refused}"
+        );
         assert!(path.exists());
         mail::clear_outbox(&path).unwrap();
         let RemoveOutcome::Removed(res) = remove(&ctx, request).unwrap() else {
