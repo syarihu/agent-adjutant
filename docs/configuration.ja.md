@@ -88,7 +88,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 
 ### 名前で指定するエージェント（`agents`）
 
-`agents` は、コーディングエージェントを名前ごとに登録する一覧です。`claude`、`codex`、`agy` は組み込みなので、何も書かなくても登録されています。エントリを書くと、組み込みのエージェントを変更するか、独自のエージェントを追加できます。
+`agents` には、コーディングエージェントを名前をキーにして登録します。`claude`、`codex`、`agy` は組み込みなので、何も書かなくても使える状態で登録されています。エントリを書くと、組み込みのエージェントを変更したり、独自のエージェントを追加したりできます。
 
 ```json
 "agents": {
@@ -99,42 +99,51 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 
 今のところ、セッションは `claude` として起動します。役割ごとやタスクごとにエージェントを選ぶ機能はまだありません。別のエージェントを使う場合は、上のランナーのキーを指定してください。
 
+エントリに書けるフィールドは次のとおりです。
+
 | フィールド | 内容 |
 | --- | --- |
-| `runner` | worker を起動するコマンド。追加するエージェントに必須なのはこれだけです |
+| `runner` | worker を起動するコマンド。追加するエージェントで必須なのはこのフィールドだけです |
 | `resumeRunner` | worker を再開するコマンド。`{sessionId}` が必要です |
-| `hubRunner`、`hubResumeRunner` | hub 用の同じもの。`hubRunner` がない追加エージェントは hub にできません |
-| `model` | 両方の役割で使う既定のモデル。指定した `--model`、次にセッションに保存されたモデルが優先されます |
+| `hubRunner`、`hubResumeRunner` | hub 用の起動コマンドと再開コマンド。`hubRunner` がない追加エージェントは hub にできません |
+| `model` | 両方の役割で使う既定のモデル。`--model` の指定、セッションに保存されたモデル、この値の順に優先します |
 | `args` | worker と hub に渡す追加の引数。文字列の配列で、1 要素が 1 引数です |
-| `workerArgs`、`hubArgs` | 片方の役割だけに渡す引数。`args` の後ろに足します |
+| `workerArgs`、`hubArgs` | 片方の役割だけに渡す引数。`args` の後ろに並びます |
 
-**マージ。** `agents` はトップレベル、`defaults`、リポジトリのエントリに書け、フィールド単位でマージします。優先順位はリポジトリのエントリ、`defaults`、トップレベルの順です。
+`agents` はトップレベル、`defaults`、リポジトリのエントリに書けます。設定はフィールドごとにマージし、リポジトリのエントリ、`defaults`、トップレベルの順に優先します。
 
-- 配列は、引き継いだ配列を置き換えます。`[]` は引数なしです。
-- フィールドに `null` を書くと、引き継いだ値を消します（組み込みのエージェントは組み込みの値に戻ります）。
-- エージェントに `null` を書くと、その名前で引き継いだ内容をすべて捨てます。追加したエージェントはなくなり、組み込みのエージェントは初期状態になります。
-- 空白だけの文字列は未指定と同じで、引き継いだ値が残ります。
-- 名前は `a-z`、`0-9`、`_`、`-` の 1〜32 文字で、先頭は英数字です。`auto`、`generic`、`claude-code`、`antigravity` は予約されています。
-- `//` で始まるキーはコメントです。
+- **配列**: 下の階層の配列を置き換えます。`[]` は「引数なし」です。
+- **フィールドの `null`**: 下の階層から引き継いだ値を消します。組み込みのエージェントは、組み込みの値に戻ります。
+- **エージェントの `null`**: その名前で引き継いだ内容をすべて捨てます。追加したエージェントはなくなり、組み込みのエージェントは初期状態に戻ります。
+- **空白だけの文字列**: 未指定と同じ扱いで、引き継いだ値が残ります。
+- **名前**: `a-z`、`0-9`、`_`、`-` の 1〜32 文字で、先頭は英数字にします。`auto`、`generic`、`claude-code`、`antigravity` は予約済みです。
+- **コメント**: `//` で始まるキーは無視します。
 
-**引数。** 各要素は adjutant がシェル用にクォートし、プレースホルダとしては解釈しません。引用符、改行、文字どおりの `{prompt}` は書いたまま渡ります。`""` は空の引数です。文字列以外を含む配列は無視します。`agents` のコマンドでは、`{args}` が引数の入る位置です。`{args}` のないコマンドは、プログラムが `claude` なら `claude` の直後に引数を入れ、それ以外なら引数を渡しません。`claude`、`codex`、`agy` では、モデルを選ぶ要素（`--model`、`-m`、`--model=…`、`-m=…`）を含む配列は無視します。モデルは `model` で指定してください。Claude Code への `--settings` 引数はそのまま渡し、その場合 adjutant は自分のフックのファイルを渡しません。
+追加の引数とコマンドは次のように扱います。
 
-**組み込みのコマンド。** `claude` は[各種ランナー](#各種ランナー)の既定値を使います。ほかの 2 つは次のとおりです。
+- **クォート**: 各要素は adjutant がシェル用にクォートします。プレースホルダとして解釈しないので、引用符、改行、`{prompt}` という文字列も書いたまま渡ります。`""` は空の引数になります。文字列以外を含む配列は無視します。
+- **引数の位置**: `agents` のコマンドでは、`{args}` の位置に引数が入ります。`{args}` がないコマンドは、プログラムが `claude` なら `claude` の直後に引数を入れます。それ以外のプログラムには渡しません。
+- **モデルの指定**: `claude`、`codex`、`agy` では、`--model`、`-m`、`--model=…`、`-m=…` を含む配列を無視します。モデルは `model` に書いてください。
+- **`--settings`**: Claude Code への `--settings` 引数はそのまま渡します。この場合、adjutant はフックのファイルを渡しません。
 
-- `codex`: `codex {args} --no-daemon --model {model} --approve-for-me {prompt}`。再開は `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
-- `agy`: `agy --mode auto --model {model} {args} -i {prompt}`。再開は `agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}`
+組み込みの `claude` は、[各種ランナー](#各種ランナー)の既定値を使います。`codex` と `agy` のコマンドは次のとおりです。
 
-**ランナーのキーを指定した役割では `agents` を使いません。** `agentRunner` か `agentResumeRunner` がどこかの階層にあると worker は `agents` を使わず、`hubRunner` か `hubResumeRunner` があると hub が使いません。その役割のコマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。これらのランナーのキーでは `{args}` はただの文字列です。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
+- `codex` の起動は `codex {args} --no-daemon --model {model} --approve-for-me {prompt}`、再開は `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
+- `agy` の起動は `agy --mode auto --model {model} {args} -i {prompt}`、再開は `agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}`
 
-**再開。** `agents` から起動したセッションは名前（`agentName`）を記録し、あとでランナーのキーを指定しても、そのエントリで再開します。例外は `claude` のセッションで、`agentResumeRunner` / `hubResumeRunner` が指定されていて、そのプログラムが `codex` でも `agy` でもなければ、そちらを使います。登録されていない名前のセッションは再開を拒否します。名前の記録がないセッションは、これまでどおり再開します。再開できるかどうかは次の 3 通りです。
+ランナーのキーを指定すると、その役割では `agents` を使いません。どの階層であっても、`agentRunner` か `agentResumeRunner` があれば worker が、`hubRunner` か `hubResumeRunner` があれば hub が対象です。コマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。ランナーのキーに書いた `{args}` は置き換えません。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
 
-- **保存した ID で再開できる**: 起動コマンドが `{sessionId}` を受け取る場合（`claude` と、そうしている追加エージェント）。`adj work --resume` と `adj hub --resume` が使えます。
-- **実行中の再起動だけができる**: `codex` と `agy` の worker は ID を自分で決め、フックがそれを報告します。実行中の worker はボードから再起動できます。先に停止した worker は再開できません。これらのプログラムの再開コマンドは、プログラムが ID を読む位置に `{sessionId}` を置く必要があります（`codex resume {sessionId}`）。
-- **再開できない**: `codex` と `agy` の hub（ID を保存しません）、`resumeRunner`（hub は `hubResumeRunner`）がない追加エージェント、起動コマンドに `{sessionId}` がない他のプログラムの追加エージェント、`{sessionId}` のない再開コマンド、組み込みエージェントの起動コマンドを変えて対応する再開コマンドを書いていない場合。
+`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。名前の記録がないセッションは、これまでどおり再開します。
 
-**確認。** `adj work` と `adj hub` は、起動するエージェントに足りないものを標準エラー出力に表示します。対象は、`PATH` 上のプログラム、ログイン（`claude`、`codex`）、adjutant のフック（`codex`、`agy`）、MCP サーバー、`agy` の `mcp(adjutant/*)` の許可です。足りなくても起動は拒否しません。dry run では何も表示しません。`adj server status` は、実行したリポジトリの worker と hub のエージェントについて、できないことも含めてすべて表示します（`--json` では `agents`）。コマンドや `agentEnv` がエージェントに別の設定ディレクトリを指定している場合、ログイン、フック、MCP サーバーは調べません。
+再開できるかどうかは、次の 3 通りです。
 
-`adj config` はマージ後の一覧を表示します。出力の `capabilities` はエントリから算出した値で、設定には書けません。
+- **保存した ID で再開できる**: 起動コマンドが `{sessionId}` を受け取る場合です（`claude` と、そのように書いた追加エージェント）。`adj work --resume` と `adj hub --resume` が使えます。
+- **実行中の再起動だけができる**: `codex` と `agy` の worker は自分で ID を決め、フックで報告します。実行中の worker はボードから再起動できますが、先に停止すると再開できません。この 2 つのプログラムの再開コマンドでは、プログラムが ID を読む位置に `{sessionId}` を置いてください（`codex resume {sessionId}`）。
+- **再開できない**: `codex` と `agy` の hub（ID を保存しません）、`resumeRunner`（hub では `hubResumeRunner`）がない追加エージェント、起動コマンドに `{sessionId}` がないほかのプログラムの追加エージェント、再開コマンドに `{sessionId}` がない場合、組み込みエージェントの起動コマンドを変えて対応する再開コマンドを書いていない場合です。
+
+`adj work` と `adj hub` は、起動するエージェントに足りないものを標準エラー出力に表示します。調べるのは、`PATH` 上のプログラム、ログイン（`claude`、`codex`）、adjutant のフック（`codex`、`agy`）、MCP サーバー、`agy` の `mcp(adjutant/*)` の許可です。足りないものがあっても起動し、dry run では何も表示しません。`adj server status` は、実行したリポジトリの worker と hub のエージェントについて、できないことも含めて一覧にします（`--json` では `agents`）。コマンドや `agentEnv` で別の設定ディレクトリを指定したエージェントは、ログイン、フック、MCP サーバーを調べません。
+
+マージした結果は `adj config` で確認できます。出力の `capabilities` はエントリから算出した値なので、設定には書けません。
 
 ### エージェントのモデル指定（`--model`）
 - **CLI フラグ**: `adj work` / `adj worker` に `--model <MODEL>` を付けると、その worker セッションのモデルを指定できます。
