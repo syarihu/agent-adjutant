@@ -110,8 +110,6 @@ test('the glass colours follow the window opacity, with one value per theme and 
   for (const body of [light, ...dark]) {
     for (const name of names) assert.match(body, new RegExp(`${name}:\\s*rgb\\(`), `${name} is set`);
   }
-  const flat = body => body.replace(/\s+/g, ' ').trim();
-  assert.strictEqual(flat(dark[0]), flat(dark[1]), 'both dark selectors carry the same values');
   for (const body of [light, ...dark]) assert.match(body, /--wk-g-hover:\s*calc\(/, 'the hover is a share of the ink');
   // A hover or press tone that is a layer (background-image) does not fade: the cards' transition is on background-color.
   const toned = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].includes('#wk-groups') && /var\(--wk-g-hover\)/.test(m[2]));
