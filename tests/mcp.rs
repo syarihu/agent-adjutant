@@ -1742,3 +1742,59 @@ fn a_hub_asking_from_a_subdirectory_of_the_main_checkout_is_the_hub() {
     let who = call("adjutant_personas", nested.to_str().unwrap());
     assert_eq!(who["me"]["name"], "やかん", "{who}");
 }
+
+#[test]
+fn adjutant_tell_logs_a_reply_and_refuses_one_that_is_not_a_boolean() {
+    let fixture = Fixture::new(QUIET);
+    let worktree = fixture.repo.to_str().unwrap().to_string();
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(fixture.state.join("personas.json"), r#"{"enabled": true}"#).unwrap();
+    let tell = |id: u32, reply: serde_json::Value| {
+        request(
+            id,
+            "tools/call",
+            serde_json::json!({"name": "adjutant_tell", "arguments": {
+                "worktree": &worktree, "subject": "s", "body": "b", "reply": reply,
+            }}),
+        )
+    };
+    let log = || {
+        std::fs::read_to_string(fixture.state.join("exchange").join(format!("{SLUG}.jsonl")))
+            .unwrap_or_default()
+    };
+
+    let outbox = || fixture.ok(&["outbox", "--worktree", &worktree]);
+    let before = outbox();
+    let replies = mcp(&fixture, &[tell(1, serde_json::json!("true"))]);
+    assert!(
+        replies[0].to_string().contains("`reply` must be a boolean"),
+        "{}",
+        replies[0]
+    );
+    assert_eq!(outbox(), before);
+    assert_eq!(log(), "");
+
+    // The same answer and the same outbox entry with and without it.
+    let told = |id: u32, reply: serde_json::Value| {
+        let replies = mcp(&fixture, &[tell(id, reply)]);
+        let entry: Vec<String> = outbox()
+            .lines()
+            .filter(|l| !l.starts_with("## "))
+            .map(str::to_string)
+            .collect();
+        fixture.ok(&["outbox", "--worktree", &worktree, "--clear"]);
+        (replies[0]["result"].clone(), entry)
+    };
+    assert_eq!(
+        told(2, serde_json::json!(true)),
+        told(3, serde_json::Value::Null)
+    );
+    let logged: Vec<serde_json::Value> = log()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["reply"].clone())
+        .collect();
+    assert_eq!(
+        logged,
+        [serde_json::Value::Bool(true), serde_json::Value::Null]
+    );
+}

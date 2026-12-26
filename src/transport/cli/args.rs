@@ -619,6 +619,11 @@ pub(crate) struct TellArgs {
     /// Who is speaking (default: this repository's hub name)
     #[arg(long)]
     pub(crate) from: Option<String>,
+    /// This replies to something the worker raised itself (a report, a question, its `done`), not
+    /// its answer to a question of the hub's. Only the board's chat view reads it: the reply is
+    /// shown where the matter began
+    #[arg(long)]
+    pub(crate) reply: bool,
     #[arg(long)]
     pub(crate) quiet: bool,
     /// Wake the receiver (default: automatic based on subject)

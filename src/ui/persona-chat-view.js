@@ -254,12 +254,14 @@ function pcFetch(key, sessionId, after) {
 }
 
 /* Reads `/api/sessions/<id>/exchange?after=<last>` once for `key`, on the conversation's timer. It never schedules a poll of its
-   own, and a failure keeps what was held and shows its own line. */
-function pcExchangeFetch(key, sessionId) {
+   own, and a failure keeps what was held and shows its own line. When what is held no longer follows on (`reset`), it reads again
+   with `fromStart`, which never resets, and what is held stays on screen until that answer lands. Should that read fail, what is
+   held is dropped: it may be of a directory's earlier worker. */
+function pcExchangeFetch(key, sessionId, fromStart = false) {
   if (pcExInFlight.has(key)) return;
   pcExInFlight.add(key);
   const held = pcExchange.get(key) || personaExchangeEmptyHeld();
-  const after = held.loaded ? held.last : 0;
+  const after = held.loaded && !fromStart ? held.last : 0;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timeoutId = setTimeout(() => controller?.abort(), PC_FETCH_TIMEOUT_MS);
   const settle = state => {
@@ -273,11 +275,16 @@ function pcExchangeFetch(key, sessionId) {
   };
   api(`/api/sessions/${enc(sessionId)}/exchange?after=${after}`, controller ? { signal: controller.signal } : {}).then(answer => {
     const merged = personaExchangeMerge(pcExchange.get(key), answer, after);
-    settle(merged.state);
-    if (merged.reset && pcShell?.key === key) pcExchangeFetch(key, sessionId);
+    // Off screen there is nothing to keep showing: dropped, and read when the key is shown again.
+    if (!merged.reset || pcShell?.key !== key || !pcCache.has(key)) return void settle(merged.state);
+    // Another hub's log numbers its entries on its own: an open popover must not find its number there.
+    if ((pcExchange.get(key)?.hub || '') !== (answer?.hub || '')) settle(merged.state);
+    clearTimeout(timeoutId);
+    pcExInFlight.delete(key);
+    pcExchangeFetch(key, sessionId, true);
   }).catch(err => {
     const msg = err?.name === 'AbortError' ? '時間内に応答がありませんでした' : (err?.message || String(err));
-    settle({ ...(pcExchange.get(key) || personaExchangeEmptyHeld()), error: msg });
+    settle({ ...((!fromStart && pcExchange.get(key)) || personaExchangeEmptyHeld()), error: msg });
   });
 }
 

@@ -19,6 +19,7 @@ pub(super) fn definition() -> Value {
                 "from": { "type": "string", "description": "Who is speaking (default: this repository's hub name)." },
                 "wake": { "type": "boolean", "description": "Whether to wake the worker. Defaults to automatic based on the subject: wakes for `[question <id>]`, gate answers and `[checkpoint` requests; delivers without waking for `[ack]` and plain notices." },
                 "chatLine": chat_line_property("the hub's"),
+                "reply": { "type": "boolean", "description": "true when this replies to something the worker raised itself (a report, a question, its `done`), not to its answer to a question of the hub's. Only the board's chat view reads it: the reply is shown where the matter began. It changes nothing about what is delivered or whether the worker is woken." },
                 "repo": repo_property(),
                 "hub": hub_property(),
                 "cwd": cwd_property(),
@@ -31,6 +32,11 @@ pub(super) fn definition() -> Value {
 pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     string_key(args, "worktree")?;
     string_key(args, "chatLine")?;
+    let reply = match &args["reply"] {
+        Value::Null => false,
+        Value::Bool(reply) => *reply,
+        _ => return Err("`reply` must be a boolean".to_string()),
+    };
     let info = resolve_repo(args)?;
     let worktree = crate::infra::paths::expand_home(args["worktree"].as_str().unwrap_or(""));
     if !worktree.is_dir() {
@@ -50,11 +56,14 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
     let said = crate::mail::tell_from_hub(
         &ctx,
         &worktree,
-        &from,
-        subject,
-        body,
-        wake,
-        args["chatLine"].as_str(),
+        &crate::mail::HubSays {
+            from: &from,
+            subject,
+            body,
+            wake,
+            chat_line: args["chatLine"].as_str(),
+            reply,
+        },
     )?;
     let told = said.outcome;
     let (note, why) = match &told.reached {
