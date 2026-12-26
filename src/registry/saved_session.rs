@@ -144,6 +144,8 @@ pub fn prepare_joined_worker_session(
                 .ok_or("the saved conversation changed before restart")?;
             if saved.agent() != Some(agent) {
                 saved.other.insert("agent".to_string(), json!(agent));
+                // Another program than the one the name was started as.
+                saved.other.remove("agentName");
                 rewrite_worker_session(
                     worktree,
                     &saved,
@@ -163,6 +165,11 @@ pub fn prepare_joined_worker_session(
         let mut fields = fresh_worker_fields(task)?;
         fields.insert("fromLedger".to_string(), json!(true));
         fields.insert("agent".to_string(), json!(agent));
+        if record.agent() == Some(agent)
+            && let Some(name) = record.agent_name()
+        {
+            fields.insert("agentName".to_string(), json!(name));
+        }
         if let Some(runner) = record.runner() {
             fields.insert("runner".to_string(), json!(runner));
         }

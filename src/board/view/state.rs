@@ -9,6 +9,7 @@ use crate::board::jobs::{JulesSeen, PollHealth};
 use crate::board::{Server, Session, hub_resume_refusal, resume_refusal, settings_now};
 use crate::gate;
 use crate::infra::terminal;
+use crate::kernel::agents::{Role, default_command};
 use crate::kernel::identity::Worktree;
 use crate::kernel::runner;
 use crate::task;
@@ -670,18 +671,9 @@ pub fn state_with(
         session_open: open_state(server, &settings),
         session_resume: resume_state(&settings),
         hub_resume: hub_resume_state(&settings),
-        hub_runner: settings
-            .hub_runner
-            .as_deref()
-            .unwrap_or(runner::DEFAULT_HUB_RUNNER)
-            .to_string(),
+        hub_runner: default_command(&settings, Role::Hub).template,
         session_start: SessionStart {
-            agent: runner::agent_from_runner(
-                settings
-                    .agent_runner
-                    .as_deref()
-                    .unwrap_or(runner::DEFAULT_AGENT_RUNNER),
-            ),
+            agent: runner::agent_from_runner(&default_command(&settings, Role::Worker).template),
         },
         sessions,
         rate_limits,

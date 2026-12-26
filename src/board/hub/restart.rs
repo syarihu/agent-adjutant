@@ -1,7 +1,7 @@
 use super::reset::Reopened;
 use super::start::start_context;
 use super::stop::stop_context;
-use crate::board::{Restarting, Server, hub_resume_refusal, settings_now};
+use crate::board::{Restarting, Server, hub_session_resume_refusal, settings_now};
 use crate::lifecycle::hub::{HubStart, TabOutcome, hub_resume_check, start_hub, stop_hub};
 use crate::mail::RepoHub;
 
@@ -11,7 +11,9 @@ pub fn restart(server: &Server, hub: &RepoHub) -> Result<Reopened, String> {
     // Everything the start would refuse is refused before the hub is stopped, the
     // saved conversation included: a restart that cannot reopen it has only taken the
     // hub down. The saved session file is not touched; `--resume` reads it as it is.
-    if let Some(refusal) = hub_resume_refusal(&settings) {
+    let saved = crate::registry::hub_session(&server.ctx.state, &hub.slug);
+    let agent_name = saved.as_ref().and_then(|saved| saved.agent_name());
+    if let Some(refusal) = hub_session_resume_refusal(&settings, agent_name) {
         return Err(refusal);
     }
     let start_ctx = start_context(server, hub, settings.clone())?;

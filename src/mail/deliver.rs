@@ -1,6 +1,7 @@
 use super::*;
 use crate::infra::notify;
 use crate::infra::terminal::{self, Wake};
+use crate::kernel::agents::{Role, configured_runner};
 use crate::kernel::config::Settings;
 
 /// What a message came to, given whether anyone was there to read it, whether it called for a
@@ -68,13 +69,13 @@ fn wake_settings(settings: &Settings, to_hub: bool) -> (&Wake, &'static str, Opt
         (
             &settings.hub_wake,
             terminal::HUB_WAKE_LINE,
-            settings.hub_runner.as_deref(),
+            configured_runner(settings, Role::Hub),
         )
     } else {
         (
             &settings.worker_wake,
             terminal::WORKER_WAKE_LINE,
-            settings.agent_runner.as_deref(),
+            configured_runner(settings, Role::Worker),
         )
     }
 }

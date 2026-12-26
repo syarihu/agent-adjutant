@@ -1,4 +1,5 @@
 use crate::board::{Server, SessionRequest, settings_now};
+use crate::kernel::agents::{Role, default_command};
 use crate::kernel::runner;
 use crate::lifecycle::hub::{HubStart, TabOutcome, hub_startable, start_hub};
 use crate::mail::{self, DeliveryOutcome, Message, RepoHub};
@@ -118,12 +119,7 @@ pub struct SessionAsked {
 /// board cannot start, a machine with every worker slot taken.
 pub fn start(server: &Server, request: StartSession) -> Result<SessionAsked, String> {
     let settings = settings_now(server);
-    let configured = runner::agent_from_runner(
-        settings
-            .agent_runner
-            .as_deref()
-            .unwrap_or(runner::DEFAULT_AGENT_RUNNER),
-    );
+    let configured = runner::agent_from_runner(&default_command(&settings, Role::Worker).template);
     let agent = request.agent.as_deref().unwrap_or(&configured);
     if agent != configured {
         return Err(format!(

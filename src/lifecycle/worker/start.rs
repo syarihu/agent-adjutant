@@ -2,6 +2,7 @@ use super::claim_slot::{claim_worker_slot, open_worker_tab};
 use super::resume::Started;
 use crate::infra::paths::exe_path;
 use crate::infra::terminal::SpawnRequest;
+use crate::kernel::agents::{self, Role};
 use crate::kernel::runner;
 use crate::lifecycle::{forwarded_env, title_command};
 use crate::registry::Context;
@@ -60,13 +61,9 @@ pub fn start_and_hand_over(
     let model = request.model.as_deref().filter(|m| !m.trim().is_empty());
     if let Some(m) = model {
         runner::check_model(m)?;
-        let template = ctx
-            .settings
-            .agent_runner
-            .as_deref()
-            .unwrap_or(runner::DEFAULT_AGENT_RUNNER);
-        if let runner::ModelSlot::Refused(reason) = runner::model_slot(template) {
-            return Err(format!("agentRunner {reason}"));
+        let command = agents::start_command(&ctx.settings, Role::Worker, agents::DEFAULT_AGENT)?;
+        if let runner::ModelSlot::Refused(reason) = command.model_slot() {
+            return Err(format!("{} {reason}", command.key));
         }
     }
     let prompt = request

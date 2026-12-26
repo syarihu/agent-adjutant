@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::board::{self, Server, settings_now};
+use crate::kernel::agents::{Role, default_command};
 use crate::kernel::runner;
+use crate::lifecycle::resume_command_for;
 use crate::task;
 
 use super::state::{Lines, Listing, split_main};
@@ -642,14 +644,8 @@ pub(super) fn sessions_of(
     only: Option<&str>,
     worker_data: impl FnMut(usize, &str) -> (crate::registry::WorkerStatus, Option<String>),
 ) -> Vec<board::Session> {
-    let hub_runner = settings
-        .hub_runner
-        .as_deref()
-        .unwrap_or(runner::DEFAULT_HUB_RUNNER);
-    let worker_runner = settings
-        .agent_runner
-        .as_deref()
-        .unwrap_or(runner::DEFAULT_AGENT_RUNNER);
+    let hub_command = default_command(settings, Role::Hub);
+    let worker_command = default_command(settings, Role::Worker);
     let shared_tmux = listing.shared_tmux;
     let mut poll = Poll {
         server,
@@ -666,10 +662,11 @@ pub(super) fn sessions_of(
             state_dir: server.ctx.state.clone(),
             read: HashMap::new(),
         },
-        hub_agent: runner::agent_from_runner(hub_runner),
-        hub_model: runner::model_from_runner(hub_runner),
-        worker_agent: runner::agent_from_runner(worker_runner),
-        worker_model: runner::model_from_runner(worker_runner),
+        hub_agent: runner::agent_from_runner(&hub_command.template),
+        // A template's own `--model` leaves no room for the entry's.
+        hub_model: runner::model_from_runner(&hub_command.template).or(hub_command.model),
+        worker_agent: runner::agent_from_runner(&worker_command.template),
+        worker_model: runner::model_from_runner(&worker_command.template).or(worker_command.model),
         screens: HashSet::new(),
         prompt_screens: HashSet::new(),
         diffs: HashSet::new(),
@@ -757,6 +754,7 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             id: h.id.clone(),
             conversation,
             resume_runner_matches: None,
+            agent_name: None,
             kind: "hub".to_string(),
             agent,
             model,
@@ -957,7 +955,21 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
     let owner = ledger_agent
         .as_deref()
         .or_else(|| record_found.and_then(|r| r.agent()));
-    let resume_runner_matches = match &saved_session {
+    // A saved conversation says which agent it was started as, as the resume itself reads
+    // it. Without one the running worker's record does, unless a ledger names another program.
+    let agent_name = match &saved_session {
+        Some(saved) => saved.agent_name(),
+        None => record_found
+            .filter(|record| ledger_agent.is_none() || ledger_agent.as_deref() == record.agent())
+            .and_then(crate::registry::WorkerRecord::agent_name),
+    }
+    .map(str::to_string);
+    let named_matches = agent_name.as_deref().and_then(|name| {
+        let known =
+            saved_session.is_some() || joined_id.is_some_and(crate::registry::valid_session_id);
+        known.then(|| resume_command_for(poll.settings, Role::Worker, Some(name)).is_ok())
+    });
+    let resume_runner_matches = named_matches.or_else(|| match &saved_session {
         // Older saves may lack the agent. After /clear the row can describe a
         // different conversation, so only infer ownership when the ids agree.
         Some(saved) if owner == Some("codex") && joined_id == Some(&saved.session_id) => {
@@ -968,11 +980,12 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
             .filter(|id| crate::registry::valid_session_id(id))
             .and(owner)
             .map(|owner| runner::resumes_agent(owner, resume_runner)),
-    };
+    });
     board::Session {
         id,
         conversation,
         resume_runner_matches,
+        agent_name,
         kind: "worker".to_string(),
         agent,
         model,
@@ -1168,11 +1181,20 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
                 id: "worker-main".to_string(),
                 conversation,
                 resume_runner_matches: saved_session.as_ref().and_then(|saved| {
-                    crate::lifecycle::worker::saved_runner_matches(
-                        saved,
-                        poll.settings.agent_resume_runner.as_deref(),
-                    )
+                    match saved.agent_name() {
+                        Some(name) => Some(
+                            resume_command_for(poll.settings, Role::Worker, Some(name)).is_ok(),
+                        ),
+                        None => crate::lifecycle::worker::saved_runner_matches(
+                            saved,
+                            poll.settings.agent_resume_runner.as_deref(),
+                        ),
+                    }
                 }),
+                agent_name: saved_session
+                    .as_ref()
+                    .and_then(|saved| saved.agent_name())
+                    .map(str::to_string),
                 kind: "worker".to_string(),
                 agent,
                 model,

@@ -1587,6 +1587,7 @@ fn session(id: &str, backend: &str, window: Option<&str>, present: bool) -> Sess
         task_title: None,
         conversation: None,
         resume_runner_matches: None,
+        agent_name: None,
         present,
         stale: false,
         pid: None,
@@ -2550,3 +2551,4 @@ fn boards_cached_matches_boards_for_counts_finished_and_order() {
 }
 
 mod agent_pins;
+mod named_restart;

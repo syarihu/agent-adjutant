@@ -2,7 +2,8 @@ use super::ensure_home;
 use super::resume::saved_hub_session;
 use crate::infra::paths::exe_path;
 use crate::infra::terminal::{self, SpawnRequest};
-use crate::lifecycle::{forwarded_env, resume_template, title_command};
+use crate::kernel::agents::Role;
+use crate::lifecycle::{forwarded_env, resume_command_for, title_command};
 use crate::registry::{self, Context, agent_env};
 
 /// The environment the hub's agent is started with.
@@ -49,7 +50,7 @@ pub fn asked_session(
     match start {
         HubStart::Resume => {
             let saved = saved_hub_session(ctx)?;
-            resume_template(ctx.settings.hub_resume_runner.as_deref(), "hubResumeRunner")?;
+            resume_command_for(&ctx.settings, Role::Hub, saved.agent_name())?;
             Ok(Some(saved))
         }
         HubStart::Auto | HubStart::New => Ok(None),

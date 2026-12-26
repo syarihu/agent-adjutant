@@ -21,6 +21,7 @@ use crate::infra::terminal::{
     Hook, PRESET_DEFAULT, PRESET_ITERM2, PRESET_TMUX, TerminalSettings, Wake,
 };
 
+mod agents;
 mod defaults;
 mod location;
 mod persona_dir;

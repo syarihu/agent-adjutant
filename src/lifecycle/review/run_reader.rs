@@ -85,7 +85,10 @@ pub fn run_reader(root: &Path, pr: &PrRef, session: &str) -> String {
     let runner_line = template.unwrap_or(runner::DEFAULT_REVIEWER_RUNNER);
     let agent = wake_agent(Some(runner_line));
     let env = launch_env(&ctx, agent, session);
-    let hooks = agent_hooks_for(&ctx.state, runner_line);
+    let hooks = agent_hooks_for(
+        &ctx.state,
+        &runner::AgentCommand::legacy(runner_line, "reviewerRunner"),
+    );
     let settings = hooks.path().map(|path| path.to_string_lossy());
     let prompt = reader_prompt(&id, mode, &language);
     let command = runner::reviewer_command(

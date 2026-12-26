@@ -1,8 +1,11 @@
 use super::claim_slot::{claim_worker_slot, open_worker_tab};
 use crate::infra::paths::exe_path;
 use crate::infra::terminal::{self, SpawnRequest};
+use crate::kernel::agents::Role;
+use crate::kernel::config::Settings;
+use crate::kernel::runner::AgentCommand;
 use crate::kernel::{identity, runner};
-use crate::lifecycle::{forwarded_env, resume_template, title_command};
+use crate::lifecycle::{forwarded_env, resume_command_for, title_command};
 use crate::registry::{self, Context};
 
 /// Keep checking ids recovered from hooks on later resumes, including in the newly
@@ -28,6 +31,19 @@ pub(super) fn check_saved_runner(
         ));
     }
     Ok(())
+}
+
+/// The command that reopens `saved`, or why there is none. A session with a registry name
+/// follows the registry; one without is checked against the runner it would be handed to.
+fn check_resumable(
+    settings: &Settings,
+    saved: &registry::SavedSession,
+) -> Result<AgentCommand, String> {
+    let command = resume_command_for(settings, Role::Worker, saved.agent_name())?;
+    if saved.agent_name().is_none() {
+        check_saved_runner(saved, settings.agent_resume_runner.as_deref())?;
+    }
+    Ok(command)
 }
 
 /// What starting or reopening a worker came to.
@@ -73,16 +89,11 @@ pub fn resume_worker(
     let worktree = worker_worktree(Some(worktree))?;
     // Refused here rather than in the tab, so the caller — often a hub — hears about it.
     let saved = saved_worker_session(&worktree)?;
-    let resume_runner = resume_template(
-        ctx.settings.agent_resume_runner.as_deref(),
-        "agentResumeRunner",
-    )?;
-    check_saved_runner(&saved, resume_runner)?;
+    let command = check_resumable(&ctx.settings, &saved)?;
     if let Some(m) = model {
         runner::check_model(m)?;
-        let template = resume_runner.unwrap_or(runner::DEFAULT_AGENT_RESUME_RUNNER);
-        if let runner::ModelSlot::Refused(reason) = runner::model_slot(template) {
-            return Err(format!("agentResumeRunner {reason}"));
+        if let runner::ModelSlot::Refused(reason) = command.model_slot() {
+            return Err(format!("{} {reason}", command.key));
         }
     }
     // A reopened worker is as much a process as a fresh one.
@@ -114,7 +125,7 @@ pub(crate) fn resume_after_close(
         if saved.session_id != expected_id {
             return Err("the saved conversation changed during restart".to_string());
         }
-        check_saved_runner(&saved, ctx.settings.agent_resume_runner.as_deref())?;
+        check_resumable(&ctx.settings, &saved)?;
         Ok(saved)
     });
     let saved = prepared.inspect_err(|_| {

@@ -6,7 +6,7 @@ use crate::infra::fs::{read_json, write_json};
 use crate::infra::paths::exe_path_absolute;
 use crate::kernel::agent_hooks::{binary_of, claude_hook_command, claude_settings};
 use crate::kernel::identity::short_digest;
-use crate::kernel::runner::wants_settings;
+use crate::kernel::runner::AgentCommand;
 
 /// What a launch came to about `{settings}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,10 +30,10 @@ impl Hooks {
     }
 }
 
-/// The hook settings for a launch with `template`, written under `state` when the template
+/// The hook settings for a launch with `command`, written under `state` when the command
 /// wants them. Written on a dry run too: the file is idempotent and is not a record.
-pub fn agent_hooks_for(state: &Path, template: &str) -> Hooks {
-    if !wants_settings(template) {
+pub fn agent_hooks_for(state: &Path, command: &AgentCommand) -> Hooks {
+    if !command.wants_settings() {
         return Hooks::NotWanted;
     }
     match exe_path_absolute().and_then(|exe| write_agent_hooks(state, &exe)) {

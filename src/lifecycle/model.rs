@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use crate::infra::paths::exe_path;
+use crate::kernel::agents::{self, Role};
 use crate::kernel::config::Settings;
-use crate::kernel::runner;
+use crate::kernel::runner::{self, AgentCommand};
 use crate::registry;
 
 // ── spawn / focus / close / work / ide ───────────────────────────────
@@ -109,6 +110,43 @@ pub fn resume_template<'a>(
         )),
         other => Ok(other),
     }
+}
+
+/// What reopens a session of `role` that was saved with the registry name `agent_name`.
+///
+/// Without a name the session was started from the runner keys and is reopened by them, or by
+/// the built-in runner. With one it follows the registry, except that the default agent keeps a
+/// resume runner of one's own, which was how its sessions were reopened before it had a name.
+pub fn resume_command_for(
+    settings: &Settings,
+    role: Role,
+    agent_name: Option<&str>,
+) -> Result<AgentCommand, String> {
+    let (configured, default) = match role {
+        Role::Worker => (
+            settings.agent_resume_runner.as_deref(),
+            runner::DEFAULT_AGENT_RESUME_RUNNER,
+        ),
+        Role::Hub => (
+            settings.hub_resume_runner.as_deref(),
+            runner::DEFAULT_HUB_RESUME_RUNNER,
+        ),
+    };
+    let key = role.legacy_keys()[1];
+    if let Some(name) = agent_name {
+        let own = configured.filter(|template| {
+            name == agents::DEFAULT_AGENT
+                && !matches!(
+                    runner::agent_from_runner(template).as_str(),
+                    "codex" | "agy"
+                )
+        });
+        if own.is_none() {
+            return agents::registry_resume_command(settings, role, name);
+        }
+    }
+    let template = resume_template(configured, key)?.unwrap_or(default);
+    Ok(AgentCommand::legacy(template, key))
 }
 
 /// How long to wait for a closed tab's worker to actually be gone, and how often to look.

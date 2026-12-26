@@ -99,6 +99,9 @@ pub struct StartedOn {
     pub(super) codex_launch: Option<String>,
     pub agent: String,
     pub runner: String,
+    /// The registry name, for a session started from `agents`. `agent` stays the program's
+    /// name, which hooks and liveness compare.
+    pub agent_name: Option<String>,
 }
 
 impl StartedOn {
@@ -108,7 +111,14 @@ impl StartedOn {
             codex_launch: None,
             agent: crate::kernel::runner::agent_from_runner(template),
             runner: template.to_string(),
+            agent_name: None,
         }
+    }
+
+    /// The same, started as the agent `name` of the registry, or as none.
+    pub fn named(mut self, name: Option<&str>) -> StartedOn {
+        self.agent_name = name.map(str::to_string);
+        self
     }
 
     /// Put `agent` and `runner` into a record's unknown keys, where they round-trip without
@@ -116,6 +126,10 @@ impl StartedOn {
     pub(super) fn write_into(&self, fields: &mut Map<String, Value>) {
         fields.insert("agent".to_string(), json!(self.agent));
         fields.insert("runner".to_string(), json!(self.runner));
+        match &self.agent_name {
+            Some(name) => fields.insert("agentName".to_string(), json!(name)),
+            None => fields.remove("agentName"),
+        };
     }
 }
 
@@ -333,6 +347,11 @@ impl WorkerRecord {
         other_text(&self.other, "runner")
     }
 
+    /// The registry name the worker was started as.
+    pub fn agent_name(&self) -> Option<&str> {
+        other_text(&self.other, "agentName")
+    }
+
     /// When the process started, for telling it from whatever is handed its pid later. Blank
     /// counts as absent.
     pub(super) fn anchor(&self) -> Option<&str> {
@@ -535,6 +554,11 @@ impl SavedSession {
     /// The runner template the session was started from.
     pub fn runner(&self) -> Option<&str> {
         other_text(&self.other, "runner")
+    }
+
+    /// The registry name the session was started as; none for one started from the runner keys.
+    pub fn agent_name(&self) -> Option<&str> {
+        other_text(&self.other, "agentName")
     }
 }
 

@@ -1,5 +1,7 @@
 use super::*;
+use crate::kernel::agents::{AgentDef, builtin_agents};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Whether the worker asks the human before requesting a Copilot review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +133,9 @@ pub struct Settings {
     /// built-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub_resume_runner: Option<String>,
+    /// The agents there are to start by name, built-in ones included, with the config laid
+    /// over them. Looked up beside the four runner keys above, which it never fills in.
+    pub agents: BTreeMap<String, AgentDef>,
     /// Editor preset name or a command template containing `{worktree}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ide: Option<String>,
@@ -261,6 +266,7 @@ impl Default for Settings {
             reviewer_runner: None,
             agent_resume_runner: None,
             hub_resume_runner: None,
+            agents: builtin_agents(),
             ide: None,
             worktree_pattern: None,
             startup_dashboard: true,

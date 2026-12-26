@@ -117,11 +117,11 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
              adj hub --tab starts it in the tmux session instead"
         );
     }
-    match launch.auto {
+    match &launch.auto {
         Some(AutoResume::Resuming { ended_secs_ago }) => eprintln!(
             "adjutant: resuming the session that ended {} ago (within hubAutoResumeHours); \
              `adj hub --new` starts a fresh one instead",
-            ago(ended_secs_ago)
+            ago(*ended_secs_ago)
         ),
         Some(AutoResume::Skipped(Skip::ResumeTemplateHasNoSessionId)) => eprintln!(
             "adjutant: not resuming the last session: hubResumeRunner has no {{sessionId}}"
@@ -130,6 +130,9 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
             "adjutant: not resuming the last session: hubRunner is your own and hubResumeRunner \
              is not set, so the built-in one would reopen it"
         ),
+        Some(AutoResume::Skipped(Skip::Unresumable(why))) => {
+            eprintln!("adjutant: not resuming the last session: {why}")
+        }
         None => {}
     }
     if let Hooks::Skipped(why) = &launch.hooks {

@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 /// repository that was never registered, and nothing said so.
 fn accepted_shape(key: &str) -> &'static [&'static str] {
     match key {
-        "terminal" | "agentEnv" => &["an object"],
+        "terminal" | "agentEnv" | "agents" => &["an object"],
         "notification" | "wake" | "hubWake" | "workerWake" => &["a string", "false", "an object"],
         "julesKey" => &["a string", "false"],
         // The one knob that is a yes/no rather than a command line. Without its own arm it
@@ -347,7 +347,8 @@ fn resolve_settings(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| str_field(&terminal, "socket"));
-    Settings {
+    let agents = super::agents::resolve_agents(root, defaults, entry, warnings);
+    let settings = Settings {
         terminal: TerminalSettings {
             preset: Some(preset),
             session,
@@ -378,6 +379,7 @@ fn resolve_settings(
         reviewer_runner: pick_str("reviewerRunner"),
         agent_resume_runner: pick_str("agentResumeRunner"),
         hub_resume_runner: pick_str("hubResumeRunner"),
+        agents,
         agent_env: agent_env(pick("agentEnv"), warnings),
         ide: pick_str("ide"),
         worktree_pattern: pick_str("worktreePattern"),
@@ -410,7 +412,9 @@ fn resolve_settings(
         review_tunings: ReviewTunings::default(),
         issue_keys: Map::new(),
         task_sources: Vec::new(),
-    }
+    };
+    super::agents::warn_switched_off(&settings, warnings);
+    settings
 }
 
 /// `ADJUTANT_STARTUP_DASHBOARD` over the configured value over `true`.
