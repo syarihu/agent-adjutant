@@ -53,7 +53,8 @@ pub struct SessionExchange {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hub: String,
     /// What the entries were picked by: for a hub the keys of the workers whose views can be
-    /// opened, for a worker its own keys, with `HUB_CLOSED` added when its hub's view cannot be.
+    /// opened, then, each after `UNOPENED`, those a worktree holds whose view cannot be; for a
+    /// worker its own keys, with `HUB_CLOSED` added when its hub's view cannot be.
     /// Workers come and go and a directory is used again for other work, so a page holding entries
     /// picked otherwise reads again from the start.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -72,6 +73,9 @@ pub struct SessionExchange {
 /// which has a `:`.
 const HUB_CLOSED: &str = "hub-closed";
 
+/// Before a key in a hub's `owner` that a worktree holds but whose view cannot be opened.
+const UNOPENED: &str = "unopened:";
+
 /// Whether the chat view of `owner`'s session can be opened: the page offers it only for a persona
 /// with a character.
 fn can_open(personas: &Personas, owner: &str) -> bool {
@@ -79,6 +83,15 @@ fn can_open(personas: &Personas, owner: &str) -> bool {
         .of(owner)
         .and_then(|item| item.character.as_deref())
         .is_some_and(|character| !character.trim().is_empty())
+}
+
+/// Whether `owner` is a task of a board other than `slug`, in any repository: a hub can tell a
+/// worker that is not its own.
+fn of_another_board(owner: &str, slug: &str) -> bool {
+    owner
+        .strip_prefix("task:")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(board, _)| board != slug)
 }
 
 /// The keys the view of the worker in `worktree` picks its entries by.
@@ -92,28 +105,43 @@ fn worker_keys(nwo: &str, worktree: &Path) -> BTreeSet<String> {
     .collect()
 }
 
-/// The keys of the workers of the hub `slug` whose views can be opened, running or not. All of a
-/// worker's keys, as its view shows the entries of each, also the one it held before its task.
-fn open_worker_keys(
+/// The keys the repository's worktrees hold, by whether a worker's view that reads the hub's log
+/// can be opened. A key in neither is held by none of them.
+#[derive(Default)]
+struct HeldKeys {
+    open: BTreeSet<String>,
+    unopened: BTreeSet<String>,
+}
+
+/// The keys of the workers, running or not, as the hub `slug` sees them. All of a worker's keys, as its view
+/// shows the entries of each, also the one it held before its task.
+fn held_worker_keys(
     personas: &Personas,
     nwo: &str,
     main: &str,
     slug: &str,
-) -> Result<BTreeSet<String>, String> {
-    let mut open = BTreeSet::new();
+) -> Result<HeldKeys, String> {
+    let mut held = HeldKeys::default();
     for worktree in worktrees_shared(main)? {
         let path = Path::new(&worktree.path);
-        if slug_for(nwo, worker_hub_key(path).as_deref()) == slug
-            && persona_owner_of_worker(nwo, path).is_some_and(|owner| can_open(personas, &owner))
-        {
-            open.extend(worker_keys(nwo, path));
-        }
+        // The view of another hub's worker reads that hub's log, so it never shows this one's.
+        let openable = slug_for(nwo, worker_hub_key(path).as_deref()) == slug
+            && persona_owner_of_worker(nwo, path).is_some_and(|owner| can_open(personas, &owner));
+        let keys = if openable {
+            &mut held.open
+        } else {
+            &mut held.unopened
+        };
+        keys.extend(worker_keys(nwo, path));
     }
-    Ok(open)
+    held.unopened.retain(|key| !held.open.contains(key));
+    Ok(held)
 }
 
-/// The exchange of the board of session `id`, keeping only entries after `after`. Each entry is in
-/// one view (`exchange_channel`), and in the other one when that view cannot be opened. Empty while
+/// The exchange of the board of session `id`, keeping only entries after `after`. An entry is in
+/// the view of its channel (`exchange_channel`), and in the other one when that view cannot be
+/// opened. One exception: what is in a worker's channel by rule leaves with the channel once no
+/// worktree holds its key, so that a finished worker's does not fill the hub's view. Empty while
 /// persona mode is off.
 pub fn session_exchange_of(
     server: &Server,
@@ -138,13 +166,13 @@ pub fn session_exchange_of(
         )
     };
     // Which channel's entries are this view's, and what says so in `owner`.
-    let (open, hub_closed) = match &own {
+    let (held, hub_closed) = match &own {
         Some(_) => (
-            BTreeSet::new(),
+            HeldKeys::default(),
             !can_open(&personas, &persona_hub_owner(&slug)),
         ),
         None => (
-            open_worker_keys(&personas, nwo, &server.ctx.repo.main, &slug)?,
+            held_worker_keys(&personas, nwo, &server.ctx.repo.main, &slug)?,
             false,
         ),
     };
@@ -157,16 +185,24 @@ pub fn session_exchange_of(
             None => true,
         })
         .collect();
-    let shown = |entry: &ExchangeEntry| match (exchange_channel(entry), &own) {
-        (ExchangeChannel::Worker, Some(_)) | (ExchangeChannel::Hub, None) => true,
-        (ExchangeChannel::Hub, Some(_)) => hub_closed,
-        (ExchangeChannel::Worker, None) => !entry.worker.as_ref().is_some_and(|w| open.contains(w)),
+    let shown = |entry: &ExchangeEntry| {
+        use ExchangeChannel::{Hub, Worker, WorkerByDefault};
+        let worker = entry.worker.as_ref();
+        match (exchange_channel(entry), &own) {
+            (Worker | WorkerByDefault, Some(_)) | (Hub, None) => true,
+            (Hub, Some(_)) => hub_closed,
+            (WorkerByDefault, None) => !worker.is_some_and(|w| held.open.contains(w)),
+            (Worker, None) => {
+                worker.is_none_or(|w| held.unopened.contains(w) || of_another_board(w, &slug))
+            }
+        }
     };
     let tasks = task_titles(&server.ctx.state, &entries);
     let mut out = exchange_of(&personas, persona_hub_owner(&slug), entries, after, shown);
     out.tasks = tasks;
     out.last = read.last;
-    let mut picked: Vec<String> = own.unwrap_or(open).into_iter().collect();
+    let mut picked: Vec<String> = own.unwrap_or(held.open).into_iter().collect();
+    picked.extend(held.unopened.iter().map(|key| format!("{UNOPENED}{key}")));
     if hub_closed {
         picked.push(HUB_CLOSED.to_string());
     }

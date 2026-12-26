@@ -5,13 +5,14 @@ use super::model::has_bracketed_tag;
 use super::*;
 
 /// The view of `entry`: whoever wants something goes to the other's channel, and a reply stays in
-/// the channel where the matter began.
+/// the channel where the matter began. Where nothing tells what was replied to, the receiver's,
+/// said apart (`WorkerByDefault`) as such an entry may be a reply to the hub's channel.
 pub fn exchange_channel(entry: &ExchangeEntry) -> ExchangeChannel {
-    use ExchangeChannel::{Hub, Worker};
+    use ExchangeChannel::{Hub, Worker, WorkerByDefault};
     // A worker's answer and ack are replies to what the hub began in its channel.
     let answers = matches!(entry.kind.as_str(), "answer" | "ack");
     let receiver = match entry.dir {
-        ExchangeDir::ToWorker => Worker,
+        ExchangeDir::ToWorker => WorkerByDefault,
         ExchangeDir::ToHub | ExchangeDir::Other => Hub,
     };
     match entry.event {
@@ -31,7 +32,7 @@ pub fn exchange_channel(entry: &ExchangeEntry) -> ExchangeChannel {
                 } else if has_bracketed_tag(subject, "[ack") || entry.reply == Some(true) {
                     Hub
                 } else {
-                    Worker
+                    WorkerByDefault
                 }
             }
             ExchangeDir::Other => receiver,
@@ -41,7 +42,7 @@ pub fn exchange_channel(entry: &ExchangeEntry) -> ExchangeChannel {
 
 #[cfg(test)]
 mod tests {
-    use super::ExchangeChannel::{Hub, Worker};
+    use super::ExchangeChannel::{Hub, Worker, WorkerByDefault};
     use super::*;
 
     #[test]
@@ -57,7 +58,14 @@ mod tests {
             ("toHub", "message", "done", "s", None, Hub),
             ("toHub", "message", "needs-user", "s", None, Hub),
             ("toHub", "message", "", "[question q1] s", None, Hub),
-            ("toWorker", "message", "tell", "a notice", None, Worker),
+            (
+                "toWorker",
+                "message",
+                "tell",
+                "a notice",
+                None,
+                WorkerByDefault,
+            ),
             (
                 "toWorker",
                 "message",
@@ -98,7 +106,7 @@ mod tests {
                 "tell",
                 "[acknowledged] s",
                 None,
-                Worker,
+                WorkerByDefault,
             ),
             ("toWorker", "message", "tell", "a notice", Some(true), Hub),
             (
@@ -107,13 +115,13 @@ mod tests {
                 "tell",
                 "a notice",
                 Some(false),
-                Worker,
+                WorkerByDefault,
             ),
             ("toWorker", "ack", "answer", "s", None, Worker),
             ("toWorker", "ack", "ack", "s", None, Worker),
             ("toWorker", "ack", "done", "s", None, Hub),
             ("toWorker", "ack", "", "s", None, Hub),
-            ("toWorker", "newer", "x", "s", None, Worker),
+            ("toWorker", "newer", "x", "s", None, WorkerByDefault),
             ("toHub", "newer", "x", "s", None, Hub),
             ("newer", "newer", "x", "s", None, Hub),
             ("newer", "message", "answer", "s", None, Hub),

@@ -2795,7 +2795,7 @@ mod session_markdown {
     }
 
     #[test]
-    fn each_exchange_entry_is_in_one_of_the_two_views_and_stays_in_view() {
+    fn each_exchange_entry_is_in_at_most_one_view_and_in_one_while_its_worktree_stays() {
         let sandbox = crate::testing::Sandbox::empty();
         let (server, main, dir) = board_with_worker(&sandbox, false);
         let state = sandbox.state();
@@ -2897,6 +2897,7 @@ mod session_markdown {
                 Some(own.as_str()),
                 Some(other.as_str()),
                 Some("worker:old"),
+                Some("task:another-board/t1"),
                 None,
             ]
             .map(|worker| (dir, event, kind, subject, reply, worker))
@@ -2957,6 +2958,8 @@ mod session_markdown {
         assert_eq!(has("worker-main", Some(&own)), 6);
         assert_eq!(has(&wt, Some("worker:old")), 6);
         assert_eq!(has("hub", None), 10);
+        // A worker of another board reads that board's log, and so never this one.
+        assert_eq!(has("hub", Some("task:another-board/t1")), 10);
         let owner = view("hub").1;
         assert_eq!(owner, format!("{own} {other} worker:old"));
 
@@ -2964,7 +2967,7 @@ mod session_markdown {
         assign("file:01.png", "file:03.png");
         exactly_one(&[&wt]);
         assert_eq!(has("hub", Some(&own)), 10);
-        assert_eq!(view("hub").1, format!("{other} worker:old"));
+        assert_eq!(view("hub").1, format!("{other} worker:old unopened:{own}"));
         assign("file:01.png", "file:02.png");
 
         // A hub with no character has no view to open, so a worker's has its own of both channels.
@@ -2974,11 +2977,40 @@ mod session_markdown {
         assert_eq!(view("worker-main").1, format!("{own} hub-closed"));
         assign("file:01.png", "file:02.png");
 
-        git(&["worktree", "remove", "--force", linked.to_str().unwrap()]);
-        exactly_one(&["worker-main"]);
-        assert_eq!(has("hub", Some(&other)), 10);
+        // A worker that went on to another hub of the repository reads that hub's log.
+        std::fs::write(
+            crate::registry::worker_record_path(&linked),
+            serde_json::json!({"pid": std::process::id(), "task": "t9", "hub": "elsewhere"})
+                .to_string(),
+        )
+        .unwrap();
         assert_eq!(has("hub", Some("worker:old")), 10);
-        assert_eq!(view("hub").1, own);
+        worker_of(&linked, "t9");
+
+        git(&["worktree", "remove", "--force", linked.to_str().unwrap()]);
+        // What was in the removed worker's channel by rule went with it: the hub's view has what
+        // was its own and the tell that nothing places.
+        let (hubs, owner) = view("hub");
+        for (i, (_, event, kind, subject, reply, worker)) in shapes.iter().enumerate() {
+            if *worker != Some(other.as_str()) && *worker != Some("worker:old") {
+                continue;
+            }
+            let in_hub = (*event == "message" && *kind == "done")
+                || (*event == "ack" && *kind == "done")
+                || *subject == "[ack] s"
+                || *reply
+                || (*event == "message" && *kind == "tell" && *subject == "s");
+            assert_eq!(
+                hubs.contains(&(i as u64 + 1)),
+                in_hub,
+                "{event} {kind} {subject} {reply} {worker:?}"
+            );
+        }
+        assert_eq!(has("hub", Some(&other)), 5);
+        assert_eq!(has("hub", Some("worker:old")), 5);
+        assert_eq!(has("hub", Some(&own)), 4);
+        assert_eq!(has("hub", None), 10);
+        assert_eq!(owner, own);
     }
 
     #[test]

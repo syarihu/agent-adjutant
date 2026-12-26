@@ -101,7 +101,10 @@ pub enum ExchangeEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExchangeChannel {
     Hub,
+    /// The worker's, by what the entry is.
     Worker,
+    /// The worker's only because nothing tells what it replies to.
+    WorkerByDefault,
 }
 
 /// One line of `exchange/<slug>.jsonl`: something that passed between a hub and a worker, kept
