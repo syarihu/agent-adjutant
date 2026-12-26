@@ -709,6 +709,41 @@ fn with_env(env: &[(String, String)], command: String) -> String {
     format!("env {} {command}", assignments.join(" "))
 }
 
+/// The program of a command that is one plain command, and the variables set for it on the
+/// line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlainProgram {
+    /// The program word, unquoted: a bare name or a path.
+    pub program: String,
+    pub assigned: Vec<String>,
+}
+
+/// `None` when the line is not one plain command (a pipe, `;`, `$(`) or its program word is not
+/// one that can be read without the shell, so that nothing has to be guessed.
+pub fn plain_program(template: &str) -> Option<PlainProgram> {
+    let line = template.trim();
+    if first_shell_command(line) != line || line.contains("$(") || line.contains('`') {
+        return None;
+    }
+    let mut assigned = Vec::new();
+    for (span, word) in shell_words(line) {
+        if line[span].starts_with('#') {
+            return None;
+        }
+        if let Some((key, _)) = word.split_once('=') {
+            assigned.push(key.to_string());
+        } else if agent_name(&word) != "env" {
+            let guessed =
+                word.starts_with('-') || word.contains(['$', '{', '~', '<', '>', '(', ')']);
+            return (!guessed).then_some(PlainProgram {
+                program: word,
+                assigned,
+            });
+        }
+    }
+    None
+}
+
 /// Extract the agent harness / program name from a runner command template.
 ///
 /// Skips any `env` wrappers or variable assignments (`KEY=VAL`), returning the base name

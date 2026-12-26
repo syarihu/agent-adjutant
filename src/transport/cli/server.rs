@@ -1,5 +1,8 @@
 //! The resident server process.
 
+use crate::board::{AgentCheck, check_agents, default_agents};
+use crate::kernel::config::resolve_config;
+use crate::transport::wording::{agent_checks_json, agent_status_lines};
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -242,17 +245,24 @@ pub fn server_status(args: &ServerStatusArgs) -> Result<i32, String> {
     let root = resident_root(here.as_ref());
     let Some(Status { pid, port, token }) = board::status(&root) else {
         let checks = status_checks(&root, here.as_ref(), false);
+        let agents = agent_checks(here.as_ref());
         if as_json {
-            println!("{}", json!({ "running": false, "checks": checks }));
+            println!(
+                "{}",
+                json!({ "running": false, "checks": checks, "agents": agent_checks_json(&agents) })
+            );
         } else {
             println!("adj server is not running");
             print_checks(&checks);
+            print_agents(&agents);
         }
         return Ok(1);
     };
     let checks = status_checks(&root, here.as_ref(), true);
     let token = token.ok_or("the dashboard token is missing")?;
     let index = board_url(port, &token);
+    // Run here and not asked of the resident, which checks one repository.
+    let agents = agent_checks(here.as_ref());
     let boards = boards(&root, port, &token);
     if as_json {
         let out = json!({
@@ -262,6 +272,7 @@ pub fn server_status(args: &ServerStatusArgs) -> Result<i32, String> {
             "url": index,
             "boards": boards,
             "checks": checks,
+            "agents": agent_checks_json(&agents),
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         return Ok(0);
@@ -278,7 +289,24 @@ pub fn server_status(args: &ServerStatusArgs) -> Result<i32, String> {
         println!("{} (hub {hub}, {state}) — {}", row.nwo, row.url);
     }
     print_checks(&checks);
+    print_agents(&agents);
     Ok(0)
+}
+
+/// The worker's and the hub's agent of the repository this was run in.
+fn agent_checks(here: Option<&RepoInfo>) -> Vec<AgentCheck> {
+    let nwo = here.map_or("", |repo| repo.nwo.as_str());
+    // A config that does not read is already one of the machine checks.
+    let Ok(resolved) = resolve_config(nwo) else {
+        return Vec::new();
+    };
+    check_agents(&resolved.settings, &default_agents(&resolved.settings))
+}
+
+fn print_agents(agents: &[AgentCheck]) {
+    for line in agent_status_lines(agents) {
+        println!("{line}");
+    }
 }
 
 pub(super) fn open_browser(url: &str) {

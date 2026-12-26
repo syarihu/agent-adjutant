@@ -1,9 +1,13 @@
 use serde_json::{Value, json};
 
 use crate::board::review::HandRefused;
-use crate::board::{Check, CheckId, MachineChecks};
+use crate::board::{
+    AGY_PERMISSION, AgentCheck, AgentCheckId, AgentFinding, AgentNote, Check, CheckId, Found,
+    MachineChecks,
+};
 use crate::gate::Gate;
 use crate::infra::terminal;
+use crate::kernel::agents::Role;
 use crate::kernel::prompts;
 use crate::lifecycle::review::{AskError, CloseError, TaskAskError};
 use crate::mail::{wake_holds_for_session, wake_looks_at_screen};
@@ -447,6 +451,220 @@ pub fn machine_checks_json(all: &MachineChecks) -> Value {
         })
         .collect();
     json!({ "checkedAt": all.checked_at, "checks": checks })
+}
+
+/// How much a line about an agent matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentLevel {
+    Ok,
+    Warn,
+    Info,
+}
+
+/// What one finding about an agent says, and what to do about it: `(level, message, fix)`.
+pub fn agent_finding(
+    check: &AgentCheck,
+    finding: &AgentFinding,
+) -> (AgentLevel, String, Option<String>) {
+    let at = &finding.at;
+    let program = check.program.as_str();
+    let what = match finding.id {
+        AgentCheckId::Program => "the program",
+        AgentCheckId::Login => "the login",
+        AgentCheckId::Hooks => "adjutant's hooks",
+        AgentCheckId::Mcp => "the adjutant MCP server",
+        AgentCheckId::Permission => "the permission for adjutant's tools",
+    };
+    match &finding.found {
+        Found::Yes => {
+            let message = match finding.id {
+                AgentCheckId::Program => format!("{at} found"),
+                AgentCheckId::Login => format!("{at} is logged in"),
+                AgentCheckId::Hooks => format!("adjutant's hooks are in {at}"),
+                AgentCheckId::Mcp => format!("the adjutant MCP server is registered in {at}"),
+                AgentCheckId::Permission => format!("{at} allows {AGY_PERMISSION}"),
+            };
+            (AgentLevel::Ok, message, None)
+        }
+        Found::OtherConfigDir => (
+            AgentLevel::Info,
+            format!(
+                "{what} is not looked at: the command or agentEnv points {program} at another config directory"
+            ),
+            None,
+        ),
+        Found::CannotTell(why) => (
+            AgentLevel::Warn,
+            format!("could not tell about {what} ({at}: {why})"),
+            Some(match finding.id {
+                AgentCheckId::Login => {
+                    format!("run `{}` to see what it says", login(program, "status"))
+                }
+                _ => "look at the file".to_string(),
+            }),
+        ),
+        Found::No => {
+            let (message, fix) = match finding.id {
+                AgentCheckId::Program => (
+                    format!("{at} was not found"),
+                    "install it, or give its full path in the command".to_string(),
+                ),
+                AgentCheckId::Login => (
+                    format!("{at} is not logged in"),
+                    login(program, "login"),
+                ),
+                AgentCheckId::Hooks => (
+                    format!("adjutant's hooks are not all in {at}, so its state is not reported"),
+                    format!("adj setup {program}"),
+                ),
+                AgentCheckId::Mcp => (
+                    format!(
+                        "the adjutant MCP server is not registered in {at}, so it has no adjutant_* tools"
+                    ),
+                    match program {
+                        "claude" => "adjutant install-mcp".to_string(),
+                        "agy" => "adjutant install-mcp --target agy".to_string(),
+                        _ => "add a [mcp_servers.adjutant] table with command = \"<path to adjutant>\" and args = [\"mcp\"]".to_string(),
+                    },
+                ),
+                AgentCheckId::Permission => (
+                    format!(
+                        "{at} does not allow {AGY_PERMISSION}, so an unattended session stops at its first adjutant tool"
+                    ),
+                    format!("add \"{AGY_PERMISSION}\" to permissions.allow"),
+                ),
+            };
+            (AgentLevel::Warn, message, Some(fix))
+        }
+    }
+}
+
+/// The command that logs `program` in, or says whether it is.
+fn login(program: &str, what: &str) -> String {
+    match (program, what) {
+        ("claude", _) => format!("claude auth {what}"),
+        (_, "status") => format!("{program} login status"),
+        _ => format!("{program} login"),
+    }
+}
+
+pub fn agent_note(note: &AgentNote) -> String {
+    match note {
+        AgentNote::NoHub => "it cannot be a hub".to_string(),
+        AgentNote::NoModel => "no model can be passed to it".to_string(),
+        AgentNote::NoState => "its state is not reported".to_string(),
+        AgentNote::NoConversation => "its conversation is not shown".to_string(),
+        AgentNote::NoResume(why) => format!("a worker cannot be resumed: {why}"),
+        AgentNote::NoHubResume(why) => format!("a hub cannot be resumed: {why}"),
+        AgentNote::ResumeOnlyWhileRunning => {
+            "a worker can be resumed only by restarting it while it runs".to_string()
+        }
+        AgentNote::WakeBlind => "it is woken by typing without reading its screen".to_string(),
+        AgentNote::HooksAtLaunch => "adjutant's hooks are passed when it is started".to_string(),
+        AgentNote::CodexTrust => {
+            "Codex runs a hook only once you have trusted it, which is not checked here".to_string()
+        }
+    }
+}
+
+/// What is said on stderr as a session is started: the problems, and one line for an added
+/// agent nothing is known of. Nothing when all is well.
+pub fn agent_start_lines(checks: &[AgentCheck]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for check in checks {
+        let label = check.label();
+        for finding in &check.findings {
+            if let (AgentLevel::Warn, message, fix) = agent_finding(check, finding) {
+                lines.push(format!("{label}: {message} — {}", fix.unwrap_or_default()));
+            }
+        }
+        if check.added_unknown {
+            let unavailable: Vec<String> = check
+                .notes
+                .iter()
+                .filter(|note| note.is_unavailable())
+                .map(agent_note)
+                .collect();
+            if !unavailable.is_empty() {
+                lines.push(format!("{label}: {}", unavailable.join("; ")));
+            }
+        }
+    }
+    lines
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Worker => "worker",
+        Role::Hub => "hub",
+    }
+}
+
+/// Everything about the agents, one line each, as `adj server status` prints it.
+pub fn agent_status_lines(checks: &[AgentCheck]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for check in checks {
+        let roles: Vec<&str> = check.roles.iter().map(|r| role_name(*r)).collect();
+        let label = format!("{} ({})", check.label(), roles.join(", "));
+        for finding in &check.findings {
+            let (level, message, fix) = agent_finding(check, finding);
+            let level = match level {
+                AgentLevel::Ok => "ok   ",
+                AgentLevel::Warn => "warn ",
+                AgentLevel::Info => "info ",
+            };
+            let fix = fix.map(|fix| format!(" — {fix}")).unwrap_or_default();
+            lines.push(format!("{level} {label}: {message}{fix}"));
+        }
+        for note in &check.notes {
+            lines.push(format!("info  {label}: {}", agent_note(note)));
+        }
+    }
+    lines
+}
+
+/// The agents as `adj server status --json` carries them. `ok` is null where it could not be
+/// told or was not looked at.
+pub fn agent_checks_json(checks: &[AgentCheck]) -> Value {
+    checks
+        .iter()
+        .map(|check| {
+            let findings: Vec<Value> = check
+                .findings
+                .iter()
+                .map(|finding| {
+                    let (_, message, fix) = agent_finding(check, finding);
+                    let ok = match finding.found {
+                        Found::Yes => Some(true),
+                        Found::No => Some(false),
+                        Found::CannotTell(_) | Found::OtherConfigDir => None,
+                    };
+                    json!({
+                        "id": finding.id.wire(),
+                        "ok": ok,
+                        "message": message,
+                        "fix": fix,
+                    })
+                })
+                .collect();
+            let notes = |unavailable: bool| -> Vec<String> {
+                check
+                    .notes
+                    .iter()
+                    .filter(|note| note.is_unavailable() == unavailable)
+                    .map(agent_note)
+                    .collect()
+            };
+            json!({
+                "name": check.name,
+                "program": check.program,
+                "roles": check.roles.iter().map(|r| role_name(*r)).collect::<Vec<_>>(),
+                "checks": findings,
+                "unavailable": notes(true),
+                "notes": notes(false),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

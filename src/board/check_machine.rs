@@ -264,7 +264,7 @@ pub fn check_machine_with(nwo: &str, probes: &Probes<'_>) -> MachineChecks {
 }
 
 /// Whether one agent's config registers the adjutant MCP server.
-enum Registered {
+pub(super) enum Registered {
     Yes,
     No,
     /// The file is there and could not be read as what it is: the answer is not known.
@@ -315,7 +315,10 @@ fn mcp_check(probes: &Probes<'_>) -> Check {
     }
 }
 
-fn registered(path: &Option<PathBuf>, reads: impl Fn(&str) -> Result<bool, String>) -> Registered {
+pub(super) fn registered(
+    path: &Option<PathBuf>,
+    reads: impl Fn(&str) -> Result<bool, String>,
+) -> Registered {
     let Some(path) = path else {
         return Registered::No;
     };
@@ -335,7 +338,7 @@ fn unreadable(path: &Path, why: &dyn std::fmt::Display) -> String {
     format!("could not read {}: {why}", path.display())
 }
 
-fn json_registers(text: &str, name: &str) -> Result<bool, String> {
+pub(super) fn json_registers(text: &str, name: &str) -> Result<bool, String> {
     let doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     Ok(doc
         .get("mcpServers")
@@ -345,7 +348,7 @@ fn json_registers(text: &str, name: &str) -> Result<bool, String> {
 
 /// A line scan for the table header: the file is only asked whether the table is there, and a
 /// TOML parser is a dependency this does not need.
-fn toml_registers(text: &str, name: &str) -> bool {
+pub(super) fn toml_registers(text: &str, name: &str) -> bool {
     let plain = format!("[mcp_servers.{name}]");
     let quoted = format!("[mcp_servers.\"{name}\"]");
     text.lines().any(|line| {
@@ -363,11 +366,22 @@ fn run_program(
     args: &[&str],
     deadline: Duration,
 ) -> Result<(bool, String), RunError> {
+    run_program_with(program, args, &[], deadline)
+}
+
+/// `run_program` with variables set for the child.
+pub(super) fn run_program_with(
+    program: &str,
+    args: &[&str],
+    env: &[(String, String)],
+    deadline: Duration,
+) -> Result<(bool, String), RunError> {
     use std::io::Read;
     use std::process::{Command, Stdio};
 
     let mut child = Command::new(program)
         .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

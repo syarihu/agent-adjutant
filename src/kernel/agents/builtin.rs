@@ -26,6 +26,8 @@ pub struct Program {
     pub screen: Option<Agent>,
     /// Whether it chooses its own session id, which only its hooks report.
     pub id_from_hooks: bool,
+    /// What asks it whether it is logged in; `None`: that is not asked.
+    pub login: Option<&'static [&'static str]>,
 }
 
 pub const PROGRAMS: [Program; 3] = [
@@ -36,6 +38,7 @@ pub const PROGRAMS: [Program; 3] = [
         appends_model: true,
         screen: Some(Agent::Claude),
         id_from_hooks: false,
+        login: Some(&["auth", "status"]),
     },
     Program {
         name: "codex",
@@ -44,6 +47,7 @@ pub const PROGRAMS: [Program; 3] = [
         appends_model: false,
         screen: None,
         id_from_hooks: true,
+        login: Some(&["login", "status"]),
     },
     Program {
         name: "agy",
@@ -52,6 +56,7 @@ pub const PROGRAMS: [Program; 3] = [
         appends_model: false,
         screen: Some(Agent::Agy),
         id_from_hooks: true,
+        login: None,
     },
 ];
 

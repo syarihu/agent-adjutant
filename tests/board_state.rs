@@ -1281,6 +1281,9 @@ fn server_status_lists_the_boards_as_the_board_list_does() {
     // The machine check is the resident's own and not part of what the board list repeats.
     assert!(status["checks"]["checks"].is_array(), "{status}");
     status.as_object_mut().unwrap().remove("checks");
+    // Nor are the agents, which `adj server status` looks at itself.
+    assert!(status["agents"].is_array(), "{status}");
+    status.as_object_mut().unwrap().remove("agents");
     normalize(&mut status, &run(&fixture, &resident), true);
     assert_same(
         &status,
