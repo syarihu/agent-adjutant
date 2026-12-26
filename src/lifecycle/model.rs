@@ -118,8 +118,7 @@ pub fn resume_template<'a>(
 /// Without a name the session was started from the runner keys and is reopened by them, or by
 /// the built-in runner. With one it follows the registry, except that the default agent keeps a
 /// resume runner of one's own, which was how its sessions were reopened before it had a name.
-/// An entry that has since been changed to run another program than the session was started on
-/// cannot reopen it.
+/// Neither can reopen it when it now runs another program than the session was started on.
 pub fn resume_command_for(
     settings: &Settings,
     role: Role,
@@ -144,22 +143,26 @@ pub fn resume_command_for(
                 && !agents::program_of_process(&runner::registry_program(template))
                     .is_some_and(|program| program.id_from_hooks)
         });
-        if own.is_none() {
-            let command = agents::registry_resume_command(settings, role, name)?;
-            // A wrapper is taken at its word: only two programs that are both known differ.
-            let started = named.program.as_deref();
-            if let Some(started) = started.and_then(agents::program_of_process)
-                && let Some(opens) = agents::program_of_process(&command.program())
-                && started.name != opens.name
-            {
-                return Err(format!(
-                    "{name} cannot be resumed: the session was started on {}, and agents.{name} \
-                     now reopens with {}",
-                    started.name, opens.name
-                ));
+        let command = match own {
+            Some(template) => {
+                resume_template(Some(template), key)?;
+                AgentCommand::legacy(template, key)
             }
-            return Ok(command);
+            None => agents::registry_resume_command(settings, role, name)?,
+        };
+        // A wrapper is taken at its word: only two programs that are both known differ.
+        let started = named.program.as_deref();
+        if let Some(started) = started.and_then(agents::program_of_process)
+            && let Some(opens) = agents::program_of_process(&command.program())
+            && started.name != opens.name
+        {
+            return Err(format!(
+                "{name} cannot be resumed: the session was started on {}, and {} now reopens \
+                 with {}",
+                started.name, command.key, opens.name
+            ));
         }
+        return Ok(command);
     }
     let template = resume_template(configured, key)?.unwrap_or(default);
     Ok(AgentCommand::legacy(template, key))

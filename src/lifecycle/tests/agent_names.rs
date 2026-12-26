@@ -519,3 +519,15 @@ fn a_hub_of_a_runner_of_ones_own_saves_no_model() {
     let saved = registry::hub_session(&ctx.state, &ctx.repo.slug).unwrap();
     assert_eq!(saved.model, None);
 }
+
+#[test]
+fn a_resume_runner_of_another_program_does_not_reopen_a_named_session() {
+    let _sandbox = Sandbox::new(
+        r#"{"repos": {}, "defaults": {
+            "agentResumeRunner": "claude --resume {sessionId} {prompt}"}}"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let refused = resume(dir.path(), Some("claude"), "codex").err().unwrap();
+    assert!(refused.contains("was started on codex"), "{refused}");
+    assert!(resume(dir.path(), Some("claude"), "claude").is_ok());
+}

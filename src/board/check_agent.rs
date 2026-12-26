@@ -165,6 +165,8 @@ pub fn check_agents_with(
                     == runner::plain_program(&command.template)
                 && other.program() == command.program()
                 && other.names_mcp_config() == command.names_mcp_config()
+                && other.passes("--dangerously-skip-permissions")
+                    == command.passes("--dangerously-skip-permissions")
                 && other.wants_settings() == command.wants_settings()
         });
         match same {
@@ -230,6 +232,7 @@ fn check_one(
         let assigned = plain.as_ref().map_or(&[][..], |p| p.assigned.as_slice());
         let seen = Seen {
             own_mcp: known.name == "claude" && command.names_mcp_config(),
+            asks: !command.passes("--dangerously-skip-permissions"),
             found,
             elsewhere,
             assigned,
@@ -255,6 +258,8 @@ fn check_one(
 struct Seen<'a> {
     /// The command names an MCP config beside the person's own.
     own_mcp: bool,
+    /// The command leaves confirmations on.
+    asks: bool,
     /// The program word, when it is there.
     found: Option<&'a str>,
     /// Another config directory is named for it.
@@ -273,6 +278,7 @@ fn look(
 ) {
     let Seen {
         own_mcp,
+        asks,
         found,
         elsewhere,
         assigned,
@@ -301,7 +307,7 @@ fn look(
         );
         (agent, path)
     });
-    let permission = (known.name == "agy").then(|| {
+    let permission = (known.name == "agy" && asks).then(|| {
         probes
             .home
             .join(".gemini")

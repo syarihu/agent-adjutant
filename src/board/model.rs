@@ -393,13 +393,11 @@ pub fn worker_resume_refusal(
 }
 
 /// Why no session can be resumed from the board with these settings, or `None` when one can.
-/// The board-wide half of `resume`'s refusals, known without looking at a session.
+/// The board-wide half of `resume`'s refusals, known without looking at a session. It holds for
+/// a session with no registry name; one with a name says for itself (`resume_runner_matches`),
+/// so what the default agent's entry says now is not asked here.
 pub fn resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
-    if !registry_on(settings, Role::Worker) {
-        return runner_resume_refusal(settings);
-    }
-    resume_terminal_refusal(settings)
-        .or_else(|| resume_command_for(settings, Role::Worker, Some(&default_named())).err())
+    runner_resume_refusal(settings)
 }
 
 fn resume_terminal_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {

@@ -249,7 +249,7 @@ pub fn server_status(args: &ServerStatusArgs) -> Result<i32, String> {
         if as_json {
             println!(
                 "{}",
-                json!({ "running": false, "checks": checks, "agents": agent_checks_json(&agents) })
+                with_agents(json!({ "running": false, "checks": checks }), &agents)
             );
         } else {
             println!("adj server is not running");
@@ -265,15 +265,17 @@ pub fn server_status(args: &ServerStatusArgs) -> Result<i32, String> {
     let agents = agent_checks(here.as_ref());
     let boards = boards(&root, port, &token);
     if as_json {
-        let out = json!({
-            "running": true,
-            "pid": pid,
-            "port": port,
-            "url": index,
-            "boards": boards,
-            "checks": checks,
-            "agents": agent_checks_json(&agents),
-        });
+        let out = with_agents(
+            json!({
+                "running": true,
+                "pid": pid,
+                "port": port,
+                "url": index,
+                "boards": boards,
+                "checks": checks,
+            }),
+            &agents,
+        );
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         return Ok(0);
     }
@@ -293,19 +295,40 @@ pub fn server_status(args: &ServerStatusArgs) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The worker's and the hub's agent of the repository this was run in.
-fn agent_checks(here: Option<&RepoInfo>) -> Vec<AgentCheck> {
+/// The worker's and the hub's agent of the repository this was run in, or why the config could
+/// not be read: a running resident may have read another one, and then nothing else says so.
+fn agent_checks(here: Option<&RepoInfo>) -> Result<Vec<AgentCheck>, String> {
     let nwo = here.map_or("", |repo| repo.nwo.as_str());
-    // A config that does not read is already one of the machine checks.
-    let Ok(resolved) = resolve_config(nwo) else {
-        return Vec::new();
-    };
-    check_agents(&resolved.settings, &default_agents(&resolved.settings))
+    let resolved = resolve_config(nwo)?;
+    Ok(check_agents(
+        &resolved.settings,
+        &default_agents(&resolved.settings),
+    ))
 }
 
-fn print_agents(agents: &[AgentCheck]) {
-    for line in agent_status_lines(agents) {
-        println!("{line}");
+/// `out` with `agents`, and `agentsError` when they could not be looked at.
+fn with_agents(
+    mut out: serde_json::Value,
+    agents: &Result<Vec<AgentCheck>, String>,
+) -> serde_json::Value {
+    match agents {
+        Ok(agents) => out["agents"] = agent_checks_json(agents),
+        Err(why) => {
+            out["agents"] = json!([]);
+            out["agentsError"] = json!(why);
+        }
+    }
+    out
+}
+
+fn print_agents(agents: &Result<Vec<AgentCheck>, String>) {
+    match agents {
+        Ok(agents) => {
+            for line in agent_status_lines(agents) {
+                println!("{line}");
+            }
+        }
+        Err(why) => println!("error the agents were not checked: {why}"),
     }
 }
 

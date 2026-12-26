@@ -175,6 +175,11 @@ fn agy_needs_the_permission_for_adjutants_tools() {
     assert_eq!(permission(), Some(Found::No));
     machine.write(file, r#"{"permissions": {"allow": ["mcp(adjutant/*)"]}}"#);
     assert_eq!(permission(), Some(Found::Yes));
+
+    // A command that asks nothing needs no permission.
+    let template = "agy --dangerously-skip-permissions -i {prompt}";
+    let (checks, _) = Machine::new().check(&settings, &[legacy(Role::Worker, template)]);
+    assert_eq!(found(&checks[0], AgentCheckId::Permission), None);
     let (_, calls) = machine.check(&settings, &asked);
     assert!(calls.is_empty(), "agy's login is not asked: {calls:?}");
 }

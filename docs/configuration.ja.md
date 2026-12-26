@@ -133,7 +133,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 
 ランナーのキーを指定すると、その役割では `agents` を使いません。どの階層であっても、`agentRunner` か `agentResumeRunner` があれば worker が、`hubRunner` か `hubResumeRunner` があれば hub が対象です。コマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。ランナーのキーに書いた `{args}` は置き換えません。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
 
-`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。起動したときと違うプログラム（`claude`、`codex`、`agy` のいずれか）で再開する内容にエントリが変わった場合も同じです。再開コマンドがこの 3 つのどれかを実行する場合は、そのプログラムが再開先のセッションを読む位置に `{sessionId}` を置いてください（`claude --resume {sessionId}`、`codex resume {sessionId}`）。`agents` から起動した hub は、起動時のモデルで再開します。名前の記録がないセッションは、これまでどおり再開します。
+`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。起動したときと違うプログラム（`claude`、`codex`、`agy` のいずれか）で再開する内容に、エントリやランナーのキーが変わった場合も同じです。再開コマンドがこの 3 つのどれかを実行する場合は、そのプログラムが再開先のセッションを読む位置に `{sessionId}` を置いてください（`claude --resume {sessionId}`、`codex resume {sessionId}`）。`agents` から起動した hub は、起動時のモデルで再開します。名前の記録がないセッションは、これまでどおり再開します。
 
 再開できるかどうかは、次の 3 通りです。
 

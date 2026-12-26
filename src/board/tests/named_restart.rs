@@ -206,3 +206,15 @@ fn a_running_named_worker_can_be_restarted_from_its_joined_conversation() {
     let refusal = worker_resume_refusal(&tmux, &row).unwrap();
     assert!(refusal.starts_with("gone is not an agent"), "{refusal}");
 }
+
+#[test]
+fn an_entry_that_cannot_resume_leaves_sessions_without_a_name_resumable() {
+    let _sandbox = crate::testing::Sandbox::new(
+        r#"{"repos": {}, "terminal": {"preset": "tmux"}, "defaults": {"agents": {
+            "claude": {"runner": "claude --x --session-id {sessionId} {prompt}"}}}}"#,
+    );
+    let settings = crate::kernel::config::resolve_config("acme/widget")
+        .unwrap()
+        .settings;
+    assert_eq!(crate::board::resume_refusal(&settings), None);
+}

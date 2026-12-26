@@ -312,11 +312,17 @@ impl AgentCommand {
     /// Whether the command names an MCP config of its own, whose servers are then the ones that
     /// count or are added to the person's.
     pub fn names_mcp_config(&self) -> bool {
-        let names = |word: &str| word == "--mcp-config" || word.starts_with("--mcp-config=");
-        shell_words(&self.template)
-            .iter()
-            .any(|(_, word)| names(word))
-            || self.args.iter().any(|arg| names(arg))
+        self.passes("--mcp-config")
+    }
+
+    /// Whether the template or an argument passes `option`, alone or as `option=value`.
+    pub fn passes(&self, option: &str) -> bool {
+        let is = |word: &str| {
+            word.strip_prefix(option)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        };
+        shell_words(&self.template).iter().any(|(_, word)| is(word))
+            || self.args.iter().any(|arg| is(arg))
     }
 
     /// Whether starting this command records a session id.
