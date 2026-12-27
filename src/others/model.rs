@@ -129,6 +129,17 @@ pub enum State {
     Unknown,
 }
 
+impl State {
+    /// Whether the PR waits on the person: what the review list shows and counts.
+    pub fn waits_on_person(self) -> bool {
+        // No wildcard: a new state has to be decided here.
+        match self {
+            State::Requested | State::AiReading | State::AiReady | State::Pushed => true,
+            State::WaitingOnAuthor | State::Done | State::Unknown => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DoneReason {

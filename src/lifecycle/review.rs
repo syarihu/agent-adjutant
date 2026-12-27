@@ -1,5 +1,5 @@
 //! The code-review hub's readers: asking for a read, starting the readers that are next in line,
-//! running one, and taking its hand-in. One file per operation; the records and the queue
+//! running one, taking its hand-in and passing its word to the hub. One file per operation; the records and the queue
 //! rules are `others`'s, and this module is the part that starts processes.
 
 mod close_ended_pr_readers;
@@ -14,6 +14,7 @@ mod launch_reader;
 mod request;
 mod request_for_task;
 mod run_reader;
+mod say;
 mod settle_reader;
 mod stop_reader;
 mod submit;
@@ -32,6 +33,7 @@ pub use launch_reader::*;
 pub use request::*;
 pub use request_for_task::*;
 pub use run_reader::*;
+pub use say::*;
 pub use settle_reader::*;
 pub use stop_reader::*;
 pub use submit::*;

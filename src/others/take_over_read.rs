@@ -6,12 +6,12 @@
 
 use std::path::Path;
 
-use crate::infra::clock::utc_stamp;
 use crate::infra::terminal::SessionTerminal;
 use crate::task::PrRef;
 
 use super::model::{ReadMode, State};
-use super::request_read::{HUNG_READER_SECS, RequestError, Requested, queue_afresh};
+use super::read_stage::ReadStage;
+use super::request_read::{RequestError, Requested, queue_afresh};
 use super::store;
 
 /// The reader of a read that has been `running` for more than `HUNG_READER_SECS`.
@@ -30,16 +30,9 @@ pub fn hung_reader(root: &Path, pr: &PrRef, now: i64) -> Result<Option<HungReade
     let Some(record) = store::load(root, pr)? else {
         return Ok(None);
     };
-    // Stamps sort as text, so the cut-off is a stamp.
-    let hung_before = utc_stamp(now - HUNG_READER_SECS);
     Ok(record
         .ai
-        .filter(|ai| ai.status == "running")
-        .filter(|ai| {
-            ai.launched_at
-                .as_deref()
-                .is_some_and(|at| at < hung_before.as_str())
-        })
+        .filter(|ai| ai.stage(now) == ReadStage::Hung)
         .and_then(|ai| {
             Some(HungReader {
                 session_id: ai.session_id?,
