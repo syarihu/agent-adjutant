@@ -835,7 +835,8 @@ function hubCountsOf(h) {
 function hubDetailHtml(h, s, opts = {}) {
   const other = hubOther(h);
   const row = hubRowOf(h);
-  const startWhy = hubStartWhy(h) || hubWaitWhy(h);
+  const startWhy = hubRunWhy(h) || hubWaitWhy(h);
+  const resetWhy = hubRunWhy(h, true) || hubWaitWhy(h);
   let html = '';
   if (!s.present) {
     const since = sinceLabel(row?.hubLastAlive);
@@ -887,7 +888,7 @@ function hubDetailHtml(h, s, opts = {}) {
   // Starting a session with no task, or a parent task's hub, asks this page's board: not another one's, nor one this server
   // does not serve.
   const away = hubAway(h);
-  const startOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().sessionStart?.agent ? '起動するエージェントが分かりません' : '');
+  const startOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().sessionStart?.agent ? '起動するエージェントが分かりません' : sessionStartRefusal(h));
   const parentOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().hubStart?.available ? NO_START : '');
   const addBtn = (act, icon, label, off, title) =>
     `<button type="button" class="btn-m3-tonal" data-tp-hub="${act}"${off ? ' disabled' : ''} title="${esc(off || title)}"><span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
@@ -902,7 +903,7 @@ function hubDetailHtml(h, s, opts = {}) {
       ${addBtn('add-session', 'terminal', 'タスクなしのセッションを始める…', startOff, 'この hub にタスクなしのセッションを頼みます')}
       ${h.parent ? '' : addBtn('add-parent-hub', 'account_tree', '親タスクの hub を起動…', parentOff, '親タスクのキーを入れて、その hub を tmux の新しいウィンドウで起動します')}
     </div>
-    <button type="button" class="btn-m3-text tp-reset" data-tp-hub="reset"${startWhy ? ' disabled' : ''} title="${esc(startWhy || 'hub をリセット：新しい会話で hub を起動し直します（adj hub --new）')}">hub をリセット…</button>
+    <button type="button" class="btn-m3-text tp-reset" data-tp-hub="reset"${resetWhy ? ' disabled' : ''} title="${esc(resetWhy || 'hub をリセット：新しい会話で hub を起動し直します（adj hub --new）')}">hub をリセット…</button>
   </div>`;
   return html;
 }

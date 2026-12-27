@@ -39,6 +39,11 @@ pub(super) fn shape_of(value: &Value) -> &'static str {
 /// quietly is what made a broken config look like an unregistered repository.
 fn check_shapes(place: &str, map: &Map<String, Value>, warnings: &mut Vec<String>) {
     for key in SETTING_KEYS {
+        // A `roles` of the wrong shape is refused at a start rather than ignored, and is
+        // said where it is resolved.
+        if key == "roles" {
+            continue;
+        }
         let Some(value) = map.get(key) else { continue };
         if value.is_null() {
             continue;
@@ -270,6 +275,7 @@ fn resolve_settings(
     defaults: &Map<String, Value>,
     entry: &Map<String, Value>,
     env: &ResolveEnv,
+    registered: bool,
     warnings: &mut Vec<String>,
 ) -> Settings {
     for (place, map) in [
@@ -348,7 +354,16 @@ fn resolve_settings(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| str_field(&terminal, "socket"));
     let agents = super::agents::resolve_agents(root, defaults, entry, warnings);
+    let levels = Levels {
+        root,
+        defaults,
+        entry,
+        registered,
+    };
+    let mut roles = resolve_roles(&levels, &env.role_choices, warnings);
+    note_set_aside(&mut roles, &levels);
     let settings = Settings {
+        roles,
         terminal: TerminalSettings {
             preset: Some(preset),
             session,
@@ -414,6 +429,7 @@ fn resolve_settings(
         task_sources: Vec::new(),
     };
     super::agents::warn_switched_off(&settings, warnings);
+    warnings.extend(crate::kernel::agents::role_warnings(&settings));
     settings
 }
 
@@ -612,6 +628,8 @@ pub struct ResolveEnv {
     pub tmux_session: Option<String>,
     /// `ADJUTANT_TMUX_SOCKET`, as read (blank is filtered where it is used).
     pub tmux_socket: Option<String>,
+    /// What the board chose for this repository's roles, from the file beside the config.
+    pub role_choices: RoleChoices,
 }
 
 /// Resolve one repo's entry out of an already-parsed config document.
@@ -664,7 +682,7 @@ pub fn resolve_from_value(
     }
 
     let Some(entry_raw) = lookup_entry(&repos, nwo) else {
-        let settings = resolve_settings(&root, &defaults, &Map::new(), env, &mut warnings);
+        let settings = resolve_settings(&root, &defaults, &Map::new(), env, false, &mut warnings);
         check_runner(&settings, &mut warnings);
         return (false, None, settings, warnings);
     };
@@ -675,7 +693,7 @@ pub fn resolve_from_value(
         ));
     }
     let entry = as_object(Some(entry_raw));
-    let mut settings = resolve_settings(&root, &defaults, &entry, env, &mut warnings);
+    let mut settings = resolve_settings(&root, &defaults, &entry, env, true, &mut warnings);
     check_runner(&settings, &mut warnings);
 
     let mut resolved = builtin_defaults();
@@ -961,20 +979,39 @@ fn expand_stop_at(
 /// its fixture; the same goes for the hub's `--no-dashboard`.
 pub fn resolve_config(nwo: &str) -> Result<Resolved, String> {
     let path = config_path();
+    let choices = read_role_choices(&role_choices_path(&path), nwo);
+    resolve_at(path, nwo, choices)
+}
+
+/// `resolve_config` as if the board had chosen nothing for any role: what a screen shows
+/// clearing its choice would come to.
+pub fn resolve_config_without_choices(nwo: &str) -> Result<Resolved, String> {
+    resolve_at(config_path(), nwo, RoleChoices::default())
+}
+
+fn resolve_at(
+    path: std::path::PathBuf,
+    nwo: &str,
+    role_choices: RoleChoices,
+) -> Result<Resolved, String> {
     let shown = path.to_string_lossy().to_string();
     let env = ResolveEnv {
         startup_flag: std::env::var(STARTUP_DASHBOARD_ENV).ok(),
         tmux_session: std::env::var(TMUX_SESSION_ENV).ok(),
         tmux_socket: std::env::var(TMUX_SOCKET_ENV).ok(),
+        role_choices,
     };
     if !path.exists() {
         // No config at all is the first-run state, not a failure. Everything that does not
         // need task sources — spawn, send, notify — still works off the built-ins.
-        let (_, _, settings, _) = resolve_from_value(&json!({}), nwo, &env);
+        let (_, _, settings, said) = resolve_from_value(&json!({}), nwo, &env);
+        let mut warnings = vec![format!("{shown} does not exist")];
+        // Only the board's choices can have something to say about an empty config.
+        warnings.extend(said);
         return Ok(Resolved {
             registered: false,
             config_path: shown.clone(),
-            warnings: vec![format!("{shown} does not exist")],
+            warnings,
             config: None,
             settings,
         });

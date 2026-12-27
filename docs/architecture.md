@@ -78,14 +78,18 @@ fixtures.
   closing and waking tabs, plus its settings types `TerminalSettings`, `Wake`, `Hook`), `agent`
   (`Agent`), `notify`, `ide`, `template`, `pty` (unix only), `http`, `ws`, `protobuf`, `hpack`, `h2`, `grpc` (a small gRPC client over cleartext HTTP/2, std only), `emulator` (the running Android emulators and the few calls of their control service), `avd` (the AVDs, the SDK's emulator program, starting one apart from the server, what a process knows of its own starts that are under way or failed, and the claims that let the board, `adj emulator` and the MCP server see each other's), `random` (hex from the operating system's entropy). It names no other module, reads no
   config and knows no domain type (task, gate, hub record).
-- `kernel`: `config` (location, defaults, resolve), `identity` (repository identity, worktrees),
+- `kernel`: `config` (location, defaults, resolve; `config::roles` decides which agent `roles`, the board's
+  choice and the older keys leave each role with and which level said so, and `config::role_choices` owns the
+  path and reading of the board's choices, a file beside the config because the resolver reads it and knows no
+  state root), `identity` (repository identity, worktrees),
   `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `agents`, `brief`, `taken_over`
   (the branch config of a taken-over PR). `agents` is the registry of coding agents by name: the built-in
   entries, the table of what each program does (read by the wake, liveness and the template scanners), what
   each entry can do, and the commands that start and reopen it; `config` merges the `agents` key over it. It
   is looked up beside the four runner keys and never written into them. A session started from it keeps the
   registry name in the optional `agentName` key of its live record and saved session, beside `agent`, which
-  stays the program's name. It names only `infra` and holds no records on disk
+  stays the program's name. What `roles` or the board chose when a session was started is kept the same way
+  in the optional `roles` key, and the session goes on by it. It names only `infra` and holds no records on disk
   (`taken_over` keeps its keys in git's config).
 - `registry`: who is running and where. `Context` (repo, settings, resolved config, state dir),
   addressing, hub and worker records, `hub_status` / `worker_status`, saved sessions, the agent
@@ -93,7 +97,7 @@ fixtures.
   worker slots, the claim and dispatch locks, the board address book and server record, and which
   client (the desktop app or a board page) is open to ring a notification, with the queue of notices
   for it (`notify_person` decides where a notification goes). It
-  names no task or gate and holds none of their records. It also keeps persona mode (`registry::persona`): the pool of names and icons (the built-in 50, or the images of the machine's `personaDir` folder with its `personas.json`, read in one place by `kernel::config::persona_dir`), the one record of the machine that says whether the mode is on and which pool item each owner holds, and its operations (`read_personas`, `ensure_personas`, `release_persona`, `rekey_persona`, `retain_personas`, `set_personas_enabled`, and in `record.rs`: `task_persona_records`, `task_persona_record`, `persona_record_keys`). Owners are opaque strings built by callers (`task:<board slug>/<id>`, `hub:<slug>`, `worker:<hex>` kept in a taskless worker's saved session as `personaKey`), never a worktree path, so a name follows the work. The record is the machine's and not a hub's, so these take a state root, as `others` does. A record that cannot be read is an error and is never rewritten, and a pool that cannot be read assigns nothing and drops nothing.
+  names no task or gate and holds none of their records. It also keeps persona mode (`registry::persona`): the pool of names and icons (the built-in 50, or the images of the machine's `personaDir` folder with its `personas.json`, read in one place by `kernel::config::persona_dir`), the one record of the machine that says whether the mode is on and which pool item each owner holds, and its operations (`read_personas`, `ensure_personas`, `release_persona`, `rekey_persona`, `retain_personas`, `set_personas_enabled`, and in `record.rs`: `task_persona_records`, `task_persona_record`, `persona_record_keys`). Owners are opaque strings built by callers (`task:<board slug>/<id>`, `hub:<slug>`, `worker:<hex>` kept in a taskless worker's saved session as `personaKey`), never a worktree path, so a name follows the work. The record is the machine's and not a hub's, so these take a state root, as `others` does. A record that cannot be read is an error and is never rewritten, and a pool that cannot be read assigns nothing and drops nothing. `choose_role` writes the board's choice of an agent for a role, under a lock and by rename, refusing what a start would refuse. `session_program` is the one order for what program a session runs (its ledger row, then its record, then its saved session), which the board, the wake, `gate open` and `adj review-engine` use, and `procedure_program` picks the session a procedure is being read in, for its dialect.
 - `mail`: inbox (worker to hub), outbox (hub to worker), delivery and wake, `pending`, `ack`,
   `list_hubs`, and `read_screen` (reading an agent's screen before typing into it). A message may carry
   extra headers a program reads back by name (`send_tagged`, `Entry::tags`); a key is lowercase words and
@@ -104,7 +108,7 @@ fixtures.
   It also keeps the exchange log of a hub and its workers (`log_exchange`, `read_exchange`, `sweep_exchanges`), which view an entry belongs to (`exchange_channel`), and the operations that write to it: `deliver_from_worker`, `tell_from_hub` (`adj tell`; gate answers and link notices use `deliver_to_worker` and are not logged), `ack_with_line`, `log_hand_over` (from `lifecycle::worker::start_and_hand_over`) and `enter_phase` (`adj phase --set`). The `adj hook` receiver runs `sweep_exchanges` on the events the conversation logs are swept on, since the registry may not name `mail`.
 - `task`: task records, one file per task, and their operations (`create`, `update`, `edit`,
   `remove`, `get`, `list`, `next`, `hand_over`, `refresh`, `write_brief`, ...), plus the GitHub
-  reads behind them, and `check_pr_base`, which moves a worktree's PR onto its brief's Base branch, and `collect`, which collects the Dashboard's and a parent task's rows from the github-family task sources. It does not wake or type into a terminal itself; it hands a message to `mail`.
+  reads behind them, and `check_pr_base`, which moves a worktree's PR onto its brief's Base branch, and `collect`, which collects the Dashboard's and a parent task's rows from the github-family task sources. For a self-review round, `pick_review_engine` decides who reads the diff and `reviewer_in_force` whose choice it goes by: the running worker's or the current settings'. It does not wake or type into a terminal itself; it hands a message to `mail`.
   A started task's issue is read onto its record by the operation that started it or moved its issue
   (`create` and `update`, after the write, or a caller of `create_unread` or `update_checked`, such as
   `lifecycle::worker::link`, with `read_started_issue`), and a failed read is a warning of that
@@ -497,6 +501,7 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 
 | Path (under the state dir unless noted) | What | Owner |
 |---|---|---|
+| `<config name>.roles.json` (+ `.lock`), beside the config file, not under the state dir and not through the link the config may be | the agent the board chose for each role, per repository | kernel (`config::role_choices` reads it), registry (`choose_role.rs` writes it) |
 | `hubs/<slug>.json`, `hubs/<slug>.claiming` | hub record, the lock held while a hub is claimed | registry (`store.rs`) |
 | `sessions/<slug>.json`, `sessions/<slug>.alive` | saved hub session | registry (`store.rs`) |
 | `sessions/<slug>.talk`, `<worktree>/.claude/adjutant-session.talk` | Codex log reference for a hub or worker after its ledger row goes away | registry (`remember_codex_talk.rs`) |

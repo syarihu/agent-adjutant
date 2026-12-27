@@ -659,3 +659,160 @@ fn an_agy_worker_uses_its_own_subagent_unless_codex_is_pinned() {
         "reviewEngine is \"sometimes\"; it takes \"auto\", \"claude\" or \"codex\""
     );
 }
+
+mod chosen {
+    use super::*;
+    use crate::kernel::agents::{AgentDef, CLAUDE_REVIEW_RUNNER, builtin_agents};
+    use std::collections::BTreeMap;
+
+    /// The built-ins, an added reader, and `written` as the review commands the person wrote.
+    fn agents(written: &[(&str, &str)]) -> BTreeMap<String, AgentDef> {
+        let mut agents = builtin_agents();
+        let mut reader = agents["codex"].clone();
+        reader.self_review_runner = Some("reader -r".to_string());
+        agents.insert("reader".to_string(), reader);
+        for (name, template) in written {
+            agents.get_mut(*name).unwrap().self_review_runner = Some(template.to_string());
+        }
+        agents
+    }
+
+    /// The engine and the command's template of one round, with the usage check skipped.
+    fn picked(
+        reviewer: Reviewer<'_>,
+        worker: Option<&str>,
+        written: &[(&str, &str)],
+    ) -> (String, Option<String>) {
+        let agents = agents(written);
+        let pick = decide_chosen(
+            reviewer,
+            worker,
+            &agents,
+            &Usage::Missing,
+            NOW,
+            || false,
+            || None,
+        )
+        .unwrap();
+        let command = pick.command.map(|line| {
+            assert_eq!(line.built_in, line.template == CLAUDE_REVIEW_RUNNER);
+            line.template.to_string()
+        });
+        (pick.engine, command)
+    }
+
+    const WORKERS: [Option<&str>; 4] = [Some("claude"), Some("agy"), Some("codex"), None];
+
+    #[test]
+    fn every_value_and_worker_comes_to_an_engine_and_a_command_or_none() {
+        let built_in = Some(CLAUDE_REVIEW_RUNNER);
+        for (value, expected) in [
+            (
+                "auto",
+                [
+                    ("claude", None),
+                    ("agy", None),
+                    ("claude", built_in),
+                    ("claude", built_in),
+                ],
+            ),
+            (
+                "claude",
+                [
+                    ("claude", None),
+                    ("claude", built_in),
+                    ("claude", built_in),
+                    ("claude", built_in),
+                ],
+            ),
+            ("codex", [("codex", None); 4]),
+            ("reader", [("reader", Some("reader -r")); 4]),
+        ] {
+            for (worker, (engine, command)) in WORKERS.into_iter().zip(expected) {
+                assert_eq!(
+                    picked(Reviewer::Chosen(value), worker, &[]),
+                    (engine.to_string(), command.map(str::to_string)),
+                    "{value} / {worker:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_the_person_wrote_is_used_for_its_name_on_every_worker() {
+        let written = [
+            ("claude", "my-claude"),
+            ("codex", "my-codex"),
+            ("agy", "my-agy"),
+        ];
+        for worker in [Some("claude"), Some("codex"), None] {
+            for (value, engine) in [
+                ("auto", "claude"),
+                ("claude", "claude"),
+                ("codex", "codex"),
+                ("agy", "agy"),
+            ] {
+                assert_eq!(
+                    picked(Reviewer::Chosen(value), worker, &written),
+                    (engine.to_string(), Some(format!("my-{engine}"))),
+                    "{value} / {worker:?}"
+                );
+            }
+        }
+        // An agy worker under `auto` keeps its own sub-agent; named, agy runs the command.
+        assert_eq!(
+            picked(Reviewer::Chosen("auto"), Some("agy"), &written),
+            ("agy".to_string(), None)
+        );
+        assert_eq!(
+            picked(Reviewer::Chosen("agy"), Some("agy"), &written),
+            ("agy".to_string(), Some("my-agy".to_string()))
+        );
+    }
+
+    #[test]
+    fn an_engine_auto_switched_to_is_run_by_the_command_written_for_it() {
+        let agents = agents(&[("codex", "my-codex")]);
+        let usage = Usage::Read(serde_json::json!({
+            "captured_at": NOW, "five_hour": {"used_percentage": 90.0}
+        }));
+        let pick = decide_chosen(
+            Reviewer::Chosen("auto"),
+            Some("claude"),
+            &agents,
+            &usage,
+            NOW,
+            || true,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(pick.engine, "codex");
+        assert_eq!(pick.command.unwrap().template, "my-codex");
+    }
+
+    #[test]
+    fn under_review_engine_an_agy_worker_keeps_its_own_sub_agent() {
+        let written = [("claude", "my-claude"), ("agy", "my-agy")];
+        for setting in [ReviewEngine::Auto, ReviewEngine::Claude] {
+            assert_eq!(
+                picked(Reviewer::Setting(&setting), Some("agy"), &written),
+                ("agy".to_string(), None)
+            );
+        }
+        assert_eq!(
+            picked(Reviewer::Setting(&ReviewEngine::Claude), Some("codex"), &[]),
+            ("claude".to_string(), Some(CLAUDE_REVIEW_RUNNER.to_string()))
+        );
+        let agents = agents(&[]);
+        let refused = decide_chosen(
+            Reviewer::Setting(&ReviewEngine::Other("\"x\"".to_string())),
+            Some("claude"),
+            &agents,
+            &Usage::Missing,
+            NOW,
+            || false,
+            || None,
+        );
+        assert!(refused.unwrap_err().starts_with("reviewEngine is"));
+    }
+}

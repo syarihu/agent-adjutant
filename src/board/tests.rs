@@ -1587,6 +1587,7 @@ fn session(id: &str, backend: &str, window: Option<&str>, present: bool) -> Sess
         task_title: None,
         conversation: None,
         resume_runner_matches: None,
+        hub_resume: None,
         named: None,
         present,
         stale: false,
@@ -2552,3 +2553,15 @@ fn boards_cached_matches_boards_for_counts_finished_and_order() {
 
 mod agent_pins;
 mod named_restart;
+
+#[test]
+fn what_is_chosen_for_the_hub_does_not_say_whether_its_conversations_can_be_resumed() {
+    // Agy cannot resume a hub; a hub already saved may be another agent's.
+    let _sandbox = crate::testing::Sandbox::new(
+        r#"{"repos": {}, "terminal": {"preset": "tmux"}, "roles": {"hub": "agy"}}"#,
+    );
+    let settings = crate::kernel::config::resolve_config("acme/widget")
+        .unwrap()
+        .settings;
+    assert_eq!(crate::board::hub_resume_refusal(&settings), None);
+}

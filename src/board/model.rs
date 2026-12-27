@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::infra::terminal::SessionTerminal;
-use crate::kernel::agents::{DEFAULT_AGENT, Role, registry_on};
+use crate::kernel::agents::{DEFAULT_AGENT, Role, registry_on, without_choice};
 use crate::kernel::runner;
 use crate::lifecycle::hub::{hub_startable, own_hub_runner_refusal};
 use crate::lifecycle::{resume_command_for, resume_template};
@@ -68,6 +68,11 @@ pub struct Session {
     /// from the board-wide terminal and template checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_runner_matches: Option<bool>,
+    /// Whether a hub's saved conversation can be reopened by a restart from the board, by the
+    /// rule the restart itself goes by. Only for a hub whose answer is not the board's
+    /// `hubResume`, which the page goes by otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_resume: Option<crate::board::view::Availability>,
     /// The registry name and program the conversation was started as, which decide what
     /// reopens it.
     #[serde(skip)]
@@ -458,7 +463,7 @@ pub fn checkpoint_start_refusal(settings: &crate::kernel::config::Settings) -> O
 /// looking at a hub. The per-hub half (a saved conversation, a parent key that is known) is
 /// checked by the restart itself.
 pub fn hub_resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
-    let named = registry_on(settings, Role::Hub).then(default_named);
+    let named = registry_on(&without_choice(settings), Role::Hub).then(default_named);
     hub_session_resume_refusal(settings, named.as_ref())
 }
 
@@ -467,6 +472,7 @@ fn default_named() -> NamedAs {
     NamedAs {
         name: DEFAULT_AGENT.to_string(),
         program: None,
+        kept: Default::default(),
     }
 }
 
@@ -534,6 +540,7 @@ mod tests {
             task_title: None,
             conversation: None,
             resume_runner_matches: None,
+            hub_resume: None,
             named: None,
             present: true,
             stale: false,

@@ -1,5 +1,7 @@
 use super::*;
 
+mod roles;
+
 #[test]
 fn a_relative_value_is_anchored_to_the_directory_it_was_given_in() {
     let cwd = Path::new("/work/repo");

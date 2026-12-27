@@ -2446,3 +2446,94 @@ fn a_subject_as_long_as_the_body_does_not_push_the_earlier_entries_out() {
     assert_eq!(log[1].subject.chars().count(), 500);
     assert!(log[1].subject.ends_with('…'));
 }
+
+#[test]
+fn a_wake_reads_the_screen_by_the_sessions_record_when_the_config_names_another_agent() {
+    use crate::registry::{StartedOn, claim_hub, register_worker};
+    // Claude's screen is read before typing; Codex is typed to blind.
+    for (configured, recorded, looks) in [("claude", "codex", false), ("codex", "claude", true)] {
+        let sandbox = Sandbox::new(&format!(
+            r#"{{"repos": {{}}, "terminal": {{"preset": "tmux"}},
+                "agentRunner": "{configured} {{prompt}}", "hubRunner": "{configured} {{prompt}}"}}"#
+        ));
+        let worktree = tempfile::tempdir().unwrap();
+        let ctx = crate::registry::context_of(crate::kernel::identity::RepoInfo {
+            main: worktree.path().display().to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        })
+        .unwrap();
+        // With no session to ask, the config stands in.
+        for to_hub in [true, false] {
+            assert_eq!(
+                wake_looks_at_screen_for(&ctx, worktree.path(), to_hub),
+                !looks,
+                "{configured} {to_hub}"
+            );
+        }
+        let started_on = StartedOn::from_runner(&format!("{recorded} {{prompt}}"));
+        claim_hub(
+            &sandbox.state(),
+            &ctx.repo.slug,
+            &ctx.repo.hub_name,
+            &ctx.repo.main,
+            true,
+            None,
+            None,
+            Some(&started_on),
+        )
+        .unwrap();
+        register_worker(worktree.path(), "t", None, None, None, Some(&started_on)).unwrap();
+        for to_hub in [true, false] {
+            assert_eq!(
+                wake_looks_at_screen_for(&ctx, worktree.path(), to_hub),
+                looks,
+                "{recorded} {to_hub}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_session_that_says_no_program_is_read_without_the_choice_made_since() {
+    use crate::registry::{claim_hub, register_worker};
+    // Codex is chosen now and is typed to blind; what runs was started before programs were
+    // recorded, on the default agent.
+    let sandbox = Sandbox::new(
+        r#"{"repos": {}, "terminal": {"preset": "tmux"},
+            "roles": {"worker": "codex", "hub": "codex"}}"#,
+    );
+    let worktree = tempfile::tempdir().unwrap();
+    let ctx = crate::registry::context_of(crate::kernel::identity::RepoInfo {
+        main: worktree.path().display().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    })
+    .unwrap();
+    claim_hub(
+        &sandbox.state(),
+        &ctx.repo.slug,
+        &ctx.repo.hub_name,
+        &ctx.repo.main,
+        true,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    register_worker(worktree.path(), "t", None, None, None, None).unwrap();
+    for to_hub in [true, false] {
+        assert!(
+            wake_looks_at_screen_for(&ctx, worktree.path(), to_hub),
+            "{to_hub}"
+        );
+    }
+}

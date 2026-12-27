@@ -40,7 +40,7 @@ pub fn run() -> ! {
         // anything this prints.
         Commands::Focus(args) => super::focus(args).map(|found| i32::from(!found)),
         Commands::Phase(args) => super::phase(args).map(|_| 0),
-        Commands::ReviewEngine(args) => super::review_engine(args).map(|_| 0),
+        Commands::ReviewEngine(args) => super::review_engine(args),
         Commands::AgentSessions(args) => super::agent_sessions(args).map(|_| 0),
         Commands::Setup(args) => super::setup(args).map(|_| 0),
         // Always 0: a hook that fails shows in the agent's transcript on every tool call.

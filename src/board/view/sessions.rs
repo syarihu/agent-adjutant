@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::board::{self, Server, settings_now};
-use crate::kernel::agents::{Role, default_command};
+use crate::kernel::agents::{Role, default_command, without_choice};
 use crate::kernel::runner;
 use crate::lifecycle::resume_command_for;
 use crate::task;
@@ -595,21 +595,15 @@ fn trimmed(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|v| !v.is_empty())
 }
 
-/// The agent a session runs on, from the most specific thing known: what the ledger row's hooks
-/// report, else what the session was started on (its presence record, then its saved session),
-/// else the agent the current runner setting names. Blank strings are treated as absent.
-///
-/// The setting comes last because it can change while a session runs: a session started on one
-/// agent is still on it after `agentRunner` names another.
+/// The agent a session is shown as running: what is known of the session
+/// (`registry::session_program`), else the agent the current runner setting names.
 fn resolve_session_agent(
     ledger: Option<&str>,
     recorded: Option<&str>,
     saved: Option<&str>,
     configured: &str,
 ) -> String {
-    trimmed(ledger)
-        .or_else(|| trimmed(recorded))
-        .or_else(|| trimmed(saved))
+    crate::registry::session_program(ledger, recorded, saved)
         .unwrap_or(configured)
         .to_string()
 }
@@ -644,8 +638,11 @@ pub(super) fn sessions_of(
     only: Option<&str>,
     worker_data: impl FnMut(usize, &str) -> (crate::registry::WorkerStatus, Option<String>),
 ) -> Vec<board::Session> {
-    let hub_command = default_command(settings, Role::Hub);
-    let worker_command = default_command(settings, Role::Worker);
+    // What a session that says nothing of itself is shown as: one that was started before
+    // programs were recorded, and so before anything could be chosen through `roles`.
+    let unchosen = without_choice(settings);
+    let hub_command = default_command(&unchosen, Role::Hub);
+    let worker_command = default_command(&unchosen, Role::Worker);
     let shared_tmux = listing.shared_tmux;
     let mut poll = Poll {
         server,
@@ -725,11 +722,22 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
                 ps_started: ps_started.as_deref(),
             },
         );
+        // A hub with no session at all shows what would be started now.
+        let (fallback, fallback_model) = match h.state.present || saved.is_some() {
+            true => (poll.hub_agent.clone(), poll.hub_model.clone()),
+            false => {
+                let next = default_command(poll.settings, Role::Hub);
+                (
+                    next.program(),
+                    runner::model_from_runner(&next.template).or(next.model),
+                )
+            }
+        };
         let agent = resolve_session_agent(
             ledger_agent.as_deref(),
             started_on.0.as_deref(),
             saved.as_ref().and_then(|s| s.agent()),
-            &poll.hub_agent,
+            &fallback,
         );
         let line = poll.last_line(true, &terminal, &agent, h.state.present, last_activity_at);
         let model = resolve_session_model(
@@ -738,7 +746,7 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             resolve_runner_model(
                 started_on.1.as_deref(),
                 saved.as_ref().and_then(|s| s.runner()),
-                poll.hub_model.as_deref(),
+                fallback_model.as_deref(),
             )
             .as_deref(),
         );
@@ -754,6 +762,17 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             id: h.id.clone(),
             conversation,
             resume_runner_matches: None,
+            hub_resume: saved.as_ref().and_then(|saved| {
+                let refusal =
+                    board::hub_session_resume_refusal(poll.settings, saved.named_as().as_ref());
+                // Said only where it is not what the board's `hubResume` already says.
+                (refusal != board::hub_resume_refusal(poll.settings)).then(|| {
+                    board::view::Availability {
+                        available: refusal.is_none(),
+                        reason: refusal,
+                    }
+                })
+            }),
             named: None,
             kind: "hub".to_string(),
             agent,
@@ -984,6 +1003,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         id,
         conversation,
         resume_runner_matches,
+        hub_resume: None,
         named,
         kind: "worker".to_string(),
         agent,
@@ -1179,6 +1199,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
             Some(board::Session {
                 id: "worker-main".to_string(),
                 conversation,
+                hub_resume: None,
                 resume_runner_matches: saved_session.as_ref().and_then(|saved| {
                     match saved.named_as() {
                         Some(named) => Some(

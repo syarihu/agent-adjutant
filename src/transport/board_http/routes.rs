@@ -21,6 +21,7 @@ use super::notify_poll::{
 };
 use super::personas;
 use super::report::serve_report;
+use super::roles;
 use super::sessions::{
     answer_prompt_answer, checkpoint_close_session, clean_up_session, exchange_of_session,
     git_of_session, keep_session_answer, last_message_of_session, link_session, open_session,
@@ -108,6 +109,10 @@ pub(super) enum Route<Id = String> {
     /// `GET /api/emulators`: the emulators on this machine. The resident answers it at its root,
     /// and no board does.
     Emulators,
+    /// `GET /api/roles`: which agent does each role of the board's repository.
+    Roles,
+    /// `POST /api/roles {role, agent}`: the board's choice of one.
+    SetRole,
     /// `GET /api/personas`: whether persona mode is on.
     Personas,
     /// `POST /api/personas {enabled}`: switch it.
@@ -227,6 +232,8 @@ impl<'a> Route<&'a str> {
                     _ => Lines::None,
                 },
             },
+            ("GET", "/api/roles") => Route::Roles,
+            ("POST", "/api/roles") => Route::SetRole,
             ("GET", "/api/personas") => Route::Personas,
             ("GET", "/api/personas/tasks") => {
                 Route::PersonaTasks(persona_tasks_key(req.param("key"))?)
@@ -384,6 +391,8 @@ impl<'a> Route<&'a str> {
             Route::GateReport(id) => Route::GateReport(id),
             Route::AnsweredGates { days } => Route::AnsweredGates { days },
             Route::Emulators => Route::Emulators,
+            Route::Roles => Route::Roles,
+            Route::SetRole => Route::SetRole,
             Route::Personas => Route::Personas,
             Route::SetPersonas => Route::SetPersonas,
             Route::PersonaIcon(key) => Route::PersonaIcon(key),
@@ -516,6 +525,8 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::Watch(repo) => reply(out, show_watch(server, &repo)),
         Route::AddWatch => reply(out, create_watch(server, &req.body)),
         Route::ActOnWatch(repo) => reply(out, act_on_watch(server, &repo, &req.body)),
+        Route::Roles => reply(out, roles::show(server)),
+        Route::SetRole => reply(out, roles::choose(server, &req.body)),
         Route::Personas => reply(out, Ok::<_, String>(personas::status(&server.ctx.state))),
         Route::SetPersonas => {
             let (status, answer) = personas::set(&server.ctx.state, &req.body);

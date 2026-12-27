@@ -44,6 +44,23 @@
 /* The radios' hidden inputs stay on their labels, so focusing one does not scroll somewhere else. */
 .settings-panel .radios label { position: relative; }
 
+/* 「エージェント」 (settings-agents.js): one block to a role, its command wrapped wherever it has to be. */
+.agents-body { display: flex; flex-direction: column; gap: 16px; }
+.agents-body[hidden] { display: none; }
+/* Holds only a message that may not be there, and takes no room without one. */
+#settings-panel-agents .field:has(> .err[hidden]:only-child) { display: none; }
+.agents-role { min-width: 0; }
+.agents-role > label { color: var(--md-sys-color-on-surface-variant); font-size: 12px; font-weight: 600; }
+.agents-role select, #agents-repo { width: 100%; min-width: 0; }
+.agents-now { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.agents-now [hidden] { display: none; }
+.agents-now-title { color: var(--md-sys-color-on-surface-variant); font-weight: 600; }
+.agents-notes { display: flex; flex-direction: column; gap: 2px; }
+.agents-now code, .agents-lead code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.agents-reasons { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.agents-reasons[hidden] { display: none; }
+.agents-lead { color: var(--md-sys-color-on-surface-variant); font-size: 12px; }
+
 @media (max-width: 720px) {
   .settings-main { flex-direction: column; }
   .settings-tabs {

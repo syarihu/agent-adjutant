@@ -1,5 +1,6 @@
 use super::{saved_worker_session, worker_worktree};
 use crate::kernel::agents::{self, Role};
+use crate::kernel::config::RoleKey;
 use crate::kernel::{identity, runner};
 use crate::lifecycle::{Hooks, agent_hooks_for, resume_command_for};
 use crate::registry::{self, Context, SavedSession, agent_env, context_as, context_of};
@@ -56,12 +57,18 @@ pub struct Launch {
 /// This is the deciding half: nothing is registered. When a worker is already running here
 /// it gives back the slot `adj work` marked and returns `Running`, saying nothing.
 pub fn plan_launch(request: &WorkerRequest) -> Result<Planned, String> {
-    plan_launch_as(request, agents::DEFAULT_AGENT)
+    plan(request, None)
 }
 
-/// `plan_launch`, with the agent of the registry a fresh start is for. A resume follows what
-/// the session was started on, and so does a role the runner keys decide.
+/// `plan_launch`, with the agent of the registry a fresh start is for, instead of the one the
+/// role chooses. A resume follows what the session was started on, and so does a role the
+/// runner keys decide.
+#[cfg(test)]
 pub fn plan_launch_as(request: &WorkerRequest, agent: &str) -> Result<Planned, String> {
+    plan(request, Some(agent))
+}
+
+fn plan(request: &WorkerRequest, agent: Option<&str>) -> Result<Planned, String> {
     // A blank model means none was chosen, so a resume falls back to the saved one.
     let requested = request.model.as_deref().filter(|m| !m.trim().is_empty());
     if let Some(m) = requested {
@@ -130,6 +137,8 @@ pub fn plan_launch_as(request: &WorkerRequest, agent: &str) -> Result<Planned, S
             (command, name.map(str::to_string))
         }
         None => {
+            agents::worker_start_refusal(&ctx.settings)?;
+            let agent = agent.unwrap_or_else(|| agents::role_agent(&ctx.settings, Role::Worker));
             let command = agents::start_command(&ctx.settings, Role::Worker, agent)?;
             let name = command.name.clone();
             (command, name)
@@ -179,6 +188,14 @@ pub fn plan_launch_as(request: &WorkerRequest, agent: &str) -> Result<Planned, S
     let settings = settings.as_deref();
     let mut started_on =
         registry::StartedOn::from_command(&command, &command.template, agent_name.as_deref());
+    // A resumed worker keeps what was chosen for it, not what is chosen now.
+    started_on.roles = match &resumed {
+        Some(saved) => saved.kept_roles(),
+        None => ctx
+            .settings
+            .roles
+            .names(&[RoleKey::Worker, RoleKey::SelfReview]),
+    };
     let prompt = started_on.launch_prompt(prompt.unwrap_or(if resumed.is_some() {
         runner::WORKER_RESUME_PROMPT
     } else {

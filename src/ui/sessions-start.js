@@ -130,7 +130,10 @@ const hubKeyStartedAt = {};
 function openHubKeyDialog() {
   dialogOpening.hubkey++;
   sessEl('hubkey-key').value = '';
-  showDlgError('hubkey-error', '');
+  // Said and not enforced: a key whose hub was running lately is reopened, whatever is chosen. The merged page has no repository to
+  // answer for.
+  const refused = state.repo ? state.hubStart?.refusal : '';
+  showDlgError('hubkey-error', refused ? `新しい hub は起動できません: ${refused}` : '');
   sessEl('hubkey-dialog').showModal();
   setTimeout(() => sessEl('hubkey-key').focus(), 50);
 }
@@ -184,8 +187,7 @@ function openStartDialog() {
   const sel = sessEl('start-hub');
   sel.innerHTML = hubs.map(h => `<option value="${esc(h.id)}">${esc(hubLabel(h))}</option>`).join('');
   sel.value = hubs.some(h => h.id === want) ? want : hubs[0]?.id || '';
-  const agent = state.sessionStart?.agent;
-  sessEl('start-agent').innerHTML = agent ? `<option value="${esc(agent)}">${esc(agent)}</option>` : '';
+  fillStartAgent();
   sessEl('start-instruction').value = '';
   startDlg.nameEdited = false;
   sessEl('start-name').value = proposeName('');
@@ -193,6 +195,16 @@ function openStartDialog() {
   syncStartDialog();
   sessEl('start-dialog').showModal();
   setTimeout(() => sessEl('start-instruction').focus(), 50);
+}
+
+/* The one agent a session can be started with is the board's answer of the moment, which another choice saved while the form is
+   open changes. Nothing the person typed is in this box. */
+function fillStartAgent() {
+  const h = (state.hubs || []).find(x => x.id === sessEl('start-hub').value);
+  const agent = (h?._sessionStart || stateNow().sessionStart)?.agent || '';
+  const box = sessEl('start-agent');
+  if (box.value !== agent) box.innerHTML = agent ? `<option value="${esc(agent)}">${esc(agent)}</option>` : '';
+  return agent;
 }
 
 /* Everything the dialog says that depends on the state or on what is typed; the typed values
@@ -205,8 +217,8 @@ function syncStartDialog() {
   setText(hubNote, !h ? '依頼できる hub がありません'
     : h.state?.present ? 'hub は動いています。依頼はすぐ届きます'
       : hubStartingNow(h) ? 'hub を起動しています。起動してから依頼してください'
-      : state.resident && state.hubStart?.available ? 'hub が止まっているため、依頼を送ったあとで起動します'
-        : `hub が止まっていて、ボードからは起動できません（${NO_START}）。依頼は受信箱で、hub が起動するのを待ちます`);
+      : state.resident && state.hubStart?.available && !hubStartRefusal(h) ? 'hub が止まっているため、依頼を送ったあとで起動します'
+        : `hub が止まっていて、ボードからは起動できません（${state.hubStart?.available && hubStartRefusal(h) || NO_START}）。依頼は受信箱で、hub が起動するのを待ちます`);
 
   // A dated name is the time it was proposed, so it is kept current until the person edits it.
   if (!startDlg.nameEdited) {
@@ -221,15 +233,18 @@ function syncStartDialog() {
     || (namesInUse().has(name) ? `すでに使われています。hub が ${name}-2 などに変えます` : 'hub がこの名前で worktree とブランチを作ります'));
   sessEl('start-name').setAttribute('aria-invalid', String(!!problem));
 
+  const agent = fillStartAgent();
   const full = slotsFull();
   const slots = sessEl('start-slots');
   // Reopened while the last request is still out: the button is off, and this says why.
+  const refused = h ? sessionStartRefusal(h) : '';
   const why = startDlg.busy ? '前の依頼を送信中…'
+    : refused ? `worker を起動できません: ${refused}`
     : full ? `worker の枠が空いていません（稼働 ${state.workerSlots.busy} / 上限 ${state.workerSlots.max}）。どれかが終わってから依頼してください` : '';
   slots.hidden = !why;
   setText(slots, why);
   // A request now would start the hub a second time, resuming the conversation a reset left.
-  sessEl('start-submit').disabled = !!problem || full || startDlg.busy || !h || !state.sessionStart?.agent || (!!h && hubStartingNow(h));
+  sessEl('start-submit').disabled = !!problem || !!refused || full || startDlg.busy || !h || !agent || (!!h && hubStartingNow(h));
 }
 
 sessEl('start-instruction').addEventListener('input', () => {
@@ -342,7 +357,7 @@ function openStartedSession(id) {
 function pendingRow(h, name, key, p, at, now) {
   const present = !!h.state?.present;
   const startWhy = h.parent && !h.key ? 'キーが分からないため起動できません。adj hub --hub <キー> で起動してください'
-    : !state.hubStart?.available ? NO_START : '';
+    : !state.hubStart?.available ? NO_START : hubStartRefusal(h);
   const base = { key, hubId: h.id, name, canStart: !startWhy, startWhy, busy: sessBusy.has(`pend-${key}`) };
   if (!present && p?.hubStartError) return { ...base, kind: 'stopped', text: `hub を起動できませんでした: ${p.hubStartError}`, alert: true };
   // Started a moment ago and its record not written yet: it is coming up, not stopped.
@@ -587,7 +602,7 @@ function linkMoveNote() {
   if (linkMode() === 'new') {
     if (target.parent) parts.push(`親タスク ${short(target)} の子タスクとして作ります`);
     if (sessEl('link-file-issue').checked && stopped) {
-      parts.push(state.resident && state.hubStart?.available
+      parts.push(state.resident && state.hubStart?.available && !hubStartRefusal(target)
         ? hubStartingNow(target) ? 'hub を起動しています。起動してから送ってください' : 'hub が止まっているため、起票の依頼と同時に起動します'
         : 'hub が止まっています。起動するまで Issue は起票されません');
     }

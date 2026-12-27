@@ -117,7 +117,9 @@ pub fn resume_template<'a>(
 ///
 /// Without a name the session was started from the runner keys and is reopened by them, or by
 /// the built-in runner. With one it follows the registry, except that the default agent keeps a
-/// resume runner of one's own, which was how its sessions were reopened before it had a name.
+/// resume runner of one's own, which was how its sessions were reopened before it had a name,
+/// unless a choice for the role was kept with the session, which the entry that started it then
+/// reopens. What is chosen now has no say in it.
 /// Neither can reopen it when it now runs another program than the session was started on.
 pub fn resume_command_for(
     settings: &Settings,
@@ -140,6 +142,7 @@ pub fn resume_command_for(
         let own = configured.filter(|template| {
             // A program that chooses its own id is positively another agent than claude.
             name == agents::DEFAULT_AGENT
+                && !named.kept.contains_key(&role.key())
                 && !agents::program_of_process(&runner::registry_program(template))
                     .is_some_and(|program| program.id_from_hooks)
         });

@@ -118,6 +118,9 @@ pub struct SessionAsked {
 /// board cannot start, a machine with every worker slot taken.
 pub fn start(server: &Server, request: StartSession) -> Result<SessionAsked, String> {
     let settings = settings_now(server);
+    // Before the hub is asked: what the worker cannot be started with is said to the person
+    // here, not found out by the hub.
+    crate::kernel::agents::worker_start_refusal(&settings)?;
     let configured = default_command(&settings, Role::Worker).program();
     let agent = request.agent.as_deref().unwrap_or(&configured);
     if agent != configured {
@@ -197,5 +200,45 @@ mod tests {
             derived_name("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb", at),
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         );
+    }
+
+    #[test]
+    fn a_session_the_chosen_agent_cannot_start_leaves_no_message() {
+        let sandbox = crate::testing::Sandbox::new(r#"{"repos": {}, "roles": {"worker": "nope"}}"#);
+        let dir = tempfile::tempdir().unwrap();
+        let server = Server {
+            ctx: registry::context_of(crate::kernel::identity::RepoInfo {
+                main: dir.path().to_string_lossy().to_string(),
+                nwo: "acme/widget".to_string(),
+                repo: "widget".to_string(),
+                hub: None,
+                slug: "acme-widget".to_string(),
+                hub_name: "adjutant-acme-widget".to_string(),
+                nwo_source: "dirname",
+            })
+            .unwrap(),
+            token: String::new(),
+            port: 0,
+            resident: false,
+            jules: Default::default(),
+            hub_titles: Default::default(),
+            last_lines: Default::default(),
+            prompts: Default::default(),
+            diffs: Default::default(),
+            record_cache: Default::default(),
+            machine: Default::default(),
+            terminals: Default::default(),
+            pr_poll: None,
+            waits: Default::default(),
+        };
+        let request = StartSession {
+            instruction: "look at it".to_string(),
+            agent: None,
+            worktree_name: None,
+            hub: None,
+        };
+        let why = start(&server, request).err().unwrap();
+        assert!(why.contains("nope"), "{why}");
+        assert!(!sandbox.state().join("inbox").exists());
     }
 }

@@ -89,6 +89,16 @@ pub const AGY_RUNNER: &str = "agy --mode auto --model {model} {args} -i {prompt}
 pub const AGY_RESUME_RUNNER: &str =
     "agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}";
 
+/// Claude Code as a reviewer that can only read: the prompt comes on stdin and the review goes
+/// to stdout. No settings, servers or session of the person's own are picked up.
+pub const CLAUDE_REVIEW_RUNNER: &str = "claude -p --tools Read,Grep,Glob --setting-sources '' \
+     --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}";
+
+/// The command that has a built-in agent review a diff, for those that have one.
+pub fn builtin_review_runner(name: &str) -> Option<&'static str> {
+    (name == "claude").then_some(CLAUDE_REVIEW_RUNNER)
+}
+
 /// The commands of a built-in agent: worker start and resume, hub start and resume.
 pub fn builtin_commands(name: &str) -> Option<[&'static str; 4]> {
     match name {
@@ -120,6 +130,7 @@ pub fn builtin_agents() -> BTreeMap<String, AgentDef> {
                 resume_runner: Some(resume.to_string()),
                 hub_runner: Some(hub.to_string()),
                 hub_resume_runner: Some(hub_resume.to_string()),
+                self_review_runner: builtin_review_runner(name).map(str::to_string),
                 model: None,
                 args: Vec::new(),
                 worker_args: Vec::new(),

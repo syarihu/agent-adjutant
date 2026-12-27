@@ -428,7 +428,7 @@ fn the_hub_terminal_bar_leads_with_the_reset() {
     let helper = UI_HTML.split("function hubResetButton").nth(1).unwrap();
     let helper = &helper[..helper.find("\nfunction ").unwrap()];
     assert!(helper.contains("s.kind === 'hub'"));
-    assert!(helper.contains("hubStartWhy(h) || hubWaitWhy(h)"));
+    assert!(helper.contains("hubRunWhy(h, true) || hubWaitWhy(h)"));
     let buttons = UI_HTML.split("function sessionButtons").nth(1).unwrap();
     let buttons = &buttons[..buttons.find("\n\u{7d}\n").unwrap()];
     assert!(buttons.contains("hubResetButton(s)"));

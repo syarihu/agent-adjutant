@@ -1,7 +1,7 @@
 use super::*;
 use crate::infra::notify;
 use crate::infra::terminal::{self, Wake};
-use crate::kernel::agents::{Role, configured_runner};
+use crate::kernel::agents::{Role, configured_runner, without_choice};
 use crate::kernel::config::Settings;
 
 /// What a message came to, given whether anyone was there to read it, whether it called for a
@@ -62,27 +62,46 @@ pub(crate) fn keep_seen_screen(
     done
 }
 
-/// What a wake in one direction is made with: the hook, the built-in line, the runner whose
-/// screen is read.
-fn wake_settings(settings: &Settings, to_hub: bool) -> (&Wake, &'static str, Option<String>) {
-    if to_hub {
-        (
-            &settings.hub_wake,
-            terminal::HUB_WAKE_LINE,
-            configured_runner(settings, Role::Hub),
-        )
-    } else {
-        (
-            &settings.worker_wake,
-            terminal::WORKER_WAKE_LINE,
-            configured_runner(settings, Role::Worker),
-        )
+/// What a wake in one direction is made with: the hook and the built-in line.
+fn wake_settings(settings: &Settings, to_hub: bool) -> (&Wake, &'static str) {
+    match to_hub {
+        true => (&settings.hub_wake, terminal::HUB_WAKE_LINE),
+        false => (&settings.worker_wake, terminal::WORKER_WAKE_LINE),
     }
 }
 
-/// Whether the built-in wake will read the receiver's screen before typing.
+/// The program whose screen a wake reads. `session` is the program of the session being woken,
+/// which the config stands in for only when the session says none: it may run another agent
+/// than the config names now. A running session that says none was started before programs were
+/// recorded, so what is chosen through `roles` is not it.
+fn wake_runner(settings: &Settings, to_hub: bool, session: Option<String>) -> Option<String> {
+    let role = match to_hub {
+        true => Role::Hub,
+        false => Role::Worker,
+    };
+    session.or_else(|| configured_runner(&without_choice(settings), role))
+}
+
+/// Whether the built-in wake will read the screen of a receiver that says nothing of itself.
+#[cfg(test)]
 pub fn wake_looks_at_screen(settings: &Settings, to_hub: bool) -> bool {
-    let (wake, _, runner) = wake_settings(settings, to_hub);
+    looks_at_screen(settings, to_hub, None)
+}
+
+/// Whether the built-in wake will read the receiver's screen before typing, for the hub or for
+/// the worker in `worktree`.
+pub fn wake_looks_at_screen_for(ctx: &Context, worktree: &Path, to_hub: bool) -> bool {
+    let table = ProcessTable::each();
+    let session = match to_hub {
+        true => hub_program(&ctx.state, &table, &ctx.repo.slug, &ctx.repo.hub_name),
+        false => worker_program(&ctx.state, &table, worktree),
+    };
+    looks_at_screen(&ctx.settings, to_hub, session)
+}
+
+fn looks_at_screen(settings: &Settings, to_hub: bool, session: Option<String>) -> bool {
+    let (wake, _) = wake_settings(settings, to_hub);
+    let runner = wake_runner(settings, to_hub, session);
     !wake.hook.is_off()
         && wake.hook.template().is_none()
         && settings.terminal.is_tmux()
@@ -135,7 +154,7 @@ fn hold_for_row(
 /// Whether the wake to a hub or to the worker in `worktree` will look at the session's row
 /// before typing, because the session has one.
 pub fn wake_holds_for_session(ctx: &Context, worktree: &Path, to_hub: bool) -> bool {
-    let (wake, _, _) = wake_settings(&ctx.settings, to_hub);
+    let (wake, _) = wake_settings(&ctx.settings, to_hub);
     !wake.hook.is_off()
         && if to_hub {
             hub_agent_session(&ctx.state, &ProcessTable::each(), &ctx.repo.slug)
@@ -156,7 +175,7 @@ pub fn wake_hub(ctx: &Context, subject: &str) -> Option<Result<terminal::Perform
     if !hub.present {
         return None;
     }
-    let (wake, default_line, runner) = wake_settings(&ctx.settings, true);
+    let (wake, default_line) = wake_settings(&ctx.settings, true);
     Some(match hub.pid {
         Some(pid) => {
             if let Err(held) = hold_for_row(wake, pid, || {
@@ -164,6 +183,13 @@ pub fn wake_hub(ctx: &Context, subject: &str) -> Option<Result<terminal::Perform
             }) {
                 return Some(Ok(held));
             }
+            let session = hub_program(
+                &ctx.state,
+                &ProcessTable::each(),
+                &ctx.repo.slug,
+                &ctx.repo.hub_name,
+            );
+            let runner = wake_runner(&ctx.settings, true, session);
             terminal::wake(
                 &ctx.settings.terminal,
                 hub.terminal.as_ref(),
@@ -305,24 +331,28 @@ pub fn wake_worker(
     announce: bool,
 ) -> Reached {
     let status = worker_status(worktree);
-    let (wake, default_line, runner) = wake_settings(&ctx.settings, false);
+    let (wake, default_line) = wake_settings(&ctx.settings, false);
     let reached = reached_after(status.present, wake_needed, || {
         status.pid.map(|pid| {
             match hold_for_row(wake, pid, || {
                 worker_agent_session(&ctx.state, &ProcessTable::each(), worktree)
             }) {
                 Err(held) => Ok(held),
-                Ok(()) => terminal::wake(
-                    &ctx.settings.terminal,
-                    status.terminal.as_ref(),
-                    wake,
-                    pid,
-                    subject,
-                    default_line,
-                    look_before_typing(wake_agent(runner.as_deref())),
-                    false,
-                )
-                .map(|done| keep_seen_screen(&ctx.state, pid, done)),
+                Ok(()) => {
+                    let session = worker_program(&ctx.state, &ProcessTable::each(), worktree);
+                    let runner = wake_runner(&ctx.settings, false, session);
+                    terminal::wake(
+                        &ctx.settings.terminal,
+                        status.terminal.as_ref(),
+                        wake,
+                        pid,
+                        subject,
+                        default_line,
+                        look_before_typing(wake_agent(runner.as_deref())),
+                        false,
+                    )
+                    .map(|done| keep_seen_screen(&ctx.state, pid, done))
+                }
             }
         })
     });

@@ -117,6 +117,8 @@ pub fn start_from_checkpoint(
             checkpoint.worktree.as_deref().unwrap_or("another place")
         ));
     }
+    // `start` asks too, but only after the note below is written into the worktree.
+    crate::kernel::agents::worker_start_refusal(&ctx.settings)?;
     if dry_run {
         return start(ctx, &request(ctx, &worktree, &saved), true);
     }

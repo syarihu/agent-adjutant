@@ -143,7 +143,9 @@ fn prompt_get(params: &Value) -> Result<Value, String> {
         .filter(|s| !s.is_empty())
         .map(crate::infra::paths::expand_home);
     let client = client_name();
+    let session = crate::registry::procedure_program(worktree.as_deref(), name);
     let rendered = prompts::render_skill(&prompts::SkillRequest {
+        session_program: session.as_deref(),
         name,
         arguments: params["arguments"]["arguments"].as_str().unwrap_or(""),
         section: params["arguments"]["section"].as_str(),

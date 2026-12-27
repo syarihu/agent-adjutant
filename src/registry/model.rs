@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::infra::terminal::SessionTerminal;
+use crate::kernel::config::RoleKey;
 use crate::kernel::runner::AgentCommand;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
@@ -106,6 +107,25 @@ pub struct StartedOn {
     /// The model a registry hub is started on, for its saved session alone: a worker's is
     /// saved beside it, and the live record has none.
     pub(crate) model: Option<String>,
+    /// What `roles` or the board chose for this session when it was first started.
+    pub roles: ChosenRoles,
+}
+
+/// The agent's name chosen for each role that had a choice. Empty for a session started with
+/// nothing chosen, which is every session recorded before there was a choice to make.
+pub type ChosenRoles = BTreeMap<RoleKey, String>;
+
+/// The optional key of a record and a saved session that holds the `ChosenRoles`.
+const CHOSEN_ROLES_KEY: &str = "roles";
+
+fn kept_roles_of(other: &Map<String, Value>) -> ChosenRoles {
+    let Some(kept) = other.get(CHOSEN_ROLES_KEY).and_then(Value::as_object) else {
+        return ChosenRoles::new();
+    };
+    RoleKey::ALL
+        .into_iter()
+        .filter_map(|role| Some((role, other_text(kept, role.as_str())?.to_string())))
+        .collect()
 }
 
 /// The registry name a session was started as and the program it was started on, which between
@@ -114,6 +134,8 @@ pub struct StartedOn {
 pub struct NamedAs {
     pub name: String,
     pub program: Option<String>,
+    /// What was chosen when the session was started.
+    pub kept: ChosenRoles,
 }
 
 impl StartedOn {
@@ -125,6 +147,7 @@ impl StartedOn {
             runner: template.to_string(),
             agent_name: None,
             model: None,
+            roles: ChosenRoles::new(),
         }
     }
 
@@ -153,6 +176,16 @@ impl StartedOn {
             Some(name) => fields.insert("agentName".to_string(), json!(name)),
             None => fields.remove("agentName"),
         };
+        if self.roles.is_empty() {
+            fields.remove(CHOSEN_ROLES_KEY);
+        } else {
+            let kept: Map<String, Value> = self
+                .roles
+                .iter()
+                .map(|(role, name)| (role.as_str().to_string(), json!(name)))
+                .collect();
+            fields.insert(CHOSEN_ROLES_KEY.to_string(), Value::Object(kept));
+        }
     }
 }
 
@@ -380,7 +413,13 @@ impl WorkerRecord {
         Some(NamedAs {
             name: self.agent_name()?.to_string(),
             program: self.agent().map(str::to_string),
+            kept: self.kept_roles(),
         })
+    }
+
+    /// What was chosen when it was started.
+    pub fn kept_roles(&self) -> ChosenRoles {
+        kept_roles_of(&self.other)
     }
 
     /// When the process started, for telling it from whatever is handed its pid later. Blank
@@ -597,7 +636,13 @@ impl SavedSession {
         Some(NamedAs {
             name: self.agent_name()?.to_string(),
             program: self.agent().map(str::to_string),
+            kept: self.kept_roles(),
         })
+    }
+
+    /// What was chosen when it was started.
+    pub fn kept_roles(&self) -> ChosenRoles {
+        kept_roles_of(&self.other)
     }
 }
 

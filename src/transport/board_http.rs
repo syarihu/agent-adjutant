@@ -11,6 +11,7 @@ mod notify_poll;
 mod personas;
 mod report;
 mod resident;
+mod roles;
 mod routes;
 mod sessions;
 mod terminal;

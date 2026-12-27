@@ -1166,6 +1166,24 @@ mod checkpoint {
     }
 
     #[test]
+    fn a_checkpoint_start_refused_for_the_chosen_agent_writes_no_note() {
+        for dry_run in [false, true] {
+            let f = fixture_with(
+                r#"{"repos": {}, "terminal": {"spawn": "true {cwd} {command}"},
+                    "roles": {"worker": "nope"}}"#,
+                Some("ALPHA-1"),
+            );
+            closed_checkpoint(&f, Some("ALPHA-1"));
+            let err = start_from_checkpoint(&f.ctx, &f.wt().to_string_lossy(), dry_run)
+                .err()
+                .unwrap();
+            assert!(err.contains("nope"), "{err}");
+            assert!(!f.wt().join(".claude/adjutant-checkpoint.md").exists());
+            assert!(f.checkpoint().unwrap().used_at.is_none());
+        }
+    }
+
+    #[test]
     fn starting_from_a_checkpoint_is_refused_when_there_is_none_or_a_worker_is_there() {
         {
             let f = fixture_with(SPAWN_ONLY, None);

@@ -103,7 +103,7 @@ otherwise.**
 | --- | --- | --- |
 | The plan (§plan) | Open it as a `"wait": false` record (with `task`, `problem`, `goal`, `steps`), then §implement. | Waits, as for `plan`: open it as a gate, approved before §implement. `adj gate open` refuses it as a record. |
 | Research `## Open questions` (§tools) | Do not ask. Take the likelier reading (write it in the plan record's `decided` / `unsure`). | Do not ask separately. Take the likelier reading and write it in the plan gate's `decided`, the alternatives in `unsure`: the one plan approval covers them, and `changes` corrects a wrong reading. |
-| Self-review entry gate | Do not ask. Take the recommended option (`continue`). | Same as `none`. |
+| Self-review gates | Do not ask. Take the recommended option (`continue`; own agent). | Same as `none`. |
 | The diff and verify (§self-review, §verify) | Records. What a round limit, no progress, `unsure` or `manual-check` would have stopped on stays in the record (a must `open` in `findings`, `unsure`, `manual`) and in the PR body's notes. | Same as `none`. |
 | `verify` failed, could not fix | **Still waits** where it failed (diff or verify): `stoppedBy: ["verify-failed"]`. | Same as `none`. |
 | PR body approval (`skills.createPr` / `skills.prStyle`) | Do not ask. Add a notes part with the row above. | Same as `none`. |
@@ -129,10 +129,10 @@ each record and at each phase change (§gate-answer). If `adj gate open` refuses
 | Implementation plan | The built-in `Plan` | Read-only. A person approves the plan, so it has to come back to this session |
 | Implementation | **You** | You are already where the work belongs. Sub-agents only for mechanical bulk replacements and investigations whose tool output you do not want in your context |
 <!-- agent: claude -->
-| Self-review | A review agent (or `general-purpose`) / codex | Only an agent that does not know the implementation's reasoning avoids endorsing it. No `fork` |
+| Self-review | A review agent (or `general-purpose`) / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it. No `fork` |
 <!-- /agent -->
 <!-- agent: agy -->
-| Self-review | A fresh sub-agent (`invoke_subagent`) / codex | Only an agent that does not know the implementation's reasoning avoids endorsing it |
+| Self-review | A fresh sub-agent (`invoke_subagent`) / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it |
 <!-- /agent -->
 | Handling review | A triage agent (or `general-purpose`) → you | Collecting and classifying is routine; deciding what to address needs a person |
 | Talking to the user, reporting results | **This session** | Sub-agents cannot ask questions ("Where you stand") |
@@ -983,7 +983,9 @@ adj gate open --json <<'JSON'
 JSON
 ```
 
-- `reviewRounds` has one entry per round, with `engine` (`claude` / `agy` / `codex`) and that round's
+- `reviewRounds` has one entry per round, with `engine` (`claude` / `agy` / `codex`), or the name of
+  the added agent that reviewed (your own agent's when it stood in for a review that could not be run),
+  and that round's
   counts of valid must / want / scope and false positives. It is not `rounds` (the number of round
   trips with a person); do not mix them.
 - In `findings`, `severity` is `must` / `want` / `scope`, and `outcome` is `fixed` (fixed) /
@@ -1197,8 +1199,8 @@ after one re-review.
 
 ### Severity vocabulary (shared by all engines)
 
-Severity has these three levels. Whether a round goes to Claude, agy or codex, **have it report in this
-vocabulary** (say so in the prompt). If the vocabulary changes with the engine, the convergence check
+Severity has these three levels. Whether a round goes to Claude, agy, codex or another agent, **have it
+report in this vocabulary** (say so in the prompt). If the vocabulary changes with the engine, the convergence check
 below misfires on one side.
 
 - **must** — a defect if merged. Wrong behaviour, a crash, data loss, security.
@@ -1312,17 +1314,24 @@ rising while the loop runs:
 adj review-engine --json --agent claude
 ```
 
-It applies the `reviewEngine` setting (default `auto`) and, under `auto`, the rate-limit check, and
-answers with `engine` (`claude` or `codex`), `reason`, and `message`. When Claude's window trips,
-it also checks codex's own windows: if one of those is short too, the review stays with Claude
-(`reason: "codex-tripped"`), since switching would only move the problem. Tell the user `message` as it
-is — it says which window tripped and when it resets, or why the check was skipped — then:
+It applies the reviewer `roles.selfReview` chose when this worker was started (where no worker is
+running, what is chosen now) and the `reviewEngine` setting (default `auto`) otherwise, and under
+`auto` the rate-limit check. It answers with `engine` (`claude`, `codex`, or the
+name of the agent chosen to review), `reason`, `message`, sometimes `command`, and `refusal` when no
+review can be run. When Claude's window trips, it also checks codex's own windows: if one of those is
+short too, the review stays with Claude (`reason: "codex-tripped"`), since switching would only move
+the problem. Tell the user `message` as it is — it says which setting decided, which window tripped
+and when it resets, or why the check was skipped — then read the answer in this order:
 
-- `engine: "codex"` → follow **Running a codex review** below.
-- `engine: "claude"` → follow **Running a Claude review** below.
-- The command fails → tell the user what it printed, and go on with **Running a Claude review**
-  below, with no `model` and no `reasoningEffort` (there is no answer to take them from); tell the
-  user the configured ones were not applied this round.
+1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
+   can be run** below. This is an answer, not a command that failed.
+2. `command` is there → follow **Running a review command** below, whatever `engine` says.
+3. `engine: "codex"` → follow **Running a codex review** below.
+4. `engine: "claude"` → follow **Running a Claude review** below.
+
+The command fails without a `refusal` → tell the user what it printed, and go on with **Running a
+Claude review** below, with no `model` and no `reasoningEffort` (there is no answer to take them
+from); tell the user the configured ones were not applied this round.
 
 It also answers with `model` and `reasoningEffort`: what the repository's `reviewModel` and
 `reviewReasoningEffort` set for that engine, or `null` when they set nothing. Pass them as the two
@@ -1330,30 +1339,42 @@ sections below say, and pass nothing for a `null`, so the reviewer runs on its o
 configured value adjutant refused is `null` too, and `refused` (also at the end of `message`) says
 why; do not pass the refused value by hand. `reasoningEffort` is not `reviewEffort`: `reviewEffort`
 stays what the prompt asks of the reviewer, on either engine.
+With a `command`, add neither: `model` and `reasoningEffort` are what the command already carries, and a
+configured value it does not carry is `null` and said in `refused`.
 <!-- /agent -->
 <!-- agent: agy -->
 ### Choosing the review engine
 
 For an agy worker, `reviewEngine: "codex"` still sends the review to codex, while `"claude"` and
-`"auto"` both use a fresh agy sub-agent (`invoke_subagent`). Under `"auto"`, Claude's 5-hour / 7-day
-usage is not checked, and `reviewModel` / `reviewReasoningEffort` configured under `claude` are not
-passed to agy. **Ask again at the start of every round**:
+`"auto"` both use a fresh agy sub-agent (`invoke_subagent`). When `roles.selfReview` had a
+choice at the time you were started, that decides instead: `auto` is still your own sub-agent, `codex` is codex, and `claude` or another agent is
+run by the `command` the answer carries. Under `"auto"`, Claude's 5-hour / 7-day usage is not checked,
+and `reviewModel` / `reviewReasoningEffort` configured under `claude` are not passed to agy. **Ask
+again at the start of every round**:
 
 ```bash
 adj review-engine --json --agent agy
 ```
 
-It answers with `engine` (`agy` or `codex`), `reason`, and `message`. Tell the user `message` as it
-is, then:
+It answers with `engine` (`agy`, `codex`, or the name of the agent chosen to review), `reason`,
+`message`, sometimes `command`, and `refusal` when no review can be run. Tell the user `message` as it
+is, then read the answer in this order:
 
-- `engine: "codex"` → follow **Running a codex review** below.
-- `engine: "agy"` → follow **Running an agy review** below.
-- The command fails → tell the user what it printed, and go on with **Running an agy review** below.
+1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
+   can be run** below. This is an answer, not a command that failed.
+2. `command` is there → follow **Running a review command** below, whatever `engine` says.
+3. `engine: "codex"` → follow **Running a codex review** below.
+4. `engine: "agy"` → follow **Running an agy review** below.
+
+The command fails without a `refusal` → tell the user what it printed, and go on with **Running an agy
+review** below.
 
 For `engine: "codex"`, `model` and `reasoningEffort` come from the repository's `reviewModel` and
 `reviewReasoningEffort` (or `null` when unset). Pass them as **Running a codex review** says; do not
-pass a refused value listed in `refused`. For `engine: "agy"`, both are `null`. `reasoningEffort` is
-not `reviewEffort`: `reviewEffort` stays what the prompt asks of the reviewer, on either engine.
+pass a refused value listed in `refused`. For `engine: "agy"` without a `command`, both are `null`.
+With a `command`, add neither: they are what the command already carries, and a configured value it does
+not carry is `null` and said in `refused`. `reasoningEffort` is not `reviewEffort`:
+`reviewEffort` stays what the prompt asks of the reviewer, on either engine.
 <!-- /agent -->
 
 #### Running a codex review
@@ -1379,6 +1400,59 @@ independent review but an endorsement of your own implementation).
 Say "report only, do not change the code" in the prompt, and **that severity must come back as
 must / want / scope** ("Severity vocabulary" above). When it is done, check that the worktree has
 not changed, to be safe (`git status --short`).
+
+#### Running a review command
+
+The `command` in the answer is the whole command line. Write the prompt to a temporary file and run it
+in the worktree as a group with the prompt on the group's stdin, since a command may be a pipeline and
+`a | b < file` would feed `b`, with `pipefail` so that a failed reviewer keeps its status:
+
+```bash
+( set -o pipefail; {command} ) < '{prompt file}'
+```
+
+The reviewer has no shell, so the prompt has to carry what it cannot collect: the diff against the
+merge base (`git diff "$(git merge-base {base} HEAD)"`), the untracked files from
+`git status --short` with their contents, the base ref, the acceptance criteria, `reviewEffort`, the
+false-positive list, and what was fixed in the latest round. It may have no file tools either: if the
+repository has `docs/review-checklist.md`, put its contents in the prompt (including "Do not raise")
+rather than telling it to read the file. Say "report only, do not change any files" and "always return severity as must / want / scope" ("Severity vocabulary" above).
+Do not explain why you implemented the change that way. When it is done, check that the worktree has
+not changed (`git status --short`).
+
+**A command that exits non-zero, or prints nothing, has not reviewed anything.** It is never "zero
+must". Run it once more; if it fails or prints nothing again, follow **When no review can be run**.
+
+#### When no review can be run
+
+This is for a `refusal` in the answer, and for a review command that failed twice. Do not count a round
+and do not treat the loop as converged.
+
+- With Stop at `plan`, `diff` or `all`: open a `kind: "question"` gate following §gate with the reason
+  in `facts`, and two choices: repair the reviewer and ask again, or review this task with your own
+  agent (recommended). What reaches you is a repair of that reviewer's entry in `agents` (registered,
+  with a `selfReviewRunner` that works): choosing another reviewer applies only to workers started
+  later. Where the refusal says your worker record cannot be read, the repair is that record
+  (`.claude/adjutant-worker.json` in the worktree), not `agents`.
+- With Stop at `none` or `plan-only`: do not ask. Review with your own agent, and say in the diff record
+  and the PR body's notes that the chosen reviewer did not run and why.
+
+The `model` and `reasoningEffort` of the answer belong to the reviewer that did not run: pass neither to
+your own agent.
+
+Once you review with your own agent, keep to it for the rest of this task's rounds without asking again.
+
+<!-- agent: claude -->
+"Your own agent" is the one you are: for Claude Code, **Running a Claude review**; for Codex,
+**Running a codex review**.
+An agent of another kind uses a fresh sub-agent of its own with the same prompt when it has one. When
+it has none, it reads the diff itself against the acceptance criteria and `docs/review-checklist.md`,
+and writes in the diff record and the PR notes that no independent review was run, at every Stop at,
+`none` included, where nobody is asked.
+<!-- /agent -->
+<!-- agent: agy -->
+"Your own agent" is a fresh agy sub-agent: **Running an agy review**.
+<!-- /agent -->
 
 <!-- agent: claude -->
 #### Running a Claude review
@@ -1416,7 +1490,9 @@ current state):
   Do not explain why you implemented the change that way.
 
 Tell it "Report only, do not change any files" and "always return severity as must / want / scope"
-("Severity vocabulary" above). Do **not** start the `claude` command for self-review. Wait for the
+("Severity vocabulary" above). Do **not** start the `claude` command for self-review. A `command` that
+`adj review-engine` answered with is not that: run it as **Running a review command** says, in place of
+the sub-agent. Wait for the
 sub-agent's reply rather than polling in a loop. When it finishes, check that the worktree has not
 changed (`git status --short`).
 <!-- /agent -->

@@ -695,6 +695,7 @@ mod tests {
             task_title: None,
             conversation: None,
             resume_runner_matches: None,
+            hub_resume: None,
             named: None,
             present: true,
             stale: false,

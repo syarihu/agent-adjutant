@@ -133,6 +133,7 @@ pub(super) const UI_HTML: &str = concat!(
     include_str!("../../ui/empty-guide.js"),
     include_str!("../../ui/palette.js"),
     include_str!("../../ui/shortcuts.js"),
+    include_str!("../../ui/settings-agents.js"),
     include_str!("../../ui/settings.js"),
     include_str!("../../ui/app-appearance.js"),
     include_str!("../../ui/poll-pace.js"),

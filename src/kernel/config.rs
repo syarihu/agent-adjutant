@@ -27,6 +27,8 @@ mod location;
 mod persona_dir;
 mod resolve;
 mod review_tuning;
+mod role_choices;
+mod roles;
 mod settings;
 
 pub use defaults::*;
@@ -34,6 +36,8 @@ pub use location::*;
 pub use persona_dir::persona_dir;
 pub use resolve::*;
 pub use review_tuning::*;
+pub use role_choices::*;
+pub use roles::*;
 pub use settings::*;
 
 #[cfg(test)]
