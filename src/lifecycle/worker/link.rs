@@ -255,18 +255,15 @@ fn take(
     {
         return Err(format!("this session already has a task: {held}"));
     }
-    // Read to choose the status; the checks that matter are made again under the lock.
-    let status = match task::get(&ctx.state, &ctx.repo.slug, id)?.status {
-        Status::Pr => Status::Pr,
-        _ => Status::Dispatched,
-    };
+    // Only so an unknown id is refused before a lock file is made for it; the record is judged
+    // under the lock.
+    task::get(&ctx.state, &ctx.repo.slug, id)?;
     let mut before = TaskPatch::default();
-    let updated = task::update_checked(
+    let updated = task::update_choosing_status(
         ctx,
         id,
         &TaskPatch {
             worktree: Some(Some(worktree.to_string())),
-            status: Some(status),
             note: Some(None),
             ..TaskPatch::default()
         },
@@ -308,7 +305,10 @@ fn take(
                 taken_over: Some(existing.taken_over.clone()),
                 ..TaskPatch::default()
             };
-            Ok(())
+            Ok(Some(match existing.status {
+                Status::Pr => Status::Pr,
+                _ => Status::Dispatched,
+            }))
         },
     )?;
     done.push(Done::Updated(id.to_string(), Box::new(before)));
@@ -443,5 +443,65 @@ mod tests {
             assert_eq!(after.note.as_deref(), Some(held_note));
             assert_eq!(after.held.is_some(), expected, "{held_note}");
         }
+    }
+
+    /// A `pr` written by another process after the link first read the record is kept: the
+    /// status is chosen from the record under the lock.
+    #[test]
+    fn a_link_keeps_a_pr_written_while_it_waited_for_the_lock() {
+        let _sandbox = crate::testing::Sandbox::empty();
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path();
+        crate::testing::init_repo(main, "feature");
+        let repo =
+            crate::kernel::identity::resolve_in(Some(main), Some("acme/widget"), None).unwrap();
+        let ctx = crate::registry::context_of(repo).unwrap();
+        let path = main.to_string_lossy().to_string();
+        let new = NewTask {
+            title: Some("t".to_string()),
+            ..NewTask::default()
+        };
+        let id = task::create(&ctx, new, false).unwrap().task.id;
+        let dispatched = TaskPatch {
+            status: Some(Status::Dispatched),
+            ..TaskPatch::default()
+        };
+        task::update(&ctx, &id, &dispatched, false).unwrap();
+        let url = "https://github.com/acme/widget/pull/7";
+
+        let (saved, taken, done) = std::thread::scope(|scope| {
+            let (ctx, id, path) = (&ctx, &id, &path);
+            let edited = task::edit(ctx, id, |t| {
+                let (started, starting) = std::sync::mpsc::channel();
+                let link = scope.spawn(move || {
+                    let mut done = Vec::new();
+                    started.send(()).unwrap();
+                    let taken = take(ctx, path, None, id, &mut done);
+                    (taken, done)
+                });
+                starting.recv().unwrap();
+                // Long enough for `take` to read the record and then wait for this lock.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                t.status = Status::Pr;
+                t.pr = Some(url.to_string());
+                Ok(task::Edit::Write(link))
+            })
+            .unwrap();
+            // Joined only now: `take` cannot finish while `edit` holds the lock.
+            let (taken, done) = edited.value.join().unwrap();
+            (edited.saved, taken, done)
+        });
+        saved.unwrap();
+        taken.unwrap();
+        let linked = task::get(&ctx.state, &ctx.repo.slug, &id).unwrap();
+        assert_eq!(linked.status, Status::Pr);
+        assert_eq!(linked.pr.as_deref(), Some(url));
+        assert!(linked.worktree.is_some());
+
+        undo(&ctx, done).unwrap();
+        let after = task::get(&ctx.state, &ctx.repo.slug, &id).unwrap();
+        assert_eq!(after.status, Status::Pr);
+        assert_eq!(after.pr.as_deref(), Some(url));
+        assert_eq!(after.worktree, None);
     }
 }

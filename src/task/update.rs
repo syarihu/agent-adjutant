@@ -22,8 +22,8 @@ pub struct Updated {
     pub handed: Option<DeliveryOutcome>,
     /// What went wrong without stopping it; empty when nothing did.
     pub warnings: Vec<UpdateWarning>,
-    /// The record's issue is due to be read and has not been: set by `update_checked` only,
-    /// whose caller does the read.
+    /// The record's issue is due to be read and has not been: left set by `update_checked` and
+    /// `update_choosing_status`, whose caller does the read.
     pub issue_due: bool,
 }
 
@@ -57,6 +57,20 @@ pub fn update_checked(
     hand: bool,
     check: impl FnOnce(&Task) -> Result<(), String>,
 ) -> Result<Updated, String> {
+    update_choosing_status(ctx, id, patch, hand, |task| check(task).map(|()| None))
+}
+
+/// `update_checked`, for a status that depends on the record: chosen before the lock, it would
+/// undo a write made in between. `Some` wins over `patch.status`; `None` leaves the patch's own.
+///
+/// As there, the caller must act on `issue_due` with `read_started_issue`.
+pub fn update_choosing_status(
+    ctx: &Context,
+    id: &str,
+    patch: &TaskPatch,
+    hand: bool,
+    choose: impl FnOnce(&Task) -> Result<Option<Status>, String>,
+) -> Result<Updated, String> {
     // Before the lock, so a refusal takes nothing.
     patch.check()?;
     // Read before the lock too: it asks git. An undo restores the marker it carries instead.
@@ -66,7 +80,7 @@ pub fn update_checked(
     };
     let lock = store::lock(ctx, id)?;
     let mut task = get(&ctx.state, &ctx.repo.slug, id)?;
-    check(&task)?;
+    let chosen = choose(&task)?;
     // What the hub reads out of a request is written before the work starts; on a started task
     // these would only disagree with the worktree and brief it already has.
     let rewrites = patch.kind.is_some()
@@ -84,7 +98,7 @@ pub fn update_checked(
     let was = task.status;
     let issue_was = issue_to_fetch(&task).map(str::to_string);
 
-    if let Some(status) = patch.status {
+    if let Some(status) = chosen.or(patch.status) {
         task.status = status;
     }
     if let Some(order) = patch.order {

@@ -3944,3 +3944,37 @@ fn update_checked_says_the_issue_is_due_and_does_not_read_it() {
     let later = update_checked(&ctx, &task.id, &note, false, |_| Ok(())).unwrap();
     assert!(!later.issue_due);
 }
+
+#[test]
+fn update_choosing_status_prefers_the_chosen_status_and_writes_nothing_on_a_refusal() {
+    let (_sandbox, ctx) = hub();
+    let mut task = sample();
+    task.status = Status::Backlog;
+    task.issue_url = None;
+    save(&ctx, &task).unwrap();
+    let queue = TaskPatch {
+        status: Some(Status::Queued),
+        ..TaskPatch::default()
+    };
+
+    let chosen = update_choosing_status(&ctx, &task.id, &queue, false, |_| {
+        Ok(Some(Status::Cancelled))
+    })
+    .unwrap();
+    assert_eq!(chosen.task.status, Status::Cancelled);
+
+    let left = update_choosing_status(&ctx, &task.id, &queue, false, |_| Ok(None)).unwrap();
+    assert_eq!(left.task.status, Status::Queued);
+
+    let before = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
+    let note = TaskPatch {
+        note: Some(Some("n".to_string())),
+        ..TaskPatch::default()
+    };
+    let refused = update_choosing_status(&ctx, &task.id, &note, false, |_| Err("no".to_string()));
+    assert_eq!(refused.unwrap_err(), "no");
+    assert_eq!(
+        std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap(),
+        before
+    );
+}

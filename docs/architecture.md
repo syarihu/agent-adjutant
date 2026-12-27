@@ -110,9 +110,9 @@ fixtures.
   `remove`, `get`, `list`, `next`, `hand_over`, `refresh`, `write_brief`, ...), plus the GitHub
   reads behind them, and `check_pr_base`, which moves a worktree's PR onto its brief's Base branch, and `collect`, which collects the Dashboard's and a parent task's rows from the github-family task sources. For a self-review round, `pick_review_engine` decides who reads the diff and `reviewer_in_force` whose choice it goes by: the running worker's or the current settings'. It does not wake or type into a terminal itself; it hands a message to `mail`.
   A started task's issue is read onto its record by the operation that started it or moved its issue
-  (`create` and `update`, after the write, or a caller of `create_unread` or `update_checked`, such as
-  `lifecycle::worker::link`, with `read_started_issue`), and a failed read is a warning of that
-  operation, not a failure.
+  (`create` and `update`, after the write, or a caller of `create_unread`, `update_checked` or
+  `update_choosing_status`, such as `lifecycle::worker::link`, with `read_started_issue`), and a
+  failed read is a warning of that operation, not a failure.
   A record's `plan` is the worker's plan of record: `gate::open` writes it through `task::update` when a plan
   gate or record is opened with a `task` (after the gate is saved, best effort like `note_gate_answered`: a
   failure comes back as a warning and the gate stands), and `adj task update --plan` writes or clears it.
