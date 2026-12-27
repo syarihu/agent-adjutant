@@ -86,7 +86,9 @@ function restartWhy(s) {
     if (!s.conversation) return 'hubRunner に --session-id {sessionId} を指定して起動してください';
     const h = (state.hubs || []).find(x => x.id === s.id);
     if (h && hubResetting.has(h.id)) return 'hub をリセットしています';
-    if (!state.hubResume?.available) return state.hubResume?.reason || 'ボードからは再起動できません';
+    // The hub's own answer, by what its saved session was started as, where it is not the board's.
+    const resume = s.hubResume || state.hubResume;
+    if (!resume?.available) return resume?.reason || 'ボードからは再起動できません';
     return h ? hubStartWhy(h) : '';
   }
   if (state.sessionResume?.terminalAvailable === false) return state.sessionResume.reason || 'terminal.preset に tmux を設定してください';

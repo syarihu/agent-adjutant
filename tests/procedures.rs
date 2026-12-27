@@ -416,6 +416,10 @@ fn both_dialects_read_a_refusal_then_a_command_then_the_engine() {
         let refused = &section[at("#### When no review can be run")..];
         let end = refused[1..].find("\n#").map_or(refused.len(), |i| i + 1);
         assert!(refused[..end].contains(own), "{agent}: {own}");
+        assert!(
+            refused[..end].contains("belong to the reviewer that did not run"),
+            "{agent}"
+        );
         // An agent that is none of the named kinds is told what to do too.
         if agent == "claude" {
             let said = refused[..end]

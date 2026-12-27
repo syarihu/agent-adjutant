@@ -762,6 +762,17 @@ fn hub_sessions(poll: &mut Poll) -> Vec<board::Session> {
             id: h.id.clone(),
             conversation,
             resume_runner_matches: None,
+            hub_resume: saved.as_ref().and_then(|saved| {
+                let refusal =
+                    board::hub_session_resume_refusal(poll.settings, saved.named_as().as_ref());
+                // Said only where it is not what the board's `hubResume` already says.
+                (refusal != board::hub_resume_refusal(poll.settings)).then(|| {
+                    board::view::Availability {
+                        available: refusal.is_none(),
+                        reason: refusal,
+                    }
+                })
+            }),
             named: None,
             kind: "hub".to_string(),
             agent,
@@ -992,6 +1003,7 @@ fn worker_session(poll: &mut Poll, source: WorkerSource) -> board::Session {
         id,
         conversation,
         resume_runner_matches,
+        hub_resume: None,
         named,
         kind: "worker".to_string(),
         agent,
@@ -1187,6 +1199,7 @@ fn main_worker_session(poll: &mut Poll) -> Option<board::Session> {
             Some(board::Session {
                 id: "worker-main".to_string(),
                 conversation,
+                hub_resume: None,
                 resume_runner_matches: saved_session.as_ref().and_then(|saved| {
                     match saved.named_as() {
                         Some(named) => Some(

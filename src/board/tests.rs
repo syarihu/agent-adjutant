@@ -1587,6 +1587,7 @@ fn session(id: &str, backend: &str, window: Option<&str>, present: bool) -> Sess
         task_title: None,
         conversation: None,
         resume_runner_matches: None,
+        hub_resume: None,
         named: None,
         present,
         stale: false,

@@ -263,3 +263,36 @@ test('a refusal disables a start and a reset, and not a start that reopens the l
   assert.strictEqual(call('sessionStartRefusal({ _sessionStart: {} })'), '');
   assert.strictEqual(call('sessionStartRefusal({})'), 'no');
 });
+
+test('a session form left open takes the agent the board answers with now, and keeps what was typed', () => {
+  const start = read('sessions-start.js');
+  const els = {};
+  // A select keeps the value of the option it was filled with.
+  const element = () => ({ value: '', set innerHTML(html) { this.value = (html.match(/value="([^"]*)"/) || [])[1] || ''; this.filled = (this.filled || 0) + 1; } });
+  const state = { hubs: [{ id: 'hub' }], sessionStart: { agent: 'claude' } };
+  const ctx = vm.createContext({ state, stateNow: () => state, sessEl: id => (els[id] ||= element()), esc: s => s });
+  vm.runInContext(cut(start, /^function fillStartAgent[\s\S]*?^}/m), ctx);
+  els['start-hub'] = { value: 'hub' };
+  els['start-instruction'] = { value: 'half typed' };
+  ctx.fillStartAgent();
+  assert.strictEqual(els['start-agent'].value, 'claude');
+  ctx.fillStartAgent();
+  assert.strictEqual(els['start-agent'].filled, 1);
+  state.sessionStart = { agent: 'codex' };
+  assert.strictEqual(ctx.fillStartAgent(), 'codex');
+  assert.strictEqual(els['start-agent'].value, 'codex');
+  assert.strictEqual(els['start-instruction'].value, 'half typed');
+  // Every redraw of the open form fills it again.
+  assert.match(cut(start, /^function syncStartDialog[\s\S]*?^}/m), /const agent = fillStartAgent\(\);/);
+});
+
+test('a hub is restarted by what its own saved session answers', () => {
+  const state = { hubResume: { available: false, reason: 'board' }, hubs: [] };
+  const why = vm.runInNewContext(cut(read('session-actions.js'), /^function restartWhy[\s\S]*?^}/m) + '\nrestartWhy', {
+    restartingNow: () => false, state,
+  });
+  const hub = { kind: 'hub', id: 'hub', conversation: 'c' };
+  assert.strictEqual(why(hub), 'board');
+  assert.strictEqual(why({ ...hub, hubResume: { available: true, reason: null } }), '');
+  assert.strictEqual(why({ ...hub, hubResume: { available: false, reason: 'own' } }), 'own');
+});

@@ -187,8 +187,7 @@ function openStartDialog() {
   const sel = sessEl('start-hub');
   sel.innerHTML = hubs.map(h => `<option value="${esc(h.id)}">${esc(hubLabel(h))}</option>`).join('');
   sel.value = hubs.some(h => h.id === want) ? want : hubs[0]?.id || '';
-  const agent = state.sessionStart?.agent;
-  sessEl('start-agent').innerHTML = agent ? `<option value="${esc(agent)}">${esc(agent)}</option>` : '';
+  fillStartAgent();
   sessEl('start-instruction').value = '';
   startDlg.nameEdited = false;
   sessEl('start-name').value = proposeName('');
@@ -196,6 +195,16 @@ function openStartDialog() {
   syncStartDialog();
   sessEl('start-dialog').showModal();
   setTimeout(() => sessEl('start-instruction').focus(), 50);
+}
+
+/* The one agent a session can be started with is the board's answer of the moment, which another choice saved while the form is
+   open changes. Nothing the person typed is in this box. */
+function fillStartAgent() {
+  const h = (state.hubs || []).find(x => x.id === sessEl('start-hub').value);
+  const agent = (h?._sessionStart || stateNow().sessionStart)?.agent || '';
+  const box = sessEl('start-agent');
+  if (box.value !== agent) box.innerHTML = agent ? `<option value="${esc(agent)}">${esc(agent)}</option>` : '';
+  return agent;
 }
 
 /* Everything the dialog says that depends on the state or on what is typed; the typed values
@@ -224,6 +233,7 @@ function syncStartDialog() {
     || (namesInUse().has(name) ? `すでに使われています。hub が ${name}-2 などに変えます` : 'hub がこの名前で worktree とブランチを作ります'));
   sessEl('start-name').setAttribute('aria-invalid', String(!!problem));
 
+  const agent = fillStartAgent();
   const full = slotsFull();
   const slots = sessEl('start-slots');
   // Reopened while the last request is still out: the button is off, and this says why.
@@ -234,7 +244,7 @@ function syncStartDialog() {
   slots.hidden = !why;
   setText(slots, why);
   // A request now would start the hub a second time, resuming the conversation a reset left.
-  sessEl('start-submit').disabled = !!problem || !!refused || full || startDlg.busy || !h || !state.sessionStart?.agent || (!!h && hubStartingNow(h));
+  sessEl('start-submit').disabled = !!problem || !!refused || full || startDlg.busy || !h || !agent || (!!h && hubStartingNow(h));
 }
 
 sessEl('start-instruction').addEventListener('input', () => {

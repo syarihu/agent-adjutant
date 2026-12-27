@@ -68,6 +68,11 @@ pub struct Session {
     /// from the board-wide terminal and template checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_runner_matches: Option<bool>,
+    /// Whether a hub's saved conversation can be reopened by a restart from the board, by the
+    /// rule the restart itself goes by. Only for a hub whose answer is not the board's
+    /// `hubResume`, which the page goes by otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_resume: Option<crate::board::view::Availability>,
     /// The registry name and program the conversation was started as, which decide what
     /// reopens it.
     #[serde(skip)]
@@ -535,6 +540,7 @@ mod tests {
             task_title: None,
             conversation: None,
             resume_runner_matches: None,
+            hub_resume: None,
             named: None,
             present: true,
             stale: false,

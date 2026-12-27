@@ -380,3 +380,43 @@ fn a_session_that_says_no_program_is_not_shown_as_the_agent_chosen_since() {
         .unwrap_or_else(|| panic!("{state}"));
     assert_eq!(session["agent"], "claude");
 }
+
+/// A hub started by name is restarted by the registry even where `hubRunner` is your own and
+/// `hubResumeRunner` is not set, which is what the board-wide answer goes by.
+#[test]
+fn a_hub_says_for_itself_whether_its_saved_conversation_can_be_restarted() {
+    let fixture = Fixture::new(
+        r#"{"notification": "true",
+            "terminal": {"preset": "tmux", "session": "adjutant-test", "socket": "scratch"},
+            "defaults": {"hubRunner": "mine -n {name} --session-id {sessionId} {prompt}"},
+            "roles": {"hub": "claude"},
+            "repos": {"acme/widget": {}}}"#,
+    );
+    let sessions = fixture.state.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let save = |saved: Value| {
+        std::fs::write(sessions.join(format!("{SLUG}.json")), saved.to_string()).unwrap();
+    };
+    save(
+        json!({"sessionId": "sid-1", "nwo": "acme/widget", "hubName": HUB,
+                "agent": "claude", "agentName": "claude"}),
+    );
+    let resident = Resident::start(&fixture);
+    let hub = |state: &Value| {
+        state["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["id"] == "hub")
+            .unwrap()
+            .clone()
+    };
+    let state = state_of(&resident);
+    assert_eq!(state["hubResume"]["available"], false, "{state}");
+    assert_eq!(hub(&state)["hubResume"]["available"], true, "{state}");
+
+    // Started from the runner keys: the same answer as the board's.
+    save(json!({"sessionId": "sid-1", "nwo": "acme/widget", "hubName": HUB}));
+    let state = state_of(&resident);
+    assert!(hub(&state).get("hubResume").is_none(), "{state}");
+}

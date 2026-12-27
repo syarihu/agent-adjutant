@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::board::jobs::{JulesSeen, PollHealth};
 use crate::board::{Server, Session, hub_resume_refusal, resume_refusal, settings_now};
@@ -113,7 +113,7 @@ pub struct Available {
 }
 
 /// A thing the board can or cannot do, and why not.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Availability {
     pub available: bool,

@@ -1437,6 +1437,9 @@ and do not treat the loop as converged.
 - With Stop at `none` or `plan-only`: do not ask. Review with your own agent, and say in the diff record
   and the PR body's notes that the chosen reviewer did not run and why.
 
+The `model` and `reasoningEffort` of the answer belong to the reviewer that did not run: pass neither to
+your own agent.
+
 Once you review with your own agent, keep to it for the rest of this task's rounds without asking again.
 
 <!-- agent: claude -->
