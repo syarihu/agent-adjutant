@@ -1,7 +1,7 @@
 /* ── いまの仕事: the markup of the list ──
    Rows, headings, hub chips and progress bars as html. Loaded after my-work-rows.js and before my-work.js; it only defines. */
 
-/* The icon of a state: Material Symbols name, then the label read aloud. Colours are the stylesheet's (my-work.css). */
+/* The icon of a state: Material Symbols name, then the label read aloud. Colours are the stylesheet's (my-work-row-html.css; parked is in my-work-away.css). */
 const WORK_GLYPH = {
   waiting: ['hourglass_top', '確認待ち'],
   permission: ['front_hand', '入力待ち'],

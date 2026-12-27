@@ -1,0 +1,29 @@
+/* ── The repository menu over the list (my-work-repo-menu.js) ── */
+/* The menu opens over the list below, so its wrapper is above the stuck repository heading (z-index 2) there. */
+.wk-repo-filter { position: relative; flex: 1; min-width: 0; }
+.wk-repo-btn {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 6px 10px 6px 12px; cursor: pointer; text-align: left;
+  border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--md-shape-corner-md); background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface); font: inherit; font-size: 12.5px;
+}
+.wk-repo-btn:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, var(--md-sys-color-surface-container-low)); }
+.wk-repo-btn .material-symbols-outlined { flex: none; font-size: 16px; color: var(--md-sys-color-on-surface-variant); }
+.wk-repo-name { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-repo-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 60; max-height: min(60vh, 420px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 10px;
+  background: var(--md-sys-color-surface-container-lowest); border: 1px solid var(--md-sys-color-outline-variant); box-shadow: var(--md-elevation-3);
+}
+.wk-repo-menu[hidden] { display: none; }
+/* Opens on hover as the organisation switch does; the bridge is the wrapper's, as the menu scrolls and would clip it. */
+@media (hover: hover) {
+  .wk-repo-filter:not(.shut):hover > .wk-repo-menu:not(:empty) { display: flex; }
+  .wk-repo-filter:not(.shut):hover::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 6px; }
+}
+.wk-repo-item { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--md-sys-color-on-surface);
+  font: inherit; font-size: 12.5px; text-align: left; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.wk-repo-item:hover { background: var(--md-sys-color-surface-container-high); }
+.wk-repo-item[aria-checked="true"] { font-weight: 700; color: var(--md-sys-color-primary); }
+.wk-repo-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-repo-check { flex: none; font-size: 16px; }
+.wk-repo-item[aria-checked="false"] .wk-repo-check { visibility: hidden; }

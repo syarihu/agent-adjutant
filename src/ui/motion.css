@@ -1,5 +1,5 @@
 /* ── Motion: the keyframes that are classes (motion.js has the rest, which it plays through Element.animate) ──────────────────
-   Loaded after board.css and my-work.css so that it wins over their rules. Everything that moves is inside the
+   Loaded after board.css and the sheets of 「いまの仕事」 so that it wins over their rules. Everything that moves is inside the
    no-preference query: with reduced motion asked for, none of it exists. Durations and easings are the M3 motion tokens. */
 
 /* What the clones and bursts fly in (motion.js): over everything, taking no pointer. */

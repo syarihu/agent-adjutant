@@ -271,7 +271,7 @@ test('every line over the terminal has all its buttons in one group at its end, 
     assert.ok(count(html, '<button') > 0 && count(group, '<button') === count(html, '<button'), name);
     assert.ok(group.endsWith('</button></span></div>'), name);
   }
-  const css = read('my-work.css');
+  const css = read('work-term.css');
   assert.ok(css.includes('.wk-term-ask :is(.qc-quick, .qc-strip) > .qc-quick-btns { flex-basis: 100%; }'));
 });
 

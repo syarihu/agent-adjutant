@@ -1,0 +1,12 @@
+/* ── While you were away: the count on a row and the timeline (my-work.js, my-work-row-html.js) ──
+   .wk-notice is shared by other views and .wk-glyph.parked is a state icon of a row; they stay here to keep the order of the rules. */
+.wk-notice { margin-top: 8px; padding: 6px 8px; border-radius: var(--md-shape-corner-sm); font-size: 11.5px; overflow-wrap: anywhere; background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+
+/* A parked row (#555) is not the person's turn: the glyph is the quiet one. */
+.wk-glyph.parked { color: var(--md-sys-color-on-surface-variant); }
+
+/* 離れていた間に (#556): the count on a row, and the timeline above the summary. */
+.wk-away { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+.wk-away-list li.last .what, .wk-away-list li.left .what { color: var(--md-sys-color-on-surface-variant); }
+.wk-away-list li.now .at { color: var(--md-sys-color-primary); font-weight: 800; }
+.wk-away-who { font-weight: 800; margin-right: 6px; }
