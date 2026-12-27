@@ -1,5 +1,6 @@
-/* The rate-limit rows under the list column (workRateHtml in src/ui/my-work.js), run with `node --test`.
-   my-work.js draws into the page as it loads, so only the pure rate helpers are cut out and run alongside util.js. */
+/* The rate-limit rows under the list column (workRateHtml in src/ui/my-work-rate.js), run with `node --test`.
+   my-work-rate.js only defines, so it is loaded whole alongside util.js. my-work.js draws into the page as it loads, so only
+   `workPercent` is cut out of it. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -16,12 +17,8 @@ const cut = re => {
 
 const ctx = vm.createContext({});
 vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
-vm.runInContext([
-  cut(/^const workPercent = [^\n]*;/m),
-  cut(/^function workRateResetAt[\s\S]*?^}/m),
-  cut(/^const RATE_POOLS = [^\n]*;/m),
-  cut(/^function workRateHtml[\s\S]*?^}/m),
-].join('\n'), ctx, { filename: 'my-work.js' });
+vm.runInContext(cut(/^const workPercent = [^\n]*;/m), ctx, { filename: 'my-work.js' });
+vm.runInContext(read('my-work-rate.js'), ctx, { filename: 'my-work-rate.js' });
 const { workRateHtml } = ctx;
 
 /* Epoch seconds for a local wall-clock time, so assertions hold in any time zone. */

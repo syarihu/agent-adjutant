@@ -195,8 +195,8 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     assert!(at(".wk-qa-layers {") < at(".st-tablist {"));
     assert!(at(".st-tablist {") < at(".emu-panel {"));
     assert!(at(".emu-panel {") < at("@keyframes mo-from-right"));
-    // The strip's rules come before the panel that uses them; the page's half of the strip after the work view's helpers it calls
-    // (`bindWidthHandle`) and before the panel that registers with it.
+    // The strip's rules come before the panel that uses them; the page's half of the strip after `bindWidthHandle`
+    // (width-handle.js), which it calls as it loads, and before the panel that registers with it.
     assert!(at("const SIDE_TOOLS = ") < at("const qaAnsweredOf"));
     assert!(at("function sideStripHtml") < at("const sideTools = "));
     assert!(at("function bindWidthHandle") < at("const sideTools = "));

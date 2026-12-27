@@ -229,10 +229,10 @@ test('the arrow handlers of the menus leave Option+arrow to the shortcuts, and o
   const count = (src, g) => src.split(g).length - 1;
   // The organisation menu is on every view: it gives the keys up only where they move between sessions.
   assert.strictEqual(count(read('org-switch.js'), 'if (e.altKey && boardMoveKeysOn()) return;'), 2);
-  assert.strictEqual(count(read('my-work.js'), guard), 2);
+  assert.strictEqual(count(read('my-work-repo-menu.js'), guard), 2);
   assert.match(read('work-term-view.js'), /if \(!box \|\| \(e\.altKey && boardMoveKeysOn\(\)\)\) return;/);
   // Cmd/Ctrl+arrow behave as before.
-  for (const f of ['org-switch.js', 'my-work.js', 'work-term-view.js']) assert.ok(!read(f).includes('e.altKey || e.metaKey'));
+  for (const f of ['org-switch.js', 'my-work.js', 'my-work-repo-menu.js', 'work-term-view.js']) assert.ok(!read(f).includes('e.altKey || e.metaKey'));
 });
 
 test('the one-shot terminal focus expires when the keyboard goes outside a terminal', () => {

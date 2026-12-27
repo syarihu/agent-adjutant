@@ -1,5 +1,5 @@
-/* The owner level and the 状態 boxes' repository level of 「いまの仕事」 (src/ui/my-work.js), run with `node --test`.
-   my-work.js draws into the page as it loads, so only the pure helpers are cut out of the source and evaluated here. */
+/* The owner level and the 状態 boxes' repository level of 「いまの仕事」 (src/ui/my-work.js), and the items of its repository menu
+   (src/ui/my-work-repo-menu.js), run with `node --test`. Both files touch the page as they load, so only the pure helpers are cut out of the source and evaluated here. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -29,6 +29,12 @@ const cutStart = re => {
 const cards = fs.readFileSync(path.join(__dirname, '..', 'cards.js'), 'utf8');
 const cutCards = re => {
   const m = cards.match(re);
+  assert.ok(m, `not found: ${re}`);
+  return m[0];
+};
+const repoMenu = fs.readFileSync(path.join(__dirname, '..', 'my-work-repo-menu.js'), 'utf8');
+const cutRepoMenu = re => {
+  const m = repoMenu.match(re);
   assert.ok(m, `not found: ${re}`);
   return m[0];
 };
@@ -109,8 +115,8 @@ vm.runInContext([
   cut(/^const WORK_GATE_WAIT = \{[\s\S]*?^\};/m),
   cut(/^const workGateWait = [^\n]*;/m),
   cut(/^const workChipHtml = [^\n]*;/m),
-  cut(/^function workRepoMenuHtml[\s\S]*?^}/m),
-  cut(/^const workRepoLabel = [^\n]*;/m),
+  cutRepoMenu(/^function workRepoMenuHtml[\s\S]*?^}/m),
+  cutRepoMenu(/^const workRepoLabel = [^\n]*;/m),
   cut(/^const WORK_EMPTY_HTML = [^\n]*;/m),
   cut(/^const WORK_MIDDLE_EMPTY_HTML = [^\n]*;/m),
   cut(/^function reviewMiddleKind[\s\S]*?^}/m),
