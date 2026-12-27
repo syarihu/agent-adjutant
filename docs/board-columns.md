@@ -275,7 +275,7 @@ gate's set while the gate is open and the card's the moment the person answers i
 The gate's `humanCol` and `ownerHub.humanCol` are replaced by `humanColumn`; `waitsOnPerson` stays,
 as a fact. The tests that pin the old names move with them:
 `the_page_places_a_pr_by_its_turn_and_says_when_the_poll_has_stopped` in
-`src/transport/board_http/tests.rs` (the page string `t.waitsOnPerson ? 'prreview'`), `humanCol` and
+`src/transport/board_http/tests/page.rs` (the page string `t.waitsOnPerson ? 'prreview'`), `humanCol` and
 `ownerHub.humanCol` in `src/board/tests.rs` and `tests/board_state.rs`; the exact-JSON fixtures in
 `tests/board_state.rs` grow the new fields.
 
