@@ -144,8 +144,8 @@ impl Executor {
     }
 }
 
-/// The start of the note the hub writes when it could not start a task ("4. Start the worker",
-/// "A request from the dashboard"). `next` skips a task whose note starts with it until a
+/// The start of the note on a task that could not be started: `adj task start` writes it, and the
+/// hub does for a failure before one ("3. Create the worktree", "A request from the dashboard"). `next` skips a task whose note starts with it until a
 /// person has looked at the reason, so the hub's wording and this check have to be one string.
 pub const COULD_NOT_START: &str = "Could not start:";
 
@@ -155,6 +155,94 @@ pub const COULD_NOT_START: &str = "Could not start:";
 /// "task" so that it cannot be taken for the hub's other waiting notes ("Waiting for a worker
 /// slot", "Waiting for confirmation to start"), which must stay startable.
 pub const WAITING_FOR_TASK: &str = "Waiting for task ";
+
+/// The start of the note on a task queued because `maxWorkers` was reached.
+const WAITING_FOR_SLOT: &str = "Waiting for a worker slot";
+
+/// The marker, anywhere in a note, of a task whose next start reopens the saved conversation.
+/// Whoever writes the note puts the rest of it in the person's language and this as it is.
+pub const RESUME_MARKER: &str = "resume with --resume";
+
+/// `Held.kind` of a task whose start failed.
+pub const COULD_NOT_START_KIND: &str = "could-not-start";
+/// `Held.kind` of a task held back until another task is done.
+pub const WAITING_FOR_TASK_KIND: &str = "waiting-for-task";
+/// `Held.kind` of a task waiting for a worker slot.
+pub const WAITING_FOR_SLOT_KIND: &str = "waiting-for-slot";
+
+/// Why a queued task is held, beside its note. The note keeps the same words in English,
+/// because binaries that do not know this field share the state dir and match them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    /// One of the `*_KIND` words. A string, so a word from a newer binary still loads.
+    pub kind: String,
+    /// The next start reopens what was there before rather than starting fresh.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
+    /// The note this was written with. The hold counts only while the record's note is this
+    /// one: an older binary clears or rewrites the note and leaves this field behind.
+    #[serde(default)]
+    pub note: String,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Held {
+    fn new(kind: &str, resume: bool, note: String) -> Held {
+        Held {
+            kind: kind.to_string(),
+            resume,
+            note,
+            extra: Default::default(),
+        }
+    }
+
+    /// What a note alone says, for a record with no hold written and a note written by hand.
+    pub fn of_note(note: &str) -> Option<Held> {
+        let resume = note.contains(RESUME_MARKER);
+        let kind = if note.starts_with(COULD_NOT_START) {
+            COULD_NOT_START_KIND
+        } else if note.starts_with(WAITING_FOR_TASK) {
+            WAITING_FOR_TASK_KIND
+        } else if note.starts_with(WAITING_FOR_SLOT) || resume {
+            WAITING_FOR_SLOT_KIND
+        } else {
+            return None;
+        };
+        Some(Held::new(kind, resume, note.to_string()))
+    }
+
+    /// The hold a failed start leaves, with the note that says `reason`.
+    pub fn could_not_start(reason: &str, resume: bool) -> Held {
+        let marker = match resume {
+            true => format!(" ({RESUME_MARKER})"),
+            false => String::new(),
+        };
+        let note = format!("{COULD_NOT_START} {}{marker}", reason.trim());
+        Held::new(COULD_NOT_START_KIND, resume, note)
+    }
+
+    /// The hold a start turned away for a slot leaves, with its note.
+    pub fn waiting_for_slot(resume: bool) -> Held {
+        let detail = match resume {
+            true => RESUME_MARKER,
+            false => "worktree ready",
+        };
+        let note = format!("{WAITING_FOR_SLOT} ({detail})");
+        Held::new(WAITING_FOR_SLOT_KIND, resume, note)
+    }
+
+    fn is_known(&self) -> bool {
+        [
+            COULD_NOT_START_KIND,
+            WAITING_FOR_TASK_KIND,
+            WAITING_FOR_SLOT_KIND,
+        ]
+        .contains(&self.kind.as_str())
+    }
+}
 
 /// What a free worker slot should take, and what is waiting on a confirmation nobody has been
 /// asked for yet.
@@ -574,6 +662,10 @@ pub struct Task {
     /// to reply to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Why the task is held; see `Held`. Read it through `hold`, which drops one the note
+    /// has moved on from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
     /// Handover instruction for the agent when queued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
@@ -639,6 +731,18 @@ pub struct Task {
     /// version and saved by this one loses nothing. Only ever filled from disk: `create` never fills it.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Task {
+    /// Why this task is held. The stored hold counts only when it was written with the note
+    /// the record has now and is of a kind known here; otherwise the note says.
+    pub fn hold(&self) -> Option<Held> {
+        let note = self.note.as_deref()?;
+        match &self.held {
+            Some(held) if held.note == note && held.is_known() => Some(held.clone()),
+            _ => Held::of_note(note),
+        }
+    }
 }
 
 /// What a worker writes down before its session is closed, and what the board knows of the
@@ -1127,6 +1231,10 @@ pub struct TaskPatch {
     pub jules_session: Option<Option<String>>,
     pub jules_by: Option<Option<String>>,
     pub note: Option<Option<String>>,
+    /// The hold that goes with `note`, for code that writes both; read only when `note` is
+    /// given. Only code sets it, never a request or a flag: without it the hold is read from
+    /// the new note.
+    pub held: Option<Held>,
     pub instruction: Option<Option<String>>,
     /// `Some(Some(_))` writes the plan (checked by `check`; `update` sets the revision and the
     /// time), `Some(None)` clears it. Set from the command line or by a plan gate being opened;
@@ -1201,6 +1309,7 @@ impl TaskPatch {
             jules_session: text_field(input, "julesSession")?,
             jules_by: text_field(input, "julesBy")?,
             note: text_field(input, "note")?,
+            held: None,
             instruction: text_field(input, "instruction")?,
             plan: None,
             // Not a caller's to say.

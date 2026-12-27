@@ -355,28 +355,25 @@ fn cleanup_steps_call_adj_worktree_rm_and_contain_no_git_worktree_remove() {
     );
 }
 
-/// A hub that resumes a worktree whose worker saved its state starts a new conversation from it,
-/// in both places the resume is spoken of.
+/// Resume or saved state is `adj task start`'s choice: the procedure says what it chooses and
+/// hands the hub no command of its own for either, which would reload the whole old context.
 #[test]
-fn the_hub_starts_from_an_unused_checkpoint_where_it_would_resume() {
+fn the_hub_leaves_the_choice_of_a_resume_to_adj_task_start() {
     let hub = find("adj-hub").unwrap();
     let (_, sections) = parts(hub);
-    let mentions: Vec<&str> = sections
-        .iter()
-        .filter(|s| flow(s.text).contains("--from-checkpoint"))
-        .map(|s| s.id)
-        .collect();
+    let spawn = sections.iter().find(|s| s.id == "worker-spawn").unwrap();
     assert!(
-        mentions.len() >= 2,
-        "both resume rules have to name --from-checkpoint, found it in {mentions:?}"
+        flow(spawn.text).contains(
+            "A closed, unused checkpoint of this worktree: a new conversation from the saved state"
+        ),
+        "{}",
+        spawn.text
     );
-    for s in sections.iter().filter(|s| mentions.contains(&s.id)) {
+    for s in &sections {
         let text = flow(s.text);
         assert!(
-            text.contains("this worktree")
-                && text.contains("`checkpoint.closedAt` set")
-                && text.contains("`checkpoint.usedAt` absent"),
-            "{}: it does not say how to tell an unused checkpoint",
+            !text.contains("work --resume") && !text.contains("--from-checkpoint"),
+            "{}: it starts a worker past `adj task start`",
             s.id
         );
     }

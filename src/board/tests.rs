@@ -324,6 +324,7 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         announced: Vec::new(),
         relay_rounds: 0,
         note: None,
+        held: None,
         instruction: None,
         plan: None,
         gate_answered_at: None,

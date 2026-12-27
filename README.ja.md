@@ -212,6 +212,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `adj phase [--set …]` | worker の現在の進捗フェーズの確認・更新 |
 | `adj gate open\|list\|show\|answer\|close` | 人間への判断待ち（gate）の作成・一覧・回答・クローズ |
 | `adj task add\|list\|show\|update\|refresh\|park\|unpark` | タスクレコードの管理、GitHub Issue / PR との状態同期 |
+| `adj task start --id <id> [--worktree …]` | タスクの worker を起動し、レコードも合わせて書き換える。新規、会話の再開、保存した状態からの開始はレコードから決まる。終了コードは、0 が起動、3 が空き枠なし（メモを付けて待ちに戻す）、1 が起動失敗か拒否 |
 | `adj task checkpoint --id <id>` | worker 専用。ボードに頼まれたあと、続きに必要な状態をタスクレコードへ書く（JSON を標準入力から）。そのあとボードがセッションを閉じる |
 | `adj pr check-base --pr <n>` | worker の PR の base が brief の Base branch と違うときに付け替える。できないときは理由を出して exit 1 |
 | `adj worktree add [--repo …] [--name …] [--branch …]` | 解決された base から worktree とブランチを作成（`git worktree` の代わりに使用） |

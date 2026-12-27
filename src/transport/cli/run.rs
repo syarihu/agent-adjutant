@@ -30,7 +30,7 @@ pub fn run() -> ! {
             ServerAction::Status(args) => super::server_status(args),
         },
         Commands::Gate { action } => run_gate(action).map(|_| 0),
-        Commands::Task { action } => run_task(action).map(|_| 0),
+        Commands::Task { action } => run_task(action),
         Commands::Jules { action } => run_jules(action).map(|_| 0),
         Commands::Review { action } => run_review(action).map(|_| 0),
         Commands::Skill(args) => super::skill(args).map(|_| 0),
@@ -76,8 +76,9 @@ pub fn run() -> ! {
 
 /// The `adj task` verbs. Split out of `run` because the verbs are a subcommand of a
 /// subcommand, and inlining that match would bury the rest of the dispatch.
-fn run_task(action: &TaskAction) -> Result<(), String> {
+fn run_task(action: &TaskAction) -> Result<i32, String> {
     match action {
+        TaskAction::Start(args) => return super::task_start(args),
         TaskAction::Add(args) => super::task_add(args),
         TaskAction::List(args) => super::task_list(args),
         TaskAction::Show(args) => super::task_show(args),
@@ -90,6 +91,7 @@ fn run_task(action: &TaskAction) -> Result<(), String> {
         TaskAction::Unpark(args) => super::task_unpark(args),
         TaskAction::Checkpoint(args) => super::task_checkpoint_cmd(args),
     }
+    .map(|()| 0)
 }
 
 /// The `adj jules` verbs, split out for the same reason `run_task` is.

@@ -18,6 +18,10 @@ use crate::task::{self, PrState, Status, Task, create, fetch_issue, refresh, upd
 
 use crate::transport::wording::refresh_json;
 
+mod start;
+
+pub use start::start_cmd;
+
 // ── the subcommands ──────────────────────────────────────────────────
 
 pub fn add(args: &TaskAddArgs) -> Result<(), String> {
@@ -184,6 +188,7 @@ pub fn update_cmd(args: &TaskUpdateArgs) -> Result<(), String> {
         jules_session: text(args.jules_session.as_deref()),
         jules_by: None,
         note: text(note.as_deref()),
+        held: None,
         instruction: text(instruction.as_deref()),
         plan,
         parked: None,

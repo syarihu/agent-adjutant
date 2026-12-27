@@ -349,6 +349,7 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
         announced: Vec::new(),
         relay_rounds: 0,
         note: None,
+        held: None,
         instruction: None,
         plan: None,
         gate_answered_at: None,

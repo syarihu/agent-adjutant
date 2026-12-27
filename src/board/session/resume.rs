@@ -63,6 +63,7 @@ pub fn resume(server: &Server, id: &str) -> Result<Resumed, String> {
         None,
         false,
         None,
+        None,
     )? {
         Started::Opened(done, unmarked) => (done, unmarked),
         Started::Full(refusal) => return Err(refusal),

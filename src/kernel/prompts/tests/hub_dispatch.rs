@@ -383,6 +383,29 @@ fn a_filed_issue_s_board_item_is_found_by_its_repository_and_number() {
     );
 }
 
+/// Starting a worker is one command that writes the record itself: a status written by hand
+/// beside it is the half-done start the command exists for.
+#[test]
+fn the_hub_starts_a_worker_with_adj_task_start() {
+    let spawn = part("adj-hub", "worker-spawn");
+    assert!(spawn.contains("adj task start --id {task_id}"), "{spawn}");
+    for by_hand in ["--status dispatched", "--status pr", "adjutant work --"] {
+        assert!(!spawn.contains(by_hand), "{by_hand}: {spawn}");
+    }
+}
+
+/// A second record for a worktree cannot match the conversation saved for the first, and leaves
+/// that task outstanding.
+#[test]
+fn an_existing_worktree_s_own_record_is_looked_for_before_one_is_made() {
+    let existing = part("adj-hub", "existing-worktree");
+    let looks = existing
+        .find("adj task list --worktree '{worktree}' --json")
+        .expect("the worktree's record is not looked for");
+    let makes = existing.find("adj task add").expect("no record is made");
+    assert!(looks < makes, "{existing}");
+}
+
 /// The hub writes this note when a start fails, and `adj task next` skips a task by it. Two
 /// copies of one string drift apart silently; this pins the procedure's wording, and a test
 /// in `transport::cli::task` holds `task::COULD_NOT_START` to it (a leaf cannot name the constant).
@@ -391,7 +414,7 @@ fn the_note_a_failed_start_leaves_is_the_one_the_queue_skips() {
     let hub = find("adj-hub").unwrap().raw_content;
     let written = "\"Could not start: {reason}\"";
     for heading in [
-        "### 4. Start the worker",
+        "### 3. Create the worktree",
         "### A request from the dashboard (`kind: request`)",
     ] {
         let text = flow(&step(hub, heading));

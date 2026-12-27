@@ -538,6 +538,7 @@ fn resuming_a_worker_forwards_model_flag_when_given() {
         None,
         true,
         Some("opus"),
+        None,
     )
     .unwrap() else {
         panic!("expected worker to resume");
@@ -556,6 +557,7 @@ fn resuming_a_worker_forwards_model_flag_when_given() {
         "T",
         None,
         true,
+        None,
         None,
     )
     .unwrap() else {
@@ -594,6 +596,7 @@ fn resume_with(
         None,
         true,
         model,
+        None,
     )
 }
 

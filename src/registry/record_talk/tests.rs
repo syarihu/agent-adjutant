@@ -586,6 +586,7 @@ fn adjutant_fixed_prompts_are_logged_as_typed_notices_on_exact_match_only() {
         (HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
         (REVIEW_HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
         (WORKER_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
+        (WORKER_TASK_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),
         (WORKER_CHECKPOINT_PROMPT, NoticeKind::Resumed, "resumed"),
     ];
 

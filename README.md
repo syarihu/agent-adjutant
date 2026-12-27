@@ -212,6 +212,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | `adj phase [--set …]` | View or update the worker's current progress phase |
 | `adj gate open\|list\|show\|answer\|close` | Manage structured human review gates |
 | `adj task add\|list\|show\|update\|refresh\|park\|unpark` | Manage task records and synchronize state with GitHub Issues/PRs |
+| `adj task start --id <id> [--worktree …]` | Start a task's worker and keep its record in step: fresh, resumed or from the saved state, as the record says. Exit 0 started, 3 no free slot (queued with a note), 1 could not start or refused |
 | `adj task checkpoint --id <id>` | Worker only, after the board asked for it: write the state to carry on from into the task record (JSON on stdin), before the board closes the session |
 | `adj pr check-base --pr <n>` | Move a worker's PR to the brief's Base branch when its base differs; exits 1 with the reason when it cannot |
 | `adj worktree add [--repo …] [--name …] [--branch …]` | Make a worktree and its branch on the resolved base, whenever a worktree is made instead of `git worktree` |

@@ -116,7 +116,7 @@ fn work_resumed(
     // Looked at before the worker starts: the start marks the checkpoint used.
     let saved_state = unused_checkpoint_of(repo_arg, worktree);
     match resume_worker(
-        &ctx, repo_arg, hub_arg, worktree, title, prompt, dry_run, model,
+        &ctx, repo_arg, hub_arg, worktree, title, prompt, dry_run, model, None,
     )? {
         Started::Full(refusal) => {
             eprintln!("adjutant: {refusal}");
@@ -200,7 +200,7 @@ pub(super) fn say_agent_problems(
 }
 
 /// A checkpoint the start used that could not be marked used, said on stderr: it is offered again.
-fn say_unmarked(unmarked: Option<&crate::lifecycle::worker::CheckpointNotMarked>) {
+pub(super) fn say_unmarked(unmarked: Option<&crate::lifecycle::worker::CheckpointNotMarked>) {
     if let Some(unmarked) = unmarked {
         eprintln!(
             "adjutant: {}",
@@ -210,7 +210,7 @@ fn say_unmarked(unmarked: Option<&crate::lifecycle::worker::CheckpointNotMarked>
 }
 
 /// A terminal that cannot be watched announces a start it has no way to check, so say so.
-fn say_unwatched(ctx: &Context, dry_run: bool) {
+pub(super) fn say_unwatched(ctx: &Context, dry_run: bool) {
     if !dry_run && !terminal::watches_start(&ctx.settings.terminal) {
         println!(
             "(this terminal gives no way to check that the worker stayed up; it appears on the board once it registers)"
