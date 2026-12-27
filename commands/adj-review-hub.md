@@ -52,6 +52,10 @@ before the hub went down waits, and it starts, in order, once the hub is back.
     tell them it came from the reader's window (`adjutant-read-<owner>~<repo>~<number>`), where they
     can answer it. The message names the pull request and the reader's session; the answer is the
     person's to give there, and you send nothing back.
+<!-- agent: generic -->
+    To ask, use a tool that asks and waits if this turn lists one, else write the question as your
+    last message and end the turn. A wake line (`Something arrived in the inbox`) is not the answer.
+<!-- /agent -->
 - **When the person asks to have a PR read**, queue it:
 
   ```bash

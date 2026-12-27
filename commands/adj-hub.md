@@ -39,8 +39,14 @@ the repository's own hub. How it behaves once up is §parent-hub, and when to su
 
 ## General rules
 
+<!-- agent: claude, agy -->
 - **Always use `AskUserQuestion`** when the user has to choose, select, or confirm. Never
   print a question as plain text and wait.
+<!-- /agent -->
+<!-- agent: generic -->
+- **When the user has to choose, select, or confirm, ask them** the way "What your agent can do"
+  below says.
+<!-- /agent -->
 - **Never invent repository names, project numbers, or branch conventions.** Everything
   project-specific comes from the config below. If it is missing, ask.
 - Judgement, user-facing questions, and the final report stay in this session. Sub-agents
@@ -50,6 +56,38 @@ the repository's own hub. How it behaves once up is §parent-hub, and when to su
 - **When a job is done, go back to waiting.** Do not leave a question hanging. Reports stay in the
   inbox, so nothing is lost, but a hub stopped on a question processes nobody's reports.
 
+<!-- agent: generic -->
+## What your agent can do
+
+This procedure names Claude Code's tools and habits. Where yours differ, what follows wins over
+anything in the core or a section that says otherwise.
+
+- **A question in this tab.** If this turn lists a tool that asks the person and waits for the
+  answer, use it. Otherwise write the question with its options as your last message and end the
+  turn; the next message may be the answer. No answer, or an empty one, is never an approval. The
+  next message may instead be the wake line (it starts with `Something arrived in the inbox`) or be
+  about something else: that is not an answer. Deal with it, then repeat the question if it is still
+  open. Never drop an open question silently, but do not stop processing the inbox for it.
+- **Sub-agents.** `Agent`, `Explore`, `Plan`, `general-purpose` and `subagent_type` are Claude
+  Code's names. Use whatever starts a sub-agent for you, with the same prompt; where it says
+  read-only, say so in the prompt. `fork` means handing over your own context: start sub-agents
+  without it. `opus`, `sonnet` and `haiku` are Claude's models: name no model, also where a section
+  says to always specify one. Where the text says to continue the same sub-agent, do so if you can,
+  otherwise start a new one with what it needs. If you cannot start one, do the step yourself
+  **unless the step says otherwise**. The watch judge (§watch) must have no tools: a sub-agent that
+  has your tools does not count, and you never judge those candidates yourself. Leave them
+  undecided, as that section says. The planner for Jules (§jules-plan) works inside a worktree, which
+  you do not: without a sub-agent for it, tell the person, keep the prepared record and open no gate.
+- **Waiting.** Do not count on a finished sub-agent or background command to start a turn for you.
+  Where a section says to send a sub-agent and end the turn, first do what does not depend on it
+  (the inbox, the waiting line), then wait for it and handle its result before ending the turn, also
+  a turn you would end to ask a question. A command left running is the same: check it until it
+  ends. Use your wait tool with long waits, not a tight loop. This keeps the hub busy while it
+  collects or a plan is written, so look at the inbox again before going back to waiting.
+- `EnterWorktree`, `isolation: worktree`, `Monitor`, `SendMessage`, `Edit` and `Write` are Claude
+  Code's tools. Do the same with what you have; what is forbidden stays forbidden.
+
+<!-- /agent -->
 ## Config
 
 `adjutant_config` returns the resolved config as JSON. Finding
@@ -228,7 +266,13 @@ heavy collection to a sub-agent.
 ## Waiting
 
 - **No polling.** Set up neither `Monitor` nor a `sleep` loop. Just waiting costs no tokens at all.
+<!-- agent: claude, agy -->
 - **Do not wait on sub-agents you sent out.** End the turn; completion arrives as a notification.
+<!-- /agent -->
+<!-- agent: generic -->
+- **Wait for a sub-agent you sent out before ending the turn**, once the inbox is dealt with and the
+  waiting line is written. Do not count on its finishing to start a turn.
+<!-- /agent -->
 - **When a job is done, always go back to waiting.** Do not walk away with a question open. Ask the
   user only when "a person is at this tab now". If a request from a worker needs a question, send the
   requester an ack first and then ask (§request-read).
@@ -251,11 +295,19 @@ heavy collection to a sub-agent.
   Keep to these three and nothing is lost without a wake; skip it on "probably nothing came" and a
   report sits in the inbox forever.
 
+<!-- agent: claude, agy -->
 - The hub moves on three occasions only: **when woken**, **when a person talks to it**, and **when a
   completion notification for a sub-agent it sent out arrives**. The third is usually the dashboard's
   collection; when it arrives, show a summary and go back to waiting (it is neither a nudge nor
   anything wrong) — except a parent collection re-sent for a split in hand, which carries on with
   that split (§parent-split). The other is a Jules plan: open its gate (step 3 of §jules-plan). The watch judge is waited for (§watch).
+<!-- /agent -->
+<!-- agent: generic -->
+- The hub moves **when woken** and **when a person talks to it**. A sub-agent's result is waited for
+  in the turn that sent it: for the dashboard's collection, show a summary and go back to waiting; for
+  a parent collection re-sent for a split in hand, carry on with that split (§parent-split); for a Jules
+  plan, open its gate (step 3 of §jules-plan).
+<!-- /agent -->
 
 **To send to a worker, call `adjutant_tell`.** Its arguments are `worktree` (absolute path) /
 `subject` / `body`, and `chatLine` in persona mode (§persona). Add `reply: true` when answering a report,
@@ -622,6 +674,11 @@ collection agent to a sub-agent (§brief-parent) as now, and **do not wait for t
 What the setting stops is "running a collection at startup", and that is the same whether it fetches a
 parent task or scans the whole repository.
 
+<!-- agent: generic -->
+Here "do not wait" means: finish the rest of the startup and deal with the inbox first, then wait for
+the collection and show it before ending the turn.
+
+<!-- /agent -->
 **Whether or not it is run**, name the tab after the parent's key (`adjutant title --title '🗂 {parent
 key} hub'`). However many hubs are side by side, which is which parent is plain at a glance. The waiting
 line is as in Step 5 of "On startup", with "ask and it collects" when it was not run.
@@ -1040,8 +1097,15 @@ three ways:
   at` line: when that is within 10 minutes (the age in §listing-rules), use that list as it is;
   when it is older (or the line is missing or cannot be read), send the same collection again and
   wait for it as in the next bullet ("Waiting").
+<!-- agent: claude, agy -->
 - **The collection was sent and has not come back yet** → wait for it first (say it is still being
   collected and end the turn; "Waiting").
+<!-- /agent -->
+<!-- agent: generic -->
+- **The collection was sent and has not come back yet** → say it is still being collected, deal with
+  the inbox, then wait for the result in this turn and carry on with the split. One you send again
+  is waited for the same way.
+<!-- /agent -->
 - **The collection was never sent** (`settings.startupDashboard` is `false`; §parent-list)
   → **do not wait. Fetch what is under the parent on the spot** (§parent-fetch; the parent's own row comes out there too). If that stops on a failed lookup, say the
   error and file nothing.
@@ -1177,8 +1241,8 @@ an `adj-report` with `## Kind split` (the body says the pieces it proposes and w
 the task as planned. Such a report arrives as a `report` whose Kind is `split`, and it is not a bug
 report: do not run it through §request-read as one.
 
-**The person approves before anything is filed.** Read the proposal, put it to the person at this tab
-as one question (`AskUserQuestion`; the proposed pieces as they are, with the reason), and file only
+**The person approves before anything is filed.** Read the proposal, put it to the person once with
+`AskUserQuestion` (the proposed pieces as they are, with the reason), and file only
 what they approve, **under the task the worker is working on** (that task's issue is the parent) with
 §parent-split step by step as it is written there: filing under a parent, one at a time,
 then asking whether to start one. A hub that cannot ask now (no person at the tab) puts it on hold with
@@ -1340,8 +1404,14 @@ person says "list", it is not turned off** — what is turned off is "collecting
 asked", not the list itself. The `jira` / `linear` part still goes to an agent for two reasons:
 
 - **So as not to keep the hub busy.** The jira / linear search takes time, during which the hub can take
+<!-- agent: claude, agy -->
   neither people nor workers. When the agent is sent, do not wait for the result: say it is being
   collected, end the turn, and show it when the notification comes.
+<!-- /agent -->
+<!-- agent: generic -->
+  neither people nor workers. When the agent is sent, say it is being collected and deal with the
+  inbox, then wait for the result and show it before ending the turn.
+<!-- /agent -->
 - **So as not to pollute the transcript.** The hub lives all day, so raw JSON piling up makes every later
   turn heavy. The agent returns only the table and the machine rows.
 
@@ -2348,8 +2418,14 @@ with the tracker's tool as §claim says, otherwise tell the user why it was not 
 the task to In Progress (§claim) is still yours.
 
 **Step 2 — the planning sub-agent.** Start a sub-agent with §brief-jules, filled in from the task's
+<!-- agent: claude, agy -->
 entry in `prepared`, **in the background**, and go back to waiting. Its
 completion arrives as a notification. **Keep its agent id**: a `changes` answer goes back to the same
+<!-- /agent -->
+<!-- agent: generic -->
+entry in `prepared`. Deal with the inbox, then wait for it in this turn and go on to step 3.
+**Keep its agent id**, if it has one: a `changes` answer goes back to the same
+<!-- /agent -->
 one. It writes two files, and reports only their paths and one line, so the plan does not pile up in
 this transcript:
 
@@ -2549,7 +2625,7 @@ project = {project} AND text ~ "{word}" AND text ~ "{word}" ORDER BY updated DES
   reading the content, narrow `fields` to about `["summary","status","updated"]` (otherwise a huge
   JSON comes back; see `jira` in §task-sources).
 
-If something similar turns up, `AskUserQuestion` (with `autopilot` on, decide it yourself instead: "When `autopilot` is on"):
+If something similar turns up, ask with `AskUserQuestion` (with `autopilot` on, decide it yourself instead: "When `autopilot` is on"):
 
 - **Add a comment to the existing #N** — the same bug. Add to it and go to Step 5 (§request-reply; starting, if asked,
   is done on the existing issue)
@@ -3099,6 +3175,9 @@ decision:
   `{worktree}/.claude/jules-plan.md`; revise it as this comment says" and the comment. Then open the
   gate again as step 3 of §jules-plan says. If the comment asks for a worker rather than a
   revision, go to §jules-to-worker instead.
+<!-- agent: generic -->
+  In this turn, wait for the revised plan, and open the gate only once it is there.
+<!-- /agent -->
 - **`reject`** — remove the worktree and the plan with it
   (`adj jules hand-over --id {task_id} --discard --json`: the same checks and removal, with no
   session started; if it refuses, tell the user what tripped), then put the task back in the
@@ -3115,9 +3194,16 @@ The board sends this when the PR for a task handed to Jules is created. The body
 review, so what the hub does is **only rewrite the PR's description**. Jules writes without regard for
 the repository's PR template or writing conventions, so tidy it up before a person reads it.
 
+<!-- agent: claude, agy -->
 **Do not write it yourself. Hand it to a sub-agent** (the `Agent` tool, with a lighter model — in
 Claude Code `model: "haiku"` or `"sonnet"`; it only reads material and tidies text, so a strong model
 is not needed). This keeps the diff out of the hub's context. The instruction to give:
+<!-- /agent -->
+<!-- agent: generic -->
+**Hand it to a sub-agent of your own** with the instruction below, name no model, and wait for its
+result before you ack the message. This keeps the diff out of the hub's context. Only if you cannot
+start one, follow the instruction yourself. The instruction to give:
+<!-- /agent -->
 
 ```
 Rewrite the description (body) of {pr}. Do not touch the code.
@@ -3169,9 +3255,16 @@ needs fixing can differ (pointing out missing tests while commenting on the main
 Passed on as is, Jules tries to make things fit at the place written, so **writing the real place in
 the note** is the heart of this procedure.
 
+<!-- agent: claude, agy -->
 **Hand the sorting to a sub-agent** (the `Agent` tool; it reads code and judges, so specify something
 like `sonnet` rather than `haiku`). This keeps the diff and the code out of the hub's context. The
 instruction to give:
+<!-- /agent -->
+<!-- agent: generic -->
+**Hand the sorting to a sub-agent of your own** with the instruction below, name no model, and wait
+for its result before you ack the message. This keeps the diff and the code out of the hub's context.
+The instruction to give:
+<!-- /agent -->
 
 ```
 Of the review comments on {pr}, decide for those with ids {comments} whether to pass them on to Jules,
@@ -3391,9 +3484,15 @@ gone: do nothing for it, make no query and decide nothing, and ack the message.
    a person's word brings you back to them. Keep each verdict with the candidate it is about, by its
    `number`, `updatedAt` and `generation`, and pass those three to `decide`: a verdict is never applied to
    another candidate, or to a newer version of the issue.
+<!-- agent: claude, agy -->
    **Run the judge in the foreground and wait for its answer**: this is the exception to "do not wait
    on sub-agents", because the batch is not finished until the verdicts are applied. If it was started
    in the background anyway, its completion notification continues here, at step 3 for that batch.
+<!-- /agent -->
+<!-- agent: generic -->
+   **Run the judge and wait for its answer in this turn**, before anything else: the batch is not
+   finished until the verdicts are applied.
+<!-- /agent -->
 3. Decide each: `adj watch decide R --number N --updated-at U --generation G --take`, or
    `--skip -` with the one-line reason on stdin. `U` and `G` are the candidate's own values: the
    decision is about that text. Refused because the issue changed: leave it; the next fetch checks it
@@ -3585,6 +3684,7 @@ alone keeps the old way when the config changes.
 
 The prompt passed to `Agent`. The agent is sent only for the `jira` / `linear` sources `adj collect`
 returned in `agentSources` (or, when the call failed, for the jira / linear entries of `taskSources`).
+<!-- agent: claude, agy -->
 `subagent_type` is `general-purpose`, and **always specify `model: "opus"`** (the hub sometimes runs
 on another model, and without it the agent starts on that model). Do not use `fork` — the hub's
 transcript is full of other tasks, and there is no point carrying it over.
@@ -3592,6 +3692,11 @@ transcript is full of other tasks, and there is no point carrying it over.
 `Agent` **returns as soon as it is sent** (verified; the result arrives as a completion
 notification). So both on startup and when asked for "list", the hub can start waiting by sending it
 and ending the turn.
+<!-- /agent -->
+<!-- agent: generic -->
+Start a sub-agent of your own, without your context, name no model, and wait for its result before
+ending the turn.
+<!-- /agent -->
 
 As with the worker's brief (`adj task brief`), do not copy the procedure; point to the `adj-hub`
 procedure by name, to keep one authority.
@@ -3659,9 +3764,16 @@ drop them silently).
 
 The prompt passed to `Agent`. It is sent only for a `jira` / `linear` parent (a github-family parent
 is collected with `adj collect --parent`). Sent under the same conditions as the dashboard collection
+<!-- agent: claude, agy -->
 agent — `subagent_type` is `general-purpose`, **always specify `model: "opus"`**, no `fork`, and end the
 turn once it is sent. Pointing to the `adj-hub` procedure by name instead of copying it is the same too,
 to keep one authority.
+<!-- /agent -->
+<!-- agent: generic -->
+agent. Start a sub-agent of your own, without your context, name no model, and wait for its result
+before ending the turn. Pointing to the `adj-hub` procedure by name instead of copying it is the same
+too, to keep one authority.
+<!-- /agent -->
 
 ```
 Collect how things stand under {parent key}.

@@ -149,7 +149,8 @@ pub fn render(prompt: &PromptDef, arguments: &str) -> String {
     body.replace("$ARGUMENTS", arguments)
 }
 
-/// Resolve which agent format to render procedures for.
+/// Resolve which agent format to render procedures for: the one asked for, then
+/// `ADJUTANT_AGENT`, then the MCP client's name, then the program, and Claude otherwise.
 ///
 /// `runner_agent` is the runner's program name, which `render_skill` reads with
 /// `runner::agent_from_runner`.
@@ -158,14 +159,21 @@ pub fn resolve_agent(
     client_name: Option<&str>,
     runner_agent: Option<&str>,
 ) -> Agent {
+    let env = std::env::var("ADJUTANT_AGENT").ok();
+    resolve_agent_with(explicit, env.as_deref(), client_name, runner_agent)
+}
+
+/// `resolve_agent` with `ADJUTANT_AGENT`'s value handed in.
+fn resolve_agent_with(
+    explicit: Option<&str>,
+    env: Option<&str>,
+    client_name: Option<&str>,
+    runner_agent: Option<&str>,
+) -> Agent {
     if let Some(s) = explicit.and_then(Agent::parse) {
         return s;
     }
-    if let Some(s) = std::env::var("ADJUTANT_AGENT")
-        .ok()
-        .as_deref()
-        .and_then(Agent::parse)
-    {
+    if let Some(s) = env.and_then(Agent::parse) {
         return s;
     }
     if let Some(client) = client_name {
@@ -176,9 +184,17 @@ pub fn resolve_agent(
         if lower.contains("claude") {
             return Agent::Claude;
         }
+        if lower.contains("codex") {
+            return Agent::Generic;
+        }
     }
     if runner_agent.and_then(Agent::parse) == Some(Agent::Agy) {
         return Agent::Agy;
+    }
+    // Not `Agent::parse`, which would also take a program called `generic`: an unknown
+    // program reads the Claude text.
+    if runner_agent == Some("codex") {
+        return Agent::Generic;
     }
     Agent::Claude
 }
@@ -307,16 +323,17 @@ pub fn render_selection(
             }
         }
     };
-    let replaced = raw_text.replace("$ARGUMENTS", arguments);
-    Ok(tailor(replaced, agent))
+    // The arguments go in after tailoring: they are the caller's words, not the procedure's.
+    Ok(tailor(raw_text, agent).replace("$ARGUMENTS", arguments))
 }
 
 /// Filter `<!-- agent: <name> -->` ... `<!-- /agent -->` blocks outside fenced code blocks.
-/// `Agent::Agy` keeps `agy` blocks; `Agent::Claude` and `Agent::Generic` keep `claude` blocks.
+/// A marker may name several agents, comma separated; each agent keeps the blocks that name it.
 fn filter_agent_blocks(text: &str, agent: Agent) -> String {
     let keep = match agent {
         Agent::Agy => "agy",
-        Agent::Claude | Agent::Generic => "claude",
+        Agent::Claude => "claude",
+        Agent::Generic => "generic",
     };
     let mut fence: Option<(char, usize)> = None;
     let mut active: Option<&str> = None;
@@ -330,7 +347,7 @@ fn filter_agent_blocks(text: &str, agent: Agent) -> String {
                 .strip_prefix("<!-- agent: ")
                 .and_then(|rest| rest.strip_suffix(" -->"))
             {
-                active = Some(target.trim());
+                active = Some(target);
                 continue;
             }
             if stripped == "<!-- /agent -->" {
@@ -338,7 +355,7 @@ fn filter_agent_blocks(text: &str, agent: Agent) -> String {
                 continue;
             }
         }
-        if active.is_none_or(|target| target == keep) {
+        if active.is_none_or(|targets| targets.split(',').any(|target| target.trim() == keep)) {
             out.push_str(line);
         }
     }
@@ -349,10 +366,32 @@ fn tailor(text: String, agent: Agent) -> String {
     let text = filter_agent_blocks(&text, agent);
     match agent {
         Agent::Claude => text,
-        Agent::Agy | Agent::Generic => text
+        Agent::Agy => text
             .replace("`AskUserQuestion`", "`ask_question`")
             .replace("AskUserQuestion", "ask_question"),
+        Agent::Generic => name_no_question_tool(&text),
     }
+}
+
+/// An unknown agent has no tool name to give, so the tool is worded as what it does. Where the
+/// text already goes on with "in this tab", possibly on the next line, it is not said twice.
+fn name_no_question_tool(text: &str) -> String {
+    let text = text.replace("`AskUserQuestion`", "AskUserQuestion");
+    let mut parts = text.split("AskUserQuestion");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for rest in parts {
+        let mut next = rest.split_whitespace();
+        let placed = next.next() == Some("in")
+            && next.next() == Some("this")
+            && next.next().is_some_and(|word| word.starts_with("tab"));
+        out.push_str(if placed {
+            "a question"
+        } else {
+            "a question in this tab"
+        });
+        out.push_str(rest);
+    }
+    out
 }
 
 #[cfg(test)]

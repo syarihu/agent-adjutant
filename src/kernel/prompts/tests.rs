@@ -3530,6 +3530,77 @@ fn agent_resolves_from_explicit_argument() {
     assert_eq!(resolve_agent(Some("generic"), None, None), Agent::Generic);
 }
 
+/// A Codex session is recognised by its client name or its program, and only by those names.
+#[test]
+fn a_codex_client_or_program_resolves_to_the_generic_text() {
+    assert_eq!(
+        resolve_agent_with(None, None, Some("codex-mcp-client"), None),
+        Agent::Generic
+    );
+    assert_eq!(
+        resolve_agent_with(None, None, None, Some("codex")),
+        Agent::Generic
+    );
+    for program in ["generic", "mine", "codex-wrapper"] {
+        assert_eq!(
+            resolve_agent_with(None, None, None, Some(program)),
+            Agent::Claude,
+            "{program}"
+        );
+    }
+}
+
+/// What was asked for wins, then `ADJUTANT_AGENT`, then the client, then the program.
+#[test]
+fn each_source_of_the_agent_wins_over_the_ones_after_it() {
+    for (explicit, env, client, program, expected) in [
+        (Some("claude"), Some("codex"), None, None, Agent::Claude),
+        (
+            None,
+            Some("codex"),
+            Some("claude-code"),
+            None,
+            Agent::Generic,
+        ),
+        (
+            None,
+            None,
+            Some("claude-code"),
+            Some("codex"),
+            Agent::Claude,
+        ),
+        (
+            None,
+            Some("nonsense"),
+            Some("codex-mcp-client"),
+            None,
+            Agent::Generic,
+        ),
+        (Some("claude"), None, None, Some("codex"), Agent::Claude),
+    ] {
+        assert_eq!(
+            resolve_agent_with(explicit, env, client, program),
+            expected,
+            "{explicit:?} {env:?} {client:?} {program:?}"
+        );
+    }
+}
+
+/// The program of the session reading the procedure decides, when nothing else says.
+#[test]
+fn a_codex_session_program_is_given_the_generic_text() {
+    let req = SkillRequest {
+        session_program: Some("codex"),
+        name: "adj-worker",
+        arguments: "",
+        section: None,
+        agent: None,
+        client_name: None,
+        runner_dir: None,
+    };
+    assert_eq!(render_skill(&req).ok().unwrap().agent, Agent::Generic);
+}
+
 #[test]
 fn agent_resolves_from_client_name_or_runner() {
     assert_eq!(
@@ -4719,8 +4790,8 @@ fn selection_behaviour() {
     let (_, rh_body) = strip_frontmatter(review_hub.raw_content);
     let rh_core = render_selection(review_hub, "", Agent::Claude, &Selection::Core).unwrap();
     let rh_all = render_selection(review_hub, "", Agent::Claude, &Selection::All).unwrap();
-    assert_eq!(rh_core, rh_body);
-    assert_eq!(rh_all, rh_body);
+    assert_eq!(rh_core, tailor(rh_body.to_string(), Agent::Claude));
+    assert_eq!(rh_all, rh_core);
 
     let rh_err =
         render_selection(review_hub, "", Agent::Claude, &Selection::Ids(vec!["nope"])).unwrap_err();
@@ -4741,7 +4812,7 @@ fn selection_behaviour() {
         &Selection::Ids(vec!["core", "all"]),
     )
     .unwrap();
-    assert!(rh_listed.contains(rh_body.trim_end()));
+    assert!(rh_listed.contains(rh_core.trim_end()));
 
     // agy tailoring applies to a section (AskUserQuestion -> ask_question)
     let agy_gate = render_selection(worker, "", Agent::Agy, &Selection::Ids(vec!["gate"])).unwrap();
@@ -5257,9 +5328,10 @@ fn agent_blocks_are_well_formed_in_all_procedures() {
                 .strip_prefix("<!-- agent: ")
                 .and_then(|rest| rest.strip_suffix(" -->"))
             {
-                let target = target.trim();
                 assert!(
-                    matches!(target, "claude" | "agy"),
+                    target
+                        .split(',')
+                        .all(|name| matches!(name.trim(), "claude" | "agy" | "generic")),
                     "{}:{line_no}: unknown agent block target {target:?}",
                     prompt.name
                 );
@@ -5310,6 +5382,143 @@ after
     assert!(for_agy.contains("agy only"));
 }
 
+/// One marker can serve the agents that share a wording.
+#[test]
+fn a_block_naming_several_agents_is_kept_for_each_and_dropped_for_the_rest() {
+    let sample = "a\n<!-- agent: claude, agy -->\nshared\n<!-- /agent -->\nb\n";
+    for agent in [Agent::Claude, Agent::Agy] {
+        assert_eq!(filter_agent_blocks(sample, agent), "a\nshared\nb\n");
+    }
+    assert_eq!(filter_agent_blocks(sample, Agent::Generic), "a\nb\n");
+}
+
+/// The replacement says where the question is asked, once, also across a line wrap.
+#[test]
+fn the_question_tool_is_not_placed_in_this_tab_twice() {
+    for (text, expected) in [
+        (
+            "ask `AskUserQuestion` now",
+            "ask a question in this tab now",
+        ),
+        ("AskUserQuestion.", "a question in this tab."),
+        (
+            "with `AskUserQuestion` in this tab too",
+            "with a question in this tab too",
+        ),
+        (
+            "with `AskUserQuestion`\n  in this\n  tab, then",
+            "with a question\n  in this\n  tab, then",
+        ),
+    ] {
+        assert_eq!(tailor(text.to_string(), Agent::Generic), expected, "{text}");
+    }
+}
+
+/// An agent without Claude Code's tools is not told to call them by name, and the core of the
+/// hub and the worker says what to do instead.
+#[test]
+fn the_generic_text_names_no_other_agents_tools() {
+    for prompt in &PROMPTS {
+        let text = render_selection(prompt, "", Agent::Generic, &Selection::All).unwrap();
+        for banned in [
+            "AskUserQuestion",
+            "ask_question",
+            "invoke_subagent",
+            "<!-- agent:",
+            "<!-- /agent -->",
+            "Running a Claude review",
+            "Running an agy review",
+            "this a question",
+        ] {
+            assert!(!text.contains(banned), "{}: {banned}", prompt.name);
+        }
+        assert!(
+            !flow(&text).contains("in this tab in this tab"),
+            "{}",
+            prompt.name
+        );
+    }
+    for (name, wake_line) in [
+        ("adj-hub", "`Something arrived in the inbox`"),
+        ("adj-worker", "`The hub sent you something`"),
+    ] {
+        let prompt = find(name).unwrap();
+        let core = flow(&render_selection(prompt, "", Agent::Generic, &Selection::Core).unwrap());
+        let block = &core[core.find("## What your agent can do").expect(name)..];
+        assert!(block.contains(wake_line), "{name}: {block}");
+        assert!(block.contains("never an approval"), "{name}");
+        for agent in [Agent::Claude, Agent::Agy] {
+            let other = render_selection(prompt, "", agent, &Selection::Core).unwrap();
+            assert!(!other.contains("## What your agent can do"), "{name}");
+        }
+    }
+    let hub = find("adj-hub").unwrap();
+    let core = flow(&render_selection(hub, "", Agent::Generic, &Selection::Core).unwrap());
+    assert!(core.contains("The watch judge (§watch) must have no tools"));
+    assert!(core.contains("you never judge those candidates yourself"));
+    // The plan is written inside a worktree, where the hub does not work.
+    assert!(core.contains("keep the prepared record and open no gate"));
+}
+
+/// What the caller passes is quoted as it was written, whatever the procedure is tailored to.
+#[test]
+fn arguments_are_not_tailored() {
+    let arguments = "AskUserQuestion drops the answer\n<!-- agent: agy -->\n`AskUserQuestion`";
+    let report = find("adj-report").unwrap();
+    for agent in [Agent::Generic, Agent::Agy] {
+        let text = render_selection(report, arguments, agent, &Selection::All).unwrap();
+        assert!(text.contains(arguments), "{agent:?}: {text}");
+    }
+}
+
+/// A section is fetched long after the core, so the ones that send a sub-agent say for
+/// themselves what a generic agent does.
+#[test]
+fn a_generic_section_promises_no_notification_and_names_no_claude_model() {
+    let hub = find("adj-hub").unwrap();
+    for id in [
+        "parent-list",
+        "parent-split",
+        "dashboard",
+        "jules-plan",
+        "watch",
+        "brief-dashboard",
+        "brief-parent",
+        "jules-plan-answer",
+        "jules-pr",
+        "jules-review",
+    ] {
+        let text = render_selection(hub, "", Agent::Generic, &Selection::Ids(vec![id])).unwrap();
+        let text = flow(&text);
+        for banned in [
+            "model: \"opus\"",
+            "subagent_type",
+            "arrives as a notification",
+            "completion notification",
+            "when the notification comes",
+            "returns as soon as it is sent",
+        ] {
+            assert!(!text.contains(banned), "{id}: {banned}");
+        }
+        assert!(text.contains("wait for"), "{id}");
+    }
+    // The core's block names these to say they are Claude Code's; no section does.
+    for section in parts(hub).1 {
+        let ids = Selection::Ids(vec![section.id]);
+        let text = flow(&render_selection(hub, "", Agent::Generic, &ids).unwrap());
+        for banned in ["haiku", "sonnet", "opus", "`Agent` tool"] {
+            assert!(!text.contains(banned), "{}: {banned}", section.id);
+        }
+    }
+    // Without a sub-agent the message would otherwise never be acked.
+    let ids = Selection::Ids(vec!["jules-pr"]);
+    let rewrite = flow(&render_selection(hub, "", Agent::Generic, &ids).unwrap());
+    assert!(rewrite.contains("Only if you cannot start one, follow the instruction yourself"));
+    let core = flow(&render_selection(hub, "", Agent::Generic, &Selection::Core).unwrap());
+    assert!(!core.contains("completion arrives as a notification"));
+    assert!(!core.contains("completion notification"));
+}
+
 #[test]
 fn adj_worker_review_loop_is_tailored_for_agy_and_claude() {
     let worker = find("adj-worker").unwrap();
@@ -5351,8 +5560,15 @@ fn adj_worker_review_loop_is_tailored_for_agy_and_claude() {
     assert!(!claude.contains("invoke_subagent"));
     assert!(!claude.contains("#### Running an agy review"));
 
-    assert!(generic.contains("#### Running a Claude review"));
+    assert!(!generic.contains("#### Running a Claude review"));
+    assert!(!generic.contains("#### Running an agy review"));
     assert!(!generic.contains("invoke_subagent"));
+    assert!(generic.contains("adj review-engine --json\n"));
+    assert!(!generic.contains("--agent claude"));
+    assert!(generic.contains("\"Your own agent\" is the one you are: for Codex"));
+    // `adj review-engine` can answer that `codex` is not on PATH, which leaves no command to run.
+    assert!(generic.contains("Codex when `codex exec` cannot be started or fails twice"));
+    assert!(generic.contains("no independent review was run"));
 
     assert!(agy.contains("#### Running an agy review"));
     assert!(agy.contains("invoke_subagent"));

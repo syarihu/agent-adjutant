@@ -125,8 +125,8 @@ fn tuning_note(tuning: &ReviewTuning) -> String {
 /// The program the worker runs, for a worker or a repository with a choice: what the running
 /// worker of this worktree says of itself, else `--agent` (or `ADJUTANT_AGENT`), else the
 /// configured runner, which follows what is chosen only while no worker runs. What was said
-/// comes first, since `--agent` is only the dialect the procedure was rendered in: a codex
-/// worker is told `claude` too.
+/// comes first, since `--agent` is only the dialect the procedure was rendered in, not the program
+/// reading it. The generic procedure, which a codex worker reads, passes none.
 fn worker_program(
     settings: &Settings,
     ctx: &Context,

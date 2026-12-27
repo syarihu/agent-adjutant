@@ -91,6 +91,34 @@ what to tell them, not the words to use.
   carry.** `repo` (= `<codeRepo>`) is in the same
   output. The schema is the distributed `config.example.json`.
 
+<!-- agent: generic -->
+## What your agent can do
+
+This procedure names Claude Code's tools and habits. Where yours differ, what follows wins over
+anything in the core or a section that says otherwise.
+
+- **A question in this tab.** If this turn lists a tool that asks the person and waits for the
+  answer, use it. Otherwise write the question with its options as your last message and end the
+  turn; the next message may be the answer. No answer, or an empty one, is never an approval. The
+  next message may instead be the wake line (`The hub sent you something`: the guard under "Where you
+  stand" applies) or be about something else: that is not an answer. Deal with it, then repeat the
+  question if it is still open. Never drop an open question silently.
+- **Sub-agents.** `Agent`, `Explore`, `Plan`, `general-purpose` and `subagent_type` are Claude
+  Code's names. Use whatever starts a sub-agent for you, with the same prompt; where it says
+  read-only, say so in the prompt. `fork` means handing over your own context: start sub-agents
+  without it. `opus`, `sonnet` and `haiku` are Claude's models: name no model, also where a section
+  says to always specify one. Where the text says to continue the same sub-agent, do so if you can,
+  otherwise start a new one with what it needs. If you cannot start one, do the step yourself
+  **unless the step says otherwise**.
+- **Waiting.** Do not count on a finished sub-agent or background command to start a turn for you.
+  Where a section says to send a sub-agent and end the turn, first do what does not depend on it,
+  then wait for it and handle its result before ending the turn, also a turn you would end to ask a
+  question. A command left running is the same: check it until it ends. Use your wait tool with long
+  waits, not a tight loop.
+- `EnterWorktree`, `isolation: worktree`, `Monitor`, `SendMessage`, `Edit` and `Write` are Claude
+  Code's tools. Do the same with what you have; what is forbidden stays forbidden.
+
+<!-- /agent -->
 ## When Stop at is `none` or `plan-only`
 
 `none`: a person asked for the task to run to the end with no approvals; the plan, the diff and verify
@@ -133,6 +161,9 @@ each record and at each phase change (§gate-answer). If `adj gate open` refuses
 <!-- /agent -->
 <!-- agent: agy -->
 | Self-review | A fresh sub-agent (`invoke_subagent`) / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it |
+<!-- /agent -->
+<!-- agent: generic -->
+| Self-review | A fresh sub-agent without your context / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it |
 <!-- /agent -->
 | Handling review | A triage agent (or `general-purpose`) → you | Collecting and classifying is routine; deciding what to address needs a person |
 | Talking to the user, reporting results | **This session** | Sub-agents cannot ask questions ("Where you stand") |
@@ -242,6 +273,11 @@ LINE
 <!-- section: tools -->
 ### Tools you may use
 
+<!-- agent: generic -->
+The agent types named here (`Explore`, `general-purpose`, `Plan`) are Claude Code's: where one is to
+be picked, start a sub-agent of your own with the same instructions.
+
+<!-- /agent -->
 - **A research agent (or the built-in `Explore` / `general-purpose`)** — Check the description of
   the `Agent` tool, and if there is a read-only sub-agent other than `general-purpose` that
   specialises in research or looking for prior art (its description mentions research or
@@ -535,6 +571,11 @@ review is in (or you gave up) and you start working through the comments.
 
 ### Working through the comments
 
+<!-- agent: generic -->
+The agent types in step 2 are Claude Code's: start a sub-agent of your own with the same
+instructions.
+
+<!-- /agent -->
 1. Find the PR: `gh pr list -R <codeRepo> --head <branch> --json number,url`. If none, say so and
    return.
    **With the brief's "Picked up" line, or taken over, unless the repository is confirmed private** (`gh repo view
@@ -1006,9 +1047,9 @@ JSON
     - **The wake line** (equals or starts with `The hub sent you something`): call `adjutant_outbox` (or `adj outbox`), verify that the answer's `## gate` line matches the current gate ID, take the decision/chosen choice/comment from the outbox, and clear the outbox (`adjutant_outbox` `action: clear`). If the outbox message was for something else, handle it and end the turn again while the gate waits (a `[checkpoint]` message is handled by §checkpoint, which ends the turn too).
     - **The person's own message in this tab** (any message, while the gate waits): **call `adjutant_outbox` first.** An answer given on the board whose wake was held back (the person was typing, or the screen was not recognised) is waiting there. If it holds the answer for this gate (the `## gate` line matches), take the decision from it and clear the outbox. Otherwise, if the message is clearly a decision on this gate, treat it as the terminal answer and close the gate with `adjutant_gate_close` with `terminal: true` and a one-line `comment` saying what the person decided (or `adj gate close --id {gate id} --terminal --comment '…'`), as in "Answered in the terminal" below; if that reports `alreadyAnswered: true`, read `adjutant_outbox` again and take the decision from there. If the message is about something else, answer it and end the turn again while the gate waits; do not close the gate.
   - **`up` with `wakeLine`, without `wakeChecksScreen`** (no session row, and iTerm2, a `workerWake` template, or a custom runner that is neither claude nor agy — a wake that types blind) — the gate is open on the board and waking is enabled. **Ask the same thing with `AskUserQuestion` in this tab too** (a single-question prompt with options matching the gate's `choices`, or the default options such as "Approve (Recommended)" / "Request changes" / "Reject" for plan, "Approve (Recommended)" / "Request changes" for diff / verify, or 分かった / 続けて聞く / これをタスクにする for result). Whichever answer comes first is taken:
-    - **Answered on the board**: Answering the gate on the board wakes the worker by typing `wakeLine` (or the default starting with `The hub sent you something...`) followed by Enter into the tab. That wake line lands in `AskUserQuestion` as a free-text response. When the response equals or contains the wake line (or starts with `The hub sent you something`), **do not treat it as the person's choice**. Call `adjutant_outbox` (or `adj outbox` in the worker tab), verify that the answer's `## gate` line matches the current gate ID, take the decision/chosen choice/comment from the outbox, and clear the outbox (`adjutant_outbox` `action: clear`). If the outbox message was for something else (such as a hub notice or question), handle that message and continue waiting for the gate answer. A `[checkpoint]` message is the exception: follow §checkpoint, which ends your turn even though this `AskUserQuestion` is open.
+    - **Answered on the board**: Answering the gate on the board wakes the worker by typing `wakeLine` (or the default starting with `The hub sent you something...`) followed by Enter into the tab. That wake line arrives as the answer to that question, as free text. When the response equals or contains the wake line (or starts with `The hub sent you something`), **do not treat it as the person's choice**. Call `adjutant_outbox` (or `adj outbox` in the worker tab), verify that the answer's `## gate` line matches the current gate ID, take the decision/chosen choice/comment from the outbox, and clear the outbox (`adjutant_outbox` `action: clear`). If the outbox message was for something else (such as a hub notice or question), handle that message and continue waiting for the gate answer. A `[checkpoint]` message is the exception: follow §checkpoint, which ends your turn even though this question is open.
     - **Answered in the terminal**: When `AskUserQuestion` returns with an actual choice or comment from the user (not the wake line), **immediately close the gate on the board** with `adjutant_gate_close` with `terminal: true` and a one-line `comment` saying what the person decided (or `adj gate close --id {gate id} --terminal --comment '…'`) so the card does not linger on the board waiting. If you forget, the board closes it once you move on (the next phase or the next gate) and records it as answered in the terminal without what was decided, so close it yourself. If `adjutant_gate_close` reports `alreadyAnswered: true` (or the gate was already answered on the board), the board answer arrived first: take the decision from the board/outbox instead. Otherwise, proceed with the choice made in the terminal.
-  - **`up` without `wakeLine`** (terminal waking disabled) — say in one line that it is on the board and waiting for a decision, and **end the turn**. Do not poll. Do not enter `AskUserQuestion` (because answering on the board cannot wake the tab).
+  - **`up` without `wakeLine`** (terminal waking disabled) — say in one line that it is on the board and waiting for a decision, and **end the turn**. Do not poll. Do not ask with `AskUserQuestion` (because answering on the board cannot wake the tab).
   - **`down`** — the dashboard is not running. **Nobody will see it on the board.** Close the gate with `adjutant_gate_close` (or `adj gate close --id {gate id}`) so it does not linger, and ask with `AskUserQuestion` in this tab as usual. Proceed with the terminal answer.
 
 <!-- section: gate-html -->
@@ -1376,6 +1417,30 @@ With a `command`, add neither: they are what the command already carries, and a 
 not carry is `null` and said in `refused`. `reasoningEffort` is not `reviewEffort`:
 `reviewEffort` stays what the prompt asks of the reviewer, on either engine.
 <!-- /agent -->
+<!-- agent: generic -->
+### Choosing the review engine
+
+Ask at the start of every round, without `--agent`:
+
+```bash
+adj review-engine --json
+```
+
+Tell the user `message`. It may name an agent other than the one that will really review (step 4
+below), so when they differ, add which one does. Then read the answer in this order:
+
+1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
+   can be run** below. This is an answer, not a command that failed.
+2. `command` is there → follow **Running a review command** below, whatever `engine` says. Add
+   neither `model` nor `reasoningEffort`.
+3. `engine: "codex"` → follow **Running a codex review** below, with its `model` and
+   `reasoningEffort`.
+4. Anything else without a `command`, or `adj review-engine` failing without a `refusal` (tell the
+   user what it printed) → review with your own agent (below), passing neither `model` nor
+   `reasoningEffort`.
+
+In `reviewRounds[].engine`, put the agent that really reviewed.
+<!-- /agent -->
 
 #### Running a codex review
 
@@ -1452,6 +1517,14 @@ and writes in the diff record and the PR notes that no independent review was ru
 <!-- /agent -->
 <!-- agent: agy -->
 "Your own agent" is a fresh agy sub-agent: **Running an agy review**.
+<!-- /agent -->
+<!-- agent: generic -->
+"Your own agent" is the one you are: for Codex, **Running a codex review**.
+Another agent, and Codex when `codex exec` cannot be started or fails twice, uses a fresh sub-agent of
+its own when it has one, with the diff, the base ref, the acceptance criteria and what else **Running a
+review command** lists in the prompt. When it has none, it reads the diff itself against the acceptance
+criteria and `docs/review-checklist.md`, and writes in the diff record and the PR notes that
+no independent review was run, at every Stop at, `none` included, where nobody is asked.
 <!-- /agent -->
 
 <!-- agent: claude -->

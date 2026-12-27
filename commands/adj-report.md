@@ -75,12 +75,18 @@ out and go on to step 4 (the hub uses its default). A §kind-split proposal too:
 before filing it. (§from-investigation sets its own `## Scope`.) With no brief, or no Stop at line,
 ask as below.
 
+<!-- agent: claude, agy -->
 **Text written in the same turn as `AskUserQuestion` does not reach the user's screen.** Put the
 body into the `preview` of Q1's "Send as is" option, so one call shows it while asking. If the body
 is too long to fit in `preview`, that is a sign it runs past 30 lines — cut it. Only if it is still
 long, print the body as plain text, **end the turn**, and ask in the next one.
 
 `AskUserQuestion` (two questions in one call):
+<!-- /agent -->
+<!-- agent: generic -->
+Show the body, then ask both questions below: with a tool that asks and waits if this turn lists
+one, else as your last message, ending the turn. No answer, or an empty one, is not a go-ahead.
+<!-- /agent -->
 
 - **Q1 "Send this as is?"** — Send as is / I want to change it (the change goes in Other)
 - **Q2 "How far should the hub go?"** — **File only** (put it on the board) / **File and start
