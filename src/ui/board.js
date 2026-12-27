@@ -378,7 +378,7 @@ function rememberBoardScroll() {
 }
 
 /* The handle in a column's head: dragged (or moved with the arrow keys) it sets the least width of every column, as the sidebar's
-   handle does for the sidebar (`bindWidthHandle`, my-work.js). A drag starts from the column's width as it is drawn (columns that
+   handle does for the sidebar (`bindWidthHandle`, width-handle.js). A drag starts from the column's width as it is drawn (columns that
    fill a wide window are wider than the setting) and moves it by how far the pointer went, shared out over the columns up to
    this one: every one of them widens, so the k-th column's edge moves k times as far as the width does. */
 function bindColResize(handle, col) {

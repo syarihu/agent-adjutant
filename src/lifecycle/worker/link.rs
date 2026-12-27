@@ -34,6 +34,17 @@ pub struct Linked {
     /// What did not go as it should have without undoing the link: the name the worker had could
     /// not be carried over to the task.
     pub warnings: Vec<String>,
+    /// Why the task's issue could not be read; `None` when it was read or was not due.
+    pub issue_unread: Option<String>,
+}
+
+/// The task a link wrote, and what is left to do about its issue.
+struct Written {
+    task: Task,
+    /// The issue is still to be read (`task::read_started_issue`).
+    issue_due: bool,
+    /// Why the issue could not be read, when making the task already tried.
+    issue_unread: Option<String>,
 }
 
 /// A task write a link made, kept so that a worker record that cannot be written takes it
@@ -101,10 +112,16 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
     let path = worktree.to_string_lossy().to_string();
     let made_here = matches!(request.to, LinkTo::New(_));
     let mut done = Vec::new();
-    let linked = match request.to {
+    let written = match request.to {
         LinkTo::Existing(id) => take(ctx, &path, held.as_deref(), &id, &mut done)?,
         LinkTo::New(new) => make(ctx, &path, held.as_deref(), new, &mut done)?,
     };
+
+    let Written {
+        task: mut linked,
+        issue_due,
+        mut issue_unread,
+    } = written;
 
     if let Err(e) = registry::relink_worker(worktree, ctx.repo.hub.as_deref(), &linked.id, phase) {
         return Err(match undo(ctx, done) {
@@ -133,6 +150,13 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
                 warnings.push(format!("the worker was not given a name: {e}"));
             }
         }
+    }
+    // The issue is read here and not with the task write. Before the relink, a `gh` call of
+    // several seconds would widen the window in which two links take one session, and an undo
+    // would have a snapshot to take back. Before the message, so that the request it carries
+    // does not still say the issue is not read.
+    if issue_due {
+        (linked, issue_unread) = task::read_started_issue(ctx, linked);
     }
     let filing = if made_here && linked.kind == task::Kind::FileAndStart {
         "The hub files the issue for this task; its URL reaches you as `[issue <id>] <url>` \
@@ -178,6 +202,7 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
         task: linked,
         made_here,
         warnings,
+        issue_unread,
     })
 }
 
@@ -196,6 +221,8 @@ pub fn undo(ctx: &Context, done: Vec<Done>) -> Result<(), String> {
                     (id, result)
                 }
                 Done::Updated(id, before) => {
+                    // Puts the old status back and leaves the issue fields alone, so no
+                    // issue is read.
                     let result = task::update(ctx, &id, &before, false).map(|_| ());
                     (id, result)
                 }
@@ -219,7 +246,7 @@ fn take(
     held: Option<&str>,
     id: &str,
     done: &mut Vec<Done>,
-) -> Result<Task, String> {
+) -> Result<Written, String> {
     if !task::is_plain_id(id) {
         return Err(format!("no such task: {id}"));
     }
@@ -234,7 +261,7 @@ fn take(
         _ => Status::Dispatched,
     };
     let mut before = TaskPatch::default();
-    let (updated, _) = task::update_checked(
+    let updated = task::update_checked(
         ctx,
         id,
         &TaskPatch {
@@ -280,7 +307,11 @@ fn take(
         },
     )?;
     done.push(Done::Updated(id.to_string(), Box::new(before)));
-    Ok(updated)
+    Ok(Written {
+        task: updated.task,
+        issue_due: updated.issue_due,
+        issue_unread: None,
+    })
 }
 
 /// Make `new` as the task of the worker in `worktree`, already `dispatched`, recording it in
@@ -291,7 +322,7 @@ fn make(
     held: Option<&str>,
     mut new: NewTask,
     done: &mut Vec<Done>,
-) -> Result<Task, String> {
+) -> Result<Written, String> {
     if let Some(held) = held {
         return Err(format!("this session already has a task: {held}"));
     }
@@ -300,11 +331,18 @@ fn make(
     }
     new.status = Status::Dispatched;
     new.worktree = Some(worktree.to_string());
-    // A warning that the issue could not be read is dropped: the record keeps the issue's
-    // reference as its title (`title_pending`), which the board shows and the next read replaces.
-    let created = task::create(ctx, new, false)?.task;
-    done.push(Done::Created(created.id.clone()));
-    Ok(created)
+    let created = task::create_unread(ctx, new, false)?;
+    done.push(Done::Created(created.task.id.clone()));
+    // Only the unread issue is passed on: a configured Stop at that was not used is dropped.
+    let issue_unread = created.warnings.into_iter().find_map(|w| match w {
+        task::CreateWarning::IssueUnread { why } => Some(why),
+        task::CreateWarning::StopAtDefault { .. } => None,
+    });
+    Ok(Written {
+        task: created.task,
+        issue_due: created.issue_due,
+        issue_unread,
+    })
 }
 
 #[cfg(test)]
@@ -340,7 +378,7 @@ mod tests {
 
         let mut done = Vec::new();
         let path = main.to_string_lossy().to_string();
-        let taken = take(&ctx, &path, None, &before.id, &mut done).unwrap();
+        let taken = take(&ctx, &path, None, &before.id, &mut done).unwrap().task;
         assert!(taken.taken_over.is_some());
         assert_eq!(taken.base.as_deref(), Some("origin/release"));
 

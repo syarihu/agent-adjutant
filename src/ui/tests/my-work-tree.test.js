@@ -1,5 +1,7 @@
-/* The owner level and the 状態 boxes' repository level of 「いまの仕事」 (src/ui/my-work.js), run with `node --test`.
-   my-work.js draws into the page as it loads, so only the pure helpers are cut out of the source and evaluated here. */
+/* The owner level and the 状態 boxes' repository level of 「いまの仕事」 (src/ui/my-work.js,
+   my-work-rows.js, my-work-row-html.js and work-term-head.js), and the items of its repository menu (src/ui/my-work-repo-menu.js),
+   run with `node --test`. my-work.js and my-work-repo-menu.js touch the page as they load, so only the pure helpers are cut out of
+   their source and evaluated here; the other three only define and are loaded whole. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -32,19 +34,29 @@ const cutCards = re => {
   assert.ok(m, `not found: ${re}`);
   return m[0];
 };
+const repoMenu = fs.readFileSync(path.join(__dirname, '..', 'my-work-repo-menu.js'), 'utf8');
+const cutRepoMenu = re => {
+  const m = repoMenu.match(re);
+  assert.ok(m, `not found: ${re}`);
+  return m[0];
+};
 const ctx = vm.createContext({
   boards: [],
   STATE_ORDER: { working: 0, waiting: 1, done: 2 }, stampSecs: () => 0,
   // What the page's other files give: a session's state is its own `state` here, and a board is served as it is named.
-  sessionState: s => s.waiting && !s.went ? 'waiting' : s.state, gateFirst: s => !!s.waiting && !s.went, restingState: s => s.rest || 'stopped', workBoardOf: (repo, board) => board, answeredGates: new Map(), HUB_REF: 'hub:', PARENT_REF: 'parent:', nav: { task: null }, workCleanable: () => false, workCleanRowHtml: () => '',
-  workRepos: () => [], SESS_REF: 'sess:', work: { doc: null }, esc: x => String(x), pad2: n => String(n).padStart(2, '0'), when: x => `W(${x})`, workGlyphHtml: (st, extra = '', icon = null) => `<g ${st}${icon ? ` ${icon}` : ''}>`,
+  sessionState: s => s.waiting && !s.went ? 'waiting' : s.state, gateFirst: s => !!s.waiting && !s.went, restingState: s => s.rest || 'stopped', answeredGates: new Map(), HUB_REF: 'hub:', PARENT_REF: 'parent:', nav: { task: null }, workCleanable: () => false, workCleanRowHtml: () => '',
+  SESS_REF: 'sess:', work: { doc: null }, esc: x => String(x), pad2: n => String(n).padStart(2, '0'), when: x => `W(${x})`,
   // What a row's own markup reads from the page's other files.
-  sessionLabel: () => ({ text: 'the title' }), sessionTip: () => '', agoLabel: () => '', minutesSince: () => 0, prRefNumber: () => null, workNewest: () => null, WORK_PR_NOW: {}, agentStateOf: () => 'working',
-  requestText: () => '', workAwayChip: () => '', workParkedHtml: () => '', workSaidHtml: m => `<said>${m}</said>`, kindOf: () => ['gate'], workGateWho: (kind, t, passed) => passed ? 'who-passed' : 'who', WORK_SUBAGENTS_SHOWN: 4,
+  sessionLabel: () => ({ text: 'the title' }), sessionTip: () => '', agoLabel: () => '', minutesSince: () => 0, prRefNumber: () => null, WORK_PR_NOW: {}, agentStateOf: () => 'working',
+  requestText: () => '', kindOf: () => ['gate'],
   todoUnseenDot: u => (u ? '<span class="todo-unseen"></span>' : ''),
   httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null), TOKEN: 'tok',
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'work-term-head.js'), 'utf8'), ctx, { filename: 'work-term-head.js' });
+for (const file of ['my-work-rows.js', 'my-work-row-html.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
+// Some tests below put a stub in the place of this; the one that needs the real one puts it back.
+const { workSelected: realWorkSelected } = ctx;
 vm.runInContext([
   cutStart(/^const RESTART_MS = [^\n]*;/m),
   cutStart(/^const hubRestarting = [^\n]*;/m),
@@ -62,88 +74,22 @@ vm.runInContext([
   cutActions(/^function hubTitleReadButtonHtml[\s\S]*?^}/m),
   cutActions(/^function hubTitleReadWhy[\s\S]*?^}/m),
   cutActions(/^function hubTitleWhyHtml[\s\S]*?^}/m),
-  cut(/^const workHubBase = [^\n]*;/m),
-  cut(/^function workTitleToolsHtml[\s\S]*?^}/m),
-  cut(/^const WORK_RUNNING = [^\n]*;/m),
-  cut(/^const workMerged = [^\n]*;/m),
   cut(/^let workFollowedAddr = [^\n]*;/m),
   cut(/^function workFollowOrg[\s\S]*?^}/m),
   cut(/^const workInShown = [^\n]*;/m),
   cut(/^function workNewShown[\s\S]*?^}/m),
   cut(/^function workReadAll\(\)[\s\S]*?^}/m),
-  cut(/^const WORK_LISTED = \[[^\]]*\];/m),
-  cut(/^function workRows[\s\S]*?^}/m),
-  cut(/^function workBetter[\s\S]*?^}/m),
-  cut(/^function workShape[\s\S]*?^}/m),
-  cut(/^function workNewOrder[\s\S]*?^}/m),
-  cut(/^const WORK_PROGRESS = \{[\s\S]*?^\};/m),
-  cut(/^function workClosed[\s\S]*?^}/m),
-  cut(/^function workSegments[\s\S]*?^}/m),
-  cut(/^const WORK_COUNTED = [^\n]*;/m),
-  cut(/^function workProgressCounts[\s\S]*?^}/m),
-  cut(/^function workProgressText[\s\S]*?^}/m),
-  cut(/^function workProgressHtml[\s\S]*?^}/m),
-  cut(/^function workBarHtml[\s\S]*?^}/m),
-  cut(/^const workParentName = [^\n]*;/m),
-  cut(/^function workParentLine[\s\S]*?^}/m),
-  ...['afterTitlesOf', 'afterText'].map(n => fs.readFileSync(path.join(__dirname, '..', 'util.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
+  ...['mdFenceCloses', 'mdFenceOpen', 'mdCells', 'mdPlain', 'afterTitlesOf', 'afterText'].map(n => fs.readFileSync(path.join(__dirname, '..', 'util.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   ...['sessionModel', 'modelDisplayName', 'sessionAgentLabel', 'sessionAgentTip'].map(n => fs.readFileSync(path.join(__dirname, '..', 'sessions.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   cut(/^function parentDetailGroups[\s\S]*?^}/m),
-  cut(/^function workSelectedParent[\s\S]*?^}/m),
-  cut(/^function workRequestsHtml[\s\S]*?^}/m),
-  cut(/^function workHubStartButtonHtml[\s\S]*?^}/m),
-  cut(/^function workRowOrder[\s\S]*?^}/m),
-  cut(/^const workStateOrder = [^\n]*;/m),
-  cut(/^const WORKS_ON_PERSON = [^\n]*;/m),
-  cut(/^const WORK_HUB_WORD = [\s\S]*?\};/m),
-  cut(/^const workHubWord = [^\n]*;/m),
-  cut(/^function workRepoHubChips[\s\S]*?^}/m),
-  cut(/^const workHubRunning = [^\n]*;/m),
-  cut(/^function workPlaceHubChips[\s\S]*?^}/m),
-  cut(/^const WORK_GLYPH = \{[\s\S]*?^\};/m),
-  cut(/^const workPercent = [^\n]*;/m),
-  cut(/^const WORK_AGENT_TONE = [^\n]*;/m),
-  cut(/^const workAgentTone = [^\n]*;/m),
-  cut(/^const workHubKind = [^\n]*;/m),
-  cut(/^const workIdleLabel = [^\n]*;/m),
-  cut(/^const WORK_GATE_WAIT = \{[\s\S]*?^\};/m),
-  cut(/^const workGateWait = [^\n]*;/m),
-  cut(/^const workChipHtml = [^\n]*;/m),
-  cut(/^function workRepoMenuHtml[\s\S]*?^}/m),
-  cut(/^const workRepoLabel = [^\n]*;/m),
-  cut(/^const WORK_EMPTY_HTML = [^\n]*;/m),
-  cut(/^const WORK_MIDDLE_EMPTY_HTML = [^\n]*;/m),
-  cut(/^function reviewMiddleKind[\s\S]*?^}/m),
-  cut(/^function reviewMiddleEmptyHtml[\s\S]*?^}/m),
-  cut(/^const workInboxHtml = [\s\S]*?^\]\.filter\(Boolean\);/m),
-  cut(/^const workMergedEnd = [^\n]*;/m),
-  cut(/^const workMetaSpan = [^\n]*;/m),
-  cut(/^const workOfMark = [^\n]*;/m),
+  cutRepoMenu(/^function workRepoMenuHtml[\s\S]*?^}/m),
+  cutRepoMenu(/^const workRepoLabel = [^\n]*;/m),
+  ...['PARK_REASON_LABEL', 'parkLabel', 'parkOf'].map(n => fs.readFileSync(path.join(__dirname, '..', 'util.js'), 'utf8').match(new RegExp(`^const ${n} = [^\\n]*;`, 'm'))[0]),
   cutCards(/^function pickedUpPillHtml\(task\) \{[\s\S]*?\n\}\n/m),
-  cut(/^function workTurnRowHtml[\s\S]*?^}/m),
-  cut(/^function workRowHtml[\s\S]*?^}/m),
-  cut(/^function workTermTitleHtml[\s\S]*?^}/m),
-  cut(/^function workItemHtml[\s\S]*?^}/m),
   cut(/^function workRefocus[\s\S]*?^}/m),
-  cut(/^function workHubWakeButtonHtml[\s\S]*?^}/m),
-  cut(/^function workHubWhyHtml[\s\S]*?^}/m),
-  cut(/^const workNewest = [^\n]*;/m),
-  cut(/^function workNewOrder[\s\S]*?^}/m),
-  cut(/^function workFirstTaskRow[\s\S]*?^}/m),
   cut(/^const WORK_LAST_PREFIX = [^\n]*;/m),
   cut(/^const workLastKey = [^\n]*;/m),
   cut(/^function workParseLast[\s\S]*?^}/m),
-  cut(/^function workFoldButton[\s\S]*?^}/m),
-  cut(/^function workHubGroupName[\s\S]*?^}/m),
-  cut(/^function workHiddenHubWaits[\s\S]*?^}/m),
-  cut(/^function workListedRepos[\s\S]*?^}/m),
-  cut(/^function workListedView[\s\S]*?^}/m),
-  cut(/^function workTreeByParent[\s\S]*?^}/m),
-  cut(/^function workReadAllButtonHtml[\s\S]*?^}/m),
-  cut(/^function workHeadHtml[\s\S]*?^}/m),
-  cut(/^function workSummaryHtml[\s\S]*?^}/m),
-  cut(/^function workHubWakeHtml[\s\S]*?^}/m),
-  cut(/^function workHubChipsHtml[\s\S]*?^}/m),
 ].join('\n'), ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 ctx.input = null;
@@ -151,6 +97,8 @@ ctx.input = null;
 const run = (code, vars) => { Object.assign(ctx, vars); return vm.runInContext(code, ctx); };
 const hubRow = (id, state, extra = {}) => ({ board: `b-${id}`, session: { id, kind: 'hub', state, present: state !== 'stopped', ...extra }, task: null });
 const hubInfo = (id, parent, key = id) => ({ id, parent, key, slug: `b-${id}` });
+// Whether `html` draws the state glyph of `st`, as workGlyphHtml writes it (what follows the state in the class is another class).
+const glyphOf = (html, st) => new RegExp(`class="material-symbols-outlined wk-glyph ${st}[ "]`).test(html);
 const judgedOf = obj => new Map(Object.entries(obj));
 const chipsOf = (repo, judged = new Map()) => plain(run('workRepoHubChips(repo, 1, judged)', { repo, judged }));
 
@@ -609,7 +557,7 @@ test('wake: a folded repository heading and a folded parent heading both show th
 
 /* ── a hub as a row (#610) ── */
 const hubItem = (hub = {}, extra = {}) => ({ ...wakeChip(hub), id: 'b-own/hub:own', isHub: true, turn: false, task: null, data: { now: 1 },
-  s: { present: true, agent: 'claude', agentSession: { model: 'opus', contextPercent: 42, lastMessage: 'did a thing\nmore', subagents: [{ type: 'x' }] } }, ...extra });
+  s: { present: true, agent: 'claude', agentSession: { model: 'opus', contextPercent: 42, lastMessage: '\ndid a thing\nmore', subagents: [{ type: 'x' }] } }, ...extra });
 const itemHtml = (r, place = 'tree', named = false) => run('workItemHtml(r, place, named)', { r, place, named });
 // The markup with every `<button ...>...</button>` taken out one level deep, to find what sits outside the row button.
 const outsideRow = html => html.replace(/<button type="button" class="wk-row[\s\S]*?<\/button>/, '');
@@ -617,9 +565,9 @@ const outsideRow = html => html.replace(/<button type="button" class="wk-row[\s\
 test('a hub row carries what a session row does, with the inbox counts in place of the branch', () => {
   const html = itemHtml(hubItem({ unseen: 2, seen: 4 }, {}), 'tree');
   const rowPart = html.match(/<button type="button" class="wk-row[\s\S]*?<\/button>/)[0];
-  assert.ok(rowPart.includes('data-wk="b-own/hub:own"') && rowPart.includes('<g idle hub>'));
+  assert.ok(rowPart.includes('data-wk="b-own/hub:own"') && /class="material-symbols-outlined wk-glyph idle hubicon" role="img"[^>]*>hub<\/span>/.test(rowPart));
   assert.ok(rowPart.includes('リポジトリ hub') && rowPart.includes('claude / Opus') && rowPart.includes('class="wk-who-text"') && rowPart.includes('title="claude / Opus (opus)"') && rowPart.includes('Context: 42%') && rowPart.includes('data-agent="claude"') && rowPart.includes('wk-line tree') && rowPart.includes('└ x'));
-  assert.ok(rowPart.includes('<said>did a thing\nmore</said>'));
+  assert.ok(rowPart.includes('<span class="wk-line msg">did a thing</span>'));
   assert.ok(rowPart.includes('受信箱 未確認 2') && rowPart.includes('確認済み 4'));
   assert.ok(!rowPart.includes('wk-tag'));
   assert.ok(rowPart.includes('動いていない') === false && rowPart.includes('待機中'));
@@ -655,7 +603,7 @@ test('a session row shows agent / model from ledger or fallback, keeps one-line 
     ctx.esc = prevEsc;
   }
   // Check the CSS keeps .wk-who bounded to one line with ellipsis truncation while .wk-agent can wrap.
-  const css = fs.readFileSync(path.join(__dirname, '..', 'my-work.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'my-work-row-html.css'), 'utf8');
   assert.match(css, /\.wk-agent\s*\{[^}]*flex-wrap:\s*wrap/);
   assert.match(css, /\.wk-who\s*\{[^}]*max-width:\s*100%/);
   assert.match(css, /\.wk-who-text\s*\{[^}]*white-space:\s*nowrap/);
@@ -672,8 +620,9 @@ test('a session row shows agent / model from ledger or fallback, keeps one-line 
 test('a row whose worker went on past its gate keeps the gate line, marked, and is not in the waiting state', () => {
   const row = went => itemHtml({ ...hubItem(), isHub: false, id: 'k', key: 'k', st: went ? 'working' : 'waiting',
     s: { present: true, agent: 'claude', waiting: { kind: 'plan' }, went, agentSession: {} } }, 'tree');
-  assert.ok(row(true).includes('who-passed') && row(true).includes('<g working>') && !row(true).includes('<g waiting>'));
-  assert.ok(row(false).includes('who') && !row(false).includes('who-passed') && row(false).includes('<g waiting>'));
+  const [passed, waiting] = ['計画の確認を待っています（答えないまま進行中）', '計画の確認を待っています'].map(x => `<span class="wk-gate" title="${x}">${x}</span>`);
+  assert.ok(row(true).includes(passed) && glyphOf(row(true), 'working') && !glyphOf(row(true), 'waiting'));
+  assert.ok(row(false).includes(waiting) && !row(false).includes('答えないまま進行中') && glyphOf(row(false), 'waiting'));
 });
 
 test('a hub row has no inbox spans for empty counts, and names a parent-task hub by its key only when told to', () => {
@@ -800,10 +749,7 @@ test('a hub chip carries the entry and the away count of its judged entry, as a 
   assert.deepStrictEqual([c.entry, c.away], [entry, 3]);
   const [none] = chipsOf(repo);
   assert.deepStrictEqual([none.entry, none.away], [null, 0]);
-  ctx.workAwayChip = r => r > 0 ? `+${r}` : '';
-  try {
-    assert.ok(itemHtml({ ...hubItem(), away: 3 }, 'tree').includes('<span>+3</span>'));
-  } finally { ctx.workAwayChip = () => ''; }
+  assert.ok(itemHtml({ ...hubItem(), away: 3 }, 'tree').includes('<span><span class="wk-away" aria-label="離れていた間に 3 件" title="離れていた間に 3 件">+3</span></span>'));
 });
 
 test('focus after a rebuild goes back to the copy in the same cell, else to the first', () => {
@@ -943,7 +889,7 @@ test('the overview links the issue, says how many are merged, and lists every ch
   assert.strictEqual(over.html.split('<li>').length - 1, 3);
   assert.ok(over.html.includes('First &lt;1&gt;') && !over.html.includes('First <1>'));
   assert.ok(over.html.includes('Row title') && !over.html.includes('>Second<'));
-  assert.ok(over.html.includes('<g working>') && over.html.includes('adj/a'));
+  assert.ok(glyphOf(over.html, 'working') && over.html.includes('adj/a'));
   assert.ok(over.html.includes('main ←'));
   assert.ok(over.html.indexOf('main ←') < over.html.indexOf('First'));
 });
@@ -1117,7 +1063,6 @@ test('a row reads agent, title, meta, what it runs, then the sub-agents; the hub
 
 /* ── the rows say what they wait for, and how long they have been idle (#759) ── */
 test('the two kinds of waiting have their own icons', () => {
-  assert.ok(/waiting: \['hourglass_top'/.test(src) && /permission: \['front_hand'/.test(src));
   const glyphs = vm.runInContext('WORK_GLYPH', ctx);
   assert.strictEqual(glyphs.waiting[0], 'hourglass_top');
   assert.strictEqual(glyphs.permission[0], 'front_hand');
@@ -1130,7 +1075,7 @@ test('a gate says what it waits for by its kind, and a row waiting on a decision
   assert.strictEqual(w('result'), '調査結果の確認を待っています');
   assert.strictEqual(w('nothing'), 'gateの確認を待っています');
   const html = itemHtml({ ...hubItem(), isHub: false, id: 'k', key: 'k', st: 'waiting', s: { present: true, agent: 'claude', waiting: { kind: 'plan' }, agentSession: {} } }, 'tree');
-  assert.ok(html.includes('class="wk-row waiting"') && html.includes('<span class="wk-gate" title="who">who</span>') && !html.includes('pending_actions'));
+  assert.ok(html.includes('class="wk-row waiting"') && html.includes('<span class="wk-gate" title="計画の確認を待っています">計画の確認を待っています</span>') && !html.includes('pending_actions'));
 });
 
 test('a row whose agent asks for a permission has the command in the error line', () => {
@@ -1746,7 +1691,7 @@ test('a row with a persona draws the avatar in place of the glyph, with the glyp
   const [lead, text] = withIt.split('<span class="wk-main">');
   assert.ok(lead.includes('class="wk-ava working"') && lead.includes('wk-ava-ring'), lead);
   assert.ok(lead.includes('<svg class="persona-icon"') && lead.includes('aria-hidden="true"'));
-  assert.ok(lead.includes('<g working>'), 'the status glyph is the badge');
+  assert.ok(glyphOf(lead, 'working'), 'the status glyph is the badge');
   assert.ok(lead.includes('<span class="wk-ava-name">やかん</span>'));
   assert.ok(lead.includes('adjutant が付けた呼び名です'));
   assert.ok(withIt.includes('wk-row working has-ava'));
@@ -1758,14 +1703,14 @@ test('a row with a persona draws the avatar in place of the glyph, with the glyp
   // A row with none is as it was: the glyph in its place, no avatar, no class.
   const without = run('workRowHtml(r)', { r: rowOf(null) });
   assert.ok(!without.includes('wk-ava') && !without.includes('has-ava') && !without.includes('persona'));
-  assert.ok(without.split('<span class="wk-main">')[0].includes('<g working>'));
+  assert.ok(glyphOf(without.split('<span class="wk-main">')[0], 'working'));
 });
 
 test('a hub row with a persona carries the hub icon glyph as its badge', () => {
   const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
   const html = run('workRowHtml(r)', { r: { ...hubItem(), persona } });
   const lead = html.split('<span class="wk-main">')[0];
-  assert.ok(lead.includes('wk-ava') && lead.includes('<g ') && lead.includes('hub'), lead);
+  assert.ok(lead.includes('wk-ava') && /class="material-symbols-outlined wk-glyph \w+ hubicon"[^>]*><span class="wk-glyph-in">hub<\/span>/.test(lead), lead);
   assert.ok(lead.includes('ちくわ'));
 });
 
@@ -1811,17 +1756,15 @@ test('selecting a parent-task hub carries its persona to the heading, by the row
   const repo = { nwo: 'acme/a', hubs: [], rows: [], hubSessions: [{ board: 'b-p1', session: hubSession, persona }] };
   const select = (nav, extra = {}) => {
     const sel = {
+      workSelected: realWorkSelected,
       HUB_REF: 'hub:', WORK_GATE_REF: 'gate:', SESS_REF: 'sess:', PARENT_REF: 'parent:',
-      nav, work: { doc: { repos: [repo] } }, panelSlug: () => 'b-p1', workRepos: () => [repo], workBoardOf: (_r, b) => b,
+      nav, work: { doc: { repos: [repo] } }, panelSlug: () => 'b-p1',
       isHubRef: x => String(x).startsWith('hub:'), isSessRef: x => String(x).startsWith('sess:'), isParentRef: x => String(x).startsWith('parent:'),
-      isGateRef: x => String(x).startsWith('gate:'), sessIdOfRef: x => x.slice(5), workBetter: () => false,
+      sessIdOfRef: x => x.slice(5),
       parentOfRef: () => ({ key: '#2', hub: 'b-p1', repo }), ...extra,
     };
     return plain(run('workSelected()', sel));
   };
-  const code = src => src.match(/^function workSelected\(\) \{[\s\S]*?^}/m)[0];
-  const my = fs.readFileSync(path.join(__dirname, '..', 'my-work.js'), 'utf8');
-  vm.runInContext([code(my), my.match(/^function workParentSession[\s\S]*?^}/m)[0], my.match(/^function workParentPersona[\s\S]*?^}/m)[0]].join('\n'), ctx);
   // Through the hub's own ref: the row built for the selection keeps what the document said of it.
   const byRow = select({ board: 'b-p1', task: 'hub:hub-p1' });
   assert.strictEqual(byRow.row.persona.name, 'ちくわ');

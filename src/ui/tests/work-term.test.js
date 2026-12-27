@@ -25,7 +25,7 @@ run([
 ].join('\n'), 'decide.js');
 run(cut(read('session-actions.js'), /^const actionButtonHtml = [^\n]*\n[^\n]*\n[^\n]*\n/m), 'session-actions.js');
 run(read('question-card.js'), 'question-card.js');
-// my-work-clean.js is loaded whole (it only defines); the two page helpers it asks of my-work.js and task-view.js are stood in for.
+// my-work-clean.js is loaded whole (it only defines); the two page helpers it asks of my-work-rows.js and task-view.js are stood in for.
 run('const workMerged = r => (r.task ? r.task.prState === "merged" : r.s?.branchPr?.state === "merged"); const prRefNumber = pr => /(\\d+)$/.exec(pr || "")?.[1] || "";', 'page.js');
 run(read('my-work-clean.js'), 'my-work-clean.js');
 run(read('my-work-prompt.js'), 'my-work-prompt.js');
@@ -271,7 +271,7 @@ test('every line over the terminal has all its buttons in one group at its end, 
     assert.ok(count(html, '<button') > 0 && count(group, '<button') === count(html, '<button'), name);
     assert.ok(group.endsWith('</button></span></div>'), name);
   }
-  const css = read('my-work.css');
+  const css = read('work-term.css');
   assert.ok(css.includes('.wk-term-ask :is(.qc-quick, .qc-strip) > .qc-quick-btns { flex-basis: 100%; }'));
 });
 

@@ -1,0 +1,47 @@
+/* ── A hub's status line, the ⋯ menu, a stopped hub, the send box and the detail dialogs (work-term-view.js) ──
+   Some of this markup comes from work-term.js, my-work.js and pr-read.js; it stays here to keep the order of the rules. */
+/* The heading: a hub's status in one line, and the buttons on a row under the title, at its right end, wrapping when the middle is narrow. */
+.wk-hub-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+.wk-head-acts .btn-m3-text { padding: 4px 8px; font-size: 12px; }
+.wk-head-acts .btn-m3-text .material-symbols-outlined { font-size: 16px; }
+/* A worker's ⋯ menu at the right end of the heading's button row: opens under the button, over the terminal. */
+.wk-more { position: relative; display: inline-flex; }
+.wk-more-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; min-width: 200px; display: flex; flex-direction: column; gap: 2px; padding: 4px;
+  border-radius: 10px; background: var(--md-sys-color-surface-container-lowest); border: 1px solid var(--md-sys-color-outline-variant); box-shadow: var(--md-elevation-3);
+}
+.wk-more-menu[hidden] { display: none; }
+.wk-more-item { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--md-sys-color-on-surface);
+  font: inherit; font-size: 12.5px; text-align: left; white-space: nowrap; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.wk-more-item .material-symbols-outlined { font-size: 16px; color: var(--md-sys-color-on-surface-variant); }
+.wk-more-item:hover:not(:disabled) { background: var(--md-sys-color-surface-container-high); }
+.wk-more-item:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+.wk-more-item:disabled { opacity: .55; cursor: not-allowed; }
+/* Over a stopped hub's terminal. */
+.wk-hub-stopped-icon { font-size: 32px; color: var(--md-sys-color-outline); }
+/* The box that sends text into the terminal, and the hub's detail dialog. */
+.wk-send-hint { margin: 0 0 8px; }
+.wk-send-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.wk-send-text { width: 100%; min-height: 40vh; resize: vertical; font: inherit; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; padding: 10px 12px; box-sizing: border-box; background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); border: 1px solid var(--md-sys-color-outline); border-radius: var(--md-shape-corner-sm); }
+.wk-send-text:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
+.wk-send-enter { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.wk-send-key { font-size: 11.5px; }
+
+/* The parent's detail dialog: how far it is, and its children. */
+.wk-overview { display: flex; flex-direction: column; gap: 12px; }
+/* The breakdown sits under the bar, so the bar keeps the dialog's full width. */
+.wk-ov-bar { display: flex; flex-direction: column; gap: 6px; }
+.wk-ov-bar .wk-bar { flex: none; max-width: none; height: 8px; }
+.wk-ov-n { flex: none; font-size: 12.5px; font-weight: 800; }
+.wk-stack-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.wk-stack-list li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.wk-stack-list .base { font-family: var(--font-mono); font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
+.wk-stack-list .seg { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.wk-stack-list .seg.merged { background: var(--md-sys-color-success); }
+.wk-stack-list .seg.done { background: color-mix(in srgb, var(--md-sys-color-success) 45%, var(--md-sys-color-outline-variant)); }
+.wk-stack-list .seg.pr { background: var(--md-sys-color-tertiary); }
+.wk-stack-list .seg.working { background: var(--md-sys-color-primary); }
+.wk-stack-list .seg.not-started { background: var(--md-sys-color-outline-variant); }
+
+/* A parent's overview has no tabs: the flex of the tab strip would show it empty. */
+#tp-tabs[hidden] { display: none; }

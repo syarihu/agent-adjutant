@@ -10,7 +10,7 @@
    it goes away (the view is left, the review list, the board's sidebar, a narrow window, the page unloading) the open panel is told `hide`,
    at once, and it opens again where it was when the strip comes back: what the person had open is `prefs.sidePanel`, which only closing
    a panel (not the strip going away) clears. `sideToolsSync` is the one place that decides it, and is called wherever the view, the list
-   or the board's sidebar can change. Loaded after my-work.js (`bindWidthHandle`, `workTermOn`), and before the panels that register. */
+   or the board's sidebar can change. Loaded after width-handle.js (`bindWidthHandle`) and work-term-draw.js (`workTermOn`), and before the panels that register. */
 
 /* The width moves with the emphasized curves of the M3 motion tokens: decelerating when it opens, accelerating when it closes. */
 const SIDE_OPEN = { duration: 300, easing: 'cubic-bezier(.05, .7, .1, 1)' };

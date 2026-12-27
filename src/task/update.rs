@@ -5,27 +5,58 @@ use super::*;
 use crate::mail::DeliveryOutcome;
 use crate::registry::Context;
 
+/// Something `update` could not do that did not stop it from writing the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateWarning {
+    /// The issue of a task this update started, or whose issue it moved, could not be read: the
+    /// record is kept without it. `why` is what `gh` said.
+    IssueUnread { why: String },
+}
+
+/// What `update` wrote and did.
+#[derive(Debug)]
+pub struct Updated {
+    /// The record as written, or as read with its issue.
+    pub task: Task,
+    /// The hand-over to the hub, when this update queued the task and `hand` was true.
+    pub handed: Option<DeliveryOutcome>,
+    /// What went wrong without stopping it; empty when nothing did.
+    pub warnings: Vec<UpdateWarning>,
+    /// The record's issue is due to be read and has not been: set by `update_checked` only,
+    /// whose caller does the read.
+    pub issue_due: bool,
+}
+
 /// Change a record, and hand it over if `hand` is set and this is the change that queued it.
-pub fn update(
-    ctx: &Context,
-    id: &str,
-    patch: &TaskPatch,
-    hand: bool,
-) -> Result<(Task, Option<DeliveryOutcome>), String> {
-    update_checked(ctx, id, patch, hand, |_| Ok(()))
+/// A change that starts the task, or moves the issue of a started one, also reads the issue
+/// onto the record. The update stands whatever `gh` says.
+pub fn update(ctx: &Context, id: &str, patch: &TaskPatch, hand: bool) -> Result<Updated, String> {
+    let mut updated = update_checked(ctx, id, patch, hand, |_| Ok(()))?;
+    if updated.issue_due {
+        let (task, unread) = read_started_issue(ctx, updated.task);
+        updated.task = task;
+        updated.issue_due = false;
+        if let Some(why) = unread {
+            updated.warnings.push(UpdateWarning::IssueUnread { why });
+        }
+    }
+    Ok(updated)
 }
 
 /// `update`, refusing when `check` says so about the record as it is *under the lock*: a
 /// check made before the lock is taken can pass for two callers at once. The patch is read
 /// before this is called, so a bad value is refused before the lock is taken; under it only
 /// `check` runs and the fields are applied.
+///
+/// It does not read the issue, so that a caller with more to write can do that first: when
+/// `issue_due` is set, the caller must act on it with `read_started_issue`.
 pub fn update_checked(
     ctx: &Context,
     id: &str,
     patch: &TaskPatch,
     hand: bool,
     check: impl FnOnce(&Task) -> Result<(), String>,
-) -> Result<(Task, Option<DeliveryOutcome>), String> {
+) -> Result<Updated, String> {
     // Before the lock, so a refusal takes nothing.
     patch.check()?;
     // Read before the lock too: it asks git. An undo restores the marker it carries instead.
@@ -51,6 +82,7 @@ pub fn update_checked(
         ));
     }
     let was = task.status;
+    let issue_was = issue_to_fetch(&task).map(str::to_string);
 
     if let Some(status) = patch.status {
         task.status = status;
@@ -238,6 +270,11 @@ pub fn update_checked(
     }
     task.updated_at = store::stamp();
     store::save(ctx, &task)?;
+    // Only the write that started the task or moved its issue asks for a read: judged on every
+    // write, an issue `gh` cannot read would make each later one wait on `gh` and fail again.
+    let issue_due = (!matches!(was, Status::Dispatched | Status::Pr)
+        || issue_to_fetch(&task) != issue_was.as_deref())
+        && needs_snapshot(&task).is_some();
     drop(lock);
 
     // A task moved to done after its PR merged would keep the state it was last read with. Read
@@ -263,5 +300,10 @@ pub fn update_checked(
     } else {
         None
     };
-    Ok((task, handed))
+    Ok(Updated {
+        task,
+        handed,
+        warnings: Vec::new(),
+        issue_due,
+    })
 }

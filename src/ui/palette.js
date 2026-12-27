@@ -46,7 +46,7 @@ function paletteEntry({ key, board = null, ref = null, sid = null, row = null, r
   };
 }
 
-/* The order of the candidates. Sessions that wait on the person (the pair my-work.js's WORKS_ON_PERSON names) come first, 確認待ち before
+/* The order of the candidates. Sessions that wait on the person (the pair my-work-rows.js's WORKS_ON_PERSON names) come first, 確認待ち before
    入力待ち (STATE_ORDER), each in the order the work document gives them. The rest follow, repository by repository in the document's order and
    within one by `workRowOrder` (the task's id), which is the order 「いまの仕事」 sorts a group with; its grouping by parent is not copied.
    On a board served alone (no `row`) the rest keep the order of the sessions. The sort is stable, so ties are never reshuffled. */

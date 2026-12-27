@@ -277,7 +277,7 @@ function drawTaskPanelNow() {
   panelLanded = null;
   const keepPanel = !!asked?.keep;
   const landedGate = asked?.gate || null;
-  // On a resident server a terminal asked for on the board is the work view's, beside the board (my-work.js): the panel is not shown for
+  // On a resident server a terminal asked for on the board is the work view's, beside the board (work-term-draw.js): the panel is not shown for
   // it, and only the terminal and what is laid over it are drawn. The panel's own for any other pane, and for a gate, stays.
   if (boardSideOn()) {
     if (panelTerm.term) disposePanelTerminal();

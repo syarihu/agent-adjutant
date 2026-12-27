@@ -1020,7 +1020,7 @@ test('pin buttons centre their icons and reuse the shared glass tokens without a
   const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
   const chatCss = strip(read('persona-chat.css'));
   const boardCss = strip(read('board.css'));
-  const workCss = strip(read('my-work.css'));
+  const workCss = strip(read('my-work-row-html.css'));
   const ruleOf = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .find(m => m[1].replace(/\s+/g, ' ').trim() === selector)?.[2] || '';
 

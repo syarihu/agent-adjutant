@@ -240,7 +240,7 @@ fn fetch_issue_reads_again_and_a_failure_keeps_what_was_kept() {
 }
 
 #[test]
-fn the_board_reads_on_a_click_only_and_takes_no_snapshot_from_a_caller() {
+fn the_state_reads_no_issue_and_no_caller_can_hand_one_in() {
     let fixture = Fixture::new(QUIET);
     let (path, log) = stub_gh(&fixture);
     let id = task_at(&fixture, &path, &format!("{ISSUE}/1"));
@@ -581,4 +581,207 @@ fn fetch_issue_takes_the_title_only_when_asked() {
         &["task", "fetch-issue", "--id", &id, "--take-title", "--json"],
     );
     assert_eq!(shown(&fixture, &id)["title"], "T");
+}
+
+// ── the board starts a task too ──────────────────────────────────────
+
+fn post_json(resident: &Resident, url: &str, body: &serde_json::Value) -> serde_json::Value {
+    let (status, text) = resident.post(url, &body.to_string());
+    assert_eq!(status, 200, "{text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+fn assert_unread(warnings: &serde_json::Value) {
+    assert_eq!(
+        *warnings,
+        serde_json::json!(["could not read the issue: Could not resolve to an issue"]),
+    );
+}
+
+fn update_on_board(resident: &Resident, id: &str, body: serde_json::Value) -> serde_json::Value {
+    post_json(resident, &format!("/b/{SLUG}/api/tasks/{id}"), &body)
+}
+
+#[test]
+fn a_task_started_from_the_board_is_read() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let id = task_at(&fixture, &path, &format!("{ISSUE}/1"));
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+    let start = serde_json::json!({"status": "dispatched", "handOver": false});
+    let answer = update_on_board(&resident, &id, start);
+    assert_eq!(answer["task"]["issueSnapshot"]["title"], "T", "{answer}");
+    assert_eq!(answer["warnings"], serde_json::json!([]), "{answer}");
+    assert_eq!(shown(&fixture, &id)["issueSnapshot"]["body"], "B");
+    assert_eq!(asked(&log), [format!("{ISSUE}/1")]);
+}
+
+#[test]
+fn an_unreadable_issue_is_a_warning_of_the_boards_update_and_is_not_retried() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let id = task_at(&fixture, &path, &format!("{ISSUE}/9"));
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+    let start = serde_json::json!({"status": "dispatched", "handOver": false});
+    let answer = update_on_board(&resident, &id, start);
+    assert_eq!(answer["task"]["status"], "dispatched", "{answer}");
+    assert_unread(&answer["warnings"]);
+    assert_eq!(shown(&fixture, &id)["status"], "dispatched");
+
+    let answer = update_on_board(&resident, &id, serde_json::json!({"note": "x"}));
+    assert_eq!(answer["warnings"], serde_json::json!([]), "{answer}");
+    assert_eq!(asked(&log).len(), 1, "a plain update asked gh again");
+}
+
+#[test]
+fn a_task_created_already_started_is_read_once() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+    let body = format!(r#"{{"body":"b","issueUrl":"{ISSUE}/1","status":"dispatched"}}"#);
+    let (status, made) = post_task(&resident, &body);
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["task"]["issueSnapshot"]["title"], "T", "{made}");
+    assert_eq!(asked(&log), [format!("{ISSUE}/1")]);
+}
+
+// ── linking a session starts a task ──────────────────────────────────
+
+fn link(resident: &Resident, session: &str, body: serde_json::Value) -> serde_json::Value {
+    post_json(resident, &sessions_url(&format!("/{session}/link")), &body)
+}
+
+fn told(worktree: &std::path::Path) -> String {
+    std::fs::read_to_string(worktree.join(".claude").join("adjutant-outbox.md")).unwrap()
+}
+
+#[test]
+fn linking_an_existing_task_reads_its_issue_before_the_worker_is_told() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let running = Sleeper::new();
+    let worktree = session_worktree(&fixture, "try-retry", None, None, running.pid());
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+    // Made from the URL while gh could not answer, so the title is still to be read.
+    std::fs::write(fixture.repo.join("gh-fail"), "").unwrap();
+    let (_, made) = post_task(&resident, &format!(r#"{{"issueUrl":"{ISSUE}/1"}}"#));
+    let id = made["task"]["id"].as_str().unwrap().to_string();
+    std::fs::remove_file(fixture.repo.join("gh-fail")).unwrap();
+
+    let answer = link(
+        &resident,
+        "worker-try-retry",
+        serde_json::json!({"task": id}),
+    );
+    assert_eq!(answer["task"]["issueSnapshot"]["title"], "T", "{answer}");
+    assert!(answer.get("warnings").is_none(), "{answer}");
+    assert_eq!(shown(&fixture, &id)["issueSnapshot"]["body"], "B");
+    assert_eq!(asked(&log).len(), 2);
+    let outbox = told(&worktree);
+    assert!(outbox.contains(&format!("[linked {id}]")), "{outbox}");
+    assert!(!outbox.contains("not read yet"), "{outbox}");
+}
+
+#[test]
+fn an_unreadable_issue_leaves_the_link_and_says_so() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let running = Sleeper::new();
+    let worktree = session_worktree(&fixture, "try-retry", None, None, running.pid());
+    let id = task_at(&fixture, &path, &format!("{ISSUE}/9"));
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+
+    let answer = link(
+        &resident,
+        "worker-try-retry",
+        serde_json::json!({"task": id}),
+    );
+    assert_eq!(answer["task"]["status"], "dispatched", "{answer}");
+    assert_unread(&answer["warnings"]);
+    assert_eq!(asked(&log).len(), 1);
+    let outbox = told(&worktree);
+    assert!(outbox.contains(&format!("[linked {id}]")), "{outbox}");
+}
+
+#[test]
+fn linking_a_task_already_read_does_not_ask_again() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let running = Sleeper::new();
+    session_worktree(&fixture, "try-retry", None, None, running.pid());
+    let id = task_at(&fixture, &path, &format!("{ISSUE}/1"));
+    run_json(
+        &fixture,
+        &path,
+        &["task", "fetch-issue", "--id", &id, "--json"],
+    );
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+
+    let answer = link(
+        &resident,
+        "worker-try-retry",
+        serde_json::json!({"task": id}),
+    );
+    assert!(answer.get("warnings").is_none(), "{answer}");
+    assert_eq!(asked(&log).len(), 1, "an issue already read was read again");
+}
+
+#[test]
+fn linking_a_new_task_with_words_of_its_own_reads_the_issue_once() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let running = Sleeper::new();
+    session_worktree(&fixture, "try-retry", None, None, running.pid());
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+
+    let new = serde_json::json!({"newTask": {"body": "b", "issueUrl": format!("{ISSUE}/1")}});
+    let answer = link(&resident, "worker-try-retry", new);
+    assert_eq!(answer["task"]["issueSnapshot"]["title"], "T", "{answer}");
+    assert_eq!(asked(&log), [format!("{ISSUE}/1")]);
+}
+
+#[test]
+fn linking_a_new_task_from_an_unreadable_url_asks_once_and_warns() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let running = Sleeper::new();
+    session_worktree(&fixture, "try-retry", None, None, running.pid());
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+
+    let new = serde_json::json!({"newTask": {"issueUrl": format!("{ISSUE}/9")}});
+    let answer = link(&resident, "worker-try-retry", new);
+    assert_eq!(answer["task"]["titlePending"], true, "{answer}");
+    assert_unread(&answer["warnings"]);
+    assert_eq!(asked(&log), [format!("{ISSUE}/9")]);
+}
+
+#[test]
+fn a_link_whose_worker_record_cannot_be_written_asks_nothing_and_leaves_the_task() {
+    let fixture = Fixture::new(QUIET);
+    let (path, log) = stub_gh(&fixture);
+    let running = Sleeper::new();
+    let worktree = session_worktree(&fixture, "try-retry", None, None, running.pid());
+    // A directory where the saved session's lock file goes: the relink cannot open it.
+    std::fs::create_dir_all(worktree.join(".claude").join("adjutant-session.lock")).unwrap();
+    let resident = Resident::start_with(&fixture, &[("PATH", &path)]);
+    std::fs::write(fixture.repo.join("gh-fail"), "").unwrap();
+    let (_, made) = post_task(&resident, &format!(r#"{{"issueUrl":"{ISSUE}/1"}}"#));
+    let id = made["task"]["id"].as_str().unwrap().to_string();
+    std::fs::remove_file(fixture.repo.join("gh-fail")).unwrap();
+    let before = shown(&fixture, &id);
+    let asked_before = asked(&log);
+
+    let (status, body) = resident.post(
+        &sessions_url("/worker-try-retry/link"),
+        &serde_json::json!({"task": id}).to_string(),
+    );
+    assert_ne!(status, 200, "{body}");
+    assert!(body.contains("adjutant-session.lock"), "{body}");
+    assert_eq!(asked(&log), asked_before, "a link that failed asked gh");
+    let task = shown(&fixture, &id);
+    assert_eq!(task["status"], before["status"], "{task}");
+    assert_eq!(task["title"], "acme/widget#1", "{task}");
+    assert_eq!(task["titlePending"], true, "{task}");
+    assert!(task.get("issueSnapshot").is_none(), "{task}");
+    assert!(task.get("worktree").is_none(), "{task}");
 }

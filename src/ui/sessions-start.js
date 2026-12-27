@@ -672,6 +672,10 @@ async function submitLink(e) {
       bad = true;
       text += `。hub を起動できませんでした: ${data.hubStartError}`;
     }
+    if (data.warnings?.length) {
+      bad = true;
+      text += `。できなかったことがあります: ${data.warnings.join(' / ')}`;
+    }
     note(line, bad, text + (data.fileIssue ? startedOrHanded(data.hubStarted, data.fileIssue.handed) : ''));
     if (opening === dialogOpening.link) closeDialogById('link-dialog');
     showSessNotice(text, bad);

@@ -104,7 +104,7 @@
   --shadow: var(--md-elevation-1);
 
   --wk-hover: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover), transparent);
-  /* The terminal icon of a session's agent (my-work.css), by its binary. */
+  /* The terminal icon of a session's agent (my-work-row-html.css), by its binary. */
   --wk-agent-claude: #e0703e;
   --wk-agent-codex: #10a37f;
   --wk-agent-gemini: #4c8df6;

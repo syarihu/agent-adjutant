@@ -1,4 +1,4 @@
-/* The groups of 「いまの仕事」 (src/ui/my-work.css, src/ui/tokens.css), run with `node --test`. A group, its heading or its body must
+/* The groups of 「いまの仕事」 (its stylesheets, see my-work-sheets.js, and src/ui/tokens.css), run with `node --test`. A group, its heading or its body must
    not become a scroll container, or the repository heading stops sticking to the top of the list. */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
-const css = strip(fs.readFileSync(path.join(__dirname, '..', 'my-work.css'), 'utf8'));
+const css = strip(require('./my-work-sheets.js'));
 const tokens = strip(fs.readFileSync(path.join(__dirname, '..', 'tokens.css'), 'utf8'));
 
 test('no rule of a .wk-group, .wk-head or .wk-body sets overflow, contain or transform', () => {
@@ -29,7 +29,7 @@ test('a row\'s title is not tinted by its state; the state is told by its icon a
   }
 });
 
-test('tokens.css defines every typescale, motion and state token my-work.css uses', () => {
+test('tokens.css defines every typescale, motion and state token the sheets of 「いまの仕事」 use', () => {
   const used = new Set(css.match(/var\(--md-sys-(typescale|motion|state)-[\w-]+/g)?.map(v => v.slice(4)));
   assert.ok(used.size > 0, 'the tokens are used');
   for (const name of used) assert.match(tokens, new RegExp(`${name}\\s*:`), `${name} is defined in tokens.css`);
