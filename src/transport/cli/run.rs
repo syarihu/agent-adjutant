@@ -146,6 +146,7 @@ fn run_tmux(action: &TmuxAction) -> Result<(), String> {
 fn run_pr(action: &PrAction) -> Result<(), String> {
     match action {
         PrAction::CheckBase(args) => super::pr::check_base(args),
+        PrAction::MergeCheck(args) => super::pr::merge_check(args),
     }
 }
 

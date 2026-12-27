@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+mod check_merge;
 mod check_pr_base;
 mod checkpoint;
 mod codex_usage;
@@ -46,6 +47,7 @@ mod update;
 mod write_brief;
 mod write_checkpoint;
 
+pub use check_merge::*;
 pub use check_pr_base::*;
 pub use checkpoint::*;
 pub use codex_usage::*;

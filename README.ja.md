@@ -215,6 +215,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | `adj task start --id <id> [--worktree …]` | タスクの worker を起動し、レコードも合わせて書き換える。新規、会話の再開、保存した状態からの開始はレコードから決まる。終了コードは、0 が起動、3 が空き枠なし（メモを付けて待ちに戻す）、1 が起動失敗か拒否 |
 | `adj task checkpoint --id <id>` | worker 専用。ボードに頼まれたあと、続きに必要な状態をタスクレコードへ書く（JSON を標準入力から）。そのあとボードがセッションを閉じる |
 | `adj pr check-base --pr <n>` | worker の PR の base が brief の Base branch と違うときに付け替える。できないときは理由を出して exit 1 |
+| `adj pr merge-check --message <name> [--json]` | 受信箱にある `done` や `draft-cleanup` の PR をどうするかを `merge`、`merged`、`worker`、`person`、`pending`、`cleanup`、`draft-clear` のどれかで答える。理由と、調べた head も出す。何も変更しない。答えを出せないときは exit 1 |
 | `adj worktree add [--repo …] [--name …] [--branch …]` | 解決された base から worktree とブランチを作成（`git worktree` の代わりに使用） |
 | `adj worktree add --pr <n\|URL> [--path …]` | 別のPCなどで開かれた PR を引き継ぎ（PR のブランチをチェックアウトし、`origin` の同じ名前を上流にする。worker はブランチ名を指定して push する。fork、マージ済み、クローズ済みの PR は拒否。引き継いだタスクは `merge` や `autopilot` の設定にかかわらず人がマージ） |
 | `adj worktree ls [--repo …] [--json]` | リンクされた worktree（メインチェックアウトを除く）をタスクや削除可能状態とともに一覧表示 |

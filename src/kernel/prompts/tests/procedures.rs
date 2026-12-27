@@ -163,15 +163,19 @@ fn draft_cleanup_requires_the_hubs_own_checks() {
         .find(|s| s.id == "cleanup-one")
         .unwrap();
     let cleanup = flow(hub.text);
+    // The record, the opt-in, the PR being a draft and its head are `adj pr merge-check`'s rows
+    // (`task::check_merge`: `a_draft_without_the_opt_in_is_kept`, `no_or_two_pr_records_are_a_persons`,
+    // `a_draft_is_a_persons`, `a_head_that_differs_anywhere_is_a_persons`).
     for rule in [
+        "adj pr merge-check",
+        "`draft-clear`",
+        "equal to the check's `head`",
+        "successful verify commands matching the brief",
         "pickedUp.cleanupAfterDraft",
         "adj gate show --id",
         "adj gate list --json --strict",
-        "adj task list --strict --worktree",
         "--draft-task",
         ".claude/adjutant-outbox.md",
-        "`isDraft` true",
-        "headRefOid",
         "until seen merged",
     ] {
         assert!(cleanup.contains(rule), "{rule}");

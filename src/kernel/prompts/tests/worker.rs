@@ -474,3 +474,19 @@ fn unpushed_commits_are_looked_for_on_this_branch_only() {
         "{done}"
     );
 }
+
+/// The check lets a rate limit of an unlisted bot through, so a worker must not hold `done` back
+/// for it, and one of a listed bot goes to the person by way of the hub.
+#[test]
+fn a_rate_limit_does_not_keep_done_from_being_sent() {
+    let worker = find("adj-worker").unwrap().raw_content;
+    let done = flow(&section(worker, "## 9. "));
+    for needle in [
+        "a bot that is not in `reviewBots` and answered with one holds nothing",
+        "for one in `reviewBots` send `done` with its line as it is",
+        // Draft cleanup stays stricter.
+        "Giving up, rate limits and missing reviews fail this check",
+    ] {
+        assert!(done.contains(needle), "lacks {needle}: {done}");
+    }
+}

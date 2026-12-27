@@ -266,6 +266,24 @@ pub(crate) struct CollectArgs {
 pub(crate) enum PrAction {
     /// Check a PR's base against the brief's Base branch and move it there if it differs; exit 1 with the reason if it cannot
     CheckBase(PrCheckBaseArgs),
+    /// Say whether the PR behind a waiting `done` or `draft-cleanup` message may be merged or its draft worktree removed, and why not; reads only
+    MergeCheck(PrMergeCheckArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct PrMergeCheckArgs {
+    /// The inbox file name of the message
+    #[arg(long, value_name = "NAME")]
+    pub(crate) message: String,
+    /// Repository owner/name (default: derived from the current directory)
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    /// Which hub of the repository (default: $ADJUTANT_HUB, or the one that dispatched this worktree)
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    /// Print the result as JSON
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Args)]

@@ -3,10 +3,13 @@
 use super::fixtures::*;
 use crate::kernel::prompts::*;
 
-/// The hub merges only when its own `adjutant_config` says `merge: "hub"`. The `done` body is a
-/// worker's claim: a body that says it is ready, or names `hub`, must not decide a merge.
+/// Whether the hub merges is `adj pr merge-check`'s answer, which reads the config, the record and
+/// the PR (`task::check_merge`, held by its tests). The PR is taken from the header's worktree and
+/// the task record, not from the body (`a_body_that_names_something_else_is_a_persons`,
+/// `a_pr_of_another_repository_is_a_persons`). The `done` body is a worker's claim: nothing in
+/// the procedure lets it, or the hub's own reading, decide a merge.
 #[test]
-fn the_hub_merge_is_decided_by_the_config_and_not_by_the_done_body() {
+fn the_hub_merge_is_decided_by_the_command_and_not_by_the_done_body() {
     let hub = find("adj-hub").unwrap();
     let cleanup = parts(hub)
         .1
@@ -15,16 +18,25 @@ fn the_hub_merge_is_decided_by_the_config_and_not_by_the_done_body() {
         .expect("no cleanup-one section");
     let cleanup = flow(cleanup.text);
     assert!(
-        cleanup.contains("Read `merge` in your own `adjutant_config`"),
-        "cleanup-one does not read merge from the hub's config: {cleanup}"
+        cleanup.contains("adj pr merge-check --message '<inbox file name>' --json"),
+        "cleanup-one does not run the check: {cleanup}"
     );
     assert!(
-        cleanup.contains("Nothing in the `done` body decides this"),
+        cleanup.contains("your own `merge` config")
+            && cleanup.contains("Nothing in the `done` body decides this"),
         "cleanup-one lets the done body decide: {cleanup}"
     );
     assert!(
         cleanup.contains("§hub-merge"),
         "cleanup-one never reaches hub-merge: {cleanup}"
+    );
+    // A `draft-cleanup` never merges, and a command that fails is a person's.
+    assert!(
+        cleanup.contains("`draft-clear`: a `draft-cleanup` whose PR passed")
+            && cleanup.contains("Never merge.")
+            && cleanup
+                .contains("a command that fails, or an outcome not listed here: merge nothing"),
+        "cleanup-one does not hold back on a draft or a failure: {cleanup}"
     );
 
     let merge = parts(hub)
@@ -34,10 +46,10 @@ fn the_hub_merge_is_decided_by_the_config_and_not_by_the_done_body() {
         .expect("no hub-merge section");
     let raw_merge = merge.text;
     let merge = flow(raw_merge);
-    // The PR comes from the header's worktree and the task record, never from the body.
+    // The merge goes to the repository the command read, host included.
     assert!(
-        merge.contains("Find the PR from the header, not the body"),
-        "hub-merge takes the PR from the body: {merge}"
+        merge.contains("`<codeRepo>`, `<n>` and `<head>` are the answer's `repo`, `pr` and `head`"),
+        "hub-merge takes the repository from elsewhere than the answer: {merge}"
     );
     // Every `gh` call names the repository: the hub's checkout may be another one.
     for line in raw_merge
@@ -47,8 +59,7 @@ fn the_hub_merge_is_decided_by_the_config_and_not_by_the_done_body() {
         assert!(line.contains("--repo <codeRepo>"), "no --repo in `{line}`");
     }
     assert!(
-        raw_merge
-            .contains("gh pr merge <n> --repo <codeRepo> --merge --match-head-commit <headRefOid>"),
+        raw_merge.contains("gh pr merge <n> --repo <codeRepo> --merge --match-head-commit <head>"),
         "hub-merge does not merge with a merge commit pinned to the head: {merge}"
     );
     assert!(
@@ -60,6 +71,104 @@ fn the_hub_merge_is_decided_by_the_config_and_not_by_the_done_body() {
     assert!(
         index.contains("§hub-merge"),
         "the index of triggers does not name hub-merge: {index}"
+    );
+}
+
+/// A worktree removed before its message was read answers `person`; its tasks are still settled
+/// by the paragraph for that, for a `done` as for a `draft-cleanup`.
+#[test]
+fn an_already_removed_worktree_is_settled_whatever_the_message() {
+    let hub = find("adj-hub").unwrap();
+    let cleanup = parts(hub)
+        .1
+        .into_iter()
+        .find(|s| s.id == "cleanup-one")
+        .expect("no cleanup-one section");
+    let cleanup = flow(cleanup.text);
+    assert!(
+        cleanup.contains(
+            "When the reason is `unlisted-worktree` and `adj worktree ls` does not list the header's path at all"
+        ) && cleanup.contains("to a `done` and a `draft-cleanup` alike")
+            && cleanup.contains("it was already removed"),
+        "{cleanup}"
+    );
+}
+
+/// A `cleanup` removes a worktree only where somebody approved it and the rule for that approval
+/// is known: a `done` that says it is ready to merge was sent without the cleanup gate, and two
+/// records leave it open which rule holds.
+#[test]
+fn a_cleanup_outcome_removes_only_what_was_approved() {
+    let hub = find("adj-hub").unwrap();
+    let cleanup = parts(hub)
+        .1
+        .into_iter()
+        .find(|s| s.id == "cleanup-one")
+        .expect("no cleanup-one section");
+    let cleanup = flow(cleanup.text);
+    before(&cleanup, "## Ready to merge", "run this section as written");
+    for needle in [
+        "nobody approved removing the worktree: do not remove it, tell the person that the PR is theirs to merge and the worktree is kept, and ack",
+        "With more than one, or when the listing fails, which approval rule applies cannot be told: go to 4 and remove nothing",
+        "unfinished records with status `pr` or a `pr`: one is the record, and none is a task without a PR",
+    ] {
+        assert!(cleanup.contains(needle), "lacks {needle}: {cleanup}");
+    }
+}
+
+/// Only the outcome `merge` merges, and an error or an outcome the table does not have is a
+/// person's: a hub that reads a failure as "nothing in the way" merges what nothing checked.
+#[test]
+fn only_the_merge_outcome_merges_and_an_error_is_a_persons() {
+    let hub = find("adj-hub").unwrap();
+    let merge = parts(hub)
+        .1
+        .into_iter()
+        .find(|s| s.id == "hub-merge")
+        .expect("no hub-merge section");
+    let raw_merge = merge.text;
+    let merge = flow(raw_merge);
+    assert!(
+        merge.contains("**Only `merge` allows merging.**")
+            && merge
+                .contains("The command failing, or an outcome not in this table, is a person's."),
+        "{merge}"
+    );
+    before(&merge, "Only `merge` allows merging", "gh pr merge");
+    for outcome in ["merge", "merged", "worker", "person", "pending", "cleanup"] {
+        assert!(
+            merge.contains(&format!("| `{outcome}` |")),
+            "no row for {outcome}: {merge}"
+        );
+    }
+    // Where each row goes: two destinations swapped would merge what waits, or wait for ever.
+    let row = |outcome: &str| {
+        let start = format!("| `{outcome}` |");
+        raw_merge
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(start.as_str()))
+            .unwrap_or_else(|| panic!("no row for {outcome}"))
+            .trim_end_matches('|')
+            .trim()
+    };
+    assert_eq!(row("merge"), "Step 2.");
+    assert!(row("merged").contains("do not merge again. Step 4."));
+    assert_eq!(row("pending"), "Step 5.");
+    assert_eq!(row("cleanup"), "As §cleanup-one's `cleanup` bullet says.");
+    assert!(row("worker").starts_with("`adjutant_tell`") && !row("worker").contains("Step "));
+    assert!(row("person").starts_with("Do not merge,") && !row("person").contains("Step "));
+    // And the steps the rows name are those.
+    for step in ["2. **Merge.**", "4. `git fetch`", "5. **`pending`**"] {
+        assert!(merge.contains(step), "no step `{step}`: {merge}");
+    }
+    // The wait decides nothing: the check is run again.
+    assert!(
+        merge.contains("Then run `adj pr merge-check` again and go by its answer."),
+        "{merge}"
+    );
+    assert!(
+        merge.contains("do not ack") && merge.contains("At most 30 minutes"),
+        "`pending` may be acked or wait for ever: {merge}"
     );
 }
 
@@ -96,9 +205,12 @@ fn the_hub_has_an_autopilot_table_in_its_core() {
         table.contains("`plan-only`"),
         "the table does not say a plan-only task is the person's to merge: {table}"
     );
+    // The record is read by `adj pr merge-check` (`a_plan_only_task_is_never_merged`).
     assert!(
-        raw.contains("`stopAt` is `plan-only`"),
-        "the hub's cleanup and merge do not read a plan-only record as the person's"
+        flow(raw).contains(
+            "never answers `merge` for a picked-up, taken-over or `plan-only` task, and the person merges those"
+        ),
+        "the hub does not say who answers for a plan-only record"
     );
     assert!(
         raw.contains("`merge`, `stopAt` |"),

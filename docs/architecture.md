@@ -99,7 +99,7 @@ fixtures.
   for it (`notify_person` decides where a notification goes). It
   names no task or gate and holds none of their records. It also keeps persona mode (`registry::persona`): the pool of names and icons (the built-in 50, or the images of the machine's `personaDir` folder with its `personas.json`, read in one place by `kernel::config::persona_dir`), the one record of the machine that says whether the mode is on and which pool item each owner holds, and its operations (`read_personas`, `ensure_personas`, `release_persona`, `rekey_persona`, `retain_personas`, `set_personas_enabled`, and in `record.rs`: `task_persona_records`, `task_persona_record`, `persona_record_keys`). Owners are opaque strings built by callers (`task:<board slug>/<id>`, `hub:<slug>`, `worker:<hex>` kept in a taskless worker's saved session as `personaKey`), never a worktree path, so a name follows the work. The record is the machine's and not a hub's, so these take a state root, as `others` does. A record that cannot be read is an error and is never rewritten, and a pool that cannot be read assigns nothing and drops nothing. `choose_role` writes the board's choice of an agent for a role, under a lock and by rename, refusing what a start would refuse. `session_program` is the one order for what program a session runs (its ledger row, then its record, then its saved session), which the board, the wake, `gate open` and `adj review-engine` use, and `procedure_program` picks the session a procedure is being read in, for its dialect.
 - `mail`: inbox (worker to hub), outbox (hub to worker), delivery and wake, `pending`, `ack`,
-  `list_hubs`, and `read_screen` (reading an agent's screen before typing into it). A message may carry
+  `list_hubs`, `peek` (a waiting message for a command that checks it, which does not mark it read), and `read_screen` (reading an agent's screen before typing into it). A message may carry
   extra headers a program reads back by name (`send_tagged`, `Entry::tags`); a key is lowercase words and
   never one of the core headers, and a value is one line, so a body cannot forge one. The `watch` kind
   uses `watch-repo` and `watch-ask` (`query` or `candidates`) and wakes the hub like any actionable kind. A message to a
@@ -108,7 +108,7 @@ fixtures.
   It also keeps the exchange log of a hub and its workers (`log_exchange`, `read_exchange`, `sweep_exchanges`), which view an entry belongs to (`exchange_channel`), and the operations that write to it: `deliver_from_worker`, `tell_from_hub` (`adj tell`; gate answers and link notices use `deliver_to_worker` and are not logged), `ack_with_line`, `log_hand_over` (from `lifecycle::worker::start_and_hand_over`) and `enter_phase` (`adj phase --set`). The `adj hook` receiver runs `sweep_exchanges` on the events the conversation logs are swept on, since the registry may not name `mail`.
 - `task`: task records, one file per task, and their operations (`create`, `update`, `edit`,
   `remove`, `get`, `list`, `next`, `hand_over`, `refresh`, `write_brief`, ...), plus the GitHub
-  reads behind them, and `check_pr_base`, which moves a worktree's PR onto its brief's Base branch, and `collect`, which collects the Dashboard's and a parent task's rows from the github-family task sources. For a self-review round, `pick_review_engine` decides who reads the diff and `reviewer_in_force` whose choice it goes by: the running worker's or the current settings'. It does not wake or type into a terminal itself; it hands a message to `mail`.
+  reads behind them, and `check_pr_base`, which moves a worktree's PR onto its brief's Base branch, and `check_merge` (`adj pr merge-check`), which reads a waiting `done` or `draft-cleanup` message, the task record and the PR and answers, with typed reasons, whether the PR may be merged or the draft's worktree removed (anything it cannot read is a person's, and the draft's verdict type cannot say merge), and `collect`, which collects the Dashboard's and a parent task's rows from the github-family task sources. For a self-review round, `pick_review_engine` decides who reads the diff and `reviewer_in_force` whose choice it goes by: the running worker's or the current settings'. It does not wake or type into a terminal itself; it hands a message to `mail`.
   A started task's issue is read onto its record by the operation that started it or moved its issue
   (`create` and `update`, after the write, or a caller of `create_unread`, `update_checked` or
   `update_choosing_status`, such as `lifecycle::worker::link`, with `read_started_issue`), and a
@@ -120,8 +120,8 @@ fixtures.
   answered. `task::check_plan_steps` is the one check of its steps, shared with the gate's content check.
   A record's `pickedUp` (optional; `issueUpdatedAt` and the opt-in `cleanupAfterDraft` snapshot) marks a task the watch took up on its own.
   Automatic cleanup uses a separate `draft-cleanup` message so an older hub cannot interpret
-  it as an approved `done`. The hub checks the PR and records before calling `adj worktree rm`
-  with `--draft-task`. This mode checks the task and open gates across hubs. It holds an exclusive
+  it as an approved `done`. `adj pr merge-check` checks the PR and records, and the hub the gates
+  and the outbox, before the hub calls `adj worktree rm` with `--draft-task`. This mode checks the task and open gates across hubs. It holds an exclusive
   lock on the worktree directory from the empty-outbox check through removal. Delivery takes
   a shared lock before appending so a message either prevents cleanup or fails to send.
   Both release the lock with an explicit unlock, not only by closing the directory: the lock
