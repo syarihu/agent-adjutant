@@ -1,12 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{string_key, text_param};
-
-/// How long a read may run before it is said to have hung: `OTHERS_HUNG_SECS` of the page.
-const HUNG_SECS: i64 = 1800;
-
-/// The states in which a PR waits on the person: what `OTHERS_LIVE` is on the page.
-const WAITING_ON_YOU: [&str; 4] = ["requested", "ai-reading", "ai-ready", "pushed"];
+use crate::others::{ReadStage, State};
 
 pub(super) fn definition() -> Value {
     json!({
@@ -34,24 +29,13 @@ fn ai_of(rec: &Value, now: Option<i64>) -> Value {
     let Some(ai) = rec.get("ai").filter(|a| a.is_object()) else {
         return json!({ "stage": "none" });
     };
-    let stage = match (ai["status"].as_str(), ai["stale"].as_bool()) {
-        (Some("queued"), _) => "queued",
-        // As the page tells it (`OTHERS_HUNG_SECS`): a reader started over 30 minutes ago and not done has most likely hung. The stamps
-        // are fixed-width UTC, so they compare as text.
-        (Some("running"), _) => match (ai["launchedAt"].as_str(), now) {
-            (Some(at), Some(now))
-                if at < crate::infra::clock::utc_stamp(now - HUNG_SECS).as_str() =>
-            {
-                "hung"
-            }
-            _ => "running",
-        },
-        (Some("ready"), Some(true)) => "stale",
-        (Some("ready"), _) => "ready",
-        (Some("failed"), _) => "failed",
-        _ => "none",
-    };
-    let mut out = json!({ "stage": stage });
+    let stage = ReadStage::of(
+        ai["status"].as_str().unwrap_or(""),
+        ai["stale"].as_bool() == Some(true),
+        ai["launchedAt"].as_str(),
+        now,
+    );
+    let mut out = json!({ "stage": stage.as_str() });
     for key in ["counts", "sha", "launchedAt", "finishedAt", "mode", "error"] {
         if !ai[key].is_null() {
             out[key] = ai[key].clone();
@@ -69,10 +53,16 @@ fn reviews_of(doc: &Value, repo: Option<&str>) -> Result<Value, String> {
         .as_array()
         .ok_or("the resident's answer has no list of records")?;
     let now = doc["now"].as_i64();
-    let state = |r: &Value| r["state"].as_str().unwrap_or("").to_string();
+    // Not `unwrap_or_default`: the default state is `Requested`, which would list a record with no
+    // readable state.
+    let state = |r: &Value| match &r["state"] {
+        // Only a string: serde would also read `{"done": null}` as a state.
+        name @ Value::String(_) => serde_json::from_value(name.clone()).unwrap_or(State::Unknown),
+        _ => State::Unknown,
+    };
     let mut requests: Vec<Value> = records
         .iter()
-        .filter(|r| WAITING_ON_YOU.contains(&state(r).as_str()))
+        .filter(|r| state(r).waits_on_person())
         .filter(|r| {
             repo.is_none_or(|w| {
                 r["repo"]
@@ -114,13 +104,13 @@ fn reviews_of(doc: &Value, repo: Option<&str>) -> Result<Value, String> {
         };
         key(a).cmp(&key(b))
     });
-    let count = |want: &str| records.iter().filter(|r| state(r) == want).count();
+    let count = |want: State| records.iter().filter(|r| state(r) == want).count();
     Ok(json!({
         "now": doc["now"],
         "lastSync": doc["lastSync"],
         "requests": requests,
-        "waitingOnAuthor": count("waiting-on-author"),
-        "done": count("done"),
+        "waitingOnAuthor": count(State::WaitingOnAuthor),
+        "done": count(State::Done),
     }))
 }
 
@@ -217,6 +207,48 @@ mod tests {
             ["hung", "running", "running"]
         );
         assert_eq!(out["requests"][0]["ai"]["launchedAt"], at(1801));
+    }
+
+    #[test]
+    fn a_record_with_no_state_this_binary_knows_is_not_listed() {
+        let mut missing = rec("a/x#1", "A/X", "requested", json!({}));
+        missing.as_object_mut().unwrap().remove("state");
+        let doc = json!({"records": [
+            missing,
+            rec("a/x#2", "A/X", "requested", json!({"state": null})),
+            rec("a/x#3", "A/X", "requested", json!({"state": 7})),
+            rec("a/x#4", "A/X", "a-later-state", json!({})),
+            // The other shape serde takes for a variant with no data: not a string, so not a state.
+            rec("a/x#5", "A/X", "requested", json!({"state": {"requested": null}})),
+            rec("a/x#6", "A/X", "requested", json!({"state": {"done": null}})),
+        ]});
+        let out = reviews_of(&doc, None).unwrap();
+        assert_eq!(out["requests"], json!([]));
+        assert_eq!(
+            (out["waitingOnAuthor"].as_u64(), out["done"].as_u64()),
+            (Some(0), Some(0))
+        );
+    }
+
+    #[test]
+    fn a_running_read_with_no_time_now_is_not_hung() {
+        let doc = json!({"records": [
+            rec("a/x#1", "A/X", "ai-reading", json!({"ai": {"status": "running", "launchedAt": "20000101T000000Z"}})),
+        ]});
+        let out = reviews_of(&doc, None).unwrap();
+        assert_eq!(out["requests"][0]["ai"]["stage"], "running");
+    }
+
+    #[test]
+    fn an_odd_field_the_list_does_not_read_leaves_the_stage_as_it_is() {
+        let doc = json!({"records": [
+            rec("a/x#1", "A/X", "ai-ready", json!({"ai": {"status": "ready", "sha": "s", "pid": "x"}})),
+        ]});
+        let out = reviews_of(&doc, None).unwrap();
+        assert_eq!(
+            out["requests"][0]["ai"],
+            json!({"stage": "ready", "sha": "s"})
+        );
     }
 
     #[test]

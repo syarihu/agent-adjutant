@@ -2248,3 +2248,66 @@ fn a_read_through_passing_check_read_leaves_state_untouched_and_is_collected() {
     assert_eq!(status_of(&root, 1), "ready");
     assert!(read_path.exists());
 }
+
+// ── a reader's word to the hub ───────────────────────────────────────
+
+fn say_as(
+    root: &Path,
+    session: &str,
+    body: impl FnOnce() -> Result<String, String>,
+) -> Result<Said, SayError> {
+    let pr = others::pr_of("acme/widget#1").unwrap();
+    let word = Word {
+        kind: "report".to_string(),
+        subject: " s ".to_string(),
+    };
+    say(root, &pr, session, word, body)
+}
+
+/// A record of PR 1 whose read is `status` under `session`.
+fn read_under(root: &Path, status: &str, session: Option<&str>) {
+    put(root, 1, Some(status), "20261001T000000Z");
+    let path = root.join("others/acme~widget~1.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    if let Some(session) = session {
+        v["ai"]["sessionId"] = json!(session);
+    }
+    std::fs::write(&path, v.to_string()).unwrap();
+}
+
+#[test]
+fn the_reader_the_record_names_may_speak_whatever_its_read_came_to() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    for status in ["running", "ready", "failed"] {
+        read_under(&root, status, Some("sid-a"));
+        let said = say_as(&root, "sid-a", || Ok("b".to_string())).unwrap();
+        let text = std::fs::read_to_string(&said.delivery.path).unwrap();
+        assert!(
+            text.contains("Pull request: acme/widget#1\nReader session: sid-a\n\nb"),
+            "{status}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_reader_the_record_does_not_name_writes_nothing() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    let say_refused = || {
+        say_as(&root, "sid-a", || {
+            panic!("the body of a refused word was read")
+        })
+    };
+    assert_eq!(say_refused(), Err(SayError::NotCurrent));
+    // Asked for again: queued, with no session.
+    read_under(&root, "queued", None);
+    assert_eq!(say_refused(), Err(SayError::NotCurrent));
+    read_under(&root, "running", Some("sid-b"));
+    assert_eq!(say_refused(), Err(SayError::NotCurrent));
+    put(&root, 1, None, "20261001T000000Z");
+    assert_eq!(say_refused(), Err(SayError::NotCurrent));
+    std::fs::write(root.join("others/acme~widget~1.json"), "not json").unwrap();
+    assert!(matches!(say_refused(), Err(SayError::Failed(_))));
+    assert!(!root.join("inbox").exists());
+}

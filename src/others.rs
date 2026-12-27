@@ -22,6 +22,7 @@ mod open_reader;
 mod pr_of;
 mod push_pending;
 mod read_context;
+mod read_stage;
 mod read_through;
 mod read_through_get;
 mod reader_dir;
@@ -51,6 +52,7 @@ pub use open_reader::*;
 pub use pr_of::*;
 pub use push_pending::*;
 pub use read_context::*;
+pub use read_stage::*;
 #[cfg(test)]
 pub(crate) use read_through::{Category, Outcome as ReadOutcome};
 pub use read_through::{MAX_READ_BYTES, Side};

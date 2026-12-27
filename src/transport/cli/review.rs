@@ -192,46 +192,30 @@ pub fn review_submit(args: &ReviewSubmitArgs) -> Result<(), String> {
 pub fn review_say(args: &ReviewSayArgs) -> Result<(), String> {
     let pr = pr_named(&args.pr)?;
     let root = registry::state_root(None);
-    let ctx = registry::review_context(&root)?;
     let session = std::env::var(REVIEW_SESSION_ENV)
         .ok()
         .filter(|session| !session.trim().is_empty());
-    // Only a reader speaks here: a person has `adj send`. The reader is the one the record is
-    // waiting for, and no other may speak for this PR.
+    // Only a reader speaks here: a person has `adj send`. Refused before stdin is read.
     let Some(session) = session.as_deref() else {
         return Err(
             "only a reader can say something this way (ADJUTANT_REVIEW_SESSION is not set); to write to the hub yourself use adj send --hub @review".to_string(),
         );
     };
-    {
-        let id = others::pr_id(&pr);
-        let current = others::list(&root)
-            .into_iter()
-            .find(|r| r.id == id)
-            .and_then(|r| r.ai)
-            .and_then(|ai| ai.session_id);
-        if current.as_deref() != Some(session) {
-            return Err(
-                "this reader is not the one running this read (it was asked for again, or it is over); nothing was written".to_string(),
-            );
-        }
-    }
-    let body = super::stdin::dash_is_stdin(&args.body)?;
-    let message = crate::mail::Message {
-        from: format!("adjutant-read-{}", others::reader_stem(&pr)),
-        worktree: None,
+    let word = lifecycle::review::Word {
         kind: args.kind.clone(),
-        subject: args.subject.trim().to_string(),
-        body: format!(
-            "Pull request: {}\nReader session: {}\n\n{}",
-            others::pr_id(&pr),
-            session,
-            body
-        ),
+        subject: args.subject.clone(),
     };
-    let outcome = crate::mail::deliver_to_hub_with_wake(&ctx, &message, true, None)?;
-    println!("told {}: {}", ctx.repo.hub_name, outcome.path.display());
-    Ok(())
+    let body = || super::stdin::dash_is_stdin(&args.body);
+    match lifecycle::review::say(&root, &pr, session, word, body) {
+        Ok(said) => {
+            println!("told {}: {}", said.hub_name, said.delivery.path.display());
+            Ok(())
+        }
+        Err(lifecycle::review::SayError::NotCurrent) => Err(
+            "this reader is not the one the record of this pull request names (the read may have been asked for again); nothing was written".to_string(),
+        ),
+        Err(lifecycle::review::SayError::Failed(why)) => Err(why),
+    }
 }
 
 pub fn review_fail(args: &ReviewFailArgs) -> Result<(), String> {

@@ -781,7 +781,10 @@ fn only_the_reader_the_record_names_may_speak_for_its_pr() {
     };
     let out = say("sid-old");
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not the one running this read"));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("not the one the record of this pull request names")
+    );
     assert!(!fixture.state.join("inbox").exists());
     assert!(say("sid-a").status.success());
     assert!(fixture.state.join("inbox/review").is_dir());
