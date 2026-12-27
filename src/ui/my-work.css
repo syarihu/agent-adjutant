@@ -35,7 +35,7 @@ body.view-work .tp-head-btns [data-tp-place] { display: none; }
 
 /* ── The terminal beside the board ──
    On a resident server a card's terminal is this view's middle, shown in the board view as a sidebar (body.board-side, set by
-   syncBoardSide in my-work.js). The board keeps what the sidebar leaves, as wide as the person made it (--board-side-w) but never
+   syncBoardSide in work-term-draw.js). The board keeps what the sidebar leaves, as wide as the person made it (--board-side-w) but never
    so wide that the board has less than 320px; its edge is the handle for the width, and the button at its top right closes it. */
 .board-side-resize, .board-side-close { display: none; }
 body.board-side main { display: flex; }
@@ -607,7 +607,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-term-sub { font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); font-family: var(--font-mono); overflow-wrap: anywhere; }
 /* The 拾った pill leads the sub line, which is mono: the pill keeps the page's own font and a gap from the text after it. */
 .wk-term-sub .m3-pill { font-family: var(--font-sans); margin-right: 6px; vertical-align: middle; }
-/* A session's heading in 「いまの仕事」 (my-work.js workTermHeadHtml) is two rows. The first: the persona's icon, the title with the line
+/* A session's heading in 「いまの仕事」 (work-term-head.js workTermHeadHtml) is two rows. The first: the persona's icon, the title with the line
    under it (the name, the state, 拾った, the Issue and PR chips, a hub's status), and the switch between the terminal and the persona chat
    at its right end. The second, under a rule: the mono line (the repository, the branch, the agent, the task id), cut to one line, and the
    buttons at its right end, wrapping under it when the middle is narrow. */

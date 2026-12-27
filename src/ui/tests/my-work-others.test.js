@@ -11,6 +11,8 @@ for (const file of ['util.js', 'my-work-seen.js', 'my-work-others.js', 'pr-read.
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
 }
 const plain = x => JSON.parse(JSON.stringify(x));
+// The 「タスク」 list's markup, whose read-all button the 「レビュー」 list uses too; it only defines.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'my-work-row-html.js'), 'utf8'), ctx, { filename: 'my-work-row-html.js' });
 const othersWaiting = vm.runInContext('othersWaiting', ctx);
 const { othersItems, othersActedAt, othersSeenClass, othersNewIds, othersSize, othersStale, othersSyncWords, othersHubStopText, othersGroups, othersRepoChips,
   othersEffectiveRepo, othersStateLine, othersStateOf, othersHubView, othersSig, othersOutOfReview, othersRequestedLabel, othersAiView,
@@ -442,7 +444,6 @@ function listOf(doc, { repo = '', stage = '', marks = {}, hub = '', hideDone } =
   const cut = (src, re) => { const m = src.match(re); assert.ok(m); return m[0]; };
   Object.assign(ctx, { others: { doc, error: null }, prefs: { othersRepo: repo, othersStage: stage, othersHideDone: hideDone, useReviews: true, reviewsOff: [] }, othersHiddenBy: () => undefined, currentOrg: () => 'acme', othersMarks: () => marks, othersNowEst: () => T0 + 60,
     othersSyncButtonHtml: () => '<sync>', othersHubHtml: () => hub, othersNotes: () => [], othersRowHtml: () => '<row>', othersInOrg: () => doc?.records || [] });
-  vm.runInContext(cut(read('my-work.js'), /^function workReadAllButtonHtml[\s\S]*?^}/m), ctx);
   vm.runInContext(cut(read('my-work-others-view.js'), /^function othersListHtml[\s\S]*?^}/m), ctx);
   return ctx.othersListHtml();
 }

@@ -208,7 +208,7 @@ test('a sync that left the selected organisation out is told apart from one that
   // An older binary keeps `skipped` and rewrites `owners`: searched since.
   assert.strictEqual(skipped({ at, owners: ['acme', 'beta'], skipped: ['beta'] }, 'beta'), false);
 
-  run(ctx, [fnOf('my-work.js', 'reviewMiddleKind'), fnOf('my-work.js', 'reviewMiddleEmptyHtml'), fnOf('my-work-others-view.js', 'othersNotes')].join('\n') + 'var others = { syncError: null };');
+  run(ctx, [read('work-term-head.js'), fnOf('my-work-others-view.js', 'othersNotes')].join('\n') + 'var others = { syncError: null };');
   const doc = JSON.stringify({ records: [], lastSync: { ...skippedSync, complete: true } });
   assert.strictEqual(run(ctx, `reviewMiddleKind(${doc}, null, true)`), 'skipped');
   assert.ok(!run(ctx, "reviewMiddleEmptyHtml('skipped')").includes('ありません'));

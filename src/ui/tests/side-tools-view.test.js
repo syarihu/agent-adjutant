@@ -159,7 +159,7 @@ test('a panel that closes itself while it is being shown is not animated open ov
 });
 
 test('the session of a worktree with no process reaches the panels', () => {
-  const my = read('my-work.js');
+  const my = read('work-term-draw.js');
   assert.ok(my.includes('sideToolsSync(sideSelOf(task, ds || free));'));
   assert.match(read('side-tools-view.js'), /isSessRef\(nav\.task\) \? sessOfRef\(nav\.task\) : null/);
 });

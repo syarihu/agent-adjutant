@@ -498,7 +498,7 @@ test('the hub note is not offered for a PR that is done, and what a running hub 
 });
 
 test('pressing the heading\'s 下読み button opens the dialog from the terminal beside the board too, only while that sidebar is on, and closing the sidebar closes it', () => {
-  const myWork = read('my-work.js');
+  const draw = read('work-term-draw.js');
   const calls = [];
   let listener = null;
   const dlg = {
@@ -520,11 +520,11 @@ test('pressing the heading\'s 下読み button opens the dialog from the termina
   });
   const run = code => vm.runInContext(code, c);
   vm.runInContext(cut(read('core.js'), /^const isTaskRef = .*$/m), c);
-  vm.runInContext(cut(myWork, /^const boardSideRef = .*$/m), c);
-  vm.runInContext(cut(myWork, /^const boardSideOn = [\s\S]*?;\n/m), c);
-  vm.runInContext(cut(myWork, /^const workTermOn = .*$/m), c);
+  vm.runInContext(cut(draw, /^const boardSideRef = .*$/m), c);
+  vm.runInContext(cut(draw, /^const boardSideOn = [\s\S]*?;\n/m), c);
+  vm.runInContext(cut(draw, /^const workTermOn = .*$/m), c);
   vm.runInContext('let boardSideShown = false;', c);
-  vm.runInContext(fnSrc(myWork, 'syncBoardSide'), c);
+  vm.runInContext(fnSrc(draw, 'syncBoardSide'), c);
   const view = read('task-read-view.js');
   vm.runInContext(cut(view, /^const taskReadActive = .*$/m), c);
   vm.runInContext(cut(view, /^const taskReadTaskOf = .*$/m), c);

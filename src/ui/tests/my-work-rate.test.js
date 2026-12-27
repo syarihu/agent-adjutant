@@ -1,6 +1,5 @@
 /* The rate-limit rows under the list column (workRateHtml in src/ui/my-work-rate.js), run with `node --test`.
-   my-work-rate.js only defines, so it is loaded whole alongside util.js. my-work.js draws into the page as it loads, so only
-   `workPercent` is cut out of it. */
+   my-work-rate.js and my-work-row-html.js (`workPercent`) only define, so they are loaded whole alongside util.js. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -8,16 +7,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
-const myWork = read('my-work.js');
-const cut = re => {
-  const m = myWork.match(re);
-  assert.ok(m, `not found: ${re}`);
-  return m[0];
-};
-
 const ctx = vm.createContext({});
 vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
-vm.runInContext(cut(/^const workPercent = [^\n]*;/m), ctx, { filename: 'my-work.js' });
+vm.runInContext(read('my-work-row-html.js'), ctx, { filename: 'my-work-row-html.js' });
 vm.runInContext(read('my-work-rate.js'), ctx, { filename: 'my-work-rate.js' });
 const { workRateHtml } = ctx;
 

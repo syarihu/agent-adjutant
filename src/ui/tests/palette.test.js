@@ -1,5 +1,5 @@
 /* The session search's candidates and matching (src/ui/palette.js), run with `node --test`. Only its pure first half is
-   loaded; the page's own helpers it reads come from util.js and sessions.js, the rest is stubbed. */
+   loaded; the page's own helpers it reads come from util.js, sessions.js and my-work-rows.js, the rest is stubbed. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -13,16 +13,15 @@ assert.ok(pure.includes('function paletteFilter'), 'the marker moved');
 const state0 = { now: 1000, hubs: [], sessions: [], tasks: [], parents: [], repo: 'acme/app' };
 const ctx = vm.createContext({
   navigator: { platform: '' }, state: state0, BASE: '', scopeAll: () => false,
-  WORK_LISTED: ['waiting', 'permission', 'working', 'idle', 'unknown', 'done', 'failed', 'stopped', 'restarting'],
-  // The work document's rows: each repo's rows as they come, in order (the page's own flattening is tested with my-work.js).
-  workRows: doc => (doc?.repos || []).flatMap(repo => (repo.rows || []).map(r => ({
-    key: `${r.board}/${r.task ? r.task.id : 'sess:' + r.session.id}`, board: r.board, ref: r.task ? r.task.id : 'sess:' + r.session.id,
-    repo, nwo: repo.nwo, s: r.session, st: r.session.state, data: { now: 1, hubs: repo.hubs || [], sessions: [] }, task: r.task || null, hubSlug: r.board,
-  }))),
   // The page's rule (org.js): an organisation the page does not list is shown under every selection.
   orgInScope: (scope, nwo) => scope.current == null || !scope.known.has(nwo.split('/')[0]) || nwo.split('/')[0] === scope.current,
 });
-vm.runInContext(read('my-work.js').match(/^function workRowOrder[\s\S]*?^}/m)[0], ctx);
+vm.runInContext(read('my-work-rows.js'), ctx, { filename: 'my-work-rows.js' });
+// The work document's rows: each repo's rows as they come, in order (the page's own flattening is tested with my-work-rows.js).
+ctx.workRows = doc => (doc?.repos || []).flatMap(repo => (repo.rows || []).map(r => ({
+  key: `${r.board}/${r.task ? r.task.id : 'sess:' + r.session.id}`, board: r.board, ref: r.task ? r.task.id : 'sess:' + r.session.id,
+  repo, nwo: repo.nwo, s: r.session, st: r.session.state, data: { now: 1, hubs: repo.hubs || [], sessions: [] }, task: r.task || null, hubSlug: r.board,
+})));
 for (const f of ['util.js', 'sessions.js']) vm.runInContext(read(f), ctx, { filename: f });
 vm.runInContext(pure, ctx, { filename: 'palette.js' });
 const { paletteEntries, paletteFilter, isPaletteShortcut, paletteShortcutHint, paletteStatusText, paletteActiveKey, paletteUnreadRepos } = ctx;
