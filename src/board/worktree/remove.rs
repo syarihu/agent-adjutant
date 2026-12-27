@@ -698,4 +698,118 @@ mod tests {
         assert!(reason.contains(&format!("pid {pid}")), "{reason}");
         assert!(reason.contains("already exited"), "{reason}");
     }
+
+    /// Clean up a worktree on a pushed, unmerged branch whose one task is `dispatched` when it is
+    /// listed and `change`d by the time it is finished: the remove hook runs between the two.
+    /// Returns (finished, kept, status afterwards).
+    fn clean_up_while(
+        board: bool,
+        draft_opt_in: bool,
+        change: impl FnOnce(&mut task::Task),
+    ) -> (bool, bool, task::Status) {
+        let (_sandbox, _origin, main, ctx) = setup_test_repo();
+        let parent = tempfile::tempdir().unwrap();
+        let path = clean_worktree(main.path(), parent.path(), "meanwhile");
+        run_git(&["commit", "--allow-empty", "-m", "feature commit"], &path);
+        run_git(&["push", "-u", "origin", "meanwhile"], &path);
+
+        let picked_up = draft_opt_in.then(|| {
+            Box::new(task::PickedUpNew {
+                cleanup_after_draft: true,
+                issue_updated_at: String::new(),
+                issue: task::PickedUpIssue {
+                    title: "Draft".into(),
+                    ..Default::default()
+                },
+            })
+        });
+        let new_task = task::NewTask {
+            title: Some("Task".into()),
+            // Only a picked-up task needs one: on any other, `create` asks `gh` for the issue.
+            issue_url: draft_opt_in.then(|| "https://github.com/acme/widget/issues/12".into()),
+            worktree: Some(path.to_string_lossy().into_owned()),
+            base: Some("origin/main".into()),
+            status: task::Status::Dispatched,
+            picked_up,
+            ..Default::default()
+        };
+        let mut record = task::create(&ctx, new_task, false).unwrap().task;
+        let id = record.id.clone();
+
+        change(&mut record);
+        let staged = parent.path().join("staged.json");
+        std::fs::write(&staged, serde_json::to_string(&record).unwrap()).unwrap();
+        let stored = ctx
+            .state
+            .join("tasks")
+            .join(&ctx.repo.slug)
+            .join(format!("{id}.json"));
+        assert!(stored.is_file());
+        let config_path = std::env::var("ADJUTANT_CONFIG").unwrap();
+        let mut config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+        config["repos"]["acme/widget"]["onWorktreeRemove"] =
+            serde_json::json!([format!("cp '{}' '{}'", staged.display(), stored.display())]);
+        std::fs::write(&config_path, config.to_string()).unwrap();
+
+        let execution = clean_up_worktree(
+            &ctx,
+            &ctx.settings,
+            &path.to_string_lossy(),
+            Some("meanwhile".into()),
+            Some("origin/main".into()),
+            CleanUpRequest {
+                force: false,
+                confirm: None,
+            },
+            if board {
+                CleanUpPolicy::Board
+            } else {
+                CleanUpPolicy::WorktreeRm
+            },
+        )
+        .unwrap();
+        let CleanUpExecution::Removed(res) = execution else {
+            panic!("expected removal");
+        };
+        assert!(res.hooks.iter().all(|h| h.result.is_ok()));
+        assert_eq!(res.hooks.len(), 1);
+        assert!(res.task_errors.is_empty(), "{:?}", res.task_errors);
+        let after = task::get(&ctx.state, &ctx.repo.slug, &id).unwrap();
+        (
+            res.tasks.contains(&id),
+            res.kept_tasks.contains(&id),
+            after.status,
+        )
+    }
+
+    fn opened_pr(task: &mut task::Task) {
+        task.status = task::Status::Pr;
+        task.pr = Some("https://github.com/acme/widget/pull/42".into());
+    }
+
+    #[test]
+    fn a_pr_opened_during_removal_keeps_the_task_unmerged() {
+        let outcome = clean_up_while(false, false, opened_pr);
+        assert_eq!(outcome, (false, true, task::Status::Pr));
+    }
+
+    #[test]
+    fn the_board_keeps_an_opted_in_draft_opened_during_removal() {
+        let outcome = clean_up_while(true, true, opened_pr);
+        assert_eq!(outcome, (false, true, task::Status::Pr));
+    }
+
+    #[test]
+    fn the_board_finishes_a_plain_pr_task_opened_during_removal() {
+        // No PR URL: finishing a task that has one asks `gh` how the PR stands.
+        let outcome = clean_up_while(true, false, |t| t.status = task::Status::Pr);
+        assert_eq!(outcome, (true, false, task::Status::Done));
+    }
+
+    #[test]
+    fn a_task_cancelled_during_removal_stays_cancelled() {
+        let outcome = clean_up_while(false, false, |t| t.status = task::Status::Cancelled);
+        assert_eq!(outcome, (false, false, task::Status::Cancelled));
+    }
 }
