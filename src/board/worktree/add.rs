@@ -175,7 +175,8 @@ pub fn add(ctx: &Context, request: AddRequest) -> Result<AddOutcome, String> {
                 .to_string()
         }
     };
-    let resolved_base = crate::jules::decide_base(&ctx.repo.main, &ctx.repo.nwo, &candidate_base)?;
+    let resolved_base =
+        crate::kernel::base_branch::decide_base(&ctx.repo.main, &ctx.repo.nwo, &candidate_base)?;
     refuse_unfinished_origin_branch(&ctx.repo.main, &branch, &resolved_base)?;
 
     let add_out = crate::infra::git::git(

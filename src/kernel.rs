@@ -3,6 +3,7 @@
 
 pub mod agent_hooks;
 pub mod agents;
+pub mod base_branch;
 pub mod brief;
 pub mod config;
 pub mod identity;
