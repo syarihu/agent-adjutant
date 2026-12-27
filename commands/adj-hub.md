@@ -22,7 +22,7 @@ the repository follow its conventions.
 
 **Markers that code or a procedure matches stay as written**, in English, and the text around them
 is in the person's language: the note's leading `Could not start:` and `Waiting for task ` (`adj task next` skips such a
-task) and `(resume with --resume)` (the hub looks for it), and the tag that opens a message's
+task) and `(resume with --resume)` (`adj task start` reads it), and the tag that opens a message's
 `subject`, which the receiver's procedure or adj matches (it also decides whether the receiver is
 woken). The tags you write are `[question {id}]`, `[ack]` and `[issue {id}]`; `[gate {id}]` and
 `[linked {id}]` are written by the tool, not by you.
@@ -147,7 +147,8 @@ waits for a slot): the issue bodies and, when the other worker has a plan record
 `detail` (file names). Overlap: the same files or module, or one depends on the other. Decide from
 what is written; do not read code.
 
-- None: drop a `Waiting for task …` note, keep any `(resume with --resume)`, start.
+- None: drop a `Waiting for task …` note (`adj task update --id {task_id} --note ''`, or `--note '(resume with --resume)'` when the
+  note had that marker), then start.
 - Overlap: do not start. `adj task update --id {task_id} --note 'Waiting for task {key}: overlaps {area}'`
   (via a file if the text is the task's), plus any `(resume with --resume)` the old note had. Keep the `Waiting for task ` start as written:
   `adj task next` skips by it. Then ask `adj task next --json` for another.
@@ -429,7 +430,7 @@ the file name because when several hubs run for one repository (parent task hubs
 over the same file in the same main checkout. In a repository where `.claude/` is not gitignored a
 forgotten file shows up in the diff, so always type it through to `&& rm` on one line.
 
-A worker's tab name is taken from the record with `adjutant work --task {task_id}`, so it needs no
+A worker's tab name is taken from the record by `adj task start --id {task_id}`, so it needs no
 file. Values made by git or this tool — paths, ids, branch names — may go on the command line as
 before (the worktree names and the issue and parent task URLs that come in from the board are checked when
 accepted).
@@ -478,7 +479,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - merge a worker's PR (`gh pr merge`, with `merge: "hub"` in the config) → §hub-merge
 - start a task (menu 2) → §pick-task; assign it or move it to In Progress → §claim
 - create a worktree (adj worktree add) → §worktree
-- start a worker → §start-worker; run `adj task add` → §task-record; run `adj task brief` → §worker-brief; run `adjutant work`, or set a record `dispatched` → §worker-spawn
+- start a worker → §start-worker; run `adj task add` → §task-record; run `adj task brief` → §worker-brief; run `adj task start` → §worker-spawn
 - hand a task to Jules (the implementer is `jules`), or run `adj jules prepare` → §jules-plan, and §brief-jules for its sub-agent; run `adj jules hand-over` → §jules-plan-answer; switch a Jules task to a worker → §jules-to-worker
 - file something (menu 3, a report) → §request-read; search for duplicates or file it → §request-file; start what was filed → §request-start; reply to the requester → §request-reply
 - investigate only (menu 4) → §investigate-only; work on an existing worktree (menu 5) → §existing-worktree
@@ -756,7 +757,7 @@ it" comes from this row here**:
   (which says "for a selected task the item id is at hand" and "do not fetch it twice").
 - **title and URL** (`title` and `url`) — the task record's title and `--issue-url` in Step 2 (§task-record)
   (`adj task brief` writes the brief's Task line from the record); that title is also what
-  `adjutant work` names the tab from through `--task`, so the title is never written on a command
+  `adj task start` names the tab from, so the title is never written on a command
   line. step 1 of §start-worker saying "the title is held by §pick-task" is about
   that route, and **this route does not pass through it**.
 - **The resolved branch** (`branch`) — this value is what goes to `adj worktree add --branch`, and **it is
@@ -1712,16 +1713,14 @@ is unchanged, which is why `autopilot` without it warns and starts nothing by it
    If `task` is `null`, do nothing more.
 2. Run that record as §board-request-run (including the `adj task show` check, and with `autopilot` on the
    overlap check, which may hold it: then go back to 1 for the next). **A
-   record whose `executor` is `jules` never gets `adjutant work`**: run §jules-plan for it
+   record whose `executor` is `jules` never gets `adj task start`**: run §jules-plan for it
    (`adj jules prepare --id` reuses its worktree if it still exists and creates it otherwise). It takes no slot, so it does not count as the one taken here; go back to 1 for the
-   next. Otherwise, if `worktree` is written and that worktree **still exists**, only Step 3 (§worker-spawn). If not
+   next. Otherwise, if `worktree` is written and that worktree **still exists**, only Step 3 (§worker-spawn):
+   `adj task start` itself chooses between a fresh start, a resume and the saved state. If not
    written, or gone (not in `adj worktree ls`), start again from creating the worktree in §start-worker; a record
-   with `takenOver` or a `pr` gets it with `adj worktree add --pr` (§take-over-pr), not from §worktree. If `note`
-   says "resume with --resume", start it with `adjutant work --resume` (starting it with a plain
-   `adjutant work` loses the saved conversation); if the record has an unused checkpoint for this worktree (`adj task show --id`:
-   `checkpoint.closedAt` set, `checkpoint.usedAt` absent, `checkpoint.worktree` this worktree), `adjutant work --worktree '{worktree}' --from-checkpoint` instead.
-3. If `adjutant work` returns 3 again, the slots are still full. Leave the record as it is, and
-   **do not take the next one**. For a worker that went down without sending `done`, a person wakes
+   with `takenOver` or a `pr` gets it with `adj worktree add --pr` (§take-over-pr), not from §worktree.
+3. If `adj task start` exits 3 again, the slots are still full. It has queued the record again; leave it,
+   and **do not take the next one**. For a worker that went down without sending `done`, a person wakes
    this with 「次を流す」 on the board.
 
 <!-- section: dashboard-collect -->
@@ -2028,8 +2027,16 @@ adj worktree add --name '{worktreeName}' --user '{GitHub user}' [--pattern '{the
 
 (or `adjutant_worktree` with `action: add`). It refuses (with an error, and nothing created) if the
 path or a local branch already exists, or origin has a branch of that name with commits the base lacks
-(an open PR's: §take-over-pr). An unattended hub then puts the task back to queued with a
-`Could not start:` note (as §worker-spawn does). It prints `name`, `branch`, `path`, `base`, `main`, and
+(an open PR's: §take-over-pr). An unattended hub then puts the task back to queued: write
+"Could not start: {reason}" (the leading words stay in English, the reason in the person's language)
+to `{main}/.claude/task-note-{task_id}.md` with a file-writing tool, then
+
+```bash
+adj task update --id {task_id} --status queued --no-hand-over --note - < '{main}/.claude/task-note-{task_id}.md' \
+  && rm '{main}/.claude/task-note-{task_id}.md'
+```
+
+`adj worktree add` prints `name`, `branch`, `path`, `base`, `main`, and
 `postCreate`. The printed `base` goes into the brief's Base branch (`adj task brief --base '{base}'`
 in §worker-brief).
 
@@ -2236,8 +2243,8 @@ comes from:
   doubled (the one exception is a result the person chose to make a task: it arrives as an
   `adj-report` with no `## Kind`, and is filed like any report). With no issue the record has no URL, and the brief puts the request text on the Task line.
 - `.claude/` is gitignored in most repos, so the brief never shows up in the diff. Check that
-  it is; if it is not, pass `--out '<a path outside the worktree>'` and **change the path in the Step 3 (§worker-spawn)
-  prompt to match**, because that prompt names `.claude/task-brief.md` literally.
+  it is; if it is not, pass `--out '<a path outside the worktree>'` and **give Step 3 (§worker-spawn) a
+  `--prompt` that names that path**, because the default prompt names `.claude/task-brief.md` literally.
 
 The brief does not copy the procedure; it points to `adj-worker` by name. That keeps one authority,
 and the procedure is embedded in this binary, so every worker in every directory reads the same
@@ -2249,94 +2256,64 @@ applies to this file itself** — when one procedure mentions another, it writes
 `/mcp__adjutant__adj-worker`.)
 
 <!-- section: worker-spawn -->
-**Step 3 — spawn the worker tab.** One command completes the handover. There is nothing to poll
-afterwards.
-
-**Set the record to `dispatched` before starting it** (`{task_id}` is the id of the record made in §task-record).
-`--note ''` clears any note left from waiting for a slot:
+**Step 3 — spawn the worker tab.** One command writes the record and starts the worker
+(`{task_id}` is the id of the record made in §task-record). There is nothing to poll afterwards.
 
 ```bash
-adj task update --id {task_id} --status dispatched --worktree '{worktree}' --note ''
-adjutant work --worktree '{worktree}' --task {task_id}
+adj task start --id {task_id} --worktree '{worktree}'
 ```
 
-In persona mode with a character, give the hand-over its chat line (§persona) instead of the second line:
+In persona mode with a character, give the hand-over its chat line (§persona) instead:
 
 ```bash
-adjutant work --worktree '{worktree}' --task {task_id} --chat-line - <<'LINE'
+adj task start --id {task_id} --worktree '{worktree}' --chat-line - <<'LINE'
 {one sentence in your character}
 LINE
 ```
 
-- **In exactly this order.** `adjutant work` returns once the tab is open (with tmux, after about
-  three seconds of checking that the worker did not exit at once), without waiting for the worker to
-  finish. Exit 0 means a tab was opened, even when what it prints says the worker could not be
-  checked or found one already running; leave the task as `dispatched`. Write `dispatched` after starting it and, if the worker has set it to `pr` in
-  the meantime, you roll it back.
-- **Do not write the title on the command line.** With `--task`, the record's title becomes the tab's
-  name. The title is text from an issue or a report; write `--title '…'` and a `'` closes the quote
-  and what follows runs as shell. The id is a value this tool assigned, so write it as it is.
-- **If it fails with an exit code other than 3**, put it back to queued and write "Could not start:
-  {reason}" in the note (the leading `Could not start:` stays in English, because `adj task next`
-  matches it; the reason is in the person's language). The reason often quotes the error message,
-  so it does not go on the command line either — as "Keep task text off the shell" says, write it to a file and read it with
-  `--note -`:
+- **Do not change the record's status by hand, before or after it.** The command writes `dispatched`
+  (or `pr`) and clears the note before it starts the worker, and queues the task again with a note
+  when no worker comes of it.
+- **It chooses how to start from the record.** A closed, unused checkpoint of this worktree: a new
+  conversation from the saved state. Otherwise, a record that was `dispatched` or `pr`, or whose note
+  says `(resume with --resume)`: the conversation saved in the worktree is reopened, when it is this
+  task's. Anything else, or nothing saved to reopen: a fresh start. A worktree whose worker went down
+  is resumed this way, not recreated. **Start the worktree's own record** when it has an unfinished one
+  (`adj task list --worktree '{worktree}' --json`): a new record does not match a conversation saved for
+  the old one, and starts fresh. A `backlog` or `queued` record whose conversation is to be carried on
+  needs `adj task update --id {task_id} --note '(resume with --resume)'` first. With no record, make one
+  with `--waiting-in` and give it that note; it reopens only a saved conversation that names no task.
+- **Run it one at a time.** Running several together does not break the slot count (it is locked from
+  counting to marking), but reading which one was turned away one at a time avoids mixing them up.
+- **Exit 0: started.** This includes output saying the worker could not be checked or one was already
+  running. Leave the record as it is.
+- **Exit 3 is not a failure but "waiting for a slot"** (`maxWorkers` workers are running). The task is
+  queued with a note saying so. **Leave the worktree and the brief as they are**: the record is where it
+  waits, and §next-slot takes it when a slot frees up. Tell the person in one line that it was queued
+  waiting for a slot.
+- **Exit 1 and it says the task went back to the queue:** the start failed, and the record has a
+  "Could not start: {reason}" note. Tell the person the reason in their language. `adj task next` skips
+  the task until a person has had the cause fixed; then run the same command again.
+- **Exit 1 and it says nothing was changed:** it refused (a missing worktree, a finished task, a
+  worker already starting or running there, a worker record it cannot read, and so on). Say what it
+  said, including any file it says the person removes. A missing worktree is
+  created again first (§worktree; §take-over-pr for a taken-over PR or a record with a `pr`).
+- **Exit 1 and it says the task was changed meanwhile:** somebody else changed it. Leave it, and say so.
+- **Exit 1 and it says a worker is starting or running** in the worktree: leave the record, and tell the
+  person both what failed and that a worker is there.
+- **Exit 1 and it says the task could not be put back:** the record still says it is being worked on
+  and no worker is. Tell the person both reasons; once the record can be written, run the same command
+  again.
 
-  ```bash
-  adj task update --id {task_id} --status queued --no-hand-over --note - < '{main}/.claude/task-note-{task_id}.md' \
-    && rm '{main}/.claude/task-note-{task_id}.md'
-  ```
-
-  `--no-hand-over` keeps the move to queued from sending a request to your own inbox. A task with
-  this note is skipped when taking from the queue.
-
-- **Exit code 3 is not a failure but "waiting for a slot".** With `maxWorkers` workers from the config
-  running, `adjutant work` starts nothing and returns 3. **Leave the worktree and the brief as they
-  are** — next time it is taken, only Step 3 needs redoing. Put the record back to queued and write
-  a note:
-
-  ```bash
-  adj task update --id {task_id} --status queued --no-hand-over --note 'Waiting for a worker slot (worktree ready)'
-  ```
-
-  **The task record is the only place it waits.** The record was created in §task-record, so when a slot
-  frees up, §next-slot picks it up. Tell the person in one line
-  that it was queued waiting for a slot.
-
-  **Run `adjutant work` one at a time.** Running several together does not break the slot count (it
-  is locked from counting to marking), but reading which one was turned away one at a time avoids
-  mixing them up.
-
-- **Which agent it starts with is up to the config.** `adjutant work` reads the agent chosen for the
+- **Which agent it starts with is up to the config.** `adj task start` reads the agent chosen for the
   worker (`settings.roles.worker`, else `settings.agentRunner`, else `claude` in Auto Mode) and
   `settings.agentEnv` to build it. **Do not write a launch command into this procedure** — the moment it is written, it goes
   stale when the config changes.
 - `{worktree}` is **an absolute path** (`git -C <worktree> rev-parse --show-toplevel`). The new tab's
   `cd` runs from the cwd passed to that tab, so the hub's cwd does not matter.
 - The default start prompt tells the worker to read `.claude/task-brief.md` and start working as it
-  says. Override it with `--prompt` only when the brief was written somewhere else.
-- **A worktree whose worker went down is resumed, not recreated.** `adjutant work --resume
-  --worktree '{worktree}'` reopens the conversation saved for that worktree in a new tab (the title
-  and the hub it reports to are the saved ones too). **If the task's record has a checkpoint for this very
-  worktree that was closed on and not used yet** (`adj task show --id {task_id}`: `checkpoint.closedAt`
-  set, `checkpoint.usedAt` absent and `checkpoint.worktree` equal to this worktree; one for another
-  worktree is not this one's: resume as usual), the person had the worker save its state and close so that the next
-  session starts fresh: use `adjutant work --worktree '{worktree}' --from-checkpoint` instead of
-  `--resume` (it takes no other option; the title, hub, task and model are the saved ones). A
-  `--resume` there would reload the whole old context
-  (`adj work --resume` prints a notice when such a checkpoint exists, and then counts it as used). With no saved session it fails, and only then is
-  it started again with a plain `adjutant work`. **Exit code 3 is not this error** (it is waiting for
-  a slot). Do not fall back to a plain `adjutant work`; queue it, and write in `note` that it is a
-  resume. The record should be `dispatched` or `pr`, so put the status back to queued too —
-  otherwise the side that takes from the queue does not pick it up:
-  `adj task update --id {task_id} --status queued --no-hand-over --note 'Waiting for a worker slot (resume with --resume)'`
-  (the note is in the person's language, but `(resume with --resume)` stays as written: the hub
-  looks for it)
-  (if there is no record, create one with `--waiting-in` first).
-  When resuming, also write the status **before starting it**. Instead of `dispatched` above, **if
-  the record has a `pr`, `--status pr`**, and otherwise `--status dispatched` (with `--note ''`
-  too). So as not to roll a worker that has opened a PR back to "in progress". If turned away, put it
-  back to queued as above.
+  says. Override it with `--prompt` only when the brief was written somewhere else (only a fresh start
+  takes it).
 - **Start both the worker and the hub with permissions that do not stop them.** The worker's job is to
   stay inside its worktree and run to the end, so stopping for confirmation at every move defeats it.
   The hub is the same: **a hub waiting on an approval is a hub not reading its inbox**, and nobody is
@@ -2355,7 +2332,7 @@ LINE
   approved in that directory, the first session asks for approval. A worker stopping there is
   expected.
 - **Do not process the title.** Use the record's title as it is; quotes, backslashes and full-width
-  characters are all taken care of by `adjutant work` (quoting for the terminal, truncating to 15
+  characters are all taken care of by the command (quoting for the terminal, truncating to 15
   full-width / 30 half-width characters, falling back to the worktree's directory name if empty). Do
   not trim or cut it yourself here.
 - **The prompt is a positional argument** and does not go through the TUI's completion. What makes
@@ -2495,7 +2472,7 @@ from that plan instead of planning again:
    The brief writes it as the Handover note. Delete
    `{worktree}/.claude/jules-gate.json` (only the gate needed it). In a repository where `.claude/` is not gitignored, move the plan to where the brief
    goes (outside the worktree) and name that path instead, or it rides along in the worker's diff.
-5. §worker-spawn (`adjutant work`, including waiting for a slot on exit code 3).
+5. §worker-spawn (`adj task start`, including waiting for a slot on exit code 3).
 
 If a Jules PR later needs a fix by hand, run `adj task update --id {task_id} --executor worker` first,
 then §take-over-pr.
@@ -2922,7 +2899,8 @@ with no open point skips the gate: "When `autopilot` is on").
   `## Implementer` line says so too), take §jules-plan in place of §start-worker: no
   brief is written, and the handover note goes into the planning sub-agent's brief instead.
   **There is nobody to ask back either** — the board has no address
-  `adjutant_tell` could use; the record is the reply. If something is missing, write it in the `--note` of Step 5 (§request-reply) and leave it.
+  `adjutant_tell` could use; the record is the reply. If something is missing, write it on the record with
+  `adj task update --id {task_id} --note - < '{main}/.claude/task-note-{task_id}.md'` and leave it.
 - **A record with `takenOver` or a `pr` whose worktree is not there** (none written, or gone) gets it by
   §take-over-pr in place of §worktree; one whose worktree exists is not added again. When its words ask only to check the PR, make the worktree alone, write its path in
   `--note` and set the record `done`.
@@ -2973,13 +2951,14 @@ with no open point skips the gate: "When `autopilot` is on").
 
   ```bash
   adj task update --id {task_id} --issue '{issue url}'   # unless already done before §worker-brief
-  adj task update --id {task_id} --note - < '{main}/.claude/task-note-{task_id}.md' \
-    && rm '{main}/.claude/task-note-{task_id}.md'   # when it could not be started
+  # only for a failure before `adj task start` (the worktree, the brief)
+  adj task update --id {task_id} --status queued --no-hand-over --note - < '{main}/.claude/task-note-{task_id}.md' \
+    && rm '{main}/.claude/task-note-{task_id}.md'
   ```
 
-  "Could not start: {reason}", for when it could not be started, is written to a file and read in, as
-  in §worker-spawn. Keep `Could not start:` in English (`adj task next` matches it); the reason is in the
-  person's language.
+  When `adj task start` (§worker-spawn) fails it writes its own note and queues the task: do not write
+  over it. For a failure before it, the file holds "Could not start: {reason}". Keep `Could not start:`
+  in English (`adj task next` matches it); the reason is in the person's language.
 
   The value of the `## task` line is `{task_id}`. **Drop it and, to the person who handed it over, it
   only looks as if "I put it on the board and nothing happens".**
@@ -2993,13 +2972,13 @@ with no open point skips the gate: "When `autopilot` is on").
 - **A record with a `pickedUp` key (a task a watch picked up) skips the assignment** (the watch has
   already tried it: a second try would only fail the same way) **but not In Progress.** When its issue is
   on a `github-project` source's board whose `projectFields` has an `inProgressOptionId` (without one,
-  skip it as §claim says), move it to In Progress once `adjutant work`
+  skip it as §claim says), move it to In Progress once `adj task start`
   in §worker-spawn has exited 0 (not on exit 3: the task is still queued), and only while the record
   has no `pr` (a resumed worker's issue may already be In Review: do not move it back). The item id is not at hand, so
   look it up as §claim does for a new issue the hub filed, by the issue's own repo and number; then
   `item-edit`. Zero or several ids: skip the status update and say which issue in `--note`.
 - **A record with `worktree` written was queued waiting for a slot** (exit code 3 in §worker-spawn). If the
-  worktree and the brief are still there, run only the `adjutant work` of §worker-spawn. If the worktree is gone,
+  worktree and the brief are still there, run only the `adj task start` of §worker-spawn. If the worktree is gone,
   create it again (with `takenOver` or a `pr`, by §take-over-pr).
 
 - Ack the inbox message after writing back to the record.
@@ -3361,14 +3340,21 @@ The hub does not go into worktrees, so all that can be done here is **handing ov
    step 4** (§parent-hub): a worktree of a task that is not a child gets neither A
    nor this hub's parent, and is handed to the repository's hub as that step says.
 4. What to do, with `AskUserQuestion`:
-   - **A) Start a worker and hand over the work (Recommended)** — the same procedure as "4. Start the
-     worker". A record is made for that worktree's task (`adj task add --issue-url` of that task,
+   - **A) Start a worker and hand over the work (Recommended)**. First look for the worktree's own
+     record with `adj task list --worktree '{worktree}' --json`. If the one for the task of step 3 is not
+     `done` or `cancelled`, **start that one** with `adj task start --id` (§worker-spawn), its brief
+     written again with what the user asks in the Handover note (§worker-brief). A `dispatched` or `pr`
+     record resumes by itself; a `backlog` or `queued` one gets `--note '(resume with --resume)'` first when
+     its conversation is to be carried on. Only when there is none, follow "4. Start the worker":
+     a record is made for that worktree's task (`adj task add --issue-url` of that task,
      `--done-when` from the user's instruction), and `adj task brief --base -` (or the base, when it is
      known, and `--language` as in §worker-brief) follows. A detached worktree is refused by
      `adj task brief` (the brief names a branch): switch to or create its branch first, or tell the person.
      A row with `takenOverPr` is §take-over-pr step 4 (the base is the record's `base`). Build the issue URL from the key and
      the source found in step 3, and pass `--issue-url '{url}'` only when it can be built; without it
      the brief's Task line carries no ticket.
+     A new record reopens a saved conversation only when that one names no task and the record has
+     the `(resume with --resume)` note; otherwise it starts fresh.
      If there is already a tab with a worker running, **do not start another**; send the extra
      instructions with `adjutant_tell` (as in Step 5, §request-reply, but without `reply`: the worker raised nothing). Whether it is running is told by the
      `present` that comes back.
@@ -3662,7 +3648,7 @@ Two lines: what the work is, and where it is.
 - Line 1: task title, or a short summary — at most 15 full-width / 30 half-width characters
 - Line 2: `{branch} / {repo_name}`
 
-**Do nothing to a worker's tab.** That tab is named with the title `adjutant work` was given. Only this
+**Do nothing to a worker's tab.** That tab is named with the title its worker was started with. Only this
 tab (the hub itself) has to name itself, with:
 
 ```bash
@@ -4034,7 +4020,7 @@ way to it. It changes only how you speak, not the language.
 **Chat line.** A short line in your character, beside a message, shown to the person in the board's chat view.
 
 - With a `me.character` you already know (never ask again just for a line; none or unknown: leave it out), add
-  one when you hand a task over (`adj work --task … --chat-line -`), send a worker a question, reply or
+  one when you hand a task over (`adj task start --id … --chat-line -`), send a worker a question, reply or
   `[ack]` (`adjutant_tell` `chatLine`), and ack its message (`adjutant_pending` `action: ack` `chatLine`), above
   all the ack of its `done` once you have merged or removed the worktree.
 - One short natural sentence, answering what the worker said (its message's `chat-line:` header). Your own

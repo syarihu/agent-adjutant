@@ -227,7 +227,9 @@ fixtures.
   [Where state lives](#where-state-lives).
 - `lifecycle`: `lifecycle::hub` and `lifecycle::worker`: start, resume, focus, stop and close
   hubs and workers; plan and exec a launch, claim slots, register launches and link workers to
-  tasks. `lifecycle::review` starts the readers of the code-review hub: `request`, `dispatch` (reap
+  tasks. `start_task` (`adj task start`) starts a task's worker and moves its record with it: it
+  writes `dispatched` or `pr`, picks a fresh start, a resume or a start from the checkpoint, and
+  queues the task again with `held` and a note when no worker comes of it. `lifecycle::review` starts the readers of the code-review hub: `request`, `dispatch` (reap
   the dead, claim the next in line, open a window for each, outside every lock), `launch_reader`,
   `request_for_task` (the same for a task's PR), `run_reader` (what a reader's window runs), `settle_reader`, `submit` and `say` (a reader's word to the code-review hub); `close_reader` stops one reader and marks its read closed, `close_readers` does so for the readers of merged or closed PRs after a sync (`close_finished_readers`) or when the PR poll reads one so (`close_ended_pr_readers`), `close_task_readers` does so for the readers of tasks that are finished (not of a PR also requested of you), and `close_idle_readers` for the readers that have handed in and that nobody has talked to for `readerIdleMinutes`, told by the `updatedAt` of the reader's agent-session row. `run_reader` starts a
   detached watcher (`settle_reader`) before the agent takes over: it answers the agent's
@@ -327,6 +329,9 @@ fixtures.
     `a_board_address_keeps_keys_it_does_not_write` (`registry`) and
     `records_keep_keys_this_binary_does_not_know` (`watch`); the rest is by
     review ([review-checklist.md](review-checklist.md)).
+    `Task.held` (why a task is held) keeps unknown keys too, and counts only with the note it was
+    written with (`Task::hold`): an older binary clears or rewrites the note and leaves the field,
+    so the note's English prefix and `resume with --resume` are still what both read.
     One exception moved paths: `agent-sessions/` went from the flat layout to
     `agent-sessions/<owner>/<repo>/`, `_unscoped/` and `_unsorted/`. A binary from before that
     change writes only the flat layout. Before running `adj agent-sessions --migrate`, install the new

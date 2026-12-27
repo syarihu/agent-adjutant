@@ -83,6 +83,8 @@ pub fn resume_worker(
     prompt: Option<&str>,
     dry_run: bool,
     model: Option<&str>,
+    // The task to join a session that names none to; `None` leaves it as saved.
+    task: Option<&str>,
 ) -> Result<Started, String> {
     // A blank model means none was chosen: nothing is checked or forwarded.
     let model = model.filter(|m| !m.trim().is_empty());
@@ -101,7 +103,7 @@ pub fn resume_worker(
         return Ok(Started::Full(refusal));
     }
     open_resume(
-        ctx, repo_arg, hub_arg, &worktree, title, prompt, dry_run, model, &saved,
+        ctx, repo_arg, hub_arg, &worktree, title, prompt, dry_run, model, task, &saved,
     )
 }
 
@@ -150,6 +152,7 @@ pub(crate) fn resume_after_close(
         None,
         false,
         None,
+        None,
         &saved,
     )
 }
@@ -164,6 +167,7 @@ fn open_resume(
     prompt: Option<&str>,
     dry_run: bool,
     model: Option<&str>,
+    task: Option<&str>,
     saved: &registry::SavedSession,
 ) -> Result<Started, String> {
     let worktree = worktree.to_string_lossy().to_string();
@@ -194,6 +198,9 @@ fn open_resume(
     }
     if let Some(m) = model {
         parts.push(format!("--model={m}"));
+    }
+    if let Some(task) = task {
+        parts.push(format!("--task={task}"));
     }
     let name_it = title_command(&ctx.settings, title);
     let to_use = super::start_from_checkpoint::checkpoint_to_use(

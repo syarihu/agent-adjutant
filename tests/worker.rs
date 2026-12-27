@@ -1059,3 +1059,95 @@ fn work_says_what_the_agent_is_missing_and_not_on_a_dry_run() {
         "{stderr}"
     );
 }
+
+// ── task start ──
+
+const SPAWNS: &str =
+    r#"{"notification": "true", "terminal": {"spawn": "true {cwd} {command}"}, "repos": {}}"#;
+
+/// A task queued on a linked worktree; its id and the worktree.
+fn waiting_task(fixture: &Fixture, name: &str) -> (String, String) {
+    let worktree = linked_worktree(fixture, name);
+    let added = fixture.json(&[
+        "task",
+        "add",
+        "--title",
+        name,
+        "--body",
+        "x",
+        "--waiting-in",
+        &worktree,
+        "--json",
+    ]);
+    (added["task"]["id"].as_str().unwrap().to_string(), worktree)
+}
+
+fn record(fixture: &Fixture, id: &str) -> serde_json::Value {
+    fixture.json(&["task", "show", "--id", id])
+}
+
+#[test]
+fn task_start_starts_the_worker_and_writes_the_record() {
+    let fixture = Fixture::new(SPAWNS);
+    let (id, _) = waiting_task(&fixture, "wid-20");
+    let out = with_stdin(
+        &fixture,
+        &["task", "start", "--id", &id, "--chat-line", "-"],
+        "it's yours\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("started fresh"), "{said}");
+    assert_eq!(record(&fixture, &id)["status"], "dispatched");
+}
+
+#[test]
+fn task_start_exits_3_and_queues_the_task_when_there_is_no_slot() {
+    let fixture = one_worker_at_a_time();
+    let busy = linked_worktree(&fixture, "wid-21");
+    let (id, _) = waiting_task(&fixture, "wid-22");
+    just_dispatched(&busy);
+    let out = fixture.cmd(&["task", "start", "--id", &id]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("went back to the queue"), "{said}");
+    let task = record(&fixture, &id);
+    assert_eq!(task["status"], "queued", "{task}");
+    assert_eq!(task["held"]["kind"], "waiting-for-slot", "{task}");
+}
+
+#[test]
+fn task_start_exits_1_and_says_whether_the_record_changed() {
+    let fixture = Fixture::new(
+        r#"{"notification": "true", "terminal": {"spawn": "false {cwd} {command}"}, "repos": {}}"#,
+    );
+    let (id, _) = waiting_task(&fixture, "wid-23");
+    let out = fixture.cmd(&["task", "start", "--id", &id]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("went back to the queue"), "{said}");
+    let task = record(&fixture, &id);
+    assert_eq!(task["status"], "queued", "{task}");
+    assert_eq!(task["held"]["kind"], "could-not-start", "{task}");
+
+    let out = fixture.cmd(&["task", "start", "--id", &id, "--worktree", "/no/such/dir"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("nothing was changed"), "{said}");
+    assert_eq!(record(&fixture, &id), task);
+}
+
+#[test]
+fn a_dry_run_of_task_start_writes_nothing() {
+    let fixture = Fixture::new(SPAWNS);
+    let (id, worktree) = waiting_task(&fixture, "wid-24");
+    let before = record(&fixture, &id);
+    let out = fixture.ok(&["task", "start", "--id", &id, "--dry-run"]);
+    assert!(out.contains("started fresh"), "{out}");
+    assert_eq!(record(&fixture, &id), before);
+    assert!(
+        !std::path::Path::new(&worktree)
+            .join(".claude/adjutant-worker-starting.json")
+            .exists()
+    );
+}

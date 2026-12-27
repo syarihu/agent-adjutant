@@ -156,6 +156,16 @@ pub fn update_checked(
             field.clone_from(value);
         }
     }
+    // The hold goes with its note: a new note brings its own, and one left alone keeps it.
+    if patch.note.is_some() {
+        task.held = task.note.as_deref().and_then(|note| match &patch.held {
+            Some(held) => Some(Held {
+                note: note.to_string(),
+                ..held.clone()
+            }),
+            None => Held::of_note(note),
+        });
+    }
     // Blank strings are absent, as on the gate. The revision counts from what is stored, under
     // the lock, so two writers do not both become revision 2.
     match &patch.plan {

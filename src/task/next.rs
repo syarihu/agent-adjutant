@@ -18,11 +18,9 @@ pub fn next(tasks: Vec<Task>, gated: &std::collections::HashSet<String>) -> Next
         if task.status != Status::Queued {
             continue;
         }
-        if task
-            .note
-            .as_deref()
-            .is_some_and(|n| n.starts_with(COULD_NOT_START) || n.starts_with(WAITING_FOR_TASK))
-        {
+        if task.hold().is_some_and(|held| {
+            held.kind == COULD_NOT_START_KIND || held.kind == WAITING_FOR_TASK_KIND
+        }) {
             continue;
         }
         if !task.auto_start || task.needs_reading {

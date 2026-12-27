@@ -1321,6 +1321,13 @@ pub(crate) enum TaskAction {
     FetchIssue(TaskFetchIssueArgs),
     /// Move a task on. This is how the hub reports back what it did with one
     Update(TaskUpdateArgs),
+    /// Start the worker of a task and keep its record in step: it is written dispatched (or pr),
+    /// and queued again with a note when no worker comes of it. Starts fresh, reopens the saved
+    /// conversation or starts from the saved state, as the record says. Exit 0: started (or a
+    /// worker was already running there). Exit 3: no free slot, queued with a note. Exit 1:
+    /// could not start, or refused; the message says whether the task went back to the queue or
+    /// nothing was changed
+    Start(TaskStartArgs),
     /// Write the worker's .claude/task-brief.md from the task record and the config (no --id: a
     /// task-less session's brief)
     Brief(TaskBriefArgs),
@@ -1330,6 +1337,34 @@ pub(crate) enum TaskAction {
     Unpark(TaskUnparkArgs),
     /// Write the checkpoint the board asked for into the task record (JSON on stdin), before the session is closed
     Checkpoint(TaskCheckpointArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct TaskStartArgs {
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    /// Which hub of the repository the task is in (default: $ADJUTANT_HUB, then the one
+    /// agentEnv names; a worktree's own record is not read here)
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+    /// The task record to start
+    #[arg(long)]
+    pub(crate) id: String,
+    /// The worktree to work in (default: the one on the record)
+    #[arg(long)]
+    pub(crate) worktree: Option<String>,
+    /// A short line for the board's chat view, said as the task is handed over (display only; `-`
+    /// reads it from stdin). Kept only while persona mode is on and the hub's persona has a
+    /// character, and only for a fresh start
+    #[arg(long, value_name = "LINE")]
+    pub(crate) chat_line: Option<String>,
+    /// What a fresh worker is told on startup (default: read .claude/task-brief.md; not used
+    /// when the saved conversation or state is carried on)
+    #[arg(long)]
+    pub(crate) prompt: Option<String>,
+    /// Show what would be run; the record is not written
+    #[arg(long)]
+    pub(crate) dry_run: bool,
 }
 
 #[derive(Args)]

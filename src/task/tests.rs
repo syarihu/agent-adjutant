@@ -34,6 +34,7 @@ impl Task {
             announced: Vec::new(),
             relay_rounds: 0,
             note: None,
+            held: None,
             instruction: None,
             plan: None,
             gate_answered_at: None,
@@ -359,6 +360,103 @@ fn a_task_held_for_an_overlap_is_passed_over_without_blocking_the_queue() {
     held.note = Some(String::new());
     let result = next(vec![held.clone()], &gated);
     assert_eq!(result.task, Some(held));
+}
+
+#[test]
+fn a_record_with_only_the_note_prefix_is_held_as_before() {
+    let mut old = sample();
+    old.status = Status::Queued;
+    old.note = Some(format!("{COULD_NOT_START} fatal: bad base"));
+    assert_eq!(old.held, None);
+    assert_eq!(old.hold().unwrap().kind, COULD_NOT_START_KIND);
+    assert!(next(vec![old], &Default::default()).task.is_none());
+}
+
+#[test]
+fn a_hold_counts_only_with_the_note_it_was_written_with() {
+    let mut task = sample();
+    task.status = Status::Queued;
+    task.held = Some(Held::could_not_start("bad base", true));
+    task.note = Some(task.held.clone().unwrap().note);
+    assert!(task.hold().unwrap().resume);
+    // An older binary clears or rewrites the note and leaves the field behind.
+    for note in [None, Some(""), Some("looked at it")] {
+        task.note = note.map(str::to_string);
+        assert_eq!(task.hold(), None, "{note:?}");
+        assert!(next(vec![task.clone()], &Default::default()).task.is_some());
+    }
+}
+
+#[test]
+fn a_hold_of_an_unknown_kind_leaves_the_note_to_say() {
+    let mut task = sample();
+    task.note = Some("Waiting for task ALPHA-12: overlaps".to_string());
+    task.held = Some(Held {
+        kind: "from-a-newer-binary".to_string(),
+        note: task.note.clone().unwrap(),
+        ..Held::default()
+    });
+    assert_eq!(task.hold().unwrap().kind, WAITING_FOR_TASK_KIND);
+}
+
+#[test]
+fn a_key_inside_held_this_binary_does_not_know_survives_a_load_and_save() {
+    let (_sandbox, ctx) = hub();
+    let task = sample();
+    let mut raw = serde_json::to_value(&task).unwrap();
+    raw["held"] = serde_json::json!({"kind": "later", "note": "n", "futureField": 1});
+    std::fs::create_dir_all(dir(&ctx.state, &ctx.repo.slug)).unwrap();
+    std::fs::write(record_path(&ctx, &task.id), raw.to_string()).unwrap();
+
+    let loaded = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
+    save(&ctx, &loaded).unwrap();
+
+    let text = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
+    let back: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(back["held"]["futureField"], 1, "{text}");
+    assert_eq!(back["held"]["kind"], "later", "{text}");
+}
+
+#[test]
+fn a_note_written_by_hand_keeps_the_hold_in_step() {
+    let (_sandbox, ctx) = hub();
+    let task = create(
+        &ctx,
+        NewTask {
+            title: Some("t".to_string()),
+            ..NewTask::default()
+        },
+        false,
+    )
+    .unwrap()
+    .task;
+    let noted = |note: &str| {
+        let patch = TaskPatch {
+            note: Some(Some(note.to_string()).filter(|n| !n.is_empty())),
+            ..TaskPatch::default()
+        };
+        update(&ctx, &task.id, &patch, false).unwrap().task
+    };
+    let held = noted("Waiting for a worker slot (worktree ready)")
+        .held
+        .unwrap();
+    assert_eq!(held.kind, WAITING_FOR_SLOT_KIND);
+    assert!(!held.resume);
+    let kept = update(
+        &ctx,
+        &task.id,
+        &TaskPatch {
+            order: Some(3),
+            ..TaskPatch::default()
+        },
+        false,
+    )
+    .unwrap()
+    .task;
+    assert_eq!(kept.held, Some(held));
+    assert_eq!(noted("something else").held, None);
+    assert!(noted("x (resume with --resume)").held.unwrap().resume);
+    assert_eq!(noted("").held, None);
 }
 
 #[test]

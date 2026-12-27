@@ -220,6 +220,7 @@ fn transcript(config: &str) -> String {
             None,
             true,
             model,
+            None,
         )
     };
     started(&mut out, "resume", resume(None));

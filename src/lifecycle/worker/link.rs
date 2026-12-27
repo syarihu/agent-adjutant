@@ -297,6 +297,11 @@ fn take(
                 worktree: Some(existing.worktree.clone()),
                 status: Some(existing.status),
                 note: Some(existing.note.clone()),
+                // Only one that goes with that note: the update would take another for it.
+                held: existing
+                    .held
+                    .clone()
+                    .filter(|held| Some(&held.note) == existing.note.as_ref()),
                 // Stamped from the worktree, so an undo puts them back with it.
                 pr: Some(existing.pr.clone()),
                 base: Some(existing.base.clone()),
@@ -388,5 +393,55 @@ mod tests {
         assert_eq!(after.pr, None);
         assert_eq!(after.base, None);
         assert_eq!(after.worktree, None);
+    }
+
+    /// The undo puts back the hold that went with the note, and not one the note had moved on
+    /// from, which the restored note would otherwise make current again.
+    #[test]
+    fn an_undone_link_puts_back_only_a_hold_that_counted() {
+        let _sandbox = crate::testing::Sandbox::empty();
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path();
+        crate::testing::init_repo(main, "feature");
+        let repo =
+            crate::kernel::identity::resolve_in(Some(main), Some("acme/widget"), None).unwrap();
+        let ctx = crate::registry::context_of(repo).unwrap();
+        let path = main.to_string_lossy().to_string();
+        for (held_note, expected) in [("waiting", true), ("an older note", false)] {
+            let new = NewTask {
+                title: Some("t".to_string()),
+                ..NewTask::default()
+            };
+            let id = task::create(&ctx, new, false).unwrap().task.id;
+            let held = task::Held {
+                kind: "from-a-newer-binary".to_string(),
+                note: "waiting".to_string(),
+                ..task::Held::default()
+            };
+            let patch = TaskPatch {
+                note: Some(Some("waiting".to_string())),
+                held: Some(held),
+                ..TaskPatch::default()
+            };
+            task::update(&ctx, &id, &patch, false).unwrap();
+            // What an older binary leaves when it rewrites the note: the hold as it was.
+            if held_note != "waiting" {
+                let mut record = task::get(&ctx.state, &ctx.repo.slug, &id).unwrap();
+                record.note = Some(held_note.to_string());
+                let file = ctx.state.join("tasks").join(&ctx.repo.slug);
+                std::fs::write(
+                    file.join(format!("{id}.json")),
+                    serde_json::to_string(&record).unwrap(),
+                )
+                .unwrap();
+            }
+
+            let mut done = Vec::new();
+            take(&ctx, &path, None, &id, &mut done).unwrap();
+            undo(&ctx, done).unwrap();
+            let after = task::get(&ctx.state, &ctx.repo.slug, &id).unwrap();
+            assert_eq!(after.note.as_deref(), Some(held_note));
+            assert_eq!(after.held.is_some(), expected, "{held_note}");
+        }
     }
 }

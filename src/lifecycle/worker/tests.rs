@@ -1327,6 +1327,7 @@ mod checkpoint {
             None,
             false,
             None,
+            None,
         )
     }
 

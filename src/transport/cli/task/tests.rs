@@ -11,6 +11,14 @@ fn the_prefix_the_queue_skips_is_the_one_the_hub_writes() {
     assert!(hub.contains(&written), "adj-hub never writes {written}");
 }
 
+/// Likewise for the marker the hub writes to have a saved conversation reopened.
+#[test]
+fn the_resume_marker_is_the_one_the_hub_writes() {
+    let hub = crate::kernel::prompts::find("adj-hub").unwrap().raw_content;
+    let written = format!("({})", task::RESUME_MARKER);
+    assert!(hub.contains(&written), "adj-hub never writes {written}");
+}
+
 /// Likewise for the hold the hub puts on a task that overlaps one in progress.
 #[test]
 fn the_prefix_for_a_held_task_is_the_one_the_hub_writes() {

@@ -1,6 +1,6 @@
-//! A worker's lifecycle: claiming a slot and opening its tab, starting a fresh one, planning,
-//! registering and exec'ing its launch, reopening a saved session, bringing its tab to the
-//! front, joining a running one to a task and closing it.
+//! A worker's lifecycle: claiming a slot and opening its tab, starting a fresh one or a
+//! task's, planning, registering and exec'ing its launch, reopening a saved session, bringing
+//! its tab to the front, joining a running one to a task and closing it.
 
 mod claim_slot;
 mod close;
@@ -14,6 +14,7 @@ mod request_checkpoint;
 mod resume;
 mod start;
 mod start_from_checkpoint;
+mod start_task;
 #[cfg(test)]
 mod tests;
 
@@ -28,3 +29,4 @@ pub use request_checkpoint::*;
 pub use resume::*;
 pub use start::*;
 pub use start_from_checkpoint::*;
+pub use start_task::*;
