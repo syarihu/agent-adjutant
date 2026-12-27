@@ -129,7 +129,7 @@ mod tests {
         }
 
         fn change(&self, id: &str, patch: TaskPatch) -> Result<Task, String> {
-            update(&self.ctx, id, &patch, false).map(|(task, _)| task)
+            update(&self.ctx, id, &patch, false).map(|updated| updated.task)
         }
 
         fn brief(&self, id: &str, worktree: &str) -> Result<String, String> {

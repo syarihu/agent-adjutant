@@ -16,26 +16,6 @@ use crate::mail::{DeliveryOutcome, Reached};
 use crate::registry::Context;
 use crate::task::{self, PrState, Status, Task, create, fetch_issue, refresh, update};
 
-/// Read the issue of a task that has just started and has none kept. A failure is reported
-/// on stderr and nothing more: the command that got here did what it was asked, and the
-/// issue can be read again from the board or `adj task fetch-issue`.
-///
-/// `changed` is whether this very command started the task or moved its issue. Without it,
-/// an issue `gh` cannot read would make every later `adj task update --note …` wait on `gh`
-/// and print the same failure again.
-fn snapshot_if_started(ctx: &Context, task: Task, changed: bool) -> Task {
-    if !changed || task::needs_snapshot(&task).is_none() {
-        return task;
-    }
-    match fetch_issue(ctx, &task.id, false) {
-        Ok(read) => read,
-        Err(why) => {
-            eprintln!("could not read the issue: {why}");
-            task
-        }
-    }
-}
-
 use crate::transport::wording::refresh_json;
 
 // ── the subcommands ──────────────────────────────────────────────────
@@ -89,7 +69,7 @@ pub fn add(args: &TaskAddArgs) -> Result<(), String> {
     }
     let warnings = crate::transport::wording::create_warnings_json(&created.warnings);
     let handed = created.handed;
-    let task = snapshot_if_started(&ctx, created.task, true);
+    let task = created.task;
     if args.json {
         println!(
             "{}",
@@ -213,19 +193,20 @@ pub fn update_cmd(args: &TaskUpdateArgs) -> Result<(), String> {
     if patch.kind == Some(task::Kind::TellWorker) {
         return Err("a task's kind here is start, file-and-start or investigate".to_string());
     }
-    // Read without the lock and `.ok()`: a failed or raced read can only cost one extra fetch
-    // attempt, since `needs_snapshot` still guards it.
-    let before = task::get(&ctx.state, &ctx.repo.slug, &args.id).ok();
-    let (task, handed) = update(&ctx, &args.id, &patch, !args.no_hand_over)?;
-    let changed = before.is_none_or(|b| {
-        !matches!(b.status, Status::Dispatched | Status::Pr)
-            || task::issue_to_fetch(&b) != task::issue_to_fetch(&task)
-    });
-    let task = snapshot_if_started(&ctx, task, changed);
+    let updated = update(&ctx, &args.id, &patch, !args.no_hand_over)?;
+    for warning in &updated.warnings {
+        eprintln!("{}", crate::transport::wording::update_warning(warning));
+    }
+    let warnings = crate::transport::wording::update_warnings_json(&updated.warnings);
+    let (task, handed) = (updated.task, updated.handed);
     if args.json {
         println!(
             "{}",
-            json!({ "task": task, "handed": handed.as_ref().map(crate::mail::Handed::from) })
+            json!({
+                "task": task,
+                "handed": handed.as_ref().map(crate::mail::Handed::from),
+                "warnings": warnings,
+            })
         );
         return Ok(());
     }
@@ -248,7 +229,7 @@ pub fn park_cmd(args: &TaskParkArgs) -> Result<(), String> {
         })),
         ..task::TaskPatch::default()
     };
-    let (task, _) = update(&ctx, &args.id, &patch, false)?;
+    let task = update(&ctx, &args.id, &patch, false)?.task;
     if args.json {
         println!("{}", json!({ "task": task }));
         return Ok(());
@@ -269,7 +250,7 @@ pub fn unpark_cmd(args: &TaskUnparkArgs) -> Result<(), String> {
         parked: Some(None),
         ..task::TaskPatch::default()
     };
-    let (task, _) = update(&ctx, &args.id, &patch, false)?;
+    let task = update(&ctx, &args.id, &patch, false)?.task;
     if args.json {
         println!("{}", json!({ "task": task }));
         return Ok(());

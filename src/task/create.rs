@@ -200,12 +200,33 @@ pub struct Created {
     pub handed: Option<DeliveryOutcome>,
     /// What went wrong without stopping it; empty when nothing did.
     pub warnings: Vec<CreateWarning>,
+    /// The record's issue is due to be read and has not been: set by `create_unread` only,
+    /// whose caller does the read.
+    pub issue_due: bool,
 }
 
 /// Write a new record, and hand it over if it was created already queued and `hand` says so.
 /// The outcome carries what went wrong without stopping it, for the transport to word.
 /// `hand` is an instruction to this function, not a field of the task.
-pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, String> {
+///
+/// A task created already started also has its issue read onto the record.
+pub fn create(ctx: &Context, new: NewTask, hand: bool) -> Result<Created, String> {
+    let mut created = create_unread(ctx, new, hand)?;
+    if created.issue_due {
+        let (task, unread) = read_started_issue(ctx, created.task);
+        created.task = task;
+        created.issue_due = false;
+        if let Some(why) = unread {
+            created.warnings.push(CreateWarning::IssueUnread { why });
+        }
+    }
+    Ok(created)
+}
+
+/// `create`, without the read of a started task's issue, so that a caller with more to write can
+/// do that first: when `issue_due` is set, the caller must act on it with `read_started_issue`.
+/// An issue URL with nothing else is still read before the record is written, for its title.
+pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, String> {
     let stamp = store::stamp();
     let mut warnings = Vec::new();
     // A request that names no Stop at takes the repository's configured one. Settled before the
@@ -366,10 +387,13 @@ pub fn create(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Created, St
         Status::Queued if hand => Some(hand_over(ctx, &task)?),
         _ => None,
     };
+    // An issue already asked about above is not asked about twice in one call.
+    let issue_due = !reads && needs_snapshot(&task).is_some();
     Ok(Created {
         task,
         handed,
         warnings,
+        issue_due,
     })
 }
 

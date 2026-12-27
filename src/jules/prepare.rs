@@ -663,14 +663,19 @@ fn prepare_one(
             note: Some(None),
             ..Default::default()
         };
-        if let Err(e) = task::update(ctx, &task.id, &patch, false) {
-            if !reused_worktree {
-                let _ = git(
-                    &["worktree", "remove", "--force", &worktree],
-                    Some(Path::new(&ctx.repo.main)),
-                );
+        // A warning that the issue could not be read is dropped, as the one from `create` above
+        // is: the record keeps the title it has until a later read.
+        match task::update(ctx, &task.id, &patch, false) {
+            Ok(updated) => task.title = updated.task.title,
+            Err(e) => {
+                if !reused_worktree {
+                    let _ = git(
+                        &["worktree", "remove", "--force", &worktree],
+                        Some(Path::new(&ctx.repo.main)),
+                    );
+                }
+                return Err(e);
             }
-            return Err(e);
         }
         task.worktree = Some(worktree.clone());
         task.base = Some(base.clone());
