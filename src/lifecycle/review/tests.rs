@@ -2311,3 +2311,19 @@ fn a_reader_the_record_does_not_name_writes_nothing() {
     assert!(matches!(say_refused(), Err(SayError::Failed(_))));
     assert!(!root.join("inbox").exists());
 }
+
+#[test]
+fn a_reader_replaced_while_its_body_is_read_writes_nothing() {
+    let sandbox = Sandbox::empty();
+    let root = sandbox.state();
+    // Asked for again: queued with no session, or already running under another one.
+    for (status, session) in [("queued", None), ("running", Some("sid-b"))] {
+        read_under(&root, "running", Some("sid-a"));
+        let said = say_as(&root, "sid-a", || {
+            read_under(&root, status, session);
+            Ok("b".to_string())
+        });
+        assert_eq!(said, Err(SayError::NotCurrent), "{status}");
+    }
+    assert!(!root.join("inbox").exists());
+}

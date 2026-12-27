@@ -34,6 +34,8 @@ pub enum SayError {
 /// The read's status is deliberately not looked at: a reader whose read is `ready` or `failed` may
 /// still speak while the record names its session. It stays open after a hand-in, and
 /// `review fail` followed by `review say` is how a reader tells the hub why.
+///
+/// The session is checked again before delivering, because reading the body can take long.
 pub fn say(
     root: &Path,
     pr: &PrRef,
@@ -42,14 +44,7 @@ pub fn say(
     // A closure, so a refused reader is told so without its stdin being waited on.
     body: impl FnOnce() -> Result<String, String>,
 ) -> Result<Said, SayError> {
-    // Not `others::list`, which skips a record it cannot read.
-    let current = others::record(root, pr)
-        .map_err(SayError::Failed)?
-        .and_then(|record| record.ai)
-        .and_then(|ai| ai.session_id);
-    if current.as_deref() != Some(session) {
-        return Err(SayError::NotCurrent);
-    }
+    check_current(root, pr, session)?;
     let ctx = registry::review_context(root).map_err(SayError::Failed)?;
     let body = body().map_err(SayError::Failed)?;
     let message = Message {
@@ -64,10 +59,24 @@ pub fn say(
             body
         ),
     };
+    check_current(root, pr, session)?;
     let delivery =
         deliver_to_hub_with_wake(&ctx, &message, true, None).map_err(SayError::Failed)?;
     Ok(Said {
         hub_name: ctx.repo.hub_name,
         delivery,
     })
+}
+
+/// Refuse unless the record of `pr` names `session` as its reader now.
+fn check_current(root: &Path, pr: &PrRef, session: &str) -> Result<(), SayError> {
+    // Not `others::list`, which skips a record it cannot read.
+    let current = others::record(root, pr)
+        .map_err(SayError::Failed)?
+        .and_then(|record| record.ai)
+        .and_then(|ai| ai.session_id);
+    if current.as_deref() != Some(session) {
+        return Err(SayError::NotCurrent);
+    }
+    Ok(())
 }
