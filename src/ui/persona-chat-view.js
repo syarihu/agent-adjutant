@@ -323,7 +323,7 @@ function clearPersonaChat() {
   return false;
 }
 
-/* What the heading's switch between the terminal and the chat says (my-work.js): 'chat' while the chat is shown, 'term' while the
+/* What the heading's switch between the terminal and the chat says (work-term-head.js): 'chat' while the chat is shown, 'term' while the
    terminal is and the chat could be opened for this session, '' when there is no chat to switch to. */
 function personaChatHeadMode() {
   if (pcShell) return 'chat';

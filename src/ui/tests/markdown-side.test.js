@@ -294,7 +294,7 @@ test('the options each terminal is really mounted with: only the middle terminal
     mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
     sideToolsOn: () => state.on, mvOpenFile: f => calls.open.push(JSON.parse(JSON.stringify(f))), note: (...a) => calls.note.push(a),
   });
-  vm.runInContext(`${decl('my-work.js', /^const workTerm = \{[\s\S]*?\} \};/m)}\n${decl('core.js', /^const panelTerm = \{[\s\S]*?\};/m)}\n${decl('task-panel.js', /^function syncTermSlot[\s\S]*?^}/m)}\n${decl('pr-panel.js', /^function syncReaderTerm[\s\S]*?^}/m)}`, c);
+  vm.runInContext(`${decl('work-term-draw.js', /^const workTerm = \{[\s\S]*?\} \};/m)}\n${decl('core.js', /^const panelTerm = \{[\s\S]*?\};/m)}\n${decl('task-panel.js', /^function syncTermSlot[\s\S]*?^}/m)}\n${decl('pr-panel.js', /^function syncReaderTerm[\s\S]*?^}/m)}`, c);
   const mountedWith = code => { mounts.length = 0; vm.runInContext(code, c); return mounts[0]; };
 
   const work = mountedWith("syncTermSlot(workTerm, 'b/s1', { id: 's1' }, 'term')");

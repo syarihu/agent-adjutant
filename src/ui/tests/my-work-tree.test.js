@@ -51,6 +51,7 @@ const ctx = vm.createContext({
   httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null), TOKEN: 'tok',
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'work-term-head.js'), 'utf8'), ctx, { filename: 'work-term-head.js' });
 vm.runInContext([
   cutStart(/^const RESTART_MS = [^\n]*;/m),
   cutStart(/^const hubRestarting = [^\n]*;/m),
@@ -95,7 +96,6 @@ vm.runInContext([
   ...['afterTitlesOf', 'afterText'].map(n => fs.readFileSync(path.join(__dirname, '..', 'util.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   ...['sessionModel', 'modelDisplayName', 'sessionAgentLabel', 'sessionAgentTip'].map(n => fs.readFileSync(path.join(__dirname, '..', 'sessions.js'), 'utf8').match(new RegExp(`^function ${n}\\([\\s\\S]*?^}`, 'm'))[0]),
   cut(/^function parentDetailGroups[\s\S]*?^}/m),
-  cut(/^function workSelectedParent[\s\S]*?^}/m),
   cut(/^function workRequestsHtml[\s\S]*?^}/m),
   cut(/^function workHubStartButtonHtml[\s\S]*?^}/m),
   cut(/^function workRowOrder[\s\S]*?^}/m),
@@ -118,9 +118,6 @@ vm.runInContext([
   cutRepoMenu(/^function workRepoMenuHtml[\s\S]*?^}/m),
   cutRepoMenu(/^const workRepoLabel = [^\n]*;/m),
   cut(/^const WORK_EMPTY_HTML = [^\n]*;/m),
-  cut(/^const WORK_MIDDLE_EMPTY_HTML = [^\n]*;/m),
-  cut(/^function reviewMiddleKind[\s\S]*?^}/m),
-  cut(/^function reviewMiddleEmptyHtml[\s\S]*?^}/m),
   cut(/^const workInboxHtml = [\s\S]*?^\]\.filter\(Boolean\);/m),
   cut(/^const workMergedEnd = [^\n]*;/m),
   cut(/^const workMetaSpan = [^\n]*;/m),
@@ -128,7 +125,6 @@ vm.runInContext([
   cutCards(/^function pickedUpPillHtml\(task\) \{[\s\S]*?\n\}\n/m),
   cut(/^function workTurnRowHtml[\s\S]*?^}/m),
   cut(/^function workRowHtml[\s\S]*?^}/m),
-  cut(/^function workTermTitleHtml[\s\S]*?^}/m),
   cut(/^function workItemHtml[\s\S]*?^}/m),
   cut(/^function workRefocus[\s\S]*?^}/m),
   cut(/^function workHubWakeButtonHtml[\s\S]*?^}/m),

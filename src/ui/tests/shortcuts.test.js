@@ -232,7 +232,7 @@ test('the arrow handlers of the menus leave Option+arrow to the shortcuts, and o
   assert.strictEqual(count(read('my-work-repo-menu.js'), guard), 2);
   assert.match(read('work-term-view.js'), /if \(!box \|\| \(e\.altKey && boardMoveKeysOn\(\)\)\) return;/);
   // Cmd/Ctrl+arrow behave as before.
-  for (const f of ['org-switch.js', 'my-work.js', 'my-work-repo-menu.js', 'work-term-view.js']) assert.ok(!read(f).includes('e.altKey || e.metaKey'));
+  for (const f of ['org-switch.js', 'my-work.js', 'work-term-head.js', 'work-term-draw.js', 'my-work-repo-menu.js', 'work-term-view.js']) assert.ok(!read(f).includes('e.altKey || e.metaKey'));
 });
 
 test('the one-shot terminal focus expires when the keyboard goes outside a terminal', () => {
@@ -313,7 +313,7 @@ test('a row chosen with a click or Enter asks for its terminal focus; the arrow 
   // The keyboard's move between rows selects without asking (shortcuts.js), unless it came from the terminal.
   assert.doesNotMatch(source, /workChooseRow/);
   const fn = myWork.match(/^function workChooseRow[\s\S]*?^}/m)[0];
-  const may = myWork.match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
+  const may = read('work-term-draw.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
   const run = (workTerm, mayFocus = true) => {
     const c = vm.createContext({ workTerm, selected: [], document: {}, dialogStack: { isOpen: () => !mayFocus } });
     c.selectWorkRow = r => c.selected.push(r);
@@ -350,7 +350,7 @@ test('a row chosen with a click or Enter asks for its terminal focus; the arrow 
 });
 
 test('the terminal takes the keyboard only from nothing, the chosen row or a terminal, and never over a dialog', () => {
-  const may = read('my-work.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
+  const may = read('work-term-draw.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
   const body = { tag: 'body' };
   const c = vm.createContext({ document: { body, activeElement: body }, dialogStack: { isOpen: () => false } });
   vm.runInContext(may, c);
