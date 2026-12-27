@@ -150,6 +150,14 @@ pub struct CleanUpRemoved {
     pub warnings: Vec<String>,
 }
 
+/// Why the clean-up wrote nothing to a task it had listed.
+enum Skipped {
+    /// Its PR is still to be merged.
+    Kept,
+    /// It is no longer this worktree's to finish.
+    LeftAlone,
+}
+
 /// Why a removal closed no tab.
 ///
 /// `closed: false` alone reads the same whether nothing was running or a live worker was
@@ -531,15 +539,6 @@ pub fn clean_up_worktree(
         .iter()
         .filter(|(_, t)| matches!(t.status, Status::Dispatched | Status::Pr))
     {
-        // Local ancestry cannot tell us that a draft handed off to another machine was merged.
-        // The PR poller finishes it when GitHub confirms the merge.
-        if t.status == Status::Pr
-            && ((policy != CleanUpPolicy::Board && !is_merged)
-                || t.picked_up.as_ref().is_some_and(|p| p.cleanup_after_draft))
-        {
-            kept_tasks.push(t.id.clone());
-            continue;
-        }
         let Some(hub) = hubs.iter().find(|h| &h.slug == slug) else {
             continue;
         };
@@ -552,11 +551,39 @@ pub fn clean_up_worktree(
             state: ctx.state.clone(),
             settings: settings.clone(),
         };
-        let done_patch = task::TaskPatch {
-            status: Some(Status::Done),
-            ..task::TaskPatch::default()
-        };
-        match task::update(&task_ctx, &t.id, &done_patch, false) {
+        // The listing is as old as the removal and its hooks, so the record is judged again under
+        // the lock: a worker may have moved it on meanwhile.
+        let mut skipped = None;
+        let written = task::update_choosing_status(
+            &task_ctx,
+            &t.id,
+            &task::TaskPatch::default(),
+            false,
+            |now| {
+                // Stored strings: with the directory gone, `same_path` cannot resolve either.
+                if !matches!(now.status, Status::Dispatched | Status::Pr)
+                    || now.worktree != t.worktree
+                {
+                    skipped = Some(Skipped::LeftAlone);
+                // Local ancestry cannot tell us that a draft handed off to another machine was
+                // merged. The PR poller finishes it when GitHub confirms the merge.
+                } else if now.status == Status::Pr
+                    && ((policy != CleanUpPolicy::Board && !is_merged)
+                        || now
+                            .picked_up
+                            .as_ref()
+                            .is_some_and(|p| p.cleanup_after_draft))
+                {
+                    skipped = Some(Skipped::Kept);
+                } else {
+                    return Ok(Some(Status::Done));
+                }
+                // Refused so that nothing is written; `skipped` says it is no failure.
+                Err(String::new())
+            },
+        );
+        // A `done` write never leaves an issue to read, so `issue_due` needs nothing.
+        match written {
             Ok(_) => {
                 done.push(t.id.clone());
                 finished_owners.push((
@@ -565,7 +592,11 @@ pub fn clean_up_worktree(
                     registry::persona_task_owner(slug, &t.id),
                 ));
             }
-            Err(e) => task_errors.push((t.id.clone(), e)),
+            Err(e) => match skipped {
+                Some(Skipped::Kept) => kept_tasks.push(t.id.clone()),
+                Some(Skipped::LeftAlone) => {}
+                None => task_errors.push((t.id.clone(), e)),
+            },
         }
     }
     // Record each finished task's custom persona before releasing its assignment. An owner whose
