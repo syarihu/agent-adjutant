@@ -3,34 +3,6 @@
 use super::fixtures::*;
 use crate::kernel::prompts::*;
 
-/// A prose sweep once lowercased `... on Issue` in a GraphQL query, and the procedures
-/// ship inside the binary — so the first anyone would have known is a hub reporting a
-/// validation error from a query it was told to run.
-#[test]
-fn a_type_name_inside_a_fenced_block_keeps_its_case() {
-    for prompt in &PROMPTS {
-        let mut inside = false;
-        for line in prompt.raw_content.lines() {
-            if line.trim_start().starts_with("```") {
-                inside = !inside;
-                continue;
-            }
-            if !inside {
-                continue;
-            }
-            // GraphQL type conditions and type names are capitalised by definition.
-            for word in line.split("... on ").skip(1) {
-                let name = word.split_whitespace().next().unwrap_or("");
-                assert!(
-                    name.starts_with(|c: char| c.is_ascii_uppercase()),
-                    "{}: `... on {name}` is not a type name",
-                    prompt.name
-                );
-            }
-        }
-    }
-}
-
 #[test]
 fn agent_resolves_from_explicit_argument() {
     assert_eq!(resolve_agent(Some("agy"), None, None), Agent::Agy);

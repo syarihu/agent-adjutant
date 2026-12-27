@@ -1,4 +1,5 @@
-//! Rendering a procedure: the frontmatter, the description, and where the arguments land.
+//! Rendering a procedure: finding it by name, the frontmatter, the description, and where the
+//! arguments land.
 
 use crate::kernel::prompts::*;
 
@@ -48,4 +49,35 @@ fn an_unterminated_frontmatter_is_not_swallowed() {
     let (fields, body) = strip_frontmatter("---\ndescription: x\n# heading\n");
     assert!(fields.is_empty());
     assert!(body.starts_with("---"));
+}
+
+#[test]
+fn an_unknown_procedure_names_the_known_ones() {
+    let req = SkillRequest {
+        session_program: None,
+        name: "nope",
+        arguments: "",
+        section: None,
+        agent: None,
+        client_name: None,
+        runner_dir: None,
+    };
+    let err = render_skill(&req).err().unwrap();
+    assert_eq!(
+        err,
+        SkillError::NoSuchProcedure {
+            name: "nope".to_string(),
+            known: vec![
+                "adj-hub",
+                "adj-worker",
+                "adj-report",
+                "adj-review-hub",
+                "adj-reviewer"
+            ],
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        "no such procedure: nope (adj-hub / adj-worker / adj-report / adj-review-hub / adj-reviewer)"
+    );
 }

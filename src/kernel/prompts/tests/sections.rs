@@ -2,37 +2,6 @@
 
 use crate::kernel::prompts::*;
 
-#[test]
-fn an_unknown_procedure_names_the_known_ones() {
-    let req = SkillRequest {
-        session_program: None,
-        name: "nope",
-        arguments: "",
-        section: None,
-        agent: None,
-        client_name: None,
-        runner_dir: None,
-    };
-    let err = render_skill(&req).err().unwrap();
-    assert_eq!(
-        err,
-        SkillError::NoSuchProcedure {
-            name: "nope".to_string(),
-            known: vec![
-                "adj-hub",
-                "adj-worker",
-                "adj-report",
-                "adj-review-hub",
-                "adj-reviewer"
-            ],
-        }
-    );
-    assert_eq!(
-        err.to_string(),
-        "no such procedure: nope (adj-hub / adj-worker / adj-report / adj-review-hub / adj-reviewer)"
-    );
-}
-
 /// Section identifiers must be well-formed lowercase kebab-case strings, unique within the procedure,
 /// and not collide with reserved selectors ("core" and "all").
 #[test]
