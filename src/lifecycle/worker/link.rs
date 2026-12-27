@@ -428,7 +428,7 @@ mod tests {
             if held_note != "waiting" {
                 let mut record = task::get(&ctx.state, &ctx.repo.slug, &id).unwrap();
                 record.note = Some(held_note.to_string());
-                let file = ctx.state.join("tasks").join(&ctx.repo.slug);
+                let file = task::dir(&ctx.state, &ctx.repo.slug);
                 std::fs::write(
                     file.join(format!("{id}.json")),
                     serde_json::to_string(&record).unwrap(),

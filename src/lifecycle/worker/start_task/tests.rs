@@ -637,6 +637,11 @@ fn a_resumed_session_that_names_no_task_is_given_this_one() {
             "{command}"
         );
         assert_eq!(command.contains("--task"), expected, "{command}");
+        // Nothing else sends a resumed worker to a brief written again while it was down.
+        assert!(
+            command.contains("Read .claude/task-brief.md again"),
+            "{command}"
+        );
     }
 }
 
@@ -964,4 +969,42 @@ fn a_taskless_session_of_this_hub_in_another_case_is_joined() {
     let started = f.start();
     assert_eq!(started.mode, StartMode::Resumed);
     assert!(command(&started).contains(&format!("--task={}", f.task)));
+}
+
+/// An id is claimed within one hub's directory, so the same one under another hub is another
+/// task: its conversation, its saved state and its worker are not this task's.
+#[test]
+fn the_same_id_under_another_hub_is_another_task() {
+    let f = fixture();
+    let id = Some(f.task.as_str());
+    let save = || {
+        std::fs::create_dir_all(f.wt().join(".claude")).unwrap();
+        registry::save_worker_session(f.wt(), "T", Some("ALPHA-1"), id, "c0", None, None).unwrap();
+    };
+    f.set_status(Status::Dispatched);
+    save();
+    assert_eq!(f.start().mode, StartMode::Fresh);
+    registry::unmark_worker_starting(f.wt()).unwrap();
+
+    registry::register_worker(f.wt(), "T", Some("ALPHA-1"), id, None, None).unwrap();
+    let before = std::fs::read(f.record_path()).unwrap();
+    let err = start_task(&f.ctx, &f.request()).err().unwrap();
+    assert!(err.contains("a worker of task"), "{err}");
+    assert_eq!(std::fs::read(f.record_path()).unwrap(), before);
+    registry::unregister_worker(f.wt()).unwrap();
+
+    f.checkpoint();
+    save();
+    let started = f.start();
+    assert!(failed(&started).0.contains("not this task's"));
+    assert!(f.unused());
+}
+
+/// `@review` is the code-review hub of the whole machine, whatever a repository calls its own.
+#[test]
+fn the_review_hub_is_not_a_repository_hub_spelled_like_it() {
+    let mut f = fixture();
+    f.ctx.repo = f.ctx.repo.clone().addressed(Some("@REVIEW")).unwrap();
+    assert!(is_this_hub(&f.ctx, Some("@REVIEW")));
+    assert!(!is_this_hub(&f.ctx, Some("@review")));
 }

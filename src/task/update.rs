@@ -138,6 +138,7 @@ pub fn update_checked(
         task.title_pending = false;
     }
     let pr_before = task.pr.clone();
+    let note_before = task.note.clone();
     let reading = std::mem::take(&mut task.needs_reading);
     for (value, field) in [
         (&patch.issue_url, &mut task.issue_url),
@@ -156,8 +157,14 @@ pub fn update_checked(
             field.clone_from(value);
         }
     }
-    // The hold goes with its note: a new note brings its own, and one left alone keeps it.
-    if patch.note.is_some() {
+    // The hold goes with its note: a new note brings its own, and one left alone,
+    // or given again as it was, keeps it with the keys only a newer binary knows.
+    let same_note = task.note == note_before
+        && task
+            .held
+            .as_ref()
+            .is_some_and(|held| Some(&held.note) == task.note.as_ref());
+    if patch.note.is_some() && (patch.held.is_some() || !same_note) {
         task.held = task.note.as_deref().and_then(|note| match &patch.held {
             Some(held) => Some(Held {
                 note: note.to_string(),

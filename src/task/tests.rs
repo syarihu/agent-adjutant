@@ -418,6 +418,23 @@ fn a_key_inside_held_this_binary_does_not_know_survives_a_load_and_save() {
 }
 
 #[test]
+fn giving_the_same_note_again_keeps_what_a_newer_binary_put_in_the_hold() {
+    let (_sandbox, ctx) = hub();
+    let mut task = sample();
+    let mut held = Held::could_not_start("bad base", false);
+    held.extra.insert("futureField".to_string(), 1.into());
+    task.note = Some(held.note.clone());
+    task.held = Some(held.clone());
+    save(&ctx, &task).unwrap();
+    let patch = TaskPatch {
+        note: Some(task.note.clone()),
+        ..TaskPatch::default()
+    };
+    let after = update(&ctx, &task.id, &patch, false).unwrap().task;
+    assert_eq!(after.held, Some(held));
+}
+
+#[test]
 fn a_note_written_by_hand_keeps_the_hold_in_step() {
     let (_sandbox, ctx) = hub();
     let task = create(

@@ -3345,7 +3345,7 @@ The hub does not go into worktrees, so all that can be done here is **handing ov
      `done` or `cancelled`, **start that one** with `adj task start --id` (§worker-spawn), its brief
      written again with what the user asks in the Handover note (§worker-brief). A `dispatched` or `pr`
      record resumes by itself; a `backlog` or `queued` one gets `--note '(resume with --resume)'` first when
-     its conversation is to be carried on. Only when there is none, follow "4. Start the worker":
+     its conversation is to be carried on. A resumed worker is told to read its brief again. Only when there is none, follow "4. Start the worker":
      a record is made for that worktree's task (`adj task add --issue-url` of that task,
      `--done-when` from the user's instruction), and `adj task brief --base -` (or the base, when it is
      known, and `--language` as in §worker-brief) follows. A detached worktree is refused by

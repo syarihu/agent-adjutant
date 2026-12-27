@@ -9,7 +9,7 @@ use super::start::{HandOver, HandedOver, StartRequest, start_and_hand_over};
 use super::start_from_checkpoint::start_from_checkpoint;
 use crate::infra::paths::{absolute, same_path};
 use crate::infra::terminal::Performed;
-use crate::kernel::identity;
+use crate::kernel::{identity, runner};
 use crate::registry::{self, Context, Recorded};
 use crate::task::{self, Executor, Held, Status, Task, TaskPatch};
 
@@ -151,7 +151,7 @@ fn decide(ctx: &Context, request: &StartTaskRequest) -> Result<Decision, String>
     let worktree = worker_worktree(Some(worktree))?;
     check_worktree_root(&worktree)?;
     check_same_repository(ctx, id, &worktree)?;
-    check_left_worktree(&record, &worktree)?;
+    check_left_worktree(ctx, &record, &worktree)?;
     if registry::is_starting(&worktree, crate::infra::clock::now_secs()) {
         return Err(format!(
             "a worker is already starting in {}",
@@ -177,7 +177,7 @@ fn decide(ctx: &Context, request: &StartTaskRequest) -> Result<Decision, String>
         }
         checkpoint_way(ctx, id, &worktree)
     } else {
-        check_no_other_worker(id, &worktree)?;
+        check_no_other_worker(ctx, id, &worktree)?;
         match continues {
             true => resume_way(ctx, id, &worktree),
             false => Way::Fresh,
@@ -317,6 +317,20 @@ fn check_same_repository(ctx: &Context, id: &str, worktree: &Path) -> Result<(),
     ))
 }
 
+/// Whether `task` of the hub named `hub` is task `id` of the caller's hub: an id is only claimed
+/// within one hub's directory. By the slug, which is that directory: a hub's name may be spelled
+/// in another case.
+fn is_task(ctx: &Context, id: &str, task: &str, hub: Option<&str>) -> bool {
+    task == id && is_this_hub(ctx, hub)
+}
+
+fn is_this_hub(ctx: &Context, hub: Option<&str>) -> bool {
+    ctx.repo
+        .clone()
+        .addressed(hub)
+        .is_ok_and(|repo| repo.slug == ctx.repo.slug)
+}
+
 /// The task a worker record names; `None` for one that names none.
 fn record_task(record: &registry::WorkerRecord) -> Option<&str> {
     record
@@ -340,7 +354,7 @@ fn check_worktree_root(worktree: &Path) -> Result<(), String> {
 
 /// Refuse to move a task off the worktree on its record while a worker of it may be there, or
 /// is starting there: the task would get a second one. Another task's worker is no reason.
-fn check_left_worktree(record: &Task, worktree: &Path) -> Result<(), String> {
+fn check_left_worktree(ctx: &Context, record: &Task, worktree: &Path) -> Result<(), String> {
     let Some(on_record) = record.worktree.as_deref().filter(|w| !w.trim().is_empty()) else {
         return Ok(());
     };
@@ -363,7 +377,7 @@ fn check_left_worktree(record: &Task, worktree: &Path) -> Result<(), String> {
     if same_path(&root.to_string_lossy(), &worktree.to_string_lossy()) {
         return Ok(());
     }
-    if worker_may_be_on(&record.id, &root) {
+    if worker_may_be_on(ctx, &record.id, &root) {
         // Nothing but removing it ends this refusal, so say that.
         if matches!(registry::read_worker_record(&root), Recorded::Unreadable) {
             return Err(unreadable_worker(&root));
@@ -391,7 +405,7 @@ fn unreadable_worker(worktree: &Path) -> String {
 /// Refuse a start beside a worker that is not known to be gone and is not this task's: the tab
 /// may find it and start nothing, with the task written as worked on. A record that cannot be
 /// read is refused too, since a fresh start would write over a worker that may be alive.
-fn check_no_other_worker(id: &str, worktree: &Path) -> Result<(), String> {
+fn check_no_other_worker(ctx: &Context, id: &str, worktree: &Path) -> Result<(), String> {
     // Not `== Present`: the tab counts a live pid with no start time as a worker.
     let presence = presence(worktree);
     if presence == Presence::Gone {
@@ -406,7 +420,7 @@ fn check_no_other_worker(id: &str, worktree: &Path) -> Result<(), String> {
     let whose = match record_task(&record) {
         // This task's own: the tab says one is running, as long as it can see it. Where it
         // could not, it would start a second.
-        Some(task) if task == id => {
+        Some(task) if is_task(ctx, id, task, record.hub.as_deref()) => {
             if presence == Presence::Present || registry::worker_status(worktree).present {
                 return Ok(());
             }
@@ -437,21 +451,18 @@ fn resume_way(ctx: &Context, id: &str, worktree: &Path) -> Way {
     let fails = |why| Way::Fails(StartMode::Resumed, why);
     match registry::worker_session_recorded(worktree) {
         Recorded::Found(saved) => match saved.task.as_deref() {
-            Some(task) if task == id => Way::Resume { join: false },
+            Some(task) if is_task(ctx, id, task, saved.hub.as_deref()) => {
+                Way::Resume { join: false }
+            }
             Some(_) => Way::Fresh,
             // The reopened worker goes back under the session's hub, and the task it is given
             // is in the caller's.
-            None => match ctx.repo.clone().addressed(saved.hub.as_deref()) {
-                // By the slug, which is where the task is kept: a hub's name may be spelled in
-                // another case.
-                Ok(repo) if repo.slug == ctx.repo.slug => Way::Resume { join: true },
-                Ok(_) => fails(format!(
-                    "the saved session in {} names no task and belongs to another hub than task \
-                     {id}, so reopening it would not join it to the task",
-                    worktree.display()
-                )),
-                Err(why) => fails(why),
-            },
+            None if is_this_hub(ctx, saved.hub.as_deref()) => Way::Resume { join: true },
+            None => fails(format!(
+                "the saved session in {} names no task and belongs to another hub than task \
+                 {id}, so reopening it would not join it to the task",
+                worktree.display()
+            )),
         },
         Recorded::Absent => Way::Fresh,
         // Not read as "none": a fresh start would replace the conversation.
@@ -464,7 +475,12 @@ fn resume_way(ctx: &Context, id: &str, worktree: &Path) -> Way {
 fn checkpoint_way(ctx: &Context, id: &str, worktree: &Path) -> Way {
     let fails = |why| Way::Fails(StartMode::FromCheckpoint, why);
     match registry::worker_session_recorded(worktree) {
-        Recorded::Found(saved) if saved.task.as_deref() == Some(id) => {
+        Recorded::Found(saved)
+            if saved
+                .task
+                .as_deref()
+                .is_some_and(|task| is_task(ctx, id, task, saved.hub.as_deref())) =>
+        {
             match ctx.repo.clone().addressed(saved.hub.as_deref()) {
                 Ok(repo) => Way::Checkpoint(Box::new(Context {
                     repo,
@@ -525,7 +541,7 @@ fn launch(
                 None,
                 &path,
                 "",
-                None,
+                Some(runner::WORKER_TASK_RESUME_PROMPT),
                 dry_run,
                 None,
                 join.then_some(request.id.as_str()),
@@ -559,7 +575,7 @@ fn put_back(
         if now.status != written || now.note.is_some() || now.worktree.as_deref() != stored_worktree
         {
             left = Some(PutBack::LeftAlone(now.status));
-        } else if worker_may_be_on(id, worktree) {
+        } else if worker_may_be_on(ctx, id, worktree) {
             left = Some(PutBack::WorkerThere(worktree.to_path_buf()));
         } else {
             return Ok(());
@@ -576,7 +592,7 @@ fn put_back(
 /// Whether a worker that may be on task `id` is starting or running in `worktree`. This
 /// start's own mark is given back when it fails, so a mark here is another start's. A worker
 /// that cannot be told to be gone, or whose record cannot be read, counts as there.
-fn worker_may_be_on(id: &str, worktree: &Path) -> bool {
+fn worker_may_be_on(ctx: &Context, id: &str, worktree: &Path) -> bool {
     if registry::is_starting(worktree, crate::infra::clock::now_secs()) {
         return true;
     }
@@ -584,7 +600,9 @@ fn worker_may_be_on(id: &str, worktree: &Path) -> bool {
         return false;
     }
     match registry::read_worker_record(worktree) {
-        Recorded::Found(record) => record_task(&record).is_none_or(|task| task == id),
+        Recorded::Found(record) => {
+            record_task(&record).is_none_or(|task| is_task(ctx, id, task, record.hub.as_deref()))
+        }
         Recorded::Absent | Recorded::Unreadable => true,
     }
 }
