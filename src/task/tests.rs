@@ -1461,7 +1461,7 @@ fn an_update_sets_and_clears_the_parent_and_keeps_what_it_does_not_know() {
         parent: Some(Some(url.clone())),
         ..TaskPatch::default()
     };
-    let (updated, _) = update(&ctx, &task.id, &set, false).unwrap();
+    let updated = update(&ctx, &task.id, &set, false).unwrap().task;
     assert_eq!(updated.parent.as_deref(), Some(url.as_str()));
     assert_eq!(updated.extra["futureField"], json!({"n": 1}));
     let stored = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
@@ -1473,7 +1473,7 @@ fn an_update_sets_and_clears_the_parent_and_keeps_what_it_does_not_know() {
         ..TaskPatch::default()
     };
     assert_eq!(
-        update(&ctx, &task.id, &other, false).unwrap().0.parent,
+        update(&ctx, &task.id, &other, false).unwrap().task.parent,
         Some(url)
     );
 
@@ -1481,7 +1481,7 @@ fn an_update_sets_and_clears_the_parent_and_keeps_what_it_does_not_know() {
         parent: Some(None),
         ..TaskPatch::default()
     };
-    let (cleared, _) = update(&ctx, &task.id, &clear, false).unwrap();
+    let cleared = update(&ctx, &task.id, &clear, false).unwrap().task;
     assert_eq!(cleared.parent, None);
     assert_eq!(cleared.extra["futureField"], json!({"n": 1}));
     let text = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
@@ -1941,7 +1941,7 @@ fn a_merge_stamps_its_turn_and_another_pr_clears_the_stamp_with_the_summary() {
         pr: Some(Some("https://github.com/acme/widget/pull/8".to_string())),
         ..TaskPatch::default()
     };
-    let (updated, _) = update(&ctx, &other.id, &patch, false).unwrap();
+    let updated = update(&ctx, &other.id, &patch, false).unwrap().task;
     assert_eq!((updated.pr_status, updated.pr_turn_at), (None, None));
 }
 
@@ -2025,7 +2025,9 @@ fn parking_stamps_since_once_keeps_it_for_the_same_reason_and_text_and_unparking
     let task = sample();
     save(&ctx, &task).unwrap();
 
-    let (first, _) = update(&ctx, &task.id, &park_patch("pdm", Some("資料待ち")), false).unwrap();
+    let first = update(&ctx, &task.id, &park_patch("pdm", Some("資料待ち")), false)
+        .unwrap()
+        .task;
     let park = first.parked.clone().expect("parked");
     assert_eq!(
         (park.reason.as_str(), park.text.as_deref()),
@@ -2033,7 +2035,9 @@ fn parking_stamps_since_once_keeps_it_for_the_same_reason_and_text_and_unparking
     );
     assert!(stamp_ok(&park.since), "{}", park.since);
     // A direct caller's untrimmed words are stored trimmed, and blank text is none.
-    let (trimmed, _) = update(&ctx, &task.id, &park_patch(" pdm ", Some("  ")), false).unwrap();
+    let trimmed = update(&ctx, &task.id, &park_patch(" pdm ", Some("  ")), false)
+        .unwrap()
+        .task;
     let t = trimmed.parked.unwrap();
     assert_eq!((t.reason.as_str(), t.text), ("pdm", None));
     update(&ctx, &task.id, &park_patch("pdm", Some("資料待ち")), false).unwrap();
@@ -2042,20 +2046,24 @@ fn parking_stamps_since_once_keeps_it_for_the_same_reason_and_text_and_unparking
     let mut aged = get(&ctx.state, &ctx.repo.slug, &task.id).unwrap();
     aged.parked.as_mut().unwrap().since = "20200101T000000Z".to_string();
     save(&ctx, &aged).unwrap();
-    let (same, _) = update(&ctx, &task.id, &park_patch("pdm", Some("資料待ち")), false).unwrap();
+    let same = update(&ctx, &task.id, &park_patch("pdm", Some("資料待ち")), false)
+        .unwrap()
+        .task;
     assert_eq!(same.parked.unwrap().since, "20200101T000000Z");
     // Another reason or text is a new park.
-    let (other, _) = update(&ctx, &task.id, &park_patch("design", None), false).unwrap();
+    let other = update(&ctx, &task.id, &park_patch("design", None), false)
+        .unwrap()
+        .task;
     assert_ne!(other.parked.as_ref().unwrap().since, "20200101T000000Z");
     assert_eq!(other.parked.unwrap().text, None);
 
-    let (gone, _) = update(&ctx, &task.id, &unpark_patch(), false).unwrap();
+    let gone = update(&ctx, &task.id, &unpark_patch(), false).unwrap().task;
     assert_eq!(gone.parked, None);
     let text = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
     assert!(!text.contains("parked"), "{text}");
     // A patch that says nothing about it leaves a park alone.
     update(&ctx, &task.id, &park_patch("review", None), false).unwrap();
-    let (kept, _) = update(
+    let kept = update(
         &ctx,
         &task.id,
         &TaskPatch {
@@ -2064,7 +2072,8 @@ fn parking_stamps_since_once_keeps_it_for_the_same_reason_and_text_and_unparking
         },
         false,
     )
-    .unwrap();
+    .unwrap()
+    .task;
     assert_eq!(kept.parked.unwrap().reason, "review");
 }
 
@@ -2117,7 +2126,7 @@ fn a_finished_task_is_never_parked_and_writing_done_or_cancelled_clears_the_park
         task.id = format!("{}-{}", task.id, finished.as_str());
         save(&ctx, &task).unwrap();
         update(&ctx, &task.id, &park_patch("pdm", None), false).unwrap();
-        let (done, _) = update(
+        let done = update(
             &ctx,
             &task.id,
             &TaskPatch {
@@ -2126,7 +2135,8 @@ fn a_finished_task_is_never_parked_and_writing_done_or_cancelled_clears_the_park
             },
             false,
         )
-        .unwrap();
+        .unwrap()
+        .task;
         assert_eq!(done.parked, None);
         assert!(
             !std::fs::read_to_string(record_path(&ctx, &task.id))
@@ -2380,7 +2390,7 @@ fn a_patch_writes_what_the_hub_read_and_clears_the_marker() {
         read: true,
         ..TaskPatch::default()
     };
-    let (updated, _) = update(&ctx, &task.id, &patch, false).unwrap();
+    let updated = update(&ctx, &task.id, &patch, false).unwrap().task;
     assert_eq!(updated.kind, Kind::FileAndStart);
     assert_eq!(updated.done_when, DoneWhen::Verify);
     assert_eq!(updated.stop_at, StopAt::All);
@@ -2400,7 +2410,7 @@ fn a_patch_writes_what_the_hub_read_and_clears_the_marker() {
         worktree_name: Some(None),
         ..TaskPatch::default()
     };
-    let (cleared, _) = update(&ctx, &task.id, &clear, false).unwrap();
+    let cleared = update(&ctx, &task.id, &clear, false).unwrap().task;
     assert_eq!(cleared.issue_url, None);
     assert_eq!(cleared.worktree_name, None);
 }
@@ -2494,7 +2504,7 @@ fn a_title_is_its_first_non_blank_line_cut_to_an_issue_titles_length() {
         ..TaskPatch::default()
     };
     assert_eq!(
-        update(&ctx, &task.id, &patch, false).unwrap().0.title,
+        update(&ctx, &task.id, &patch, false).unwrap().task.title,
         "first"
     );
 }
@@ -2532,13 +2542,13 @@ fn a_read_record_has_to_be_startable_and_only_reading_clears_the_marker() {
         worktree_name: Some(Some("login-crash".to_string())),
         ..TaskPatch::default()
     };
-    let (still, _) = update(&ctx, &task.id, &named, false).unwrap();
+    let still = update(&ctx, &task.id, &named, false).unwrap().task;
     assert!(
         still.needs_reading,
         "writing the reading is not confirming it"
     );
     // The answer is one call: the confirmation and the go-ahead together.
-    let (both, _) = update(
+    let both = update(
         &ctx,
         &task.id,
         &TaskPatch {
@@ -2548,7 +2558,8 @@ fn a_read_record_has_to_be_startable_and_only_reading_clears_the_marker() {
         },
         false,
     )
-    .unwrap();
+    .unwrap()
+    .task;
     assert!(both.auto_start && !both.needs_reading);
 
     // A start needs its issue.
@@ -2605,7 +2616,7 @@ fn a_base_is_held_to_the_branch_rule_only_when_the_hub_reads_the_record() {
     assert!(
         !update(&ctx, &task.id, &read, false)
             .unwrap()
-            .0
+            .task
             .needs_reading
     );
 }
@@ -2692,7 +2703,9 @@ fn an_update_sets_replaces_and_clears_after_and_a_refused_one_writes_nothing() {
         after: Some(after.into_iter().map(str::to_string).collect()),
         ..TaskPatch::default()
     };
-    let (updated, _) = update(&ctx, &task.id, &set(vec!["ALPHA-1", "ALPHA-2"]), false).unwrap();
+    let updated = update(&ctx, &task.id, &set(vec!["ALPHA-1", "ALPHA-2"]), false)
+        .unwrap()
+        .task;
     assert_eq!(updated.after, vec!["ALPHA-1", "ALPHA-2"]);
     // A patch that does not name it leaves it.
     let other = TaskPatch {
@@ -2700,7 +2713,11 @@ fn an_update_sets_replaces_and_clears_after_and_a_refused_one_writes_nothing() {
         ..TaskPatch::default()
     };
     assert_eq!(
-        update(&ctx, &task.id, &other, false).unwrap().0.after.len(),
+        update(&ctx, &task.id, &other, false)
+            .unwrap()
+            .task
+            .after
+            .len(),
         2
     );
     assert!(update(&ctx, &task.id, &set(vec!["a; b"]), false).is_err());
@@ -2711,9 +2728,11 @@ fn an_update_sets_replaces_and_clears_after_and_a_refused_one_writes_nothing() {
             .len(),
         2
     );
-    let (replaced, _) = update(&ctx, &task.id, &set(vec!["ALPHA-3"]), false).unwrap();
+    let replaced = update(&ctx, &task.id, &set(vec!["ALPHA-3"]), false)
+        .unwrap()
+        .task;
     assert_eq!(replaced.after, vec!["ALPHA-3"]);
-    let (cleared, _) = update(&ctx, &task.id, &set(vec![]), false).unwrap();
+    let cleared = update(&ctx, &task.id, &set(vec![]), false).unwrap().task;
     assert!(cleared.after.is_empty());
     let text = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
     assert!(!text.contains("\"after\""), "{text}");
@@ -2842,7 +2861,9 @@ fn writing_the_plan_counts_revisions_stamps_the_time_and_clears() {
     input.steps[1].detail = Some(" ".to_string());
     input.unsure = Some("  ".to_string());
     input.gate = Some("20260101T000000Z-plan".to_string());
-    let (first, _) = update(&ctx, &task.id, &plan_patch(input), false).unwrap();
+    let first = update(&ctx, &task.id, &plan_patch(input), false)
+        .unwrap()
+        .task;
     let plan = first.plan.unwrap();
     assert_eq!(plan.revision, 1);
     assert!(!plan.updated_at.is_empty());
@@ -2851,7 +2872,9 @@ fn writing_the_plan_counts_revisions_stamps_the_time_and_clears() {
     assert_eq!(plan.unsure, None);
     assert_eq!(plan.steps[1].detail, None);
 
-    let (second, _) = update(&ctx, &task.id, &plan_patch(plan_input(&["only"])), false).unwrap();
+    let second = update(&ctx, &task.id, &plan_patch(plan_input(&["only"])), false)
+        .unwrap()
+        .task;
     let plan = second.plan.unwrap();
     assert_eq!(plan.revision, 2);
     assert_eq!(plan.steps.len(), 1);
@@ -2870,12 +2893,14 @@ fn writing_the_plan_counts_revisions_stamps_the_time_and_clears() {
         plan: Some(None),
         ..TaskPatch::default()
     };
-    let (cleared, _) = update(&ctx, &task.id, &clear, false).unwrap();
+    let cleared = update(&ctx, &task.id, &clear, false).unwrap().task;
     assert_eq!(cleared.plan, None);
     let text = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
     assert!(!text.contains("\"plan\":"), "{text}");
     // Writing again starts over at 1.
-    let (again, _) = update(&ctx, &task.id, &plan_patch(plan_input(&["x"])), false).unwrap();
+    let again = update(&ctx, &task.id, &plan_patch(plan_input(&["x"])), false)
+        .unwrap()
+        .task;
     assert_eq!(again.plan.unwrap().revision, 1);
 }
 
@@ -2889,7 +2914,7 @@ fn an_update_that_does_not_name_the_plan_keeps_it() {
         note: Some(Some("n".to_string())),
         ..TaskPatch::default()
     };
-    let (after, _) = update(&ctx, &task.id, &note, false).unwrap();
+    let after = update(&ctx, &task.id, &note, false).unwrap().task;
     assert_eq!(after.plan.unwrap().revision, 1);
 }
 
@@ -2932,7 +2957,9 @@ fn keys_this_binary_does_not_know_survive_inside_the_plan_and_a_rewrite() {
     assert_eq!(serde_json::to_value(&old).unwrap()["plan"], back["plan"]);
 
     // A rewrite moves the revision on and keeps the plan-level keys.
-    let (rewritten, _) = update(&ctx, &task.id, &plan_patch(plan_input(&["b"])), false).unwrap();
+    let rewritten = update(&ctx, &task.id, &plan_patch(plan_input(&["b"])), false)
+        .unwrap()
+        .task;
     let plan = rewritten.plan.unwrap();
     assert_eq!(plan.revision, 4);
     assert_eq!(plan.extra["futurePlan"], json!({"n": 1}));
@@ -3111,7 +3138,7 @@ fn a_request_or_a_patch_cannot_carry_the_marker_in_or_out() {
     // An update that names it neither sets it on a record without one, nor clears or changes it.
     let patch =
         TaskPatch::from_json(&json!({"note": "n", "pickedUp": {"issueUpdatedAt": "y"}})).unwrap();
-    let (updated, _) = update(&ctx, &plain.id, &patch, false).unwrap();
+    let updated = update(&ctx, &plain.id, &patch, false).unwrap().task;
     assert!(updated.picked_up.is_none() && updated.extra.is_empty());
     assert!(
         !std::fs::read_to_string(record_path(&ctx, &plain.id))
@@ -3127,7 +3154,7 @@ fn a_request_or_a_patch_cannot_carry_the_marker_in_or_out() {
         let mut input = key;
         input["note"] = json!("n");
         let patch = TaskPatch::from_json(&input).unwrap();
-        let (updated, _) = update(&ctx, &marked.id, &patch, false).unwrap();
+        let updated = update(&ctx, &marked.id, &patch, false).unwrap().task;
         assert_eq!(updated.picked_up, marked.picked_up);
         assert_eq!(on_disk(&ctx, &marked.id).picked_up, marked.picked_up);
     }
@@ -3774,4 +3801,31 @@ fn note_persona_ignores_missing_task_and_rejects_bad_input_or_corrupt_record() {
             .personas
             .is_empty()
     );
+}
+
+/// The read is the caller's to make, and only the write that starts the task or moves its issue
+/// asks for one.
+#[test]
+fn update_checked_says_the_issue_is_due_and_does_not_read_it() {
+    let (_sandbox, ctx) = hub();
+    let mut task = sample();
+    task.status = Status::Backlog;
+    task.issue_url = Some("https://github.com/acme/widget/issues/1".to_string());
+    save(&ctx, &task).unwrap();
+
+    let start = TaskPatch {
+        status: Some(Status::Dispatched),
+        ..TaskPatch::default()
+    };
+    let started = update_checked(&ctx, &task.id, &start, false, |_| Ok(())).unwrap();
+    assert!(started.issue_due);
+    assert!(started.warnings.is_empty());
+    assert_eq!(started.task.issue_snapshot, None);
+
+    let note = TaskPatch {
+        note: Some(Some("n".to_string())),
+        ..TaskPatch::default()
+    };
+    let later = update_checked(&ctx, &task.id, &note, false, |_| Ok(())).unwrap();
+    assert!(!later.issue_due);
 }

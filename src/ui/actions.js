@@ -682,6 +682,9 @@ async function update(id, body, line, why) {
       method:'POST', body: JSON.stringify(body),
     });
     note(line, false, why + handedNote(data.handed));
+    if (data.warnings?.length) {
+      note(`${line}: できなかったこと`, true, data.warnings.join(' / '));
+    }
     await refresh();
   } catch (e) {
     note(`${line} → ${e.message}`, true);

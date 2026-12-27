@@ -26,6 +26,8 @@ pub struct SessionLinked {
     pub file_issue: Option<Result<IssueAsked, String>>,
     /// What the link could not do without undoing it (see `Linked::warnings`).
     pub warnings: Vec<String>,
+    /// Why the task's issue could not be read (see `Linked::issue_unread`).
+    pub issue_unread: Option<String>,
 }
 
 /// What asking a hub to file the issue of a task this link made came to.
@@ -52,6 +54,7 @@ pub fn link(server: &Server, id: &str, request: LinkSession) -> Result<SessionLi
         task: linked,
         made_here,
         warnings,
+        issue_unread,
     } = crate::lifecycle::worker::link(
         &ctx,
         Path::new(worktree),
@@ -107,5 +110,6 @@ pub fn link(server: &Server, id: &str, request: LinkSession) -> Result<SessionLi
         hub: hub.id,
         file_issue,
         warnings,
+        issue_unread,
     })
 }

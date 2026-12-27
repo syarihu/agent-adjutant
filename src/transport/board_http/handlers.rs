@@ -47,8 +47,13 @@ pub(super) fn update_task(server: &Server, id: &str, body: &[u8]) -> Result<Valu
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let patch = crate::task::TaskPatch::from_json(&input)?;
-    let (task, handed) = crate::task::update(&server.ctx, id, &patch, hand_over)?;
-    Ok(json!({ "task": task, "handed": handed.as_ref().map(crate::mail::Handed::from) }))
+    let updated = crate::task::update(&server.ctx, id, &patch, hand_over)?;
+    let warnings = crate::transport::wording::update_warnings_json(&updated.warnings);
+    Ok(json!({
+        "task": updated.task,
+        "handed": updated.handed.as_ref().map(crate::mail::Handed::from),
+        "warnings": warnings,
+    }))
 }
 
 /// `POST /api/tasks/<id>/ai`: queue a read-through of the task's PR (or, with `mode` split, a split

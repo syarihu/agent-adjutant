@@ -105,6 +105,10 @@ fixtures.
 - `task`: task records, one file per task, and their operations (`create`, `update`, `edit`,
   `remove`, `get`, `list`, `next`, `hand_over`, `refresh`, `write_brief`, ...), plus the GitHub
   reads behind them, and `check_pr_base`, which moves a worktree's PR onto its brief's Base branch, and `collect`, which collects the Dashboard's and a parent task's rows from the github-family task sources. It does not wake or type into a terminal itself; it hands a message to `mail`.
+  A started task's issue is read onto its record by the operation that started it or moved its issue
+  (`create` and `update`, after the write, or a caller of `create_unread` or `update_checked`, such as
+  `lifecycle::worker::link`, with `read_started_issue`), and a failed read is a warning of that
+  operation, not a failure.
   A record's `plan` is the worker's plan of record: `gate::open` writes it through `task::update` when a plan
   gate or record is opened with a `task` (after the gate is saved, best effort like `note_gate_answered`: a
   failure comes back as a warning and the gate stands), and `adj task update --plan` writes or clears it.
@@ -272,7 +276,8 @@ fixtures.
 5. Typed outcomes, worded by the transport. Operations return values (`DeliveryOutcome`,
    `Reached`, `HubStart`, `TabOutcome`), never text for stdout. CLI and MCP texts differ on
    purpose; shared words live in `transport::wording`. A warning which does not stop an operation
-   is part of its outcome too (`task::Created::warnings`, `task::Refreshed::warnings`). Only this
+   is part of its outcome too (`task::Created::warnings`, `task::Updated::warnings`,
+   `task::Refreshed::warnings`). Only this
    code writes to stderr itself, each for its reason:
    - the background loops (`board::jobs`, and the accept loops in `board/daemon.rs` and
      `board/dedicated.rs`): no caller waits for a value, and the server's log is where they report;
@@ -371,7 +376,8 @@ The same marks bound 離れていた間に (`src/ui/my-work-away.js`): what happ
 differently, but both build a `task::NewTask` and call `task::create`, which writes the record. It hands the task to
 the hub only when the task is created queued and `hand` is true: `adj task add` creates a backlog
 task unless `--queue` or `--waiting-in` is given, and `--waiting-in` queues it without handing it
-over.
+over. A task created already started (`dispatched` or `pr`) also has its issue read onto the
+record, and a failed read is one of the warnings.
 
 ```mermaid
 sequenceDiagram

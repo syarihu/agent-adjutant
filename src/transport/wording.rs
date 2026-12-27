@@ -61,10 +61,27 @@ pub fn exchange_not_logged(why: &str) -> String {
     format!("done, but the chat view's log could not be written: {why}")
 }
 
+/// What a transport says when a started task's issue could not be read.
+pub fn issue_unread(why: &str) -> String {
+    format!("could not read the issue: {why}")
+}
+
+/// What a transport says for a warning `task::update` returned.
+pub fn update_warning(warning: &task::UpdateWarning) -> String {
+    match warning {
+        task::UpdateWarning::IssueUnread { why } => issue_unread(why),
+    }
+}
+
+/// The warnings of `task::update` as the JSON answers carry them: one string each.
+pub fn update_warnings_json(warnings: &[task::UpdateWarning]) -> Value {
+    json!(warnings.iter().map(update_warning).collect::<Vec<_>>())
+}
+
 /// What a transport says for a warning `task::create` returned.
 pub fn create_warning(warning: &task::CreateWarning) -> String {
     match warning {
-        task::CreateWarning::IssueUnread { why } => format!("could not read the issue: {why}"),
+        task::CreateWarning::IssueUnread { why } => issue_unread(why),
         task::CreateWarning::StopAtDefault { value, why } => {
             format!("the configured stopAt {value} was not used, the task stops at plan: {why}")
         }

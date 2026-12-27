@@ -355,8 +355,12 @@ pub(super) fn link_session(server: &Server, id: &str, body: &[u8]) -> Result<Val
         "task": &linked.task,
         "session": { "id": linked.session, "task": linked.task.id, "hub": linked.hub },
     });
-    if !linked.warnings.is_empty() {
-        reply["warnings"] = json!(linked.warnings);
+    let mut warnings = linked.warnings.clone();
+    if let Some(why) = &linked.issue_unread {
+        warnings.push(crate::transport::wording::issue_unread(why));
+    }
+    if !warnings.is_empty() {
+        reply["warnings"] = json!(warnings);
     }
     match &linked.file_issue {
         None => {}
