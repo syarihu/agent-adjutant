@@ -3,9 +3,11 @@ use super::resume::Started;
 use crate::infra::paths::exe_path;
 use crate::infra::terminal::SpawnRequest;
 use crate::kernel::agents::{self, Role};
-use crate::kernel::runner;
+use crate::kernel::config::{self, Settings};
+use crate::kernel::{identity, runner};
 use crate::lifecycle::{forwarded_env, title_command};
 use crate::registry::Context;
+use std::borrow::Cow;
 
 /// What a fresh worker is dispatched with.
 pub struct StartRequest {
@@ -57,11 +59,15 @@ pub fn start_and_hand_over(
     request: &StartRequest,
     dry_run: bool,
 ) -> Result<HandedOver, String> {
+    // Before anything: a choice that cannot be started leaves no slot and no tab behind.
+    let settings = settings_of_child(ctx, request)?;
+    agents::worker_start_refusal(&settings)?;
     // A blank model means none was chosen: nothing is checked or forwarded.
     let model = request.model.as_deref().filter(|m| !m.trim().is_empty());
     if let Some(m) = model {
         runner::check_model(m)?;
-        let command = agents::start_command(&ctx.settings, Role::Worker, agents::DEFAULT_AGENT)?;
+        let agent = agents::role_agent(&settings, Role::Worker);
+        let command = agents::start_command(&settings, Role::Worker, agent)?;
         if let runner::ModelSlot::Refused(reason) = command.model_slot() {
             return Err(format!("{} {reason}", command.key));
         }
@@ -171,4 +177,27 @@ pub fn start_and_hand_over(
         started: Started::Opened(opened.done, unmarked),
         log_warning,
     })
+}
+
+/// The settings the `adj worker` in the tab will read, for what is refused before the tab opens.
+/// Without `--repo` it takes its repository from the worktree, which may not be the one `ctx`
+/// is for. A worktree that names no repository leaves `ctx`'s, and the start says what is wrong
+/// with it where it looks.
+fn settings_of_child<'a>(
+    ctx: &'a Context,
+    request: &StartRequest,
+) -> Result<Cow<'a, Settings>, String> {
+    let nwo = match &request.repo {
+        Some(repo) => Some(repo.clone()),
+        None => super::worker_worktree(Some(&request.worktree))
+            .ok()
+            .and_then(|worktree| identity::resolve_in(Some(&worktree), None, None).ok())
+            .map(|repo| repo.nwo),
+    };
+    match nwo {
+        Some(nwo) if !nwo.eq_ignore_ascii_case(&ctx.repo.nwo) => {
+            Ok(Cow::Owned(config::resolve_config(&nwo)?.settings))
+        }
+        _ => Ok(Cow::Borrowed(&ctx.settings)),
+    }
 }

@@ -311,6 +311,7 @@
     <div class="settings-tabs" role="tablist" aria-label="設定の分類" aria-orientation="vertical">
       <button type="button" role="tab" class="settings-tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-panel-general" aria-selected="true">全般</button>
       <button type="button" role="tab" class="settings-tab" id="settings-tab-notify" data-settings-tab="notify" aria-controls="settings-panel-notify" aria-selected="false" tabindex="-1">通知</button>
+      <button type="button" role="tab" class="settings-tab" id="settings-tab-agents" data-settings-tab="agents" aria-controls="settings-panel-agents" aria-selected="false" tabindex="-1">エージェント</button>
       <button type="button" role="tab" class="settings-tab" id="settings-tab-personas" data-settings-tab="personas" aria-controls="settings-panel-personas" aria-selected="false" tabindex="-1">呼び名とチャット</button>
       <button type="button" role="tab" class="settings-tab" id="settings-tab-reviews" data-settings-tab="reviews" aria-controls="settings-panel-reviews" aria-selected="false" tabindex="-1">レビュー</button>
       <button type="button" role="tab" class="settings-tab" id="settings-tab-window" data-settings-tab="window" aria-controls="settings-panel-window" aria-selected="false" tabindex="-1">ウィンドウ</button>
@@ -342,6 +343,55 @@
           <span class="note notify-multi" id="notify-review-some-off" hidden><span id="notify-review-off-names"></span> <button type="button" class="btn-m3-text" data-action="settings" data-settings-section="reviews">「レビュー」の設定を開く</button></span>
           <span class="note" id="notify-help">通知を押すと「いまの仕事」でそのタスクを開きます。置いているタスクと、いま開いている行（このタブを見ている間）には通知しません。確認待ちがオンでブラウザが通知を許可しているあいだ、このページが確認待ちを通知し、サーバーの <code>notification</code> は鳴らしません。オフにしたとき（約90秒以内）や、このページを開いていないときは、サーバーの <code>notification</code> が鳴ります（確認依頼もこのとき鳴ります）。レビュー依頼は、同期をしたタブが同期のたびに 1 回だけ通知し、push だけでは鳴りません。通知の種類はこのブラウザにのみ保存されます</span>
         </fieldset>
+      </div>
+      <div role="tabpanel" class="settings-panel" id="settings-panel-agents" tabindex="0" aria-labelledby="settings-tab-agents" hidden>
+        <label class="field" id="agents-repo-field" hidden><span>リポジトリ</span><select id="agents-repo"></select></label>
+        <span class="note" id="agents-loading" role="status" hidden>読み込んでいます…</span>
+        <div class="field"><span class="note err" id="agents-error" role="alert" hidden></span></div>
+        <div class="agents-body" id="agents-body" hidden>
+          <span class="agents-lead">変更は、このあと起動するセッションから反映されます。動いているセッションは、起動したときのエージェントのままです。</span>
+          <div class="field"><span class="note err" id="agents-unreadable" role="alert" hidden></span></div>
+          <div class="field agents-role">
+            <label for="agents-hub">hub</label>
+            <select id="agents-hub" aria-describedby="agents-hub-now agents-hub-reasons"></select>
+            <span class="note err" id="agents-hub-error" role="alert" hidden></span>
+            <div class="agents-now" id="agents-hub-now">
+              <span class="agents-now-title">いま効いているもの</span>
+              <span id="agents-hub-head"></span>
+              <code id="agents-hub-command" hidden></code>
+              <div class="agents-notes" id="agents-hub-notes"></div>
+              <span class="note err" id="agents-hub-refusal" hidden></span>
+            </div>
+            <ul class="note agents-reasons" id="agents-hub-reasons" hidden></ul>
+          </div>
+          <div class="field agents-role">
+            <label for="agents-worker">worker</label>
+            <select id="agents-worker" aria-describedby="agents-worker-now agents-worker-reasons"></select>
+            <span class="note err" id="agents-worker-error" role="alert" hidden></span>
+            <div class="agents-now" id="agents-worker-now">
+              <span class="agents-now-title">いま効いているもの</span>
+              <span id="agents-worker-head"></span>
+              <code id="agents-worker-command" hidden></code>
+              <div class="agents-notes" id="agents-worker-notes"></div>
+              <span class="note err" id="agents-worker-refusal" hidden></span>
+            </div>
+            <ul class="note agents-reasons" id="agents-worker-reasons" hidden></ul>
+          </div>
+          <div class="field agents-role">
+            <label for="agents-selfReview">セルフレビュー</label>
+            <select id="agents-selfReview" aria-describedby="agents-selfReview-now agents-selfReview-reasons"></select>
+            <span class="note err" id="agents-selfReview-error" role="alert" hidden></span>
+            <div class="agents-now" id="agents-selfReview-now">
+              <span class="agents-now-title">いま効いているもの</span>
+              <span id="agents-selfReview-head"></span>
+              <code id="agents-selfReview-command" hidden></code>
+              <div class="agents-notes" id="agents-selfReview-notes"></div>
+              <span class="note err" id="agents-selfReview-refusal" hidden></span>
+            </div>
+            <ul class="note agents-reasons" id="agents-selfReview-reasons" hidden></ul>
+          </div>
+          <span class="agents-lead">選んだ内容は config.json には書かず、このマシンの次のファイルに保存します。<code id="agents-path"></code></span>
+        </div>
       </div>
       <div role="tabpanel" class="settings-panel" id="settings-panel-personas" tabindex="0" aria-labelledby="settings-tab-personas" hidden>
         <fieldset class="field notify-kinds" aria-describedby="display-personas-help">

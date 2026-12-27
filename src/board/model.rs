@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::infra::terminal::SessionTerminal;
-use crate::kernel::agents::{DEFAULT_AGENT, Role, registry_on};
+use crate::kernel::agents::{DEFAULT_AGENT, Role, registry_on, without_choice};
 use crate::kernel::runner;
 use crate::lifecycle::hub::{hub_startable, own_hub_runner_refusal};
 use crate::lifecycle::{resume_command_for, resume_template};
@@ -458,7 +458,7 @@ pub fn checkpoint_start_refusal(settings: &crate::kernel::config::Settings) -> O
 /// looking at a hub. The per-hub half (a saved conversation, a parent key that is known) is
 /// checked by the restart itself.
 pub fn hub_resume_refusal(settings: &crate::kernel::config::Settings) -> Option<String> {
-    let named = registry_on(settings, Role::Hub).then(default_named);
+    let named = registry_on(&without_choice(settings), Role::Hub).then(default_named);
     hub_session_resume_refusal(settings, named.as_ref())
 }
 
@@ -467,6 +467,7 @@ fn default_named() -> NamedAs {
     NamedAs {
         name: DEFAULT_AGENT.to_string(),
         program: None,
+        kept: Default::default(),
     }
 }
 

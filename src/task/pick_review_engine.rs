@@ -3,13 +3,17 @@
 //! When Claude is short, codex's own windows (read from its rollout) say whether switching to it
 //! would only move the problem.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::CodexLimits;
 use crate::infra::agent::Agent;
-use crate::kernel::config::ReviewEngine;
+use crate::infra::template::contains_placeholder;
+use crate::kernel::agents::{AgentDef, builtin_review_runner};
+use crate::kernel::config::{ReviewEngine, ReviewTuning};
+use crate::kernel::runner::MODEL_PLACEHOLDER;
 use crate::registry::{AgentSession, RateLimits, RateWindow};
 
 /// The 5-hour window trips at or above this.
@@ -283,6 +287,16 @@ pub fn decide(
     )
 }
 
+/// Why no round can be run under this `reviewEngine`, or `None` for a value it takes.
+pub fn review_engine_refusal(setting: &ReviewEngine) -> Option<String> {
+    match setting {
+        ReviewEngine::Other(text) => Some(format!(
+            "reviewEngine is {text}; it takes \"auto\", \"claude\" or \"codex\""
+        )),
+        _ => None,
+    }
+}
+
 /// Like `decide`, taking the asking worker's agent. For an agy worker, `codex` still pins codex,
 /// while `claude` and `auto` both pick agy's own sub-agent without checking Claude's usage windows
 /// or calling `codex_on_path` / `codex_usage`.
@@ -296,10 +310,8 @@ pub fn decide_for(
     codex_on_path: impl FnOnce() -> bool,
     codex_usage: impl FnOnce() -> Option<CodexLimits>,
 ) -> Result<(Engine, Reason), String> {
-    if let ReviewEngine::Other(text) = setting {
-        return Err(format!(
-            "reviewEngine is {text}; it takes \"auto\", \"claude\" or \"codex\""
-        ));
+    if let Some(why) = review_engine_refusal(setting) {
+        return Err(why);
     }
     if matches!(setting, ReviewEngine::Codex) {
         return Ok((Engine::Codex, Reason::Pinned));
@@ -371,6 +383,137 @@ pub fn decide_for(
             }
         },
     }
+}
+
+/// What says who reviews a round, when `roles` names the worker or the reviewer.
+#[derive(Debug, Clone, Copy)]
+pub enum Reviewer<'a> {
+    /// `roles.selfReview` is silent: `reviewEngine`, as it is read without roles.
+    Setting(&'a ReviewEngine),
+    /// The value of `roles.selfReview`: `auto`, or the name of an agent.
+    Chosen(&'a str),
+}
+
+/// A command that does the review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewLine<'a> {
+    pub template: &'a str,
+    /// Claude Code's built-in line, which also takes the reasoning effort.
+    pub built_in: bool,
+}
+
+/// Who reviews the round, and by what command. With no command the worker does it the way its
+/// procedure says for that engine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick<'a> {
+    /// `claude`, `codex`, `agy`, or the name of an added agent.
+    pub engine: String,
+    pub reason: Reason,
+    pub command: Option<ReviewLine<'a>>,
+}
+
+/// The command that does the review of `engine` for a worker running `worker`, where there is
+/// one: a `selfReviewRunner` the person wrote, or Claude's built-in line for every worker not
+/// known to be Claude, which alone can be told to start the reviewer itself.
+pub fn review_line<'a>(
+    engine: &str,
+    worker: Option<&str>,
+    agents: &'a BTreeMap<String, AgentDef>,
+) -> Option<ReviewLine<'a>> {
+    let template = agents.get(engine)?.self_review_runner.as_deref()?;
+    let built_in = builtin_review_runner(engine) == Some(template);
+    let needed = worker != Some("claude");
+    (!built_in || needed).then_some(ReviewLine { template, built_in })
+}
+
+/// What of `tuning` the command `line` really carries: a model only where the command has
+/// `{model}`, a reasoning effort only for Claude Code's built-in line. Each value that is set
+/// and not carried is said in `refused`, `model_key` naming where the model is written.
+pub fn command_tuning(
+    engine: &str,
+    line: &ReviewLine<'_>,
+    model_key: &str,
+    mut tuning: ReviewTuning,
+) -> ReviewTuning {
+    let command = format!("agents.{engine}.selfReviewRunner");
+    if !contains_placeholder(line.template, MODEL_PLACEHOLDER)
+        && let Some(model) = tuning.model.take()
+    {
+        tuning.refused.push(format!(
+            "{model_key} is {model} but {command} has no {{{MODEL_PLACEHOLDER}}}, so it is not applied"
+        ));
+    }
+    if !line.built_in
+        && let Some(effort) = tuning.reasoning_effort.take()
+    {
+        tuning.refused.push(format!(
+            "reviewReasoningEffort.{engine} is {effort} but {command} is a command of your own, \
+             which gets no reasoning effort, so it is not applied"
+        ));
+    }
+    tuning
+}
+
+/// The command a round by `engine` runs, as far as it is known before there is a round: none
+/// unless the worker or the reviewer is named through `roles`, and none for an agy worker
+/// under `reviewEngine`, which has a sub-agent of its own review.
+pub fn standing_review_line<'a>(
+    engine: &str,
+    worker: Option<&str>,
+    agents: &'a BTreeMap<String, AgentDef>,
+    reviewer_chosen: bool,
+    worker_chosen: bool,
+) -> Option<ReviewLine<'a>> {
+    let by_roles = reviewer_chosen || worker_chosen;
+    let own_sub_agent = !reviewer_chosen && worker == Some("agy") && engine == "claude";
+    (by_roles && !own_sub_agent)
+        .then(|| review_line(engine, worker, agents))
+        .flatten()
+}
+
+/// `decide_for` for a repository whose worker or reviewer is chosen. `worker` is the program the
+/// worker runs, `None` when nothing says; `agents` is the registry.
+///
+/// A `selfReviewRunner` the person wrote is used for its name. Claude's built-in line is used
+/// for every worker not known to be Claude, except an agy worker whose own sub-agent reviews:
+/// under `auto`, and under `reviewEngine`.
+pub fn decide_chosen<'a>(
+    reviewer: Reviewer<'_>,
+    worker: Option<&str>,
+    agents: &'a BTreeMap<String, AgentDef>,
+    usage: &Usage,
+    now: i64,
+    codex_on_path: impl FnOnce() -> bool,
+    codex_usage: impl FnOnce() -> Option<CodexLimits>,
+) -> Result<Pick<'a>, String> {
+    let agy = worker == Some("agy");
+    let worker_agent = if agy { Agent::Agy } else { Agent::Claude };
+    let decide = |setting: &ReviewEngine| {
+        decide_for(
+            setting,
+            worker_agent,
+            usage,
+            now,
+            codex_on_path,
+            codex_usage,
+        )
+        .map(|(engine, reason)| (engine.as_str().to_string(), reason))
+    };
+    let (engine, reason) = match reviewer {
+        Reviewer::Setting(setting) => decide(setting)?,
+        Reviewer::Chosen("auto") => decide(&ReviewEngine::Auto)?,
+        Reviewer::Chosen(name) => (name.to_string(), Reason::Pinned),
+    };
+    let own_sub_agent = agy && engine == "agy" && !matches!(reviewer, Reviewer::Chosen("agy"));
+    let command = match own_sub_agent {
+        true => None,
+        false => review_line(&engine, worker, agents),
+    };
+    Ok(Pick {
+        engine,
+        reason,
+        command,
+    })
 }
 
 #[cfg(test)]

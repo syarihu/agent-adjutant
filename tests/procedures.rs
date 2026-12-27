@@ -383,3 +383,51 @@ fn skill_section_cli_and_mcp() {
     assert!(prompt_text.contains("## 5. Open a PR"));
     assert!(!prompt_text.contains("## 1. Plan"));
 }
+
+/// Both dialects read the answer in one order, and have the two routes it can lead to.
+#[test]
+fn both_dialects_read_a_refusal_then_a_command_then_the_engine() {
+    let fixture = Fixture::new(QUIET);
+    for (agent, own) in [("claude", "Claude review"), ("agy", "agy review")] {
+        let out = fixture
+            .command([
+                "skill",
+                "adj-worker",
+                "--agent",
+                agent,
+                "--section",
+                "review-loop",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let start = text.find("### Choosing the review engine").unwrap();
+        let section = &text[start..];
+        let at = |needle: &str| {
+            section
+                .find(needle)
+                .unwrap_or_else(|| panic!("{agent} does not say {needle}"))
+        };
+        assert!(at("1. `refusal`") < at("2. `command`"));
+        assert!(at("2. `command`") < at("3. `engine"));
+        assert!(section.contains("#### Running a review command"));
+        assert!(section.contains("( set -o pipefail; {command} ) < '{prompt file}'"));
+        // The subsection alone: the sections after it name the reviews too.
+        let refused = &section[at("#### When no review can be run")..];
+        let end = refused[1..].find("\n#").map_or(refused.len(), |i| i + 1);
+        assert!(refused[..end].contains(own), "{agent}: {own}");
+        // An agent that is none of the named kinds is told what to do too.
+        if agent == "claude" {
+            let said = refused[..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            for needle in [
+                "An agent of another kind uses a fresh sub-agent",
+                "no independent review was run",
+            ] {
+                assert!(said.contains(needle), "{needle}");
+            }
+        }
+    }
+}

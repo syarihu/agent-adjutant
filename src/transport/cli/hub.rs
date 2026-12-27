@@ -132,6 +132,15 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
             "adjutant: not resuming the last session: hubRunner is your own and hubResumeRunner \
              is not set, so the built-in one would reopen it"
         ),
+        // No pointer to `--resume`: the fresh hub replaces what is saved as it starts.
+        Some(AutoResume::Skipped(Skip::OtherAgent {
+            last,
+            chosen,
+            session,
+        })) => eprintln!(
+            "adjutant: not resuming the last session: it was on {last} and {chosen} is chosen for \
+             the hub now (conversation {session})"
+        ),
         Some(AutoResume::Skipped(Skip::Unresumable(why))) => {
             eprintln!("adjutant: not resuming the last session: {why}")
         }

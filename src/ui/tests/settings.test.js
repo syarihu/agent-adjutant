@@ -36,9 +36,9 @@ test('the shortcut is a keydown outside an IME conversion', () => {
 });
 
 test('a board served alone has no personas or reviews, and only the app has a window', () => {
-  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: false, app: false })), ['general', 'notify']);
-  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: true, app: false })), ['general', 'notify', 'personas', 'reviews']);
-  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: true, app: true })), ['general', 'notify', 'personas', 'reviews', 'window']);
+  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: false, app: false })), ['general', 'notify', 'agents']);
+  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: true, app: false })), ['general', 'notify', 'agents', 'personas', 'reviews']);
+  assert.deepStrictEqual(plain(pure.settingsAvailable({ multi: true, app: true })), ['general', 'notify', 'agents', 'personas', 'reviews', 'window']);
 });
 
 test('the section asked for wins over the one viewed last, and one that is not there is 全般', () => {
@@ -105,7 +105,7 @@ test('opening what is already open keeps the first focus target and the section'
   el('display-app').hidden = true;
   const opener = { closest: () => null };
   const doc = { activeElement: opener, getElementById: el, querySelectorAll: () => [] };
-  const ctx = vm.createContext({ document: doc, multiBoard: true, prefs: {}, drawDisplayDialog() {}, drawNotifyDialog: () => reads.push('notify'), drawPersonasSetting: () => reads.push('personas') });
+  const ctx = vm.createContext({ document: doc, multiBoard: true, prefs: {}, drawDisplayDialog() {}, drawNotifyDialog: () => reads.push('notify'), drawPersonasSetting: () => reads.push('personas'), drawAgentsSetting: () => reads.push('agents') });
   const part = re => cut(src, re);
   vm.runInContext([
     part(/^const SETTINGS_SECTIONS = .*$/m), part(/^function settingsAvailable[\s\S]*?^}/m), part(/^function settingsSection\([\s\S]*?^}/m),
@@ -133,7 +133,8 @@ test('opening what is already open keeps the first focus target and the section'
   ctx.openSettings('personas');
   ctx.openSettings('notify');
   ctx.openSettings('personas');
-  assert.deepStrictEqual(reads, ['personas', 'notify', 'personas']);
+  ctx.openSettings('agents');
+  assert.deepStrictEqual(reads, ['personas', 'notify', 'personas', 'agents']);
 });
 
 test('settings opened before the page knows it serves several boards get the missing sections once it does', () => {

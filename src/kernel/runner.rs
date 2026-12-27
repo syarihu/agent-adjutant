@@ -548,6 +548,20 @@ pub fn worker_resume_command(
     .worker_line(env, session, prompt, worktree, title, settings, model)
 }
 
+/// The line that has an agent review a diff, from its `selfReviewRunner`; the caller redirects
+/// the prompt into it. `{model}` is filled in quoted, and goes with its option when there is no
+/// model.
+pub fn review_command(template: &str, model: Option<&str>, effort: Option<&str>) -> String {
+    let line = match model {
+        Some(model) => render(template, &[(MODEL_PLACEHOLDER, Sub::Quoted(model))]),
+        None => drop_model_placeholder(template),
+    };
+    match effort {
+        Some(effort) => format!("{line} --effort {}", sh_quote(effort)),
+        None => line,
+    }
+}
+
 fn model_template(template: &str, model: Option<&str>, registry: bool) -> String {
     let slot = match registry {
         true => registry_model_slot(template),
@@ -1423,6 +1437,26 @@ mod tests {
             Some("claude --session-id {sessionId}")
         ));
         assert!(!resumes_agent("other", Some("other resume")));
+    }
+
+    #[test]
+    fn a_review_command_quotes_the_model_and_drops_its_option_without_one() {
+        use crate::kernel::agents::CLAUDE_REVIEW_RUNNER;
+        let fixed = "claude -p --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config \
+                     --permission-mode dontAsk --no-session-persistence";
+        assert_eq!(review_command(CLAUDE_REVIEW_RUNNER, None, None), fixed);
+        assert_eq!(
+            review_command(CLAUDE_REVIEW_RUNNER, Some("sonnet[1m]"), Some("high")),
+            format!("{fixed} --model 'sonnet[1m]' --effort high")
+        );
+        assert_eq!(
+            review_command("reader --model={model} -r", None, None),
+            "reader -r"
+        );
+        assert_eq!(
+            review_command("reader -m '{model}'", Some("a b"), None),
+            "reader -m 'a b'"
+        );
     }
 
     #[test]

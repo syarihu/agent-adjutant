@@ -1,5 +1,6 @@
 use super::{HubStart, asked_session, hub_env, own_hub_runner_refusal};
 use crate::kernel::agents::{self, Role};
+use crate::kernel::config::RoleKey;
 use crate::kernel::runner::{self, AgentCommand};
 use crate::lifecycle::{Hooks, agent_hooks_for, resume_command_for};
 use crate::registry::{self, Context};
@@ -52,6 +53,12 @@ pub enum Skip {
     OwnRunner,
     /// The agent the session was started as cannot reopen it; why.
     Unresumable(String),
+    /// Another agent is chosen for the hub now than the one the session was on.
+    OtherAgent {
+        last: String,
+        chosen: String,
+        session: String,
+    },
 }
 
 /// What starting the hub `ctx` addresses comes to — already running, or the line to run and
@@ -68,12 +75,18 @@ pub enum Skip {
 /// environment variable rather than resolved here, because the thing that reads it is the
 /// hub's procedure, which asks `adjutant_config` for the *resolved* settings.
 pub fn plan_launch(ctx: &Context, request: &HubRequest) -> Result<Planned, String> {
-    plan_launch_as(ctx, request, agents::DEFAULT_AGENT)
+    plan(ctx, request, None)
 }
 
-/// `plan_launch`, with the agent of the registry a fresh start is for. A resume follows what
-/// the session was started on, and so does a role the runner keys decide.
+/// `plan_launch`, with the agent of the registry a fresh start is for, instead of the one the
+/// role chooses. A resume follows what the session was started on, and so does a role the
+/// runner keys decide.
+#[cfg(test)]
 pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Result<Planned, String> {
+    plan(ctx, request, Some(agent))
+}
+
+fn plan(ctx: &Context, request: &HubRequest, agent: Option<&str>) -> Result<Planned, String> {
     // Asked before the command is even built, so the common "it is already up" case costs
     // nothing. It is not what *enforces* one hub per repository — `claim_launch` is.
     let status = registry::hub_status(&ctx.state, &ctx.repo.slug, &ctx.repo.hub_name);
@@ -101,6 +114,8 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
             (command, saved.agent_name().map(str::to_string))
         }
         None => {
+            agents::role_refusal(&ctx.settings, RoleKey::Hub)?;
+            let agent = agent.unwrap_or_else(|| agents::role_agent(&ctx.settings, Role::Hub));
             let command = agents::start_command(&ctx.settings, Role::Hub, agent)?;
             let name = command.name.clone();
             (command, name)
@@ -154,6 +169,10 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
         &agent_command.template_with_model(model.as_deref()),
         agent_name.as_deref(),
     );
+    started_on.roles = match &resumed {
+        Some(saved) => saved.kept_roles(),
+        None => ctx.settings.roles.names(&[RoleKey::Hub]),
+    };
     // Saved with a fresh session, so that a resume runs on it whatever the entry says by then.
     // One written into the command, or typed after `--`, counts as well: the last one is used.
     if resumed.is_none() && agent_command.name.is_some() {
@@ -202,7 +221,9 @@ pub fn plan_launch_as(ctx: &Context, request: &HubRequest, agent: &str) -> Resul
 /// server, a runner that is not the agent this knows, a session saved by an older version)
 /// there is no answer, and no answer starts fresh: coming back uninvited to a conversation of
 /// unknown age is worse than one clean start too many.
-fn recent_hub_session(ctx: &Context) -> (Option<registry::SavedSession>, Option<AutoResume>) {
+pub(super) fn recent_hub_session(
+    ctx: &Context,
+) -> (Option<registry::SavedSession>, Option<AutoResume>) {
     let window = ctx.settings.hub_auto_resume_hours;
     if window <= 0.0 {
         return (None, None);
@@ -216,6 +237,11 @@ fn recent_hub_session(ctx: &Context) -> (Option<registry::SavedSession>, Option<
     let age = crate::infra::clock::now_secs().saturating_sub(last).max(0);
     if age as f64 > window * 3600.0 {
         return (None, None);
+    }
+    // Somebody who chose another agent for the hub since asked for that one. `--resume` still
+    // reopens the session on the agent it was on.
+    if let Some(skip) = another_agent(ctx, &saved) {
+        return (None, Some(AutoResume::Skipped(skip)));
     }
     // A resume template that cannot be told the session would make this refuse, and a
     // refusal is the wrong answer to a command that was not asked to resume anything.
@@ -239,4 +265,40 @@ fn recent_hub_session(ctx: &Context) -> (Option<registry::SavedSession>, Option<
             ended_secs_ago: age,
         }),
     )
+}
+
+/// Why `saved` is not come back to when an agent is chosen for the hub and it is another than
+/// the session was on. Registry names are compared when the session has one, programs
+/// otherwise; a session that says neither is taken for what would reopen it.
+fn another_agent(ctx: &Context, saved: &registry::SavedSession) -> Option<Skip> {
+    let chosen = &ctx.settings.roles.hub.as_ref()?.name;
+    let last = match saved.agent_name() {
+        Some(name) if name == chosen => return None,
+        Some(name) => name.to_string(),
+        None => {
+            let last = saved.agent().map(str::to_string).or_else(|| {
+                resume_command_for(&ctx.settings, Role::Hub, None)
+                    .ok()
+                    .map(|command| command.program())
+            })?;
+            let now = agents::default_command(&ctx.settings, Role::Hub).program();
+            // One program under either of the names its process goes by.
+            let same = match (
+                agents::program_of_process(&last),
+                agents::program_of_process(&now),
+            ) {
+                (Some(last), Some(now)) => last.name == now.name,
+                _ => last == now,
+            };
+            if same {
+                return None;
+            }
+            last
+        }
+    };
+    Some(Skip::OtherAgent {
+        last,
+        chosen: chosen.clone(),
+        session: saved.session_id.clone(),
+    })
 }

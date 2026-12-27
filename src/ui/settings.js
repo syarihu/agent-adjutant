@@ -2,7 +2,7 @@
    pure (the shortcut, which section to show, where the focus goes back to); the second half draws the tabs and takes the keys. What each
    setting does when changed is where it always was (actions.js, app-appearance.js). */
 
-const SETTINGS_SECTIONS = ['general', 'notify', 'personas', 'reviews', 'window'];
+const SETTINGS_SECTIONS = ['general', 'notify', 'agents', 'personas', 'reviews', 'window'];
 
 /* Whether a keydown is the settings' shortcut: Cmd+, on macOS, Ctrl+, elsewhere, exact modifiers, no IME conversion open. 「、」 is what
    the same key types in Japanese input. */
@@ -81,6 +81,7 @@ function showSettingsSection(wanted) {
   if (changed) settingsEl('settings-dialog').querySelector('.settings-panels').scrollTop = 0;
   // What is kept outside the page (the permission, the machine's persona switch) may have changed since: read as its section is shown.
   if (id === 'notify') drawNotifyDialog();
+  if (id === 'agents') drawAgentsSetting();
   if (id === 'personas') drawPersonasSetting();
 }
 

@@ -39,6 +39,17 @@ async function sessAct(key, label, fn) {
 const hubStartWhy = h => h.parent && !h.key ? 'キーが分からないため起動できません。adj hub --hub <キー> で起動してください'
   : !state.hubStart?.available ? 'ボードからの起動は terminal.preset が "tmux" のときだけ使えます' : '';
 
+/* Why a fresh start of `h` would be refused for what is chosen for its repository, or ''. A start that reopens the last conversation
+   is not refused; a reset (`fresh`) never reopens one. On the page that merges the boards, a hub carries its own board's answer. */
+function hubStartRefusal(h, fresh = false) {
+  const start = h?._hubStart || stateNow().hubStart;
+  if (!start?.refusal || (!fresh && start.resumes?.includes(h?.id))) return '';
+  return start.refusal;
+}
+const hubRunWhy = (h, fresh = false) => hubStartWhy(h) || hubStartRefusal(h, fresh);
+/* The same for a worker the hub `h` would be asked to start. */
+const sessionStartRefusal = h => (h?._sessionStart || stateNow().sessionStart)?.refusal || '';
+
 /* What the board can do about a hub, by the same rule as its row in the hub list: a parent-task
    hub that no checkout reports to any more is closed, whether or not it runs. */
 function hubActionOf(s) {
@@ -50,7 +61,7 @@ function hubActionOf(s) {
   const starting = hubStartingNow(h);
   if (h.parent && !h.children) return { act: 'hub-close', icon: 'close', label: 'hub を閉じる', disabled: starting, title: hubTurnover(h) || (starting ? 'hub を起動しています' : 'この hub を止めて一覧から外します。タスク・gate・受信箱の記録は残ります') };
   if (present) return { act: 'hub-stop', icon: 'stop', label: 'hub を止める', disabled: resetting, title: hubTurnover(h) || 'hub が動いている tmux のペインを閉じます' };
-  const why = hubStartWhy(h) || hubWaitWhy(h);
+  const why = hubRunWhy(h) || hubWaitWhy(h);
   return { act: 'hub-start', icon: 'play_arrow', label: 'hub を起動', title: why || 'tmux の新しいウィンドウで adj hub を実行します', disabled: !!why };
 }
 
@@ -94,7 +105,7 @@ const linkedWorktree = s => s.kind === 'worker' && !!s.worktree && s.worktree !=
 function hubResetButton(s) {
   const h = s.kind === 'hub' && (state.hubs || []).find(x => x.id === s.id);
   if (!h) return null;
-  const why = hubStartWhy(h) || hubWaitWhy(h);
+  const why = hubRunWhy(h, true) || hubWaitWhy(h);
   return { act: 'hub-reset', icon: 'fiber_new', label: 'hub をリセット…', title: why || 'hub をリセット：新しい会話で hub を起動し直します（adj hub --new）', disabled: !!why };
 }
 

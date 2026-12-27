@@ -32,7 +32,12 @@ pub(in crate::transport::mcp) fn call(args: &Value) -> Result<Value, String> {
         .filter(|s| !s.is_empty())
         .map(crate::infra::paths::expand_home);
     let client = client_name();
+    let session = crate::registry::procedure_program(
+        worktree.as_deref(),
+        args["name"].as_str().unwrap_or(""),
+    );
     let rendered = prompts::render_skill(&prompts::SkillRequest {
+        session_program: session.as_deref(),
         name: args["name"].as_str().unwrap_or(""),
         arguments: args["arguments"].as_str().unwrap_or(""),
         section: args["section"].as_str(),

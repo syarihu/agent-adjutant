@@ -10,7 +10,7 @@ use crate::infra::terminal;
 use crate::kernel::agents::Role;
 use crate::kernel::prompts;
 use crate::lifecycle::review::{AskError, CloseError, TaskAskError};
-use crate::mail::{wake_holds_for_session, wake_looks_at_screen};
+use crate::mail::{wake_holds_for_session, wake_looks_at_screen_for};
 use crate::registry::{Client, Context, Notified, Plan};
 use crate::task::{self, Checked, PrState};
 
@@ -191,13 +191,15 @@ pub fn open_json(ctx: &Context, gate: &Gate, served: bool, plan_error: Option<&s
             // session with a row is held by it on any terminal, so neither types its line
             // into a question, and a caller that knows that can end its turn at an empty
             // prompt instead of asking the same thing in the terminal too.
-            if wake_looks_at_screen(&ctx.settings, gate.answered_by_hub())
-                || wake_holds_for_session(
-                    ctx,
-                    std::path::Path::new(&gate.worktree),
-                    gate.answered_by_hub(),
-                )
-            {
+            if wake_looks_at_screen_for(
+                ctx,
+                std::path::Path::new(&gate.worktree),
+                gate.answered_by_hub(),
+            ) || wake_holds_for_session(
+                ctx,
+                std::path::Path::new(&gate.worktree),
+                gate.answered_by_hub(),
+            ) {
                 out["wakeChecksScreen"] = json!(true);
             }
         }
@@ -231,13 +233,30 @@ pub fn skill_text(
     agent: Option<&str>,
     section: Option<&str>,
 ) -> Result<String, String> {
+    skill_text_from(None, name, arguments, agent, section)
+}
+
+/// `skill_text` for a reader standing in `dir`; `None` is this process's directory.
+pub fn skill_text_from(
+    dir: Option<&std::path::Path>,
+    name: &str,
+    arguments: &str,
+    agent: Option<&str>,
+    section: Option<&str>,
+) -> Result<String, String> {
+    // Looked up only when it can decide anything.
+    let session = agent
+        .is_none()
+        .then(|| crate::registry::procedure_program(dir, name))
+        .flatten();
     prompts::render_skill(&prompts::SkillRequest {
         name,
         arguments,
         section,
         agent,
         client_name: None,
-        runner_dir: None,
+        session_program: session.as_deref(),
+        runner_dir: dir,
     })
     .map(|r| r.text)
     .map_err(|e| e.to_string())

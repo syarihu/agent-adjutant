@@ -9,7 +9,8 @@ use crate::board::jobs::{JulesSeen, PollHealth};
 use crate::board::{Server, Session, hub_resume_refusal, resume_refusal, settings_now};
 use crate::gate;
 use crate::infra::terminal;
-use crate::kernel::agents::{Role, default_command};
+use crate::kernel::agents::{Role, default_command, role_refusal, worker_start_refusal};
+use crate::kernel::config::RoleKey;
 use crate::kernel::identity::Worktree;
 use crate::task;
 
@@ -42,7 +43,7 @@ pub struct BoardState {
     /// couple of seconds and must not reach GitHub.
     pub pr_poll: Option<PollHealth>,
     /// Whether the board may start a hub: only where the settings mean a tmux window.
-    pub hub_start: Available,
+    pub hub_start: HubStartable,
     /// Whether the board can open a terminal on a session that runs in tmux: the resident
     /// server, on a machine that has tmux. Which sessions is for the page to read from
     /// `sessions[].terminal` and `present`.
@@ -130,6 +131,23 @@ pub struct SessionOpen {
 #[serde(rename_all = "camelCase")]
 pub struct SessionStart {
     pub agent: String,
+    /// Why a worker cannot be started afresh with what is chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+}
+
+/// Whether the board may start a hub, and why a fresh one would be refused.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubStartable {
+    pub available: bool,
+    /// Why the agent chosen for the hub cannot be started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+    /// With a `refusal`, the ids of the hubs whose start would reopen their last conversation,
+    /// which the choice has no say in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub resumes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -647,6 +665,8 @@ pub fn state_with(
         })
         .collect();
 
+    let hub_start = hub_startable_of(server, &settings, &hubs);
+
     BoardState {
         repo: repo.nwo.clone(),
         main: repo.main.clone(),
@@ -661,9 +681,7 @@ pub fn state_with(
         persona_characters,
         resident: server.resident,
         pr_poll: server.pr_poll.as_ref().map(|p| p.health()),
-        hub_start: Available {
-            available: crate::lifecycle::hub::hub_startable(&settings.terminal),
-        },
+        hub_start,
         board_terminal: Available {
             available: server.resident && server.machine.tmux().is_some(),
         },
@@ -673,6 +691,7 @@ pub fn state_with(
         hub_runner: default_command(&settings, Role::Hub).template,
         session_start: SessionStart {
             agent: default_command(&settings, Role::Worker).program(),
+            refusal: worker_start_refusal(&settings).err(),
         },
         sessions,
         rate_limits,
@@ -955,5 +974,42 @@ pub(super) fn hub_resume_state(settings: &crate::kernel::config::Settings) -> Av
     Availability {
         available: refusal.is_none(),
         reason: refusal,
+    }
+}
+
+/// `hubStart`, looking at the saved conversations only when a fresh start would be refused.
+fn hub_startable_of(
+    server: &Server,
+    settings: &crate::kernel::config::Settings,
+    hubs: &[crate::mail::RepoHub],
+) -> HubStartable {
+    let refusal = role_refusal(settings, RoleKey::Hub).err();
+    let resumes = match refusal {
+        None => Vec::new(),
+        Some(_) => hubs
+            .iter()
+            .filter(|hub| !(hub.parent && hub.key.is_none()))
+            .filter(|hub| {
+                server
+                    .ctx
+                    .repo
+                    .clone()
+                    .addressed(hub.key.as_deref())
+                    .is_ok_and(|repo| {
+                        crate::lifecycle::hub::hub_would_resume(&crate::registry::Context {
+                            repo,
+                            resolved: server.ctx.resolved.clone(),
+                            state: server.ctx.state.clone(),
+                            settings: settings.clone(),
+                        })
+                    })
+            })
+            .map(|hub| hub.id.clone())
+            .collect(),
+    };
+    HubStartable {
+        available: crate::lifecycle::hub::hub_startable(&settings.terminal),
+        refusal,
+        resumes,
     }
 }

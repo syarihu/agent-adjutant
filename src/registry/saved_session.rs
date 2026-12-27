@@ -176,6 +176,9 @@ pub fn prepare_joined_worker_session(
         if let Some(runner) = record.runner() {
             fields.insert("runner".to_string(), json!(runner));
         }
+        if let Some(roles) = record.other.get("roles") {
+            fields.insert("roles".to_string(), roles.clone());
+        }
         let value = worker_session_value(
             fields,
             id,

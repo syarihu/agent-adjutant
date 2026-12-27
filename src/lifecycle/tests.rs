@@ -687,3 +687,75 @@ fn a_blank_model_is_not_forwarded_by_start_or_resume() {
 
 mod agent_names;
 mod agent_pins;
+mod roles;
+
+/// Without `--repo` the worker in the tab reads the repository its worktree is in, so what is
+/// chosen for that one is what has to refuse, before a slot is claimed.
+#[test]
+fn a_worker_in_another_repositorys_worktree_is_checked_against_that_repository() {
+    let (sandbox, ctx) = hub_with_checkout();
+    std::fs::write(
+        crate::kernel::config::config_path(),
+        r#"{"repos": {"acme/gadget": {"roles": {"worker": "nope"}}}}"#,
+    )
+    .unwrap();
+    let wt = sandbox.state().join("gadget");
+    std::fs::create_dir_all(&wt).unwrap();
+    crate::testing::init_repo(&wt, "main");
+    let out = std::process::Command::new("git")
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/gadget.git",
+        ])
+        .current_dir(&wt)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut request = start_request(&wt, None);
+    request.repo = None;
+    let err = worker::start(&ctx, &request, false).err().unwrap();
+    assert!(err.contains("nope"), "{err}");
+    assert!(!crate::registry::is_starting(
+        &wt,
+        crate::infra::clock::now_secs()
+    ));
+    // `--repo` names the repository whose settings the worker reads instead.
+    request.repo = Some("acme/widget".to_string());
+    assert!(worker::start(&ctx, &request, true).is_ok());
+}
+
+/// The model is checked against the same repository: its command may take none where the
+/// dispatcher's does.
+#[test]
+fn a_model_the_other_repositorys_command_cannot_take_claims_no_slot() {
+    let (sandbox, ctx) = hub_with_checkout();
+    std::fs::write(
+        crate::kernel::config::config_path(),
+        r#"{"repos": {"acme/gadget": {"agentRunner": "mine {prompt}"}}}"#,
+    )
+    .unwrap();
+    let wt = sandbox.state().join("gadget");
+    std::fs::create_dir_all(&wt).unwrap();
+    crate::testing::init_repo(&wt, "main");
+    let out = std::process::Command::new("git")
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/gadget.git",
+        ])
+        .current_dir(&wt)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut request = start_request(&wt, Some("opus"));
+    request.repo = None;
+    let err = worker::start(&ctx, &request, false).err().unwrap();
+    assert!(err.starts_with("agentRunner "), "{err}");
+    assert!(!crate::registry::is_starting(
+        &wt,
+        crate::infra::clock::now_secs()
+    ));
+}

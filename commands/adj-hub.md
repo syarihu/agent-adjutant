@@ -501,7 +501,7 @@ at the repo-entry level**, in `issueKeys`:
 | --- | --- |
 | **Directly on the repository entry** | `issueKeys`, `issueCreate` (for `adj-hub`), `baseBranch`, `verify`, `postCreate`, `onWorktreeRemove`, `reviewBots`, `reviewEffort`, `reviewEngine`, `reviewModel`, `reviewReasoningEffort`, `selfReviewRounds`, `draftPr`, `copilotReview`, `merge`, `stopAt` |
 | **Per source** | `type` (`taskSource` in the flat form), `projectOwner`, `projectNumber`, `projectFields`, `issueRepo` (`github` type only), `branchPattern`, `worktreeName`, `linear`, `jira` |
-| **This machine's settings** | `ide`, `terminal`, `notification`, `wake` / `hubWake` / `workerWake`, `agentRunner`, `hubRunner`, `agentEnv`, `worktreePattern`, `startupDashboard` |
+| **This machine's settings** | `ide`, `terminal`, `notification`, `wake` / `hubWake` / `workerWake`, `roles`, `agents`, `agentRunner`, `hubRunner`, `agentEnv`, `worktreePattern`, `startupDashboard` |
 
 **Machine settings may be written directly on an entry** (the most specific place wins), but they
 come back only under `settings`, not under `config`. Not being in `config` does not mean unset.
@@ -2237,9 +2237,9 @@ LINE
   is locked from counting to marking), but reading which one was turned away one at a time avoids
   mixing them up.
 
-- **Which agent it starts with is up to the config.** `adjutant work` reads
-  `settings.agentRunner` (by default it starts Claude Code in Auto Mode) and `settings.agentEnv` to
-  build it. **Do not write a launch command into this procedure** — the moment it is written, it goes
+- **Which agent it starts with is up to the config.** `adjutant work` reads the agent chosen for the
+  worker (`settings.roles.worker`, else `settings.agentRunner`, else `claude` in Auto Mode) and
+  `settings.agentEnv` to build it. **Do not write a launch command into this procedure** — the moment it is written, it goes
   stale when the config changes.
 - `{worktree}` is **an absolute path** (`git -C <worktree> rev-parse --show-toplevel`). The new tab's
   `cd` runs from the cwd passed to that tab, so the hub's cwd does not matter.
@@ -2271,9 +2271,10 @@ LINE
   stay inside its worktree and run to the end, so stopping for confirmation at every move defeats it.
   The hub is the same: **a hub waiting on an approval is a hub not reading its inbox**, and nobody is
   watching that tab (that nobody watches is what this whole setup assumes). The default `agentRunner`
-  and `hubRunner` both include that flag. It sits in the runner rather than the agent's global
+  and `hubRunner`, and the built-in `agents` entries, include that or the agent's own equivalent. It sits in the runner rather than the agent's global
   settings because it concerns only these two sessions. To have it ask for approval, remove the flag
-  from `hubRunner` — the agent's settings then need an allow list.
+  from the command that starts it (`hubRunner`, or the chosen agent's `hubRunner` in `agents`) — the
+  agent's settings then need an allow list.
 - **`agentEnv` is for "this repository runs on another profile".** If work and personal use keep
   separate agent config directories, a hub and a worker started in different directories disagree
   on MCP, auth and history. `adj hub` reads the same `agentEnv` to start the hub, so **the hub and

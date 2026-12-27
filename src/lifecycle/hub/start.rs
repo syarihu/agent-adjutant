@@ -1,8 +1,10 @@
 use super::ensure_home;
+use super::plan_launch::recent_hub_session;
 use super::resume::saved_hub_session;
 use crate::infra::paths::exe_path;
 use crate::infra::terminal::{self, SpawnRequest};
-use crate::kernel::agents::Role;
+use crate::kernel::agents::{self, Role};
+use crate::kernel::config::RoleKey;
 use crate::lifecycle::{forwarded_env, resume_command_for, title_command};
 use crate::registry::{self, Context, agent_env};
 
@@ -95,6 +97,16 @@ pub fn hub_in_tab(
         }
         registry::Liveness::Alive => Ok(TabOutcome::AlreadyRunning(status)),
         registry::Liveness::Gone => {
+            // Only where a tab would really open, and only for a start that would be a fresh
+            // one: the `adj hub` in the tab would refuse, where nobody sees it.
+            let fresh = match start {
+                HubStart::New => true,
+                HubStart::Auto => recent_hub_session(ctx).0.is_none(),
+                HubStart::Resume => false,
+            };
+            if fresh {
+                agents::role_refusal(&ctx.settings, RoleKey::Hub)?;
+            }
             open_hub_tab(ctx, repo_arg, extra, start, dashboard, terminal, dry_run)
                 .map(TabOutcome::Opened)
         }
@@ -112,6 +124,12 @@ pub fn start_hub(ctx: &Context, start: HubStart) -> Result<TabOutcome, String> {
     // The tab opens in the hub's directory, which the code-review hub has to be given.
     ensure_home(ctx)?;
     hub_in_tab(ctx, None, &[], start, None, &ctx.settings.terminal, false)
+}
+
+/// Whether a plain start of the hub `ctx` addresses would reopen its last conversation rather
+/// than start one, which what is chosen for the hub then has no say in.
+pub fn hub_would_resume(ctx: &Context) -> bool {
+    recent_hub_session(ctx).0.is_some()
 }
 
 /// Whether the board may start a hub under these settings.

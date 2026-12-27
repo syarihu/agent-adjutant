@@ -24,6 +24,7 @@ mod address;
 mod agent_session_of;
 mod agent_sessions;
 mod board_record;
+mod choose_role;
 mod claim;
 mod codex_launch;
 mod context;
@@ -37,12 +38,14 @@ mod notices;
 mod notify_clients;
 mod notify_dispatch;
 mod persona;
+mod procedure_program;
 mod record_agent_event;
 mod record_talk;
 mod register;
 mod relink;
 mod remember_codex_talk;
 mod saved_session;
+mod session_program;
 mod session_talk;
 mod set_phase;
 mod slot;
@@ -50,11 +53,15 @@ mod status;
 mod store;
 mod unregister;
 mod whole_last_message;
+mod worker_choices;
 
 pub use address::*;
 pub use agent_session_of::*;
 pub use agent_sessions::*;
 pub use board_record::*;
+// The board's API writes through it.
+#[allow(unused_imports)]
+pub use choose_role::*;
 pub use claim::*;
 pub use context::*;
 pub use dispatch_lock::*;
@@ -67,6 +74,7 @@ pub use notices::*;
 pub use notify_clients::*;
 pub use notify_dispatch::*;
 pub use persona::*;
+pub use procedure_program::*;
 pub use record_agent_event::*;
 pub use record_talk::TalkEntry;
 #[cfg(test)]
@@ -76,12 +84,14 @@ pub use relink::*;
 pub(crate) use remember_codex_talk::worker_talk;
 pub use remember_codex_talk::{hub_talk_id, worker_talk_id};
 pub use saved_session::*;
+pub use session_program::*;
 pub use session_talk::*;
 pub use set_phase::*;
 pub use slot::*;
 pub use status::*;
 pub use unregister::*;
 pub use whole_last_message::*;
+pub use worker_choices::*;
 
 // For the tests outside `registry` that write record fixtures (the inbox tests,
 // `board/tests.rs`, the watch tests).

@@ -3942,6 +3942,7 @@ fn a_pr_waits_on_bots_as_pr_bots_and_on_people_as_pr() {
 #[test]
 fn an_unknown_procedure_names_the_known_ones() {
     let req = SkillRequest {
+        session_program: None,
         name: "nope",
         arguments: "",
         section: None,
@@ -3973,6 +3974,7 @@ fn an_unknown_procedure_names_the_known_ones() {
 fn an_agent_parse_refuses_is_refused() {
     for value in ["unknown", ""] {
         let req = SkillRequest {
+            session_program: None,
             name: "adj-worker",
             arguments: "",
             section: None,
@@ -3992,6 +3994,7 @@ fn an_agent_parse_refuses_is_refused() {
 #[test]
 fn the_name_is_checked_before_the_agent() {
     let req = SkillRequest {
+        session_program: None,
         name: "nope",
         arguments: "",
         section: None,
@@ -4014,6 +4017,7 @@ fn every_alias_agent_parse_takes_is_taken() {
         (" Claude ", Agent::Claude),
     ] {
         let req = SkillRequest {
+            session_program: None,
             name: "adj-worker",
             arguments: "x",
             section: None,
@@ -5527,4 +5531,30 @@ fn the_hub_core_lists_the_inbox_kinds_once() {
             "the index has no line for {kind}: {index}"
         );
     }
+}
+
+#[test]
+fn a_sessions_program_comes_before_the_configured_runner_and_after_what_is_asked_for() {
+    let _sandbox = crate::testing::Sandbox::new(
+        r#"{"repos": {}, "defaults": {"agentRunner": "claude {prompt}"}}"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    crate::testing::init_repo(dir.path(), "main");
+    let agent = |agent: Option<&str>, client: Option<&str>, session: Option<&str>| {
+        render_skill(&SkillRequest {
+            name: "adj-worker",
+            arguments: "",
+            section: None,
+            agent,
+            client_name: client,
+            session_program: session,
+            runner_dir: Some(dir.path()),
+        })
+        .unwrap()
+        .agent
+    };
+    assert_eq!(agent(None, None, Some("agy")), Agent::Agy);
+    assert_eq!(agent(None, None, None), Agent::Claude);
+    assert_eq!(agent(Some("claude"), None, Some("agy")), Agent::Claude);
+    assert_eq!(agent(None, Some("claude-code"), Some("agy")), Agent::Claude);
 }

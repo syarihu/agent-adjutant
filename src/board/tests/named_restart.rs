@@ -78,12 +78,14 @@ fn the_name_is_carried_into_the_session_a_restart_saves_and_reopens() {
     row.named = Some(registry::NamedAs {
         name: "mine".to_string(),
         program: Some("claude".to_string()),
+        kept: Default::default(),
     });
     let refusal = worker_resume_refusal(&tmux, &row).unwrap();
     assert!(refusal.contains("started on claude"), "{refusal}");
     row.named = Some(registry::NamedAs {
         name: "gone".to_string(),
         program: None,
+        kept: Default::default(),
     });
     let refusal = worker_resume_refusal(&tmux, &row).unwrap();
     assert!(refusal.starts_with("gone is not an agent"), "{refusal}");

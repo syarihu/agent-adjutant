@@ -43,7 +43,7 @@ pub(crate) enum Commands {
     Focus(FocusArgs),
     /// Say which step the worker in this worktree is in, or show it
     Phase(PhaseArgs),
-    /// Which engine reads the diff in this self-review round (for agy workers, agy's own sub-agent unless reviewEngine is codex; otherwise reviewEngine, Claude's rate limits and codex's), and the model and reasoning effort set for it
+    /// Which agent reads the diff in this self-review round, by the reviewer chosen when the running worker started (else roles.selfReview or reviewEngine), the worker's program and Claude's and codex's rate limits: the command to run it with, when it takes one, and the model and reasoning effort set for it
     ReviewEngine(ReviewEngineArgs),
     /// What each agent session's hooks last said: running, waiting, done, sub-agents, its last message
     AgentSessions(AgentSessionsArgs),
@@ -720,7 +720,7 @@ pub(crate) struct PhaseArgs {
 pub(crate) struct ReviewEngineArgs {
     #[arg(long)]
     pub(crate) repo: Option<String>,
-    /// Calling worker agent: claude | agy (default: auto-detect)
+    /// Calling worker agent: claude | agy (default: auto-detect). For a running worker started with roles.worker or roles.selfReview chosen, what its own records say comes first
     #[arg(long, value_parser = ["claude", "claude-code", "agy", "antigravity"])]
     pub(crate) agent: Option<String>,
     /// Print the decision, the window that tripped and the message as JSON

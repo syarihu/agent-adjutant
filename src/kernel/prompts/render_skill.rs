@@ -14,6 +14,9 @@ pub struct SkillRequest<'a> {
     pub agent: Option<&'a str>,
     /// The MCP client's name, when there is one.
     pub client_name: Option<&'a str>,
+    /// The program of the session reading the procedure, which the caller reads from its
+    /// records. It comes before the configured runner, which may have changed since.
+    pub session_program: Option<&'a str>,
     /// Where the runner is looked up from; `None` is the current directory.
     pub runner_dir: Option<&'a Path>,
 }
@@ -81,7 +84,10 @@ pub fn render_skill(req: &SkillRequest) -> Result<RenderedSkill, SkillError> {
     // An agent that was asked for wins in `resolve_agent`, so the runner is only read without one.
     let runner_agent = match req.agent {
         Some(_) => None,
-        None => resolve_runner_for(req.runner_dir, req.name)
+        None => req
+            .session_program
+            .map(str::to_string)
+            .or_else(|| resolve_runner_for(req.runner_dir, req.name))
             .as_deref()
             .map(agent_from_runner),
     };

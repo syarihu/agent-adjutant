@@ -136,6 +136,10 @@ pub struct Settings {
     /// The agents there are to start by name, built-in ones included, with the config laid
     /// over them. Looked up beside the four runner keys above, which it never fills in.
     pub agents: BTreeMap<String, AgentDef>,
+    /// Which of the agents does each role, where `roles` or the board chose one. Absent from
+    /// what `adj config` prints while nothing is chosen.
+    #[serde(skip_serializing_if = "Roles::is_empty")]
+    pub roles: Roles,
     /// Editor preset name or a command template containing `{worktree}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ide: Option<String>,
@@ -267,6 +271,7 @@ impl Default for Settings {
             agent_resume_runner: None,
             hub_resume_runner: None,
             agents: builtin_agents(),
+            roles: Roles::default(),
             ide: None,
             worktree_pattern: None,
             startup_dashboard: true,

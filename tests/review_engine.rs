@@ -42,13 +42,14 @@ fn without_codex(root: &Path) -> OsString {
     let bin = root.join("git-only");
     std::fs::create_dir_all(&bin).unwrap();
 
-    // Find git on real PATH
-    let git_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|p| p.join("git"))
-        .find(|p| p.exists())
-        .expect("git not found on PATH");
-
-    std::os::unix::fs::symlink(git_path, bin.join("git")).unwrap();
+    // git to find the repository, and ps to tell whether a recorded worker is running.
+    for tool in ["git", "ps"] {
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|p| p.join(tool))
+            .find(|p| p.exists())
+            .unwrap_or_else(|| panic!("{tool} not found on PATH"));
+        std::os::unix::fs::symlink(real, bin.join(tool)).unwrap();
+    }
 
     std::env::join_paths([bin]).unwrap()
 }
@@ -660,4 +661,394 @@ fn explicit_agent_agy_overrides_runner_and_keeps_codex_pinned() {
     assert_eq!(j["reason"], "pinned");
     assert_eq!(j["model"], "gpt-5");
     assert_eq!(j["reasoningEffort"], "high");
+}
+
+/// Everything `adj review-engine` says with neither `roles.worker` nor `roles.selfReview`, written
+/// out: whatever the worker runs on, and whatever its record says, the answer is the one of the
+/// config and `--agent` alone.
+#[test]
+fn without_a_chosen_worker_or_reviewer_the_answer_is_unchanged() {
+    let mut transcript = String::new();
+    for (runner, recorded) in [
+        ("claude {prompt}", "codex"),
+        ("codex {prompt}", "agy"),
+        ("agy -i {prompt}", "claude"),
+    ] {
+        for setting in ["auto", "claude", "codex", "sometimes"] {
+            let config = format!(
+                r#"{{"repos": {{}}, "defaults": {{"agentRunner": "{runner}"}},
+                    "agents": {{"claude": {{"selfReviewRunner": "mine -p"}}}},
+                    "roles": {{"hub": "claude"}}}}"#
+            );
+            // `reviewEngine` is read from a registered repository only.
+            let config = config.replace(
+                r#""repos": {}"#,
+                &format!(r#""repos": {{"acme/widget": {{"reviewEngine": "{setting}"}}}}"#),
+            );
+            let fixture = Fixture::new(&config);
+            write_worker(&fixture, recorded);
+            let tmp = tempfile::tempdir().unwrap();
+            let path = without_codex(tmp.path());
+            for agent in [None, Some("claude"), Some("agy")] {
+                for json in [true, false] {
+                    let out = review_engine_as(&fixture, tmp.path(), &path, agent, json);
+                    let said = |bytes: &[u8]| {
+                        String::from_utf8_lossy(bytes)
+                            .replace(&tmp.path().to_string_lossy().to_string(), "<dir>")
+                    };
+                    transcript.push_str(&format!(
+                        "[{runner} / {setting} / {agent:?} / json {json}] {:?}\n{}{}",
+                        out.status.code(),
+                        said(&out.stdout),
+                        said(&out.stderr),
+                    ));
+                }
+            }
+        }
+    }
+    let expected = include_str!("review_engine/unchanged.txt");
+    assert_eq!(transcript, expected, "\n----- actual -----\n{transcript}");
+}
+
+/// A worker record of a process that is running (this one), started as `agent`.
+fn write_worker(fixture: &Fixture, agent: &str) {
+    write_worker_record(
+        fixture,
+        serde_json::json!({"pid": std::process::id(), "agent": agent}),
+    );
+}
+
+/// The same, for a worker started while `kept` was chosen.
+fn write_worker_keeping(fixture: &Fixture, agent: &str, kept: serde_json::Value) {
+    write_worker_record(
+        fixture,
+        serde_json::json!({"pid": std::process::id(), "agent": agent, "roles": kept}),
+    );
+}
+
+fn write_worker_record(fixture: &Fixture, record: serde_json::Value) {
+    let dir = fixture.repo.join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("adjutant-worker.json"), record.to_string()).unwrap();
+}
+
+fn review_engine_as(
+    fixture: &Fixture,
+    config_dir: &Path,
+    path: &OsStr,
+    agent: Option<&str>,
+    json: bool,
+) -> Output {
+    let mut cmd = fixture.command(["review-engine"]);
+    if let Some(agent) = agent {
+        cmd.args(["--agent", agent]);
+    }
+    if json {
+        cmd.arg("--json");
+    }
+    cmd.env("CLAUDE_CONFIG_DIR", config_dir)
+        .env("CODEX_HOME", config_dir.join("no-codex-home"))
+        .env("PATH", path)
+        .env_remove("ADJUTANT_AGENT")
+        .output()
+        .unwrap()
+}
+
+/// What `adj review-engine` answers in `fixture`, as JSON, with the code it exited with.
+fn answer(fixture: &Fixture, agent: Option<&str>) -> (Option<i32>, serde_json::Value) {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = review_engine_as(fixture, tmp.path(), &without_codex(tmp.path()), agent, true);
+    let json = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+    (out.status.code(), json)
+}
+
+/// A repository with `roles` and `rest`, whose worker runs on `worker` and was started with
+/// those roles.
+fn chosen_fixture(roles: &str, rest: &str, worker: &str) -> Fixture {
+    let fixture = Fixture::new(&format!(
+        r#"{{"repos": {{"acme/widget": {{}}}}, "roles": {roles}{rest}}}"#
+    ));
+    write_worker_keeping(&fixture, worker, serde_json::from_str(roles).unwrap());
+    fixture
+}
+
+const CLAUDE_LINE: &str = "claude -p --tools Read,Grep,Glob --setting-sources '' \
+    --strict-mcp-config --permission-mode dontAsk --no-session-persistence";
+
+#[test]
+fn a_codex_worker_is_given_claudes_command_whatever_dialect_it_asks_in() {
+    for value in ["auto", "claude"] {
+        let fixture = chosen_fixture(&format!(r#"{{"selfReview": "{value}"}}"#), "", "codex");
+        let (code, j) = answer(&fixture, Some("claude"));
+        assert_eq!(code, Some(0));
+        assert_eq!(j["engine"], "claude");
+        assert_eq!(j["command"], CLAUDE_LINE);
+        assert_eq!(j["setting"], value);
+        assert!(
+            j["message"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("roles.selfReview is {value}")),
+            "{j}"
+        );
+    }
+}
+
+#[test]
+fn the_built_in_line_takes_the_review_model_and_effort_and_no_agents_model() {
+    let fixture = chosen_fixture(
+        r#"{"worker": "codex"}"#,
+        r#", "defaults": {"reviewModel": {"claude": "sonnet[1m]"},
+              "reviewReasoningEffort": {"claude": "high"},
+              "agents": {"claude": {"model": "not-this"}, "codex": {"model": "nor-this"}}}"#,
+        "codex",
+    );
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert_eq!(
+        j["command"],
+        format!("{CLAUDE_LINE} --model 'sonnet[1m]' --effort high")
+    );
+    assert_eq!(j["model"], "sonnet[1m]");
+    assert_eq!(j["setting"], "auto");
+    assert!(
+        !j["message"].as_str().unwrap().contains("roles."),
+        "`reviewEngine` decided: {j}"
+    );
+}
+
+#[test]
+fn a_claude_worker_keeps_the_agent_tool() {
+    let fixture = chosen_fixture(r#"{"selfReview": "claude"}"#, "", "claude");
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert_eq!(j["engine"], "claude");
+    assert!(j.get("command").is_none(), "{j}");
+    assert_eq!(
+        j["message"],
+        "roles.selfReview is claude, so Claude reviews this round"
+    );
+}
+
+#[test]
+fn an_added_agent_is_run_by_its_command_on_its_own_model() {
+    let fixture = chosen_fixture(
+        r#"{"selfReview": "reader"}"#,
+        r#", "agents": {"reader": {"runner": "reader {prompt}", "model": "r-1",
+              "selfReviewRunner": "reader --read-only --model {model}"}}"#,
+        "claude",
+    );
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert_eq!(j["engine"], "reader");
+    assert_eq!(j["command"], "reader --read-only --model r-1");
+    assert_eq!(j["model"], "r-1");
+    assert!(j["reasoningEffort"].is_null());
+    assert_eq!(
+        j["message"],
+        "roles.selfReview is reader, so reader reviews this round (model r-1)"
+    );
+}
+
+/// The refusal as JSON and as the plain error, with the codes they exit with.
+fn assert_refused(fixture: &Fixture, reason: &str) {
+    let (code, j) = answer(fixture, Some("claude"));
+    assert_eq!(code, Some(1), "{reason}");
+    assert!(j["engine"].is_null() && j.get("command").is_none(), "{j}");
+    let refusal = j["refusal"].as_str().unwrap();
+    assert!(refusal.contains(reason), "{refusal}");
+    assert_eq!(j["message"], format!("No review can be run: {refusal}"));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let out = review_engine_as(fixture, tmp.path(), &without_codex(tmp.path()), None, false);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
+}
+
+fn write_choices(fixture: &Fixture, text: &str) {
+    std::fs::write(fixture.config.with_file_name("config.roles.json"), text).unwrap();
+}
+
+#[test]
+fn a_choice_that_cannot_review_is_answered_as_a_refusal() {
+    for (roles, choices, reason) in [
+        (r#"{"selfReview": "nope"}"#, None, "nope"),
+        (r#"{"selfReview": "agy"}"#, None, "no selfReviewRunner"),
+        (r#"{"selfReview": 3}"#, None, "has to be the name"),
+        ("{}", Some("not json"), "config.roles.json"),
+    ] {
+        let fixture = Fixture::new(&format!(
+            r#"{{"repos": {{"acme/widget": {{}}}}, "roles": {roles}}}"#
+        ));
+        if let Some(choices) = choices {
+            write_choices(&fixture, choices);
+        }
+        assert_refused(&fixture, reason);
+    }
+}
+
+#[test]
+fn a_running_worker_keeps_the_reviewer_it_was_started_with() {
+    let fixture = chosen_fixture(r#"{"selfReview": "codex"}"#, "", "claude");
+    // Chosen again since, on the screen and then with a file that cannot be read.
+    for choices in [
+        r#"{"repos": {"acme/widget": {"selfReview": "claude"}}}"#,
+        "not json",
+    ] {
+        write_choices(&fixture, choices);
+        let (code, j) = answer(&fixture, Some("claude"));
+        assert_eq!(code, Some(0), "{j}");
+        assert_eq!(j["engine"], "codex");
+        assert_eq!(j["setting"], "codex");
+    }
+}
+
+#[test]
+fn a_running_worker_started_with_nothing_chosen_stays_on_review_engine() {
+    let fixture = Fixture::new(
+        r#"{"repos": {"acme/widget": {"reviewEngine": "claude"}},
+            "roles": {"selfReview": "codex", "worker": "codex"}}"#,
+    );
+    write_worker(&fixture, "claude");
+    for choices in [None, Some("not json")] {
+        if let Some(choices) = choices {
+            write_choices(&fixture, choices);
+        }
+        let (code, j) = answer(&fixture, Some("claude"));
+        assert_eq!(code, Some(0), "{j}");
+        assert_eq!(j["engine"], "claude");
+        assert!(j.get("command").is_none(), "{j}");
+        assert_eq!(
+            j["message"],
+            "reviewEngine is claude, so Claude reviews this round"
+        );
+    }
+}
+
+#[test]
+fn a_kept_reviewer_that_can_no_longer_review_is_refused() {
+    for (name, reason) in [("gone", "gone is not"), ("agy", "no selfReviewRunner")] {
+        let fixture = Fixture::new(r#"{"repos": {"acme/widget": {}}}"#);
+        write_worker_keeping(&fixture, "claude", serde_json::json!({"selfReview": name}));
+        assert_refused(&fixture, reason);
+        assert_refused(&fixture, "chosen when this worker started");
+    }
+}
+
+#[test]
+fn a_worker_of_no_known_program_is_given_claudes_command() {
+    let fixture = chosen_fixture(r#"{"selfReview": "claude"}"#, "", "mytool");
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert_eq!(j["command"], CLAUDE_LINE);
+}
+
+#[test]
+fn a_worker_that_is_not_running_is_known_by_the_agent_and_the_config() {
+    let fixture = Fixture::new(
+        r#"{"repos": {"acme/widget": {}}, "roles": {"worker": "codex", "selfReview": "claude"}}"#,
+    );
+    // Nothing said: the chosen worker's program.
+    let (_, j) = answer(&fixture, None);
+    assert_eq!(j["command"], CLAUDE_LINE);
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert!(j.get("command").is_none(), "{j}");
+}
+
+#[test]
+fn an_agy_worker_runs_claude_by_command_only_when_roles_name_it() {
+    let named = chosen_fixture(r#"{"selfReview": "claude"}"#, "", "agy");
+    let (_, j) = answer(&named, Some("agy"));
+    assert_eq!(j["command"], CLAUDE_LINE);
+    assert_eq!(j["source"], "none");
+    assert_eq!(
+        j["message"],
+        "roles.selfReview is claude, so Claude reviews this round"
+    );
+    let auto = chosen_fixture(r#"{"selfReview": "auto"}"#, "", "agy");
+    let (_, j) = answer(&auto, Some("agy"));
+    assert_eq!(j["engine"], "agy");
+    assert!(j.get("command").is_none(), "{j}");
+    assert_eq!(
+        j["message"],
+        "roles.selfReview is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)"
+    );
+}
+
+#[test]
+fn a_command_of_your_own_is_answered_with_only_what_it_carries() {
+    let tuned = r#", "defaults": {"reviewModel": {"claude": "sonnet"},
+          "reviewReasoningEffort": {"claude": "high"}}"#;
+    for (runner, model, command) in [
+        ("mine -p", serde_json::Value::Null, "mine -p"),
+        // An option of the same name is not the placeholder.
+        (
+            "mine --model fixed",
+            serde_json::Value::Null,
+            "mine --model fixed",
+        ),
+        (
+            "mine -p -m {model}",
+            serde_json::json!("sonnet"),
+            "mine -p -m sonnet",
+        ),
+    ] {
+        let fixture = chosen_fixture(
+            r#"{"selfReview": "claude"}"#,
+            &format!(r#"{tuned}, "agents": {{"claude": {{"selfReviewRunner": "{runner}"}}}}"#),
+            "claude",
+        );
+        let (_, j) = answer(&fixture, Some("claude"));
+        assert_eq!(j["command"], command);
+        assert_eq!(j["model"], model);
+        assert!(j["reasoningEffort"].is_null(), "{j}");
+        let refused: Vec<&str> = j["refused"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert_eq!(refused.len(), if model.is_null() { 2 } else { 1 }, "{j}");
+        assert!(
+            refused
+                .last()
+                .unwrap()
+                .starts_with("reviewReasoningEffort.claude is high")
+        );
+        if model.is_null() {
+            assert!(refused[0].contains("has no {model}"), "{j}");
+        }
+        for line in refused {
+            assert!(j["message"].as_str().unwrap().contains(line), "{j}");
+        }
+    }
+    let fixture = chosen_fixture(
+        r#"{"selfReview": "reader"}"#,
+        r#", "agents": {"reader": {"runner": "reader {prompt}", "model": "r-1",
+              "selfReviewRunner": "reader --read-only"}}"#,
+        "claude",
+    );
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert!(j["model"].is_null(), "{j}");
+    assert!(
+        j["message"]
+            .as_str()
+            .unwrap()
+            .contains("agents.reader.model is r-1"),
+        "{j}"
+    );
+}
+
+#[test]
+fn a_worker_record_that_cannot_be_read_is_refused_only_while_something_is_chosen() {
+    let chosen =
+        Fixture::new(r#"{"repos": {"acme/widget": {}}, "roles": {"selfReview": "codex"}}"#);
+    let plain = Fixture::new(r#"{"repos": {"acme/widget": {"reviewEngine": "claude"}}}"#);
+    for fixture in [&chosen, &plain] {
+        let dir = fixture.repo.join(".claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("adjutant-worker.json"), "not json").unwrap();
+    }
+    assert_refused(&chosen, "cannot be read");
+    let (code, j) = answer(&plain, Some("claude"));
+    assert_eq!(code, Some(0), "{j}");
+    assert_eq!(j["engine"], "claude");
 }

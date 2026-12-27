@@ -843,7 +843,11 @@ function mergeStates(listed, now) {
     parents: parts.flatMap(p => tag(p.data.parents, p.slug)),
     workers,
     sessions: [],
-    hubs: carried.flatMap(slug => tag(boardStates[slug].data.hubs, slug)),
+    // What is chosen is each repository's own, so a hub takes its board's answer about starting with it.
+    hubs: carried.flatMap(slug => {
+      const { hubs, hubStart, sessionStart } = boardStates[slug].data;
+      return tag(hubs, slug).map(h => ({ ...h, _hubStart: hubStart, _sessionStart: sessionStart }));
+    }),
     pending: [],
     // The characters of the personas the boards show, for the detail dialogs.
     personaCharacters: Object.assign({}, ...parts.map(p => p.data.personaCharacters)),

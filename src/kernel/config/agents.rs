@@ -12,11 +12,12 @@ use serde_json::{Map, Value};
 use super::Settings;
 use super::resolve::shape_of;
 use crate::kernel::agents::{
-    AgentDef, Capabilities, Role, builtin_agents, builtin_commands, program, registry_on,
+    AgentDef, Capabilities, Role, builtin_agents, builtin_commands, builtin_review_runner, program,
+    registry_on,
 };
 use crate::kernel::runner::{self, check_model};
 
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "runner",
     "resumeRunner",
     "hubRunner",
@@ -25,6 +26,18 @@ const FIELDS: [&str; 8] = [
     "args",
     "workerArgs",
     "hubArgs",
+    "selfReviewRunner",
+];
+
+/// The placeholders of the other commands, which a review command is not given.
+const REVIEW_UNFILLED: [&str; 7] = [
+    "{prompt}",
+    "{sessionId}",
+    "{name}",
+    "{args}",
+    "{worktree}",
+    "{title}",
+    "{settings}",
 ];
 
 /// Names that already mean something where an agent is named.
@@ -113,6 +126,7 @@ pub(super) fn resolve_agents(
             resume_runner: said.text.remove("resumeRunner"),
             hub_runner: said.text.remove("hubRunner"),
             hub_resume_runner: said.text.remove("hubResumeRunner"),
+            self_review_runner: said.text.remove("selfReviewRunner"),
             model: None,
             args: Vec::new(),
             worker_args: Vec::new(),
@@ -211,11 +225,16 @@ fn lay_over_builtin(name: &str, said: &mut Said, warnings: &mut Vec<String>) -> 
     let (runner, resume_runner, changed) = command("runner", "resumeRunner", runner, resume);
     let (hub_runner, hub_resume_runner, hub_changed) =
         command("hubRunner", "hubResumeRunner", hub, hub_resume);
+    let self_review_runner = said
+        .text
+        .remove("selfReviewRunner")
+        .or_else(|| builtin_review_runner(name).map(str::to_string));
     let mut agent = AgentDef {
         runner,
         resume_runner,
         hub_runner: Some(hub_runner),
         hub_resume_runner,
+        self_review_runner,
         model: None,
         args: Vec::new(),
         worker_args: Vec::new(),
@@ -275,6 +294,19 @@ fn finish(name: &str, agent: &mut AgentDef, warnings: &mut Vec<String>) {
                 ));
             }
         }
+    }
+    // The prompt is read on stdin and a review is no session, so nothing but the model is
+    // filled in. A command that asks for more would be run with the braces still in it.
+    if let Some(template) = &agent.self_review_runner
+        && let Some(unfilled) = REVIEW_UNFILLED
+            .iter()
+            .find(|placeholder| template.contains(*placeholder))
+    {
+        warnings.push(format!(
+            "agents.{name}.selfReviewRunner is ignored: {unfilled} is not filled in there (the \
+             prompt is read on stdin, and only {{model}} is replaced)"
+        ));
+        agent.self_review_runner = builtin_review_runner(name).map(str::to_string);
     }
     let builtin = builtin_commands(name);
     for (index, role, field, template) in [

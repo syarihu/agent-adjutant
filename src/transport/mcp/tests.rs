@@ -519,7 +519,18 @@ fn cli_skill_picks_the_agent_from_the_runner_without_an_override() {
         let _sandbox = crate::testing::Sandbox::new(&format!(
             r#"{{ "defaults": {{ "agentRunner": "{runner}" }} }}"#
         ));
-        let text = crate::transport::wording::skill_text("adj-worker", "", None, None).unwrap();
+        // A directory of its own: `cargo test` may run in a worktree with a session, whose
+        // program would come before the runner.
+        let dir = tempfile::tempdir().unwrap();
+        crate::testing::init_repo(dir.path(), "main");
+        let text = crate::transport::wording::skill_text_from(
+            Some(dir.path()),
+            "adj-worker",
+            "",
+            None,
+            None,
+        )
+        .unwrap();
         assert!(text.contains("ask_question"), "{runner}");
         assert!(!text.contains("AskUserQuestion"), "{runner}");
     }

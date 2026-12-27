@@ -1,0 +1,576 @@
+[claude {prompt} / auto / None / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round",
+  "model": null,
+  "reason": "cache-missing",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / auto / None / json false] Some(0)
+The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round
+[claude {prompt} / auto / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round",
+  "model": null,
+  "reason": "cache-missing",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / auto / Some("claude") / json false] Some(0)
+The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round
+[claude {prompt} / auto / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)",
+  "model": null,
+  "reason": "own-agent",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / auto / Some("agy") / json false] Some(0)
+reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)
+[claude {prompt} / claude / None / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "reviewEngine is claude, so Claude reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / claude / None / json false] Some(0)
+reviewEngine is claude, so Claude reviews this round
+[claude {prompt} / claude / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "reviewEngine is claude, so Claude reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / claude / Some("claude") / json false] Some(0)
+reviewEngine is claude, so Claude reviews this round
+[claude {prompt} / claude / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is claude, so agy reviews this round with a fresh sub-agent",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / claude / Some("agy") / json false] Some(0)
+reviewEngine is claude, so agy reviews this round with a fresh sub-agent
+[claude {prompt} / codex / None / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / codex / None / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[claude {prompt} / codex / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / codex / Some("claude") / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[claude {prompt} / codex / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[claude {prompt} / codex / Some("agy") / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[claude {prompt} / sometimes / None / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[claude {prompt} / sometimes / None / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[claude {prompt} / sometimes / Some("claude") / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[claude {prompt} / sometimes / Some("claude") / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[claude {prompt} / sometimes / Some("agy") / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[claude {prompt} / sometimes / Some("agy") / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[codex {prompt} / auto / None / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round",
+  "model": null,
+  "reason": "cache-missing",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / auto / None / json false] Some(0)
+The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round
+[codex {prompt} / auto / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round",
+  "model": null,
+  "reason": "cache-missing",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / auto / Some("claude") / json false] Some(0)
+The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round
+[codex {prompt} / auto / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)",
+  "model": null,
+  "reason": "own-agent",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / auto / Some("agy") / json false] Some(0)
+reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)
+[codex {prompt} / claude / None / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "reviewEngine is claude, so Claude reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / claude / None / json false] Some(0)
+reviewEngine is claude, so Claude reviews this round
+[codex {prompt} / claude / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "reviewEngine is claude, so Claude reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / claude / Some("claude") / json false] Some(0)
+reviewEngine is claude, so Claude reviews this round
+[codex {prompt} / claude / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is claude, so agy reviews this round with a fresh sub-agent",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / claude / Some("agy") / json false] Some(0)
+reviewEngine is claude, so agy reviews this round with a fresh sub-agent
+[codex {prompt} / codex / None / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / codex / None / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[codex {prompt} / codex / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / codex / Some("claude") / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[codex {prompt} / codex / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[codex {prompt} / codex / Some("agy") / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[codex {prompt} / sometimes / None / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[codex {prompt} / sometimes / None / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[codex {prompt} / sometimes / Some("claude") / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[codex {prompt} / sometimes / Some("claude") / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[codex {prompt} / sometimes / Some("agy") / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[codex {prompt} / sometimes / Some("agy") / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[agy -i {prompt} / auto / None / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)",
+  "model": null,
+  "reason": "own-agent",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / auto / None / json false] Some(0)
+reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)
+[agy -i {prompt} / auto / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round",
+  "model": null,
+  "reason": "cache-missing",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / auto / Some("claude") / json false] Some(0)
+The usage check was skipped (no session reported rate limits in the last 15 minutes and <dir>/rate-limit-cache.json does not exist), so Claude reviews this round
+[agy -i {prompt} / auto / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)",
+  "model": null,
+  "reason": "own-agent",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "auto",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / auto / Some("agy") / json false] Some(0)
+reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)
+[agy -i {prompt} / claude / None / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is claude, so agy reviews this round with a fresh sub-agent",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / claude / None / json false] Some(0)
+reviewEngine is claude, so agy reviews this round with a fresh sub-agent
+[agy -i {prompt} / claude / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "claude",
+  "message": "reviewEngine is claude, so Claude reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / claude / Some("claude") / json false] Some(0)
+reviewEngine is claude, so Claude reviews this round
+[agy -i {prompt} / claude / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "agy",
+  "message": "reviewEngine is claude, so agy reviews this round with a fresh sub-agent",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "claude",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / claude / Some("agy") / json false] Some(0)
+reviewEngine is claude, so agy reviews this round with a fresh sub-agent
+[agy -i {prompt} / codex / None / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / codex / None / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[agy -i {prompt} / codex / Some("claude") / json true] Some(0)
+{
+  "cache": "<dir>/rate-limit-cache.json",
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "cache",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / codex / Some("claude") / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[agy -i {prompt} / codex / Some("agy") / json true] Some(0)
+{
+  "cache": null,
+  "codexResetsAt": null,
+  "codexUsedPercentage": null,
+  "codexWindow": null,
+  "engine": "codex",
+  "message": "reviewEngine is codex, so codex reviews this round",
+  "model": null,
+  "reason": "pinned",
+  "reasoningEffort": null,
+  "refused": [],
+  "resetsAt": null,
+  "setting": "codex",
+  "source": "none",
+  "usedPercentage": null,
+  "window": null
+}
+[agy -i {prompt} / codex / Some("agy") / json false] Some(0)
+reviewEngine is codex, so codex reviews this round
+[agy -i {prompt} / sometimes / None / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[agy -i {prompt} / sometimes / None / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[agy -i {prompt} / sometimes / Some("claude") / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[agy -i {prompt} / sometimes / Some("claude") / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[agy -i {prompt} / sometimes / Some("agy") / json true] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+[agy -i {prompt} / sometimes / Some("agy") / json false] Some(1)
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
