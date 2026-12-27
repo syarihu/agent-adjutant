@@ -97,7 +97,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 }
 ```
 
-今のところ、セッションは `claude` として起動します。役割ごとやタスクごとにエージェントを選ぶ機能はまだありません。別のエージェントを使う場合は、上のランナーのキーを指定してください。
+hub、worker、セルフレビューをどのエージェントに任せるかは、[`roles`](#役割ごとのエージェントroles) で選びます。何も選んでいなければ、セッションは `claude` で起動します。
 
 エントリに書けるフィールドは次のとおりです。
 
@@ -106,6 +106,7 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 | `runner` | worker を起動するコマンド。追加するエージェントで必須なのはこのフィールドだけです |
 | `resumeRunner` | worker を再開するコマンド。`{sessionId}` が必要です |
 | `hubRunner`、`hubResumeRunner` | hub 用の起動コマンドと再開コマンド。`hubRunner` がない追加エージェントは hub にできません |
+| `selfReviewRunner` | セルフレビューで差分をレビューするコマンド（[コマンドでレビューする](#コマンドでレビューするselfreviewrunner)を参照）。`claude` には組み込みであります |
 | `model` | 両方の役割で使う既定のモデル。`--model` の指定、セッションに保存されたモデル、この値の順に優先します |
 | `args` | worker と hub に渡す追加の引数。文字列の配列で、1 要素が 1 引数です |
 | `workerArgs`、`hubArgs` | 片方の役割だけに渡す引数。`args` の後ろに並びます |
@@ -131,9 +132,9 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 - `codex` の起動は `codex {args} --no-daemon --model {model} --approve-for-me {prompt}`、再開は `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
 - `agy` の起動は `agy --mode auto --model {model} {args} -i {prompt}`、再開は `agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}`
 
-ランナーのキーを指定すると、その役割では `agents` を使いません。どの階層であっても、`agentRunner` か `agentResumeRunner` があれば worker が、`hubRunner` か `hubResumeRunner` があれば hub が対象です。コマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。ランナーのキーに書いた `{args}` は置き換えません。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
+役割のエージェントを [`roles`](#役割ごとのエージェントroles) でもボードでも選んでいないときは、ランナーのキーを指定すると、その役割では `agents` を使いません。どの階層であっても、`agentRunner` か `agentResumeRunner` があれば worker が、`hubRunner` か `hubResumeRunner` があれば hub が対象です。コマンドは上で説明したランナーのとおりになり、適用されない `model` や `args` は `warnings` に出ます。ランナーのキーに書いた `{args}` は置き換えません。`hubRunner` と `hubResumeRunner` の `{model}` も同じです。
 
-`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。起動したときと違うプログラム（`claude`、`codex`、`agy` のいずれか）で再開する内容に、エントリやランナーのキーが変わった場合も同じです。再開コマンドがこの 3 つのどれかを実行する場合は、そのプログラムが再開先のセッションを読む位置に `{sessionId}` を置いてください（`claude --resume {sessionId}`、`codex resume {sessionId}`）。`agents` から起動した hub は、起動時のモデルで再開します。名前の記録がないセッションは、これまでどおり再開します。
+`agents` から起動したセッションは、名前を `agentName` に記録します。あとでランナーのキーを指定しても、記録した名前のエントリで再開します。例外は、役割のエージェントを選ばずに起動した `claude` のセッションです。`agentResumeRunner` や `hubResumeRunner` があり、そのプログラムが `codex` でも `agy` でもなければ、そちらで再開します。名前が登録されていないセッションは再開できません。起動したときと違うプログラム（`claude`、`codex`、`agy` のいずれか）で再開する内容に、エントリやランナーのキーが変わった場合も同じです。再開コマンドがこの 3 つのどれかを実行する場合は、そのプログラムが再開先のセッションを読む位置に `{sessionId}` を置いてください（`claude --resume {sessionId}`、`codex resume {sessionId}`）。`agents` から起動した hub は、起動時のモデルで再開します。名前の記録がないセッションは、これまでどおり再開します。
 
 再開できるかどうかは、次の 3 通りです。
 
@@ -144,6 +145,70 @@ AppleScript を使ってタブの作成、タイトルの設定、テキスト�
 `adj work` と `adj hub` は、起動するエージェントに足りないものを標準エラー出力に表示します。調べるのは、`PATH` 上のプログラム、ログイン（`claude`、`codex`）、adjutant のフック（`codex`、`agy`）、MCP サーバー、`agy` の `mcp(adjutant/*)` の許可です。足りないものがあっても起動し、dry run では何も表示しません。`adj server status` は、実行したリポジトリの worker と hub のエージェントについて、できないことも含めて一覧にします（`--json` では `agents`）。コマンドや `agentEnv` で別の設定ディレクトリを指定したエージェントは、ログイン、フック、MCP サーバーを調べません。コマンド自体がエージェント向けの変数を設定している場合、ログインは確認できないものとして表示します。Claude Code のコマンドに `--mcp-config` がある場合の MCP サーバーも同じです。
 
 マージした結果は `adj config` で確認できます。出力の `capabilities` はエントリから算出した値なので、設定には書けません。
+
+### 役割ごとのエージェント（`roles`）
+
+`roles` には、hub、worker、セルフレビューを任せるエージェントを、登録名で書きます。書ける場所はトップレベル、`defaults`、リポジトリのエントリです。
+
+```json
+"roles": { "hub": "claude", "worker": "codex", "selfReview": "claude" }
+```
+
+| 役割 | 指定できる値 |
+| --- | --- |
+| `hub` | `agents` にあって `hubRunner` を持つ名前 |
+| `worker` | `agents` にある名前 |
+| `selfReview` | `auto`、`claude`、`codex`、または `selfReviewRunner` を持つエージェント |
+
+**優先順位。** 役割ごとに、次の順で先に見つかったものを使います。
+
+1. ボードでそのリポジトリに選んだもの
+2. リポジトリのエントリの `roles.<役割>`。なければ、そこに書いた従来のキー
+3. `defaults`（同じ順）
+4. トップレベル（同じ順。`reviewEngine` はここでは読みません）
+5. どこにもなければ、hub と worker は `claude`、セルフレビューは `auto`
+
+従来のキーは、hub が `hubRunner`、worker が `agentRunner`、セルフレビューが `reviewEngine` です。そのため、リポジトリに書いた `agentRunner` は `defaults.roles.worker` より優先され、同じ階層では名前がコマンドより優先されます。ここで数えるのは起動コマンド（`hubRunner`、`agentRunner`）だけです。再開コマンドだけがある場合や、起動コマンドが `null` か空文字の場合は、下の階層の名前がそのまま使われます。`roles` を書かず、ボードでも選んでいなければ、動作はこれまでと変わりません。選んだエージェントは `agents` のエントリから起動し、その役割のランナーのキーは使いません。
+
+**`null` と空文字。** 空文字は、書かないのと同じです。`null` は「ここでは選ばず、下の階層からも引き継がない」という指定で、従来のキーはこれまでどおり適用されます。`roles` がオブジェクトでない場合や、役割の値が文字列でない場合は警告し、起動を断ります。役割でないキーは警告するだけです。`//` で始まるキーはコメントです。
+
+`roles` は、登録していないリポジトリと、設定ファイルのないマシンでも使えます（後者で使えるのはボードの選択だけです）。登録していないリポジトリでは、`reviewEngine` と `reviewModel` はこれまでどおり読みません。コードレビュー hub は、`defaults` とトップレベルの `hub` に従います。
+
+**断る場合。** 登録されていない名前、`hubRunner` のないエージェントを hub にした場合、レビューできないエージェントをレビューに指定した場合、ボードのファイル（後述）が読めない場合は、`warnings` に出し、枠の確保やタブ、claim、記録を作る前に新規起動を断ります。worker の起動では `selfReview` も確認するので、何時間も後になって分かることはありません。ほかのエージェントに置き換えて起動することもありません。
+
+**動いているセッションと再開。** 変更は、このあと起動するセッションから反映されます。起動したときの選択はセッションと一緒に記録し、動いているあいだはその記録に従います。wake、手順の方言、`adj review-engine` が答える worker とレビュー担当が対象です。そのため、ボードや設定ファイルを変えても、ボードのファイルが読めなくなっても、動いている worker のレビュー担当は変わりません。ただし、そのレビュー担当が `agents` から削除されたか、`selfReviewRunner` がなくなった場合は断ります。`roles.worker` か `roles.selfReview` を選んでいるときに、worker の記録が読めないか、プロセスが動いているか判断できない場合も、`adj review-engine` は現在の選択で代用せずに断ります。何も選ばずに起動した worker は、これまでどおり `reviewEngine` に従います。再開は、そのセッションを起動したエージェントで開き直すので、`roles` を見ません。素の `adj hub` は、hub に選んだものと違うエージェントのセッションには自動で戻りません。新しく始めて、前のセッションのエージェントと会話の ID を伝えます。
+
+**ボードでの選択。** ボードの設定の「エージェント」で選んだものは、リポジトリごとに、設定ファイルと同じ場所の `<設定ファイル名>.roles.json`（`config.json` なら `config.roles.json`）に保存します。`config.json` は書き換えません。`config.json` がリンクの場合も、リンクと同じ場所に置きます。中身は次の形です。
+
+```json
+{ "repos": { "acme/widget": { "worker": "codex" } } }
+```
+
+知らないキーは残します。このファイルが読めないときは書き換えません。直すか削除するまで、hub と worker の新規起動と、worker が動いていない場所での `adj review-engine` を、ファイル名を示して断ります。再開、動いている worker、ボードはそのまま使えます。
+
+#### コマンドでレビューする（`selfReviewRunner`）
+
+`agents.<名前>.selfReviewRunner` は、レビューのプロンプトを標準入力で受け取り、レビュー結果を標準出力に出すコマンドです。worktree で実行します。adjutant はサンドボックスをかけないので、**読み取り専用のコマンドにしてください**。置き換えるのは `{model}` だけです（エントリの `model`、`claude` と `codex` では `reviewModel`）。値はシェル用にクォート済みで埋め込むため、コマンド側では `{model}` を引用符で囲まないでください。単独の語として書くか、`--model={model}` の形で書きます。モデルがなければ取り除きます。直前のオプションが `-m` か、名前に `model` を含む `--` のオプションなら、オプションも一緒に取り除きます。ほかの名前のオプションは値のないまま残るので、その場合はモデルを必ず設定してください。セッション用の引数（`args`、`workerArgs`）は渡しません。`claude` には次のコマンドが組み込まれています。
+
+```
+claude -p --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}
+```
+
+`reviewReasoningEffort.claude` を設定していると、組み込みのコマンドには `--effort` も付きます。
+
+`adj review-engine --json` が `command` と一緒に返す `model` と `reasoningEffort` は、そのコマンドに実際に入っている値だけです。自分で書いたコマンドでは `reasoningEffort` は `null`、`{model}` のないコマンドでは `model` も `null` です。設定してあるのに使わなかった値は、`refused` と `message` に出します。
+
+`reviewModel` と `reviewReasoningEffort` は、これまでどおり `claude` と `codex` をキーにします。どのキーでこの2つを選んでも、同じように適用されます。追加したエージェントのレビューでは、コマンドの `{model}` に `agents.<名前>.model` が入ります。`agents.claude.model` と `agents.codex.model` はセッションのモデルで、レビューには使いません。
+
+**worker ごとのレビュー担当。** 次の表は、`roles.worker` か `roles.selfReview` を選んで起動した worker の場合です。どちらも選んでいなければ、`reviewEngine` はこれまでどおりに働きます。`roles.worker` だけを選んだ場合は、`reviewEngine` の値の列を見てください。ただし、worker が `agy` で `reviewEngine` が `"claude"` のときは、これまでどおり自分のサブエージェントがレビューします。
+
+| worker | `auto` | `claude` | `codex` | `agy` | 追加したエージェント |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | `reviewEngine: "auto"` と同じ | `Agent` ツール | `codex exec` | `selfReviewRunner` がなければ断る | そのコマンド。なければ断る |
+| `agy` | 自分のサブエージェント | コマンド | `codex exec` | `selfReviewRunner` がなければ断る | そのコマンド。なければ断る |
+| `codex` とその他 | `reviewEngine: "auto"` と同じ。Claude が選ばれた回は Claude のコマンド | コマンド | `codex exec` | `selfReviewRunner` がなければ断る | そのコマンド。なければ断る |
+
+自分で書いた `selfReviewRunner` は、`roles.worker` か `roles.selfReview` を選んでいれば、`claude` と `codex` でもそのコマンドを使います。コマンドが失敗したか何も出力しないことが2回続いた場合は、レビューとはみなしません。worker は「指摘なし」とせず、どうするかを確認します。
 
 ### エージェントのモデル指定（`--model`）
 - **CLI フラグ**: `adj work` / `adj worker` に `--model <MODEL>` を付けると、その worker セッションのモデルを指定できます。
@@ -240,7 +305,7 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
 
 ## セルフレビューのモデルと reasoning effort（`reviewModel`、`reviewReasoningEffort`）
 
-どちらもリポジトリごと(または `defaults`)に、レビュー engine をキーにしたオブジェクトで書きます。
+どちらもリポジトリごと(または `defaults`)に、レビュー engine をキーにしたオブジェクトで書きます。レビュー担当は [`roles.selfReview`](#役割ごとのエージェントroles) か `reviewEngine` で選びます。
 
 ```json
 "reviewModel": { "claude": "sonnet", "codex": "gpt-5" },

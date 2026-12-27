@@ -97,13 +97,14 @@ A config that sets only `terminal.spawn` keeps its own spawn, but focus, close a
 }
 ```
 
-Sessions are started as `claude` for now. Choosing an agent per role or per task is not available yet; to run another agent today, use the runner keys above.
+Which of them does the hub, a worker and the self-review is chosen with [`roles`](#which-agent-does-each-role-roles). With nothing chosen, sessions are started as `claude`.
 
 | Field | Meaning |
 | --- | --- |
 | `runner` | Command that starts a worker. The only field an added agent must have |
 | `resumeRunner` | Command that reopens a worker. Needs `{sessionId}` |
 | `hubRunner`, `hubResumeRunner` | The same for a hub. An added agent without `hubRunner` cannot be a hub |
+| `selfReviewRunner` | Command that reviews a diff for the self-review (see [Reviewing with a command](#reviewing-with-a-command-selfreviewrunner)). Built in for `claude` |
 | `model` | Default model for both roles. An explicit `--model`, then the model saved with the session, win |
 | `args` | Extra arguments for workers and hubs: an array of strings, one element per argument |
 | `workerArgs`, `hubArgs` | The same for one role, added after `args` |
@@ -124,9 +125,9 @@ Sessions are started as `claude` for now. Choosing an agent per role or per task
 - `codex`: `codex {args} --no-daemon --model {model} --approve-for-me {prompt}`, resumed with `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
 - `agy`: `agy --mode auto --model {model} {args} -i {prompt}`, resumed with `agy --mode auto --conversation {sessionId} --model {model} {args} -i {prompt}`
 
-**The runner keys switch the registry off, per role.** Workers ignore `agents` as soon as `agentRunner` or `agentResumeRunner` is set, and hubs as soon as `hubRunner` or `hubResumeRunner` is set, at any level. The commands of that role are then the ones described above, and a `model` or `args` of `agents` that does not apply is reported in `warnings`. In those runner keys `{args}` is plain text, and so is `{model}` in `hubRunner` and `hubResumeRunner`.
+**The runner keys switch the registry off, per role, unless an agent is chosen for the role.** With nothing chosen in [`roles`](#which-agent-does-each-role-roles) or on the board, workers ignore `agents` as soon as `agentRunner` or `agentResumeRunner` is set, and hubs as soon as `hubRunner` or `hubResumeRunner` is set, at any level. The commands of that role are then the ones described above, and a `model` or `args` of `agents` that does not apply is reported in `warnings`. In those runner keys `{args}` is plain text, and so is `{model}` in `hubRunner` and `hubResumeRunner`.
 
-**Resuming.** A session started from `agents` records its name (`agentName`) and is reopened as that entry, even if a runner key has been set since. The one exception: a `claude` session uses `agentResumeRunner` / `hubResumeRunner` when one is set and its program is not `codex` or `agy`. A name that is no longer registered is refused, and so is a session that the entry or that runner key would now reopen with a different one of `claude`, `codex` and `agy` than it was started on. A resume command that runs one of these has to take `{sessionId}` where that program reads the session to resume (`claude --resume {sessionId}`, `codex resume {sessionId}`). A hub started from `agents` keeps the model it was started on. A session without a recorded name is resumed as before. There are three cases:
+**Resuming.** A session started from `agents` records its name (`agentName`) and is reopened as that entry, even if a runner key has been set since. The one exception: a `claude` session that was started with no agent chosen for the role uses `agentResumeRunner` / `hubResumeRunner` when one is set and its program is not `codex` or `agy`. A name that is no longer registered is refused, and so is a session that the entry or that runner key would now reopen with a different one of `claude`, `codex` and `agy` than it was started on. A resume command that runs one of these has to take `{sessionId}` where that program reads the session to resume (`claude --resume {sessionId}`, `codex resume {sessionId}`). A hub started from `agents` keeps the model it was started on. A session without a recorded name is resumed as before. There are three cases:
 
 - **From a saved ID**: the start command takes `{sessionId}` (`claude`, or an added agent that does). `adj work --resume` and `adj hub --resume` work.
 - **Only by restarting while running**: `codex` and `agy` workers choose their own ID, which their hooks report. The board can restart a running worker. A worker that was stopped first cannot be resumed.
@@ -135,6 +136,70 @@ Sessions are started as `claude` for now. Choosing an agent per role or per task
 **Checks.** `adj work` and `adj hub` say on stderr what the agent they start is missing: the program on `PATH`, the login (`claude`, `codex`), adjutant's hooks (`codex`, `agy`), the MCP server, and for `agy` the `mcp(adjutant/*)` permission. Nothing is refused over it, and a dry run says nothing. `adj server status` lists all of it for the worker's and the hub's agent of the repository it is run in (`agents` in `--json`), including what the agent cannot do. When the command or `agentEnv` points an agent at another config directory, its login, hooks and MCP server are not looked at. When the command line itself sets variables for the agent, the login is reported as one that could not be told, and so is the MCP server when a Claude Code command passes `--mcp-config`.
 
 `adj config` shows the merged registry. `capabilities` in that output is worked out from the entry and is not a field you can set.
+
+### Which agent does each role (`roles`)
+
+`roles` names a registered agent for the hub, the worker and the self-review. It can be written at the top level, in `defaults` and in a repository entry.
+
+```json
+"roles": { "hub": "claude", "worker": "codex", "selfReview": "claude" }
+```
+
+| Role | Takes |
+| --- | --- |
+| `hub` | A name in `agents` that has a `hubRunner` |
+| `worker` | A name in `agents` |
+| `selfReview` | `auto`, `claude`, `codex`, or an agent with a `selfReviewRunner` |
+
+**Which wins.** Each role is decided on its own, from the most specific place:
+
+1. the choice made on the board for the repository
+2. the repository entry: `roles.<role>`, else the role's older key written there
+3. `defaults`, the same way
+4. the top level, the same way (`reviewEngine` is not read there)
+5. nothing: `claude` for the hub and the worker, `auto` for the self-review
+
+The older keys are `hubRunner` for the hub, `agentRunner` for a worker and `reviewEngine` for the self-review. So a repository's own `agentRunner` wins over `defaults.roles.worker`, and at one level the name wins over the command. Only the command that starts a session (`hubRunner`, `agentRunner`) counts here: a resume command alone, or a `null` or blank start command, does not keep a name from a less specific level out. A config without `roles` and a board with no choice behave as before. A chosen agent is started from its `agents` entry, and the role's runner keys are then not used.
+
+**`null` and blank.** A blank string is the same as leaving the role out. `null` means nothing is chosen here and nothing is inherited from a less specific level for that role; the older keys then apply as usual. `roles` that is not an object, or a role that is not a string, is warned about and refuses the start. A key inside `roles` that is not a role is only warned about, and keys starting with `//` are comments.
+
+`roles` also applies to a repository that is not registered and to a machine with no config file (where only the board's choice can exist). `reviewEngine` and `reviewModel` are still not read for an unregistered repository. The code-review hub follows the `hub` role of `defaults` and the top level.
+
+**What is refused.** A name that is not registered, an agent without `hubRunner` as the hub, an agent that cannot review as the reviewer, and a board file that cannot be read (below) are reported in `warnings`, and a fresh start is refused before a slot, a tab, a claim or a record is made. A worker start also checks `selfReview`, so the problem does not show up hours later. Nothing is replaced by another agent.
+
+**Running sessions and resuming.** A change applies to sessions started after it. What was chosen when a session started is recorded with it, and the session goes on by that: its wake, the dialect of its procedures, and the worker and the reviewer `adj review-engine` answers for. So a running worker keeps its reviewer, whatever is changed on the board or in the config, and even while the board's file cannot be read; a reviewer that has since been removed from `agents`, or has lost its `selfReviewRunner`, is refused. If the worker's record cannot be read, or whether its process runs cannot be told, while `roles.worker` or `roles.selfReview` is chosen, `adj review-engine` refuses rather than letting the current choice stand in. A worker started with nothing chosen keeps following `reviewEngine`. A resume reopens the session on the agent it was started on and does not consult `roles`. A plain `adj hub` does not automatically come back to a session of another agent than the one chosen for the hub: it starts a new one and says which agent the last session was on and the conversation's ID.
+
+**The board's choice.** The board's settings (エージェント) save one choice per repository in `<config file name>.roles.json` beside the config file (`config.roles.json` for `config.json`), and never write `config.json`. If `config.json` is a link, the file is still beside the link. It looks like this:
+
+```json
+{ "repos": { "acme/widget": { "worker": "codex" } } }
+```
+
+Keys it does not know are kept. If the file cannot be read, it is never rewritten, and until it is fixed or removed, fresh starts of a hub or a worker are refused with its name, and so is `adj review-engine` where no worker is running. Resumes, running workers and the board keep working.
+
+#### Reviewing with a command (`selfReviewRunner`)
+
+`agents.<name>.selfReviewRunner` is a command that reads the review prompt on stdin, prints the review on stdout and runs in the worktree. It **has to be read-only**: adjutant does not sandbox it. Only `{model}` is replaced. Its value is already quoted, so do not put `{model}` inside quotes in the command, and write it as a word of its own or as `--model={model}`. It is filled from the entry's `model` (`reviewModel` for `claude` and `codex`). When there is no model it is removed, together with its option if that is `-m` or a `--` option with `model` in its name; an option of another name stays without a value, so set a model if you use one. The session arguments (`args`, `workerArgs`) are never passed to it. `claude` has this built in:
+
+```
+claude -p --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}
+```
+
+`--effort` is added to the built-in line when `reviewReasoningEffort.claude` is set.
+
+The `model` and `reasoningEffort` that `adj review-engine --json` answers with a `command` are only what the command carries. `reasoningEffort` is `null` for a command of your own, and `model` is `null` when the command has no `{model}`. Each configured value left out is said in `refused` and in `message`.
+
+`reviewModel` and `reviewReasoningEffort` stay keyed by `claude` and `codex` and apply to those two reviewers whichever key chose them. An added agent's review uses `agents.<name>.model` where its command has `{model}`. `agents.claude.model` and `agents.codex.model` are the models of sessions and never reach a review.
+
+**Who reviews, for each worker.** The table is for a worker started with `roles.worker` or `roles.selfReview` chosen; with neither, `reviewEngine` works as before. With only `roles.worker`, the value of `reviewEngine` is the column, except that `reviewEngine: "claude"` on an `agy` worker is still its own sub-agent.
+
+| Worker | `auto` | `claude` | `codex` | `agy` | An added agent |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | As `reviewEngine: "auto"` | `Agent` tool | `codex exec` | Refused without a `selfReviewRunner` | Its command; refused without one |
+| `agy` | Its own sub-agent | The command | `codex exec` | Refused without a `selfReviewRunner` | Its command; refused without one |
+| `codex`, and any other program | As `reviewEngine: "auto"`, with Claude's command where that picks Claude | The command | `codex exec` | Refused without a `selfReviewRunner` | Its command; refused without one |
+
+A `selfReviewRunner` you wrote yourself is used for that name, `claude` and `codex` included, once `roles.worker` or `roles.selfReview` is chosen. A command that fails or prints nothing twice is not a review, and the worker asks instead of treating it as nothing to fix.
 
 ### Agent Model Selection (`--model`)
 - **CLI flag**: `--model <MODEL>` on `adj work` or `adj worker` selects the agent model for that worker session.
@@ -231,7 +296,7 @@ Persona mode gives each session, workers and hubs, a name and an icon. They show
 
 ## Self-review Model and Reasoning Effort (`reviewModel`, `reviewReasoningEffort`)
 
-Both are set per repository (or under `defaults`), as objects keyed by review engine:
+Both are set per repository (or under `defaults`), as objects keyed by review engine. Who reviews is chosen with [`roles.selfReview`](#which-agent-does-each-role-roles) or `reviewEngine`:
 
 ```json
 "reviewModel": { "claude": "sonnet", "codex": "gpt-5" },
