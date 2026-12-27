@@ -112,7 +112,7 @@ test('the panel is the strip\'s first registrant, with its own range and no butt
   const view = read('qa-side-view.js');
   assert.match(view, /qaStrip = sideToolsRegister\(\{\s*id: 'qa', icon: 'forum', label: '質問と回答', width: \{ min: 320, def: 420, max: 900 \},/);
   for (const call of ['mount: qaMount', 'show: qaShow', 'hide: qaHide', 'resize: qaOnResize', 'select:']) assert.ok(view.includes(call), call);
-  assert.ok(!/qaButtonHtml|qaSideButtonOf|data-wk-term-act="qa"/.test(view + read('qa-side.js') + read('my-work.js') + read('work-term-head.js') + read('work-term-draw.js')));
+  assert.ok(!/qaButtonHtml|qaSideButtonOf|data-wk-term-act="qa"/.test(view + read('qa-side.js') + read('my-work.js') + read('my-work-rows.js') + read('my-work-row-html.js') + read('work-term-head.js') + read('work-term-draw.js')));
   assert.ok(!read('work-term-view.js').includes("act === 'qa'"));
   // It does not close itself for having nothing to show, and does not measure the window or keep a width of its own.
   assert.ok(!/QA_SIDE|qaSideWidth|qaAreaWidth|qaSideClose|qaSideShut/.test(view));

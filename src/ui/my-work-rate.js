@@ -1,5 +1,5 @@
 /* ── いまの仕事: the rate limits under the list column ──
-   `renderWorkRate` draws the work document's `rateLimits` into #wk-rate. Loaded after my-work.js (`wk`, `work`, `workPercent`); it only
+   `renderWorkRate` draws the work document's `rateLimits` into #wk-rate. Loaded after my-work.js (`wk`, `work`) and my-work-row-html.js (`workPercent`); it only
    defines at load. */
 
 /** What a `pool` of an account's windows is called: Antigravity keeps Gemini models and

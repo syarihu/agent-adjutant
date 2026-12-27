@@ -75,20 +75,8 @@ test('every state has its words, icon, pill and row label', () => {
   assert.strictEqual(table("STATE_LABEL['unknown']"), '状態不明');
 });
 
-// my-work.js draws into the page as it loads, so only its tables and pure helpers are cut out of the source
-// and evaluated here.
-const mySrc = fs.readFileSync(path.join(__dirname, '..', 'my-work.js'), 'utf8');
-const cut = re => {
-  const m = mySrc.match(re);
-  assert.ok(m, `not found: ${re}`);
-  return m[0];
-};
-vm.runInContext([
-  cut(/^const WORK_LISTED = \[[^\]]*\];/m),
-  cut(/^const WORK_RUNNING = \[[^\]]*\];/m),
-  cut(/^const WORK_GLYPH = \{[\s\S]*?^\};/m),
-  cut(/^const WORKS_ON_PERSON = [^\n]*;/m),
-].join('\n'), ctx);
+// The list's tables and helpers are in files that only define, so they are loaded whole.
+for (const file of ['my-work-rows.js', 'my-work-row-html.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
 
 test('an unknown session is listed and counted as running, and is neither work on a person nor working', () => {
   assert.ok(table("WORK_LISTED.includes('unknown')"));

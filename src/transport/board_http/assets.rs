@@ -87,6 +87,8 @@ pub(super) const UI_HTML: &str = concat!(
     include_str!("../../ui/gate-report.js"),
     include_str!("../../ui/request-dialog.js"),
     include_str!("../../ui/question-dialog.js"),
+    include_str!("../../ui/my-work-rows.js"),
+    include_str!("../../ui/my-work-row-html.js"),
     include_str!("../../ui/my-work.js"),
     include_str!("../../ui/my-work-rate.js"),
     include_str!("../../ui/my-work-repo-menu.js"),

@@ -283,7 +283,7 @@ test('whenever the strip goes away it tells the open panel, in every case the pl
   // The panel is told hide in one place, whatever the reason.
   assert.strictEqual(v.split('reg?.hide()').length - 1, 1);
   // The callers do not guess whether the strip has loaded.
-  for (const f of ['my-work.js', 'work-term-head.js', 'work-term-draw.js', 'task-view.js']) assert.ok(!/typeof (qaSide|sideTools)/.test(read(f)), f);
+  for (const f of ['my-work.js', 'my-work-rows.js', 'my-work-row-html.js', 'work-term-head.js', 'work-term-draw.js', 'task-view.js']) assert.ok(!/typeof (qaSide|sideTools)/.test(read(f)), f);
 });
 
 test('the strip adds no Escape meaning of its own: on its handle it only passes the key to the panel', () => {

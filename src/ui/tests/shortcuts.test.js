@@ -232,7 +232,7 @@ test('the arrow handlers of the menus leave Option+arrow to the shortcuts, and o
   assert.strictEqual(count(read('my-work-repo-menu.js'), guard), 2);
   assert.match(read('work-term-view.js'), /if \(!box \|\| \(e\.altKey && boardMoveKeysOn\(\)\)\) return;/);
   // Cmd/Ctrl+arrow behave as before.
-  for (const f of ['org-switch.js', 'my-work.js', 'work-term-head.js', 'work-term-draw.js', 'my-work-repo-menu.js', 'work-term-view.js']) assert.ok(!read(f).includes('e.altKey || e.metaKey'));
+  for (const f of ['org-switch.js', 'my-work.js', 'my-work-rows.js', 'my-work-row-html.js', 'work-term-head.js', 'work-term-draw.js', 'my-work-repo-menu.js', 'work-term-view.js']) assert.ok(!read(f).includes('e.altKey || e.metaKey'));
 });
 
 test('the one-shot terminal focus expires when the keyboard goes outside a terminal', () => {
