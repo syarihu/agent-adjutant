@@ -359,6 +359,28 @@ fn client_info_initialization_defaults_agent_format() {
     assert!(text.contains("ask_question"));
 }
 
+/// The client name alone is enough, for the prompt and for the tool.
+#[test]
+fn a_codex_client_is_given_the_generic_text() {
+    let _lock = TEST_MUTEX.lock().unwrap();
+    let _guard = ClientNameGuard;
+    let _ = call(
+        "initialize",
+        json!({"clientInfo": {"name": "codex-mcp-client"}}),
+    );
+    let via_prompt = prompt_get(&json!({"name": "adj-hub"})).unwrap();
+    let text = via_prompt["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    let via_tool = call_tool("adjutant_skill", &json!({"name": "adj-hub"})).unwrap();
+    assert_eq!(via_tool["agent"], "generic");
+    for text in [text, via_tool["content"].as_str().unwrap()] {
+        assert!(text.contains("## What your agent can do"));
+        assert!(!text.contains("AskUserQuestion"));
+        assert!(!text.contains("ask_question"));
+    }
+}
+
 #[test]
 fn procedure_runner_selection_distinguishes_hub_and_worker() {
     let settings = config::Settings {

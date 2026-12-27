@@ -710,6 +710,22 @@ fn without_a_chosen_worker_or_reviewer_the_answer_is_unchanged() {
     assert_eq!(transcript, expected, "\n----- actual -----\n{transcript}");
 }
 
+/// A runner on Codex reads the procedure in the generic text, and is answered as it was when it
+/// read Claude's.
+#[test]
+fn a_codex_runner_is_answered_as_a_claude_runner_is() {
+    let decided = |runner: &str| {
+        let fixture = Fixture::new(&format!(
+            r#"{{"repos": {{}}, "defaults": {{"agentRunner": "{runner}"}}}}"#
+        ));
+        let (code, j) = answer(&fixture, None);
+        (code, j["engine"].clone(), j["reason"].clone())
+    };
+    let codex = decided("codex {prompt}");
+    assert_eq!(codex.1, "claude");
+    assert_eq!(codex, decided("claude {prompt}"));
+}
+
 /// A worker record of a process that is running (this one), started as `agent`.
 fn write_worker(fixture: &Fixture, agent: &str) {
     write_worker_record(

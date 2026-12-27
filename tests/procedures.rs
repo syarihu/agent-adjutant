@@ -97,6 +97,40 @@ fn skill_formats_for_specified_agent() {
     assert!(agy.contains("ask_question"));
 }
 
+/// Whichever way a setup says it runs Codex, the procedure is the generic one.
+#[test]
+fn a_setup_that_runs_codex_is_given_the_generic_text() {
+    const HEADING: &str = "## What your agent can do";
+    for (config, name) in [
+        (
+            r#"{"repos": {}, "defaults": {"agentRunner": "codex {prompt}"}}"#,
+            "adj-worker",
+        ),
+        (
+            r#"{"repos": {}, "defaults": {"hubRunner": "codex {prompt}"}}"#,
+            "adj-hub",
+        ),
+        (
+            r#"{"repos": {}, "roles": {"worker": "codex"}}"#,
+            "adj-worker",
+        ),
+        (r#"{"repos": {}, "roles": {"hub": "codex"}}"#, "adj-hub"),
+    ] {
+        let text = Fixture::new(config).ok(&["skill", name]);
+        assert!(text.contains(HEADING), "{config}");
+    }
+
+    let fixture = Fixture::new(QUIET);
+    assert!(!fixture.ok(&["skill", "adj-hub"]).contains(HEADING));
+    let out = fixture
+        .command(["skill", "adj-hub"])
+        .env("ADJUTANT_AGENT", "codex")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains(HEADING));
+}
+
 #[test]
 fn skill_rejects_unknown_agent() {
     let fixture = Fixture::new(QUIET);
