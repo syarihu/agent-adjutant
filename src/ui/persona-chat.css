@@ -561,7 +561,7 @@ button.pc-x-pop-task:focus-visible,
 }
 
 /* Leave the action's space in the row so hovering never reflows the message.
-   Reuse the 「いまの仕事」 glass tokens (defined on :root in my-work.css) instead of altering the shared .m3-icon-button. */
+   Reuse the 「いまの仕事」 glass tokens (defined on :root in my-work-row-html.css) instead of altering the shared .m3-icon-button. */
 .pc-msg .pc-pin,
 .pc-pin-head > [data-pin-remove] {
   flex: none;

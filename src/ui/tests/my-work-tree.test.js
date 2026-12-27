@@ -603,7 +603,7 @@ test('a session row shows agent / model from ledger or fallback, keeps one-line 
     ctx.esc = prevEsc;
   }
   // Check the CSS keeps .wk-who bounded to one line with ellipsis truncation while .wk-agent can wrap.
-  const css = fs.readFileSync(path.join(__dirname, '..', 'my-work.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'my-work-row-html.css'), 'utf8');
   assert.match(css, /\.wk-agent\s*\{[^}]*flex-wrap:\s*wrap/);
   assert.match(css, /\.wk-who\s*\{[^}]*max-width:\s*100%/);
   assert.match(css, /\.wk-who-text\s*\{[^}]*white-space:\s*nowrap/);

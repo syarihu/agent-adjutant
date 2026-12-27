@@ -14,9 +14,14 @@ const declarations = body => new Map(body.split(';').filter(d => d.trim()).map(d
   return [flat(d.slice(0, colon)), flat(d.slice(colon + 1))];
 }));
 
-for (const file of ['tokens.css', 'my-work.css']) {
-  test(`${file} declares the same values for the system dark theme and the chosen one`, () => {
-    const css = strip(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+const sheets = [
+  ['tokens.css', fs.readFileSync(path.join(__dirname, '..', 'tokens.css'), 'utf8')],
+  ['the sheets of 「いまの仕事」', require('./my-work-sheets.js')],
+];
+
+for (const [label, text] of sheets) {
+  test(`${label}: declares the same values for the system dark theme and the chosen one`, () => {
+    const css = strip(text);
     const media = (css.match(/@media \(prefers-color-scheme: dark\) \{[\s\S]*?\n\}/g) || []).join('\n');
     const system = bodiesOf(media, ':root:where(:not([data-theme="light"]))');
     const chosen = bodiesOf(css, ':root[data-theme="dark"]');

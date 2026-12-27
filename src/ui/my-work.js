@@ -691,7 +691,7 @@ function renderWorkTabs() {
 
 /* Folds or opens a group, with its body sliding in or out. Folding animates first and then renders, as the body is gone from the markup
    once folded; opening renders first and then animates the new body. Without motion (reduced motion, or no Element.animate) it is just
-   the toggle. The inline overflow lives only as long as the animation: the stylesheet must not set it on a group (see my-work.css). */
+   the toggle. The inline overflow lives only as long as the animation: the stylesheet must not set it on a group (see my-work-row-html.css). */
 let workFoldBusy = false;
 function toggleWorkFold(key) {
   const apply = () => {
