@@ -185,8 +185,9 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
         "`unsure`",
         "`stop-at`",
         "Stop at",
-        "When Stop at is `none` or `plan-only`",
+        "When Stop at lets the task run on",
         "`plan-only`",
+        "`plan-then-run`",
         "`stoppedBy: [\"verify-failed\"]`",
         "`problem`",
         "`goal`",
@@ -223,8 +224,19 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
         "adj-worker.md still says a plan always waits"
     );
     let core = &text[..text.find("<!-- section:").unwrap()];
-    assert!(core.contains("## When Stop at is `none` or `plan-only`"));
-    assert!(core.contains("(`plan` / `diff` / `all` / `none` / `plan-only`)"));
+    assert!(core.contains("## When Stop at lets the task run on"));
+    assert!(core.contains("(`plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run`)"));
+    // `plan-then-run` is read by time, with no rule that would let a resumed worker implement
+    // an unapproved plan.
+    let flat = core.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needle in [
+        "Until that approval it is `plan-only`",
+        "after it `none`",
+        "plan and open-questions rows from `plan-only`, the others from `none`",
+        "a resumed session finds the approval first, §checkpoint",
+    ] {
+        assert!(flat.contains(needle), "the core does not say: {needle}");
+    }
     // `plan-only` is a column of the table, and every section that branches on `none` names it.
     assert!(core.contains("| Where | With `none` | With `plan-only` |"));
     assert!(
@@ -233,7 +245,7 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
     );
     assert!(core.contains("the one plan approval covers them"));
     assert!(
-        section("tools").contains("with `plan-only` too, the reading and its alternatives go in the plan gate's `decided` / `unsure`"),
+        section("tools").contains("with `plan-only` or `plan-then-run` too, the reading and its alternatives go in the plan gate's `decided` / `unsure`"),
         "§tools still asks the open questions separately under plan-only"
     );
     assert!(core.contains("Neither offer nor run it: the PR stays as `draftPr` made it"));
@@ -249,6 +261,21 @@ fn the_worker_procedure_says_when_diff_and_verify_wait_and_its_examples_open() {
         assert!(
             section(id).contains("`plan-only`"),
             "§{id} does not say what Stop at `plan-only` changes"
+        );
+    }
+    for id in [
+        "plan",
+        "self-review",
+        "verify",
+        "pr",
+        "review-comments",
+        "wait-or-record",
+        "review-loop",
+        "checkpoint",
+    ] {
+        assert!(
+            section(id).contains("`plan-then-run`"),
+            "§{id} does not say what Stop at `plan-then-run` changes"
         );
     }
 

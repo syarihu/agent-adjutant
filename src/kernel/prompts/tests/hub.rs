@@ -191,7 +191,7 @@ fn the_hub_has_an_autopilot_table_in_its_core() {
     assert!(
         table.contains("`config.stopAt`")
             && table.contains(
-                "pass `--stop-at plan` when a Stop at that was not named would otherwise be `none` or `plan-only`"
+                "pass `--stop-at plan` when a Stop at that was not named would otherwise be `none`, `plan-only` or `plan-then-run`"
             ),
         "the Stop at default is missing or reaches Jules: {table}"
     );
@@ -555,4 +555,75 @@ fn the_hub_core_lists_the_inbox_kinds_once() {
             "the index has no line for {kind}: {index}"
         );
     }
+}
+
+/// How a person's words become a Stop at. Sections are fetched one at a time, so each place that
+/// reads words has to be right on its own.
+#[test]
+fn every_place_that_reads_a_persons_words_knows_plan_then_run() {
+    let hub = find("adj-hub").unwrap();
+    let (core, sections) = parts(hub);
+    let section = |id: &str| {
+        let found = sections.iter().find(|s| s.id == id);
+        flow(found.unwrap_or_else(|| panic!("no {id} section")).text)
+    };
+    let table = flow(&super::fixtures::section(core, "## When `autopilot` is on"));
+
+    let record = section("task-record");
+    for needle in [
+        "`none` only when they asked for no approvals at all, the plan included",
+        "Words that keep the plan approval never give `none`",
+        "naming the PR as the place to stop, or keeping the merge for themselves (\"I'll merge it\") → `plan-only`",
+        "naming the merge or the end otherwise → `plan-then-run`",
+        "naming neither → `plan-then-run` when the Stop at would otherwise be `none` or `plan-then-run` (the record's own when there is a record",
+        "A plain \"show me the plan first\" and nothing more: when the Stop at would otherwise be `none` (the record's own when there is a record, else `config.stopAt`), pass `--stop-at plan-then-run`",
+        "Go by that value, not by `autopilot`",
+        "keep the merge for the person (\"show me the plan, I'll merge it\") → `plan-only`",
+        "a Stop at read from the text wins over it and is passed",
+        "A plain \"show me the plan\" with Jules is no such naming: nothing is asked",
+    ] {
+        assert!(
+            record.contains(needle),
+            "task-record does not say: {needle}"
+        );
+    }
+    for (name, text) in [
+        ("request-start", section("request-start")),
+        ("board-request", section("board-request")),
+    ] {
+        for needle in [
+            "no approvals at all",
+            "`plan-then-run`",
+            "PR is named as the place to stop or the person keeps the merge for themselves",
+            "show me the plan",
+        ] {
+            assert!(text.contains(needle), "{name} does not say: {needle}");
+        }
+    }
+    // The core is at its size limit, so the table points at §task-record for the words and keeps
+    // what a hub cannot infer.
+    for needle in [
+        "(words as in §task-record), is passed, over the record's own",
+        "a plain \"show me the plan\" is `plan-then-run` where `none` would apply",
+        "a `## Read first` `yes` record's is only a default",
+    ] {
+        assert!(table.contains(needle), "autopilot does not say: {needle}");
+    }
+    assert!(
+        section("board-request").contains("a Stop at read from the text wins over it"),
+        "a Read-first record's line still beats the text"
+    );
+    assert!(section("jules-plan").contains("`plan-only` or `plan-then-run`"));
+    assert!(
+        section("gate-answer").contains("`plan-only` or `plan-then-run` only when the comment")
+    );
+    // A go-ahead that asks for the plan has to change the record before the task starts, in the tab too.
+    let raw = flow(hub.raw_content);
+    assert_eq!(
+        raw.matches("a Stop at the answer asks for, read as")
+            .count(),
+        2
+    );
+    assert!(section("gate-answer").contains("So does a Stop at the comment asks for"));
+    assert!(flow(hub.raw_content).contains("a `plan-then-run` plan"));
 }

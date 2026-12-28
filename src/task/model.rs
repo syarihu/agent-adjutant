@@ -82,6 +82,9 @@ pub enum StopAt {
     /// on the plan < diff < all scale: it waits for the plan like `plan` and for no later
     /// gate, like `none`. A check that failed and could not be fixed still stops the worker.
     PlanOnly,
+    /// `PlanOnly` until the plan is approved, `Nothing` after it: the plan waits, then the
+    /// diff, the check and the PR body are records and the PR is marked ready.
+    PlanThenRun,
 }
 
 impl StopAt {
@@ -94,9 +97,10 @@ impl StopAt {
             "all" => StopAt::All,
             "none" => StopAt::Nothing,
             "plan-only" => StopAt::PlanOnly,
+            "plan-then-run" => StopAt::PlanThenRun,
             _ => {
                 return Err(format!(
-                    "no such stop point: {text} (plan, diff, all, none or plan-only)"
+                    "no such stop point: {text} (plan, diff, all, none, plan-only or plan-then-run)"
                 ));
             }
         })
@@ -109,6 +113,7 @@ impl StopAt {
             StopAt::All => "all",
             StopAt::Nothing => "none",
             StopAt::PlanOnly => "plan-only",
+            StopAt::PlanThenRun => "plan-then-run",
         }
     }
 }
@@ -1603,6 +1608,8 @@ pub fn render_request(task: &Task) -> String {
                 "wait for nothing: the plan, the diff and verify are kept as records",
             StopAt::PlanOnly =>
                 "wait for plan approval only; the diff, verify and the PR body are kept as records, and the PR is left as `draftPr` says",
+            StopAt::PlanThenRun =>
+                "wait for plan approval, then for nothing: the diff, verify and the PR body are kept as records, and the PR is marked ready unless the task was picked up or its PR taken over",
         }
     ));
     // Only when it is not the worker, so a request reads the way it always has for the tasks

@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 /// What `stopAt` may be: the task module's Stop at values, by the text they are written as. The
 /// kernel cannot name that type, so a test in `task` ties this list to `StopAt::parse`.
-pub const STOP_AT_VALUES: [&str; 5] = ["plan", "diff", "all", "none", "plan-only"];
+pub const STOP_AT_VALUES: [&str; 6] = ["plan", "diff", "all", "none", "plan-only", "plan-then-run"];
 
 /// The Stop at a task takes when nothing says otherwise.
 pub const DEFAULT_STOP_AT: &str = "plan";

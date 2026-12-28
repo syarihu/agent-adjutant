@@ -1356,7 +1356,12 @@ fn prepare_issue_creates_record_detached_worktree_and_assigns_issue() {
 
 #[test]
 fn prepare_issue_records_the_configured_stop_at_unless_jules_refuses_it() {
-    for (configured, recorded) in [("diff", "diff"), ("none", "plan"), ("plan-only", "plan")] {
+    for (configured, recorded) in [
+        ("diff", "diff"),
+        ("none", "plan"),
+        ("plan-only", "plan"),
+        ("plan-then-run", "plan"),
+    ] {
         let config = format!(
             r#"{{"notification": "true", "julesKey": "echo {KEY}",
                 "defaults": {{"stopAt": "{configured}"}},

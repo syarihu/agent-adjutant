@@ -487,6 +487,16 @@ fn a_task_carries_the_stop_point_it_was_handed_over_with() {
         "--json",
     ]);
     assert_eq!(plan_only["task"]["stopAt"], "plan-only");
+    let then_run = fixture.json(&[
+        "task",
+        "add",
+        "--body",
+        "x",
+        "--stop-at",
+        "plan-then-run",
+        "--json",
+    ]);
+    assert_eq!(then_run["task"]["stopAt"], "plan-then-run");
     // Nothing said, and a blank value, are the default.
     let blank = fixture.json(&["task", "add", "--body", "x", "--stop-at", "", "--json"]);
     assert_eq!(blank["task"]["stopAt"], "plan");
@@ -524,6 +534,25 @@ fn a_task_carries_the_stop_point_it_was_handed_over_with() {
             .contains("stop-at plan-only cannot go with executor jules"),
         "{out:?}"
     );
+    let out = fixture.cmd(&[
+        "task",
+        "add",
+        "--body",
+        "x",
+        "--stop-at",
+        "plan-then-run",
+        "--executor",
+        "jules",
+    ]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("stop-at plan-then-run cannot go with executor jules"),
+        "{out:?}"
+    );
+    let id = then_run["task"]["id"].as_str().unwrap().to_string();
+    let out = fixture.cmd(&["task", "update", "--id", &id, "--executor", "jules"]);
+    assert!(!out.status.success(), "{out:?}");
     let id = none["task"]["id"].as_str().unwrap().to_string();
     let out = fixture.cmd(&["task", "update", "--id", &id, "--executor", "jules"]);
     assert!(!out.status.success(), "{out:?}");

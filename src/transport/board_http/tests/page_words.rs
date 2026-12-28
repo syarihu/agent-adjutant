@@ -92,7 +92,7 @@ fn the_page_has_a_word_for_every_value_the_server_sends() {
     let columns = every!(HumanCol: Dispatch, Plan, Diff, Verify, PrReview, Question);
     assert_words("HUMAN_LABEL", columns.map(serde_name));
     assert_words("PARK_REASON_LABEL", crate::task::PARK_REASONS);
-    let stops = every!(StopAt: Plan, Diff, All, Nothing, PlanOnly);
+    let stops = every!(StopAt: Plan, Diff, All, Nothing, PlanOnly, PlanThenRun);
     assert_words("STOP_AT", stops.map(serde_name));
     let done = every!(DoneWhen: ReportOnly, Verify, Pr, Review);
     assert_words("DONE_WHEN", done.map(serde_name));

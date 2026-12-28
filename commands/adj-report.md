@@ -70,7 +70,7 @@ To propose a split instead, see §kind-split; for an investigation result the pe
 
 ### 3. Show it to the user and get a go-ahead
 
-**When the brief's Stop at is `none` or `plan-only`, skip this step**: ask nothing, leave `## Scope`
+**When the brief's Stop at is `none`, `plan-only` or `plan-then-run`, skip this step**: ask nothing, leave `## Scope`
 out and go on to step 4 (the hub uses its default). A §kind-split proposal too: the hub asks a person
 before filing it. (§from-investigation sets its own `## Scope`.) With no brief, or no Stop at line,
 ask as below.

@@ -1494,7 +1494,7 @@ pub(crate) struct TaskAddArgs {
     /// report-only | verify | pr | review
     #[arg(long, default_value = "pr")]
     pub(crate) done_when: String,
-    /// Which gates wait on a person: plan (the plan; the diff and verify only when a check needs a person) | diff (plan and diff) | all (plan, diff and verify) | none (nothing waits; they are kept as records) | plan-only (only the plan waits; the PR is left as draftPr says). Blank takes the repository's configured `stopAt` (plan where none is set)
+    /// Which gates wait on a person: plan (the plan; the diff and verify only when a check needs a person) | diff (plan and diff) | all (plan, diff and verify) | none (nothing waits; they are kept as records) | plan-only (only the plan waits; the PR is left as draftPr says) | plan-then-run (only the plan waits; then the PR is marked ready and merged by whoever `merge` names). Blank takes the repository's configured `stopAt` (plan where none is set)
     #[arg(long, default_value = "")]
     pub(crate) stop_at: String,
     /// Who implements once the plan is approved: worker | jules
@@ -1643,7 +1643,7 @@ pub(crate) struct TaskUpdateArgs {
     /// What counts as done: report-only | verify | pr | review
     #[arg(long)]
     pub(crate) done_when: Option<String>,
-    /// Which gates wait on a person: plan (the plan; the diff and verify only when a check needs a person) | diff (plan and diff) | all (plan, diff and verify) | none (nothing waits; they are kept as records) | plan-only (only the plan waits; the PR is left as draftPr says)
+    /// Which gates wait on a person: plan (the plan; the diff and verify only when a check needs a person) | diff (plan and diff) | all (plan, diff and verify) | none (nothing waits; they are kept as records) | plan-only (only the plan waits; the PR is left as draftPr says) | plan-then-run (only the plan waits; then the PR is marked ready and merged by whoever `merge` names)
     #[arg(long)]
     pub(crate) stop_at: Option<String>,
     /// The issue the task works on, as a URL ('' clears it)

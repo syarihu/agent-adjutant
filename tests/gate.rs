@@ -321,6 +321,7 @@ fn a_plan_is_kept_as_a_record_only_for_a_task_that_stops_at_none() {
     let none = add(&["--stop-at", "none"]);
     let plan = add(&[]);
     let plan_only = add(&["--stop-at", "plan-only"]);
+    let then_run = add(&["--stop-at", "plan-then-run"]);
     let open = |payload: serde_json::Value| {
         let file = fixture.repo.join("gate.json");
         let mut payload = payload;
@@ -355,6 +356,11 @@ fn a_plan_is_kept_as_a_record_only_for_a_task_that_stops_at_none() {
         (
             serde_json::json!({ "task": plan_only }),
             "stops at plan-only",
+        ),
+        // `plan-then-run` runs on only once its plan is approved.
+        (
+            serde_json::json!({ "task": then_run }),
+            "stops at plan-then-run",
         ),
         (serde_json::json!({}), "without the task it is for"),
         (
@@ -403,21 +409,26 @@ fn a_plan_is_kept_as_a_record_only_for_a_task_that_stops_at_none() {
 }
 
 #[test]
-fn a_diff_and_a_verify_are_kept_as_records_for_a_task_that_stops_at_plan_only() {
+fn a_diff_and_a_verify_are_kept_as_records_for_a_task_that_waits_for_its_plan_only() {
     let fixture = Fixture::new(QUIET);
-    let id = fixture.json(&[
-        "task",
-        "add",
-        "--body",
-        "x",
-        "--stop-at",
-        "plan-only",
-        "--json",
-    ])["task"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    for kind in ["diff", "verify"] {
+    for (stop_at, kind) in [
+        ("plan-only", "diff"),
+        ("plan-only", "verify"),
+        ("plan-then-run", "diff"),
+        ("plan-then-run", "verify"),
+    ] {
+        let id = fixture.json(&[
+            "task",
+            "add",
+            "--body",
+            "x",
+            "--stop-at",
+            stop_at,
+            "--json",
+        ])["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let file = fixture.repo.join("gate.json");
         std::fs::write(
             &file,

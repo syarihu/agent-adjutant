@@ -154,6 +154,16 @@ impl Tracker {
 /// brief prints; this is the one value it has to recognise, to leave the merge to the person.
 const STOP_AT_PLAN_ONLY: &str = "plan-only";
 
+/// The `stop_at` text of a task that waits for its plan and then runs on. The brief adds the
+/// permission to mark the PR ready for it.
+const STOP_AT_PLAN_THEN_RUN: &str = "plan-then-run";
+
+/// Added to the Stop at line of a `plan-then-run` task whose PR the worker may mark ready: an
+/// approval check reads only the brief, and where the person merges nothing else grants it.
+/// Never for a picked-up or taken-over task.
+const PLAN_THEN_RUN_READY_GLOSS: &str =
+    "(Mark the PR ready with `gh pr ready` without asking when `adj-worker` says to)";
+
 /// Whether a task's PR is the person's to merge whatever the config says: the watch picked the
 /// task up, it continues a taken-over PR, or it stops at the PR. The brief writes `person` for
 /// such a task and `adj pr merge-check` answers `cleanup`.
@@ -259,7 +269,20 @@ fn stop_at_gloss(stop_at: &str) -> &'static str {
         STOP_AT_PLAN_ONLY => {
             "(which gates wait on a person: only plan approval. The diff, verify and the PR body are records,\nand the PR is left as `draftPr` says: never `gh pr ready`. A verify that failed and could not be fixed\nstill stops)"
         }
+        STOP_AT_PLAN_THEN_RUN => {
+            "(which gates wait on a person: plan approval, and nothing after it. Once the plan is approved, the\ndiff, verify and the PR body are records and you carry on, taking the recommended option where you\nwould have asked. A verify that failed and could not be fixed still stops)"
+        }
         _ => "(which gates wait on a person)",
+    }
+}
+
+/// `stop_at_gloss`, and the permission that depends on whose PR it is.
+fn stop_at_line_gloss(brief: &TaskBrief) -> String {
+    let gloss = stop_at_gloss(&brief.stop_at);
+    if brief.stop_at == STOP_AT_PLAN_THEN_RUN && !brief.picked_up && brief.taken_over.is_none() {
+        format!("{gloss}\n{PLAN_THEN_RUN_READY_GLOSS}")
+    } else {
+        gloss.to_string()
     }
 }
 
@@ -451,7 +474,7 @@ pub fn render_task(brief: &TaskBrief) -> String {
         &mut out,
         label::STOP_AT,
         &brief.stop_at,
-        Some(stop_at_gloss(&brief.stop_at)),
+        Some(&stop_at_line_gloss(brief)),
     );
     line(
         &mut out,
@@ -856,7 +879,7 @@ mod tests {
     fn a_brief_where_the_hub_merges_gives_permission_to_mark_ready_and_send_done() {
         let mut brief = sample();
         brief.merge = "hub".to_string();
-        for stop_at in ["plan", "diff", "all", "none"] {
+        for stop_at in ["plan", "diff", "all", "none", "plan-then-run"] {
             brief.stop_at = stop_at.to_string();
             let text = render_task(&brief);
             assert!(
@@ -884,6 +907,34 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_then_run_brief_lets_the_worker_mark_its_own_pr_ready() {
+        let mut brief = sample();
+        brief.stop_at = STOP_AT_PLAN_THEN_RUN.to_string();
+        for merge in ["hub", "person"] {
+            brief.merge = merge.to_string();
+            let text = render_task(&brief);
+            assert!(text.contains(&format!("- Merge by: {merge}\n")), "{text}");
+            assert!(text.contains(PLAN_THEN_RUN_READY_GLOSS), "{text}");
+            assert!(!text.contains("plan-only"), "{text}");
+        }
+        // Never a PR that the worker does not mark ready.
+        let mut picked_up = sample();
+        picked_up.merge = "hub".to_string();
+        picked_up.stop_at = STOP_AT_PLAN_THEN_RUN.to_string();
+        picked_up.picked_up = true;
+        let mut taken_over = sample();
+        taken_over.merge = "hub".to_string();
+        taken_over.stop_at = STOP_AT_PLAN_THEN_RUN.to_string();
+        taken_over.taken_over = Some("https://github.com/acme/widget/pull/7".to_string());
+        for brief in [&picked_up, &taken_over] {
+            let text = render_task(brief);
+            assert!(text.contains("- Merge by: person\n"), "{text}");
+            assert!(!text.contains(PLAN_THEN_RUN_READY_GLOSS), "{text}");
+            assert!(!text.contains("`gh pr ready` without asking"), "{text}");
+        }
+    }
+
+    #[test]
     fn a_brief_where_the_person_merges_gives_no_such_permission() {
         let mut person = sample();
         person.stop_at = "none".to_string();
@@ -907,7 +958,14 @@ mod tests {
 
     #[test]
     fn a_stop_at_gloss_explains_only_its_own_value() {
-        let values = ["plan", "diff", "all", "none", STOP_AT_PLAN_ONLY];
+        let values = [
+            "plan",
+            "diff",
+            "all",
+            "none",
+            STOP_AT_PLAN_ONLY,
+            STOP_AT_PLAN_THEN_RUN,
+        ];
         for value in values {
             let gloss = stop_at_gloss(value);
             assert_ne!(gloss, stop_at_gloss("bogus"), "{value}");
@@ -915,7 +973,7 @@ mod tests {
                 assert!(!gloss.contains(&format!("`{other}`")), "{value}: {gloss}");
             }
         }
-        for value in ["none", STOP_AT_PLAN_ONLY] {
+        for value in ["none", STOP_AT_PLAN_ONLY, STOP_AT_PLAN_THEN_RUN] {
             let gloss = stop_at_gloss(value)
                 .split_whitespace()
                 .collect::<Vec<_>>()

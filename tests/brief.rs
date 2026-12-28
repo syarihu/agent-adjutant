@@ -149,6 +149,12 @@ fn a_plan_only_task_is_the_persons_to_merge_whatever_the_config_says() {
         !plan_only.contains("chose this in the config"),
         "{plan_only}"
     );
+    let then_run = brief_of("plan-then-run");
+    assert!(then_run.contains("- Merge by: hub\n"), "{then_run}");
+    assert!(
+        then_run.contains("- Stop at: plan-then-run\n"),
+        "{then_run}"
+    );
     let plan = brief_of("plan");
     assert!(plan.contains("- Merge by: hub\n"), "{plan}");
     assert!(plan.contains("chose this in the config"), "{plan}");
