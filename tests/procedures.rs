@@ -537,13 +537,26 @@ fn the_snapshot_around_a_review_sees_edits_and_leaves_the_repository_alone() {
     assert!(!run("bash", &["-c", &script]).status.success());
 }
 
+/// Prose wraps, so whitespace is collapsed before anything is looked for.
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The collapsed text under `heading`, up to the next heading.
+fn body(agent: &str, text: &str, heading: &str) -> String {
+    let start = text
+        .find(&format!("\n{heading}\n"))
+        .unwrap_or_else(|| panic!("{agent} has no {heading}"))
+        + 1;
+    let rest = &text[start + heading.len()..];
+    collapse(&rest[..rest.find("\n#").unwrap_or(rest.len())])
+}
+
 /// What the reviewer is given is listed once, and every route to a review refers to that list.
 #[test]
 fn every_reviewer_is_given_the_one_list() {
     const NAME: &str = "What the reviewer is given";
     let fixture = Fixture::new(QUIET);
-    // Prose wraps, so whitespace is collapsed before anything is looked for.
-    let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     for (agent, own) in [
         ("claude", Some("#### Running a Claude review")),
         ("agy", Some("#### Running an agy review")),
@@ -552,14 +565,7 @@ fn every_reviewer_is_given_the_one_list() {
         let render =
             |id: &str| fixture.ok(&["skill", "adj-worker", "--agent", agent, "--section", id]);
         let text = render("review-loop");
-        let body = |heading: &str| {
-            let start = text
-                .find(&format!("\n{heading}\n"))
-                .unwrap_or_else(|| panic!("{agent} has no {heading}"))
-                + 1;
-            let rest = &text[start + heading.len()..];
-            collapse(&rest[..rest.find("\n#").unwrap_or(rest.len())])
-        };
+        let body = |heading: &str| body(agent, &text, heading);
 
         let list = body(&format!("### {NAME}"));
         for needle in [
@@ -592,5 +598,42 @@ fn every_reviewer_is_given_the_one_list() {
         let called = collapse(&render("self-review"));
         assert!(called.contains(NAME), "{agent}");
         assert!(!called.contains("only the diff"), "{agent}");
+    }
+}
+
+/// Without `--untracked-files=all` a wholly new directory is listed as one line, so the files in it
+/// can be left out of the review.
+#[test]
+fn every_collection_of_untracked_files_lists_each_file() {
+    const COMMAND: &str = "`git status --short --untracked-files=all`";
+    let fixture = Fixture::new(QUIET);
+    for agent in ["claude", "agy", "generic"] {
+        let text = fixture.ok(&[
+            "skill",
+            "adj-worker",
+            "--agent",
+            agent,
+            "--section",
+            "review-loop",
+        ]);
+        assert!(!collapse(&text).contains("`git status --short`"), "{agent}");
+
+        // codex and agy also check the worktree with the command, so the words before it are
+        // looked for too.
+        let mut collections = vec![
+            ("### Collecting what to review", "`??` lines of"),
+            ("#### Running a codex review", "lists them with"),
+            ("#### Running a review command", "the untracked files from"),
+        ];
+        if agent == "agy" {
+            collections.push(("#### Running an agy review", "any untracked files from"));
+        }
+        for (heading, before) in collections {
+            let needle = format!("{before} {COMMAND}");
+            assert!(
+                body(agent, &text, heading).contains(&needle),
+                "{agent}: {heading}"
+            );
+        }
     }
 }

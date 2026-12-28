@@ -1269,8 +1269,9 @@ loop**. They are not handed to the reviewer.
 
 **Nothing is committed during the loop**, so `git diff {base}...HEAD` is empty. Do not review that.
 Collect the diff as `git diff "$(git merge-base {base} HEAD)"` (tracked changes) and always add the
-`??` lines of `git status --short` (untracked files) — new files are exactly the blind spot of a
-reviewer who reads only the diff.
+`??` lines of `git status --short --untracked-files=all` (untracked files) — new files are exactly the
+blind spot of a reviewer who reads only the diff. Without that option git prints a wholly new directory
+as one line, not the files in it.
 
 ### What the reviewer is given
 
@@ -1565,14 +1566,15 @@ codex refused.
 quotes, so pass it on standard input rather than as an argument.
 The prompt file carries what "What the reviewer is given" lists. codex can read files and run git
 read-only, so it may collect the diff itself with `git diff "$(git merge-base {base} HEAD)"` and read
-the untracked files and `docs/review-checklist.md` by path; the rest must be in the prompt.
+the untracked files (it lists them with `git status --short --untracked-files=all`) and
+`docs/review-checklist.md` by path; the rest must be in the prompt.
 **The sandbox is `read-only`.** You are asking for "report only, do not change the code", so there
 is no reason to hand over write access. Making it unable to touch anything is surer than relying on
 the request and noticing afterwards in `git status` (a reviewer that fixes things is not an
 independent review but an endorsement of your own implementation).
 Say "report only, do not change the code" in the prompt, and **that severity must come back as
 must / want / scope** ("Severity vocabulary" above). When it is done, check that the worktree has
-not changed, to be safe (`git status --short`).
+not changed, to be safe (`git status --short --untracked-files=all`).
 
 #### Running a review command
 
@@ -1586,10 +1588,10 @@ in the worktree as a group with the prompt on the group's stdin, since a command
 
 The reviewer has no shell, so the prompt has to carry all of "What the reviewer is given" as
 contents, with the diff taken against the merge base (`git diff "$(git merge-base {base} HEAD)"`) and
-the untracked files from `git status --short`. It may have no file tools either: if the repository has
-`docs/review-checklist.md`, put its contents in the prompt (including "Do not raise") rather than
-telling it to read the file. Say "report only, do not change any files" and "always return severity as
-must / want / scope" ("Severity vocabulary" above).
+the untracked files from `git status --short --untracked-files=all`. It may have no file tools either:
+if the repository has `docs/review-checklist.md`, put its contents in the prompt (including "Do not
+raise") rather than telling it to read the file. Say "report only, do not change any files" and
+"always return severity as must / want / scope" ("Severity vocabulary" above).
 
 Nothing is committed during the loop, so `git status` looks the same after an edit to an already
 changed file. Compare contents instead. Make a directory with `mktemp -d` for this review, and run this in
@@ -1711,16 +1713,16 @@ current state):
   `reviewModel.claude` / `reviewReasoningEffort.claude`.
 - `Prompt`: what "What the reviewer is given" lists. Put the diff
   (`git diff "$(git merge-base {base} HEAD)"`) and the contents of any untracked files from
-  `git status --short` in the prompt (a `research` sub-agent runs in a read-only sandbox and may not
-  be able to run `git` against the worktree's parent `.git` directory). `docs/review-checklist.md`
-  can be named by path: tell it to read it (including "Do not raise").
+  `git status --short --untracked-files=all` in the prompt (a `research` sub-agent runs in a read-only
+  sandbox and may not be able to run `git` against the worktree's parent `.git` directory).
+  `docs/review-checklist.md` can be named by path: tell it to read it (including "Do not raise").
 
 Tell it "Report only, do not change any files" and "always return severity as must / want / scope"
 ("Severity vocabulary" above). Do **not** start the `claude` command for self-review. A `command` that
 `adj review-engine` answered with is not that: run it as **Running a review command** says, in place of
 the sub-agent. Wait for the
 sub-agent's reply rather than polling in a loop. When it finishes, check that the worktree has not
-changed (`git status --short`).
+changed (`git status --short --untracked-files=all`).
 <!-- /agent -->
 - Whichever engine reviewed, **triage, sweep, the convergence check and the fixes stay with you**.
   Choosing the engine only changes "who reads the diff".
