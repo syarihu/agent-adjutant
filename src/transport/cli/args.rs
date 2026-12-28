@@ -43,7 +43,7 @@ pub(crate) enum Commands {
     Focus(FocusArgs),
     /// Say which step the worker in this worktree is in, or show it
     Phase(PhaseArgs),
-    /// Which agent reads the diff in this self-review round, by the reviewer chosen when the running worker started (else roles.selfReview or reviewEngine), the worker's program and Claude's and codex's rate limits: the command to run it with, when it takes one, and the model and reasoning effort set for it
+    /// Which agent reads the diff in this self-review round, by the reviewer chosen when the running worker started (else roles.selfReview or reviewEngine), the worker's program and Claude's and codex's rate limits: the command to run it with, when it takes one, the model and reasoning effort set for it, and the skill or custom agent selfReview names to review in its place
     ReviewEngine(ReviewEngineArgs),
     /// What each agent session's hooks last said: running, waiting, done, sub-agents, its last message
     AgentSessions(AgentSessionsArgs),

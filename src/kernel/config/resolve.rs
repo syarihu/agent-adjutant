@@ -425,6 +425,7 @@ fn resolve_settings(
         verify: Vec::new(),
         review_engine: ReviewEngine::Auto,
         review_tunings: ReviewTunings::default(),
+        self_review: SelfReviewSetting::default(),
         issue_keys: Map::new(),
         task_sources: Vec::new(),
     };
@@ -710,6 +711,7 @@ pub fn resolve_from_value(
             &mut tuning_notices,
         );
     }
+    settings.self_review = merge_self_review(&defaults, &entry, &mut resolved, &mut warnings);
     // Settles `merge` and `autopilot` together, before anything reads them, so the resolved
     // config, `Settings` and the brief's "Merge by" cannot disagree.
     expand_autopilot(&mut resolved, &defaults, &entry, &mut warnings);

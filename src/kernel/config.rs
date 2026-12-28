@@ -29,6 +29,7 @@ mod resolve;
 mod review_tuning;
 mod role_choices;
 mod roles;
+mod self_review;
 mod settings;
 
 pub use defaults::*;
@@ -38,6 +39,7 @@ pub use resolve::*;
 pub use review_tuning::*;
 pub use role_choices::*;
 pub use roles::*;
+pub use self_review::*;
 pub use settings::*;
 
 #[cfg(test)]

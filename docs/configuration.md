@@ -324,6 +324,32 @@ Both are set per repository (or under `defaults`), as objects keyed by review en
 
 ---
 
+## Self-review by a Skill or Custom Agent (`selfReview`)
+
+A repository that has its own review skill or custom agent can name one of the two, per repository (or under `defaults`):
+
+```json
+"selfReview": { "skill": "my-code-review", "args": "--engine codex" }
+```
+
+```json
+"selfReview": { "agent": "my-reviewer" }
+```
+
+`selfReview` says which skill or agent reviews. [`roles.selfReview`](#which-agent-does-each-role-roles) says which program does, and `reviewEngine` likewise. The named skill or agent reviews whatever those two say; what they choose is the fallback.
+
+- `skill`: the worker starts a general-purpose sub-agent that runs the skill. `args` is free text handed to the skill as it is. The engine, model and reasoning effort that `adj review-engine` answers are passed as a wish, which the skill follows if it can choose an engine; `args` win over it. The skill runs inside a sub-agent, so a skill that asks the person something, or needs sub-agents of its own, may not work.
+- `agent`: the custom agent is the sub-agent. It runs on the worker's own program, so it never switches to codex on rate limits. On a Claude worker it gets `reviewModel.claude` and `reviewReasoningEffort.claude`; on any other it gets neither.
+- The reviewer runs in a fresh sub-agent each round, gets the diff, the base ref, the acceptance criteria and the false-positive list, and answers in must / want / scope. It changes no files and posts nothing. Do not put an argument in `args` that makes the skill post or fix: the worker leaves it out.
+- On an agy worker, `agent` needs `invoke_subagent` to list that type, and `skill` needs a sub-agent type that can run skills.
+- When the named one is not there (the session does not list it, the model cannot invoke it, or the program has no sub-agent that can run it), the worker reviews as it would without `selfReview`, and says so in the diff record and the PR body. It keeps to that for the rest of the task unless the setting comes to name another one. When it starts but fails twice, the worker asks first, except with Stop at `none` or `plan-only`.
+
+The value is taken whole from the most specific level that has a usable one, so a repository's `agent` over a default `skill` names the agent alone. `null` in the repository entry clears the default, and an object with nothing in it (`{}`, or only `null` and blank strings) is the same as not writing the key. A value that is not an object, names both, or has a name that is not a string, holds whitespace or control characters, or is over 128 characters is reported in `warnings` and ignored, leaving the default standing. An `args` that is not a string, holds control characters other than newlines and tabs, or stands beside `agent` is dropped alone. `adj review-engine` repeats those lines in `refused` and at the end of `message`.
+
+`adj review-engine --json` adds a `selfReview` key while one is set, also to a `refusal`, since the named reviewer can still run. The other keys keep their meaning, as the fallback. Like `reviewEngine`, the key is read for registered repositories only, and the current config decides each round, so a change reaches a running worker.
+
+---
+
 ## Who Merges a Worker's PR (`merge`)
 
 `merge` is set per repository (or under `defaults`):

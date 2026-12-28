@@ -41,6 +41,8 @@
     "reviewModel": {},
     "//reviewReasoningEffort": "How hard the reviewer reasons, per engine: the Agent tool's effort for claude (low | medium | high | xhigh | max), codex exec -c model_reasoning_effort for codex (a lowercase word such as minimal, low, medium, high). Separate from reviewEffort, which is what the prompt asks for. agy takes none: its reasoning level is part of the model name, so set reviewModel.agy instead. An engine left out gets nothing passed. Example: { \"codex\": \"high\" }.",
     "reviewReasoningEffort": {},
+    "//selfReview": "A review skill or custom agent that does a worker's self-review: { \"skill\": \"my-code-review\", \"args\": \"...\" } or { \"agent\": \"my-reviewer\" }, not both. It reviews whatever reviewEngine and roles.selfReview say, which choose the fallback for when it is not there. args is free text given to the skill. Taken whole from the most specific level that has one, and a null in an entry clears the default. See docs/configuration.md.",
+    "selfReview": {},
     "//draftPr": "Open pull requests as drafts. The worker marks one ready only once its own review rounds have converged.",
     "draftPr": true,
     "//copilotReview": "Whether a worker asks Copilot to review the pull request it opens: \"ask\" asks the person every time, \"always\" requests the review without asking, \"never\" neither asks nor requests. Not the same thing as reviewBots, which names the reviews a worker waits for once they have been requested. Any other value is reported in `warnings` and treated as \"ask\".",

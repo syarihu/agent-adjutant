@@ -1757,3 +1757,204 @@ fn a_config_whose_top_level_is_not_an_object_is_an_error_for_persona_dir() {
         assert!(super::persona_dir::persona_dir_of(&raw).is_err(), "{raw}");
     }
 }
+
+#[test]
+fn self_review_names_a_skill_or_an_agent() {
+    for (value, expected) in [
+        (
+            json!({"skill": "my-code-review"}),
+            SelfReview::Skill {
+                name: "my-code-review".into(),
+                args: None,
+            },
+        ),
+        (
+            json!({"skill": "my-code-review", "args": "--no-comment"}),
+            SelfReview::Skill {
+                name: "my-code-review".into(),
+                args: Some("--no-comment".into()),
+            },
+        ),
+        (
+            json!({"agent": "my-reviewer"}),
+            SelfReview::Agent {
+                name: "my-reviewer".into(),
+            },
+        ),
+        (
+            json!({"skill": "my-code-review", "args": "--a\n\t--b"}),
+            SelfReview::Skill {
+                name: "my-code-review".into(),
+                args: Some("--a\n\t--b".into()),
+            },
+        ),
+        // Inner null and blank strings are absent.
+        (
+            json!({"skill": "my-code-review", "agent": null, "args": "  "}),
+            SelfReview::Skill {
+                name: "my-code-review".into(),
+                args: None,
+            },
+        ),
+        (
+            json!({"skill": " ", "agent": "plugin:my-reviewer"}),
+            SelfReview::Agent {
+                name: "plugin:my-reviewer".into(),
+            },
+        ),
+    ] {
+        let (config, settings, warnings) = resolve(
+            json!({"repos": {"acme/app": app(json!({"selfReview": value}))}}),
+            "acme/app",
+        );
+        assert_eq!(settings.self_review.named, Some(expected), "{value}");
+        assert!(settings.self_review.refused.is_empty(), "{value}");
+        assert!(
+            !warnings.iter().any(|w| w.contains("selfReview")),
+            "{value}: {warnings:?}"
+        );
+        assert!(config.unwrap().get("selfReview").is_some(), "{value}");
+    }
+}
+
+#[test]
+fn a_self_review_that_says_nothing_leaves_the_default_standing() {
+    for value in [json!({}), json!({"skill": "", "agent": null})] {
+        let (config, settings, warnings) = resolve(
+            json!({"defaults": {"selfReview": {"agent": "my-reviewer"}},
+                   "repos": {"acme/app": app(json!({"selfReview": value}))}}),
+            "acme/app",
+        );
+        assert_eq!(
+            settings.self_review.named,
+            Some(SelfReview::Agent {
+                name: "my-reviewer".into()
+            }),
+            "{value}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w.contains("selfReview")),
+            "{value}: {warnings:?}"
+        );
+        assert_eq!(
+            config.unwrap()["selfReview"],
+            json!({"agent": "my-reviewer"})
+        );
+    }
+}
+
+#[test]
+fn an_unusable_self_review_is_said_and_the_level_below_stands() {
+    let long = "a".repeat(129);
+    for (value, said) in [
+        (json!("my-code-review"), "selfReview is a string"),
+        (json!(["my-code-review"]), "selfReview is an array"),
+        (
+            json!({"skill": "my-code-review", "agent": "my-reviewer"}),
+            "has both skill and agent",
+        ),
+        (json!({"skill": 3}), "selfReview.skill is a number"),
+        (json!({"skill": "my review"}), "whitespace or control"),
+        (json!({"agent": "my\u{7}reviewer"}), "whitespace or control"),
+        (json!({"agent": long}), "longer than 128"),
+        (json!({"args": "--no-comment"}), "has no skill"),
+    ] {
+        let (config, settings, warnings) = resolve(
+            json!({"defaults": {"selfReview": {"agent": "my-reviewer"}},
+                   "repos": {"acme/app": app(json!({"selfReview": value}))}}),
+            "acme/app",
+        );
+        assert_eq!(
+            config.unwrap()["selfReview"],
+            json!({"agent": "my-reviewer"}),
+            "{value}"
+        );
+        assert_eq!(settings.self_review.refused.len(), 1, "{value}");
+        let line = &settings.self_review.refused[0];
+        assert!(line.contains(said), "{value}: {line}");
+        assert!(warnings.contains(line), "{value}: {warnings:?}");
+    }
+}
+
+#[test]
+fn unusable_self_review_args_are_dropped_alone() {
+    for (value, kept, said) in [
+        (
+            json!({"skill": "my-code-review", "args": 1}),
+            json!({"skill": "my-code-review"}),
+            "selfReview.args is a number",
+        ),
+        (
+            json!({"skill": "my-code-review", "args": "a\u{7}b"}),
+            json!({"skill": "my-code-review"}),
+            "control characters",
+        ),
+        (
+            json!({"agent": "my-reviewer", "args": "--x"}),
+            json!({"agent": "my-reviewer"}),
+            "goes with skill",
+        ),
+    ] {
+        let (config, settings, warnings) = resolve(
+            json!({"repos": {"acme/app": app(json!({"selfReview": value}))}}),
+            "acme/app",
+        );
+        assert_eq!(config.unwrap()["selfReview"], kept, "{value}");
+        assert!(
+            settings.self_review.refused[0].contains(said),
+            "{value}: {:?}",
+            settings.self_review.refused
+        );
+        assert!(warnings.iter().any(|w| w.contains(said)), "{warnings:?}");
+    }
+}
+
+#[test]
+fn an_unknown_self_review_key_is_only_a_warning() {
+    let (_, settings, warnings) = resolve(
+        json!({"repos": {"acme/app": app(json!({
+            "selfReview": {"agent": "my-reviewer", "model": "opus"}
+        }))}}),
+        "acme/app",
+    );
+    assert!(settings.self_review.named.is_some());
+    assert!(settings.self_review.refused.is_empty());
+    assert!(
+        warnings.iter().any(|w| w.contains("selfReview.model")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_repositorys_self_review_replaces_the_default_whole_and_null_clears_it() {
+    let defaults = json!({"selfReview": {"skill": "my-code-review", "args": "--x"}});
+    let resolved = |entry: Value| {
+        let (config, settings, _) = resolve(
+            json!({"defaults": defaults, "repos": {"acme/app": app(entry)}}),
+            "acme/app",
+        );
+        (config.unwrap(), settings.self_review.named)
+    };
+    let (config, named) = resolved(json!({"selfReview": {"agent": "my-reviewer"}}));
+    assert_eq!(config["selfReview"], json!({"agent": "my-reviewer"}));
+    assert_eq!(
+        named,
+        Some(SelfReview::Agent {
+            name: "my-reviewer".into()
+        })
+    );
+    let (config, named) = resolved(json!({"selfReview": null}));
+    assert!(config.get("selfReview").is_none());
+    assert_eq!(named, None);
+    let (config, _) = resolved(json!({}));
+    assert_eq!(config["selfReview"], defaults["selfReview"]);
+}
+
+#[test]
+fn an_unregistered_repo_has_no_self_review() {
+    let (_, settings, _) = resolve(
+        json!({"defaults": {"selfReview": {"agent": "my-reviewer"}}, "repos": {}}),
+        "acme/app",
+    );
+    assert_eq!(settings.self_review, SelfReviewSetting::default());
+}

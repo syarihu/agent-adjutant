@@ -84,7 +84,7 @@ what to tell them, not the words to use.
 - **Call `adjutant_config`** (`adjutant config` prints the same). It is the authority for every
   setting this procedure refers to, with the `defaults` merge, the flat-form expansion and the
   defaults already applied (do not read `~/.config/adjutant/config.json` again yourself).
-  The settings referred to by name are `reviewEffort` / `selfReviewRounds` / `reviewEngine` /
+  Named settings: `reviewEffort` / `selfReviewRounds` / `reviewEngine` / `selfReview` /
   `reviewBots` / `ide` / `draftPr` / `verify` / `taskSources[].projectFields`. **`taskSources` is
   always an array**, and **which source's `projectFields`** is decided by "the board the brief's URL
   repo sits on = the source that has `projectFields`". **Take from here what the brief does not
@@ -131,7 +131,7 @@ otherwise.**
 | --- | --- | --- |
 | The plan (§plan) | Open it as a `"wait": false` record (with `task`, `problem`, `goal`, `steps`), then §implement. | Waits, as for `plan`: open it as a gate, approved before §implement. `adj gate open` refuses it as a record. |
 | Research `## Open questions` (§tools) | Do not ask. Take the likelier reading (write it in the plan record's `decided` / `unsure`). | Do not ask separately. Take the likelier reading and write it in the plan gate's `decided`, the alternatives in `unsure`: the one plan approval covers them, and `changes` corrects a wrong reading. |
-| Self-review gates | Do not ask. Take the recommended option (`continue`; own agent). | Same as `none`. |
+| Self-review gates | Do not ask. Take the recommended option. | Same as `none`. |
 | The diff and verify (§self-review, §verify) | Records. What a round limit, no progress, `unsure` or `manual-check` would have stopped on stays in the record (a must `open` in `findings`, `unsure`, `manual`) and in the PR body's notes. | Same as `none`. |
 | `verify` failed, could not fix | **Still waits** where it failed (diff or verify): `stoppedBy: ["verify-failed"]`. | Same as `none`. |
 | PR body approval (`skills.createPr` / `skills.prStyle`) | Do not ask. Add a notes part with the row above. | Same as `none`. |
@@ -157,13 +157,13 @@ each record and at each phase change (§gate-answer). If `adj gate open` refuses
 | Implementation plan | The built-in `Plan` | Read-only. A person approves the plan, so it has to come back to this session |
 | Implementation | **You** | You are already where the work belongs. Sub-agents only for mechanical bulk replacements and investigations whose tool output you do not want in your context |
 <!-- agent: claude -->
-| Self-review | A review agent (or `general-purpose`) / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it. No `fork` |
+| Self-review | the `selfReview` one / a review agent (or `general-purpose`) / codex / the chosen command | Only an agent that does not know the implementation's reasoning avoids endorsing it. No `fork` |
 <!-- /agent -->
 <!-- agent: agy -->
-| Self-review | A fresh sub-agent (`invoke_subagent`) / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it |
+| Self-review | the `selfReview` one / a fresh sub-agent (`invoke_subagent`) / codex / the chosen command | Only an agent that does not know the implementation's reasoning avoids endorsing it |
 <!-- /agent -->
 <!-- agent: generic -->
-| Self-review | A fresh sub-agent without your context / codex / the command of the chosen agent | Only an agent that does not know the implementation's reasoning avoids endorsing it |
+| Self-review | the `selfReview` one / a fresh sub-agent without your context / codex / the chosen command | Only an agent that does not know the implementation's reasoning avoids endorsing it |
 <!-- /agent -->
 | Handling review | A triage agent (or `general-purpose`) → you | Collecting and classifying is routine; deciding what to address needs a person |
 | Talking to the user, reporting results | **This session** | Sub-agents cannot ask questions ("Where you stand") |
@@ -1031,7 +1031,7 @@ JSON
 
 - `reviewRounds` has one entry per round, with `engine` (`claude` / `agy` / `codex`), or the name of
   the added agent that reviewed (your own agent's when it stood in for a review that could not be run),
-  and that round's
+  or `skill:NAME` / `agent:NAME` when the one `selfReview` names reviewed it, and that round's
   counts of valid must / want / scope and false positives. It is not `rounds` (the number of round
   trips with a person); do not mix them.
 - In `findings`, `severity` is `must` / `want` / `scope`, and `outcome` is `fixed` (fixed) /
@@ -1369,15 +1369,19 @@ short too, the review stays with Claude (`reason: "codex-tripped"`), since switc
 the problem. Tell the user `message` as it is — it says which setting decided, which window tripped
 and when it resets, or why the check was skipped — then read the answer in this order:
 
+0. `selfReview` is there → follow **Running the named skill or agent** below, before anything else
+   in this list. Skip it for a skill or agent you have already fallen back from in this task.
 1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
    can be run** below. This is an answer, not a command that failed.
 2. `command` is there → follow **Running a review command** below, whatever `engine` says.
 3. `engine: "codex"` → follow **Running a codex review** below.
 4. `engine: "claude"` → follow **Running a Claude review** below.
 
-The command fails without a `refusal` → tell the user what it printed, and go on with **Running a
-Claude review** below, with no `model` and no `reasoningEffort` (there is no answer to take them
-from); tell the user the configured ones were not applied this round.
+The command fails without a `refusal` → tell the user what it printed. If `adjutant_config` has a
+`selfReview`, follow step 0 with it (no model, reasoning effort or engine to pass). Else, or after
+falling back from it, go on with **Running a Claude review** below, with no `model` and no
+`reasoningEffort` (there is no answer to take them from); tell the user the configured ones were not
+applied this round.
 
 It also answers with `model` and `reasoningEffort`: what the repository's `reviewModel` and
 `reviewReasoningEffort` set for that engine, or `null` when they set nothing. Pass them as the two
@@ -1408,14 +1412,17 @@ chosen to review), `reason`,
 `message`, sometimes `command`, and `refusal` when no review can be run. Tell the user `message` as it
 is, then read the answer in this order:
 
+0. `selfReview` is there → follow **Running the named skill or agent** below, before anything else
+   in this list. Skip it for a skill or agent you have already fallen back from in this task.
 1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
    can be run** below. This is an answer, not a command that failed.
 2. `command` is there → follow **Running a review command** below, whatever `engine` says.
 3. `engine: "codex"` → follow **Running a codex review** below.
 4. `engine: "agy"` → follow **Running an agy review** below.
 
-The command fails without a `refusal` → tell the user what it printed, and go on with **Running an agy
-review** below.
+The command fails without a `refusal` → tell the user what it printed. If `adjutant_config` has a
+`selfReview`, follow step 0 with it (no model, reasoning effort or engine to pass). Else, or after
+falling back from it, go on with **Running an agy review** below.
 
 For `engine: "codex"`, `model` and `reasoningEffort` come from the repository's `reviewModel` and
 `reviewReasoningEffort` (or `null` when unset). Pass them as **Running a codex review** says; do not
@@ -1436,6 +1443,8 @@ adj review-engine --json
 Tell the user `message`. It may name an agent other than the one that will really review (step 4
 below), so when they differ, add which one does. Then read the answer in this order:
 
+0. `selfReview` is there → follow **Running the named skill or agent** below, before anything else
+   in this list. Skip it for a skill or agent you have already fallen back from in this task.
 1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
    can be run** below. This is an answer, not a command that failed.
 2. `command` is there → follow **Running a review command** below, whatever `engine` says. Add
@@ -1446,8 +1455,83 @@ below), so when they differ, add which one does. Then read the answer in this or
    user what it printed) → review with your own agent (below), passing neither `model` nor
    `reasoningEffort`.
 
-In `reviewRounds[].engine`, put the agent that really reviewed.
+When the command fails without a `refusal` and `adjutant_config` has a `selfReview`, follow step 0
+with it first (no engine to pass).
+
+In `reviewRounds[].engine`, put the agent that really reviewed; `skill:NAME` / `agent:NAME` only for a
+round the one `selfReview` names reviewed.
 <!-- /agent -->
+
+#### Running the named skill or agent
+
+`selfReview` in the answer is who the repository has do the self-review, whatever `engine` says.
+`reviewEngine` and `roles.selfReview` decide only what you fall back to.
+
+**Run it in a fresh sub-agent every round**, never in your own session and never a fork: you know why
+the change was made, and the reviewer should not. Without a fresh sub-agent, do **not** run the skill
+yourself; it counts as not there.
+
+- `agent`: that custom agent is the sub-agent. Pass `selfReview.model` and
+  `selfReview.reasoningEffort` where the sub-agent takes them, and nothing for a `null`. Tell the user
+  what `selfReview.refused` says.
+- `skill`: a general-purpose sub-agent, told to run that skill with `args`. Tell it which engine is
+  wished for, if the skill can choose one: `engine` with its `model` and `reasoningEffort`, leaving out
+  what is `null`. With a `refusal`, wish for none.
+  `args` win over the wish, and over nothing else below. Tell the sub-agent to leave out an argument
+  that makes the skill post or fix.
+
+<!-- agent: claude -->
+Start it with the `Agent` tool: for `agent`, with its name as `subagent_type`, and `model` and `effort`
+from `selfReview`; for `skill`, with `subagent_type: "general-purpose"`, which runs the skill with the
+`Skill` tool. Your listings are the agent types of the `Agent` tool and your list of skills.
+<!-- /agent -->
+<!-- agent: agy -->
+Start it with `invoke_subagent`: for `agent`, with that `TypeName` when the tool lists it; for `skill`,
+with a `TypeName` of its own that can run skills. Where there is none, it is not there. Leave
+`Workspace` and `Model` unset, and do not reuse an earlier round's sub-agent.
+<!-- /agent -->
+<!-- agent: generic -->
+Start it with whatever starts a sub-agent without your context for you: for `agent`, a custom agent of
+that name; for `skill`, a sub-agent that can run your skills.
+<!-- /agent -->
+
+**The prompt** carries the diff against the merge base (`git diff "$(git merge-base {base} HEAD)"`) and
+the untracked files with their contents, or the absolute path of a temporary file outside the
+repository that holds them; the base ref, the acceptance criteria, `reviewEffort`, the false-positive
+list, what was fixed in the latest round, and the contents of `docs/review-checklist.md` if the
+repository has it (including "Do not raise"). Do not explain why you implemented the change that way.
+Say that these rules win over the skill's or agent's own instructions:
+
+- Report only. Change no files, and commit and push nothing.
+- Post nothing anywhere: no PR or issue comment, no review.
+- Return findings as must / want / scope, translating its own severity words. Paste the definitions
+  from "Severity vocabulary" above.
+
+Commands that only read are allowed (`git diff`, or a reviewer started read-only, such as
+`codex exec --sandbox read-only`), since a skill may need them.
+
+Take the snapshot of **Running a review command** below before and after the sub-agent, and do what
+that section says when something differs.
+
+**Not there** means your session's own listing of skills or agents does not have the name, you cannot
+invoke it (a skill only the person can call), or your program has no skills, custom agents or sub-agent
+that can run them. Then do not ask, whatever Stop at says: go on with the rest of the answer from step 1.
+
+**It started but failed or returned no review** is never "zero must", and is not a round. Run it once
+more. If it fails again:
+
+- With Stop at `plan`, `diff` or `all`: open a `kind: "question"` gate following §gate with the reason
+  in `facts`, and two choices: repair it and try again, or review without `selfReview` (recommended).
+- With Stop at `none` or `plan-only`: do not ask; review without `selfReview`.
+
+Once you fall back, skip step 0 for that skill or agent for the rest of this task (another one that
+`selfReview` names later is run), and follow the rest of the answer as usual. `message` still names it
+in those rounds: tell the user who really reviews.
+Say that the named skill or agent did not review, and why, to the user, in the diff record's `facts`
+and in the PR body's notes.
+
+For a round it reviewed, put `skill:NAME` or `agent:NAME` in `reviewRounds[].engine`. A round after a
+fallback names the one that did review it.
 
 #### Running a codex review
 
@@ -1534,7 +1618,8 @@ and its deny rules) denies MCP tools and the shell along with writing, and agy n
 
 #### When no review can be run
 
-This is for a `refusal` in the answer, and for a review command that failed twice. Do not count a round
+This is for a `refusal` in the answer (with `selfReview`, once you have fallen back from it), and for a
+review command that failed twice. Do not count a round
 and do not treat the loop as converged.
 
 - With Stop at `plan`, `diff` or `all`: open a `kind: "question"` gate following §gate with the reason
@@ -1552,7 +1637,8 @@ and do not treat the loop as converged.
 The `model` and `reasoningEffort` of the answer belong to the reviewer that did not run: pass neither to
 your own agent.
 
-Once you review with your own agent, keep to it for the rest of this task's rounds without asking again.
+Once you review with your own agent, keep to it for the rest of this task's rounds without asking again,
+except where step 0 applies again because `selfReview` names a new skill or agent.
 
 <!-- agent: claude -->
 "Your own agent" is the one you are: for Claude Code, **Running a Claude review**; for Codex,
