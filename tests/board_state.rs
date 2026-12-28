@@ -334,10 +334,27 @@ fn state_path() -> String {
     format!("/b/{SLUG}/api/state")
 }
 
+/// A hub that is not running, with no hub note asked for or waiting.
+fn expected_no_hand_over() -> Value {
+    json!({
+        "canRequest": false,
+        "lastFailure": null,
+        "pending": false,
+        "requestedAt": null,
+        "starting": false,
+        "stopping": false,
+        "unread": null,
+        "wakeNote": null,
+        "why": "the hub is not running",
+        "written": false
+    })
+}
+
 fn expected_hubs() -> Value {
     json!([
       {
         "children": 0,
+        "handOver": expected_no_hand_over(),
         "id": "hub",
         "inbox": [
           {
@@ -376,6 +393,7 @@ fn expected_hubs() -> Value {
       },
       {
         "children": 1,
+        "handOver": expected_no_hand_over(),
         "id": "hub-wid-957",
         "inbox": [],
         "inboxCount": 0,

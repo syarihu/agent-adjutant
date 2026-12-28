@@ -355,6 +355,10 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 .wk-inbox-req { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 8px 4px 36px; padding: 4px 8px;
   border-radius: 8px; font-size: 11.5px; background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
 .wk-inbox-req .material-symbols-outlined { font-size: 15px; }
+/* A hand-over that waits takes a line of its own under the hub's row. */
+.wk-hand-over { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 8px 4px 36px; }
+/* Beside a heading's hub chip it stays in the chips' line. */
+.wk-hubs .wk-hand-over { flex-basis: auto; margin: 0; }
 .wk-inbox-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .wk-hub-start, .wk-clean-btn {
   display: inline-flex; align-items: center; gap: 4px; border: 0; cursor: pointer; white-space: nowrap;

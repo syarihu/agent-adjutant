@@ -127,6 +127,12 @@ pub const REVIEW_HUB_STARTUP_PROMPT: &str = "Fetch the adj-review-hub procedure 
 /// be deferred or absent, and a command needs the binary on PATH.
 pub const HUB_STARTUP_PROMPT: &str = "Fetch the core of the adj-hub procedure with adjutant_skill name=adj-hub (or `adj skill adj-hub` if that is not available), start the resident hub as it says, and fetch each section its index names when its trigger comes.";
 
+/// What a hub is told on startup when the board stopped the one before it on its hub note.
+pub const HUB_NOTE_STOPPED_PROMPT: &str = "Fetch the core of the adj-hub procedure with adjutant_skill name=adj-hub (or `adj skill adj-hub` if that is not available), start the resident hub as it says, and fetch each section its index names when its trigger comes. The board stopped the hub before you on the hub note it wrote. Do steps 1 to 4 of \"On startup\", then fetch `adj skill adj-hub --section hub-note`, read the note with `adj hub-note show`, take it over, tell the person and ack it as the section says, and only then do step 5 (the waiting line, end the turn).";
+
+/// What a hub is told on startup when a hub before it left a hub note and went on after it.
+pub const HUB_NOTE_WENT_ON_PROMPT: &str = "Fetch the core of the adj-hub procedure with adjutant_skill name=adj-hub (or `adj skill adj-hub` if that is not available), start the resident hub as it says, and fetch each section its index names when its trigger comes. A hub before you left a hub note and went on working after it, so it is background only. Do steps 1 to 4 of \"On startup\", then fetch `adj skill adj-hub --section hub-note`, read the note with `adj hub-note show`, tell the person and ack it as the section says, and only then do step 5 (the waiting line, end the turn).";
+
 /// What a resumed hub is told. The conversation may have been compacted while it was gone,
 /// so it reads the core again before working its inbox.
 pub const HUB_RESUME_PROMPT: &str = "The session has been resumed. First read the core again (adjutant_skill name=adj-hub, or `adj skill adj-hub`) since the conversation may have been compacted, then check the inbox with adjutant_pending, sort out anything waiting as on startup, and then go back to waiting.";

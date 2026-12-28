@@ -5,10 +5,12 @@
 //! of finished tasks), the watch that announces a session waiting on a person, the GitHub icons
 //! of the repository owners, the GitHub login of the viewer, the poll of the repository watches
 //! (`watch_poll`), and the closing of the sessions that saved a checkpoint they were asked for
-//! (`close_checkpointed`).
+//! (`close_checkpointed`), and the reset of the hubs that wrote the hub note they were asked for
+//! (`follow_hub_notes`).
 
 mod branch_prs;
 pub mod close_checkpointed;
+pub mod follow_hub_notes;
 mod hub_titles;
 mod issue_parents;
 mod jules_watch;

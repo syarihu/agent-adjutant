@@ -94,13 +94,17 @@ function restartPending(entry, s) {
   return !(entry.pid != null && s?.present && s.pid != null && s.pid !== entry.pid);
 }
 const hubRestartPending = h => restartPending(hubRestarting.get(h.id), h.state);
-/* Why a reset or restart of `h` is under way, or '' when neither is. */
+/* Why a reset or restart of `h` is under way, or '' when neither is. A reset the board makes on a hub note is told by the board's
+   state (`handOver`), so a page reloaded meanwhile knows it too. */
 const hubTurnover = h => hubResetting.has(h.id) ? 'hub をリセットしています'
+  : handOverTurning(h) ? 'hub を引き継いでリセットしています'
   : hubRestartPending(h) ? 'hub を再起動しています' : '';
 /* Why a start of `h` is not offered while it is being turned over or coming up, or ''. */
 const hubWaitWhy = h => hubTurnover(h) || (hubStartingNow(h) ? 'hub を起動しています' : '');
+/* Whether the board says `h` is between a hand-over's stop and the new hub's record (`handOver`: `stopping`, then `starting`). */
+const handOverTurning = h => !!(h.handOver?.stopping || h.handOver?.starting);
 function hubStartingNow(h) {
-  if (hubResetting.has(h.id) || hubRestartPending(h)) return true;
+  if (hubResetting.has(h.id) || handOverTurning(h) || hubRestartPending(h)) return true;
   const at = h.parent ? (h.key ? hubKeyStartedAt[h.key] : null) : repoHubStartedAt;
   return !h.state?.present && at != null && Date.now() - at < HUB_STARTING_MS;
 }

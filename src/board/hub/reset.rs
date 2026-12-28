@@ -1,7 +1,9 @@
 use super::start::start_context;
 use super::stop::stop_context;
 use crate::board::{Server, settings_now};
-use crate::lifecycle::hub::{HubStart, TabOutcome, hub_startable, start_hub, stop_hub};
+use crate::lifecycle::hub::{
+    HubStart, TabOutcome, hub_startable, start_hub, stop_hub, withdraw_hub_note_before,
+};
 use crate::mail::RepoHub;
 
 /// What stopping a hub and starting it again came to. `outcome` is `AlreadyRunning` when a hub
@@ -23,7 +25,9 @@ pub fn reset(server: &Server, hub: &RepoHub) -> Result<Reopened, String> {
     crate::kernel::agents::role_refusal(&settings, crate::kernel::config::RoleKey::Hub)?;
     crate::infra::terminal::ensure_tmux()?;
     let start_ctx = start_context(server, hub, settings.clone())?;
-    let was_running = stop_hub(&stop_context(server, hub, settings))?;
+    let stopping = stop_context(server, hub, settings);
+    withdraw_hub_note_before(&stopping)?;
+    let was_running = stop_hub(&stopping)?;
     match start_hub(&start_ctx, HubStart::New) {
         Ok(outcome) => Ok(Reopened {
             was_running,

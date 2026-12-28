@@ -9,7 +9,10 @@ use std::io::Write;
 use super::resident::{read_mode_of, refusal_status};
 use super::routes::HubAction;
 use super::sessions::{input_of, text};
-use crate::board::hub::{Reopened, close, find, reset, restart, start, start_for_key, stop};
+use crate::board::hub::{
+    Reopened, ask_hub_note, close, find, reset, restart, start, start_for_key, stop,
+    take_back_hub_note,
+};
 use crate::board::jobs::ReadNow;
 use crate::board::review::HandRefused;
 use crate::board::{Server, settings_now};
@@ -318,7 +321,8 @@ pub(super) fn read_hub_title(server: &Server) -> Result<Value, String> {
     )
 }
 
-/// Start, stop, close, reset or restart one of the repository's hubs from the board. `id` is the
+/// Start, stop, close, reset or restart one of the repository's hubs from the board, or ask it to
+/// hand over (and take that back). `id` is the
 /// `hubs[].id` the page was given, so the page can only name a hub this repository was found to
 /// have.
 pub(super) fn act_on_hub(
@@ -346,6 +350,14 @@ pub(super) fn act_on_hub(
         }
         HubAction::Reset => Ok(reopened("reset", reset(server, &hub)?)),
         HubAction::Restart => Ok(reopened("restarted", restart(server, &hub)?)),
+        HubAction::HandOver => {
+            let asked = ask_hub_note(server, &hub)?;
+            Ok(json!({ "requested": true, "woken": asked.woken, "why": asked.why }))
+        }
+        HubAction::HandOverCancel => {
+            take_back_hub_note(server, &hub)?;
+            Ok(json!({ "cancelled": true }))
+        }
         HubAction::Stop => {
             let was_running = stop(server, &hub)?;
             Ok(json!({ "stopped": true, "wasRunning": was_running }))

@@ -392,6 +392,10 @@ impl BoundResident {
         }
         {
             let resident = Arc::clone(&resident);
+            std::thread::spawn(move || jobs::follow_hub_notes::run(&resident));
+        }
+        {
+            let resident = Arc::clone(&resident);
             std::thread::spawn(move || {
                 jobs::watch_poll::run(|| {
                     // The repository's own hub is the one with watches, and only a board with a

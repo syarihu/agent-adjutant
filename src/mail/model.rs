@@ -355,6 +355,10 @@ pub struct RepoHub {
     /// The hub's persona, as the board's read model fills it in. Mail only carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<serde_json::Value>,
+    /// Where the hub's hub note stands, as the board's read model fills it in. Mail only carries
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "handOver")]
+    pub hand_over: Option<serde_json::Value>,
 }
 
 /// How far the title of a parent-task hub's issue has got.

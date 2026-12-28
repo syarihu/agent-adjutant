@@ -24,6 +24,7 @@ mod emulator;
 mod gate;
 mod hook;
 mod hub;
+mod hub_note;
 mod ide_title_notify;
 mod jules;
 mod personas;
@@ -55,6 +56,7 @@ pub use gate::{
 pub use hook::hook;
 use hub::{ago, print_performed};
 pub use hub::{hub, hub_close, hub_stop};
+pub use hub_note::{ack as hub_note_ack, show as hub_note_show, write as hub_note_write};
 pub use ide_title_notify::{notify_user, open_ide, set_title, worktree_path};
 pub use jules::{
     findings_cmd as jules_findings_cmd, hand_over_cmd as jules_hand_over_cmd,

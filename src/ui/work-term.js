@@ -108,6 +108,13 @@ function workTermAskHtml(gates, { ctxOf, keyOf, hub = false, folded = new Set(),
    is (`a` is `workMergedAsk`'s answer, in my-work-clean.js). The terminal names the session already, so the question does not. */
 const workTermMergedHtml = (a, { board, sid, busy = false } = {}) => workMergedAskHtml(a, { board, sid, busy });
 
+/* A hub's request for its hub note while it waits, in the status line: the pill and 「取りやめる」. */
+function workHubHandOverHtml(hub) {
+  const cancel = hubHandOverCancelOf(hub);
+  return hubHandOverPillHtml(hub)
+    + (cancel ? `<button type="button" class="btn-m3-text" data-wk-term-act="hand-over-cancel" title="${esc(cancel.title)}"${cancel.disabled ? ' disabled' : ''}>${qcIcon(cancel.icon)}<span>${esc(cancel.label)}</span></button>` : '');
+}
+
 /* The buttons in the heading's row under the title. 「下読みを見る」 / 「下読みする」 (`ownRead` 'see' / 'ask', task-read.js `taskReadHeadMode`) opens a task's
    AI 下読み and comes before 「タスク詳細」, which is for a task's row; 「親タスクの詳細」 for a parent's hub (the selection is a
    parent, or a hub that runs one); 「IDE」 and 「セッションを閉じる」 for a worker with a linked worktree (`closeWhy` is why the close is
@@ -147,9 +154,9 @@ function workTermMoreHtml(items = []) {
 
 /* A hub's status in one line under its title: the pill the panel's head had, and the counts the 詳細 tab had in its first card.
    `counts` is [[label, value]]. */
-function workHubStatusLineHtml(text, cls, counts = []) {
+function workHubStatusLineHtml(text, cls, counts = [], extra = '') {
   return `<div class="wk-hub-line"><span class="m3-pill ${esc(cls)}">${esc(text)}</span>`
-    + `${counts.length ? `<span class="tp-muted">${esc(counts.map(([l, v]) => `${l} ${v}`).join(' · '))}</span>` : ''}</div>`;
+    + `${counts.length ? `<span class="tp-muted">${esc(counts.map(([l, v]) => `${l} ${v}`).join(' · '))}</span>` : ''}${extra}</div>`;
 }
 
 /* Whether the block over a stopped hub is shown: the hub has no process and is not on its way up. A terminal that was mounted before it

@@ -58,6 +58,11 @@ pub(crate) enum Commands {
     Hub(HubArgs),
     /// Clear this repository's hub record
     HubStop(HubStopArgs),
+    /// The hub note: what a hub hands to the hub that starts after it
+    HubNote {
+        #[command(subcommand)]
+        action: HubNoteAction,
+    },
     /// Close a parent-task hub whose workers are all gone: clear its record and take it off the board
     HubClose(HubCloseArgs),
     /// Open a worktree in the configured editor
@@ -867,6 +872,55 @@ pub(crate) struct HubStopArgs {
     /// Which hub of the repository (default: $ADJUTANT_HUB, or the one that dispatched this worktree)
     #[arg(long)]
     pub(crate) hub: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum HubNoteAction {
+    /// Write this hub's note. The JSON comes on stdin: {"doing": ..., "waitingFor": ...,
+    /// "openWithPerson": ..., "decided": ..., "next": ..., "careful": ...}, with at least one of
+    /// the first five
+    Write(HubNoteWriteArgs),
+    /// Print the note waiting to be read
+    Show(HubNoteShowArgs),
+    /// File the note away once it has been read
+    Ack(HubNoteAckArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct HubNoteArgs {
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    /// Which hub of the repository (default: $ADJUTANT_HUB, or the one that dispatched this worktree)
+    #[arg(long)]
+    pub(crate) hub: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct HubNoteWriteArgs {
+    #[command(flatten)]
+    pub(crate) at: HubNoteArgs,
+    /// The request this answers, as the command in the board's message gives it; leave it out
+    /// for a note nobody asked for
+    #[arg(long, value_name = "ID")]
+    pub(crate) request: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct HubNoteShowArgs {
+    #[command(flatten)]
+    pub(crate) at: HubNoteArgs,
+    /// The record as JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct HubNoteAckArgs {
+    #[command(flatten)]
+    pub(crate) at: HubNoteArgs,
+    /// The `writtenAt` of the note that was read, as `show` prints it
+    #[arg(long)]
+    pub(crate) written_at: String,
 }
 
 #[derive(Args)]

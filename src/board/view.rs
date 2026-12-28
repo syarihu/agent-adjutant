@@ -4,6 +4,7 @@
 mod answered;
 mod columns;
 mod history;
+mod hub_note;
 mod index;
 mod others;
 mod parents;

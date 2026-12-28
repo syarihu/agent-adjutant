@@ -42,6 +42,8 @@ const cutRepoMenu = re => {
 };
 const ctx = vm.createContext({
   boards: [],
+  // The hand-over's row is tested in hub-hand-over.test.js.
+  hubHandOverPillHtml: () => '', hubHandOverCancelOf: () => null, handOverTurning: () => false,
   STATE_ORDER: { working: 0, waiting: 1, done: 2 }, stampSecs: () => 0,
   // What the page's other files give: a session's state is its own `state` here, and a board is served as it is named.
   sessionState: s => s.waiting && !s.went ? 'waiting' : s.state, gateFirst: s => !!s.waiting && !s.went, restingState: s => s.rest || 'stopped', answeredGates: new Map(), HUB_REF: 'hub:', PARENT_REF: 'parent:', nav: { task: null }, workCleanable: () => false, workCleanRowHtml: () => '',

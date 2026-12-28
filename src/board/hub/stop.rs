@@ -1,6 +1,6 @@
 use crate::board::{Server, settings_now};
 use crate::kernel::config::Settings;
-use crate::lifecycle::hub::stop_hub;
+use crate::lifecycle::hub::{stop_hub, withdraw_hub_note_before};
 use crate::mail::RepoHub;
 use crate::registry::Context;
 
@@ -21,5 +21,7 @@ pub(super) fn stop_context(server: &Server, hub: &RepoHub, settings: Settings) -
 /// Stop `hub` from the board: `true` when one was running and is gone, `false` when there was
 /// none.
 pub fn stop(server: &Server, hub: &RepoHub) -> Result<bool, String> {
-    stop_hub(&stop_context(server, hub, settings_now(server)))
+    let ctx = stop_context(server, hub, settings_now(server));
+    withdraw_hub_note_before(&ctx)?;
+    stop_hub(&ctx)
 }

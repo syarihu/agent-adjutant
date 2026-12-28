@@ -206,6 +206,7 @@ pub fn all_repo_hubs_among_with(
                 inbox,
                 children,
                 persona: None,
+                hand_over: None,
             }
         })
         .collect();

@@ -440,6 +440,32 @@ fn the_hub_terminal_bar_leads_with_the_reset() {
 }
 
 #[test]
+fn the_hand_over_is_offered_beside_the_reset() {
+    let body = |name: &str| {
+        let from = UI_HTML.split(name).nth(1).unwrap();
+        from[..from.find("\n\u{7d}\n").unwrap()].to_string()
+    };
+    assert!(body("function sessionButtons").contains("hubHandOverButton(s)"));
+    let bar = body("function termBarHtml");
+    let reset = bar.find("actionButtonHtml(reset)").unwrap();
+    assert!(reset < bar.find("actionButtonHtml(handOver)").unwrap());
+    assert!(bar.contains("hubHandOverPillHtml(hub)"));
+    let detail = body("function hubDetailHtml");
+    assert!(detail.contains("handOverSuggestionHtml(h, s)"));
+    assert!(detail.contains("handOverPanelButtonHtml(handOver,"));
+    for piece in [
+        "引き継いでリセット",
+        "const CONTEXT_WARN_PERCENT = 70;",
+        "ctx >= CONTEXT_WARN_PERCENT ? ' warn'",
+        "data-wk-hand-over-cancel",
+        "'hand-over-cancel'",
+        "handOver?.stopping",
+    ] {
+        assert!(UI_HTML.contains(piece), "{piece}");
+    }
+}
+
+#[test]
 fn the_session_actions_and_dialogs_stay() {
     for piece in [
         "id=\"sess-notice\"",

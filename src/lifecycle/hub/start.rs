@@ -118,12 +118,36 @@ pub fn hub_in_tab(
 /// template runs whatever the person wrote, and the built-in terminal is not one this process
 /// can be sure to reach from a server that has no terminal of its own.
 pub fn start_hub(ctx: &Context, start: HubStart) -> Result<TabOutcome, String> {
+    start_hub_with(ctx, None, start, false)
+}
+
+/// `start_hub` on a new conversation, with the repository named on the command: a hub started
+/// with `--repo` under another name than origin gives would otherwise come up at another
+/// address, without the hub note written for it.
+pub(super) fn start_hub_naming_repo(ctx: &Context, dry_run: bool) -> Result<TabOutcome, String> {
+    start_hub_with(ctx, Some(&ctx.repo.nwo), HubStart::New, dry_run)
+}
+
+fn start_hub_with(
+    ctx: &Context,
+    repo_arg: Option<&str>,
+    start: HubStart,
+    dry_run: bool,
+) -> Result<TabOutcome, String> {
     if !hub_startable(&ctx.settings.terminal) {
         return Err("starting a hub from the board needs terminal.preset \"tmux\"".to_string());
     }
     // The tab opens in the hub's directory, which the code-review hub has to be given.
     ensure_home(ctx)?;
-    hub_in_tab(ctx, None, &[], start, None, &ctx.settings.terminal, false)
+    hub_in_tab(
+        ctx,
+        repo_arg,
+        &[],
+        start,
+        None,
+        &ctx.settings.terminal,
+        dry_run,
+    )
 }
 
 /// Whether a plain start of the hub `ctx` addresses would reopen its last conversation rather

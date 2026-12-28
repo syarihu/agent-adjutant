@@ -168,7 +168,9 @@ function initialsOf(b) {
 }
 
 const rowStartedAt = {};
-const rowStartingNow = b => rowStartedAt[b.slug] != null && Date.now() - rowStartedAt[b.slug] < HUB_STARTING_MS;
+const rowStartingNow = b => rowStartedAt[b.slug] != null && Date.now() - rowStartedAt[b.slug] < HUB_STARTING_MS
+  // A hand-over's stop and start, which the board's state tells: no start is offered between the two.
+  || (state.hubs || []).some(h => h.slug === b.slug && handOverTurning(h));
 
 /* The hub's state in the words a row has room for. */
 function boardState(b) {
