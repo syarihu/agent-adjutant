@@ -2649,6 +2649,8 @@ reading with no open point skips the gate: "When `autopilot` is on").
    - Kind: existing issue → `start`; change with no issue → `file-and-start` (sub-issue of
      `## Parent task` if set); investigation → `investigate` + `report-only` (nothing filed).
    - Implementer: `jules` only if requested. Worktree name (no issue): short lowercase slug.
+   - Where the text could go either way, that is an open point; take the likelier one as the
+     assumption.
    - **Agent:** never inferred; `## Agent` or words naming one ("run this on agy") pass `--agent`
      (§task-record). Unknown name (not in `settings.agents`) or agent + Jules = open point. Show
      `- Agent: {agent}` in `decided` when present.
