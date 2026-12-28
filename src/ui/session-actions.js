@@ -85,7 +85,7 @@ function restartWhy(s) {
   if (s.kind === 'hub') {
     if (!s.conversation) return 'hubRunner に --session-id {sessionId} を指定して起動してください';
     const h = (state.hubs || []).find(x => x.id === s.id);
-    if (h && hubResetting.has(h.id)) return 'hub をリセットしています';
+    if (h && (hubResetting.has(h.id) || handOverTurning(h))) return hubTurnover(h);
     // The hub's own answer, by what its saved session was started as, where it is not the board's.
     const resume = s.hubResume || state.hubResume;
     if (!resume?.available) return resume?.reason || 'ボードからは再起動できません';
@@ -111,6 +111,72 @@ function hubResetButton(s) {
   return { act: 'hub-reset', icon: 'fiber_new', label: 'hub をリセット…', title: why || 'hub をリセット：新しい会話で hub を起動し直します（adj hub --new）', disabled: !!why };
 }
 
+/* ── 「引き継いでリセット」 ──
+   The board asks the hub for a hub note, waits until it has written it and ended its turn, stops it and starts it on a new
+   conversation that reads the note. What the page is told of it is the hub's `handOver`. */
+const HAND_OVER_LABEL = '引き継いでリセット';
+const HAND_OVER_TITLE = 'hub が引き継ぎメモを書いてから、新しい会話で起動し直します';
+const handOverBusyKey = h => `hub-hand-over-${h.slug}-${h.id}`;
+
+/* Why it cannot be asked of `h`, or ''. What a reset is refused for is said in the page's words; the server's other reasons are
+   shown as they are. */
+function hubHandOverWhy(h) {
+  const why = hubTurnover(h) || (h.handOver.pending ? '引き継ぎを待っています' : '') || hubRunWhy(h, true) || hubWaitWhy(h);
+  if (why || h.handOver.canRequest) return why;
+  return h.state?.present === false ? 'hub が止まっています' : h.handOver.why || 'この hub には頼めません';
+}
+
+/* The button entry of the hub `h`, or null for one the board says nothing of. */
+function hubHandOverButtonOf(h) {
+  if (!h?.handOver) return null;
+  const why = hubHandOverWhy(h);
+  return { act: 'hub-hand-over', icon: 'move_up', label: HAND_OVER_LABEL, title: why || HAND_OVER_TITLE, disabled: !!why || sessBusy.has(handOverBusyKey(h)) };
+}
+
+/* The same for a hub's session, shared by the actions menu and the bar above its terminal. */
+function hubHandOverButton(s) {
+  return hubHandOverButtonOf(s.kind === 'hub' && (state.hubs || []).find(x => x.id === s.id));
+}
+
+/* The pill of a request that is waiting, with what it waits for, or ''. */
+function hubHandOverPillHtml(h) {
+  const ho = h?.handOver;
+  if (!ho?.pending) return '';
+  const title = ho.stopping ? 'hub を止めて、新しい会話で起動し直しています'
+    : ho.written ? '引き継ぎメモは書き終わりました。hub のターンが終わると、新しい会話で起動し直します'
+    : 'hub が引き継ぎメモを書くのを待っています。30 分たつと取りやめます';
+  const held = ho.wakeNote && !ho.written ? `\nhub を起こせていません: ${ho.wakeNote}` : '';
+  return `<span class="m3-pill pill-warn" title="${esc(title + held)}">${ho.written ? 'まもなくリセット' : '引き継ぎ待ち'}</span>`;
+}
+
+/* 「取りやめる」 while the request is waiting; none once the hub is being stopped. */
+function hubHandOverCancelOf(h) {
+  if (!h?.handOver?.pending || h.handOver.stopping) return null;
+  return { act: 'hub-hand-over-cancel', icon: 'close', label: '取りやめる', title: '引き継いでリセットを取りやめます。hub は止めません', disabled: sessBusy.has(handOverBusyKey(h)) };
+}
+
+/* `base` is the route of the hub's own board. */
+async function postHandOver(h, base, path, label, said) {
+  return sessAct(handOverBusyKey(h), label, async () => {
+    const data = await boardApi(base, `/api/hubs/${enc(h.id)}/${path}`, { method: 'POST', body: '{}' });
+    const text = said(data);
+    note(`${label} (${h.name})`, false, text);
+    showSessNotice(text);
+    await refresh();
+    refreshWork(true);
+  });
+}
+const hubHandOver = (h, base) => postHandOver(h, base, 'hand-over', HAND_OVER_LABEL, data =>
+  'hub に引き継ぎメモを頼みました。書き終わると新しい会話で起動し直します' + (data.woken === false && data.why ? `（hub を起こせていません: ${data.why}）` : ''));
+const hubHandOverCancel = (h, base) => postHandOver(h, base, 'hand-over-cancel', '引き継いでリセットを取りやめ', () => '引き継いでリセットを取りやめました');
+
+/* What `runSessionAction` does with the two, for the hub of the session. */
+function runHandOverAction(act, s) {
+  const h = (state.hubs || []).find(x => x.id === s.id);
+  if (!h) return;
+  return (act === 'hub-hand-over' ? hubHandOver : hubHandOverCancel)(h, hubBaseOf(h));
+}
+
 function sessionButtons(s) {
   const bar = [];
   const menu = [];
@@ -127,6 +193,8 @@ function sessionButtons(s) {
     if (hub) bar.push(hub);
     const reset = hubResetButton(s);
     if (reset) menu.push(reset);
+    const handOver = hubHandOverButton(s);
+    if (handOver) menu.push(handOver);
   }
   if (boardTerminalReady(s)) {
     const open = state.sessionOpen;
@@ -186,6 +254,9 @@ function runSessionAction(act, s) {
       return s.kind === 'hub' ? openHubStopDialog(s.id, 'restart') : openRestartDialog(s);
     case 'hub-reset':
       return openHubStopDialog(s.id, 'reset');
+    case 'hub-hand-over':
+    case 'hub-hand-over-cancel':
+      return runHandOverAction(act, s);
     case 'hub-stop':
     case 'hub-close':
       return openHubStopDialog(s.id, act === 'hub-stop' ? 'stop' : 'close');

@@ -2,24 +2,32 @@
 //! exec'ing its launch, reopening a saved session, bringing its tab to the front, stopping
 //! it, and closing it once it can be.
 
+mod cancel_hub_note;
 mod claim_launch;
 mod close;
 mod ensure_home;
 mod exec_launch;
 mod focus;
+mod follow_hub_note;
+#[cfg(test)]
+mod hub_note_tests;
 mod plan_launch;
+mod request_hub_note;
 mod resume;
 mod start;
 mod stop;
 #[cfg(test)]
 mod tests;
 
+pub use cancel_hub_note::*;
 pub use claim_launch::*;
 pub use close::*;
 pub use ensure_home::*;
 pub use exec_launch::*;
 pub use focus::*;
+pub use follow_hub_note::*;
 pub use plan_launch::*;
+pub use request_hub_note::*;
 pub use resume::*;
 pub use start::*;
 pub use stop::*;

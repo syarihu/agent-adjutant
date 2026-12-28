@@ -37,6 +37,8 @@ pub struct Launch {
     /// What the line was made from, with what was typed after `--` among its arguments: for the
     /// check of what the agent is missing.
     pub checked: AgentCommand,
+    /// Why the hub note could not be read: the hub starts without being told of it.
+    pub note_unreadable: Option<String>,
 }
 
 /// What a plain `adj hub` made of the session it had, for the caller to say.
@@ -53,6 +55,9 @@ pub enum Skip {
     OwnRunner,
     /// The agent the session was started as cannot reopen it; why.
     Unresumable(String),
+    /// The board stopped the hub on its hub note from this conversation and nobody has read the
+    /// note: reopening it would bring back the full conversation the reset was to leave.
+    HubNote,
     /// Another agent is chosen for the hub now than the one the session was on.
     OtherAgent {
         last: String,
@@ -148,12 +153,28 @@ fn plan(ctx: &Context, request: &HubRequest, agent: Option<&str>) -> Result<Plan
     let hooks = agent_hooks_for(&ctx.state, &agent_command);
     let settings = hooks.path().map(|path| path.to_string_lossy());
     let settings = settings.as_deref();
+    let mut note_unreadable = None;
     let (startup_prompt, resume_prompt) = match ctx.repo.is_review() {
         true => (
             runner::REVIEW_HUB_STARTUP_PROMPT,
             runner::REVIEW_HUB_RESUME_PROMPT,
         ),
         false => (runner::HUB_STARTUP_PROMPT, runner::HUB_RESUME_PROMPT),
+    };
+    // Only a fresh start is told of a waiting hub note: a resumed conversation wrote it.
+    let startup_prompt = match resumed.is_none() && !ctx.repo.is_review() {
+        true => match registry::hub_notes(&ctx.state, &ctx.repo.slug) {
+            Ok(notes) => match notes.note {
+                Some(note) if note.stopped_at.is_some() => runner::HUB_NOTE_STOPPED_PROMPT,
+                Some(_) => runner::HUB_NOTE_WENT_ON_PROMPT,
+                None => startup_prompt,
+            },
+            Err(why) => {
+                note_unreadable = Some(why);
+                startup_prompt
+            }
+        },
+        false => startup_prompt,
     };
     // The model saved with the session, then the entry's; one the command cannot take is
     // said by the config's warnings and left out.
@@ -210,6 +231,7 @@ fn plan(ctx: &Context, request: &HubRequest, agent: Option<&str>) -> Result<Plan
         auto,
         hooks,
         started_on,
+        note_unreadable,
     }))
 }
 
@@ -237,6 +259,14 @@ pub(super) fn recent_hub_session(
     let age = crate::infra::clock::now_secs().saturating_sub(last).max(0);
     if age as f64 > window * 3600.0 {
         return (None, None);
+    }
+    if registry::hub_notes(&ctx.state, &ctx.repo.slug).is_ok_and(|notes| {
+        notes.note.is_some_and(|note| {
+            note.stopped_at.is_some()
+                && note.saved_session_id.as_deref() == Some(saved.session_id.as_str())
+        })
+    }) {
+        return (None, Some(AutoResume::Skipped(Skip::HubNote)));
     }
     // Somebody who chose another agent for the hub since asked for that one. `--resume` still
     // reopens the session on the agent it was on.

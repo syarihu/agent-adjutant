@@ -132,6 +132,10 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
             "adjutant: not resuming the last session: hubRunner is your own and hubResumeRunner \
              is not set, so the built-in one would reopen it"
         ),
+        Some(AutoResume::Skipped(Skip::HubNote)) => eprintln!(
+            "adjutant: not resuming the last session: the board stopped it on a hub note that \
+             has not been read; the new hub reads it"
+        ),
         // No pointer to `--resume`: the fresh hub replaces what is saved as it starts.
         Some(AutoResume::Skipped(Skip::OtherAgent {
             last,
@@ -145,6 +149,9 @@ pub fn hub(args: &HubArgs) -> Result<(), String> {
             eprintln!("adjutant: not resuming the last session: {why}")
         }
         None => {}
+    }
+    if let Some(why) = &launch.note_unreadable {
+        eprintln!("adjutant: starting without the hub note: {why}");
     }
     if let Hooks::Skipped(why) = &launch.hooks {
         eprintln!("adjutant: not passing hooks to the agent: {why}");
@@ -239,6 +246,7 @@ pub fn hub_close(args: &HubCloseArgs) -> Result<(), String> {
             inbox: Vec::new(),
             children: 0,
             persona: None,
+            hand_over: None,
         });
     let closed = crate::lifecycle::hub::close(&root, &info, &hub)?;
     println!("closed {}", hub.name);

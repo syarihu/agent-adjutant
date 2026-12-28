@@ -186,7 +186,7 @@ function agentFactsHtml(s, opts = {}) {
     : a.activity && known === 'working' ? monoKv('作業中', a.activity) : '';
   return `<div class="tp-kvs">
     ${modelRow}
-    ${a.contextPercent != null ? kv('コンテキスト', esc(`${a.contextPercent}%`)) : ''}
+    ${a.contextPercent != null ? kv('コンテキスト', esc(`${a.contextPercent}%`) + (opts.contextExtra || '')) : ''}
     ${kv('エージェントの状態', esc(known === 'permission' ? permissionLabel(s) : known ? STATE_LABEL[known] : a.status || '—'))}
     ${mins != null ? kv('いつから', esc(agoLabel(mins))) : ''}
     ${doing}

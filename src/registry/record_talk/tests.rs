@@ -581,6 +581,8 @@ fn adjutant_fixed_prompts_are_logged_as_typed_notices_on_exact_match_only() {
 
     let cases: &[(&str, NoticeKind, &str)] = &[
         (HUB_STARTUP_PROMPT, NoticeKind::Started, "started"),
+        (HUB_NOTE_STOPPED_PROMPT, NoticeKind::Started, "started"),
+        (HUB_NOTE_WENT_ON_PROMPT, NoticeKind::Started, "started"),
         (REVIEW_HUB_STARTUP_PROMPT, NoticeKind::Started, "started"),
         (WORKER_STARTUP_PROMPT, NoticeKind::Started, "started"),
         (HUB_RESUME_PROMPT, NoticeKind::Resumed, "resumed"),

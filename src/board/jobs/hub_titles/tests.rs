@@ -47,6 +47,7 @@ fn hub(parent: bool, key: Option<&str>) -> RepoHub {
         inbox: Vec::new(),
         children: 0,
         persona: None,
+        hand_over: None,
     }
 }
 

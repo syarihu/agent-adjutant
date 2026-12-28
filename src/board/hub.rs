@@ -5,16 +5,20 @@
 //! and a board a hub serves lives and dies with that hub. None of them prints or words
 //! anything; each answers a value, and the caller says what it came to.
 
+mod ask_hub_note;
 mod close;
 mod find;
 mod reset;
 mod restart;
 mod start;
 mod stop;
+mod take_back_hub_note;
 
+pub use ask_hub_note::*;
 pub use close::*;
 pub use find::*;
 pub use reset::*;
 pub use restart::*;
 pub use start::*;
 pub use stop::*;
+pub use take_back_hub_note::*;

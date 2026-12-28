@@ -211,6 +211,7 @@ function onWorkTermHeadClick(e) {
     const hub = (stateNow().hubs || []).find(h => h.id === s.id);
     return hub ? openWorkHubInfo(hub, b) : undefined;
   }
+  if (act === 'hand-over-cancel') return runSessionAction('hub-hand-over-cancel', s);
   // The same two the session's buttons have, with the same checks.
   if (act === 'ide' && linkedWorktree(s)) return runSessionAction('ide', s);
   if (act === 'close' && s.kind === 'worker' && linkedWorktree(s)) return runSessionAction('close', s);

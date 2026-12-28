@@ -18,6 +18,8 @@ const WORK_GLYPH = {
   none: ['warning', '動いていない'],
 };
 const WORK_SUBAGENTS_SHOWN = 4;
+/* From this share of its context window on, a session's context figure warns, and a hub is suggested 「引き継いでリセット」. */
+const CONTEXT_WARN_PERCENT = 70;
 
 /* What `workProgressText` says, with a dot of the bar's colour before each state. */
 function workProgressHtml(p) {
@@ -77,9 +79,12 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const { s, st, data, task } = r;
   const a = s.present ? s.agentSession || {} : {};
   const ctx = a.contextPercent != null ? workPercent(a.contextPercent) : null;
+  // The context figure is inside the row's button, so a hub whose context is nearly full is suggested the hand-over in the tooltips
+  // only: the action is in its 詳細, its menu and the bar over its terminal.
+  const suggest = r.isHub && ctx >= CONTEXT_WARN_PERCENT && r.hub?.handOver?.canRequest ? `\nコンテキストが ${CONTEXT_WARN_PERCENT}% 以上です。「引き継いでリセット」がおすすめです` : '';
   const who = sessionAgentLabel(s);
   const whoTip = sessionAgentTip(s);
-  const ctxHtml = ctx == null ? '' : `<span class="wk-ctx${ctx >= 90 ? ' crit' : ctx >= 70 ? ' warn' : ''}" title="コンテキスト ${ctx}%">Context: ${ctx}%<span class="wk-ctx-bar"><i style="width:${ctx}%"></i></span></span>`;
+  const ctxHtml = ctx == null ? '' : `<span class="wk-ctx${ctx >= 90 ? ' crit' : ctx >= CONTEXT_WARN_PERCENT ? ' warn' : ''}" title="コンテキスト ${ctx}%${suggest}">Context: ${ctx}%<span class="wk-ctx-bar"><i style="width:${ctx}%"></i></span></span>`;
   const agentLine = [
     r.isHub ? `<span class="wk-hk">${esc(workHubKind(r, named))}</span>` : '',
     who ? `<span class="wk-who"${whoTip ? ` title="${esc(whoTip)}"` : ''}><span class="material-symbols-outlined wk-agent-icon" data-agent="${workAgentTone(s.agent)}" aria-hidden="true">terminal</span><span class="wk-who-text">${esc(who)}</span></span>` : '',
@@ -123,7 +128,7 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   // With a persona the avatar takes the glyph's place and carries it as a badge; without one the row is what it was.
   const badge = r.isHub ? workGlyphHtml(st, ' hubicon', 'hub', pKind, true) : workGlyphHtml(st, '', null, pKind, true);
   const ava = personaAvatarHtml(r.persona, badge, TOKEN, st, !!r.isHub, !r.isHub);
-  return `<button type="button" class="wk-row ${st}${ava ? ' has-ava' : ''}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data))}">
+  return `<button type="button" class="wk-row ${st}${ava ? ' has-ava' : ''}" data-wk="${esc(r.key)}"${cell} title="${esc(sessionTip(s, st, data) + suggest)}">
     ${todoUnseenDot(r.cls === 'new')}${ava || glyph}<span class="wk-main">
       ${agentLine ? `<span class="wk-agent">${agentLine}</span>` : ''}
       <span class="wk-title">${r.isHub ? hubTitleMarkHtml(r.hub) : ''}${esc(parent ? workParentName(parent) || title : title)}</span>
@@ -160,6 +165,17 @@ function workRequestsHtml(c) {
   const newest = (c.hub.inbox || []).find(m => m.kind === 'request' && !m.seen && m.counted);
   const subject = newest ? `: 「${esc(String(newest.subject || '').split('\n')[0])}」` : '';
   return `<span class="wk-inbox-req"><span class="material-symbols-outlined" aria-hidden="true">mark_email_unread</span><span class="wk-inbox-text">未読の依頼 ${n}${subject}</span>${workHubStartButtonHtml(c)}</span>`;
+}
+
+/* A hub's request for its hub note while it waits: the pill, and 「取りやめる」 on the hub's own board. A sibling of the row button,
+   like the box of unread requests. */
+function workHandOverHtml(c) {
+  const pill = hubHandOverPillHtml(c.hub);
+  if (!pill) return '';
+  const cancel = hubHandOverCancelOf(c.hub);
+  const off = cancel && (cancel.disabled || !c.wakeBase);
+  const title = cancel && !c.wakeBase ? 'この hub のボードはこのサーバーにありません' : cancel?.title;
+  return `<span class="wk-hand-over">${pill}${cancel ? `<button type="button" class="wk-clean-btn" data-wk-hand-over-cancel="${esc(c.key)}" title="${esc(title)}"${off ? ' disabled' : ''}>${esc(cancel.label)}</button>` : ''}</span>`;
 }
 
 /* What a hub's inbox holds, as the spans of a row's meta: the messages it has not read, and the ones it has; none for an empty count. */
@@ -238,7 +254,7 @@ function workItemHtml(r, place, named = false, parent = null, of = null) {
   const act = (attr, icon, label) => `<button type="button" class="wk-act" ${attr}="${esc(r.id)}" title="${esc(label)}" aria-label="${esc(label)}"><span class="material-symbols-outlined" aria-hidden="true">${icon}</span></button>`;
   const acts = (band ? act('data-wk-read', 'done', '既読にする') : '') + (hub ? workHubWakeButtonHtml(r) + hubTitleReadButtonHtml(r.hub, r.wakeBase) : '');
   const row = r.turn ? workTurnRowHtml(r, '', true, of) : workRowHtml(r, '', band, named, parent, of);
-  return `<div class="wk-band-row${hub ? ' wk-hub-row' : ''}${clean ? ' wk-clean-row' : ''}"${cell}>${row}${acts ? `<span class="wk-acts">${acts}</span>` : ''}${clean ? workCleanRowHtml(r) : ''}${hub ? workRequestsHtml(r) + workHubWhyHtml(r) + hubTitleWhyHtml(r.hub, 'wk-hub-why') : ''}</div>`;
+  return `<div class="wk-band-row${hub ? ' wk-hub-row' : ''}${clean ? ' wk-clean-row' : ''}"${cell}>${row}${acts ? `<span class="wk-acts">${acts}</span>` : ''}${clean ? workCleanRowHtml(r) : ''}${hub ? workHandOverHtml(r) + workRequestsHtml(r) + workHubWhyHtml(r) + hubTitleWhyHtml(r.hub, 'wk-hub-why') : ''}</div>`;
 }
 
 /* How many rows are in each state, for a header that is folded. */
@@ -268,7 +284,8 @@ function workHubWakeButtonHtml(c) {
 /* 「hub を起動」 in the box of unread requests under a hub's row that is not running (it only shows while they wait): it can only be started from
    the board that owns it, and a parent-task hub only when its key is known. Disabled, it says why. */
 function workHubStartButtonHtml(c) {
-  if (!(Number(c.hub?.requestsUnseen) > 0) || !['stopped', 'none'].includes(c.st)) return '';
+  // Between a hand-over's stop and start the hub is turning over, not stopped.
+  if (!(Number(c.hub?.requestsUnseen) > 0) || !['stopped', 'none'].includes(c.st) || handOverTurning(c.hub)) return '';
   const off = !c.wakeBase ? 'この hub のボードはこのサーバーにありません' : c.hub.parent && !c.hub.key ? '親タスクのキーが分からない hub は、ここからは起動できません' : '';
   const label = off ? `hub を起動（${off}）` : 'hub を起動して、未読の依頼を読ませる';
   return `<button type="button" class="wk-hub-start" data-wk-start="${esc(c.key)}"${off ? ' disabled' : ''} aria-label="${esc(label)}" title="${esc(label)}">hub を起動</button>`;
@@ -294,7 +311,7 @@ function workHubChipsHtml(chips, where, named) {
     const tip = `${where ? `${where} の ` : ''}${name}${personaTip(c.persona)}: ${c.word}${c.waits ? `。あなたを待っているもの ${c.waits} 件` : ''}`;
     const wait = c.waits ? `<span class="wk-hub-wait${c.cls === 'new' ? ' new' : ''}" role="img" aria-label="${esc(`あなたを待っているもの ${c.waits} 件`)}" title="${esc(`あなたを待っているもの ${c.waits} 件`)}"><span class="material-symbols-outlined" aria-hidden="true">front_hand</span>${c.waits}</span>` : '';
     const chip = `<button type="button" class="wk-hub${c.st === 'working' || c.st === 'restarting' ? ' working' : off ? ' off' : ''}" data-wk-hub="${esc(c.key)}" aria-label="${esc(`${tip}。開く`)}" title="${esc(`${tip}${startable ? '。開くと hub を起動できます' : ''}`)}"><span class="material-symbols-outlined wk-hub-mark" aria-hidden="true">account_tree</span><span>${esc(name)}</span>${personaHtml(c.persona, TOKEN)}<span class="wk-hub-word">${esc(c.word)}</span>${wait}</button>`;
-    return chip + workHubWakeHtml(c);
+    return chip + workHubWakeHtml(c) + workHandOverHtml(c);
   }).join('')}</span>`;
 }
 

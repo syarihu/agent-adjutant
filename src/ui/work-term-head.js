@@ -121,7 +121,7 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
   if (hub) {
     const hs = hubSessionOf(hub);
     const [text, cls] = hubStatusOf(hub, hs);
-    main += workHubStatusLineHtml(text, cls, hubCountsOf(hub));
+    main += workHubStatusLineHtml(text, cls, hubCountsOf(hub), workHubHandOverHtml(hub));
   }
   const linked = !!own && linkedWorktree(own);
   // The panel's AI 下読み: whether the heading offers to ask for it or to see it.

@@ -147,6 +147,8 @@ pub(super) enum HubAction {
     Close,
     Reset,
     Restart,
+    HandOver,
+    HandOverCancel,
 }
 
 impl<Id> Route<Id> {
@@ -347,6 +349,8 @@ impl<'a> Route<&'a str> {
             ("POST", "close") => HubAction::Close,
             ("POST", "reset") => HubAction::Reset,
             ("POST", "restart") => HubAction::Restart,
+            ("POST", "hand-over") => HubAction::HandOver,
+            ("POST", "hand-over-cancel") => HubAction::HandOverCancel,
             _ => return None,
         };
         Some(Route::Hub(raw, action))

@@ -78,6 +78,23 @@ pub fn hub_alive_path(root: &Path, slug: &str) -> PathBuf {
     root.join("sessions").join(format!("{slug}.alive"))
 }
 
+pub(super) fn hub_notes_dir(root: &Path) -> PathBuf {
+    root.join("hub-notes")
+}
+
+pub(super) fn hub_note_path(root: &Path, slug: &str) -> PathBuf {
+    hub_notes_dir(root).join(format!("{slug}.json"))
+}
+
+pub(super) fn hub_note_lock_path(root: &Path, slug: &str) -> PathBuf {
+    hub_notes_dir(root).join(format!("{slug}.lock"))
+}
+
+/// Where a note goes once it has been read.
+pub(super) fn hub_note_read_dir(root: &Path, slug: &str) -> PathBuf {
+    hub_notes_dir(root).join(slug).join("read")
+}
+
 /// Held while a saved session is read, changed and written back, so that two writers (a link and the
 /// persona key being added) do not each write over what the other did.
 pub(super) fn worker_session_lock_path(worktree: &Path) -> PathBuf {

@@ -151,6 +151,41 @@ fn hold_for_row(
     hold::wait_for_row(read, std::thread::sleep, now_secs, pid)
 }
 
+/// Why nothing is typed into the hub, or `None` when the wake may go: its hub note, then what
+/// its row says (`wait_for_row`), then the note again, which can have been written while the
+/// row was waited on.
+fn hold_wake_to_hub(
+    ctx: &Context,
+    wake: &Wake,
+    pid: u32,
+    wait_for_row: impl FnOnce() -> Result<(), terminal::Performed>,
+) -> Option<terminal::Performed> {
+    hold_for_hub_note(ctx, wake, pid)
+        .or_else(|| wait_for_row().err())
+        .or_else(|| hold_for_hub_note(ctx, wake, pid))
+}
+
+/// Hold the wake to a hub that has written its note and is about to be stopped: what was typed
+/// into it now would start a turn after the note. The message stays in the inbox for the next
+/// hub.
+fn hold_for_hub_note(ctx: &Context, wake: &Wake, pid: u32) -> Option<terminal::Performed> {
+    let held = !wake.hook.is_off()
+        && hub_note_holds_wake(&ctx.state, &ctx.repo.slug, now_secs(), &|| {
+            hub_agent_session(&ctx.state, &ProcessTable::each(), &ctx.repo.slug)
+                .map(|row| row.session_id)
+        });
+    held.then(|| terminal::Performed {
+        description: format!(
+            "the wake was not typed into the session (pid {pid}): the hub has written its hub \
+             note and is about to be reset"
+        ),
+        script: String::new(),
+        ran: false,
+        screen: true,
+        seen: None,
+    })
+}
+
 /// Whether the wake to a hub or to the worker in `worktree` will look at the session's row
 /// before typing, because the session has one.
 pub fn wake_holds_for_session(ctx: &Context, worktree: &Path, to_hub: bool) -> bool {
@@ -178,8 +213,10 @@ pub fn wake_hub(ctx: &Context, subject: &str) -> Option<Result<terminal::Perform
     let (wake, default_line) = wake_settings(&ctx.settings, true);
     Some(match hub.pid {
         Some(pid) => {
-            if let Err(held) = hold_for_row(wake, pid, || {
-                hub_agent_session(&ctx.state, &ProcessTable::each(), &ctx.repo.slug)
+            if let Some(held) = hold_wake_to_hub(ctx, wake, pid, || {
+                hold_for_row(wake, pid, || {
+                    hub_agent_session(&ctx.state, &ProcessTable::each(), &ctx.repo.slug)
+                })
             }) {
                 return Some(Ok(held));
             }
@@ -373,4 +410,98 @@ fn announce_to_person(ctx: &Context, message: &str) {
         &notify::repo_title(&ctx.repo.repo),
         message,
     );
+}
+
+#[cfg(test)]
+mod hub_note_hold_tests {
+    use super::*;
+    use crate::registry;
+
+    /// The delivery starts, and the hub saves its note while the row is waited on.
+    #[test]
+    fn a_note_written_while_the_row_is_waited_on_holds_the_wake() {
+        let sandbox = crate::testing::Sandbox::new(r#"{"repos": {}}"#);
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        };
+        let ctx = registry::context_at(repo, sandbox.state()).unwrap();
+        let (wake, _) = wake_settings(&ctx.settings, true);
+        let pid = std::process::id();
+        // A record and a row, so that the session asked is the one running.
+        registry::claim_hub(
+            &ctx.state,
+            &ctx.repo.slug,
+            &ctx.repo.hub_name,
+            &ctx.repo.main,
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let event = registry::AgentEvent {
+            agent: "claude".to_string(),
+            session_id: "s1".to_string(),
+            hook: registry::HookEvent::SessionStart,
+            agent_id: None,
+            agent_type: None,
+            cwd: None,
+            summary: None,
+            pid: Some(pid),
+            config_dir: None,
+            turn_texts: Vec::new(),
+            at: now_secs(),
+            prompt_id: None,
+        };
+        registry::record_agent_event_with(&ctx.state, &event, &ProcessTable::snapshot()).unwrap();
+        registry::save_hub_session(
+            &ctx.state,
+            &ctx.repo.slug,
+            &ctx.repo.nwo,
+            None,
+            &ctx.repo.hub_name,
+            "s1",
+            None,
+        )
+        .unwrap();
+        registry::begin_hub_note_request(
+            &ctx.state,
+            &ctx.repo.slug,
+            registry::NoteRequest {
+                id: "r1".to_string(),
+                requested_at: utc_stamp(now_secs()),
+                session_id: "s1".to_string(),
+                ..registry::NoteRequest::default()
+            },
+        )
+        .unwrap();
+        assert!(hold_wake_to_hub(&ctx, wake, pid, || Ok(())).is_none());
+
+        let held = hold_wake_to_hub(&ctx, wake, pid, || {
+            registry::write_hub_note(
+                &ctx.state,
+                &ctx.repo.slug,
+                registry::HubNoteInput {
+                    next: Some("x".to_string()),
+                    ..registry::HubNoteInput::default()
+                },
+                Some("s1"),
+                Some("r1"),
+            )
+            .unwrap();
+            Ok(())
+        })
+        .expect("held");
+        assert!(
+            held.description.contains("hub note"),
+            "{}",
+            held.description
+        );
+    }
 }

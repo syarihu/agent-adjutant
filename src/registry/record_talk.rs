@@ -8,9 +8,9 @@ use std::collections::HashSet;
 use super::store::{SessionDir, append_agent_talk, read_agent_talk, write_agent_talk};
 use super::{AgentEvent, HookEvent, from_subagent};
 use crate::kernel::runner::{
-    HUB_RESUME_PROMPT, HUB_STARTUP_PROMPT, REVIEW_HUB_RESUME_PROMPT, REVIEW_HUB_STARTUP_PROMPT,
-    WORKER_CHECKPOINT_PROMPT, WORKER_RESUME_PROMPT, WORKER_STARTUP_PROMPT,
-    WORKER_TASK_RESUME_PROMPT,
+    HUB_NOTE_STOPPED_PROMPT, HUB_NOTE_WENT_ON_PROMPT, HUB_RESUME_PROMPT, HUB_STARTUP_PROMPT,
+    REVIEW_HUB_RESUME_PROMPT, REVIEW_HUB_STARTUP_PROMPT, WORKER_CHECKPOINT_PROMPT,
+    WORKER_RESUME_PROMPT, WORKER_STARTUP_PROMPT, WORKER_TASK_RESUME_PROMPT,
 };
 
 /// How long entries in a session's conversation log are kept before an append drops them or the
@@ -106,6 +106,8 @@ fn non_blank(text: Option<&str>) -> Option<String> {
 
 const STARTED_PROMPTS: &[&str] = &[
     HUB_STARTUP_PROMPT,
+    HUB_NOTE_STOPPED_PROMPT,
+    HUB_NOTE_WENT_ON_PROMPT,
     REVIEW_HUB_STARTUP_PROMPT,
     WORKER_STARTUP_PROMPT,
 ];

@@ -121,6 +121,7 @@ fn parent_hub_with_a_record(
         inbox: Vec::new(),
         children: 0,
         persona: None,
+        hand_over: None,
     };
     (ctx, hub, path)
 }

@@ -253,7 +253,7 @@ fn withdraw(
 /// Whether the row says the agent's turn is over: a turn that has ended (`idle`, `done`,
 /// `failed`) and no sub-agent still going, as `close_idle_readers` reads it. `running`,
 /// `waiting`, no status and one this binary does not know all say it is not.
-fn turn_has_ended(row: &AgentSession) -> bool {
+pub(crate) fn turn_has_ended(row: &AgentSession) -> bool {
     matches!(
         row.status,
         Some(AgentStatus::Idle | AgentStatus::Done | AgentStatus::Failed)

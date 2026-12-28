@@ -893,6 +893,22 @@ function minuteSessions(sessions, now, mode) {
   });
 }
 
+/* A hub process the last state did not show: it has finished starting, whatever the page started it for, and a terminal on
+   the hub it replaced is connected again. Told by the pid as well as by presence, as a stop and a start can both fall between
+   two polls. */
+function takeNewHubs(before, next) {
+  for (const h of next || []) {
+    if (!h.state?.present) continue;
+    const old = (before || []).find(x => x.slug === h.slug);
+    if (old?.state?.present && old.state.pid === h.state.pid) continue;
+    if (old) {
+      if (panelTerm.sessionId === h.id) panelTerm.reconnect = true;
+      if (workTerm.sessionId === h.id) workTerm.reconnect = true;
+    }
+    clearHubStarting(h);
+  }
+}
+
 async function refresh(force = false) {
   // The work view's list is its own document; the selected board's state below is what the panel and
   // the terminal read, and there is none while nothing is selected.
@@ -962,10 +978,8 @@ async function refresh(force = false) {
     }
     lastStateJson = nextJson;
     lastMinute = minute;
-    // A hub that was not running and is now: it has finished starting, whatever the page
-    // started it for. Only a fresh state says so, never a redraw of an old one.
-    const was = new Set((state.hubs || []).filter(h => h.state?.present).map(h => h.id));
-    for (const h of next.hubs || []) if (h.state?.present && !was.has(h.id)) clearHubStarting(h);
+    // Only a fresh state says so, never a redraw of an old one.
+    takeNewHubs(state.hubs, next.hubs);
     // Same for a state that was on its way (see fetchBoards).
     if ((next.gates || []).some(g => answeredGates.has(gateKey(g)))) next.gates = next.gates.filter(g => !answeredGates.has(gateKey(g)));
     state = next;

@@ -760,6 +760,10 @@ wk('wk-list').addEventListener('click', e => {
     const c = work.hubsByKey.get(b.dataset.wkStart);
     return c && !b.disabled && workHubStart(c);
   }
+  if ((b = e.target.closest('[data-wk-hand-over-cancel]'))) {
+    const c = work.hubsByKey.get(b.dataset.wkHandOverCancel);
+    return c && !b.disabled && hubHandOverCancel(c.hub, c.wakeBase);
+  }
   if ((b = e.target.closest('[data-wk-hub]'))) {
     const c = work.hubsByKey.get(b.dataset.wkHub);
     return c && workChooseRow(c);

@@ -41,6 +41,14 @@ fn a_hub_route_names_an_id_and_an_action() {
         Some(("hub-wid-957".into(), HubAction::Restart))
     );
     assert_eq!(
+        route("/api/hubs/hub/hand-over"),
+        Some(("hub".into(), HubAction::HandOver))
+    );
+    assert_eq!(
+        route("/api/hubs/hub-wid-957/hand-over-cancel"),
+        Some(("hub-wid-957".into(), HubAction::HandOverCancel))
+    );
+    assert_eq!(
         route("/api/hubs/a+b/start"),
         Some(("a+b".into(), HubAction::Start))
     );

@@ -3,8 +3,8 @@
 use clap::Parser;
 
 use super::args::{
-    Cli, Commands, EmulatorAction, GateAction, JulesAction, PrAction, ReviewAction, ServerAction,
-    TaskAction, TmuxAction, WatchAction, WorktreeAction,
+    Cli, Commands, EmulatorAction, GateAction, HubNoteAction, JulesAction, PrAction, ReviewAction,
+    ServerAction, TaskAction, TmuxAction, WatchAction, WorktreeAction,
 };
 use super::outbox;
 use crate::transport::cli;
@@ -49,6 +49,7 @@ pub fn run() -> ! {
         Commands::Hub(args) => super::hub(args).map(|_| 0),
         Commands::HubStop(args) => super::hub_stop(args).map(|_| 0),
         Commands::HubClose(args) => super::hub_close(args).map(|_| 0),
+        Commands::HubNote { action } => run_hub_note(action).map(|_| 0),
         Commands::Ide(args) => super::open_ide(args).map(|_| 0),
         Commands::Title(args) => super::set_title(args).map(|_| 0),
         Commands::Notify(args) => super::notify_user(args).map(|_| 0),
@@ -92,6 +93,15 @@ fn run_task(action: &TaskAction) -> Result<i32, String> {
         TaskAction::Checkpoint(args) => super::task_checkpoint_cmd(args),
     }
     .map(|()| 0)
+}
+
+/// The `adj hub-note` verbs.
+fn run_hub_note(action: &HubNoteAction) -> Result<(), String> {
+    match action {
+        HubNoteAction::Write(args) => super::hub_note_write(args),
+        HubNoteAction::Show(args) => super::hub_note_show(args),
+        HubNoteAction::Ack(args) => super::hub_note_ack(args),
+    }
 }
 
 /// The `adj jules` verbs, split out for the same reason `run_task` is.

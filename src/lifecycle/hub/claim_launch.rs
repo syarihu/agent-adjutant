@@ -44,6 +44,21 @@ pub fn claim_launch(ctx: &Context, launch: &Launch) -> Result<Claimed, String> {
     // Where this repository is, for a resident server that may serve its board without
     // being told anything else. Only the address: nothing here needs the server to be up.
     registry::note_board(&ctx.state, &ctx.repo);
+    // What a waiting hub note needs to hear of this start, before the saved session is replaced.
+    // Best effort: it only changes what the next reader is told about the note.
+    let _ = match &launch.resumed {
+        Some(saved) => {
+            registry::mark_hub_note_resumed(&ctx.state, &ctx.repo.slug, &saved.session_id)
+        }
+        None => match registry::hub_session(&ctx.state, &ctx.repo.slug) {
+            Some(previous) => registry::mark_hub_note_fresh_start(
+                &ctx.state,
+                &ctx.repo.slug,
+                &previous.session_id,
+            ),
+            None => Ok(()),
+        },
+    };
     // A hub that cannot be resumed later is still a hub, so failing to write this down is
     // said (the caller says it) and then got past — refusing to start over it would trade a
     // working hub for a convenience.

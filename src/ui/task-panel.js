@@ -736,7 +736,8 @@ const hubPaneOf = (h, s) => nav.pane === 'term' && view !== 'work' && !hubTermWh
 /* The hub's state as the pill says it: [text, class]. */
 function hubStatusOf(h, s) {
   const since = sinceLabel(hubRowOf(h)?.hubLastAlive);
-  return hubRestartPending(h) ? ['再起動しています…', 'pill-neutral']
+  return handOverTurning(h) ? ['引き継いでリセットしています…', 'pill-neutral']
+    : hubRestartPending(h) ? ['再起動しています…', 'pill-neutral']
     : hubStartingNow(h) ? ['起動しています…', 'pill-neutral']
     : !s.present ? [`停止中${since ? ` · ${since}` : ''}`, 'pill-err']
     : s.waiting ? ['入力待ち', 'pill-warn']
@@ -760,6 +761,7 @@ function hubPanelHeadHtml(h, s) {
         <span class="tp-key" title="${esc(h.id)}">hub</span>
         ${origin ? `<span class="origin-chip" title="${esc(nwo)}"><span class="material-symbols-outlined" aria-hidden="true">${h.parent ? 'account_tree' : 'folder'}</span><span>${esc(origin)}</span></span>` : ''}
         <span class="m3-pill ${pillCls}">${esc(pillText)}</span>
+        ${hubHandOverPillHtml(h)}
       </div>
       <h2 class="tp-title">${esc(title)}</h2>
       ${h.titleState ? `<div class="hub-title-tools">${hubTitleMarkHtml(h)}${hubTitleReadButtonHtml(h, hubPanelWakeBase(h))}${hubTitleWhyHtml(h)}</div>` : ''}
@@ -817,6 +819,34 @@ function openIdleWorktree(id) {
 
 /* No maxWorkers means no cap: say so rather than print 「/ null」. */
 const workerSlotsText = w => w.max == null ? `${w.busy || 0} 稼働（上限なし）` : `${w.busy || 0} / ${w.max} 稼働`;
+/* A button of the hand-over in the hub's 詳細, heard by `hubPanelClick`. */
+const handOverPanelButtonHtml = (b, cls) => `<button type="button" class="${cls}" data-tp-hub="${b.act.slice(4)}"${b.disabled ? ' disabled' : ''} title="${esc(b.title)}"><span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">${b.icon}</span><span>${esc(b.label)}</span></button>`;
+
+/* What the コンテキスト line of a running hub carries once its context is nearly full: the suggestion and the button. */
+function handOverSuggestionHtml(h, s) {
+  const percent = s.present ? s.agentSession?.contextPercent : null;
+  const button = percent >= CONTEXT_WARN_PERCENT && !h.handOver?.pending ? hubHandOverButtonOf(h) : null;
+  return button ? ` <span class="tp-muted">新しい会話に移るのがおすすめです</span> ${handOverPanelButtonHtml(button, 'btn-m3-tonal')}` : '';
+}
+
+/* What the last 「引き継いでリセット」 came to when it came to nothing (`handOver.lastFailure`, kept a day), one line per reason with
+   what to do next: the notification that said it may be turned off. */
+const HAND_OVER_FAILURES = {
+  'not-written': '時間内に引き継ぎメモが書かれなかったため、取りやめました。もう一度頼むか、「hub をリセット…」を使ってください',
+  'not-stopped': '時間内に hub を止められなかったため、取りやめました。メモは残っています。もう一度頼めます',
+  'hub-gone': 'hub が先に止まったため、取りやめました。「hub を起動」で起動してください',
+  'other-session': 'hub が別のセッションに変わったため、取りやめました。必要ならもう一度頼んでください',
+  'start-failed': 'hub を止めたあと起動できませんでした。メモは残っています。起動すると新しい hub が読みます。「hub を起動」を押してください',
+};
+function handOverFailureHtml(h) {
+  const failed = h.handOver?.lastFailure;
+  if (!failed) return '';
+  let said = HAND_OVER_FAILURES[failed.why] || '取りやめになりました。hub の状態を確認してください';
+  // The server builds the command, for the hub's own address.
+  if (failed.command) said += `（コマンドなら \`${failed.command}\`）`;
+  return `<div class="tp-muted" role="status">前回の引き継いでリセット（${esc(when(failed.at))}）: ${esc(said)}</div>`;
+}
+
 /* What a hub has in hand, as [[label, value]]: the page's own board is read from its state, another board's from its row in the
    list. */
 function hubCountsOf(h) {
@@ -851,7 +881,7 @@ function hubDetailHtml(h, s, opts = {}) {
   if (pend.length) html += `<div class="m3-filled-card">${secTitle('起動を依頼中')}${pend.map(pendingRowHtml).join('')}</div>`;
 
   const line = other ? [] : (stateNow().tasks || []).filter(t => t.status === 'queued').sort((a, b) => (a.order || 0) - (b.order || 0));
-  html += `<div class="m3-filled-card">${secTitle('いまの状態')}<div class="tp-kvs">${hubCountsOf(h).map(([label, value]) => kv(label, value)).join('')}</div>${agentFactsHtml(s, opts)}</div>`;
+  html += `<div class="m3-filled-card">${secTitle('いまの状態')}<div class="tp-kvs">${hubCountsOf(h).map(([label, value]) => kv(label, value)).join('')}</div>${agentFactsHtml(s, { ...opts, contextExtra: handOverSuggestionHtml(h, s) })}</div>`;
 
   // Only the page's own board has its tasks to name; another board's are read on its own page.
   if (!other) {
@@ -892,6 +922,8 @@ function hubDetailHtml(h, s, opts = {}) {
   const parentOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().hubStart?.available ? NO_START : '');
   const addBtn = (act, icon, label, off, title) =>
     `<button type="button" class="btn-m3-tonal" data-tp-hub="${act}"${off ? ' disabled' : ''} title="${esc(off || title)}"><span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
+  // While a request waits, the button to take it back stands where the one to make it was.
+  const handOver = hubHandOverCancelOf(h) || hubHandOverButtonOf(h);
   html += `<div class="m3-filled-card">${secTitle('操作')}
     <div class="tp-gate-actions">
       <button type="button" class="btn-m3-tonal" data-tp-hub="next" title="adj send --kind next (着手を促す)"><span class="material-symbols-outlined" style="font-size:16px;">bolt</span><span>着手を促す</span></button>
@@ -904,6 +936,9 @@ function hubDetailHtml(h, s, opts = {}) {
       ${h.parent ? '' : addBtn('add-parent-hub', 'account_tree', '親タスクの hub を起動…', parentOff, '親タスクのキーを入れて、その hub を tmux の新しいウィンドウで起動します')}
     </div>
     <button type="button" class="btn-m3-text tp-reset" data-tp-hub="reset"${resetWhy ? ' disabled' : ''} title="${esc(resetWhy || 'hub をリセット：新しい会話で hub を起動し直します（adj hub --new）')}">hub をリセット…</button>
+    ${handOverFailureHtml(h)}
+    ${hubHandOverPillHtml(h)}
+    ${handOver ? handOverPanelButtonHtml(handOver, 'btn-m3-text') : ''}
   </div>`;
   return html;
 }
@@ -996,10 +1031,15 @@ function termBarHtml(s) {
   const last = s.present ? lastOutputText(s) : null;
   const again = panelTerm.term && panelTerm.ended != null && boardTerminalReady(s);
   const reset = hubResetButton(s);
+  const handOver = hubHandOverButton(s);
+  const hub = s.kind === 'hub' ? (state.hubs || []).find(x => x.id === s.id) : null;
+  const cancel = hubHandOverCancelOf(hub);
   return `<span class="m3-pill ${STATE_PILL[st] || 'pill-neutral'}">${esc(STATE_LABEL[st])}</span>`
+    + hubHandOverPillHtml(hub)
     + (last ? `<span class="tp-muted">最後の出力: ${esc(last)}</span>` : '')
     + `<span class="tp-bar-gap"></span>`
     + (reset ? actionButtonHtml(reset) : '')
+    + (cancel ? actionButtonHtml(cancel) : handOver ? actionButtonHtml(handOver) : '')
     + (again ? '<button type="button" class="btn-m3-tonal sess-act" data-tp-reconnect><span class="material-symbols-outlined" aria-hidden="true">sync</span><span>再接続</span></button>' : '')
     + sessionButtons(s).bar.map(b => actionButtonHtml(b)).join('');
 }
@@ -1164,6 +1204,8 @@ function hubPanelClick(e, h) {
       case 'stop': return openHubStopDialog(h.id, 'stop');
       case 'close': return openHubStopDialog(h.id, 'close');
       case 'reset': return openHubStopDialog(h.id, 'reset');
+      case 'hand-over': return !hubAway(h) && hubHandOver(h, hubBaseOf(h));
+      case 'hand-over-cancel': return !hubAway(h) && hubHandOverCancel(h, hubBaseOf(h));
       case 'restart': return openHubStopDialog(h.id, 'restart');
       case 'wake': return wakeHub(h, hubPanelWakeBase(h));
       case 'add-session': return openStartDialog();

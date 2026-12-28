@@ -469,6 +469,11 @@ pub fn state_with(
     let mut hubs =
         crate::mail::all_repo_hubs_among_with(&server.ctx.state, &processes, repo, &linked_paths);
     super::persona::attach_to_hubs(&mut hubs, personas);
+    let hub_ctx = crate::registry::Context {
+        settings: settings.clone(),
+        ..server.ctx.clone()
+    };
+    super::hub_note::attach_to_hubs(&hub_ctx, server.resident, &processes, &mut hubs);
     let slugs: Vec<String> = hubs.iter().map(|h| h.slug.clone()).collect();
     for h in &mut hubs {
         (h.title, h.title_state) =
