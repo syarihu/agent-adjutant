@@ -1526,7 +1526,9 @@ more. If it fails again:
 
 Once you fall back, skip step 0 for that skill or agent for the rest of this task (another one that
 `selfReview` names later is run), and follow the rest of the answer as usual. `message` still names it
-in those rounds: tell the user who really reviews.
+in those rounds: tell the user who really reviews. Where the rest of the answer has you pick a custom
+agent yourself, leave out an agent you have fallen back from; with no other that fits, pick the general
+one.
 Say that the named skill or agent did not review, and why, to the user, in the diff record's `facts`
 and in the PR body's notes.
 
