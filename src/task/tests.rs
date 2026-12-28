@@ -750,6 +750,7 @@ fn none_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
         StopAt::All,
         StopAt::Nothing,
         StopAt::PlanOnly,
+        StopAt::PlanThenRun,
     ] {
         assert_eq!(StopAt::parse(stop_at.as_str()), Ok(stop_at));
         // The record is written with the same word.
@@ -797,6 +798,66 @@ fn plan_only_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
         "{request}"
     );
     assert!(!request.contains("plan approval only"), "{request}");
+}
+
+#[test]
+fn plan_then_run_is_a_stop_point_that_round_trips_and_is_said_in_the_request() {
+    assert_eq!(StopAt::parse("plan-then-run"), Ok(StopAt::PlanThenRun));
+    assert_eq!(StopAt::PlanThenRun.as_str(), "plan-then-run");
+    assert_eq!(
+        serde_json::to_value(StopAt::PlanThenRun).unwrap(),
+        json!("plan-then-run")
+    );
+    assert_eq!(
+        serde_json::from_value::<StopAt>(json!("plan-then-run")).unwrap(),
+        StopAt::PlanThenRun
+    );
+    let mut task = sample();
+    task.stop_at = StopAt::PlanThenRun;
+    let request = render_request(&task);
+    assert!(
+        request.contains("## Stop at       plan-then-run (wait for plan approval, then for nothing: the diff, verify and the PR body are kept as records, and the PR is marked ready unless the task was picked up or its PR taken over)"),
+        "{request}"
+    );
+}
+
+#[test]
+fn plan_then_run_is_refused_with_jules_where_either_half_is_written() {
+    let (_sandbox, ctx) = hub();
+    let new = NewTask {
+        body: "x".to_string(),
+        stop_at: Some(StopAt::PlanThenRun),
+        executor: Executor::Jules,
+        ..NewTask::default()
+    };
+    let Err(err) = create(&ctx, new, false) else {
+        panic!("a task with stop-at plan-then-run and jules was created");
+    };
+    assert!(
+        err.contains("stop-at plan-then-run cannot go with executor jules"),
+        "{err}"
+    );
+    assert!(list(&ctx.state, &ctx.repo.slug).is_empty());
+
+    let mut jules = sample();
+    jules.executor = Executor::Jules;
+    save(&ctx, &jules).unwrap();
+    let patch = TaskPatch {
+        stop_at: Some(StopAt::PlanThenRun),
+        ..TaskPatch::default()
+    };
+    let err = update(&ctx, &jules.id, &patch, false).expect_err("refused");
+    assert!(err.contains("stop-at plan-then-run"), "{err}");
+
+    let mut record = sample();
+    record.id = "plan-then-run-task".to_string();
+    record.stop_at = StopAt::PlanThenRun;
+    save(&ctx, &record).unwrap();
+    let patch = TaskPatch {
+        executor: Some(Executor::Jules),
+        ..TaskPatch::default()
+    };
+    assert!(update(&ctx, &record.id, &patch, false).is_err());
 }
 
 #[test]
@@ -914,7 +975,7 @@ fn a_task_that_names_no_stop_at_takes_the_configured_one() {
 #[test]
 fn a_task_for_jules_falls_back_to_plan_when_the_configured_stop_at_cannot_go_with_it() {
     let (_sandbox, mut ctx) = hub();
-    for configured in ["none", "plan-only"] {
+    for configured in ["none", "plan-only", "plan-then-run"] {
         ctx.settings.stop_at = configured.to_string();
         let created = create(
             &ctx,
@@ -967,7 +1028,7 @@ fn a_configured_stop_at_that_does_not_parse_is_reported_and_the_task_is_still_ma
 }
 
 /// The kernel holds the list of `stopAt` values as text, since it cannot name `StopAt`. The two
-/// must say the same five words.
+/// must say the same six words.
 #[test]
 fn the_configs_stop_at_values_are_the_ones_stop_at_parses() {
     use crate::kernel::config::{DEFAULT_STOP_AT, STOP_AT_VALUES};
@@ -981,6 +1042,7 @@ fn the_configs_stop_at_values_are_the_ones_stop_at_parses() {
         StopAt::All,
         StopAt::Nothing,
         StopAt::PlanOnly,
+        StopAt::PlanThenRun,
     ] {
         assert!(
             STOP_AT_VALUES.contains(&stop_at.as_str()),
@@ -1417,11 +1479,11 @@ fn a_stop_point_left_blank_is_the_default_and_anything_unknown_is_refused() {
     );
     assert_eq!(
         NewTask::from_json(&json!({"stopAt": "verify"})).unwrap_err(),
-        "no such stop point: verify (plan, diff, all, none or plan-only)"
+        "no such stop point: verify (plan, diff, all, none, plan-only or plan-then-run)"
     );
     assert_eq!(
         StopAt::parse("verify").unwrap_err(),
-        "no such stop point: verify (plan, diff, all, none or plan-only)"
+        "no such stop point: verify (plan, diff, all, none, plan-only or plan-then-run)"
     );
     assert_eq!(
         NewTask::from_json(&json!({"stopAt": 1})).unwrap_err(),

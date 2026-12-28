@@ -47,6 +47,14 @@ test('the card says 計画のみ承認 for a task that stops at plan-only, with 
   assert.ok(!html.includes('承認なし'));
 });
 
+test('plan-then-run has words and a pill that say what differs from plan-only: it runs on', () => {
+  assert.equal(STOP_AT['plan-then-run'], '計画の承認後は止まらず進む(差分・動作確認は記録)');
+  const html = stopAtPillHtml({ stopAt: 'plan-then-run' });
+  assert.ok(html.includes('計画後は承認なし'));
+  assert.ok(/title="[^"]*記録[^"]*止まらず進む[^"]*"/.test(html));
+  assert.ok(!html.includes('計画のみ承認'));
+});
+
 test('a plan kept as a record has a neutral summary', () => {
   assert.deepEqual(recordSummary({ kind: 'plan', wait: false }), ['計画(承認なしで進めた)', '']);
 });

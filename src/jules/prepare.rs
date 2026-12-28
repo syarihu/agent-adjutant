@@ -392,7 +392,7 @@ fn prepare_one(
                         executor: task::Executor::Jules,
                         done_when: task::DoneWhen::Pr,
                         // Left to the configured default; `create` takes `plan` where that is
-                        // `none` or `plan-only`, which Jules refuses.
+                        // `none`, `plan-only` or `plan-then-run`, which Jules refuses.
                         stop_at: None,
                         status: Status::Queued,
                         parent,

@@ -249,7 +249,7 @@ fn stop_at_is_settled_the_way_merge_is_against_autopilot() {
         assert_eq!(config["stopAt"], settings.stop_at, "one answer");
         settings.stop_at
     };
-    for value in ["plan", "diff", "all", "none", "plan-only"] {
+    for value in ["plan", "diff", "all", "none", "plan-only", "plan-then-run"] {
         // The repository's own `stopAt` wins over everything.
         assert_eq!(
             stop_at(
@@ -288,6 +288,14 @@ fn stop_at_is_settled_the_way_merge_is_against_autopilot() {
         autopilot_config(json!({}), json!({"autopilot": true, "stopAt": "plan-only"}));
     let config = config.unwrap();
     assert_eq!(config["stopAt"], "plan-only");
+    assert_eq!(config["merge"], "hub");
+    // ... and for `plan-then-run`, which lets that merge happen.
+    let (config, _, _) = autopilot_config(
+        json!({}),
+        json!({"autopilot": true, "stopAt": "plan-then-run"}),
+    );
+    let config = config.unwrap();
+    assert_eq!(config["stopAt"], "plan-then-run");
     assert_eq!(config["merge"], "hub");
 }
 

@@ -544,6 +544,14 @@ fn a_plan_only_task_is_never_merged() {
 }
 
 #[test]
+fn a_plan_then_run_task_is_merged_by_the_hub() {
+    let mut f =
+        Fixture::with_config(r#"{"repos": {"acme/widget": {"merge": "hub", "autopilot": true}}}"#);
+    f.record().stop_at = StopAt::PlanThenRun;
+    assert_eq!(f.run().verdict.as_str(), "merge");
+}
+
+#[test]
 fn a_taken_over_pr_is_never_merged() {
     assert_cleanup(
         |f| {

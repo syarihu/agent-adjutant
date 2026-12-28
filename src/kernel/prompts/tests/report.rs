@@ -190,7 +190,7 @@ fn a_worker_asks_for_a_split_through_the_report_and_never_files() {
     );
 }
 
-/// With `none` / `plan-only` there may be nobody to answer, so a report that asks first stops
+/// With `none` / `plan-only` / `plan-then-run` there may be nobody to answer, so a report that asks first stops
 /// a task that was told to run unattended.
 #[test]
 fn a_bug_report_is_not_asked_about_when_the_task_runs_unattended() {
@@ -202,7 +202,7 @@ fn a_bug_report_is_not_asked_about_when_the_task_runs_unattended() {
     let ask = flow(&between(report, "### 3. ", "### 4. "));
     before(
         &ask,
-        "When the brief's Stop at is `none` or `plan-only`, skip this step",
+        "When the brief's Stop at is `none`, `plan-only` or `plan-then-run`, skip this step",
         "`AskUserQuestion`",
     );
     assert!(ask.contains("leave `## Scope` out"), "{ask}");
