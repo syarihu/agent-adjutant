@@ -481,14 +481,41 @@ fn the_hub_leaves_the_choice_of_a_resume_to_adj_task_start() {
         "{}",
         spawn.text
     );
+    // The one exception: a person asked for another agent, which `adj task start` takes no flag for.
+    let moving = "adj work --worktree '{worktree}' --from-checkpoint --agent '{agent}'";
+    assert!(flow(spawn.text).contains(moving), "{}", spawn.text);
     for s in &sections {
-        let text = flow(s.text);
+        let text = flow(s.text).replace(moving, "");
         assert!(
             !text.contains("work --resume") && !text.contains("--from-checkpoint"),
             "{}: it starts a worker past `adj task start`",
             s.id
         );
     }
+}
+
+/// A running worker is moved from the board, where the person sees what it would cut off.
+#[test]
+fn the_hub_does_not_close_a_running_worker_to_move_it() {
+    let hub = find("adj-hub").unwrap();
+    let (core, sections) = parts(hub);
+    let spawn = flow(
+        sections
+            .iter()
+            .find(|s| s.id == "worker-spawn")
+            .unwrap()
+            .text,
+    );
+    for needed in [
+        "「別のエージェントに引き継ぐ…」",
+        "do not close it on your own",
+        "`--task {task_id}` when it says there is no saved session",
+        "under the rule for `--agent` in §task-record",
+        "the agent on the task's record",
+    ] {
+        assert!(spawn.contains(needed), "worker-spawn lacks {needed:?}");
+    }
+    assert!(flow(core).contains("/ move a worker → §worker-spawn"));
 }
 
 /// A second table of kinds in the hub's core drifts from the index, and a kind missing from

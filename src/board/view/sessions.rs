@@ -1059,30 +1059,128 @@ fn session_checkpoint(
     }
     let slug = crate::kernel::identity::slug_for(&poll.server.ctx.repo.nwo, hub_key);
     poll.with_task(&slug, task_id?, |task_record| {
-        checkpoint_offer(
+        let checkpoint = task_record.checkpoint.as_ref();
+        let worktree = Path::new(worktree);
+        // `present` is true for any live pid; the requests need the worker known to be there.
+        let confirmed = present
+            && crate::lifecycle::worker::worker_confirmed_present_with(
+                poll.listing.processes,
+                record,
+            );
+        let has_row = agent_session
+            .and_then(|row| row.session_id.as_deref())
+            .is_some_and(|id| !id.is_empty());
+        // The session is started again from the saved one's hub, task and model: with none
+        // saved, closing would lose the conversation with no way back from the note.
+        let has_saved_task = task_id.is_some_and(|id| {
+            crate::lifecycle::worker::saved_session_fits_records(saved_session, record, id)
+        });
+        // A file that is there and cannot be read is not "none": the move itself refuses it.
+        let unreadable = saved_session.is_none()
+            && matches!(
+                crate::registry::worker_session_recorded(worktree),
+                crate::registry::Recorded::Unreadable
+            );
+        // The session a move follows is read from the worker's record, else the saved one.
+        let names_task = !unreadable
+            && match record {
+                crate::registry::Recorded::Found(record) => record.task.as_deref() == task_id,
+                crate::registry::Recorded::Absent => {
+                    saved_session.is_some_and(|saved| saved.task.as_deref() == task_id)
+                }
+                crate::registry::Recorded::Unreadable => false,
+            };
+        let can_close = board::checkpoint_close_refusal(poll.settings).is_none();
+        let can_start = board::checkpoint_start_refusal(poll.settings).is_none();
+        let offer = checkpoint_offer(
             poll.server.resident,
-            task_record.checkpoint.as_ref(),
-            Path::new(worktree),
+            checkpoint,
+            worktree,
             present,
-            // `present` is true for any live pid; the request needs the worker known to be there.
-            present
-                && crate::lifecycle::worker::worker_confirmed_present_with(
-                    poll.listing.processes,
-                    record,
+            confirmed,
+            has_row,
+            has_saved_task,
+            can_close,
+            can_start,
+        );
+        let moves = move_offer(
+            checkpoint,
+            worktree,
+            MoveFacts {
+                present,
+                confirmed_present: confirmed,
+                has_row,
+                names_task,
+                // Without a saved session the new one starts from the worker's record; one that
+                // names another task does not do.
+                saved_fits: saved_session.is_none() || has_saved_task,
+                finished: matches!(
+                    task_record.status,
+                    task::Status::Done | task::Status::Cancelled
                 ),
-            agent_session
-                .and_then(|row| row.session_id.as_deref())
-                .is_some_and(|id| !id.is_empty()),
-            // The session is started again from the saved one's hub, task and model: with none
-            // saved, closing would lose the conversation with no way back from the note.
-            task_id.is_some_and(|id| {
-                crate::lifecycle::worker::saved_session_fits_records(saved_session, record, id)
+                can_close,
+                can_start,
+            },
+        );
+        match offer {
+            None if !moves.can_move && !moves.can_save_and_move => None,
+            offer => Some(board::SessionCheckpoint {
+                has_note: moves.has_note,
+                can_move: moves.can_move,
+                can_save_and_move: moves.can_save_and_move,
+                next_agent: moves.next_agent,
+                current_agent: match record {
+                    crate::registry::Recorded::Found(record) => record.agent_name(),
+                    _ => saved_session.and_then(|saved| saved.agent_name()),
+                }
+                .map(str::to_string),
+                ..offer.unwrap_or_default()
             }),
-            board::checkpoint_close_refusal(poll.settings).is_none(),
-            board::checkpoint_start_refusal(poll.settings).is_none(),
-        )
+        }
     })
     .flatten()
+}
+
+/// What `move_offer` decides from, beside the task's checkpoint.
+#[derive(Debug, Clone, Copy)]
+struct MoveFacts {
+    present: bool,
+    confirmed_present: bool,
+    has_row: bool,
+    /// The worker's record, or with none the saved session, is on this task.
+    names_task: bool,
+    /// The saved session is this worker's, or there is none.
+    saved_fits: bool,
+    finished: bool,
+    can_close: bool,
+    can_start: bool,
+}
+
+/// What the page may offer for moving the session to another agent; only the move fields are set.
+fn move_offer(
+    checkpoint: Option<&task::Checkpoint>,
+    worktree: &Path,
+    facts: MoveFacts,
+) -> board::SessionCheckpoint {
+    let startable = !facts.finished && facts.names_task && facts.can_start;
+    let closable = facts.present && facts.confirmed_present && facts.can_close;
+    let pending = checkpoint.is_some_and(task::Checkpoint::is_pending);
+    board::SessionCheckpoint {
+        can_move: startable && (closable || !facts.present),
+        can_save_and_move: startable
+            && closable
+            && facts.has_row
+            && facts.saved_fits
+            && !pending
+            && !checkpoint.is_some_and(|cp| cp.blocks(worktree)),
+        has_note: checkpoint.is_some_and(|cp| {
+            cp.written_at.is_some() && cp.is_for(worktree) && (cp.is_unused() || cp.is_pending())
+        }),
+        next_agent: checkpoint
+            .filter(|cp| cp.is_pending() && cp.is_for(worktree))
+            .and_then(|cp| cp.next_agent.clone()),
+        ..Default::default()
+    }
 }
 
 /// The decision itself, from the facts: the checkpoint on the task's record, whether the worker
@@ -1124,6 +1222,7 @@ fn checkpoint_offer(
             && has_saved_task
             && here
             && checkpoint.is_some_and(|cp| cp.is_unused()),
+        ..Default::default()
     };
     (offer.can_request || offer.pending || offer.can_start).then_some(offer)
 }
@@ -1824,6 +1923,129 @@ mod tests {
     }
 
     #[test]
+    fn a_move_is_offered_only_where_it_can_follow() {
+        let wt_tmp = tempfile::tempdir().unwrap();
+        let wt = wt_tmp.path();
+        let running = MoveFacts {
+            present: true,
+            confirmed_present: true,
+            has_row: true,
+            names_task: true,
+            saved_fits: true,
+            finished: false,
+            can_close: true,
+            can_start: true,
+        };
+        let pending = task::Checkpoint {
+            worktree: Some(wt.to_string_lossy().to_string()),
+            next_agent: Some("codex".to_string()),
+            ..cp(true, false, false)
+        };
+        let offer = |checkpoint: Option<&task::Checkpoint>, facts| {
+            let offer = move_offer(checkpoint, wt, facts);
+            (offer.can_move, offer.can_save_and_move)
+        };
+        let stopped = MoveFacts {
+            present: false,
+            confirmed_present: false,
+            has_row: false,
+            ..running
+        };
+        for (facts, expected) in [
+            (running, (true, true)),
+            (stopped, (true, false)),
+            (
+                MoveFacts {
+                    confirmed_present: false,
+                    ..running
+                },
+                (false, false),
+            ),
+            (
+                MoveFacts {
+                    has_row: false,
+                    ..running
+                },
+                (true, false),
+            ),
+            (
+                MoveFacts {
+                    saved_fits: false,
+                    ..running
+                },
+                (true, false),
+            ),
+            (
+                MoveFacts {
+                    names_task: false,
+                    ..running
+                },
+                (false, false),
+            ),
+            (
+                MoveFacts {
+                    finished: true,
+                    ..running
+                },
+                (false, false),
+            ),
+            (
+                MoveFacts {
+                    can_close: false,
+                    ..running
+                },
+                (false, false),
+            ),
+            (
+                MoveFacts {
+                    can_close: false,
+                    ..stopped
+                },
+                (true, false),
+            ),
+            (
+                MoveFacts {
+                    can_start: false,
+                    ..running
+                },
+                (false, false),
+            ),
+        ] {
+            assert_eq!(offer(None, facts), expected, "{facts:?}");
+        }
+        // A request already pending says who follows, and is not made again.
+        assert_eq!(offer(Some(&pending), running), (true, false));
+        assert_eq!(
+            move_offer(Some(&pending), wt, running)
+                .next_agent
+                .as_deref(),
+            Some("codex")
+        );
+        assert_eq!(move_offer(None, wt, running).next_agent, None);
+        // A note a move would start from: written here and not used, whatever can be started.
+        let noted = |checkpoint: task::Checkpoint| {
+            let here = task::Checkpoint {
+                worktree: Some(wt.to_string_lossy().to_string()),
+                ..checkpoint
+            };
+            let facts = MoveFacts {
+                can_start: false,
+                names_task: false,
+                ..stopped
+            };
+            move_offer(Some(&here), wt, facts).has_note
+        };
+        assert!(noted(cp(true, true, true)));
+        assert!(noted(cp(true, true, false)));
+        assert!(!noted(cp(true, false, false)));
+        assert!(!noted(task::Checkpoint {
+            used_at: Some("20260101T000300Z".to_string()),
+            ..cp(true, true, true)
+        }));
+        assert!(!move_offer(Some(&cp(true, true, true)), wt, stopped).has_note);
+    }
+
+    #[test]
     fn session_checkpoint_uses_poll_processes_and_passed_records() {
         let f = checkpoint_fixture(None);
         let wt_str = f.wt.path().to_string_lossy().to_string();
@@ -1949,25 +2171,96 @@ mod tests {
             )
             .is_none()
         );
-        assert!(ask(&matching, crate::registry::Recorded::Found(&record), None).is_none());
-        let wrong_task = saved_session(Some("other-task"), None);
-        assert!(
-            ask(
+        // Without a saved session that fits, only a move is offered: it goes by the worker's record.
+        let without = ask(&matching, crate::registry::Recorded::Found(&record), None).unwrap();
+        assert!(!without.can_request && !without.can_start);
+        assert!(without.can_move && without.can_save_and_move);
+        for saved in [
+            saved_session(Some("other-task"), None),
+            saved_session(Some(&f.task_id), Some("other-hub")),
+        ] {
+            let offer = ask(
                 &matching,
                 crate::registry::Recorded::Found(&record),
-                Some(&wrong_task)
+                Some(&saved),
             )
-            .is_none()
-        );
-        let wrong_hub = saved_session(Some(&f.task_id), Some("other-hub"));
-        assert!(
-            ask(
-                &matching,
-                crate::registry::Recorded::Found(&record),
-                Some(&wrong_hub)
+            .unwrap();
+            assert!(!offer.can_request && !offer.can_save_and_move);
+            assert!(offer.can_move);
+        }
+    }
+
+    #[test]
+    fn a_pending_move_says_which_agent_follows_and_a_finished_task_offers_none() {
+        let f = checkpoint_fixture(None);
+        let wt_str = f.wt.path().to_string_lossy().to_string();
+        let ctx = &f.server.ctx;
+        task::begin_checkpoint_moving(ctx, &f.task_id, "s", &wt_str, Some("codex")).unwrap();
+        let processes = crate::registry::ProcessTable::fixed(None);
+        let saved = saved_session(Some(&f.task_id), None);
+        let offer = || {
+            session_checkpoint(
+                &poll_with(&f, &processes),
+                &wt_str,
+                Some(&f.task_id),
+                None,
+                false,
+                crate::registry::Recorded::Absent,
+                Some(&saved),
+                None,
             )
-            .is_none()
+        };
+        let asked = offer().unwrap();
+        assert_eq!(asked.next_agent.as_deref(), Some("codex"));
+        assert_eq!(asked.current_agent, None);
+        let mut named = saved.clone();
+        named
+            .other
+            .insert("agentName".to_string(), serde_json::json!("mine"));
+        let offered = session_checkpoint(
+            &poll_with(&f, &processes),
+            &wt_str,
+            Some(&f.task_id),
+            None,
+            false,
+            crate::registry::Recorded::Absent,
+            Some(&named),
+            None,
         );
+        assert_eq!(offered.unwrap().current_agent.as_deref(), Some("mine"));
+        assert!(asked.pending && asked.can_move && !asked.can_save_and_move);
+        let json = serde_json::to_value(&asked).unwrap();
+        assert_eq!(json["canMove"], true);
+        assert_eq!(json["canSaveAndMove"], false);
+        assert_eq!(json["nextAgent"], "codex");
+        let patch = task::TaskPatch {
+            status: Some(task::Status::Done),
+            ..task::TaskPatch::default()
+        };
+        task::update(ctx, &f.task_id, &patch, false).unwrap();
+        assert!(!offer().unwrap().can_move);
+    }
+
+    #[test]
+    fn a_saved_session_that_cannot_be_read_offers_no_move() {
+        let f = checkpoint_fixture(None);
+        let wt_str = f.wt.path().to_string_lossy().to_string();
+        let claude_dir = f.wt.path().join(".claude");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        std::fs::write(claude_dir.join("adjutant-session.json"), "{broken").unwrap();
+        let processes = crate::registry::ProcessTable::fixed(None);
+        let record = worker_record(999_999, None, None);
+        let offer = session_checkpoint(
+            &poll_with(&f, &processes),
+            &wt_str,
+            Some(&f.task_id),
+            None,
+            false,
+            crate::registry::Recorded::Found(&record),
+            None,
+            None,
+        );
+        assert!(offer.is_none(), "{offer:?}");
     }
 
     #[test]

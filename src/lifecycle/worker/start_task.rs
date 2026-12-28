@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::request_checkpoint::{Presence, presence};
 use super::resume::{CheckpointNotMarked, Started, resume_worker, worker_worktree};
 use super::start::{HandOver, HandedOver, StartRequest, start_and_hand_over};
-use super::start_from_checkpoint::checkpoint_start;
+use super::start_from_checkpoint::{CheckpointStart, checkpoint_start_as};
 use crate::infra::paths::{absolute, same_path};
 use crate::infra::terminal::Performed;
 use crate::kernel::runner::AgentCommand;
@@ -151,6 +151,9 @@ fn decide(ctx: &Context, request: &StartTaskRequest) -> Result<Decision, String>
         .filter(|w| !w.trim().is_empty())
         .or(record.worktree.as_deref())
         .filter(|w| !w.trim().is_empty())
+        // A move names the worktree it was decided for.
+        .or(record.moving.as_ref().map(|m| m.worktree.as_str()))
+        .filter(|w| !w.trim().is_empty())
         .ok_or_else(|| format!("task {id} has no worktree on its record; pass --worktree"))?;
     let worktree = worker_worktree(Some(worktree))?;
     check_worktree_root(&worktree)?;
@@ -162,10 +165,12 @@ fn decide(ctx: &Context, request: &StartTaskRequest) -> Result<Decision, String>
             worktree.display()
         ));
     }
+    // A move not yet carried out goes the same way as a note not yet used.
     let from_checkpoint = record
         .checkpoint
         .as_ref()
-        .is_some_and(|cp| cp.is_unused() && cp.is_for(&worktree));
+        .is_some_and(|cp| cp.is_unused() && cp.is_for(&worktree))
+        || record.moving.as_ref().is_some_and(|m| m.is_for(&worktree));
     // Read before the note is cleared, which is where a resume is recorded.
     let continues = record.hold().is_some_and(|held| held.resume)
         || matches!(record.status, Status::Dispatched | Status::Pr);
@@ -179,7 +184,8 @@ fn decide(ctx: &Context, request: &StartTaskRequest) -> Result<Decision, String>
                 );
             }
         }
-        checkpoint_way(ctx, id, &worktree)
+        let moving = record.moving.as_ref().is_some_and(|m| m.is_for(&worktree));
+        checkpoint_way(ctx, id, &worktree, moving)
     } else {
         check_no_other_worker(ctx, id, &worktree)?;
         match continues {
@@ -479,7 +485,7 @@ fn resume_way(ctx: &Context, id: &str, worktree: &Path) -> Way {
 
 /// The start from the saved state takes its hub and task from the saved session, so it has to
 /// be this task's.
-fn checkpoint_way(ctx: &Context, id: &str, worktree: &Path) -> Way {
+fn checkpoint_way(ctx: &Context, id: &str, worktree: &Path, moving: bool) -> Way {
     let fails = |why| Way::Fails(StartMode::FromCheckpoint, why);
     match registry::worker_session_recorded(worktree) {
         Recorded::Found(saved)
@@ -496,14 +502,15 @@ fn checkpoint_way(ctx: &Context, id: &str, worktree: &Path) -> Way {
                 Err(why) => fails(why),
             }
         }
+        // A move names its task and worktree itself.
+        Recorded::Found(_) if moving => Way::Checkpoint(Box::new(ctx.clone())),
         Recorded::Found(_) => fails(format!(
             "the saved session in {} is not this task's, so its saved state cannot be started from",
             worktree.display()
         )),
-        Recorded::Absent => fails(format!(
-            "no saved worker session in {} to start from the saved state with",
-            worktree.display()
-        )),
+        // None saved (a runner that records none): the start goes by the worker record or the
+        // task's own.
+        Recorded::Absent => Way::Checkpoint(Box::new(ctx.clone())),
         Recorded::Unreadable => fails(unreadable_session(worktree)),
     }
 }
@@ -519,6 +526,7 @@ fn launch(
     let not_handed = |started| HandedOver {
         started,
         log_warning: None,
+        began: true,
         command: None,
     };
     match way {
@@ -558,7 +566,15 @@ fn launch(
             )
             .map(not_handed)
         }
-        Way::Checkpoint(of_hub) => checkpoint_start(of_hub, &path, dry_run),
+        Way::Checkpoint(of_hub) => checkpoint_start_as(
+            of_hub,
+            &path,
+            &CheckpointStart {
+                agent: None,
+                task: Some(&request.id),
+                dry_run,
+            },
+        ),
         Way::Fails(_, why) => Err(why.clone()),
     }
 }

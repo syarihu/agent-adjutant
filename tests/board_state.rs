@@ -481,6 +481,15 @@ fn expected_sessions() -> Value {
         "conversation": "sid-wid-1",
         "hub": "hub",
         "id": "worker-wid-1",
+        "checkpoint": {
+          "canMove": true,
+          "canRequest": false,
+          "canSaveAndMove": false,
+          "canStart": false,
+          "hasNote": false,
+          "pending": false,
+          "written": false
+        },
         "kind": "worker",
         "phase": "review",
         "phaseAt": 1790051400,
@@ -543,6 +552,15 @@ fn expected_sessions() -> Value {
         "conversation": "sid-main",
         "hub": "hub",
         "id": "worker-main",
+        "checkpoint": {
+          "canMove": true,
+          "canRequest": false,
+          "canSaveAndMove": false,
+          "canStart": false,
+          "hasNote": false,
+          "pending": false,
+          "written": false
+        },
         "kind": "worker",
         "present": false,
         "stale": false,
@@ -826,6 +844,15 @@ fn expected_work_rows() -> Value {
           "conversation": "sid-wid-1",
           "hub": "hub",
           "id": "worker-wid-1",
+          "checkpoint": {
+            "canMove": true,
+            "canRequest": false,
+            "canSaveAndMove": false,
+            "canStart": false,
+            "hasNote": false,
+            "pending": false,
+            "written": false
+          },
           "kind": "worker",
           "phase": "review",
           "phaseAt": 1790051400,
@@ -898,6 +925,15 @@ fn expected_work_rows() -> Value {
           "conversation": "sid-main",
           "hub": "hub",
           "id": "worker-main",
+          "checkpoint": {
+            "canMove": true,
+            "canRequest": false,
+            "canSaveAndMove": false,
+            "canStart": false,
+            "hasNote": false,
+            "pending": false,
+            "written": false
+          },
           "kind": "worker",
           "present": false,
           "stale": false,

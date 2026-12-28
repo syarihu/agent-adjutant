@@ -47,6 +47,9 @@ pub struct HandedOver {
     pub started: Started,
     /// Why the hand-over is not in the chat view's log, though the worker was started.
     pub log_warning: Option<String>,
+    /// Whether the tab began a worker: `false` when none was opened, or its process found one
+    /// already running and exited at once.
+    pub began: bool,
     /// The agent command a fresh start or one from the saved state is for, so that what is
     /// checked afterwards is about it; `None` for a resume.
     pub command: Option<AgentCommand>,
@@ -69,6 +72,30 @@ pub fn start_and_hand_over(
     ctx: &Context,
     request: &StartRequest,
     dry_run: bool,
+) -> Result<HandedOver, String> {
+    hand_over(ctx, request, dry_run, Slot::Claim)
+}
+
+/// `start_and_hand_over`, in the slot the caller has already claimed for the worktree. A failure
+/// before the tab opens leaves the slot with the caller.
+pub(super) fn start_in_held_slot(
+    ctx: &Context,
+    request: &StartRequest,
+) -> Result<HandedOver, String> {
+    hand_over(ctx, request, false, Slot::Held)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Claim,
+    Held,
+}
+
+fn hand_over(
+    ctx: &Context,
+    request: &StartRequest,
+    dry_run: bool,
+    slot: Slot,
 ) -> Result<HandedOver, String> {
     let task_id = request.task.as_deref();
     let asked = named(request.agent.as_deref());
@@ -99,12 +126,7 @@ pub fn start_and_hand_over(
     // A blank model means none was chosen: nothing is checked or forwarded.
     let model = request.model.as_deref().filter(|m| !m.trim().is_empty());
     if let Some(m) = model {
-        runner::check_model(m)?;
-        let agent = agents::role_agent(&settings, Role::Worker);
-        let command = agents::start_command(&settings, Role::Worker, agent)?;
-        if let runner::ModelSlot::Refused(reason) = command.model_slot() {
-            return Err(format!("{} {reason}", command.key));
-        }
+        check_start_model(&settings, m)?;
     }
     let prompt = request
         .prompt
@@ -124,10 +146,13 @@ pub fn start_and_hand_over(
     let worktree = super::worker_worktree(Some(&request.worktree))?
         .to_string_lossy()
         .to_string();
-    if let Some(refusal) = claim_worker_slot(ctx, std::path::Path::new(&worktree), dry_run)? {
+    if slot == Slot::Claim
+        && let Some(refusal) = claim_worker_slot(ctx, std::path::Path::new(&worktree), dry_run)?
+    {
         return Ok(HandedOver {
             started: Started::Full(refusal),
             log_warning: None,
+            began: false,
             command,
         });
     }
@@ -174,11 +199,20 @@ pub fn start_and_hand_over(
         }
     }
     let name_it = title_command(&ctx.settings, title);
-    let to_use = super::start_from_checkpoint::checkpoint_to_use(
-        ctx,
-        std::path::Path::new(&worktree),
-        dry_run,
-    );
+    // A start in a held slot takes over a known task, which the saved session may not name.
+    let to_use = match (slot, task_id) {
+        (Slot::Held, Some(task)) => super::start_from_checkpoint::unused_checkpoint_on(
+            ctx,
+            task,
+            std::path::Path::new(&worktree),
+        ),
+        _ => super::start_from_checkpoint::checkpoint_to_use(
+            ctx,
+            std::path::Path::new(&worktree),
+            task_id,
+            dry_run,
+        ),
+    };
     // Before the tab opens, so what the worker says is never dated before the hand-over.
     let handed_at = crate::infra::clock::now_secs();
     let opened = open_worker_tab(
@@ -213,8 +247,20 @@ pub fn start_and_hand_over(
     Ok(HandedOver {
         started: Started::Opened(opened.done, unmarked),
         log_warning,
+        began: opened.started,
         command,
     })
+}
+
+/// Refuse a model the worker's agent under `settings` cannot be started with.
+pub(super) fn check_start_model(settings: &Settings, model: &str) -> Result<(), String> {
+    runner::check_model(model)?;
+    let agent = agents::role_agent(settings, Role::Worker);
+    let command = agents::start_command(settings, Role::Worker, agent)?;
+    match command.model_slot() {
+        runner::ModelSlot::Refused(reason) => Err(format!("{} {reason}", command.key)),
+        _ => Ok(()),
+    }
 }
 
 /// A name as given: blank is none.

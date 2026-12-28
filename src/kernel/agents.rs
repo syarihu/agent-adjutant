@@ -228,6 +228,44 @@ pub fn worker_start_refusal(settings: &Settings) -> Result<(), String> {
     role_refusal(settings, RoleKey::SelfReview)
 }
 
+/// What a command and `agentEnv` show of whether the command's program is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramThere {
+    Yes(String),
+    No(String),
+    /// A bare name run with a PATH of its own.
+    OwnPath(String),
+    /// Not one plain command, or a relative path, which names a file from the worktree.
+    Unknown,
+}
+
+pub fn program_there(
+    template: &str,
+    agent_env: &[(String, String)],
+    on_path: &dyn Fn(&str) -> bool,
+) -> ProgramThere {
+    let Some(plain) = runner::plain_program(template) else {
+        return ProgramThere::Unknown;
+    };
+    let word = plain.program;
+    let there = if !word.contains('/') {
+        if plain.assigned.iter().any(|name| name == "PATH")
+            || agent_env.iter().any(|(name, _)| name == "PATH")
+        {
+            return ProgramThere::OwnPath(word);
+        }
+        on_path(&word)
+    } else if std::path::Path::new(&word).is_absolute() {
+        crate::infra::shell::is_executable_file(std::path::Path::new(&word))
+    } else {
+        return ProgramThere::Unknown;
+    };
+    match there {
+        true => ProgramThere::Yes(word),
+        false => ProgramThere::No(word),
+    }
+}
+
 /// The entry of `name`, or why there is none.
 pub fn lookup<'a>(settings: &'a Settings, name: &str) -> Result<&'a AgentDef, String> {
     settings.agents.get(name).ok_or_else(|| {

@@ -1305,3 +1305,147 @@ fn a_worktree_git_cannot_read_is_a_reason_of_its_own() {
     assert!(answer["git"].is_null(), "{answer}");
     assert!(worktree.is_dir());
 }
+
+#[test]
+fn a_move_to_another_agent_is_refused_before_anything_is_written() {
+    let fixture = Fixture::new(QUIET);
+    resume_config(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    let running = Sleeper::new();
+    let resident = resident_with_tmux(&fixture, &tmux, Some(running.pid()));
+    let task = made_task(
+        &resident,
+        serde_json::json!({"title": "Retry the upload", "status": "dispatched", "handOver": false}),
+    );
+    let task_id = task["id"].as_str().unwrap();
+    let worktree = session_worktree(&fixture, "live", None, Some(task_id), running.pid());
+    session_worktree(&fixture, "ended", None, Some(task_id), dead_pid());
+    worker_pane(&tmux, running.pid(), "live");
+    let refused = |session: &str, body: &str, expected: &str| {
+        let url = sessions_url(&format!("/{session}/move-agent"));
+        let (status, answer) = resident.post(&url, body);
+        assert_eq!(status, 400, "{answer}");
+        assert!(answer.contains(expected), "{expected}: {answer}");
+        assert!(!tmux.logged().contains("kill-window"), "{}", tmux.logged());
+        assert!(!worktree.join(".claude/adjutant-outbox.md").exists());
+    };
+
+    refused("hub", r#"{"agent": "codex"}"#, "only a worker");
+    refused(
+        "worker-ended",
+        r#"{"agent": "codex", "save": true}"#,
+        "not running",
+    );
+    for save in [false, true] {
+        let body = serde_json::json!({"agent": "nope", "save": save}).to_string();
+        refused("worker-live", &body, "nope is not an agent");
+    }
+    let marker = worktree
+        .join(".claude")
+        .join("adjutant-worker-starting.json");
+    std::fs::write(
+        &marker,
+        serde_json::json!({"at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()})
+        .to_string(),
+    )
+    .unwrap();
+    refused("worker-live", r#"{"agent": "codex"}"#, "starting");
+}
+
+/// A tab whose process found a worker there exits at once with status 0: a move that opened it has
+/// not happened, whichever way it was asked for.
+#[test]
+fn a_move_whose_tab_began_nothing_is_kept_as_failed_on_every_route() {
+    let fixture = Fixture::new(QUIET);
+    resume_config(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    std::fs::write(format!("{}.exit0", tmux.log.display()), "").unwrap();
+    let resident = resident_with_tmux(&fixture, &tmux, None);
+    let task = made_task(
+        &resident,
+        serde_json::json!({"title": "Retry the upload", "status": "dispatched", "handOver": false}),
+    );
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let worktree = session_worktree(&fixture, "ended", None, Some(&task_id), dead_pid());
+    let record = fixture
+        .state
+        .join("tasks")
+        .join(SLUG)
+        .join(format!("{task_id}.json"));
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap()
+    };
+    let failed = |route: &str, said: &str| {
+        let record = read();
+        assert!(said.contains("exited at once"), "{route}: {said}");
+        assert!(
+            record["moving"]["failed"]
+                .as_str()
+                .is_some_and(|why| why.contains("exited at once")),
+            "{route}: {record}"
+        );
+        assert!(record["moving"]["closingAt"].is_null(), "{route}: {record}");
+    };
+
+    let (status, body) = resident.post(
+        &sessions_url("/worker-ended/move-agent"),
+        r#"{"agent": "codex"}"#,
+    );
+    assert_eq!(status, 400, "{body}");
+    failed("board", &body);
+
+    let path = tmux.path();
+    let cli = |args: &[&str]| {
+        let out = fixture
+            .command(args)
+            .env("PATH", &path)
+            .env("FAKE_TMUX_LOG", &tmux.log)
+            .env("FAKE_TMUX_PANES", &tmux.panes)
+            .env("FAKE_TMUX_CLIENTS", &tmux.clients)
+            .env("FAKE_TMUX_HOME", &tmux.home)
+            .env("FAKE_TMUX_SCREEN", &tmux.screen)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+    let worktree_text = worktree.to_str().unwrap();
+    let said = cli(&[
+        "work",
+        "--worktree",
+        worktree_text,
+        "--from-checkpoint",
+        "--agent",
+        "codex",
+    ]);
+    failed("work --from-checkpoint", &said);
+    let said = cli(&[
+        "task",
+        "start",
+        "--id",
+        &task_id,
+        "--worktree",
+        worktree_text,
+    ]);
+    failed("task start", &said);
+
+    // Cut off between the close and the start: the resident's job finishes it as it comes up.
+    drop(resident);
+    let mut cut_off = read();
+    cut_off["moving"]["closingAt"] = serde_json::json!("20200101T000000Z");
+    cut_off["moving"]["failed"] = serde_json::Value::Null;
+    std::fs::write(&record, cut_off.to_string()).unwrap();
+    let _resident = resident_with_tmux(&fixture, &tmux, None);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while read()["moving"]["failed"].is_null() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    failed("job", &read()["moving"].to_string());
+}

@@ -575,16 +575,19 @@ pub(crate) struct WorkArgs {
     pub(crate) resume: bool,
     /// Start a new conversation from the state the last session saved into its task record (the
     /// brief, .claude/adjutant-checkpoint.md and the outbox), not the old conversation. The hub,
-    /// task, title and model are the saved session's
-    #[arg(long, conflicts_with_all = ["resume", "prompt", "task", "title", "model", "hub"])]
+    /// task and title are the previous session's, and its model while the agent stays the same; --task and --hub name them for a
+    /// worktree that has neither a worker record nor a saved session. With --agent the task moves
+    /// to that agent, with a note or without one. A running worker is refused
+    #[arg(long, conflicts_with_all = ["resume", "prompt", "title", "model", "chat_line"])]
     pub(crate) from_checkpoint: bool,
     /// The model the worker's agent runs on: {model} in agentRunner / agentResumeRunner, or --model
     /// added to a claude runner without it (with --resume: default the model the session was started with)
     #[arg(long, value_name = "MODEL")]
     pub(crate) model: Option<String>,
     /// The agent this one start runs on, by its name in agents (default: the one on the task's
-    /// record, else what is configured). Not written to the task's record
-    #[arg(long, value_name = "NAME", conflicts_with_all = ["resume", "from_checkpoint"])]
+    /// record, else what is configured). Not written to the task's record, except with
+    /// --from-checkpoint, which moves the task to it
+    #[arg(long, value_name = "NAME", conflicts_with = "resume")]
     pub(crate) agent: Option<String>,
     #[arg(long)]
     pub(crate) dry_run: bool,

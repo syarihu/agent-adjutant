@@ -206,6 +206,7 @@ fn open_resume(
     let to_use = super::start_from_checkpoint::checkpoint_to_use(
         ctx,
         std::path::Path::new(&worktree),
+        task,
         dry_run,
     );
     let opened = open_worker_tab(

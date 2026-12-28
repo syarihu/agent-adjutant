@@ -6,9 +6,9 @@ use crate::kernel::config::Settings;
 use crate::kernel::runner::AgentCommand;
 use crate::lifecycle::resume_command_for;
 use crate::lifecycle::worker::{
-    HandOver, Planned, SessionNote, StartRequest, Started, WorkerRequest, checkpoint_start,
-    exec_launch, focus_worker, plan_launch, register_launch, resume_worker, saved_worker_session,
-    start_and_hand_over, unused_checkpoint, worker_worktree,
+    CheckpointStart, HandOver, Planned, SessionNote, StartRequest, Started, WorkerRequest,
+    checkpoint_hub, checkpoint_start_as, exec_launch, focus_worker, plan_launch, register_launch,
+    resume_worker, start_and_hand_over, unused_checkpoint, worker_worktree,
 };
 use crate::lifecycle::{Hooks, title_command};
 use crate::transport::wording::agent_start_lines;
@@ -50,7 +50,7 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
     let repo_arg = args.repo.as_deref();
     let hub_arg = args.hub.as_deref();
     if args.from_checkpoint {
-        return work_from_checkpoint(repo_arg, &args.worktree, args.dry_run);
+        return work_from_checkpoint(args);
     }
     if args.resume {
         return work_resumed(
@@ -160,16 +160,34 @@ fn unused_checkpoint_of(repo_arg: Option<&str>, worktree: &str) -> Option<String
 
 /// Open a tab that starts a new conversation in `worktree` from the state its last session saved.
 ///
-/// Like a resume the worker goes back under the hub that dispatched the saved session, which is
-/// not this caller's.
-fn work_from_checkpoint(
-    repo_arg: Option<&str>,
-    worktree: &str,
-    dry_run: bool,
-) -> Result<i32, String> {
-    let saved = saved_worker_session(&worker_worktree(Some(worktree))?)?;
-    let ctx = registry::context_of(identity::resolve(repo_arg, saved.hub.as_deref())?)?;
-    let handed = checkpoint_start(&ctx, worktree, dry_run)?;
+/// Like a resume the worker goes back under the hub that dispatched the previous session, which
+/// is not this caller's.
+fn work_from_checkpoint(args: &WorkArgs) -> Result<i32, String> {
+    let worktree = args.worktree.as_str();
+    let dry_run = args.dry_run;
+    let hub = match checkpoint_hub(&worker_worktree(Some(worktree))?) {
+        Some(hub) => {
+            if args.task.is_some() || args.hub.is_some() {
+                return Err(
+                    "--task and --hub are for a worktree with neither a saved session nor a \
+                     worker record; this one has one, which names them"
+                        .to_string(),
+                );
+            }
+            hub
+        }
+        None => args.hub.clone(),
+    };
+    let ctx = registry::context_of(identity::resolve(args.repo.as_deref(), hub.as_deref())?)?;
+    let handed = checkpoint_start_as(
+        &ctx,
+        worktree,
+        &CheckpointStart {
+            agent: args.agent.as_deref(),
+            task: args.task.as_deref(),
+            dry_run,
+        },
+    )?;
     match handed.started {
         Started::Full(refusal) => {
             eprintln!("adjutant: {refusal}");
@@ -345,6 +363,9 @@ pub fn worker(args: &WorkerArgs) -> Result<(), String> {
         return Ok(());
     }
     let registered = register_launch(&launch).map_err(give_back)?;
+    if let Some(e) = registered.record {
+        eprintln!("adjutant: {e}; the task record may not say this worker started");
+    }
     if let Some(e) = registered.persona {
         eprintln!("adjutant: {e}; this worker has no persona for now");
     }

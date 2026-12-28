@@ -180,11 +180,23 @@ fn refusal_of(cp: &Checkpoint, worktree: &str) -> Option<String> {
 /// what the record held before. What an earlier request wrote (the note, the times) is cleared: a new
 /// request is a new note, and `restore_checkpoint` puts the old one back if the request could
 /// not be sent.
+#[cfg(test)]
 pub fn begin_checkpoint(
     ctx: &Context,
     id: &str,
     session_id: &str,
     worktree: &str,
+) -> Result<Option<Checkpoint>, String> {
+    begin_checkpoint_moving(ctx, id, session_id, worktree, None)
+}
+
+/// `begin_checkpoint`, for a task that goes to `next_agent` once the note is written.
+pub fn begin_checkpoint_moving(
+    ctx: &Context,
+    id: &str,
+    session_id: &str,
+    worktree: &str,
+    next_agent: Option<&str>,
 ) -> Result<Option<Checkpoint>, String> {
     change(ctx, id, |slot| {
         if let Some(why) = slot.as_ref().and_then(|cp| refusal_of(cp, worktree)) {
@@ -200,6 +212,7 @@ pub fn begin_checkpoint(
             wake_tried_at: Some(requested),
             session_id: Some(session_id.to_string()),
             worktree: Some(worktree.to_string()),
+            next_agent: next_agent.map(str::to_string),
             extra: before
                 .as_ref()
                 .map(|cp| cp.extra.clone())

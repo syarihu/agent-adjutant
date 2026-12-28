@@ -10,7 +10,8 @@ use super::{AgentEvent, HookEvent, from_subagent};
 use crate::kernel::runner::{
     HUB_NOTE_STOPPED_PROMPT, HUB_NOTE_WENT_ON_PROMPT, HUB_RESUME_PROMPT, HUB_STARTUP_PROMPT,
     REVIEW_HUB_RESUME_PROMPT, REVIEW_HUB_STARTUP_PROMPT, WORKER_CHECKPOINT_PROMPT,
-    WORKER_RESUME_PROMPT, WORKER_STARTUP_PROMPT, WORKER_TASK_RESUME_PROMPT,
+    WORKER_MOVED_PROMPT, WORKER_NO_NOTE_PROMPT, WORKER_RESUME_PROMPT, WORKER_STARTUP_PROMPT,
+    WORKER_TASK_RESUME_PROMPT,
 };
 
 /// How long entries in a session's conversation log are kept before an append drops them or the
@@ -118,6 +119,8 @@ const RESUMED_PROMPTS: &[&str] = &[
     WORKER_RESUME_PROMPT,
     WORKER_TASK_RESUME_PROMPT,
     WORKER_CHECKPOINT_PROMPT,
+    WORKER_MOVED_PROMPT,
+    WORKER_NO_NOTE_PROMPT,
 ];
 
 /// The id of a `<pasted_content id="X">` opening marker that fills `line` on its own.

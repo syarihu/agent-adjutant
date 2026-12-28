@@ -43,9 +43,10 @@ test('what a dialog is named and described by is one element in the page, and no
 test('the dialogs that ask before stopping or removing something are described by what they warn about', () => {
   const described = Object.fromEntries(dialogs.map(d => [d.id, d.describedby]));
   assert.deepStrictEqual(
-    ['hub-stop-dialog', 'close-dialog', 'reader-close-dialog', 'sess-restart-dialog', 'cleanup-dialog', 'emulator-stop-dialog', 'watch-remove-dialog']
+    ['hub-stop-dialog', 'close-dialog', 'reader-close-dialog', 'sess-restart-dialog', 'move-agent-dialog', 'cleanup-dialog', 'emulator-stop-dialog', 'watch-remove-dialog']
       .map(id => [id, described[id]]),
     [['hub-stop-dialog', 'hub-stop-lead hub-stop-warnings'], ['close-dialog', 'close-text'], ['reader-close-dialog', 'reader-close-text'],
-      ['sess-restart-dialog', 'sess-restart-lead sess-restart-warnings'], ['cleanup-dialog', 'cleanup-text'],
+      ['sess-restart-dialog', 'sess-restart-lead sess-restart-warnings'],
+      ['move-agent-dialog', 'move-agent-text move-agent-warnings'], ['cleanup-dialog', 'cleanup-text'],
       ['emulator-stop-dialog', 'emulator-stop-text'], ['watch-remove-dialog', 'watch-remove-lines']]);
 });

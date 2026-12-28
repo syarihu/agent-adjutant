@@ -25,6 +25,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
             "open" => Route::Session(id, SessionAction::Open),
             "checkpoint-close" => Route::Session(id, SessionAction::CheckpointClose),
             "start-from-checkpoint" => Route::Session(id, SessionAction::StartFromCheckpoint),
+            "move-agent" => Route::Session(id, SessionAction::MoveAgent),
             "keep" => Route::KeepSession(id),
             "prompt" => Route::AnswerPrompt(id),
             _ => Route::Session(id, SessionAction::CleanUp),
@@ -44,6 +45,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
         "prompt",
         "checkpoint-close",
         "start-from-checkpoint",
+        "move-agent",
     ] {
         let method = method(action);
         assert_eq!(
@@ -835,5 +837,26 @@ mod session_markdown {
         assert_eq!(status, "HTTP/1.1 403 Forbidden");
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert!(json.get("reason").is_none(), "{body}");
+    }
+}
+
+// ── moving a session to another agent ──
+
+#[test]
+fn a_move_body_is_refused_before_the_session_is_looked_up() {
+    let sandbox = crate::testing::Sandbox::new(r#"{"repos": {}}"#);
+    let (server, _) = board_with_report(&sandbox, "");
+    for (body, expected) in [
+        ("[]", "expected an object"),
+        ("{}", "agent is required"),
+        (r#"{"agent": 1}"#, "agent has to be a string"),
+        (
+            r#"{"agent": "codex", "save": "yes"}"#,
+            "save has to be true or false",
+        ),
+    ] {
+        let err = super::super::sessions::move_agent_session(&server, "worker-x", body.as_bytes())
+            .unwrap_err();
+        assert!(err.contains(expected), "{body}: {err}");
     }
 }

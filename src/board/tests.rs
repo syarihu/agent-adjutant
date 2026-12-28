@@ -339,6 +339,8 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         pr_turn_at: None,
         parked: None,
         checkpoint: None,
+        moving: None,
+        worked_by: Vec::new(),
         created_at: "20260922T000000Z".to_string(),
         updated_at: "20260922T000000Z".to_string(),
         extra: serde_json::Map::new(),

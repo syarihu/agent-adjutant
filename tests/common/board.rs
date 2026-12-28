@@ -42,7 +42,7 @@ impl FakeTmux {
              case \"$*\" in\n\
              -V) echo \"tmux 3.4\" ;;\n\
              *new-window*) [ -f \"$FAKE_TMUX_LOG.failnew\" ] && { echo \"no space for a new window\" >&2; exit 1; }; echo %99 ;;\n\
-             *pane_dead*) if [ -f \"$FAKE_TMUX_LOG.dead\" ]; then printf '%%99\\t1\\t1\\n'; else printf '%%99\\t0\\t\\n'; fi ;;\n\
+             *pane_dead*) if [ -f \"$FAKE_TMUX_LOG.exit0\" ]; then printf '%%99\\t1\\t0\\n'; elif [ -f \"$FAKE_TMUX_LOG.dead\" ]; then printf '%%99\\t1\\t1\\n'; else printf '%%99\\t0\\t\\n'; fi ;;\n\
              *capture-pane*) cat \"$FAKE_TMUX_SCREEN\" ;;\n\
              *display-message*) cat \"$FAKE_TMUX_HOME\" ;;\n\
              *list-panes*) cat \"$FAKE_TMUX_PANES\" ;;\n\

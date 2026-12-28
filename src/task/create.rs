@@ -385,6 +385,8 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
         pr_turn_at: None,
         parked: None,
         checkpoint: None,
+        moving: None,
+        worked_by: Vec::new(),
         created_at: stamp.clone(),
         updated_at: stamp,
         extra: Default::default(),

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::kernel::agents::Role;
 use crate::mail::{self, Reached};
 use crate::registry::{self, AgentSession, Context, ProcessTable};
 use crate::task;
@@ -140,20 +141,47 @@ pub fn checkpoint_request_body(task_id: &str, repo: &str, hub: Option<&str>) -> 
 /// ended its turn (`close_checkpointed`).
 ///
 /// `ctx` is addressed to the hub the worker reports to, and carries the settings as they are now.
-pub fn request_checkpoint(ctx: &Context, worktree: &Path) -> Result<CheckpointAsked, String> {
-    request_checkpoint_with(
+/// With a `next_agent`, the board moves the task to it once the note is written, instead of
+/// only closing.
+pub fn request_checkpoint(
+    ctx: &Context,
+    worktree: &Path,
+    next_agent: Option<&str>,
+) -> Result<CheckpointAsked, String> {
+    request_move_checkpoint_with(
         ctx,
         worktree,
+        next_agent,
+        &crate::infra::shell::on_path,
         &|worktree| registry::worker_agent_session(&ctx.state, &ProcessTable::each(), worktree),
         &|worktree, subject| mail::wake_worker(ctx, worktree, subject, true, true),
     )
 }
 
-/// `request_checkpoint`, with how the worker's ledger row is found and how it is woken handed
-/// in.
+/// `request_checkpoint` without a next agent, with how the worker's ledger row is found and how
+/// it is woken handed in.
+#[cfg(test)]
 pub(crate) fn request_checkpoint_with(
     ctx: &Context,
     worktree: &Path,
+    row: &dyn Fn(&Path) -> Option<AgentSession>,
+    wake: &dyn Fn(&Path, &str) -> Reached,
+) -> Result<CheckpointAsked, String> {
+    request_move_checkpoint_with(
+        ctx,
+        worktree,
+        None,
+        &crate::infra::shell::on_path,
+        row,
+        wake,
+    )
+}
+
+pub(crate) fn request_move_checkpoint_with(
+    ctx: &Context,
+    worktree: &Path,
+    next_agent: Option<&str>,
+    on_path: &dyn Fn(&str) -> bool,
     row: &dyn Fn(&Path) -> Option<AgentSession>,
     wake: &dyn Fn(&Path, &str) -> Reached,
 ) -> Result<CheckpointAsked, String> {
@@ -170,13 +198,28 @@ pub(crate) fn request_checkpoint_with(
     // model: with none saved (a runner with no {sessionId}), or one that names another task than
     // the worker's (a `--resume --task B` over a session saved for A), the note would not be the
     // one a new session starts from.
-    if !saved_session_fits(worktree, &task_id) {
+    // A move does without one: the new session can be started from the worker's record.
+    let fits = saved_session_fits(worktree, &task_id)
+        || next_agent.is_some()
+            && matches!(
+                registry::worker_session_recorded(worktree),
+                registry::Recorded::Absent
+            );
+    if !fits {
         return Err(
             "no saved session for this worker's task is recorded for this worktree, so a new session could not be started from the checkpoint"
                 .to_string(),
         );
     }
     let record = task::get(&ctx.state, &ctx.repo.slug, &task_id)?;
+    // Asked before the session is: one that cannot be moved would be closed for nothing.
+    if let Some(agent) = next_agent {
+        super::move_worker::refuse_finished(&record)?;
+        let settings = crate::kernel::agents::with_worker_agent(&ctx.settings, agent)?;
+        crate::kernel::agents::worker_start_refusal(&settings)?;
+        let command = crate::kernel::agents::default_command(&settings, Role::Worker);
+        super::move_worker::refuse_missing_program(ctx, &command, on_path)?;
+    }
     // Without a row there is no way to see the turn end, and the tab would never be closed.
     let session_id = row(worktree)
         .map(|row| row.session_id)
@@ -192,7 +235,8 @@ pub(crate) fn request_checkpoint_with(
         return Err(why);
     }
     let worktree_text = worktree.to_string_lossy();
-    let before = task::begin_checkpoint(ctx, &task_id, &session_id, &worktree_text)?;
+    let before =
+        task::begin_checkpoint_moving(ctx, &task_id, &session_id, &worktree_text, next_agent)?;
     let left = mail::tell(
         worktree,
         &ctx.repo.hub_name,

@@ -16,7 +16,8 @@ use crate::kernel::agent_hooks::{
     GlobalHookAgent, add_global_hooks, count_global_hooks, global_hook_command, global_hooks_path,
 };
 use crate::kernel::agents::{
-    BUILTIN_AGENTS, Capabilities, Program, Resume, Role, WakeBy, default_command, program,
+    BUILTIN_AGENTS, Capabilities, Program, ProgramThere, Resume, Role, WakeBy, default_command,
+    program,
 };
 use crate::kernel::config::Settings;
 use crate::kernel::runner::{self, AgentCommand, MCP_SERVER_NAME};
@@ -197,31 +198,34 @@ fn check_one(
             .is_some_and(|p| p.assigned.iter().any(|name| name == key))
             || settings.agent_env.iter().any(|(name, _)| name == key)
     };
-    let found = plain.as_ref().and_then(|plain| {
-        let word = plain.program.as_str();
-        if !word.contains('/') && sets("PATH") {
-            findings.push(AgentFinding {
-                id: AgentCheckId::Program,
-                found: Found::CannotTell("it is started with a PATH of its own".to_string()),
-                at: word.to_string(),
-            });
-            return None;
-        }
-        let there = if !word.contains('/') {
-            (probes.on_path)(word)
-        } else if Path::new(word).is_absolute() {
-            crate::infra::shell::is_executable_file(Path::new(word))
-        } else {
-            // Relative to the worktree the session starts in, which is not known here.
-            return None;
-        };
+    let mut program_finding = |found, at: &str| {
         findings.push(AgentFinding {
             id: AgentCheckId::Program,
-            found: if there { Found::Yes } else { Found::No },
-            at: word.to_string(),
+            found,
+            at: at.to_string(),
         });
-        there.then_some(word)
-    });
+    };
+    let there = crate::kernel::agents::program_there(
+        &command.template,
+        &settings.agent_env,
+        probes.on_path,
+    );
+    let found = match &there {
+        ProgramThere::Yes(word) => {
+            program_finding(Found::Yes, word);
+            Some(word.as_str())
+        }
+        ProgramThere::No(word) => {
+            program_finding(Found::No, word);
+            None
+        }
+        ProgramThere::OwnPath(word) => {
+            let why = "it is started with a PATH of its own".to_string();
+            program_finding(Found::CannotTell(why), word);
+            None
+        }
+        ProgramThere::Unknown => None,
+    };
     if let Some(known) = known {
         let elsewhere = sets("HOME")
             || match known.name {

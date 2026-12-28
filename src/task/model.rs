@@ -729,6 +729,14 @@ pub struct Task {
     /// for, close on and use it, never by `update`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<Checkpoint>,
+    /// A move to another agent that was decided and whose worker has not registered yet; see
+    /// `Moving`. Written by the move's own steps, never by `update`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<Moving>,
+    /// The agents whose workers ran on the task, oldest first. Written by `note_worked_by`,
+    /// never by `update`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worked_by: Vec<WorkedBy>,
     pub created_at: String,
     pub updated_at: String,
     /// Keys this binary does not know, kept from the file so that a record written by another
@@ -806,6 +814,9 @@ pub struct Checkpoint {
     /// When the board last tried that wake, woken or not: at most one try a minute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_tried_at: Option<String>,
+    /// The agent the task is moved to once this note is written, instead of only closing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_agent: Option<String>,
     /// Keys this binary does not know, kept like `Task.extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -820,16 +831,9 @@ impl Checkpoint {
     /// The session this note was written in sat in `worktree`, by what is on disk and else by the
     /// text of the path.
     pub fn is_for(&self, worktree: &std::path::Path) -> bool {
-        self.worktree.as_deref().is_some_and(|named| {
-            let named = std::path::Path::new(named);
-            match (
-                std::fs::canonicalize(named),
-                std::fs::canonicalize(worktree),
-            ) {
-                (Ok(a), Ok(b)) => a == b,
-                _ => named == worktree,
-            }
-        })
+        self.worktree
+            .as_deref()
+            .is_some_and(|named| is_same_directory(named, worktree))
     }
 
     /// This unused checkpoint of another worktree keeps a request in `worktree` from overwriting it.
@@ -855,6 +859,75 @@ impl Checkpoint {
     pub fn is_unused(&self) -> bool {
         self.closed_at.is_some() && self.used_at.is_none()
     }
+}
+
+/// Whether `named` is `worktree`, by what is on disk and else by the text of the path.
+fn is_same_directory(named: &str, worktree: &std::path::Path) -> bool {
+    let named = std::path::Path::new(named);
+    match (
+        std::fs::canonicalize(named),
+        std::fs::canonicalize(worktree),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => named == worktree,
+    }
+}
+
+/// A move to another agent that has been decided and whose new worker has not registered yet.
+///
+/// `adj task start` and a start from the checkpoint in `worktree` go by it, a worker of the task
+/// registering there ends it, and the board finishes one that was cut off between closing the old
+/// session and starting the new one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Moving {
+    /// The agent the task is moved to, by its name in `agents`.
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub worktree: String,
+    /// The phase the old worker was in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub at: String,
+    /// The process of the worker being closed, so that nothing is started beside it while it
+    /// lives, whatever has become of its record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ps_started: Option<String>,
+    /// Set while the old session is being closed and the new one started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closing_at: Option<String>,
+    /// Why the new worker could not be started, once the old session was closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Moving {
+    pub fn is_for(&self, worktree: &std::path::Path) -> bool {
+        is_same_directory(&self.worktree, worktree)
+    }
+}
+
+/// One run of an agent on a task.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkedBy {
+    /// Its name in `agents`, or the program for a session started from the runner keys.
+    pub agent: String,
+    /// The conversation, which a person can open with the agent's own command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    /// Keys this binary does not know, kept like `Task.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn is_zero(n: &u32) -> bool {
