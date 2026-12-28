@@ -1,5 +1,5 @@
 /* ── A task's read-through: the heading button and the dialog's words, what the dialog says, as markup ──────────────────────────
-   A task whose PR has a record has the same read-through a review request has (docs/architecture.md, "A task's PR"). A task with a PR
+   A task whose PR has a record has the same read-through a review request has (docs/internals/pr-review.md, "A task's PR"). A task with a PR
    has 「下読みを見る」 (or 「下読みする」) in the heading of its terminal, which opens the read-through as a dialog (task-read-view.js).
    Pure, like pr-read.js, which it builds on: `GET /api/tasks/<id>/ai`'s document ({ pr, record, hub }), the read-through of
    `GET /api/others/read` and the clock go in, strings and plain values come out, with no page and no storage, so

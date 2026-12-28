@@ -168,8 +168,8 @@ in `model.rs` (#561), a rule copied into a second module instead of written once
 
 ### 12. No other module's store
 
-Code outside `registry`, `mail`, `task` and `gate` does not build their paths or take their locks;
-it calls their operations (rule 3). Nothing checks that `mod store;` stays private, and the
+Code outside `registry`, `mail`, `task`, `gate`, `watch` and `others` does not build their paths or
+take their locks; it calls their operations (rule 3). Nothing checks that `mod store;` stays private, and the
 compiler cannot see a path built by hand.
 
 ### 13. Reads take a state root and a hub slug

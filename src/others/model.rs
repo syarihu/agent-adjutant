@@ -1,7 +1,7 @@
 //! A PR that asked for your review, as the record holds it, and the state derived from it.
 //!
 //! The JSON of these types is what the board page and the review hub read, so the names are a
-//! contract: see "PRs others asked you to review" in `docs/architecture.md`.
+//! contract: see "PRs others asked you to review" in `docs/internals/pr-review.md`.
 
 use serde::{Deserialize, Serialize};
 
