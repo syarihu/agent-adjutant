@@ -1,3 +1,4 @@
+use super::hub_agent::{named_for_this_start, same_program, session_is_on};
 use super::{HubStart, asked_session, hub_env, own_hub_runner_refusal};
 use crate::kernel::agents::{self, Role};
 use crate::kernel::config::RoleKey;
@@ -194,6 +195,18 @@ fn plan(ctx: &Context, request: &HubRequest, agent: Option<&str>) -> Result<Plan
         Some(saved) => saved.kept_roles(),
         None => ctx.settings.roles.names(&[RoleKey::Hub]),
     };
+    // An agent named for this hub alone stays with it: as named now, or as the resumed
+    // session has it.
+    (started_on.one_off_agent, started_on.one_off_over) = match named_for_this_start(ctx) {
+        Some(name) => (Some(name.to_string()), ctx.settings.roles.configured_hub()),
+        None => match &resumed {
+            Some(saved) => (
+                saved.one_off_agent().map(str::to_string),
+                saved.one_off_over().map(str::to_string),
+            ),
+            None => (None, None),
+        },
+    };
     // Saved with a fresh session, so that a resume runs on it whatever the entry says by then.
     // One written into the command, or typed after `--`, counts as well: the last one is used.
     if resumed.is_none() && agent_command.name.is_some() {
@@ -300,11 +313,33 @@ pub(super) fn recent_hub_session(
 /// Why `saved` is not come back to when an agent is chosen for the hub and it is another than
 /// the session was on. Registry names are compared when the session has one, programs
 /// otherwise; a session that says neither is taken for what would reopen it.
+///
+/// A session on an agent named for it alone is come back to while that name is kept
+/// (`kept_hub_agent`), whatever is chosen; once it is not, it is compared with what a start
+/// would be on even when nothing is chosen.
 fn another_agent(ctx: &Context, saved: &registry::SavedSession) -> Option<Skip> {
-    let chosen = &ctx.settings.roles.hub.as_ref()?.name;
+    let named_now = named_for_this_start(ctx).is_some();
+    let one_off = saved
+        .one_off_agent()
+        .filter(|name| session_is_on(saved.agent_name(), saved.agent(), name));
+    if !named_now && agents::kept_hub_agent(&ctx.settings, one_off, saved.one_off_over()).is_some()
+    {
+        return None;
+    }
+    let chosen = match &ctx.settings.roles.hub {
+        Some(choice) => choice.name.clone(),
+        None if one_off.is_none() => return None,
+        None if agents::registry_on(&ctx.settings, Role::Hub) => {
+            agents::role_agent(&ctx.settings, Role::Hub).to_string()
+        }
+        None => "hubRunner".to_string(),
+    };
     let last = match saved.agent_name() {
         Some(name) if name == chosen => return None,
         Some(name) => name.to_string(),
+        // Named for this start: a session with no name is on it only if it is that program's own.
+        None if named_now && session_is_on(None, saved.agent(), &chosen) => return None,
+        None if named_now => saved.agent().unwrap_or("an agent not recorded").to_string(),
         None => {
             let last = saved.agent().map(str::to_string).or_else(|| {
                 resume_command_for(&ctx.settings, Role::Hub, None)
@@ -312,15 +347,7 @@ fn another_agent(ctx: &Context, saved: &registry::SavedSession) -> Option<Skip> 
                     .map(|command| command.program())
             })?;
             let now = agents::default_command(&ctx.settings, Role::Hub).program();
-            // One program under either of the names its process goes by.
-            let same = match (
-                agents::program_of_process(&last),
-                agents::program_of_process(&now),
-            ) {
-                (Some(last), Some(now)) => last.name == now.name,
-                _ => last == now,
-            };
-            if same {
+            if same_program(&last, &now) {
                 return None;
             }
             last
@@ -328,7 +355,7 @@ fn another_agent(ctx: &Context, saved: &registry::SavedSession) -> Option<Skip> 
     };
     Some(Skip::OtherAgent {
         last,
-        chosen: chosen.clone(),
+        chosen,
         session: saved.session_id.clone(),
     })
 }

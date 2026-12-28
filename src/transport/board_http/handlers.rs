@@ -10,8 +10,8 @@ use super::resident::{read_mode_of, refusal_status};
 use super::routes::HubAction;
 use super::sessions::{input_of, text};
 use crate::board::hub::{
-    Reopened, ask_hub_note, close, find, reset, restart, start, start_for_key, stop,
-    take_back_hub_note,
+    HubAgentMove, MovedHub, Reopened, ask_hub_note, close, find, move_agent, reset, restart, start,
+    start_for_key, stop, take_back_hub_note,
 };
 use crate::board::jobs::ReadNow;
 use crate::board::review::HandRefused;
@@ -343,6 +343,11 @@ pub(super) fn act_on_hub(
         true => json!({}),
         false => serde_json::from_slice(body).map_err(|e| format!("bad JSON: {e}"))?,
     };
+    // A move that names no agent is refused before anything is looked up.
+    let move_to = match action {
+        HubAction::MoveAgent => Some(move_request(&input)?),
+        _ => None,
+    };
     let hub = find(server, id)?;
     match action {
         HubAction::Start => {
@@ -359,8 +364,19 @@ pub(super) fn act_on_hub(
         HubAction::Reset => Ok(reopened("reset", reset(server, &hub)?)),
         HubAction::Restart => Ok(reopened("restarted", restart(server, &hub)?)),
         HubAction::HandOver => {
-            let asked = ask_hub_note(server, &hub)?;
+            let asked = ask_hub_note(server, &hub, None)?;
             Ok(json!({ "requested": true, "woken": asked.woken, "why": asked.why }))
+        }
+        HubAction::MoveAgent => {
+            let asked = move_to.ok_or("an agent is required")?;
+            Ok(
+                match move_agent(server, &hub, &asked.agent, asked.save, asked.stopped)? {
+                    HubAgentMove::Asked(asked) => {
+                        json!({ "requested": true, "woken": asked.woken, "why": asked.why })
+                    }
+                    HubAgentMove::Moved(done) => moved_hub(done),
+                },
+            )
         }
         HubAction::HandOverCancel => {
             take_back_hub_note(server, &hub)?;
@@ -379,6 +395,50 @@ pub(super) fn act_on_hub(
             Ok(reply)
         }
     }
+}
+
+/// What a `move-agent` request names.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct MoveAsked {
+    pub agent: String,
+    pub save: bool,
+    /// The page showed the hub stopped.
+    pub stopped: bool,
+}
+
+/// Read a `move-agent` request. `save` is true when left out: the move that loses nothing.
+pub(super) fn move_request(input: &Value) -> Result<MoveAsked, String> {
+    let agent = text(input, "agent")?.ok_or("an agent is required")?;
+    let flag = |key: &str, unsaid: bool| match input.get(key) {
+        None | Some(Value::Null) => Ok(unsaid),
+        Some(Value::Bool(said)) => Ok(*said),
+        Some(_) => Err(format!("{key} has to be true or false")),
+    };
+    Ok(MoveAsked {
+        agent: agent.to_string(),
+        save: flag("save", true)?,
+        stopped: flag("stopped", false)?,
+    })
+}
+
+/// A move's answer. `moved` is false when another start came first with another agent.
+pub(super) fn moved_hub(done: MovedHub) -> Value {
+    let mut reply = match done.outcome {
+        TabOutcome::Opened(opened) => json!({
+            "started": true,
+            "description": opened.description,
+        }),
+        TabOutcome::AlreadyRunning(status) => json!({
+            "alreadyRunning": true,
+            "pid": status.pid,
+        }),
+    };
+    reply["moved"] = json!(done.on_agent);
+    reply["wasRunning"] = json!(done.was_running);
+    if let Some(warning) = done.warning {
+        reply["warning"] = json!(warning);
+    }
+    reply
 }
 
 /// A reset's or a restart's answer, `word` saying which. When a hub is up that this request

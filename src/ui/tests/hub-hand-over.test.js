@@ -31,6 +31,7 @@ const ctx = vm.createContext({
 vm.runInContext(read('util.js'), ctx);
 vm.runInContext([
   cut('sessions-start.js', /^const hubResetting = [^\n]*;/m),
+  cut('sessions-start.js', /^const hubMoving = [^\n]*;/m),
   cut('sessions-start.js', /^const RESTART_MS = [^\n]*;/m),
   cut('sessions-start.js', /^const hubRestarting = [^\n]*;/m),
   cut('sessions-start.js', /^function restartPending[\s\S]*?^}/m),

@@ -4,6 +4,10 @@
 
 use super::TabOutcome;
 use super::cancel_hub_note::{ack_hub_note_message, hub_note_messages, wake_if_messages_wait};
+use super::hub_agent::{
+    hub_checkout_refusal, hub_context_for_agent, hub_record_is_on, hub_reset_refusal,
+    hub_start_agent,
+};
 use super::request_hub_note::{
     HUB_NOTE_SUBJECT, hub_note_settings_refusal, leave_hub_note_message, wake_held_because,
 };
@@ -15,8 +19,8 @@ use crate::lifecycle::worker::turn_has_ended;
 use crate::mail;
 use crate::registry::{
     self, AgentSession, AgentStatus, Context, ENDED_DONE, ENDED_HUB_GONE, ENDED_NOT_STOPPED,
-    ENDED_NOT_WRITTEN, ENDED_OTHER_SESSION, ENDED_START_FAILED, HUB_NOTE_WAIT_SECS, Liveness,
-    NoteRequest, ProcessTable,
+    ENDED_NOT_WRITTEN, ENDED_OTHER_AGENT, ENDED_OTHER_SESSION, ENDED_START_FAILED,
+    HUB_NOTE_WAIT_SECS, Liveness, NoteRequest, ProcessTable,
 };
 
 /// How long the board waits between tries to wake a hub that did not take the first wake.
@@ -58,6 +62,8 @@ pub enum HubNoteStep {
     ResetWithRequestLeft(String),
     /// The hub was stopped and could not be started again; the note is kept.
     StartFailed(String),
+    /// The hub was to move to another agent, and the one that runs now is not on it.
+    OtherAgent,
     /// The pass could not be carried out; it is tried again at the next one.
     Failed(String),
 }
@@ -79,9 +85,10 @@ pub(crate) struct Following<'a> {
     /// Refused while the hub is being restarted by someone else: not this pass then.
     pub guard: &'a dyn Fn() -> Result<HubNoteGuard, String>,
     /// What the start would refuse, asked before the hub is stopped.
-    pub preflight: &'a dyn Fn() -> Result<(), String>,
+    pub preflight: &'a dyn Fn(&NoteRequest) -> Result<(), String>,
     pub stop: &'a StopOf<'a>,
-    pub start: &'a dyn Fn() -> Result<TabOutcome, String>,
+    /// Start the hub, on the agent named or else on the configured one.
+    pub start: &'a dyn Fn(Option<&str>) -> Result<TabOutcome, String>,
 }
 
 /// One pass over the pending request of the hub `ctx` addresses, which carries the settings as
@@ -98,16 +105,33 @@ pub fn follow_hub_note(
             liveness: &|pid, started| registry::hub_process_liveness(pid, Some(started)),
             wake: &|subject| mail::wake_hub(ctx, subject),
             guard,
-            preflight: &|| {
-                if let Some(why) = hub_note_settings_refusal(ctx) {
-                    return Err(why);
-                }
+            preflight: &|request| {
+                preflight_refusal(ctx, request, &crate::infra::shell::on_path)?;
                 terminal::ensure_tmux()
             },
             stop: &|pid, started| stop_hub_process(ctx, pid, started),
-            start: &|| start_hub(ctx, HubStart::New),
+            start: &|agent| start_hub(&hub_context_for_agent(ctx, agent)?, HubStart::New),
         },
     )
+}
+
+/// What the start of `request` would refuse by the settings `ctx` carries now.
+pub(super) fn preflight_refusal(
+    ctx: &Context,
+    request: &NoteRequest,
+    on_path: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if let Some(why) = hub_note_settings_refusal(ctx) {
+        return Err(why);
+    }
+    // The board may have been taken over by another clone since the move was asked for.
+    if request.moving
+        && let registry::Recorded::Found(record) =
+            registry::read_hub_record(&ctx.state, &ctx.repo.slug)
+    {
+        hub_checkout_refusal(ctx, &record)?;
+    }
+    hub_reset_refusal(ctx, start_agent(ctx, request).as_deref(), on_path)
 }
 
 pub(crate) fn follow_hub_note_with(ctx: &Context, f: &Following) -> Option<HubNoteStep> {
@@ -210,7 +234,7 @@ pub(crate) fn follow_hub_note_with(ctx: &Context, f: &Following) -> Option<HubNo
     }
     // The settings may have changed since the request: a stop that could not be followed by a
     // start would only take the hub down.
-    if let Err(why) = (f.preflight)() {
+    if let Err(why) = (f.preflight)(&request) {
         return Some(HubNoteStep::StopFailed(why));
     }
     let saved = registry::hub_session(&ctx.state, &ctx.repo.slug).map(|s| s.session_id);
@@ -290,7 +314,11 @@ fn claimed_before(ctx: &Context, f: &Following, request: &NoteRequest) -> Option
         Liveness::Gone => {
             // Someone has started a hub since: nothing is owed.
             if another_hub(ctx, request) {
-                return Some(finish(ctx, request, ENDED_DONE, HubNoteStep::Reset));
+                return Some(if moved_elsewhere(ctx, request) {
+                    finish(ctx, request, ENDED_OTHER_AGENT, HubNoteStep::OtherAgent)
+                } else {
+                    finish(ctx, request, ENDED_DONE, HubNoteStep::Reset)
+                });
             }
             if !owed(f.now, request) {
                 return Some(finish(
@@ -366,9 +394,14 @@ pub fn expire_unfollowed_hub_note(
 
 /// Start the hub the stop owes, once. Either way the request is over.
 fn start(ctx: &Context, f: &Following, request: &NoteRequest, guard: HubNoteGuard) -> HubNoteStep {
-    match (f.start)() {
+    match (f.start)(start_agent(ctx, request).as_deref()) {
         Ok(outcome) => {
-            guard(matches!(outcome, TabOutcome::Opened(_)));
+            let opened = matches!(outcome, TabOutcome::Opened(_));
+            guard(opened);
+            // A hub somebody else started first may be on another agent.
+            if !opened && moved_elsewhere(ctx, request) {
+                return finish(ctx, request, ENDED_OTHER_AGENT, HubNoteStep::OtherAgent);
+            }
             finish(ctx, request, ENDED_DONE, HubNoteStep::Reset)
         }
         Err(why) => finish(
@@ -420,6 +453,19 @@ fn withdraw(
     }
 }
 
+/// Whether a move cannot be said to have happened: the hub at the address is not known to be on
+/// the agent asked for. A reset moves nothing.
+fn moved_elsewhere(ctx: &Context, request: &NoteRequest) -> bool {
+    let Some(agent) = request.agent.as_deref().filter(|_| request.moving) else {
+        return false;
+    };
+    let on_it = match registry::read_hub_record(&ctx.state, &ctx.repo.slug) {
+        registry::Recorded::Found(record) => hub_record_is_on(&record, agent),
+        registry::Recorded::Absent | registry::Recorded::Unreadable => false,
+    };
+    !on_it
+}
+
 /// Whether the hub record names another live process than the one asked.
 fn another_hub(ctx: &Context, request: &NoteRequest) -> bool {
     match registry::read_hub_record(&ctx.state, &ctx.repo.slug) {
@@ -452,6 +498,21 @@ fn went_on(row: &AgentSession, turn_ended: i64) -> bool {
     }
 }
 
+/// The agent the start of `request` is on, by the settings `ctx` carries now.
+fn start_agent(ctx: &Context, request: &NoteRequest) -> Option<String> {
+    hub_start_agent(
+        ctx,
+        request.agent.as_deref(),
+        request.agent_over.as_deref(),
+        request.moving,
+    )
+}
+
+/// The agent a request's message says the hub moves to.
+fn move_to(request: &NoteRequest) -> Option<&str> {
+    request.agent.as_deref().filter(|_| request.moving)
+}
+
 fn ask_again(ctx: &Context, request: &NoteRequest, written: &str) -> Option<HubNoteStep> {
     if let Err(why) = registry::outdate_hub_note(&ctx.state, &ctx.repo.slug, &request.id, written) {
         return Some(HubNoteStep::Failed(why));
@@ -459,7 +520,7 @@ fn ask_again(ctx: &Context, request: &NoteRequest, written: &str) -> Option<HubN
     // The hub may have acked the message it was given: then there is nothing for a wake to
     // point at.
     if hub_note_messages(&ctx.state, &ctx.repo.slug, &request.id).is_empty()
-        && let Err(why) = leave_hub_note_message(ctx, &request.id)
+        && let Err(why) = leave_hub_note_message(ctx, &request.id, move_to(request))
     {
         return Some(HubNoteStep::Failed(why));
     }
@@ -486,7 +547,7 @@ fn wake_again(
     // setting the note aside and the post. Only here, with no turn running, in which the hub
     // could just have acked it itself.
     if hub_note_messages(&ctx.state, &ctx.repo.slug, &request.id).is_empty()
-        && let Err(why) = leave_hub_note_message(ctx, &request.id)
+        && let Err(why) = leave_hub_note_message(ctx, &request.id, move_to(request))
     {
         return Some(HubNoteStep::Failed(why));
     }

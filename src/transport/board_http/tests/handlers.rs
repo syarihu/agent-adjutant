@@ -49,6 +49,10 @@ fn a_hub_route_names_an_id_and_an_action() {
         Some(("hub-wid-957".into(), HubAction::HandOverCancel))
     );
     assert_eq!(
+        route("/api/hubs/hub-wid-957/move-agent"),
+        Some(("hub-wid-957".into(), HubAction::MoveAgent))
+    );
+    assert_eq!(
         route("/api/hubs/a+b/start"),
         Some(("a+b".into(), HubAction::Start))
     );
@@ -236,4 +240,30 @@ fn a_task_created_from_the_page_is_checked_against_the_agents_registered_now() {
     .unwrap();
     let made = super::super::handlers::create_task(&server, body).unwrap();
     assert_eq!(made["task"]["agent"], "mine");
+}
+
+#[test]
+fn a_move_names_an_agent_and_asks_for_the_note_unless_told_not_to() {
+    use super::super::handlers::{MoveAsked, move_request};
+    use serde_json::json;
+    for bad in [
+        json!({}),
+        json!({"agent": "  "}),
+        json!({"agent": "codex", "save": "yes"}),
+        json!({"agent": "codex", "stopped": 1}),
+    ] {
+        assert!(move_request(&bad).is_err(), "{bad}");
+    }
+    let asked = |save, stopped| {
+        Ok(MoveAsked {
+            agent: "codex".to_string(),
+            save,
+            stopped,
+        })
+    };
+    assert_eq!(move_request(&json!({"agent": "codex"})), asked(true, false));
+    assert_eq!(
+        move_request(&json!({"agent": "codex", "save": false, "stopped": true})),
+        asked(false, true)
+    );
 }

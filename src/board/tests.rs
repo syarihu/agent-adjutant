@@ -2570,3 +2570,56 @@ fn what_is_chosen_for_the_hub_does_not_say_whether_its_conversations_can_be_resu
         .settings;
     assert_eq!(crate::board::hub_resume_refusal(&settings), None);
 }
+
+#[test]
+fn a_reset_of_a_hub_kept_on_an_agent_whose_program_is_gone_is_refused() {
+    let sandbox = crate::testing::Sandbox::new(
+        r#"{"repos": {}, "terminal": {"preset": "tmux"},
+            "agents": {"elsewhere": {"runner": "e {prompt}",
+                                     "hubRunner": "acme-missing {prompt}"}}}"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: dir.path().to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let server = Server {
+        ctx: crate::registry::context_at(repo, sandbox.state()).unwrap(),
+        token: String::new(),
+        port: 0,
+        resident: true,
+        jules: Arc::default(),
+        hub_titles: Arc::default(),
+        last_lines: Arc::default(),
+        prompts: Arc::default(),
+        diffs: Arc::default(),
+        record_cache: Arc::default(),
+        machine: Default::default(),
+        terminals: Arc::default(),
+        pr_poll: None,
+        waits: Arc::default(),
+    };
+    let mut started =
+        crate::registry::StartedOn::from_runner("acme-missing {prompt}").named(Some("elsewhere"));
+    started.one_off_agent = Some("elsewhere".to_string());
+    crate::registry::save_hub_session(
+        &server.ctx.state,
+        "acme-widget",
+        "acme/widget",
+        None,
+        "adjutant-acme-widget",
+        "sid",
+        Some(&started),
+    )
+    .unwrap();
+    let hub = crate::board::hub::find(&server, "hub").unwrap();
+    let Err(err) = crate::board::hub::reset(&server, &hub) else {
+        panic!("reset");
+    };
+    assert!(err.contains("was not found"), "{err}");
+}

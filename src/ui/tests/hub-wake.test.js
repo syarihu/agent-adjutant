@@ -23,7 +23,7 @@ const looked = [];
 const ctx = vm.createContext({
   BASE: '/b/own', multiBoard: true, boards: [{ slug: 'own' }, { slug: 'other' }], navEpoch: 0, note() {}, refresh: async () => {},
   // The hand-over's buttons are tested in hub-hand-over.test.js.
-  handOverSuggestionHtml: () => '', handOverFailureHtml: () => '', hubHandOverPillHtml: () => '', hubHandOverCancelOf: () => null, hubHandOverButtonOf: () => null,
+  handOverSuggestionHtml: () => '', handOverFailureHtml: () => '', hubHandOverPillHtml: () => '', hubHandOverCancelOf: () => null, hubHandOverButtonOf: () => null, hubMoveButtonOf: () => null, hubMoving: new Map(),
   redrawHubWake() {}, pageHub: () => ({ id: 'own', slug: 'own' }), document: { activeElement: null, body: {}, querySelectorAll: sel => { looked.push(sel); return []; } },
   CSS: { escape: x => x }, boardApi: async (base, p, o) => { posts.push([base, p, o.method]); return { woken: true }; },
   esc: x => String(x), state: { tasks: [], resident: true }, stateNow: () => ctx.state, TOKEN: 'tok',

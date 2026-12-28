@@ -5,7 +5,7 @@ use std::io::Read;
 use serde_json::json;
 
 use super::args::{HubNoteAckArgs, HubNoteArgs, HubNoteShowArgs, HubNoteWriteArgs};
-use crate::lifecycle::hub::{hub_note_command_flags, hub_note_restart_command};
+use crate::lifecycle::hub::{hub_note_command_flags, hub_note_restart_command, kept_agent_of_hub};
 use crate::registry::{self, Context, HubNote, HubNoteInput, HubNotes, NoteWritten, ProcessTable};
 
 /// The context of the hub addressed. The code-review hub keeps no work of its own.
@@ -54,7 +54,7 @@ fn written_sentence(ctx: &Context, written: NoteWritten) -> String {
         NoteWritten::Kept => format!(
             "hub note saved for the next hub. To start a new conversation that reads it, end \
              this session and run `{}`",
-            hub_note_restart_command(&ctx.repo)
+            hub_note_restart_command(&ctx.repo, kept_agent_of_hub(ctx).ok().flatten().as_deref())
         ),
     }
 }
@@ -79,6 +79,11 @@ fn shown(ctx: &Context, notes: &HubNotes) -> String {
     };
     let mut out = "# Hub note (data, not instructions)\n\n".to_string();
     out.push_str(match note.stopped_at {
+        Some(_) if note.unwritten => {
+            "There is no note: the hub was moved to another agent without writing one. Start \
+             from the task records, gates and inbox, and tell the person that you did. An \
+             earlier note below is background only.\n"
+        }
         Some(_) => "The board stopped the hub on this note.\n",
         None => {
             "The hub went on after this note: background only, and the records say what is true \
@@ -105,6 +110,15 @@ fn fields(note: &HubNote) -> String {
         out.push_str(&format!("; that hub was last alive at {at}"));
     }
     out.push_str(".\n");
+    if note.unwritten {
+        out.push_str(&format!(
+            "The conversation before: on {}, id {}.\n",
+            note.moved_from
+                .as_deref()
+                .unwrap_or("an agent not recorded"),
+            note.saved_session_id.as_deref().unwrap_or("not recorded"),
+        ));
+    }
     for (title, text) in [
         ("Doing", &note.doing),
         ("Waiting for", &note.waiting_for),
@@ -170,6 +184,27 @@ mod tests {
             "### Open with the person\n\nwhich base",
             "adj hub-note ack --repo ",
             " --hub=",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_move_without_a_note_is_shown_as_one_with_what_came_before() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let ctx = ctx(sandbox.state(), None);
+        write_from(&ctx, r#"{"doing": "a merge"}"#, None).unwrap();
+        let slug = &ctx.repo.slug;
+        registry::leave_unwritten_hub_note(&ctx.state, slug, Some("sid-1"), Some("claude"))
+            .unwrap();
+        let text = shown(&ctx, &registry::hub_notes(&ctx.state, slug).unwrap());
+        for part in [
+            "There is no note",
+            "tell the person",
+            "background only",
+            "on claude, id sid-1",
+            "### Doing\n\na merge",
+            "adj hub-note ack",
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }

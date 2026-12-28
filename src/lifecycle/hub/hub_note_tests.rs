@@ -124,6 +124,7 @@ impl Fixture {
     ) -> Result<HubNoteAsked, String> {
         request_hub_note_with(
             &self.ctx,
+            None,
             &Asking {
                 stoppable: &|_| match stoppable {
                     true => Ok(()),
@@ -135,6 +136,7 @@ impl Fixture {
                     assert_eq!(subject, HUB_NOTE_SUBJECT);
                     if held_back { held() } else { woken() }
                 },
+                on_path: &|_| true,
             },
         )
     }
@@ -188,6 +190,10 @@ struct Pass {
     /// What the old hub's process is after a stop that failed.
     after_stop: Liveness,
     start: Result<(), String>,
+    /// The agent the last start was given.
+    started_on: std::cell::RefCell<Option<String>>,
+    /// Whether the start finds a hub already up instead of opening one.
+    already_running: bool,
     /// The messages waiting when the new hub was started.
     inbox_at_start: std::cell::RefCell<Vec<String>>,
     stops: Cell<usize>,
@@ -210,6 +216,8 @@ impl Pass {
             stop: Ok(Some(true)),
             after_stop: Liveness::Alive,
             start: Ok(()),
+            started_on: Default::default(),
+            already_running: false,
             inbox_at_start: Default::default(),
             stops: Cell::new(0),
             starts: Cell::new(0),
@@ -230,7 +238,7 @@ impl Pass {
                         _ => self.row.clone(),
                     }
                 },
-                preflight: &|| self.preflight.clone(),
+                preflight: &|_| self.preflight.clone(),
                 liveness: &|_, _| match self.stops.get() {
                     0 => self.old_hub,
                     _ => self.after_stop,
@@ -251,10 +259,18 @@ impl Pass {
                     self.stops.set(self.stops.get() + 1);
                     self.stop.clone()
                 },
-                start: &|| {
+                start: &|agent| {
                     self.starts.set(self.starts.get() + 1);
+                    *self.started_on.borrow_mut() = agent.map(str::to_string);
                     *self.inbox_at_start.borrow_mut() =
                         f.messages().into_iter().map(|m| m.kind).collect();
+                    if self.already_running {
+                        return Ok(TabOutcome::AlreadyRunning(registry::hub_status(
+                            &f.ctx.state,
+                            &f.ctx.repo.slug,
+                            &f.ctx.repo.hub_name,
+                        )));
+                    }
                     self.start.clone().map(|()| {
                         TabOutcome::Opened(Performed {
                             description: "started".to_string(),

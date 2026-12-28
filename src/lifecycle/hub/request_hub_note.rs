@@ -1,9 +1,12 @@
 //! Asking a running hub for its note, so that the board can stop it and start it again on a new
 //! conversation (`follow_hub_note`).
 
+use super::hub_agent::{
+    hub_agent_refusal, hub_checkout_refusal, hub_record_is_on, hub_reset_refusal,
+};
 use super::stop::hub_pane;
 use crate::infra::terminal::{self, Performed};
-use crate::kernel::config::RoleKey;
+use crate::kernel::agents;
 use crate::kernel::identity::RepoInfo;
 use crate::mail::{self, Message};
 use crate::registry::{self, AgentSession, Context, Liveness, NoteRequest, ProcessTable};
@@ -41,13 +44,17 @@ pub(crate) struct Asking<'a> {
     pub liveness: &'a dyn Fn(u32, &str) -> Liveness,
     /// Wake the hub with the subject; `None` when it is not running.
     pub wake: &'a dyn Fn(&str) -> Option<Result<Performed, String>>,
+    /// Whether a bare program name is on `PATH`.
+    pub on_path: &'a dyn Fn(&str) -> bool,
 }
 
-/// Ask the hub `ctx` addresses to write its note and end its turn. Every refusal is made before
-/// anything is written.
-pub fn request_hub_note(ctx: &Context) -> Result<HubNoteAsked, String> {
+/// Ask the hub `ctx` addresses to write its note and end its turn, and have it start again on
+/// `move_to`, or on the agent it has when that is `None`. Every refusal is made before anything
+/// is written.
+pub fn request_hub_note(ctx: &Context, move_to: Option<&str>) -> Result<HubNoteAsked, String> {
     request_hub_note_with(
         ctx,
+        move_to,
         &Asking {
             stoppable: &|pid| {
                 terminal::ensure_tmux()?;
@@ -60,12 +67,14 @@ pub fn request_hub_note(ctx: &Context) -> Result<HubNoteAsked, String> {
             row: &|| registry::hub_agent_session(&ctx.state, &ProcessTable::each(), &ctx.repo.slug),
             liveness: &|pid, started| registry::hub_process_liveness(pid, Some(started)),
             wake: &|subject| mail::wake_hub(ctx, subject),
+            on_path: &crate::infra::shell::on_path,
         },
     )
 }
 
-/// Why a note cannot be asked of the hub `ctx` addresses, by what is cheap to know: the settings
-/// and what kind of hub it is. The board's state view asks it on every poll.
+/// Why a note cannot be asked of the hub `ctx` addresses, by what is cheap to know: the kind of
+/// hub it is and the terminal. The board's state view asks it on every poll. Which agent the hub
+/// would start on is for the caller to check.
 pub fn hub_note_settings_refusal(ctx: &Context) -> Option<String> {
     if ctx.repo.is_review() {
         return Some("the code-review hub keeps no work of its own to hand over".to_string());
@@ -73,15 +82,19 @@ pub fn hub_note_settings_refusal(ctx: &Context) -> Option<String> {
     if !super::hub_startable(&ctx.settings.terminal) {
         return Some("starting a hub from the board needs terminal.preset \"tmux\"".to_string());
     }
-    crate::kernel::agents::role_refusal(&ctx.settings, RoleKey::Hub).err()
+    None
 }
 
 pub(crate) fn request_hub_note_with(
     ctx: &Context,
+    move_to: Option<&str>,
     asking: &Asking,
 ) -> Result<HubNoteAsked, String> {
     if let Some(why) = hub_note_settings_refusal(ctx) {
         return Err(why);
+    }
+    if let Some(agent) = move_to {
+        hub_agent_refusal(ctx, agent, asking.on_path)?;
     }
     let slug = &ctx.repo.slug;
     let record = match registry::read_hub_record(&ctx.state, slug) {
@@ -107,12 +120,40 @@ pub(crate) fn request_hub_note_with(
         Liveness::Gone => return Err("no hub is running".to_string()),
         Liveness::CannotTell => return Err(registry::hub_cannot_tell(&ctx.state, slug)),
     }
+    let mut agent_over = None;
+    let agent = match move_to {
+        Some(agent) => {
+            // The hub that starts next is started from this checkout.
+            hub_checkout_refusal(ctx, &record)?;
+            if hub_record_is_on(&record, agent) {
+                return Err(format!("the hub is on {agent} already"));
+            }
+            Some(agent.to_string())
+        }
+        // A reset keeps an agent that was named for this hub.
+        None => {
+            let kept = agents::kept_hub_agent(
+                &ctx.settings,
+                record.one_off_agent(),
+                record.one_off_over(),
+            );
+            hub_reset_refusal(ctx, kept.as_deref(), asking.on_path)?;
+            if kept.is_some() {
+                agent_over = record.one_off_over().map(str::to_string);
+            }
+            kept
+        }
+    };
     (asking.stoppable)(pid)?;
     // Without a row there is no way to see the turn end, and the hub would never be stopped.
     let session_id = (asking.row)()
         .map(|row| row.session_id)
         .filter(|id| !id.is_empty())
         .ok_or("the hub has no agent session in the ledger, so its turn cannot be followed")?;
+    // Asked again under the lock below; here so that a refusal leaves the address book alone.
+    if registry::hub_notes(&ctx.state, slug)?.request.is_some() {
+        return Err(registry::HUB_NOTE_PENDING.to_string());
+    }
     // The job finds the board to work on by this.
     registry::note_board(&ctx.state, &ctx.repo);
     let now = crate::infra::clock::utc_stamp(crate::infra::clock::now_secs());
@@ -128,10 +169,13 @@ pub(crate) fn request_hub_note_with(
             ps_started: started,
             // The request's own wake is the first try.
             wake_tried_at: Some(now),
+            agent,
+            agent_over,
+            moving: move_to.is_some(),
             ..NoteRequest::default()
         },
     )?;
-    if let Err(why) = leave_hub_note_message(ctx, &id) {
+    if let Err(why) = leave_hub_note_message(ctx, &id, move_to) {
         // Best effort: a request left pending would be withdrawn after the time limit anyway.
         let _ = registry::undo_hub_note_request(&ctx.state, slug, &id);
         return Err(why);
@@ -144,8 +188,13 @@ pub(crate) fn request_hub_note_with(
     })
 }
 
-/// Leave the message of request `id` in the hub's inbox, without waking.
-pub(super) fn leave_hub_note_message(ctx: &Context, id: &str) -> Result<(), String> {
+/// Leave the message of request `id` in the hub's inbox, without waking. `move_to` is the agent
+/// the person asked to move the hub to, when they did.
+pub(super) fn leave_hub_note_message(
+    ctx: &Context,
+    id: &str,
+    move_to: Option<&str>,
+) -> Result<(), String> {
     let posted = mail::post_to_hub_tagged(
         ctx,
         &Message {
@@ -160,6 +209,7 @@ pub(super) fn leave_hub_note_message(ctx: &Context, id: &str) -> Result<(), Stri
                     "{}/.claude/hub-note-{}.json",
                     ctx.repo.main, ctx.repo.hub_name
                 ),
+                move_to,
             ),
             ..Message::default()
         },
@@ -198,7 +248,13 @@ pub(super) fn wake_held_because(
 
 /// The message that asks for a note. Self-contained: the hub may be in the middle of anything,
 /// with the procedure's text long out of reach of its context.
-pub fn hub_note_request_body(id: &str, repo: &str, hub: Option<&str>, file: &str) -> String {
+pub fn hub_note_request_body(
+    id: &str,
+    repo: &str,
+    hub: Option<&str>,
+    file: &str,
+    move_to: Option<&str>,
+) -> String {
     // The note can quote an issue or a report, so it goes through a file and never the command
     // line, as the hub's procedure has it for all such text.
     let quoted = crate::infra::template::sh_quote(file);
@@ -208,10 +264,19 @@ pub fn hub_note_request_body(id: &str, repo: &str, hub: Option<&str>, file: &str
     if let Some(hub) = hub {
         address.push_str(&format!(" --hub={}", crate::infra::template::sh_quote(hub)));
     }
+    let asked = match move_to {
+        Some(agent) => format!(
+            "The person wants this hub moved to the agent {agent} and wants you to hand over \
+             first: the board stops you once you have written a hub note and ended your turn, \
+             and starts a new conversation on {agent} that reads it."
+        ),
+        None => "The person pressed reset on the board and wants you to hand over first: the \
+                 board stops you once you have written a hub note and ended your turn, and \
+                 starts a new conversation that reads it."
+            .to_string(),
+    };
     format!(
-        "The person pressed reset on the board and wants you to hand over first: the board stops \
-         you once you have written a hub note and ended your turn, and starts a new conversation \
-         that reads it. Do this now, even if you are waiting on a question:\n\n\
+        "{asked} Do this now, even if you are waiting on a question:\n\n\
          1. Finish the step you are on (never stop between a merge and its cleanup). Do not start \
          on other inbox messages; they wait. Stop the background sub-agents still running, or \
          let a short one finish (the board does not stop you while one runs), and note what each \
@@ -224,6 +289,9 @@ pub fn hub_note_request_body(id: &str, repo: &str, hub: Option<&str>, file: &str
          holds>\", \"next\": \"<what comes next, in order>\", \"careful\": \"<what to be careful \
          about>\"}}\n\
          ```\n\n\
+         Another agent may read it: for a background job or a sub-agent, say what it was for \
+         and the command or prompt that does it again, not a tool name or an id that ends with \
+         this session.\n\n\
          Leave out the keys you have nothing for; at least one of `doing`, `waitingFor`, \
          `openWithPerson`, `decided` and `next` is needed.\n\
          3. Save it: `adj hub-note write {address} --request {id} < {quoted} && rm {quoted}`\n\
@@ -239,6 +307,10 @@ pub fn hub_note_request_body(id: &str, repo: &str, hub: Option<&str>, file: &str
 /// The `--repo` and `--hub` a command printed for the hub of `repo` carries: the repository only
 /// when it was given or is not the name origin gives, which is what a command without it finds.
 pub fn hub_note_command_flags(repo: &RepoInfo) -> String {
+    // The code-review hub belongs to no repository: `adj hub` refuses `--repo` and `--hub` for it.
+    if repo.is_review() {
+        return " --review".to_string();
+    }
     let mut flags = String::new();
     if repo.nwo_source != "origin" {
         flags.push_str(&format!(
@@ -252,7 +324,11 @@ pub fn hub_note_command_flags(repo: &RepoInfo) -> String {
     flags
 }
 
-/// The command that starts the hub of `repo` on a new conversation, which reads its hub note.
-pub fn hub_note_restart_command(repo: &RepoInfo) -> String {
-    format!("adj hub --new{}", hub_note_command_flags(repo))
+/// The command that starts the hub of `repo` on a new conversation, which reads its hub note;
+/// on `agent` when one was named for it.
+pub fn hub_note_restart_command(repo: &RepoInfo, agent: Option<&str>) -> String {
+    let agent = agent.map_or_else(String::new, |agent| {
+        format!(" --agent {}", crate::infra::template::sh_quote(agent))
+    });
+    format!("adj hub --new{agent}{}", hub_note_command_flags(repo))
 }

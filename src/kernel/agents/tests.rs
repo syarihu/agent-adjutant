@@ -468,3 +468,41 @@ fn an_agy_resume_command_has_to_name_the_id_as_the_conversation() {
         assert!(resumed(line), "{line}");
     }
 }
+
+#[test]
+fn an_agent_named_for_a_hub_is_kept_while_the_choice_it_replaced_stands() {
+    let with = |roles: Value| {
+        resolve(json!({
+            "repos": {},
+            "roles": roles,
+            "agents": {"worker-only": {"runner": "x {prompt}"}},
+        }))
+        .0
+    };
+    let none = with(json!({}));
+    let named = with_hub_agent(&none, "codex").unwrap();
+    assert_eq!(role_agent(&named, Role::Hub), "codex");
+    assert_eq!(named.roles.configured_hub(), None);
+    // A second override still remembers what was configured, not the first.
+    let again = with_hub_agent(&named, "claude").unwrap();
+    assert_eq!(again.roles.configured_hub(), None);
+    assert!(with_hub_agent(&none, "worker-only").is_err());
+    assert!(with_hub_agent(&none, "nobody").is_err());
+
+    assert_eq!(
+        kept_hub_agent(&none, Some("codex"), None).as_deref(),
+        Some("codex")
+    );
+    assert_eq!(kept_hub_agent(&none, None, None), None);
+    // The choice changed, to something or from something.
+    let chosen = with(json!({"hub": "claude"}));
+    assert_eq!(kept_hub_agent(&chosen, Some("codex"), None), None);
+    assert_eq!(kept_hub_agent(&none, Some("codex"), Some("claude")), None);
+    assert_eq!(
+        kept_hub_agent(&chosen, Some("codex"), Some("claude")).as_deref(),
+        Some("codex")
+    );
+    // The agent is gone, or cannot be a hub any more.
+    assert_eq!(kept_hub_agent(&none, Some("nobody"), None), None);
+    assert_eq!(kept_hub_agent(&none, Some("worker-only"), None), None);
+}

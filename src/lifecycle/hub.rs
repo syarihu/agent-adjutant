@@ -9,8 +9,12 @@ mod ensure_home;
 mod exec_launch;
 mod focus;
 mod follow_hub_note;
+mod hub_agent;
 #[cfg(test)]
 mod hub_note_tests;
+mod move_hub;
+#[cfg(test)]
+mod move_hub_tests;
 mod plan_launch;
 mod request_hub_note;
 mod resume;
@@ -26,6 +30,8 @@ pub use ensure_home::*;
 pub use exec_launch::*;
 pub use focus::*;
 pub use follow_hub_note::*;
+pub use hub_agent::*;
+pub use move_hub::*;
 pub use plan_launch::*;
 pub use request_hub_note::*;
 pub use resume::*;

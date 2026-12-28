@@ -78,6 +78,8 @@ let repoHubStartedAt = null;
    not stopped. Read from the same markers a start from the board sets, and true for a hub
    whose reset is in flight (`hubResetting`: ids). */
 const hubResetting = new Set();
+/* Hubs a move without a note is out for: id → the agent. */
+const hubMoving = new Map();
 /* A restart is over when the page has seen a process other than the one it stopped, or when
    this long has passed (ms): the answer comes when the window is open, a moment before the new
    hub or worker writes its record. */
@@ -96,15 +98,16 @@ function restartPending(entry, s) {
 const hubRestartPending = h => restartPending(hubRestarting.get(h.id), h.state);
 /* Why a reset or restart of `h` is under way, or '' when neither is. A reset the board makes on a hub note is told by the board's
    state (`handOver`), so a page reloaded meanwhile knows it too. */
-const hubTurnover = h => hubResetting.has(h.id) ? 'hub をリセットしています'
-  : handOverTurning(h) ? 'hub を引き継いでリセットしています'
+const hubTurnover = h => hubMoving.has(h.id) ? `hub を ${hubMoving.get(h.id)} に引き継いでいます`
+  : hubResetting.has(h.id) ? 'hub をリセットしています'
+  : handOverTurning(h) ? h.handOver?.nextAgent ? `hub を ${h.handOver.nextAgent} に引き継いでいます` : 'hub を引き継いでリセットしています'
   : hubRestartPending(h) ? 'hub を再起動しています' : '';
 /* Why a start of `h` is not offered while it is being turned over or coming up, or ''. */
 const hubWaitWhy = h => hubTurnover(h) || (hubStartingNow(h) ? 'hub を起動しています' : '');
 /* Whether the board says `h` is between a hand-over's stop and the new hub's record (`handOver`: `stopping`, then `starting`). */
 const handOverTurning = h => !!(h.handOver?.stopping || h.handOver?.starting);
 function hubStartingNow(h) {
-  if (hubResetting.has(h.id) || handOverTurning(h) || hubRestartPending(h)) return true;
+  if (hubMoving.has(h.id) || hubResetting.has(h.id) || handOverTurning(h) || hubRestartPending(h)) return true;
   const at = h.parent ? (h.key ? hubKeyStartedAt[h.key] : null) : repoHubStartedAt;
   return !h.state?.present && at != null && Date.now() - at < HUB_STARTING_MS;
 }
@@ -501,7 +504,7 @@ let pendingSig = '';
 setInterval(() => {
   // A starting marker runs out with the clock: what it disabled is drawn again when the set
   // of hubs that count as starting changes, and not on every tick.
-  const sig = JSON.stringify([[...hubResetting], (state.hubs || []).filter(hubStartingNow).map(h => h.id),
+  const sig = JSON.stringify([[...hubResetting], [...hubMoving], (state.hubs || []).filter(hubStartingNow).map(h => h.id),
     sessView.starts.map(p => p.hubStartedAt != null && Date.now() - p.hubStartedAt < HUB_STARTING_MS)]);
   if (sig !== startingSig) {
     startingSig = sig;

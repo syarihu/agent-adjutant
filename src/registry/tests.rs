@@ -2557,3 +2557,72 @@ fn served_does_not_point_an_argument_repo_at_another_repos_checkout() {
         beta_dir.path().canonicalize().unwrap()
     );
 }
+
+#[test]
+fn an_agent_named_for_a_hub_is_kept_in_its_record_and_its_saved_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut started = StartedOn::from_runner("codex {prompt}").named(Some("codex"));
+    started.one_off_agent = Some("codex".to_string());
+    started.one_off_over = Some("claude".to_string());
+    save_hub_session(
+        root,
+        "acme-widget",
+        "acme/widget",
+        None,
+        "adjutant-acme-widget",
+        "sid-h",
+        Some(&started),
+    )
+    .unwrap();
+    let saved = hub_session(root, "acme-widget").unwrap();
+    assert_eq!(saved.one_off_agent(), Some("codex"));
+    assert_eq!(saved.one_off_over(), Some("claude"));
+    claim_hub(
+        root,
+        "acme-widget",
+        "adjutant-acme-widget",
+        "/tmp",
+        false,
+        None,
+        None,
+        Some(&started),
+    )
+    .unwrap();
+    let Recorded::Found(record) = read_hub_record(root, "acme-widget") else {
+        panic!("no record")
+    };
+    assert_eq!(record.agent_name(), Some("codex"));
+    assert_eq!(record.one_off_agent(), Some("codex"));
+    assert_eq!(record.one_off_over(), Some("claude"));
+}
+
+#[test]
+fn a_reopened_hub_conversation_takes_the_agent_named_for_it_and_keeps_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("sessions/acme-widget.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"sessionId": "sid-h", "later": 1}"#).unwrap();
+    assert!(keep_one_off_hub_agent(root, "acme-widget", "other", "codex", None).is_err());
+    keep_one_off_hub_agent(root, "acme-widget", "sid-h", "codex", Some("claude")).unwrap();
+    let saved = hub_session(root, "acme-widget").unwrap();
+    assert_eq!(saved.one_off_agent(), Some("codex"));
+    assert_eq!(saved.one_off_over(), Some("claude"));
+    assert_eq!(saved.other["later"], 1);
+}
+
+#[test]
+fn only_a_resident_that_says_so_moves_hubs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    record_server(root, 1).unwrap();
+    assert!(resident_moves_hubs(root));
+    // As a binary from before writes it, at the same version.
+    let path = root.join("server.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    record.as_object_mut().unwrap().remove("movesHubs");
+    std::fs::write(&path, record.to_string()).unwrap();
+    assert!(resident_running(root) && !resident_moves_hubs(root));
+}

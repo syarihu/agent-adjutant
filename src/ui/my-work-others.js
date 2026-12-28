@@ -324,6 +324,8 @@ function othersHubView(hub, records) {
     max, startable: stopped && !!hub?.startable, stoppable: !stopped && !!hub?.stoppable, canRead, why,
     // The name the hub holds while persona mode is on (src/ui/persona.js draws it).
     ...(hub?.persona ? { persona: hub.persona } : {}),
+    // Absent from an older server, which moves no hub.
+    ...(hub?.canMove ? { canMove: true } : {}),
   };
 }
 

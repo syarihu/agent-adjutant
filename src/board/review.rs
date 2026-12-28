@@ -5,7 +5,10 @@
 
 use std::path::Path;
 
-use crate::lifecycle::hub::{HubStart, TabOutcome, start_hub, stop_hub};
+use crate::board::hub::{MovedHub, known_as, move_and_start};
+use crate::lifecycle::hub::{
+    HubStart, TabOutcome, hub_agent_refusal, hub_record_is_on, hub_startable, start_hub, stop_hub,
+};
 use crate::lifecycle::review::{self, AskError, Asked, CloseError, ClosedReader, TaskAskError};
 use crate::others::{self, ReadMode, Record, SyncError, Synced, pr_of};
 use crate::registry::{self, Context};
@@ -73,6 +76,44 @@ pub fn sync(root: &Path, skip: &[String]) -> Result<(Synced, Vec<(String, String
 /// Start the code-review hub in a new window, as `adj hub --review --tab` would.
 pub fn start(root: &Path, start: HubStart) -> Result<TabOutcome, String> {
     start_hub(&registry::review_context(root)?, start)
+}
+
+/// Why the code-review hub was not moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveRefused {
+    /// The settings or the hub do not allow it. Nothing was stopped.
+    Refused(String),
+    /// It was stopped or nearly so, and could not be moved.
+    Failed(String),
+}
+
+/// Move the code-review hub to `agent`. It keeps no work to hand over, so no note is asked for
+/// or left. `stopped` says the person was shown it stopped: one that has started since is left
+/// running.
+pub fn move_hub_agent(root: &Path, agent: &str, stopped: bool) -> Result<MovedHub, MoveRefused> {
+    let ctx = registry::review_context(root).map_err(MoveRefused::Failed)?;
+    if !hub_startable(&ctx.settings.terminal) {
+        return Err(MoveRefused::Refused(
+            "starting a hub from the board needs terminal.preset \"tmux\"".to_string(),
+        ));
+    }
+    hub_agent_refusal(&ctx, agent, &crate::infra::shell::on_path).map_err(MoveRefused::Refused)?;
+    if registry::hub_status(root, &ctx.repo.slug, &ctx.repo.hub_name).present
+        && let registry::Recorded::Found(record) = registry::read_hub_record(root, &ctx.repo.slug)
+        && hub_record_is_on(&record, agent)
+    {
+        return Err(MoveRefused::Refused(format!(
+            "the hub is on {agent} already"
+        )));
+    }
+    crate::infra::terminal::ensure_tmux().map_err(MoveRefused::Failed)?;
+    if stopped && registry::hub_status(root, &ctx.repo.slug, &ctx.repo.hub_name).present {
+        return Err(MoveRefused::Refused(
+            "a hub is running at this address now".to_string(),
+        ));
+    }
+    move_and_start(&ctx, &ctx, &ctx.repo.hub_name, agent, known_as(stopped))
+        .map_err(MoveRefused::Failed)
 }
 
 /// Stop the code-review hub by closing its tmux pane, as a repository's hub is stopped from the

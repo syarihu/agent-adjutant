@@ -116,6 +116,10 @@ pub struct Roles {
     /// Why the board's choices cannot be read, naming the file.
     #[serde(skip)]
     pub unreadable: Option<String>,
+    /// Set when an agent was named for the hub for one start: what was chosen for it before,
+    /// `None` inside when nothing was.
+    #[serde(skip)]
+    pub hub_before_start: Option<Option<String>>,
 }
 
 impl Roles {
@@ -142,6 +146,14 @@ impl Roles {
             .iter()
             .filter_map(|role| Some((*role, self.get(*role)?.name.clone())))
             .collect()
+    }
+
+    /// The name the config or the board chose for the hub, whatever was named for this start.
+    pub fn configured_hub(&self) -> Option<String> {
+        match &self.hub_before_start {
+            Some(before) => before.clone(),
+            None => self.hub.as_ref().map(|choice| choice.name.clone()),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -205,6 +217,7 @@ pub(super) fn resolve_roles(
         hub: choose(RoleKey::Hub),
         worker: choose(RoleKey::Worker),
         self_review: choose(RoleKey::SelfReview),
+        hub_before_start: None,
         older: RoleKey::ALL
             .iter()
             .filter_map(|role| Some((*role, older_says(levels, *role)?)))

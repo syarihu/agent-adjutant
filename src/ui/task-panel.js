@@ -736,7 +736,9 @@ const hubPaneOf = (h, s) => nav.pane === 'term' && view !== 'work' && !hubTermWh
 /* The hub's state as the pill says it: [text, class]. */
 function hubStatusOf(h, s) {
   const since = sinceLabel(hubRowOf(h)?.hubLastAlive);
-  return handOverTurning(h) ? ['引き継いでリセットしています…', 'pill-neutral']
+  const to = hubMoving.get(h.id) || (handOverTurning(h) ? h.handOver?.nextAgent : null);
+  return to ? [`${to} に引き継いでいます…`, 'pill-neutral']
+    : handOverTurning(h) ? ['引き継いでリセットしています…', 'pill-neutral']
     : hubRestartPending(h) ? ['再起動しています…', 'pill-neutral']
     : hubStartingNow(h) ? ['起動しています…', 'pill-neutral']
     : !s.present ? [`停止中${since ? ` · ${since}` : ''}`, 'pill-err']
@@ -837,14 +839,21 @@ const HAND_OVER_FAILURES = {
   'hub-gone': 'hub が先に止まったため、取りやめました。「hub を起動」で起動してください',
   'other-session': 'hub が別のセッションに変わったため、取りやめました。必要ならもう一度頼んでください',
   'start-failed': 'hub を止めたあと起動できませんでした。メモは残っています。起動すると新しい hub が読みます。「hub を起動」を押してください',
+  'other-agent': '別の起動が先に hub を立ち上げたため、引き継いでいません。もう一度引き継いでください',
+};
+/* The reasons that are said otherwise of a move to another agent. */
+const HUB_MOVE_FAILURES = {
+  'not-written': '時間内に引き継ぎメモが書かれなかったため、取りやめました。もう一度頼むか、メモなしで引き継いでください',
 };
 function handOverFailureHtml(h) {
   const failed = h.handOver?.lastFailure;
   if (!failed) return '';
-  let said = HAND_OVER_FAILURES[failed.why] || '取りやめになりました。hub の状態を確認してください';
+  const move = failed.agent;
+  let said = (move && HUB_MOVE_FAILURES[failed.why]) || HAND_OVER_FAILURES[failed.why] || '取りやめになりました。hub の状態を確認してください';
   // The server builds the command, for the hub's own address.
   if (failed.command) said += `（コマンドなら \`${failed.command}\`）`;
-  return `<div class="tp-muted" role="status">前回の引き継いでリセット（${esc(when(failed.at))}）: ${esc(said)}</div>`;
+  const what = move ? `${move} への引き継ぎ` : '引き継いでリセット';
+  return `<div class="tp-muted" role="status">前回の${esc(what)}（${esc(when(failed.at))}）: ${esc(said)}</div>`;
 }
 
 /* What a hub has in hand, as [[label, value]]: the page's own board is read from its state, another board's from its row in the
@@ -924,6 +933,7 @@ function hubDetailHtml(h, s, opts = {}) {
     `<button type="button" class="btn-m3-tonal" data-tp-hub="${act}"${off ? ' disabled' : ''} title="${esc(off || title)}"><span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
   // While a request waits, the button to take it back stands where the one to make it was.
   const handOver = hubHandOverCancelOf(h) || hubHandOverButtonOf(h);
+  const move = hubMoveButtonOf(h);
   html += `<div class="m3-filled-card">${secTitle('操作')}
     <div class="tp-gate-actions">
       <button type="button" class="btn-m3-tonal" data-tp-hub="next" title="adj send --kind next (着手を促す)"><span class="material-symbols-outlined" style="font-size:16px;">bolt</span><span>着手を促す</span></button>
@@ -939,6 +949,7 @@ function hubDetailHtml(h, s, opts = {}) {
     ${handOverFailureHtml(h)}
     ${hubHandOverPillHtml(h)}
     ${handOver ? handOverPanelButtonHtml(handOver, 'btn-m3-text') : ''}
+    ${move ? handOverPanelButtonHtml(move, 'btn-m3-text') : ''}
   </div>`;
   return html;
 }
@@ -1033,6 +1044,7 @@ function termBarHtml(s) {
   const again = panelTerm.term && panelTerm.ended != null && boardTerminalReady(s);
   const reset = hubResetButton(s);
   const handOver = hubHandOverButton(s);
+  const move = hubMoveButton(s);
   const hub = s.kind === 'hub' ? (state.hubs || []).find(x => x.id === s.id) : null;
   const cancel = hubHandOverCancelOf(hub);
   return `<span class="m3-pill ${STATE_PILL[st] || 'pill-neutral'}">${esc(STATE_LABEL[st])}</span>`
@@ -1041,6 +1053,7 @@ function termBarHtml(s) {
     + `<span class="tp-bar-gap"></span>`
     + (reset ? actionButtonHtml(reset) : '')
     + (cancel ? actionButtonHtml(cancel) : handOver ? actionButtonHtml(handOver) : '')
+    + (move ? actionButtonHtml(move) : '')
     + (again ? '<button type="button" class="btn-m3-tonal sess-act" data-tp-reconnect><span class="material-symbols-outlined" aria-hidden="true">sync</span><span>再接続</span></button>' : '')
     + sessionButtons(s).bar.map(b => actionButtonHtml(b)).join('');
 }
@@ -1207,6 +1220,7 @@ function hubPanelClick(e, h) {
       case 'reset': return openHubStopDialog(h.id, 'reset');
       case 'hand-over': return !hubAway(h) && hubHandOver(h, hubBaseOf(h));
       case 'hand-over-cancel': return !hubAway(h) && hubHandOverCancel(h, hubBaseOf(h));
+      case 'move-agent': return !hubAway(h) && openHubMoveDialog(h);
       case 'restart': return openHubStopDialog(h.id, 'restart');
       case 'wake': return wakeHub(h, hubPanelWakeBase(h));
       case 'add-session': return openStartDialog();

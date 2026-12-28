@@ -204,7 +204,8 @@ fn a_key_this_binary_does_not_know_survives_every_change() {
             "request": {"id": "r1", "sessionId": "s1", "pid": 4242, "requestedAt": "x", "inRequest": 2},
             "note": {"writtenAt": "w", "sessionId": "s0", "inNote": 3,
                      "earlier": [{"writtenAt": "v", "inEarlier": 4}]},
-            "lastEnded": {"id": "r0", "inEnded": 5}}"#,
+            "lastEnded": {"id": "r0", "inEnded": 5,
+                          "startOn": {"request": "r0", "agent": "codex", "inStartOn": 6}}}"#,
     )
     .unwrap();
     note_hub_note_wake(root, SLUG, "r1", Some("busy")).unwrap();
@@ -213,7 +214,14 @@ fn a_key_this_binary_does_not_know_survives_every_change() {
     claim_hub_note_stop(root, SLUG, "r1", "s1", &written, None).unwrap();
     release_hub_note_stop(root, SLUG, "r1").unwrap();
     let text = std::fs::read_to_string(root.join("hub-notes/acme-widget.json")).unwrap();
-    for key in ["\"top\"", "inRequest", "inNote", "inEarlier", "inEnded"] {
+    for key in [
+        "\"top\"",
+        "inRequest",
+        "inNote",
+        "inEarlier",
+        "inEnded",
+        "inStartOn",
+    ] {
         assert!(text.contains(key), "{key}: {text}");
     }
 }
@@ -306,4 +314,66 @@ fn a_rewrite_by_the_same_session_keeps_the_keys_of_the_note_it_replaces() {
     let note = hub_notes(root, SLUG).unwrap().note.unwrap();
     assert_eq!(note.doing.as_deref(), Some("again"));
     assert!(note.earlier.is_empty());
+}
+
+#[test]
+fn an_unwritten_note_keeps_an_older_one_and_replaces_only_its_own_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "s1", "a merge");
+    leave_unwritten_hub_note(root, SLUG, Some("sid-1"), Some("claude")).unwrap();
+    let note = hub_notes(root, SLUG).unwrap().note.unwrap();
+    assert!(note.unwritten && note.stopped_at.is_some() && note.doing.is_none());
+    assert_eq!(note.saved_session_id.as_deref(), Some("sid-1"));
+    assert_eq!(note.moved_from.as_deref(), Some("claude"));
+    assert_eq!(note.earlier.len(), 1);
+
+    leave_unwritten_hub_note(root, SLUG, None, Some("codex")).unwrap();
+    let note = hub_notes(root, SLUG).unwrap().note.unwrap();
+    assert_eq!(note.moved_from.as_deref(), Some("codex"));
+    assert_eq!(note.saved_session_id, None);
+    let earlier: Vec<_> = note.earlier.iter().map(|n| n.doing.as_deref()).collect();
+    assert_eq!(earlier, [Some("a merge")]);
+    // It is filed like any other.
+    ack_hub_note(root, SLUG, &note.written_at).unwrap();
+    assert!(hub_notes(root, SLUG).unwrap().note.is_none());
+}
+
+#[test]
+fn an_ending_names_the_agent_of_its_own_request_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let moving = NoteRequest {
+        agent: Some("codex".to_string()),
+        moving: true,
+        ..request("r1")
+    };
+    begin_hub_note_request(root, SLUG, moving).unwrap();
+    end_hub_note_request(root, SLUG, "r1", ENDED_NOT_WRITTEN, false).unwrap();
+    let ended = hub_notes(root, SLUG).unwrap().last_ended.unwrap();
+    let start = ended.start_on().unwrap();
+    assert_eq!((start.agent.as_str(), start.moving), ("codex", true));
+
+    // A request without one leaves none, and what an older binary carried over is not believed.
+    begin_hub_note_request(root, SLUG, request("r2")).unwrap();
+    end_hub_note_request(root, SLUG, "r2", ENDED_DONE, false).unwrap();
+    assert!(
+        hub_notes(root, SLUG)
+            .unwrap()
+            .last_ended
+            .unwrap()
+            .start_on()
+            .is_none()
+    );
+    let carried = LastEnded {
+        id: "r3".to_string(),
+        start_on: Some(StartOn {
+            request: "r1".to_string(),
+            agent: "codex".to_string(),
+            moving: true,
+            ..StartOn::default()
+        }),
+        ..LastEnded::default()
+    };
+    assert!(carried.start_on().is_none());
 }

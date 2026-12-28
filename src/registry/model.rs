@@ -112,6 +112,9 @@ pub struct StartedOn {
     /// The agent `--agent` named for this worker alone. A start from its saved state goes on
     /// by it, where an agent taken from the task's record is read from the record again.
     pub one_off_agent: Option<String>,
+    /// For a hub started on `one_off_agent`: what `roles.hub` chose at that time, `None` when it
+    /// chose nothing. The name is kept only while the choice is still this one.
+    pub one_off_over: Option<String>,
 }
 
 /// The agent's name chosen for each role that had a choice. Empty for a session started with
@@ -123,6 +126,9 @@ const CHOSEN_ROLES_KEY: &str = "roles";
 
 /// The optional key that holds `StartedOn::one_off_agent`.
 const ONE_OFF_AGENT_KEY: &str = "oneOffAgent";
+
+/// The optional key that holds `StartedOn::one_off_over`.
+const ONE_OFF_OVER_KEY: &str = "oneOffOver";
 
 fn kept_roles_of(other: &Map<String, Value>) -> ChosenRoles {
     let Some(kept) = other.get(CHOSEN_ROLES_KEY).and_then(Value::as_object) else {
@@ -155,6 +161,7 @@ impl StartedOn {
             model: None,
             roles: ChosenRoles::new(),
             one_off_agent: None,
+            one_off_over: None,
         }
     }
 
@@ -197,7 +204,20 @@ impl StartedOn {
             Some(name) => fields.insert(ONE_OFF_AGENT_KEY.to_string(), json!(name)),
             None => fields.remove(ONE_OFF_AGENT_KEY),
         };
+        match &self.one_off_over {
+            Some(name) => fields.insert(ONE_OFF_OVER_KEY.to_string(), json!(name)),
+            None => fields.remove(ONE_OFF_OVER_KEY),
+        };
     }
+}
+
+/// Put the agent named for a hub alone, and what `roles.hub` chose then, into a saved session.
+pub(super) fn keep_one_off(fields: &mut Map<String, Value>, agent: &str, over: Option<&str>) {
+    fields.insert(ONE_OFF_AGENT_KEY.to_string(), json!(agent));
+    match over {
+        Some(over) => fields.insert(ONE_OFF_OVER_KEY.to_string(), json!(over)),
+        None => fields.remove(ONE_OFF_OVER_KEY),
+    };
 }
 
 /// A string key of `other`, trimmed; blank and a value of another type are none.
@@ -210,6 +230,21 @@ fn other_text<'a>(other: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 }
 
 impl HubRecord {
+    /// The registry name the hub was started as.
+    pub fn agent_name(&self) -> Option<&str> {
+        other_text(&self.other, "agentName")
+    }
+
+    /// The agent `--agent` named for this hub alone, when one was.
+    pub fn one_off_agent(&self) -> Option<&str> {
+        other_text(&self.other, ONE_OFF_AGENT_KEY)
+    }
+
+    /// What `roles.hub` chose when `one_off_agent` was named.
+    pub fn one_off_over(&self) -> Option<&str> {
+        other_text(&self.other, ONE_OFF_OVER_KEY)
+    }
+
     /// The agent the hub was started on, as the record that was written says. Blank or a
     /// value of another type is none, as for a record written before this was recorded.
     pub fn agent(&self) -> Option<&str> {
@@ -659,6 +694,11 @@ impl SavedSession {
     /// The agent `--agent` named for this session alone, when one was.
     pub fn one_off_agent(&self) -> Option<&str> {
         other_text(&self.other, ONE_OFF_AGENT_KEY)
+    }
+
+    /// What `roles.hub` chose when `one_off_agent` was named.
+    pub fn one_off_over(&self) -> Option<&str> {
+        other_text(&self.other, ONE_OFF_OVER_KEY)
     }
 }
 
