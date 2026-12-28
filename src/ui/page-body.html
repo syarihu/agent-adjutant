@@ -804,6 +804,43 @@
   </form>
 </dialog>
 
+<dialog id="move-agent-dialog" aria-labelledby="move-agent-title" aria-describedby="move-agent-text move-agent-warnings">
+  <form method="dialog">
+    <div class="head">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;">swap_horiz</span>
+        <span id="move-agent-title">別のエージェントに引き継ぐ</span>
+      </div>
+      <button type="submit" value="cancel" class="m3-icon-button" style="padding:4px;" title="キャンセル" aria-label="キャンセル">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>
+      </button>
+    </div>
+    <div class="body close-help">
+      <div class="target">
+        <div id="move-agent-name" class="name"></div>
+        <code id="move-agent-path" class="path"></code>
+      </div>
+      <p id="move-agent-text"></p>
+      <label class="field"><span>引き継ぎ先のエージェント</span>
+        <select id="move-agent-select" aria-describedby="move-agent-unread"></select>
+        <span class="note err" id="move-agent-unread" role="alert" hidden></span></label>
+      <ul id="move-agent-warnings" class="cleanup-facts" hidden></ul>
+      <p id="move-agent-note"></p>
+    </div>
+    <div class="foot">
+      <button type="submit" value="cancel" class="btn-m3-text" autofocus>キャンセル</button>
+      <button type="submit" value="save" id="move-agent-save" class="btn-m3-primary">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">save</span>
+        <span>状態を保存して引き継ぐ</span>
+      </button>
+      <button type="submit" value="now" id="move-agent-go" class="btn-m3-tonal">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">swap_horiz</span>
+        <span id="move-agent-go-label">引き継ぐ</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="cleanup-dialog" aria-labelledby="cleanup-title" aria-describedby="cleanup-text">
   <form method="dialog">
     <div class="head">

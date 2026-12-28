@@ -1151,3 +1151,91 @@ fn a_dry_run_of_task_start_writes_nothing() {
             .exists()
     );
 }
+
+#[test]
+fn a_start_from_saved_state_takes_an_agent_a_task_and_a_hub() {
+    let fixture = Fixture::new(QUIET);
+    let repo = fixture.repo.to_str().unwrap().to_string();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "work",
+            "--worktree",
+            &repo,
+            "--from-checkpoint",
+            "--dry-run",
+        ];
+        args.extend_from_slice(extra);
+        let out = fixture.cmd(&args);
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    // Neither a worker record nor a saved session: the task has to be named, and is looked up.
+    let err = run(&[]);
+    assert!(err.contains("no saved worker session"), "{err}");
+    let err = run(&["--agent", "codex", "--task", "no-such", "--hub", "ALPHA-1"]);
+    assert!(err.contains("no such task"), "{err}");
+    // With a session saved there, it names them.
+    let claude = fixture.repo.join(".claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::write(
+        claude.join("adjutant-session.json"),
+        r#"{"sessionId": "c0", "task": "t1"}"#,
+    )
+    .unwrap();
+    let err = run(&["--task", "t1"]);
+    assert!(err.contains("--task and --hub are for"), "{err}");
+    // The other options of a start are still refused.
+    let err = run(&["--resume"]);
+    assert!(err.contains("cannot be used with"), "{err}");
+}
+
+#[test]
+fn the_help_of_a_start_from_saved_state_says_when_the_model_is_kept() {
+    let fixture = Fixture::new(QUIET);
+    let help = fixture.ok(&["work", "--help"]);
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        help.contains("its model while the agent stays the same"),
+        "{help}"
+    );
+}
+
+#[test]
+fn a_start_from_saved_state_with_no_record_takes_the_callers_hub() {
+    let fixture = Fixture::new(QUIET);
+    let repo = fixture.repo.to_str().unwrap().to_string();
+    let added = fixture.json(&[
+        "task",
+        "add",
+        "--title",
+        "Add a filter",
+        "--body",
+        "x",
+        "--hub",
+        "ALPHA-1",
+        "--json",
+    ]);
+    let id = added["task"]["id"]
+        .as_str()
+        .or_else(|| added["id"].as_str())
+        .unwrap()
+        .to_string();
+    let out = fixture
+        .command([
+            "work",
+            "--worktree",
+            &repo,
+            "--from-checkpoint",
+            "--task",
+            &id,
+            "--agent",
+            "codex",
+            "--dry-run",
+        ])
+        .env("ADJUTANT_HUB", "ALPHA-1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    // Found in that hub, and refused only because its record does not put it here.
+    assert!(err.contains("not on record as being in"), "{err}");
+}

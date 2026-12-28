@@ -182,7 +182,11 @@ function sessionButtons(s) {
   const menu = [];
   if (canResume(s)) bar.push({ act: 'resume', icon: 'restart_alt', label: '再開', title: '保存された会話を tmux の新しいウィンドウで再開します' });
   if (canStartFromCheckpoint(s) && !restartingNow(s)) bar.push({ act: 'checkpoint-start', icon: 'history', label: 'チェックポイントから再開', title: '書き残された状態から、新しい会話を tmux の新しいウィンドウで始めます（保存された会話は開き直しません）' });
-  if (checkpointPending(s)) bar.push({ act: 'checkpoint-wait', icon: 'hourglass_top', label: '保存して閉じる待ち', title: checkpointWaitTitle(s), disabled: true });
+  if (checkpointPending(s)) bar.push({ act: 'checkpoint-wait', icon: 'hourglass_top', label: checkpointWaitLabel(s), title: checkpointWaitTitle(s), disabled: true });
+  if (canMoveSession(s)) {
+    const held = restartingNow(s) || sessBusy.has(checkpointBusyKey('move-agent', s));
+    bar.push({ act: 'move-agent', icon: 'swap_horiz', label: '別のエージェントに引き継ぐ…', title: restartingNow(s) ? '再起動しています' : 'このタスクを、別のエージェントの新しい会話で続けます', disabled: held });
+  }
   if (canRestart(s)) {
     const why = restartWhy(s);
     bar.push({ act: 'restart', icon: 'autorenew', label: 'セッションを再起動…', title: why || '今の会話のまま、止めて起動し直します。新しい Claude Code に切り替えたいときなどに使います', disabled: !!why });
@@ -252,6 +256,9 @@ function runSessionAction(act, s) {
       });
     case 'restart':
       return s.kind === 'hub' ? openHubStopDialog(s.id, 'restart') : openRestartDialog(s);
+    case 'move-agent':
+      if (restartingNow(s)) return note('再起動しています。終わってから操作してください', true);
+      return openMoveAgentDialog(s);
     case 'hub-reset':
       return openHubStopDialog(s.id, 'reset');
     case 'hub-hand-over':
@@ -290,10 +297,10 @@ function requestCheckpointClose(s) {
 /* ── Restarting a running session on its conversation ── */
 /* What a restart would cut off, as sentences for the dialog. Unread inbox items are not here:
    the new hub reads them again, so they are information, not a loss. */
-function restartWarnings(s) {
+function restartWarnings(s, after = '再起動後') {
   const out = [];
   if (s.waiting) {
-    out.push(`確認待ち（${kindOf(s.waiting.kind)[0]}${s.waiting.title ? `: ${s.waiting.title}` : ''}）があります。gate は残り再起動後も答えられますが、待っている途中の処理は中断されます。`);
+    out.push(`確認待ち（${kindOf(s.waiting.kind)[0]}${s.waiting.title ? `: ${s.waiting.title}` : ''}）があります。gate は残り${after}も答えられますが、待っている途中の処理は中断されます。`);
   }
   if (s.present && restingState(s) === 'unknown') {
     out.push(`状態が分からないため、作業の途中かもしれません${s.phase ? `（フェーズ: ${s.phase}）` : ''}。実行中のコマンドや書きかけの返答は中断されます。`);
@@ -360,6 +367,130 @@ async function sessRestart(s) {
       await refresh();
     } finally {
       renderTaskPanel();
+    }
+  });
+}
+
+/* ── Moving a task to another agent ── */
+let moveTarget = null;
+/* By session: the agent picked in a request that failed, offered again when the dialog is reopened on it. */
+const moveAgentKept = new Map();
+/* By session: the worker a move after a save was asked of, so the terminals connect to the one that follows it. */
+const deferredMoves = new Map();
+
+/* Looked at whenever a terminal is synced. A worker with another pid or start is the new one: the slots on that session
+   reconnect. A request seen pending and then gone with the same worker still running was withdrawn. */
+function followDeferredMoves() {
+  for (const [key, asked] of deferredMoves) {
+    const s = (stateNow().sessions || []).find(x => x.kind === 'worker' && restartKey(x) === key);
+    if (!s || !s.present) continue;
+    if (s.pid !== asked.pid || s.startedAt !== asked.startedAt) {
+      for (const slot of [panelTerm, workTerm]) if (slot.sessionId === s.id) slot.reconnect = true;
+      deferredMoves.delete(key);
+    } else if (checkpointPending(s)) asked.seen = true;
+    else if (asked.seen) deferredMoves.delete(key);
+  }
+}
+/* The agent the session is on, which is no choice: the registry name when it was started as one, else the program. */
+const moveAgentNow = s => checkpointOf(s)?.currentAgent || s.agent || '';
+
+/* The lines of the dialog that depend on the session: what stays, what happens to the old one and what the new one has to go on. */
+function moveAgentTexts(s) {
+  const kept = 'worktree・ブランチ・未コミットの変更・タスク・gate はそのまま残ります。';
+  const cp = checkpointOf(s);
+  if (!s.present) {
+    return {
+      text: `${kept}同じ worktree で、選んだエージェントの新しい会話を始めます。前の会話は開き直しません。`,
+      note: cp?.hasNote ? '前のセッションが残したメモがあります。そこから引き継ぎます。'
+        : '前のセッションが残したメモはありません。タスクの記録と作業ツリーから引き継ぎます。',
+    };
+  }
+  const text = `${kept}今の worker のセッションは閉じて、同じ worktree で、選んだエージェントの新しい会話を始めます。今の会話は開き直しません。`;
+  if (cp?.hasNote) return { text, note: '書かれたメモがあります。今すぐ引き継ぐと、そのメモから始めます。' };
+  const now = '「メモなしで今すぐ引き継ぐ」は、すぐに閉じて、タスクの記録と作業ツリーから引き継ぎます。';
+  return {
+    text,
+    note: cp?.canSaveAndMove
+      ? `「状態を保存して引き継ぐ」は、今の worker に状況を書いてもらい、ターンが終わってから引き継ぎます。${now}`
+      : `いまは状態の保存を頼めません。${now}`,
+  };
+}
+
+/* The select and its buttons, again whenever the list is read or a choice is made: nothing can be pressed until an agent is. */
+function drawMoveAgent(want) {
+  const s = moveTarget;
+  if (!s) return;
+  const base = boardOfSession(s).base;
+  const select = sessEl('move-agent-select');
+  fillAgentSelect(select, base, {
+    first: { value: '', label: '選んでください' }, without: moveAgentNow(s), want: typeof want === 'string' ? want : '',
+  });
+  const unread = agentChoiceNote(base);
+  sessEl('move-agent-unread').hidden = !unread;
+  sessEl('move-agent-unread').textContent = unread;
+  for (const id of ['move-agent-save', 'move-agent-go']) sessEl(id).disabled = !select.value;
+}
+
+function openMoveAgentDialog(s) {
+  if (!canMoveSession(s)) return note('いまは引き継げません', true);
+  moveTarget = s;
+  const select = sessEl('move-agent-select');
+  // Nothing picked for another session is carried over.
+  select.innerHTML = '';
+  select.value = '';
+  select._filled = undefined;
+  const texts = moveAgentTexts(s);
+  sessEl('move-agent-name').textContent = baseName(s.worktree) || s.id;
+  sessEl('move-agent-path').textContent = s.worktree;
+  sessEl('move-agent-text').textContent = texts.text;
+  sessEl('move-agent-note').textContent = texts.note;
+  fillWarnings('move-agent-warnings', s.present ? restartWarnings(s, '引き継いだ後') : []);
+  sessEl('move-agent-save').hidden = !(s.present && checkpointOf(s).canSaveAndMove);
+  sessEl('move-agent-go').hidden = !checkpointOf(s).canMove;
+  sessEl('move-agent-go-label').textContent = !s.present ? '引き継ぐ' : checkpointOf(s).hasNote ? '今すぐ引き継ぐ' : 'メモなしで今すぐ引き継ぐ';
+  drawMoveAgent(moveAgentKept.get(restartKey(s)));
+  loadAgentChoices(boardOfSession(s).base, drawMoveAgent);
+  const dialog = sessEl('move-agent-dialog');
+  dialog.returnValue = '';
+  dialog.showModal();
+}
+sessEl('move-agent-select').addEventListener('change', () => drawMoveAgent());
+sessEl('move-agent-dialog').addEventListener('close', e => {
+  const target = moveTarget;
+  moveTarget = null;
+  const how = e.target.returnValue;
+  const agent = sessEl('move-agent-select').value;
+  if (!target || !agent || (how !== 'save' && how !== 'now')) return;
+  // Looked up again: what the board offered when the dialog opened may have changed under it. A worker that has started or been
+  // replaced since is not what the person agreed to close.
+  const s = (state.sessions || []).find(x => x.id === target.id && x.kind === 'worker' && x.worktree === target.worktree);
+  const cp = checkpointOf(s);
+  const same = !!s && !!s.present === !!target.present && s.pid === target.pid && s.startedAt === target.startedAt;
+  const still = same && !!(how === 'save' ? s.present && cp?.canSaveAndMove : cp?.canMove);
+  if (!still) return showSessNotice('セッションの状態が変わったため、引き継ぎませんでした', true);
+  moveSessionAgent(s, agent, how === 'save');
+});
+
+/* After its worker saves its state (`save`), or now. */
+function moveSessionAgent(s, agent, save) {
+  const label = `別のエージェントに引き継ぐ (${sessionKey(s)})`;
+  return sessAct(checkpointBusyKey('move-agent', s), label, async () => {
+    try {
+      const data = await boardApi(boardOfSession(s).base, `/api/sessions/${enc(s.id)}/move-agent`, { method: 'POST', body: JSON.stringify({ agent, save }) });
+      moveAgentKept.delete(restartKey(s));
+      if (save) deferredMoves.set(restartKey(s), { pid: s.pid, startedAt: s.startedAt });
+      note(label, false, data.description);
+      showSessNotice(save ? `worker に状態の保存を頼みました。書き終わってターンが終わると、${agent} に引き継ぎます`
+        : `${agent} に引き継ぎました` + (data.hubRunning === false ? '。hub は止まっています' : ''));
+      warnCheckpoint(label, data);
+      // The new worker has a window of its own to connect to.
+      if (!save) for (const slot of [panelTerm, workTerm]) if (slot.sessionId === s.id) slot.reconnect = true;
+    } catch (e) {
+      moveAgentKept.set(restartKey(s), agent);
+      throw e;
+    } finally {
+      // Also after a failure: the old session may be closed already.
+      await refresh();
     }
   });
 }

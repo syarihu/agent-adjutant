@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use crate::infra::notify;
 use crate::lifecycle::worker::{
-    CheckpointOutcome, CheckpointStep, WithdrawnBecause, close_checkpointed,
+    CheckpointNotMarked, CheckpointOutcome, CheckpointStep, WithdrawnBecause, close_checkpointed,
+    task_start_command,
 };
 use crate::registry::Context;
 use crate::task::Task;
@@ -88,25 +89,26 @@ pub fn run(boards: impl Fn() -> Vec<(Context, Vec<Task>)>) {
 /// on, as a line for the log.
 fn report(ctx: &Context, outcome: &CheckpointOutcome) -> Option<String> {
     match &outcome.step {
-        CheckpointStep::Closed | CheckpointStep::Woken => None,
-        CheckpointStep::Withdrawn(because) => {
-            // A notice that could not be rung is said in the log, once for each different thing
-            // (`run`): the person would otherwise never hear that the request was withdrawn.
-            crate::registry::notify_person(
-                &ctx.state,
-                &ctx.settings.notification,
-                &ctx.repo.nwo,
-                &notify::repo_title(&ctx.repo.repo),
-                &withdrawn_notice(&outcome.title, *because),
-            )
-            .err()
-            .map(|why| {
-                format!(
-                    "the withdrawal of task {} could not be announced: {why}",
-                    outcome.task
-                )
-            })
-        }
+        CheckpointStep::Closed | CheckpointStep::Woken | CheckpointStep::Moved(None) => None,
+        CheckpointStep::Moved(Some(unmarked)) => Some(unmarked_line(&outcome.task, unmarked)),
+        CheckpointStep::Withdrawn(because) => announce(
+            ctx,
+            outcome,
+            "withdrawal",
+            &withdrawn_notice(&outcome.title, *because, outcome.next_agent.is_some()),
+        ),
+        CheckpointStep::MoveFailed(why) => announce(
+            ctx,
+            outcome,
+            "failed move",
+            &move_failed_notice(&outcome.title, &task_start_command(ctx, &outcome.task), why),
+        ),
+        CheckpointStep::MoveRefused(why) => announce(
+            ctx,
+            outcome,
+            "refused move",
+            &move_refused_notice(&outcome.title, why),
+        ),
         CheckpointStep::Failed(why) => Some(format!(
             "the checkpoint of task {} could not be carried on: {why}",
             outcome.task
@@ -114,8 +116,55 @@ fn report(ctx: &Context, outcome: &CheckpointOutcome) -> Option<String> {
     }
 }
 
+/// Ring the person's notification. One that could not be rung is said in the log, once for each
+/// different thing (`run`): the person would otherwise never hear of it.
+fn announce(ctx: &Context, outcome: &CheckpointOutcome, what: &str, text: &str) -> Option<String> {
+    crate::registry::notify_person(
+        &ctx.state,
+        &ctx.settings.notification,
+        &ctx.repo.nwo,
+        &notify::repo_title(&ctx.repo.repo),
+        text,
+    )
+    .err()
+    .map(|why| {
+        format!(
+            "the {what} of task {} could not be announced: {why}",
+            outcome.task
+        )
+    })
+}
+
+/// The line for a note the new worker started from that could not be marked used: it may be
+/// offered again.
+fn unmarked_line(task: &str, unmarked: &CheckpointNotMarked) -> String {
+    let why = match unmarked {
+        CheckpointNotMarked::WriteFailed { why, .. }
+        | CheckpointNotMarked::Unreadable { why, .. } => why,
+    };
+    format!(
+        "task {task} was moved, but its saved state could not be marked as used ({why}); it may \
+         be offered again"
+    )
+}
+
+fn move_failed_notice(title: &str, retry: &str, why: &str) -> String {
+    format!(
+        "{title}: the old session is closed, but no worker could be started on the new agent \
+         ({why}). `{retry}` tries again."
+    )
+}
+
+fn move_refused_notice(title: &str, why: &str) -> String {
+    format!(
+        "{title}: the task could not be moved to the new agent ({why}), so the request was \
+         withdrawn. A session that is still open was left open."
+    )
+}
+
 /// What the notice says when a request was taken back, for each way it came to that.
-fn withdrawn_notice(title: &str, because: WithdrawnBecause) -> String {
+fn withdrawn_notice(title: &str, because: WithdrawnBecause, moving: bool) -> String {
+    let then = if moving { "move" } else { "close" };
     // The request and whatever note was written are dropped together (`withdraw_checkpoint`), so
     // nothing here says a note is kept: to try again the person asks again. Whether the session
     // is still open is not known in every case this is reached (a worker that could not be told
@@ -123,16 +172,16 @@ fn withdrawn_notice(title: &str, because: WithdrawnBecause) -> String {
     match because {
         WithdrawnBecause::NotWritten => format!(
             "{title}: the worker did not save its state in time, so the request to save and \
-             close was withdrawn. If the session is still open, ask again to save its state."
+             {then} was withdrawn. If the session is still open, ask again to save its state."
         ),
         WithdrawnBecause::NotClosed => format!(
             "{title}: the tab was not closed within 30 minutes of the request (the worker's turn \
-             did not end, or closing failed), so the request was withdrawn and the note it wrote \
-             was dropped. If the session is still open, ask again to save its state."
+             did not end, or closing failed), so the request to save and {then} was withdrawn and \
+             the note it wrote was dropped. If the session is still open, ask again to save its state."
         ),
         WithdrawnBecause::WorkerGone => format!(
             "{title}: the worker stopped before it saved its state, so the request to save and \
-             close was withdrawn."
+             {then} was withdrawn."
         ),
     }
 }
@@ -157,6 +206,7 @@ mod tests {
         let outcome = CheckpointOutcome {
             task: "t1".to_string(),
             title: "Add a filter".to_string(),
+            next_agent: None,
             step: CheckpointStep::Withdrawn(WithdrawnBecause::NotWritten),
         };
         let line = report(&ctx, &outcome).expect("a notice that failed is said");
@@ -164,6 +214,45 @@ mod tests {
             line.contains("withdrawal of task t1 could not be announced"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn a_withdrawn_move_is_not_called_a_close() {
+        for because in [
+            WithdrawnBecause::NotWritten,
+            WithdrawnBecause::NotClosed,
+            WithdrawnBecause::WorkerGone,
+        ] {
+            let text = withdrawn_notice("Add a filter", because, true);
+            assert!(text.contains("save and move"), "{text}");
+            assert!(!text.contains("save and close"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_failed_move_says_how_to_try_again() {
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        }
+        .addressed(Some("ALPHA-1 x"))
+        .unwrap();
+        let sandbox = crate::testing::Sandbox::empty();
+        let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+        let retry = task_start_command(&ctx, "t1");
+        let failed = move_failed_notice("Add a filter", &retry, "no slot");
+        assert!(
+            failed.contains("no slot")
+                && failed.contains("adj task start --repo acme/widget --hub='ALPHA-1 x' --id t1"),
+            "{failed}"
+        );
+        let refused = move_refused_notice("Add a filter", "codex is gone");
+        assert!(refused.contains("withdrawn"), "{refused}");
     }
 
     #[test]
@@ -180,16 +269,16 @@ mod tests {
 
     #[test]
     fn a_withdrawn_request_says_which_task_and_what_happened() {
-        let not_written = withdrawn_notice("Add a filter", WithdrawnBecause::NotWritten);
+        let not_written = withdrawn_notice("Add a filter", WithdrawnBecause::NotWritten, false);
         assert!(not_written.starts_with("Add a filter:"), "{not_written}");
         assert!(not_written.contains("did not save"), "{not_written}");
-        let not_closed = withdrawn_notice("Add a filter", WithdrawnBecause::NotClosed);
+        let not_closed = withdrawn_notice("Add a filter", WithdrawnBecause::NotClosed, false);
         assert!(
             not_closed.contains("note it wrote was dropped")
                 && not_closed.contains("If the session is still open"),
             "{not_closed}"
         );
-        let gone = withdrawn_notice("Add a filter", WithdrawnBecause::WorkerGone);
+        let gone = withdrawn_notice("Add a filter", WithdrawnBecause::WorkerGone, false);
         assert!(
             gone.contains("stopped") && !gone.contains("still open"),
             "{gone}"

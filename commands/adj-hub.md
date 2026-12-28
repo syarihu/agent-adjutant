@@ -486,7 +486,7 @@ Fetch a section with `adj skill adj-hub --section <id>` (or `adjutant_skill` wit
 - merge a worker's PR (`gh pr merge`, with `merge: "hub"` in the config) → §hub-merge
 - start a task (menu 2) → §pick-task; assign it or move it to In Progress → §claim
 - create a worktree (adj worktree add) → §worktree
-- start a worker → §start-worker; run `adj task add` → §task-record; run `adj task brief` → §worker-brief; run `adj task start` → §worker-spawn
+- start a worker → §start-worker; run `adj task add` → §task-record; run `adj task brief` → §worker-brief; run `adj task start` / move a worker → §worker-spawn
 - hand a task to Jules (the implementer is `jules`), or run `adj jules prepare` → §jules-plan, and §brief-jules for its sub-agent; run `adj jules hand-over` → §jules-plan-answer; switch a Jules task to a worker → §jules-to-worker
 - file something (menu 3, a report) → §request-read; search for duplicates or file it → §request-file; start what was filed → §request-start; reply to the requester → §request-reply
 - investigate only (menu 4) → §investigate-only; work on an existing worktree (menu 5) → §existing-worktree
@@ -2365,6 +2365,17 @@ LINE
 - **Exit 1 and it says the task could not be put back:** the record still says it is being worked on
   and no worker is. Tell the person both reasons; once the record can be written, run the same command
   again.
+
+- **A person asks to move a worker to another agent.** A running worker: that is the board's
+  「別のエージェントに引き継ぐ…」 on its session; tell them, and do not close it on your own. A stopped
+  one:
+
+  ```bash
+  adj work --worktree '{worktree}' --from-checkpoint --agent '{agent}'
+  ```
+
+  Add `--task {task_id}` when it says there is no saved session. `{agent}` is passed under the rule
+  for `--agent` in §task-record, and it also becomes the agent on the task's record.
 
 - **Which agent it starts with is the record's, else the config's.** `adj task start` reads the record's
   `agent` by itself, so there is nothing to pass; without one it reads the agent chosen for the worker

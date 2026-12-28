@@ -103,7 +103,7 @@ function workTermMoreItems(s) {
   const b = boardOfSession(s);
   const elsewhere = s.task && !b.own && b.slug && boards.some(x => x.slug === b.slug) ? b.slug : null;
   if (elsewhere) items.push({ act: 'goto-board', icon: 'open_in_new', label: 'そのボードで開く', attrs: ` data-board="${esc(elsewhere)}"` });
-  items.push(...[pick(btns.bar, 'restart'), pick(btns.bar, 'open'), pick(btns.menu, 'copy'), pick(btns.menu, 'cleanup')].filter(Boolean));
+  items.push(...[pick(btns.bar, 'move-agent'), pick(btns.bar, 'restart'), pick(btns.bar, 'open'), pick(btns.menu, 'copy'), pick(btns.menu, 'cleanup')].filter(Boolean));
   return items;
 }
 
@@ -131,6 +131,7 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
     checkpointWait: own && checkpointPending(own) ? checkpointWaitTitle(own) : '',
+    ...(own && checkpointPending(own) ? { checkpointWaitLabel: checkpointWaitLabel(own) } : {}),
   })
     // The ⋯ menu is the last item of the row.
     + workTermMoreHtml(workTermMoreItems(own));

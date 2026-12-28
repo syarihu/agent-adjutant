@@ -455,6 +455,35 @@ fn the_checkpoint_section_covers_asking_and_starting_from_one() {
     assert_eq!(gate.matches("§checkpoint").count(), 2, "{gate}");
 }
 
+/// A session that takes a task over without a note has to find where it stands before it acts.
+#[test]
+fn the_checkpoint_section_covers_taking_over_without_a_note() {
+    let worker = find("adj-worker").unwrap();
+    let (core, sections) = parts(worker);
+    let text = flow(sections.iter().find(|s| s.id == "checkpoint").unwrap().text);
+    for needed in [
+        "another agent worked on the task before you",
+        "no note was left",
+        "\"No note was left\"",
+        "`git status`, `git diff`, the `git log` command as the",
+        "`gh pr view`",
+        "starting from the file's Phase",
+        "do not open a second PR",
+        "do not take a step of the plan as done without looking",
+        "was for the session before you: clear it and do not act on it",
+        "Steps 4 to 6 hold with a note and without one",
+        "**The plan in the file is not thereby approved.** Unless Stop at is `none`",
+        "in the outbox, else with the command on the file's Plan gate line",
+        "it was not given, so open the plan gate again",
+    ] {
+        assert!(
+            text.contains(needed),
+            "the checkpoint section lacks {needed:?}"
+        );
+    }
+    assert!(flow(core).contains("`.claude/adjutant-checkpoint.md` → §checkpoint"));
+}
+
 /// `--branches` also lists what other worktrees have not pushed, so a finished worker would
 /// read their commits as its own and never ask for cleanup.
 #[test]

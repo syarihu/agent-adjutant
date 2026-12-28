@@ -23,6 +23,8 @@ pub struct Registered {
     pub session: Option<SessionNote>,
     /// Why the worker was not given a persona, which is not a reason to stop it.
     pub persona: Option<String>,
+    /// Why the task's record does not say this worker started, which is not a reason to stop it.
+    pub record: Option<String>,
 }
 
 /// Write down the worker `launch` plans: change into its worktree, register it and record
@@ -120,7 +122,31 @@ pub fn register_launch(launch: &Launch) -> Result<Registered, String> {
     // The session is saved by now, so a worker with no task can be given its key. A task's worker
     // is keyed by the task: the name goes with the work, not with the directory.
     let persona = persona_of(ctx, worktree, task, carried_from.as_deref()).err();
-    Ok(Registered { session, persona })
+    let record = task.and_then(|task| note_on_task(launch, task).err());
+    Ok(Registered {
+        session,
+        persona,
+        record,
+    })
+}
+
+/// A move of the task here ends with this worker, and a fresh one is added to who worked on it.
+fn note_on_task(launch: &Launch, task: &str) -> Result<(), String> {
+    let started_on = &launch.started_on;
+    if launch.resumed.is_some() {
+        return crate::task::settle_move(&launch.ctx, task, &launch.worktree, None);
+    }
+    crate::task::settle_move(
+        &launch.ctx,
+        task,
+        &launch.worktree,
+        started_on.agent_name.as_deref(),
+    )?;
+    let agent = started_on
+        .agent_name
+        .as_deref()
+        .unwrap_or(&started_on.agent);
+    crate::task::note_run_started(&launch.ctx, task, agent, launch.fresh_session.as_deref())
 }
 
 fn persona_of(

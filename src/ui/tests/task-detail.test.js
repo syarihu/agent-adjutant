@@ -253,3 +253,12 @@ test('tdAnsweredOf keeps the gates that asked a person and were answered, oldest
   const got = T.tdAnsweredOf([a, record, undecided, waiting, b], g => g.id === 'w');
   assert.deepEqual(got.map(g => g.id), ['b', 'a']);
 });
+
+test('the agents that worked on a task are said when there was more than one, a run of one agent once', () => {
+  const kv = workedBy => T.taskDetailKvHtml({ ...task, workedBy });
+  const runs = (...agents) => agents.map(agent => ({ agent }));
+  assert.ok(!kv(undefined).includes('担当したエージェント'));
+  assert.ok(!kv(runs('claude', 'claude')).includes('担当したエージェント'));
+  assert.ok(kv(runs('claude', 'claude', 'codex', 'claude')).includes('claude → codex → claude'));
+  assert.ok(!kv(runs('claude', '<img>')).includes('<img>'));
+});

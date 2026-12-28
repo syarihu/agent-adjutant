@@ -183,8 +183,11 @@ One task can run on another agent than the worker's choice, without changing any
 
 - on a task's record, with `adj task add --agent <name>` or `adj task update --id <id> --agent <name>` (`''` clears it). The board's forms offer the same choice, and the hub records it when you name one in words ("run this one on agy")
 - for one start only, with `adj work --agent <name>`. It is not written to the task's record
+- in the middle of a task, by moving the worker: the board's 「別のエージェントに引き継ぐ…」 ([board](board.md)), or `adj work --worktree <wt> --from-checkpoint --agent <name>` for a stopped one. It becomes the agent on the task's record
 
-A fresh start takes `--agent` first, then the record's agent, then what is configured. A resume stays on the agent the session was started on. A start from a saved checkpoint takes the `--agent` the worker was started with, else the record's, else what is configured, and passes the saved model on only when the agent is the same. A name that is not in `agents` is refused before anything is started or written. With nothing named, a start is as before. For a task handed to Jules the name is kept and unused until the task goes to a worker.
+Until the new worker registers, `adj task start` and `adj work --from-checkpoint` go by the move, ahead of everything below but an explicit `--agent`. A plain `adj work` does not read it, and a worker it starts for the task there ends it. The old conversation is not reopened. Its agent and conversation id stay on the task's record (`workedBy`), and you can open it yourself with that agent's own resume command.
+
+A fresh start takes `--agent` first, then the record's agent, then what is configured. A resume stays on the agent the session was started on. A start from a saved checkpoint takes the `--agent` given with it (a move), else the `--agent` the worker was started with, else the record's, else what is configured, and passes the saved model on only when the agent is the same. A name that is not in `agents` is refused before anything is started or written. With nothing named, a start is as before. For a task handed to Jules the name is kept and unused until the task goes to a worker.
 
 #### Reviewing with a command (`selfReviewRunner`)
 

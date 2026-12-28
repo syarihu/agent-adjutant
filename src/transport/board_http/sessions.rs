@@ -8,16 +8,16 @@ use std::io::Write;
 use serde_json::{Value, json};
 
 use crate::board::session::{
-    Answer, BranchRemoval, CleanUp, CleanUpRequest, Keep, LinkSession, Loss, OpenedIn,
+    AgentMove, Answer, BranchRemoval, CleanUp, CleanUpRequest, Keep, LinkSession, Loss, OpenedIn,
     StartSession, answer_prompt, checkpoint_close, checkpoint_start, clean_up, inbox_name,
-    keep_session, link, open, restart, resume, start,
+    keep_session, link, move_agent, open, restart, resume, start,
 };
 use crate::board::view::{
     find_session, session_exchange_of, session_git, session_last_message, session_talk_of,
 };
 use crate::board::{Server, settings_now};
 use crate::infra::http::{self, Request};
-use crate::lifecycle::worker::LinkTo;
+use crate::lifecycle::worker::{LinkTo, MoveStage};
 use crate::mail::Handed;
 use crate::task::NewTask;
 
@@ -109,6 +109,41 @@ pub(super) fn start_from_checkpoint_session(
             .as_ref()
             .map(crate::transport::wording::checkpoint_not_marked),
     }))
+}
+
+/// `{agent, save}`: a bad body is refused before the session is looked up.
+pub(super) fn move_agent_session(server: &Server, id: &str, body: &[u8]) -> Result<Value, String> {
+    let input = input_of(body)?;
+    let agent = text(&input, "agent")?.ok_or("agent is required")?;
+    let save = match input.get("save") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(save)) => *save,
+        Some(other) => return Err(format!("save has to be true or false, not {other}")),
+    };
+    let moved = move_agent(server, id, agent, save).map_err(|failure| match failure.stage {
+        MoveStage::AfterClose => {
+            crate::transport::wording::move_failed(failure.retry.as_deref(), &failure.why)
+        }
+        MoveStage::Refused | MoveStage::Later | MoveStage::BeforeClose => failure.why,
+    })?;
+    Ok(match moved {
+        AgentMove::Asked(asked) => json!({
+            "requested": true,
+            "task": asked.task,
+            "woken": asked.woken,
+            "description": "asked the worker to save its state; the task moves once it has",
+        }),
+        AgentMove::Moved(done) => json!({
+            "moved": true,
+            "description": done.description,
+            "hub": done.hub,
+            "hubRunning": done.hub_running,
+            "checkpointWarning": done
+                .checkpoint_unmarked
+                .as_ref()
+                .map(crate::transport::wording::checkpoint_not_marked),
+        }),
+    })
 }
 
 pub(super) fn open_session(server: &Server, id: &str) -> Result<Value, String> {

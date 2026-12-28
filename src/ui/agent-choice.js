@@ -32,13 +32,14 @@ const agentChoiceNote = base => agentChoices.get(base)?.failed ? AGENTS_UNREAD :
 
 /* Fill `select` with `first` ({ value, label }) and the agents of `base`, each valued `prefix` + name. Rewritten only when the
    options changed, and the selection (`want` for a select with none yet) is put back. A picked agent the list does not have (not
-   read yet, or gone from it) stays as an option of its own: the default is never taken in its place without the person. */
-function fillAgentSelect(select, base, { first = { value: '', label: '標準（設定どおり）' }, prefix = '', want = '' } = {}) {
+   read yet, or gone from it) stays as an option of its own: the default is never taken in its place without the person.
+   `without` is an agent that is no choice here. */
+function fillAgentSelect(select, base, { first = { value: '', label: '標準（設定どおり）' }, prefix = '', want = '', without = '' } = {}) {
   const names = agentChoices.get(base)?.names;
-  const options = [first, ...(names || []).map(name => ({ value: prefix + name, label: name }))];
+  const options = [first, ...(names || []).filter(name => name !== without).map(name => ({ value: prefix + name, label: name }))];
   const was = select.value || want;
   // A default that changed is no pick: only an agent's own value is carried over.
-  if (was && was !== first.value && was.startsWith(prefix) && !options.some(o => o.value === was)) {
+  if (was && was !== first.value && was !== prefix + without && was.startsWith(prefix) && !options.some(o => o.value === was)) {
     const name = was.slice(prefix.length);
     options.push({ value: was, label: names ? `${name}（一覧にありません）` : name });
   }

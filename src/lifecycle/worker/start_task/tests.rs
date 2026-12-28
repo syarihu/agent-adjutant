@@ -386,17 +386,26 @@ fn a_checkpoint_is_left_unused_when_no_worker_comes_of_the_start() {
 
 #[test]
 fn a_checkpoint_of_a_session_that_is_not_this_tasks_is_not_started_from() {
-    for session in [None, Some("some-other-task")] {
-        let f = fixture();
-        if let Some(task) = session {
-            f.save_session(Some(task));
-        }
-        f.checkpoint();
-        let started = f.start();
-        failed(&started);
-        assert!(f.unused());
-        assert!(!f.starting_mark().exists());
-    }
+    let f = fixture();
+    f.save_session(Some("some-other-task"));
+    f.checkpoint();
+    let started = f.start();
+    failed(&started);
+    assert!(f.unused());
+    assert!(!f.starting_mark().exists());
+}
+
+/// A runner that records no session leaves none: the task's own record is enough.
+#[test]
+fn a_checkpoint_with_no_saved_session_is_started_from_the_tasks_record() {
+    let f = fixture();
+    f.checkpoint();
+    let started = f.start();
+    assert_eq!(started.mode, StartMode::FromCheckpoint);
+    let command = command(&started);
+    assert!(command.contains(&format!("--task={}", f.task)), "{command}");
+    assert!(command.contains("adjutant-checkpoint.md"), "{command}");
+    assert!(!f.unused());
 }
 
 #[test]
@@ -479,6 +488,7 @@ fn a_status_changed_while_the_start_ran_is_not_overwritten() {
                 true => Ok(HandedOver {
                     started: Started::Full("full".to_string()),
                     log_warning: None,
+                    began: true,
                     command: None,
                 }),
                 false => Err("the tab did not open".to_string()),
@@ -561,6 +571,7 @@ fn start_that(f: &Fixture, full: bool, meanwhile: &dyn Fn()) -> PutBack {
             true => Ok(HandedOver {
                 started: Started::Full("full".to_string()),
                 log_warning: None,
+                began: true,
                 command: None,
             }),
             false => Err("the agent cannot be started".to_string()),

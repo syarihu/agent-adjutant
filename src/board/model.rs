@@ -156,7 +156,7 @@ pub struct Session {
 /// action can follow: whether the worker may be asked to save its state and be closed, whether
 /// that was asked and the worker has not finished, and whether a new session may be started from
 /// what it saved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCheckpoint {
     /// 「状態を保存して閉じる」: the worker runs, has a task and a row to follow, and none is pending.
@@ -167,6 +167,18 @@ pub struct SessionCheckpoint {
     pub written: bool,
     /// 「チェックポイントから再開」: closed on a note, and no worker has been started since.
     pub can_start: bool,
+    /// The task can be moved to another agent now, running or stopped.
+    pub can_move: bool,
+    /// The running worker can be asked to save its state before the move.
+    pub can_save_and_move: bool,
+    /// A move now would start from a note: one written for this worktree and not used yet.
+    pub has_note: bool,
+    /// The registry name the session was started as, which a move leaves out of its choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_agent: Option<String>,
+    /// The agent the pending request moves the task to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_agent: Option<String>,
 }
 
 /// The pull request a branch has, as a session row shows it.

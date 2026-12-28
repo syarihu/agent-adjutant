@@ -368,12 +368,7 @@ impl BoundResident {
                                 .record_cache
                                 .tasks(&resident.root, &a.slug)
                                 .into_iter()
-                                .filter(|c| {
-                                    c.task
-                                        .checkpoint
-                                        .as_ref()
-                                        .is_some_and(task::Checkpoint::is_pending)
-                                })
+                                .filter(|c| crate::lifecycle::worker::has_checkpoint_work(&c.task))
                                 .map(|c| c.task)
                                 .collect();
                             if pending.is_empty() {

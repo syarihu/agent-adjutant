@@ -10,7 +10,7 @@ use crate::registry::{self, Context};
 
 /// The context of the hub the worker of `session` reports to, with the settings as they are now:
 /// the task record the checkpoint lives in is that hub's.
-fn context_of_worker(
+pub(super) fn context_of_worker(
     server: &Server,
     settings: crate::kernel::config::Settings,
     session: &Session,
@@ -47,7 +47,7 @@ pub fn checkpoint_close(server: &Server, id: &str) -> Result<CheckpointRequested
         return Err(refusal);
     }
     let ctx = context_of_worker(server, settings, &session)?;
-    let asked = request_checkpoint(&ctx, Path::new(&session.worktree))?;
+    let asked = request_checkpoint(&ctx, Path::new(&session.worktree), None)?;
     // The job looks every 30 seconds while nothing is pending; this one is seen at once.
     crate::board::jobs::close_checkpointed::nudge();
     Ok(CheckpointRequested {

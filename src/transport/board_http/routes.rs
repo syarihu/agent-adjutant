@@ -24,9 +24,9 @@ use super::report::serve_report;
 use super::roles;
 use super::sessions::{
     answer_prompt_answer, checkpoint_close_session, clean_up_session, exchange_of_session,
-    git_of_session, keep_session_answer, last_message_of_session, link_session, open_session,
-    restart_session, resume_session, serve_session_markdown, start_from_checkpoint_session,
-    start_session, talk_of_session,
+    git_of_session, keep_session_answer, last_message_of_session, link_session, move_agent_session,
+    open_session, restart_session, resume_session, serve_session_markdown,
+    start_from_checkpoint_session, start_session, talk_of_session,
 };
 use super::watches::{act_on_watch, create_watch, show_watch};
 use crate::board::Server;
@@ -138,6 +138,7 @@ pub(super) enum SessionAction {
     CleanUp,
     CheckpointClose,
     StartFromCheckpoint,
+    MoveAgent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,6 +314,7 @@ impl<'a> Route<&'a str> {
             ("POST", "start-from-checkpoint") => {
                 Route::Session(raw, SessionAction::StartFromCheckpoint)
             }
+            ("POST", "move-agent") => Route::Session(raw, SessionAction::MoveAgent),
             ("POST", "keep") => Route::KeepSession(raw),
             ("POST", "prompt") => Route::AnswerPrompt(raw),
             (_, "terminal") => Route::Terminal(raw),
@@ -515,6 +517,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
                 SessionAction::StartFromCheckpoint => {
                     start_from_checkpoint_session(server, &id, &req.body)
                 }
+                SessionAction::MoveAgent => move_agent_session(server, &id, &req.body),
             },
         ),
         Route::StartParentHub => reply(out, start_parent_hub(server, &req.body)),

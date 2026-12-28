@@ -40,11 +40,16 @@ pub fn holds_worker_slot_with(table: &ProcessTable, worktree: &Path, now: i64) -
 /// The half of `holds_worker_slot` that is not a `ps` call, for a caller that already has
 /// the worker's status in hand.
 pub fn is_starting(worktree: &Path, now: i64) -> bool {
-    read_json(&starting_marker_path(worktree))
-        .and_then(|marker| marker.get("at").and_then(Value::as_i64))
+    starting_since(worktree)
         // Bounded below as well: a clock set back after the dispatch would otherwise hold
         // the slot for as long as it was moved.
         .is_some_and(|at| (0..STARTING_GRACE_SECS).contains(&(now - at)))
+}
+
+/// When the marker of `worktree` was made, expired or not: what tells one claim from a later one.
+pub fn starting_since(worktree: &Path) -> Option<i64> {
+    read_json(&starting_marker_path(worktree))
+        .and_then(|marker| marker.get("at").and_then(Value::as_i64))
 }
 
 /// The worktrees among `worktrees` holding a worker slot, `except` left out — the one about

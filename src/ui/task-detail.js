@@ -194,6 +194,13 @@ const taskHistoryHtml = (task, all) => timelineHtml(task, all);
 
 /* ── 詳細 ── */
 
+/* Which agents worked on the task, in order, when more than one did; a run of one agent is said once. */
+function taskWorkedBy(task) {
+  const names = [];
+  for (const run of task.workedBy || []) if (run?.agent && run.agent !== names[names.length - 1]) names.push(run.agent);
+  return names.length > 1 ? names.join(' → ') : '';
+}
+
 function taskDetailKvHtml(task, { agent = '', agentTip = '' } = {}) {
   const mono = v => `<span class="mono2">${esc(v)}</span>`;
   const rows = [];
@@ -203,6 +210,8 @@ function taskDetailKvHtml(task, { agent = '', agentTip = '' } = {}) {
   rows.push(['止める所', esc(STOP_AT[task.stopAt || 'plan'] || task.stopAt || '—')]);
   if (task.instruction) rows.push(['申し送り', `<span class="td-pre">${esc(task.instruction)}</span>`]);
   if (agent) rows.push(['エージェント', agentTip && agentTip !== agent ? `<span title="${esc(agentTip)}">${esc(agent)}</span>` : esc(agent)]);
+  const worked = taskWorkedBy(task);
+  if (worked) rows.push(['担当したエージェント', esc(worked)]);
   rows.push(['タスクID', mono(task.id)]);
   rows.push(['作成', esc(`${when(task.createdAt)}（${ago(task.createdAt)}）`)]);
   return `<dl class="td-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;

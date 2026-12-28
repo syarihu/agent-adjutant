@@ -977,6 +977,7 @@ function disposePanelTerminal() { disposeTermSlot(panelTerm); }
    (`onMarkdownPath({ sessionId, base, path })`). The task panel has one and the
    work view's middle another, and both keep the socket across a redraw the same way. */
 function syncTermSlot(slot, subject, s, pane) {
+  if (typeof followDeferredMoves === 'function') followDeferredMoves();
   // Another task's (or hub's) socket is not carried over; a fresh one is asked for after
   // 再開 or 再接続. A session that was linked to a task keeps its own: only the subject's name
   // changed.

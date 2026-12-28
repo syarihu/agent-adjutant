@@ -252,7 +252,7 @@ function workMoreAct(b) {
   const act = b.dataset.wkMoreAct;
   if (act === 'link-new' || act === 'link-existing') return openLinkDialog(s, act === 'link-new' ? 'new' : 'existing');
   if (act === 'goto-board') return s.task ? go({ board: b.dataset.board, view: workNavView(), task: s.task, pane: boardSideOn() ? 'term' : 'detail' }) : undefined;
-  if (['restart', 'open', 'copy', 'cleanup'].includes(act)) return runSessionAction(act, s);
+  if (['move-agent', 'restart', 'open', 'copy', 'cleanup'].includes(act)) return runSessionAction(act, s);
 }
 
 function onWorkTermHeadMoreClick(e) {
