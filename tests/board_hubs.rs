@@ -109,6 +109,7 @@ fn hub_start_runs_adj_hub_in_a_tmux_window() {
     assert!(run.contains(BIN), "{run}");
     assert!(run.contains(" hub"), "{run}");
     assert!(!run.contains("--hub="), "{run}");
+    assert!(!run.contains("--repo"), "{run}");
 }
 
 #[test]
@@ -326,14 +327,25 @@ fn hub_ids(resident: &Resident) -> Vec<String> {
 
 /// A running repository hub, as `adj hub` leaves it: its record and a pane in the fake tmux.
 fn running_repo_hub(fixture: &Fixture, tmux: &FakeTmux, sleeper: u32) -> PathBuf {
-    let record = fixture.state.join("hubs").join(format!("{SLUG}.json"));
+    running_repo_hub_at(fixture, tmux, sleeper, SLUG, HUB)
+}
+
+/// `running_repo_hub` at the address of another board.
+fn running_repo_hub_at(
+    fixture: &Fixture,
+    tmux: &FakeTmux,
+    sleeper: u32,
+    slug: &str,
+    hub_name: &str,
+) -> PathBuf {
+    let record = fixture.state.join("hubs").join(format!("{slug}.json"));
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(
         &record,
         serde_json::json!({
             "pid": sleeper,
             "psStarted": ps_started(sleeper),
-            "hubName": HUB,
+            "hubName": hub_name,
             "cwd": fixture.repo.to_str().unwrap(),
             "nameInCommand": false,
             "terminal": {"backend": "tmux", "socket": "scratch", "pane": "%3"},
@@ -389,6 +401,7 @@ fn hub_reset_stops_the_running_hub_and_starts_a_new_conversation() {
     assert!(window.contains(" hub"), "{window}");
     assert!(window.contains("--new"), "{window}");
     assert!(!window.contains("--hub="), "{window}");
+    assert!(!window.contains("--repo"), "{window}");
     assert!(!record.exists(), "the old record was left behind");
     assert_eq!(ps_started(sleeper.pid()), "", "the hub is still running");
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), saved_text);
@@ -414,6 +427,7 @@ fn hub_reset_of_a_stopped_hub_starts_it_fresh() {
         .find(|l| l.contains("respawn-pane"))
         .unwrap_or_else(|| panic!("no window was opened: {log}"));
     assert!(window.contains("--new"), "{window}");
+    assert!(!window.contains("--repo"), "{window}");
 }
 
 #[test]
@@ -438,6 +452,7 @@ fn hub_reset_of_a_parent_hub_names_its_key() {
         .unwrap_or_else(|| panic!("no window was opened: {log}"));
     assert!(window.contains(&format!("--hub={FEATURE}")), "{window}");
     assert!(window.contains("--new"), "{window}");
+    assert!(!window.contains("--repo"), "{window}");
     assert!(!record.exists(), "the old record was left behind");
     // What the hub knew is untouched.
     assert_eq!(
@@ -508,12 +523,22 @@ fn hub_reset_is_refused_before_anything_is_stopped() {
 
 /// The conversation a running hub had, saved where `adj hub --resume` reads it.
 fn saved_hub_conversation(fixture: &Fixture, slug: &str) -> (PathBuf, String) {
+    saved_hub_conversation_at(fixture, slug, "acme/widget", HUB)
+}
+
+/// `saved_hub_conversation` of a hub under another repository name.
+fn saved_hub_conversation_at(
+    fixture: &Fixture,
+    slug: &str,
+    nwo: &str,
+    hub_name: &str,
+) -> (PathBuf, String) {
     let saved = fixture.state.join("sessions").join(format!("{slug}.json"));
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     let text = serde_json::json!({
         "sessionId": "0b7e6a52-0000-4000-8000-000000000002",
-        "nwo": "acme/widget",
-        "hubName": HUB,
+        "nwo": nwo,
+        "hubName": hub_name,
     })
     .to_string();
     std::fs::write(&saved, &text).unwrap();
@@ -552,6 +577,7 @@ fn hub_restart_stops_the_running_hub_and_resumes_its_conversation() {
     assert!(window.contains(" hub --resume"), "{window}");
     assert!(!window.contains("--new"), "{window}");
     assert!(!window.contains("--hub="), "{window}");
+    assert!(!window.contains("--repo"), "{window}");
     assert!(!record.exists(), "the old record was left behind");
     assert_eq!(ps_started(sleeper.pid()), "", "the hub is still running");
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), saved_text);
@@ -579,6 +605,7 @@ fn hub_restart_of_a_parent_hub_names_its_key() {
         .unwrap_or_else(|| panic!("no window was opened: {log}"));
     assert!(window.contains(&format!("--hub={FEATURE}")), "{window}");
     assert!(window.contains("--resume"), "{window}");
+    assert!(!window.contains("--repo"), "{window}");
     assert!(!record.exists(), "the old record was left behind");
     // The conversation it resumes is still the one it had.
     assert!(
@@ -721,6 +748,106 @@ fn hub_restart_says_so_when_the_hub_was_stopped_but_could_not_start() {
     assert!(!record.exists(), "the old record was left behind");
     // What `hub を起動` resumes from is still there.
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), saved_text);
+}
+
+/// A repository name the fixture's origin (`acme/widget`) does not give, as `adj hub --repo`
+/// leaves it.
+const OTHER_NWO: &str = "other/name";
+
+/// The board of a hub under `OTHER_NWO` in the same checkout: its slug and hub name, as the
+/// binary tells them.
+fn board_under_another_name(fixture: &Fixture) -> (String, String) {
+    let named = fixture.json(&["hub-name", "--repo", OTHER_NWO, "--json"]);
+    let slug = named["slug"].as_str().unwrap().to_string();
+    let board = fixture.state.join("boards").join(format!("{slug}.json"));
+    std::fs::create_dir_all(board.parent().unwrap()).unwrap();
+    std::fs::write(
+        &board,
+        serde_json::json!({"main": fixture.repo.to_str().unwrap(), "nwo": OTHER_NWO}).to_string(),
+    )
+    .unwrap();
+    (slug, named["hubName"].as_str().unwrap().to_string())
+}
+
+/// The line that ran the command in the window the board opened.
+fn opened_command(tmux: &FakeTmux) -> String {
+    let log = tmux.logged();
+    log.lines()
+        .find(|l| l.contains("respawn-pane"))
+        .unwrap_or_else(|| panic!("no window was opened: {log}"))
+        .to_string()
+}
+
+#[test]
+fn hub_start_names_a_repository_origin_does_not_give() {
+    let fixture = Fixture::new(QUIET);
+    write_tmux_config(&fixture);
+    let (slug, _) = board_under_another_name(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    let resident = resident_with_tmux(&fixture, &tmux, None);
+
+    let (status, body) = resident.post(&format!("/b/{slug}/api/hubs/hub/start"), "{}");
+    assert_eq!(status, 200, "{body}");
+    let window = opened_command(&tmux);
+    assert!(window.contains("--repo other/name"), "{window}");
+}
+
+#[test]
+fn hub_reset_names_a_repository_origin_does_not_give() {
+    let fixture = Fixture::new(QUIET);
+    write_tmux_config(&fixture);
+    let (slug, hub_name) = board_under_another_name(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    let sleeper = Sleeper::new();
+    running_repo_hub_at(&fixture, &tmux, sleeper.pid(), &slug, &hub_name);
+    let resident = resident_with_tmux(&fixture, &tmux, Some(sleeper.pid()));
+
+    let (status, body) = resident.post(&format!("/b/{slug}/api/hubs/hub/reset"), "{}");
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["wasRunning"], true, "{body}");
+    let window = opened_command(&tmux);
+    assert!(window.contains("--repo other/name"), "{window}");
+    assert!(window.contains("--new"), "{window}");
+}
+
+#[test]
+fn hub_restart_names_a_repository_origin_does_not_give() {
+    let fixture = Fixture::new(QUIET);
+    write_tmux_config(&fixture);
+    let (slug, hub_name) = board_under_another_name(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    let sleeper = Sleeper::new();
+    running_repo_hub_at(&fixture, &tmux, sleeper.pid(), &slug, &hub_name);
+    saved_hub_conversation_at(&fixture, &slug, OTHER_NWO, &hub_name);
+    let resident = resident_with_tmux(&fixture, &tmux, Some(sleeper.pid()));
+
+    let (status, body) = resident.post(&format!("/b/{slug}/api/hubs/hub/restart"), "{}");
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["wasRunning"], true, "{body}");
+    let window = opened_command(&tmux);
+    assert!(window.contains("--repo other/name"), "{window}");
+    assert!(window.contains("--resume"), "{window}");
+}
+
+#[test]
+fn a_hub_started_for_a_message_names_a_repository_origin_does_not_give() {
+    let fixture = Fixture::new(QUIET);
+    write_tmux_config(&fixture);
+    let (slug, _) = board_under_another_name(&fixture);
+    let tmux = FakeTmux::new(&fixture);
+    let resident = resident_with_tmux(&fixture, &tmux, None);
+
+    let (status, body) = resident.post(
+        &format!("/b/{slug}/api/sessions"),
+        r#"{"instruction": "Look around"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["hubStarted"], true, "{body}");
+    let window = opened_command(&tmux);
+    assert!(window.contains("--repo other/name"), "{window}");
 }
 
 #[test]

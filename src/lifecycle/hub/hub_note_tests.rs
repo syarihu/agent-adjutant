@@ -8,7 +8,7 @@ use super::cancel_hub_note::{cancel_hub_note_with, hub_note_messages};
 use super::follow_hub_note::{Following, HubNoteGuard, follow_hub_note_with};
 use super::request_hub_note::hub_note_command_flags;
 use super::request_hub_note::{Asking, request_hub_note_with};
-use super::start::start_hub_naming_repo;
+use super::start::start_hub_with;
 use super::stop::stop_hub_process;
 use super::{
     AutoResume, HUB_NOTE_SUBJECT, HubNoteAsked, HubNoteStep, HubNoteWithdrawn, HubRequest,
@@ -1200,13 +1200,49 @@ fn the_jobs_start_names_the_repository_it_resolved() {
     let main = tempfile::tempdir().unwrap();
     f.ctx.repo.main = main.path().to_string_lossy().to_string();
     std::fs::remove_file(f.ctx.state.join("hubs/acme-widget.json")).unwrap();
-    let TabOutcome::Opened(done) = start_hub_naming_repo(&f.ctx, true).unwrap() else {
+    let TabOutcome::Opened(done) = start_hub_with(&f.ctx, HubStart::New, true).unwrap() else {
         panic!("no hub is running");
     };
     assert!(!done.ran);
     assert!(done.script.contains("--repo"), "{}", done.script);
     assert!(done.script.contains("acme/widget"), "{}", done.script);
     assert!(done.script.contains("--new"), "{}", done.script);
+}
+
+#[test]
+fn a_start_does_not_name_the_repository_origin_gives() {
+    let mut f = fixture();
+    let main = tempfile::tempdir().unwrap();
+    f.ctx.repo.main = main.path().to_string_lossy().to_string();
+    for args in [
+        &["init", "-q"][..],
+        &["remote", "add", "origin", "git@github.com:acme/widget.git"],
+    ] {
+        let mut full = vec!["-C", f.ctx.repo.main.as_str()];
+        full.extend_from_slice(args);
+        assert!(
+            crate::infra::git::git(&full, None)
+                .unwrap()
+                .status
+                .success(),
+            "git {args:?}"
+        );
+    }
+    std::fs::remove_file(f.ctx.state.join("hubs/acme-widget.json")).unwrap();
+    let TabOutcome::Opened(done) = start_hub_with(&f.ctx, HubStart::New, true).unwrap() else {
+        panic!("no hub is running");
+    };
+    assert!(!done.script.contains("--repo"), "{}", done.script);
+}
+
+#[test]
+fn a_start_of_the_review_hub_never_names_a_repository() {
+    let f = fixture();
+    let ctx = registry::review_context(&f.ctx.state).unwrap();
+    let TabOutcome::Opened(done) = start_hub_with(&ctx, HubStart::New, true).unwrap() else {
+        panic!("no hub is running");
+    };
+    assert!(!done.script.contains("--repo"), "{}", done.script);
 }
 
 #[test]

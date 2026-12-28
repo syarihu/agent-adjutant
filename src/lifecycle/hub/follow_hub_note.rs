@@ -7,7 +7,7 @@ use super::cancel_hub_note::{ack_hub_note_message, hub_note_messages, wake_if_me
 use super::request_hub_note::{
     HUB_NOTE_SUBJECT, hub_note_settings_refusal, leave_hub_note_message, wake_held_because,
 };
-use super::start::start_hub_naming_repo;
+use super::start::{HubStart, start_hub};
 use super::stop::stop_hub_process;
 use crate::infra::clock::{epoch_from_stamp, now_secs};
 use crate::infra::terminal::{self, Performed};
@@ -105,7 +105,7 @@ pub fn follow_hub_note(
                 terminal::ensure_tmux()
             },
             stop: &|pid, started| stop_hub_process(ctx, pid, started),
-            start: &|| start_hub_naming_repo(ctx, false),
+            start: &|| start_hub(ctx, HubStart::New),
         },
     )
 }
