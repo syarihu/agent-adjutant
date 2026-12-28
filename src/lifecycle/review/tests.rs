@@ -945,6 +945,74 @@ fn a_stop_that_fails_because_another_closer_got_there_first_still_closes() {
     assert!(closed_at(&root, 2).is_none());
 }
 
+/// A child of the test that is killed and waited for when dropped, a failed assertion included.
+struct Sleeper(std::process::Child);
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Set the process of a read's reader to `pid`, with `started` as its start time or none.
+fn set_process(root: &Path, number: u64, pid: u32, started: Option<&str>) {
+    let mut v: Value = serde_json::from_str(&record_text(root, number)).unwrap();
+    v["ai"]["pid"] = json!(pid);
+    match started {
+        Some(started) => v["ai"]["psStarted"] = json!(started),
+        None => {
+            v["ai"].as_object_mut().unwrap().remove("psStarted");
+        }
+    }
+    let path = root.join(format!("others/acme~widget~{number}.json"));
+    std::fs::write(path, v.to_string()).unwrap();
+}
+
+#[test]
+fn a_live_reader_is_not_closed_when_the_config_cannot_be_read() {
+    let sandbox = Sandbox::new("{ not json");
+    let root = sandbox.state();
+    open_reader(&root, 1, "running", "open");
+    let child = Sleeper(
+        std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap(),
+    );
+    // With no start time the process reads as alive, and `stop_reader` would refuse before it
+    // reached tmux even if the config could be read.
+    set_process(&root, 1, child.0.id(), None);
+    let before = record_text(&root, 1);
+    let pr = others::pr_of("acme/widget#1").unwrap();
+
+    let why = registry::review_context(&root).err().unwrap();
+    assert_eq!(
+        close_reader(&root, &pr),
+        Err(super::CloseError::Failed(why))
+    );
+    assert_eq!(record_text(&root, 1), before);
+}
+
+#[test]
+fn a_reader_that_is_gone_is_closed_though_the_config_cannot_be_read() {
+    let sandbox = Sandbox::new("{ not json");
+    let root = sandbox.state();
+    open_reader(&root, 1, "running", "open");
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let gone = child.id();
+    child.wait().unwrap();
+    set_process(&root, 1, gone, Some("Thu Oct  1 00:00:02 2026"));
+    // Something else is waiting, so the queue has work and meets the config.
+    put(&root, 2, Some("queued"), "20261001T000002Z");
+    let pr = others::pr_of("acme/widget#1").unwrap();
+
+    let closed = close_reader(&root, &pr).unwrap();
+    assert!(closed.was_running);
+    assert!(closed.queue_error.is_some());
+    assert_eq!(status_of(&root, 1), "failed");
+}
+
 // ── a task's PR ──────────────────────────────────────────────────────
 
 /// The context of the hub `acme-widget`, whose tasks are the ones a read is asked for.

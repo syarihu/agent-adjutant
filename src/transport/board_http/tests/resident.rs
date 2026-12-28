@@ -426,6 +426,9 @@ mod others_drafts {
 
     #[test]
     fn closing_a_reader_answers_by_what_it_came_to() {
+        // Nothing here has a process to stop, so a config that cannot be read must not matter.
+        // The sandbox also keeps another test's config out.
+        let _sandbox = crate::testing::Sandbox::new("{ not json");
         let root = tempfile::tempdir().unwrap();
         let r = resident(root.path());
         assert_eq!(close(&r, &json!({})).0, 400);
