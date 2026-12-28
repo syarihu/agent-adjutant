@@ -300,25 +300,18 @@ pub fn list(args: &TaskListArgs) -> Result<(), String> {
         Some(text) => Some(Status::parse(text).ok_or(format!("no such status: {text}"))?),
         None => None,
     };
-    // Compared resolved: the hub names the worktree as `git worktree list` printed it, and
-    // the record holds whatever path it was written with.
-    let resolved = |path: &str| {
-        let path = crate::infra::paths::expand_home(path);
-        path.canonicalize().unwrap_or(path)
-    };
-    let at = args.worktree.as_deref().map(resolved);
     let records = if args.strict {
         task::list_checked(&ctx.state, &ctx.repo.slug)?
     } else {
         task::list(&ctx.state, &ctx.repo.slug)
     };
+    let records = match args.worktree.as_deref() {
+        Some(worktree) => task::at_worktree(records, worktree),
+        None => records,
+    };
     let tasks: Vec<Task> = records
         .into_iter()
         .filter(|t| wanted.is_none_or(|w| t.status == w))
-        .filter(|t| {
-            at.as_ref()
-                .is_none_or(|at| t.worktree.as_deref().map(resolved).as_ref() == Some(at))
-        })
         .collect();
 
     if args.json {

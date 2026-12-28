@@ -14,6 +14,20 @@ pub fn list_checked(root: &Path, slug: &str) -> Result<Vec<Task>, String> {
     store::list_checked(root, slug)
 }
 
+/// The records at `worktree`, both sides resolved: the hub names a worktree as
+/// `git worktree list` printed it, and a record holds whatever path it was written with.
+pub fn at_worktree(tasks: Vec<Task>, worktree: &str) -> Vec<Task> {
+    let resolved = |path: &str| {
+        let path = crate::infra::paths::expand_home(path);
+        path.canonicalize().unwrap_or(path)
+    };
+    let at = resolved(worktree);
+    tasks
+        .into_iter()
+        .filter(|t| t.worktree.as_deref().map(resolved).as_ref() == Some(&at))
+        .collect()
+}
+
 /// Scan hub `slug`'s task directory, skipping files whose current metadata matches a clean entry
 /// in `known`. Unparseable or unreadable files are handled the same way as `list`.
 pub(crate) fn list_cached<T>(

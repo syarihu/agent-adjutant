@@ -821,7 +821,9 @@ not anything you write. Your part is to say whether the PR is ready and then sto
    `git log HEAD --not --remotes` are empty. Deal with what you can; if you cannot, it is not ready.
 2. **Ready means all of these**: no `must` finding is left open, neither from the self-review (the diff record's `findings`, §self-review) nor from review comments (§review-comments), `verify` passed on the
    head you pushed (§verify), and every review bot that was going to review has been handled (its
-   findings addressed, or it said nothing to address). The PR is not a draft either
+   findings addressed, or it said nothing to address). A rate limit does not make the PR unready: a bot
+   that is not in `reviewBots` and answered with one holds nothing, and for one in `reviewBots` send `done`
+   with its line as it is: the hub does not merge it by itself and hands it to the person. The PR is not a draft either
    (`gh pr view <n> -R <codeRepo> --json isDraft`): one that was ready before (opened so, or marked)
    was put back to a draft by someone, so leave it: it is not ready (step 4). Otherwise, one whose
    `gh pr ready` was refused follows §pr "When marking the PR ready is refused", and one you have not tried to
@@ -836,14 +838,17 @@ not anything you write. Your part is to say whether the PR is ready and then sto
    ## Ready to merge         yes
    ## Head                   {git rev-parse HEAD: the pushed head the self-review and verify saw}
    ## Open must              0
-   ## Read up to             {the created time (UTC, ISO 8601) of the newest review or comment on the PR you read and dealt with}
+   ## Read up to             {the created time (UTC, ISO 8601) of the newest review or comment on the PR, your own included, that you read and dealt with}
    ## Review bots            {bot}: handled | no findings | rate limited | not started   (one line per bot)
    ```
 
    `## Review bots` has one line per bot that was going to review the PR, by §pr step 8's rule (a bot in
    `reviewBots` the repository runs by itself, and Copilot only when it was requested); write `none` when no bot was:
    `handled` (its findings were addressed), `no findings`, `rate limited`, or `not started` (it never reviewed).
-   Say what is true; the hub refuses to merge while one is `rate limited` or `not started`.
+   Say what is true. The hub's check reads these values as written (`yes`, `0`, all 40 characters of the
+   head, a time or `none`), so put no remark on their lines: notes go after a blank line below the last
+   heading's value. It does not merge while a bot is `not started`, or while a bot in `reviewBots` is
+   `rate limited`; a rate limit of a bot that is not in `reviewBots` does not hold the merge.
    Then `adj phase --set merge` and end the turn without waiting: tell the person at this tab that the PR
    was handed to the hub to merge.
 4. **Not ready: do not send `done`.** (A draft left only by a refused `gh pr ready` follows §pr "When marking the PR

@@ -154,6 +154,13 @@ impl Tracker {
 /// brief prints; this is the one value it has to recognise, to leave the merge to the person.
 const STOP_AT_PLAN_ONLY: &str = "plan-only";
 
+/// Whether a task's PR is the person's to merge whatever the config says: the watch picked the
+/// task up, it continues a taken-over PR, or it stops at the PR. The brief writes `person` for
+/// such a task and `adj pr merge-check` answers `cleanup`.
+pub fn person_merges(picked_up: bool, taken_over: bool, stop_at: &str) -> bool {
+    picked_up || taken_over || stop_at == STOP_AT_PLAN_ONLY
+}
+
 /// Everything a task's brief says. Text the person or the tracker wrote is held as it was
 /// given; `render_task` is what keeps it from passing for a line of its own.
 pub struct TaskBrief {
@@ -464,12 +471,11 @@ pub fn render_task(brief: &TaskBrief) -> String {
     );
     // A picked-up task is the person's to merge, whatever the config says; so is a task
     // that stops at the PR, which the person asked to look at, and one that took a PR over.
-    let merge =
-        if brief.picked_up || brief.taken_over.is_some() || brief.stop_at == STOP_AT_PLAN_ONLY {
-            "person"
-        } else {
-            &brief.merge
-        };
+    let merge = if person_merges(brief.picked_up, brief.taken_over.is_some(), &brief.stop_at) {
+        "person"
+    } else {
+        &brief.merge
+    };
     let hub_merges = merge == "hub";
     line(
         &mut out,
