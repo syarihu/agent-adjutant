@@ -140,9 +140,9 @@ pub fn checkpoint_not_marked(unmarked: &crate::lifecycle::worker::CheckpointNotM
 }
 
 /// A move whose old session is closed and whose new worker did not start.
-pub fn move_failed(task: Option<&str>, why: &str) -> String {
-    let again = match task {
-        Some(task) => format!("; `adj task start --id {task}` tries again"),
+pub fn move_failed(retry: Option<&str>, why: &str) -> String {
+    let again = match retry {
+        Some(command) => format!("; `{command}` tries again"),
         None => String::new(),
     };
     format!("the old session is closed, but the new one could not be started: {why}{again}")

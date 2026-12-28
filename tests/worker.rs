@@ -1199,3 +1199,43 @@ fn the_help_of_a_start_from_saved_state_says_when_the_model_is_kept() {
         "{help}"
     );
 }
+
+#[test]
+fn a_start_from_saved_state_with_no_record_takes_the_callers_hub() {
+    let fixture = Fixture::new(QUIET);
+    let repo = fixture.repo.to_str().unwrap().to_string();
+    let added = fixture.json(&[
+        "task",
+        "add",
+        "--title",
+        "Add a filter",
+        "--body",
+        "x",
+        "--hub",
+        "ALPHA-1",
+        "--json",
+    ]);
+    let id = added["task"]["id"]
+        .as_str()
+        .or_else(|| added["id"].as_str())
+        .unwrap()
+        .to_string();
+    let out = fixture
+        .command([
+            "work",
+            "--worktree",
+            &repo,
+            "--from-checkpoint",
+            "--task",
+            &id,
+            "--agent",
+            "codex",
+            "--dry-run",
+        ])
+        .env("ADJUTANT_HUB", "ALPHA-1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    // Found in that hub, and refused only because its record does not put it here.
+    assert!(err.contains("not on record as being in"), "{err}");
+}

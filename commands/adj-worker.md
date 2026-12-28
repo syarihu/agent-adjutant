@@ -1194,6 +1194,11 @@ or, with no note (it is headed "No note was left"), what the task record holds.
    file gives it (with none there, the brief's Base branch to `HEAD`, as one quoted argument), and the PR's
    state when there is one (`gh pr view`). Work out the phase from these, starting from the file's Phase. Do not redo what
    is done, do not open a second PR, and do not take a step of the plan as done without looking.
+   **The plan in the file is not thereby approved.** Unless Stop at is `none`, find the person's answer
+   before you implement: in the outbox, else with the command on the file's Plan gate line. `approve`:
+   carry on. `changes` or `reject`: do what it says, unless the plan was written again since.
+   `closed` is no approval, and `terminal` is what its comment says. The gate still open: wait on it
+   (step 4 or 5). No answer to be found: it was not given, so open the plan gate again.
 4. **If the file has a "Waiting on gate" line**, find out where that gate stands, in this order
    (`adj gate show` finds only a gate that is still open or kept as a record, not an answered or
    closed one):

@@ -472,6 +472,9 @@ fn the_checkpoint_section_covers_taking_over_without_a_note() {
         "do not take a step of the plan as done without looking",
         "was for the session before you: clear it and do not act on it",
         "Steps 4 to 6 hold with a note and without one",
+        "**The plan in the file is not thereby approved.** Unless Stop at is `none`",
+        "in the outbox, else with the command on the file's Plan gate line",
+        "it was not given, so open the plan gate again",
     ] {
         assert!(
             text.contains(needed),

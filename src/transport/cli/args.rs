@@ -575,8 +575,9 @@ pub(crate) struct WorkArgs {
     pub(crate) resume: bool,
     /// Start a new conversation from the state the last session saved into its task record (the
     /// brief, .claude/adjutant-checkpoint.md and the outbox), not the old conversation. The hub,
-    /// task and title are the previous session's, and its model while the agent stays the same; --task and --hub name them for a
-    /// worktree that has neither a worker record nor a saved session. With --agent the task moves
+    /// task and title are the previous session's, and its model while the agent stays the same; --task names it for a
+    /// worktree that has neither a worker record nor a saved session, and --hub its hub when it is
+    /// not the caller's own. With --agent the task moves
     /// to that agent, with a note or without one. A running worker is refused
     #[arg(long, conflicts_with_all = ["resume", "prompt", "title", "model", "chat_line"])]
     pub(crate) from_checkpoint: bool,

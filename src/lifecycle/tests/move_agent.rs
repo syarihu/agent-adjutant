@@ -513,7 +513,7 @@ fn a_move_that_failed_after_the_close_is_carried_on_by_a_task_start() {
     let mut f = fixture_with(r#"{"repos": {}, "terminal": {"spawn": "false {cwd} {command}"}}"#);
     let failure = failure(f.move_to("codex", &f.closing()));
     assert_eq!(failure.stage, MoveStage::AfterClose, "{}", failure.why);
-    assert_eq!(failure.task.as_deref(), Some(f.task.as_str()));
+    assert!(failure.retry.is_some_and(|retry| retry.ends_with(&f.task)));
     let moving = f.record().moving.unwrap();
     assert!(moving.failed.is_some() && moving.closing_at.is_none());
     assert!(!f.starting());
@@ -1265,4 +1265,66 @@ fn giving_a_move_up_does_not_forget_the_process_still_being_waited_for() {
         "{steps:?}"
     );
     assert_eq!(f.record().moving.unwrap().pid, Some(pid));
+}
+
+/// A close has no time limit, and the mark of the claimed slot does.
+#[test]
+fn a_slot_whose_mark_ran_out_during_the_close_is_claimed_again() {
+    let marker = |f: &Fixture| f.wt().join(".claude/adjutant-worker-starting.json");
+    {
+        // Somebody else has filled the place meanwhile.
+        let mut f = fixture_with(
+            r#"{"repos": {}, "maxWorkers": 1, "terminal": {"spawn": "true {cwd} {command}"}}"#,
+        );
+        let main = tempfile::tempdir().unwrap();
+        crate::testing::init_repo(main.path(), "main");
+        f.ctx.repo.main = main.path().to_string_lossy().to_string();
+        let failure = failure(f.move_to("codex", &|| {
+            std::fs::remove_file(marker(&f)).unwrap();
+            registry::register_worker(main.path(), "main", None, None, None, None).unwrap();
+            f.closing()()
+        }));
+        assert_eq!(failure.stage, MoveStage::AfterClose, "{}", failure.why);
+        assert!(failure.why.contains("worker limit"), "{}", failure.why);
+        assert!(f.record().moving.unwrap().failed.is_some());
+        assert!(f.file().is_empty());
+    }
+    {
+        let f = fixture();
+        f.move_to("codex", &|| {
+            std::fs::write(marker(&f), r#"{"at": 1}"#).unwrap();
+            f.closing()()
+        })
+        .unwrap();
+        assert!(f.starting());
+    }
+}
+
+/// The job sees the old worker still there once the mark has run out, and takes the move off.
+#[test]
+fn a_move_taken_off_during_a_slow_close_is_put_back_before_the_start() {
+    let f = fixture();
+    f.move_to("codex", &|| {
+        task::settle_move(&f.ctx, &f.task, f.wt(), None).unwrap();
+        f.closing()()
+    })
+    .unwrap();
+    assert_eq!(f.record().moving.expect("put back").agent, "codex");
+}
+
+#[test]
+fn a_move_that_failed_after_the_close_says_the_command_with_its_board() {
+    let mut f = fixture_with(r#"{"repos": {}, "terminal": {"spawn": "false {cwd} {command}"}}"#);
+    f.ctx.repo = f.ctx.repo.clone().addressed(None).unwrap();
+    let failure = failure(f.move_to("codex", &f.closing()));
+    assert_eq!(
+        failure.retry.as_deref(),
+        Some(
+            format!(
+                "cd {} && adj task start --repo acme/widget --id {}",
+                f.ctx.repo.main, f.task
+            )
+            .as_str()
+        )
+    );
 }

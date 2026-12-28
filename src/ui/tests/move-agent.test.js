@@ -29,7 +29,7 @@ const roles = { roles: [{ role: 'worker', options: ['claude', 'codex', 'mine'].m
 const ctx = vm.createContext({
   state: { sessions: [] }, sessBusy: new Set(), panelTerm: {}, workTerm: {}, enc: encodeURIComponent,
   sessEl: el, document: { getElementById: el },
-  boardOfSession: () => ({ slug: 'own', base: '/b/own' }), sessionKey: s => s.id, baseName: p => p.split('/').pop(),
+  boardOfSession: () => ({ slug: 'own', base: '/b/own' }), restartKey: s => `own/${s.id}`, stateNow: () => ctx.state, sessionKey: s => s.id, baseName: p => p.split('/').pop(),
   restartingNow: s => !!s.restarting, restingState: () => 'idle', sessionActivity: s => s.activity || '', kindOf: k => [k],
   canResume: () => false, canRestart: () => false, linkedWorktree: () => true, boardTerminalReady: () => false,
   note: (...a) => notices.push(a), showSessNotice: (...a) => notices.push(a), warnCheckpoint() {}, refresh: async () => { refreshed++; },
@@ -184,4 +184,53 @@ test('a pending move says which agent follows', () => {
 
 test('the dialog buttons the session does not offer stay hidden whatever their class sets', () => {
   assert.ok(read('sessions.css').includes('#move-agent-save[hidden], #move-agent-go[hidden] { display:none; }'));
+});
+
+test('after a save the terminals reconnect when another worker shows, not before', async () => {
+  answer = { requested: true };
+  const old = (checkpoint, more = {}) => session(checkpoint, { pid: 1, startedAt: 'first', ...more });
+  const follow = s => {
+    ctx.state.sessions = [s];
+    ctx.panelTerm.reconnect = ctx.workTerm.reconnect = false;
+    run('followDeferredMoves()');
+    return [ctx.panelTerm.reconnect, ctx.workTerm.reconnect];
+  };
+  ctx.panelTerm.sessionId = 'worker-wid-1';
+  ctx.workTerm.sessionId = 'worker-other';
+  ctx.panelTerm.reconnect = false;
+  await open(old({ canMove: true, canSaveAndMove: true }));
+  pick('codex');
+  await submit('save');
+  assert.strictEqual(ctx.panelTerm.reconnect, false, 'not when the request is only accepted');
+  assert.deepStrictEqual(follow(old({ pending: true })), [false, false]);
+  // The old session is closed and the new one not up yet.
+  assert.deepStrictEqual(follow(old({}, { present: false })), [false, false]);
+  assert.deepStrictEqual(follow(old({}, { pid: 2, startedAt: 'later' })), [true, false]);
+  assert.deepStrictEqual(follow(old({}, { pid: 3, startedAt: 'still later' })), [false, false], 'once');
+  // Withdrawn: the same worker, no longer pending.
+  await open(old({ canMove: true, canSaveAndMove: true }));
+  pick('codex');
+  await submit('save');
+  follow(old({ pending: true }));
+  follow(old({ canMove: true }));
+  assert.deepStrictEqual(follow(old({}, { pid: 2 })), [false, false]);
+});
+
+test('a failed request keeps the pick for its own session until one succeeds', async () => {
+  const one = session({ canMove: true });
+  const other = session({ canMove: true }, { id: 'worker-wid-2' });
+  answer = new Error('no slot');
+  await open(one);
+  pick('codex');
+  await submit('now');
+  await open(other);
+  assert.strictEqual(el('move-agent-select').value, '');
+  await submit('cancel');
+  await open(one);
+  assert.strictEqual(el('move-agent-select').value, 'codex');
+  assert.ok(!el('move-agent-go').disabled);
+  answer = { description: 'ok' };
+  await submit('now');
+  await open(one);
+  assert.strictEqual(el('move-agent-select').value, '');
 });

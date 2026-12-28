@@ -4029,3 +4029,23 @@ fn a_file_without_a_note_hands_the_shell_nothing_from_outside_and_keeps_each_val
     assert!(text.contains("- Phase: implement"), "{text}");
     assert!(!text.contains('<') && !text.contains('>'), "{text}");
 }
+
+#[test]
+fn a_file_without_a_note_says_the_plans_approval_is_not_known_from_it() {
+    let mut task = sample();
+    task.plan = Some(
+        serde_json::from_value(serde_json::json!({
+            "goal": "Add a filter", "gate": "20261228T000000Z-plan"
+        }))
+        .unwrap(),
+    );
+    let text = render_without_note(&task, None, None, None);
+    assert!(
+        text.contains("Whether a person approved this plan is NOT known from this file"),
+        "{text}"
+    );
+    assert!(
+        text.contains("`adj gate show --answered --id 20261228T000000Z-plan`"),
+        "{text}"
+    );
+}

@@ -1109,6 +1109,11 @@ fn session_checkpoint(
             MoveFacts {
                 present,
                 confirmed_present: confirmed,
+                confirmed_gone: !present
+                    && crate::lifecycle::worker::worker_confirmed_gone_with(
+                        poll.listing.processes,
+                        record,
+                    ),
                 has_row,
                 names_task,
                 // Without a saved session the new one starts from the worker's record; one that
@@ -1146,6 +1151,8 @@ fn session_checkpoint(
 struct MoveFacts {
     present: bool,
     confirmed_present: bool,
+    /// Not merely not seen: a failed process lookup says neither.
+    confirmed_gone: bool,
     has_row: bool,
     /// The worker's record, or with none the saved session, is on this task.
     names_task: bool,
@@ -1166,7 +1173,7 @@ fn move_offer(
     let closable = facts.present && facts.confirmed_present && facts.can_close;
     let pending = checkpoint.is_some_and(task::Checkpoint::is_pending);
     board::SessionCheckpoint {
-        can_move: startable && (closable || !facts.present),
+        can_move: startable && (closable || facts.confirmed_gone),
         can_save_and_move: startable
             && closable
             && facts.has_row
@@ -1929,6 +1936,7 @@ mod tests {
         let running = MoveFacts {
             present: true,
             confirmed_present: true,
+            confirmed_gone: false,
             has_row: true,
             names_task: true,
             saved_fits: true,
@@ -1948,12 +1956,21 @@ mod tests {
         let stopped = MoveFacts {
             present: false,
             confirmed_present: false,
+            confirmed_gone: true,
             has_row: false,
             ..running
         };
         for (facts, expected) in [
             (running, (true, true)),
             (stopped, (true, false)),
+            // Not seen is not gone.
+            (
+                MoveFacts {
+                    confirmed_gone: false,
+                    ..stopped
+                },
+                (false, false),
+            ),
             (
                 MoveFacts {
                     confirmed_present: false,
@@ -2239,6 +2256,29 @@ mod tests {
         };
         task::update(ctx, &f.task_id, &patch, false).unwrap();
         assert!(!offer().unwrap().can_move);
+    }
+
+    #[test]
+    fn a_stopped_looking_worker_the_lookup_cannot_settle_is_not_offered_a_move() {
+        let f = checkpoint_fixture(None);
+        let wt_str = f.wt.path().to_string_lossy().to_string();
+        let failed_ps = crate::registry::ProcessTable::fixed(None);
+        let record = worker_record(999_999, Some("Mon Dec 21 10:00:00 2026"), None);
+        let saved = saved_session(Some(&f.task_id), None);
+        let offer = |record| {
+            session_checkpoint(
+                &poll_with(&f, &failed_ps),
+                &wt_str,
+                Some(&f.task_id),
+                None,
+                false,
+                record,
+                Some(&saved),
+                None,
+            )
+        };
+        assert!(offer(crate::registry::Recorded::Found(&record)).is_none());
+        assert!(offer(crate::registry::Recorded::Absent).unwrap().can_move);
     }
 
     #[test]

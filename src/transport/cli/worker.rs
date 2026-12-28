@@ -165,7 +165,7 @@ fn unused_checkpoint_of(repo_arg: Option<&str>, worktree: &str) -> Option<String
 fn work_from_checkpoint(args: &WorkArgs) -> Result<i32, String> {
     let worktree = args.worktree.as_str();
     let dry_run = args.dry_run;
-    let hub = match checkpoint_hub(&worker_worktree(Some(worktree))?) {
+    let ctx = match checkpoint_hub(&worker_worktree(Some(worktree))?) {
         Some(hub) => {
             if args.task.is_some() || args.hub.is_some() {
                 return Err(
@@ -174,11 +174,11 @@ fn work_from_checkpoint(args: &WorkArgs) -> Result<i32, String> {
                         .to_string(),
                 );
             }
-            hub
+            registry::context_of(identity::resolve(args.repo.as_deref(), hub.as_deref())?)?
         }
-        None => args.hub.clone(),
+        // Nothing here says which hub: the caller's own, as for any start.
+        None => context_as(args.repo.as_deref(), args.hub.as_deref())?,
     };
-    let ctx = registry::context_of(identity::resolve(args.repo.as_deref(), hub.as_deref())?)?;
     let handed = checkpoint_start_as(
         &ctx,
         worktree,

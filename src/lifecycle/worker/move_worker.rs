@@ -42,8 +42,23 @@ pub enum MoveStage {
 pub struct MoveFailure {
     pub stage: MoveStage,
     pub why: String,
-    /// The task, once it is known.
-    pub task: Option<String>,
+    /// The command that tries the start again, once the old session is over.
+    pub retry: Option<String>,
+}
+
+/// The command that starts task `id` of `ctx`'s hub again, from wherever it is run.
+pub fn task_start_command(ctx: &Context, id: &str) -> String {
+    let quote = crate::infra::template::sh_quote;
+    let mut command = format!(
+        "cd {} && adj task start --repo {}",
+        quote(&ctx.repo.main),
+        quote(&ctx.repo.nwo)
+    );
+    if let Some(hub) = &ctx.repo.hub {
+        command.push_str(&format!(" --hub={}", quote(hub)));
+    }
+    command.push_str(&format!(" --id {}", quote(id)));
+    command
 }
 
 /// How a session seen as `(pid, startedAt)` is closed.
@@ -72,12 +87,11 @@ pub fn move_worker(ctx: &Context, request: &MoveRequest) -> Result<HandedOver, M
     )
 }
 
-fn stopped(stage: MoveStage, task: Option<&str>) -> impl Fn(String) -> MoveFailure {
-    let task = task.map(str::to_string);
+fn stopped(stage: MoveStage) -> impl Fn(String) -> MoveFailure {
     move |why| MoveFailure {
         stage,
         why,
-        task: task.clone(),
+        retry: None,
     }
 }
 
@@ -182,7 +196,7 @@ pub(crate) fn move_worker_with(
     request: &MoveRequest,
     probes: &MoveProbes,
 ) -> Result<HandedOver, MoveFailure> {
-    let refused = stopped(MoveStage::Refused, request.task);
+    let refused = stopped(MoveStage::Refused);
     let worktree = worker_worktree(Some(request.worktree)).map_err(&refused)?;
     let agent = named(Some(request.agent)).ok_or_else(|| refused("name an agent".to_string()))?;
     // Seen before anything else is read, so the close is bound to the worker that was looked at,
@@ -202,19 +216,19 @@ pub(crate) fn move_worker_with(
     ) || matches!(first, Recorded::Unreadable)
     {
         let why = "the worker record or the saved session cannot be read".to_string();
-        return Err(stopped(MoveStage::Later, request.task)(why));
+        return Err(stopped(MoveStage::Later)(why));
     }
     let seen = match registry::worker_identity_of(first.as_ref()) {
         Recorded::Found(worker) => alive(worker),
         Recorded::Absent => Ok(None),
         Recorded::Unreadable => Err("the worker record names no process".to_string()),
     }
-    .map_err(stopped(MoveStage::Later, request.task))?;
-    let predecessor = read_predecessor(ctx, &worktree, request.task).map_err(&refused)?;
+    .map_err(stopped(MoveStage::Later))?;
+    let predecessor = read_predecessor(ctx, &worktree, request.task).map_err(refused)?;
     let id = predecessor.task.clone();
-    let refused = stopped(MoveStage::Refused, Some(&id));
-    let later = stopped(MoveStage::Later, Some(&id));
-    let kept = stopped(MoveStage::BeforeClose, Some(&id));
+    let refused = stopped(MoveStage::Refused);
+    let later = stopped(MoveStage::Later);
+    let kept = stopped(MoveStage::BeforeClose);
     let slug = ctx
         .repo
         .clone()
@@ -249,11 +263,12 @@ pub(crate) fn move_worker_with(
                 "terminal.close is off, so the session cannot be closed to move it".to_string(),
             ));
         }
-        refuse_missing_program(ctx, &command, probes.on_path).map_err(&refused)?;
+        refuse_missing_program(ctx, &command, probes.on_path).map_err(refused)?;
     }
     if let Some(full) = claim_worker_slot(ctx, &worktree, false).map_err(&later)? {
         return Err(later(full));
     }
+    let claimed = registry::starting_since(&worktree);
     let give_back = |failure| {
         let _ = registry::unmark_worker_starting(&worktree);
         failure
@@ -271,10 +286,13 @@ pub(crate) fn move_worker_with(
         };
         give_back(kept(why))
     };
+    let over = |why: String| MoveFailure {
+        retry: Some(task_start_command(ctx, &id)),
+        ..stopped(MoveStage::AfterClose)(why)
+    };
     let after_close = |why: String| {
         let _ = registry::unmark_worker_starting(&worktree);
-        let why = keep_move(ctx, &id, &moving, why);
-        stopped(MoveStage::AfterClose, Some(&id))(why)
+        over(keep_move(ctx, &id, &moving, why))
     };
     if let Some(old) = &old {
         let said = match (probes.close)(&worktree, pid, started_at.as_deref()) {
@@ -289,7 +307,29 @@ pub(crate) fn move_worker_with(
             )));
         }
         match presence(&worktree) {
-            Presence::Gone => {}
+            Presence::Gone => {
+                // A close has no time limit, and the marker does: the slot may have gone to
+                // somebody else meanwhile.
+                let now = crate::infra::clock::now_secs();
+                let ours = registry::starting_since(&worktree) == claimed;
+                match registry::is_starting(&worktree, now) {
+                    true if ours => {
+                        registry::mark_worker_starting(&worktree).map_err(after_close)?
+                    }
+                    // Another start's mark, which is not this one's to take back or write over.
+                    true => {
+                        return Err(over(
+                            "another start is under way in this worktree".to_string(),
+                        ));
+                    }
+                    false => match claim_worker_slot(ctx, &worktree, false) {
+                        Ok(None) => {}
+                        Ok(Some(full)) => return Err(after_close(full)),
+                        Err(why) => return Err(over(keep_move(ctx, &id, &moving, why))),
+                    },
+                }
+                task::hold_move(ctx, &id, &moving).map_err(after_close)?;
+            }
             Presence::Present => {
                 return Err(take_back(
                     "a worker is still in the worktree; nothing was started".to_string(),
@@ -300,8 +340,8 @@ pub(crate) fn move_worker_with(
             }
         }
     }
-    let handed = carry_on(ctx, &worktree, &predecessor, Some(agent)).map_err(&after_close)?;
-    moved_or_why(ctx, &id, &worktree, &handed).map_err(&after_close)?;
+    let handed = carry_on(ctx, &worktree, &predecessor, Some(agent)).map_err(after_close)?;
+    moved_or_why(ctx, &id, &worktree, &handed).map_err(after_close)?;
     Ok(handed)
 }
 

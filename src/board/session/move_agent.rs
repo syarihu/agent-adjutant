@@ -28,7 +28,7 @@ pub fn move_agent(
     let refused = |why: String| MoveFailure {
         stage: MoveStage::Refused,
         why,
-        task: None,
+        retry: None,
     };
     let settings = settings_now(server);
     let session = find_session(server, &settings, id).map_err(refused)?;

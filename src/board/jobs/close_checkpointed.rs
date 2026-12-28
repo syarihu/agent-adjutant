@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::infra::notify;
 use crate::lifecycle::worker::{
     CheckpointNotMarked, CheckpointOutcome, CheckpointStep, WithdrawnBecause, close_checkpointed,
+    task_start_command,
 };
 use crate::registry::Context;
 use crate::task::Task;
@@ -100,7 +101,7 @@ fn report(ctx: &Context, outcome: &CheckpointOutcome) -> Option<String> {
             ctx,
             outcome,
             "failed move",
-            &move_failed_notice(&outcome.title, &outcome.task, why),
+            &move_failed_notice(&outcome.title, &task_start_command(ctx, &outcome.task), why),
         ),
         CheckpointStep::MoveRefused(why) => announce(
             ctx,
@@ -147,10 +148,10 @@ fn unmarked_line(task: &str, unmarked: &CheckpointNotMarked) -> String {
     )
 }
 
-fn move_failed_notice(title: &str, task: &str, why: &str) -> String {
+fn move_failed_notice(title: &str, retry: &str, why: &str) -> String {
     format!(
         "{title}: the old session is closed, but no worker could be started on the new agent \
-         ({why}). `adj task start --id {task}` tries again."
+         ({why}). `{retry}` tries again."
     )
 }
 
@@ -230,9 +231,24 @@ mod tests {
 
     #[test]
     fn a_failed_move_says_how_to_try_again() {
-        let failed = move_failed_notice("Add a filter", "t1", "no slot");
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        }
+        .addressed(Some("ALPHA-1 x"))
+        .unwrap();
+        let sandbox = crate::testing::Sandbox::empty();
+        let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+        let retry = task_start_command(&ctx, "t1");
+        let failed = move_failed_notice("Add a filter", &retry, "no slot");
         assert!(
-            failed.contains("no slot") && failed.contains("adj task start --id t1"),
+            failed.contains("no slot")
+                && failed.contains("adj task start --repo acme/widget --hub='ALPHA-1 x' --id t1"),
             "{failed}"
         );
         let refused = move_refused_notice("Add a filter", "codex is gone");

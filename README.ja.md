@@ -206,7 +206,7 @@ gate には Web ボードから直接回答できるほか、worker のターミ
 | --- | --- |
 | `adj hub [--tab] [--resume\|--new]` | このリポジトリの hub を起動（`--resume` で前回の会話を再開、`--tab` で別タブ起動） |
 | `adj hub-note write\|show\|ack` | 新しい会話で起動する次の hub への引き継ぎメモ。`write` で保存し（JSON を標準入力から。ボードから頼まれたときは、メッセージにある `--request <id>` を付けます）、`show` で読み、読んだら `ack --written-at <時刻>` で片付けます。ボードの「引き継いでリセット」はこのメモを hub に頼んでから起動し直します。依頼がないときや tmux の外では、`write` が起動し直し方を表示します |
-| `adj work --worktree … (--title … \| --task <id> \| --resume \| --from-checkpoint)` | 新しいタブまたはウィンドウを開き、指定 worktree で worker を起動。`--agent <名前>` はこの起動だけのエージェントを指定。`--from-checkpoint` は直前のセッションが保存した状態から新しい会話を始める。`--agent` を付けると、メモがあってもなくても、そのエージェントにタスクを引き継ぐ（保存済みセッションがない場合は `--task <id>` と `--hub` も指定する） |
+| `adj work --worktree … (--title … \| --task <id> \| --resume \| --from-checkpoint)` | 新しいタブまたはウィンドウを開き、指定 worktree で worker を起動。`--agent <名前>` はこの起動だけのエージェントを指定。`--from-checkpoint` は直前のセッションが保存した状態から新しい会話を始める。`--agent` を付けると、メモがあってもなくても、そのエージェントにタスクを引き継ぐ（保存済みセッションも worker の記録もない worktree では `--task <id>` も指定する。別の hub のタスクなら `--hub` も付ける） |
 | `adj worker --worktree … [--resume]` | worktree 内で自身を worker として実行（`work` の内部で使用） |
 | `adj server start\|stop\|status\|restart` | 全リポジトリを横断する常駐ボードサーバーの管理。`start` と `restart` は先に tmux、`gh` とそのログイン、MCP の登録、設定ファイルを確認します（tmux バックエンドで tmux がない場合と、設定ファイルを読めない場合は止まります）。`status` は確認結果の一覧を表示します |
 | `adj focus [--worktree …]` | hub または worker のターミナルタブを前面に表示 |

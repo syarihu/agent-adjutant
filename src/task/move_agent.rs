@@ -106,6 +106,20 @@ pub fn fail_move(
     })
 }
 
+/// The old session is over and the new one is about to start: put the move `was` back when the
+/// record no longer holds it, as one that looked during a slow close may have taken it off. Another
+/// move is left as it is.
+pub fn hold_move(ctx: &Context, id: &str, was: &Moving) -> Result<(), String> {
+    change(ctx, id, |task| {
+        let moving = task.moving.get_or_insert_with(|| was.clone());
+        (moving.worktree == was.worktree && moving.agent == was.agent && moving.at == was.at).then(
+            || {
+                moving.closing_at = Some(store::stamp());
+            },
+        )
+    })
+}
+
 /// The tab of the new worker is open: the move waits only for the worker to register.
 pub fn note_move_started(ctx: &Context, id: &str, worktree: &Path) -> Result<(), String> {
     change(ctx, id, |task| {

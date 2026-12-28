@@ -122,7 +122,7 @@ pub(super) fn move_agent_session(server: &Server, id: &str, body: &[u8]) -> Resu
     };
     let moved = move_agent(server, id, agent, save).map_err(|failure| match failure.stage {
         MoveStage::AfterClose => {
-            crate::transport::wording::move_failed(failure.task.as_deref(), &failure.why)
+            crate::transport::wording::move_failed(failure.retry.as_deref(), &failure.why)
         }
         MoveStage::Refused | MoveStage::Later | MoveStage::BeforeClose => failure.why,
     })?;

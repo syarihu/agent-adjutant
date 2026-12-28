@@ -104,7 +104,18 @@ pub fn render_without_note(
     line("PR", task.pr.as_deref());
     line("Base", task.base.as_deref());
     if let Some(plan) = &task.plan {
-        text.push_str("\n## Plan on the record\n\n");
+        text.push_str(
+            "\n## Plan on the record\n\n\
+             Whether a person approved this plan is NOT known from this file: it is written when the \
+             plan gate opens, and a plan that was sent back stays here.\n\n",
+        );
+        // The reader passes it to `adj gate show`.
+        if let Some(gate) = plan.gate.as_deref().filter(|gate| is_plain_id(gate)) {
+            text.push_str(&format!(
+                "- Plan gate: {gate} (`adj gate show --answered --id {gate}` prints its answer, \
+                 when it has one)\n\n"
+            ));
+        }
         for (label, body) in [("Problem", &plan.problem), ("Goal", &plan.goal)] {
             if let Some(body) = body {
                 text.push_str(&format!("{label}: {body}\n\n"));

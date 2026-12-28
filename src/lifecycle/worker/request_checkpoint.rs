@@ -54,6 +54,15 @@ pub fn worker_confirmed_present_with(
     presence_from_worker(table, registry::worker_identity_of(record)) == Presence::Present
 }
 
+/// Whether the worker named by `record` is positively known to be gone, or there is none: a failed
+/// lookup is not an absence.
+pub fn worker_confirmed_gone_with(
+    table: &ProcessTable,
+    record: registry::Recorded<&registry::WorkerRecord>,
+) -> bool {
+    presence_from_worker(table, registry::worker_identity_of(record)) == Presence::Gone
+}
+
 /// Whether the session saved in `worktree` is one a new session can be started from for the
 /// worker running there: it names the worker's own task, and the hub the worker reports to (its
 /// record's), so `--from-checkpoint` looks for the note in the hub it was written in. With no
