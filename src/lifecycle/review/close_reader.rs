@@ -37,15 +37,16 @@ const CLOSED_BY_HAND: &str = "the reader was closed";
 /// Close the reader of `pr`: its pane is closed and the process confirmed gone (`stop_reader`),
 /// and then the read is marked closed. The read-through, the drafts and the record stay. A read
 /// that was running fails, which frees its place, and the next reader in line is started.
+/// The close itself reads the config only to stop a live reader, so a config that cannot be read
+/// does not stand in the way of a close with nothing to stop.
 pub fn close_reader(root: &Path, pr: &PrRef) -> Result<ClosedReader, CloseError> {
-    let ctx = registry::review_context(root).map_err(CloseError::Failed)?;
     let mut closed = close_reader_with(
         root,
         pr,
         now_secs(),
         CLOSED_BY_HAND,
         &registry::hub_process_liveness,
-        &|reader| stop_reader(&ctx, reader),
+        &|reader| stop_reader(&registry::review_context(root)?, reader),
     )?;
     if closed.was_running {
         // Outside the record's lock, which `close_read` has let go of.
