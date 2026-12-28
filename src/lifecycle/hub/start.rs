@@ -118,19 +118,11 @@ pub fn hub_in_tab(
 /// template runs whatever the person wrote, and the built-in terminal is not one this process
 /// can be sure to reach from a server that has no terminal of its own.
 pub fn start_hub(ctx: &Context, start: HubStart) -> Result<TabOutcome, String> {
-    start_hub_with(ctx, None, start, false)
+    start_hub_with(ctx, start, false)
 }
 
-/// `start_hub` on a new conversation, with the repository named on the command: a hub started
-/// with `--repo` under another name than origin gives would otherwise come up at another
-/// address, without the hub note written for it.
-pub(super) fn start_hub_naming_repo(ctx: &Context, dry_run: bool) -> Result<TabOutcome, String> {
-    start_hub_with(ctx, Some(&ctx.repo.nwo), HubStart::New, dry_run)
-}
-
-fn start_hub_with(
+pub(super) fn start_hub_with(
     ctx: &Context,
-    repo_arg: Option<&str>,
     start: HubStart,
     dry_run: bool,
 ) -> Result<TabOutcome, String> {
@@ -139,6 +131,12 @@ fn start_hub_with(
     }
     // The tab opens in the hub's directory, which the code-review hub has to be given.
     ensure_home(ctx)?;
+    // Named on the command only when the `adj hub` in the tab would not derive it from the
+    // checkout: otherwise it comes up at another address, with another inbox and tasks. The
+    // code-review hub refuses `--repo`.
+    let repo_arg = (!ctx.repo.is_review()
+        && crate::kernel::identity::name_with_owner(&ctx.repo.main).0 != ctx.repo.nwo)
+        .then_some(ctx.repo.nwo.as_str());
     hub_in_tab(
         ctx,
         repo_arg,
