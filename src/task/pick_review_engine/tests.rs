@@ -43,7 +43,7 @@ fn an_unknown_setting_is_an_error() {
     .unwrap_err();
     assert_eq!(
         err,
-        "reviewEngine is \"sometimes\"; it takes \"auto\", \"claude\" or \"codex\""
+        "reviewEngine is \"sometimes\"; it takes \"auto\", \"claude\", \"codex\" or \"agy\""
     );
 }
 
@@ -656,13 +656,15 @@ fn an_agy_worker_uses_its_own_subagent_unless_codex_is_pinned() {
     .unwrap_err();
     assert_eq!(
         err,
-        "reviewEngine is \"sometimes\"; it takes \"auto\", \"claude\" or \"codex\""
+        "reviewEngine is \"sometimes\"; it takes \"auto\", \"claude\", \"codex\" or \"agy\""
     );
 }
 
 mod chosen {
     use super::*;
-    use crate::kernel::agents::{AgentDef, CLAUDE_REVIEW_RUNNER, builtin_agents};
+    use crate::kernel::agents::{
+        AGY_REVIEW_RUNNER, AgentDef, CLAUDE_REVIEW_RUNNER, builtin_agents,
+    };
     use std::collections::BTreeMap;
 
     /// The built-ins, an added reader, and `written` as the review commands the person wrote.
@@ -695,7 +697,8 @@ mod chosen {
         )
         .unwrap();
         let command = pick.command.map(|line| {
-            assert_eq!(line.built_in, line.template == CLAUDE_REVIEW_RUNNER);
+            let built_in = [CLAUDE_REVIEW_RUNNER, AGY_REVIEW_RUNNER];
+            assert_eq!(line.built_in, built_in.contains(&line.template));
             line.template.to_string()
         });
         (pick.engine, command)
@@ -726,6 +729,7 @@ mod chosen {
                 ],
             ),
             ("codex", [("codex", None); 4]),
+            ("agy", [("agy", Some(AGY_REVIEW_RUNNER)); 4]),
             ("reader", [("reader", Some("reader -r")); 4]),
         ] {
             for (worker, (engine, command)) in WORKERS.into_iter().zip(expected) {
@@ -814,5 +818,151 @@ mod chosen {
             || None,
         );
         assert!(refused.unwrap_err().starts_with("reviewEngine is"));
+    }
+
+    #[test]
+    fn review_engine_agy_is_run_by_command_on_every_worker() {
+        let setting = Reviewer::Setting(&ReviewEngine::Agy);
+        for worker in WORKERS {
+            assert_eq!(
+                picked(setting, worker, &[]),
+                ("agy".to_string(), Some(AGY_REVIEW_RUNNER.to_string())),
+                "{worker:?}"
+            );
+            assert_eq!(
+                picked(setting, worker, &[("agy", "my-agy")]),
+                ("agy".to_string(), Some("my-agy".to_string())),
+                "{worker:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_shown_command_of_review_engine_agy_needs_no_roles() {
+        let agents = agents(&[]);
+        for worker in WORKERS {
+            for (reviewer_chosen, worker_chosen) in [(false, false), (false, true), (true, false)] {
+                let line =
+                    standing_review_line("agy", worker, &agents, reviewer_chosen, worker_chosen);
+                assert_eq!(
+                    line.map(|line| line.template),
+                    Some(AGY_REVIEW_RUNNER),
+                    "{worker:?} {reviewer_chosen} {worker_chosen}"
+                );
+            }
+        }
+        assert!(standing_review_line("claude", Some("codex"), &agents, false, false).is_none());
+    }
+
+    #[test]
+    fn only_agys_built_in_line_needs_agy_on_path() {
+        let written = agents(&[("agy", "my-agy")]);
+        let built_in = agents(&[]);
+        fn pick<'a>(
+            reviewer: Reviewer<'_>,
+            worker: Option<&str>,
+            agents: &'a BTreeMap<String, AgentDef>,
+        ) -> Pick<'a> {
+            decide_chosen(
+                reviewer,
+                worker,
+                agents,
+                &Usage::Missing,
+                NOW,
+                || false,
+                || None,
+            )
+            .unwrap()
+        }
+        for reviewer in [
+            Reviewer::Setting(&ReviewEngine::Agy),
+            Reviewer::Chosen("agy"),
+        ] {
+            let why = missing_program_refusal(&pick(reviewer, None, &built_in), || false).unwrap();
+            assert!(why.contains("not on PATH"), "{why}");
+            assert!(missing_program_refusal(&pick(reviewer, None, &built_in), || true).is_none());
+            assert!(
+                missing_program_refusal(&pick(reviewer, None, &written), || panic!("searched"))
+                    .is_none()
+            );
+        }
+        let own = pick(Reviewer::Chosen("auto"), Some("agy"), &built_in);
+        assert!(missing_program_refusal(&own, || panic!("searched")).is_none());
+    }
+
+    #[test]
+    fn the_model_and_effort_of_a_round_follow_who_reviews_it() {
+        let mut tunings = crate::kernel::config::ReviewTunings::default();
+        tunings.claude.model = Some("sonnet".to_string());
+        tunings.claude.reasoning_effort = Some("high".to_string());
+        tunings.agy.model = Some("gemini".to_string());
+        let with_models = |written: &[(&str, &str)]| {
+            let mut agents = agents(written);
+            for name in ["agy", "claude", "reader"] {
+                agents.get_mut(name).unwrap().model = Some(format!("{name}-session"));
+            }
+            agents
+        };
+        let round = |name, worker, agents: &BTreeMap<String, AgentDef>, tunings: &_| {
+            let pick = decide_chosen(
+                Reviewer::Chosen(name),
+                Some(worker),
+                agents,
+                &Usage::Missing,
+                NOW,
+                || false,
+                || None,
+            )
+            .unwrap();
+            let tuning = round_tuning(&pick, tunings, agents);
+            (tuning.model, tuning.reasoning_effort, tuning.refused)
+        };
+        let some = |text: &str| Some(text.to_string());
+        let none = crate::kernel::config::ReviewTunings::default();
+
+        // Built-in lines.
+        let built_in = with_models(&[]);
+        assert_eq!(
+            round("claude", "codex", &built_in, &tunings),
+            (some("sonnet"), some("high"), vec![])
+        );
+        assert_eq!(
+            round("agy", "claude", &built_in, &tunings),
+            (some("gemini"), None, vec![])
+        );
+        assert_eq!(
+            round("agy", "claude", &built_in, &none),
+            (None, None, vec![])
+        );
+
+        // A command of one's own.
+        let written = with_models(&[("agy", "my-agy -m {model}")]);
+        assert_eq!(
+            round("agy", "claude", &written, &tunings),
+            (some("gemini"), None, vec![])
+        );
+        assert_eq!(
+            round("agy", "claude", &written, &none),
+            (some("agy-session"), None, vec![])
+        );
+
+        // An agy worker's own sub-agent.
+        let (model, effort, refused) = round("auto", "agy", &built_in, &tunings);
+        assert_eq!((model, effort), (None, None));
+        assert_eq!(
+            refused,
+            ["reviewModel.agy is gemini but it is not applied to an agy worker's own sub-agent"]
+        );
+
+        // An added agent, whose command has no `{model}`.
+        let (model, _, refused) = round("reader", "claude", &built_in, &tunings);
+        assert_eq!(model, None);
+        assert_eq!(
+            refused,
+            [
+                "agents.reader.model is reader-session but agents.reader.selfReviewRunner has no \
+             {model}, so it is not applied"
+            ]
+        );
     }
 }

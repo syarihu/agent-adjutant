@@ -94,9 +94,20 @@ pub const AGY_RESUME_RUNNER: &str =
 pub const CLAUDE_REVIEW_RUNNER: &str = "claude -p --tools Read,Grep,Glob --setting-sources '' \
      --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}";
 
+/// agy as a reviewer that cannot change anything. The prompt comes on stdin: piped stdin alone
+/// means print mode, while `-p` needs a value. The denied tools hold against the person's own
+/// allow rules, which deny rules win over, and for its sub-agents too. `--mode` is pinned because
+/// a saved plan mode writes a plan file and stops to ask. `--sandbox` is not used: a denied write
+/// under it ends with no output and exit 0.
+pub const AGY_REVIEW_RUNNER: &str = r#"agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}' --model {model}"#;
+
 /// The command that has a built-in agent review a diff, for those that have one.
 pub fn builtin_review_runner(name: &str) -> Option<&'static str> {
-    (name == "claude").then_some(CLAUDE_REVIEW_RUNNER)
+    match name {
+        "claude" => Some(CLAUDE_REVIEW_RUNNER),
+        "agy" => Some(AGY_REVIEW_RUNNER),
+        _ => None,
+    }
 }
 
 /// The commands of a built-in agent: worker start and resume, hub start and resume.

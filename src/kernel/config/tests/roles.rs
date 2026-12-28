@@ -2,7 +2,8 @@
 
 use super::super::*;
 use crate::kernel::agents::{
-    CLAUDE_REVIEW_RUNNER, Role, default_command, registry_on, role_agent, role_refusal,
+    AGY_REVIEW_RUNNER, CLAUDE_REVIEW_RUNNER, Role, default_command, registry_on, role_agent,
+    role_refusal,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -287,17 +288,15 @@ fn what_each_agent_can_do_decides_what_it_is_refused_for() {
             .contains("no hubRunner")
     );
     assert_eq!(refused(RoleKey::Worker, "bare"), None);
-    for name in ["auto", "claude", "codex", "reader"] {
+    for name in ["auto", "claude", "codex", "agy", "reader"] {
         assert_eq!(refused(RoleKey::SelfReview, name), None, "{name}");
     }
-    for name in ["agy", "bare"] {
-        let why = refused(RoleKey::SelfReview, name).unwrap();
-        assert!(why.contains("no selfReviewRunner"), "{why}");
-    }
+    let why = refused(RoleKey::SelfReview, "bare").unwrap();
+    assert!(why.contains("no selfReviewRunner"), "{why}");
 }
 
 #[test]
-fn only_claude_has_a_review_command_built_in_and_one_of_ones_own_replaces_it() {
+fn claude_and_agy_have_a_review_command_built_in_and_one_of_ones_own_replaces_it() {
     let (settings, _) = resolve(json!({}));
     let command =
         |settings: &Settings, name: &str| settings.agents[name].self_review_runner.clone();
@@ -306,7 +305,10 @@ fn only_claude_has_a_review_command_built_in_and_one_of_ones_own_replaces_it() {
         Some(CLAUDE_REVIEW_RUNNER)
     );
     assert_eq!(command(&settings, "codex"), None);
-    assert_eq!(command(&settings, "agy"), None);
+    assert_eq!(
+        command(&settings, "agy").as_deref(),
+        Some(AGY_REVIEW_RUNNER)
+    );
 
     let (settings, warnings) = resolve(json!({
         "agents": {"claude": {"selfReviewRunner": "cr -p --model {model}"},

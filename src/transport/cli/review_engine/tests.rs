@@ -19,7 +19,7 @@ fn a_cache_stamped_in_the_future_skips_the_check() {
     assert_eq!(reason, Reason::CacheFuture { ahead_secs: 1 });
     assert_eq!(reason.code(), "cache-future");
 
-    let text = message(engine, &reason, "auto", Path::new("/cache"), NOW);
+    let text = message(engine, &reason, "auto", false, Path::new("/cache"), NOW);
     assert_eq!(
         text,
         "The usage check was skipped (/cache is stamped less than a minute in the future), so Claude reviews this round"
@@ -43,6 +43,7 @@ fn the_message_names_the_window_and_when_it_resets() {
         Engine::Codex,
         &Reason::Tripped(w.clone()),
         "auto",
+        false,
         cache,
         NOW,
     );
@@ -60,6 +61,7 @@ fn the_message_names_the_window_and_when_it_resets() {
         Engine::Codex,
         &Reason::Tripped(w_no_reset),
         "auto",
+        false,
         cache,
         NOW,
     );
@@ -69,6 +71,7 @@ fn the_message_names_the_window_and_when_it_resets() {
         Engine::Claude,
         &Reason::CacheStale { age_secs: 900 },
         "auto",
+        false,
         cache,
         NOW,
     );
@@ -82,6 +85,7 @@ fn a_missing_cache_says_no_session_reported_either() {
         Engine::Claude,
         &Reason::CacheMissing,
         "auto",
+        false,
         Path::new("/cache"),
         NOW,
     );
@@ -111,6 +115,7 @@ fn the_message_for_a_codex_that_is_short_too_names_both_windows() {
                 codex,
             },
             "auto",
+            false,
             Path::new("/cache"),
             NOW,
         )
@@ -129,15 +134,19 @@ fn the_message_for_a_codex_that_is_short_too_names_both_windows() {
 fn the_message_for_an_agy_worker_says_agy_uses_its_own_subagent() {
     let cache = Path::new("/cache");
     assert_eq!(
-        message(Engine::Agy, &Reason::Pinned, "claude", cache, NOW),
+        message(Engine::Agy, &Reason::Pinned, "claude", false, cache, NOW),
         "reviewEngine is claude, so agy reviews this round with a fresh sub-agent"
     );
     assert_eq!(
-        message(Engine::Agy, &Reason::OwnAgent, "auto", cache, NOW),
+        message(Engine::Agy, &Reason::OwnAgent, "auto", false, cache, NOW),
         "reviewEngine is auto, so agy reviews this round with a fresh sub-agent (Claude's usage is not checked)"
     );
     assert_eq!(
-        message(Engine::Codex, &Reason::Pinned, "codex", cache, NOW),
+        message(Engine::Agy, &Reason::Pinned, "agy", true, cache, NOW),
+        "reviewEngine is agy, so agy reviews this round"
+    );
+    assert_eq!(
+        message(Engine::Codex, &Reason::Pinned, "codex", false, cache, NOW),
         "reviewEngine is codex, so codex reviews this round"
     );
 }
@@ -148,6 +157,9 @@ fn claude_review_tuning_is_not_returned_for_agy() {
     tunings.claude.model = Some("sonnet".to_string());
     tunings.claude.reasoning_effort = Some("high".to_string());
     tunings.claude.refused.push("bad value".to_string());
-    assert!(tunings.for_engine(Engine::Agy.as_str()).is_none());
+    assert_eq!(
+        tunings.for_engine(Engine::Agy.as_str()),
+        Some(&ReviewTuning::default())
+    );
     assert!(tunings.for_engine(Engine::Claude.as_str()).is_some());
 }

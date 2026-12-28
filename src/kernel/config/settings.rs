@@ -63,7 +63,8 @@ pub enum ReviewEngine {
     Auto,
     Claude,
     Codex,
-    /// A value that is none of the three. Holds the configured value's JSON text, so it is
+    Agy,
+    /// A value that is none of the four. Holds the configured value's JSON text, so it is
     /// written as it was configured: `"sometimes"` with its quotes for a string, `3` for a
     /// number.
     Other(String),
@@ -75,6 +76,7 @@ impl ReviewEngine {
             ReviewEngine::Auto => "auto",
             ReviewEngine::Claude => "claude",
             ReviewEngine::Codex => "codex",
+            ReviewEngine::Agy => "agy",
             ReviewEngine::Other(text) => text,
         }
     }
@@ -86,6 +88,7 @@ impl ReviewEngine {
             Some(Value::String(s)) if s == "auto" => ReviewEngine::Auto,
             Some(Value::String(s)) if s == "claude" => ReviewEngine::Claude,
             Some(Value::String(s)) if s == "codex" => ReviewEngine::Codex,
+            Some(Value::String(s)) if s == "agy" => ReviewEngine::Agy,
             Some(other) => ReviewEngine::Other(other.to_string()),
         }
     }

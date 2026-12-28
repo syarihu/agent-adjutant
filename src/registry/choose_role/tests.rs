@@ -65,7 +65,7 @@ fn a_name_a_start_would_refuse_is_not_written() {
         (RoleKey::Worker, "nope"),
         (RoleKey::Hub, "bare"),
         (RoleKey::SelfReview, "codex2"),
-        (RoleKey::SelfReview, "agy"),
+        (RoleKey::SelfReview, "bare"),
     ] {
         let why = choose_role(&ctx(), role, Some(name)).unwrap_err();
         assert!(why.contains(name), "{why}");
