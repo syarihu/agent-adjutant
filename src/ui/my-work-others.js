@@ -1,5 +1,5 @@
 /* ── 「レビュー」: the PRs others asked you to review, as rows ───────────────────────────────
-   Pure, like my-work-seen.js: these read a record of `GET /api/others` (docs/architecture.md, "PRs others
+   Pure, like my-work-seen.js: these read a record of `GET /api/others` (docs/internals/pr-review.md, "PRs others
    asked you to review") and the read marks they are handed and return, touching neither the page nor local
    storage, so `src/ui/tests/my-work-others.test.js` runs them under `node --test`. Loaded after
    my-work-seen.js (the marks) and before my-work-notify.js; my-work-others-view.js draws and keeps the marks.
