@@ -339,9 +339,9 @@ before moving on.
 
 There are two reasons the reviewer is a separate agent, and without both the point is lost:
 
-- Hand the reviewer **only the diff, the base ref, the acceptance criteria and `reviewEffort`**. Do
-  not explain why you implemented it that way. An independent reviewer told the reasons endorses
-  them as correct.
+- **Do not tell the reviewer why you implemented it that way.** An independent reviewer told the
+  reasons endorses them as correct. What it is given is listed in "What the reviewer is given"
+  (§review-loop) and nowhere else.
 - Apply the fixes yourself. If you handed the implementation to another agent, **send it back to
   the same id**. Do not start a new agent. A trivial one-line fix is faster to `Edit` yourself.
 
@@ -1272,6 +1272,25 @@ Collect the diff as `git diff "$(git merge-base {base} HEAD)"` (tracked changes)
 `??` lines of `git status --short` (untracked files) — new files are exactly the blind spot of a
 reviewer who reads only the diff.
 
+### What the reviewer is given
+
+One list, for every engine and every round. The section for each engine says only how these are
+carried (in the prompt, or by path) and what else the reviewer is told.
+
+- The diff against the merge base and the untracked files (what is in them, not only their names),
+  collected as above.
+- The base ref, the acceptance criteria and `reviewEffort`.
+- The false-positive list: the rejected findings + a one-line reason each, with "these were checked
+  against the real code and judged false positives, so do not raise them again". This is what
+  matters most: without it the reviewer raises the same false positives forever and the loop never
+  converges.
+- What was fixed in the latest round (what changed, not why you fixed it that way), so it reviews
+  the current state rather than the history.
+- `docs/review-checklist.md`, if the repository has it, including "Do not raise".
+
+Round 1 has neither the false-positive list nor a latest round. Leave out the reasons for the
+implementation. A false-positive reason says why the finding does not hold in the code, and is fine.
+
 ### Entry gate (ask once, not every round)
 
 Run round 1 first, show the results in order of severity (High → Medium → Low), then:
@@ -1297,12 +1316,7 @@ Run round 1 first, show the results in order of severity (High → Medium → Lo
    review the diff. **Report only**; do not let the reviewer touch files.
    - How to collect the diff and the reviewer's working directory are as in "Collecting what to
      review" above.
-   - **Carry the false-positive list into every round's prompt** (the rejected findings + a
-     one-line reason each). Add "these were checked against the real code and judged false
-     positives, so do not raise them again". This is what matters most: without it the reviewer
-     raises the same false positives forever and the loop never converges.
-   - Also pass what was fixed in the latest round, so it reviews the current state rather than the
-     history.
+   - In every round, give it what "What the reviewer is given" above lists.
 2. **Triage — always on the side running the loop.** Do not let the reviewer certify its own
    findings. Check each finding against the real code before touching it (the same principle as
    with Copilot: do not take it at face value).
@@ -1477,8 +1491,8 @@ yourself; it counts as not there.
 - `skill`: a general-purpose sub-agent, told to run that skill with `args`. Tell it which engine is
   wished for, if the skill can choose one: `engine` with its `model` and `reasoningEffort`, leaving out
   what is `null`. With a `refusal`, wish for none.
-  `args` win over the wish, and over nothing else below. Tell the sub-agent to leave out an argument
-  that makes the skill post or fix.
+  `args` win over the wish, and over nothing in "What the reviewer is given" or the rules below. Tell
+  the sub-agent to leave out an argument that makes the skill post or fix.
 
 <!-- agent: claude -->
 Start it with the `Agent` tool: for `agent`, with its name as `subagent_type`, and `model` and `effort`
@@ -1495,11 +1509,9 @@ Start it with whatever starts a sub-agent without your context for you: for `age
 that name; for `skill`, a sub-agent that can run your skills.
 <!-- /agent -->
 
-**The prompt** carries the diff against the merge base (`git diff "$(git merge-base {base} HEAD)"`) and
-the untracked files with their contents, or the absolute path of a temporary file outside the
-repository that holds them; the base ref, the acceptance criteria, `reviewEffort`, the false-positive
-list, what was fixed in the latest round, and the contents of `docs/review-checklist.md` if the
-repository has it (including "Do not raise"). Do not explain why you implemented the change that way.
+**The prompt** carries what "What the reviewer is given" lists. The diff and the untracked files'
+contents go in the prompt, or in a temporary file outside the repository named by its absolute path;
+the checklist goes in as its contents.
 Say that these rules win over the skill's or agent's own instructions:
 
 - Report only. Change no files, and commit and push nothing.
@@ -1551,6 +1563,9 @@ the other, and once more without both if it then refuses the other one. Tell the
 codex refused.
 `{prompt file}` is the path of a temporary file you wrote out. The prompt is long and full of
 quotes, so pass it on standard input rather than as an argument.
+The prompt file carries what "What the reviewer is given" lists. codex can read files and run git
+read-only, so it may collect the diff itself with `git diff "$(git merge-base {base} HEAD)"` and read
+the untracked files and `docs/review-checklist.md` by path; the rest must be in the prompt.
 **The sandbox is `read-only`.** You are asking for "report only, do not change the code", so there
 is no reason to hand over write access. Making it unable to touch anything is surer than relying on
 the request and noticing afterwards in `git status` (a reviewer that fixes things is not an
@@ -1569,13 +1584,12 @@ in the worktree as a group with the prompt on the group's stdin, since a command
 ( set -o pipefail; {command} ) < '{prompt file}'
 ```
 
-The reviewer has no shell, so the prompt has to carry what it cannot collect: the diff against the
-merge base (`git diff "$(git merge-base {base} HEAD)"`), the untracked files from
-`git status --short` with their contents, the base ref, the acceptance criteria, `reviewEffort`, the
-false-positive list, and what was fixed in the latest round. It may have no file tools either: if the
-repository has `docs/review-checklist.md`, put its contents in the prompt (including "Do not raise")
-rather than telling it to read the file. Say "report only, do not change any files" and "always return severity as must / want / scope" ("Severity vocabulary" above).
-Do not explain why you implemented the change that way.
+The reviewer has no shell, so the prompt has to carry all of "What the reviewer is given" as
+contents, with the diff taken against the merge base (`git diff "$(git merge-base {base} HEAD)"`) and
+the untracked files from `git status --short`. It may have no file tools either: if the repository has
+`docs/review-checklist.md`, put its contents in the prompt (including "Do not raise") rather than
+telling it to read the file. Say "report only, do not change any files" and "always return severity as
+must / want / scope" ("Severity vocabulary" above).
 
 Nothing is committed during the loop, so `git status` looks the same after an edit to an already
 changed file. Compare contents instead. Make a directory with `mktemp -d` for this review, and run this in
@@ -1645,10 +1659,11 @@ except where step 0 applies again because `selfReview` names a new skill or agen
 <!-- agent: claude -->
 "Your own agent" is the one you are: for Claude Code, **Running a Claude review**; for Codex,
 **Running a codex review**.
-An agent of another kind uses a fresh sub-agent of its own with the same prompt when it has one. When
-it has none, it reads the diff itself against the acceptance criteria and `docs/review-checklist.md`,
-and writes in the diff record and the PR notes that no independent review was run, at every Stop at,
-`none` included, where nobody is asked.
+An agent of another kind uses a fresh sub-agent of its own when it has one, with the prompt **Running a
+review command** describes: what "What the reviewer is given" lists, as contents, and what to tell the
+reviewer. When it has none, it reads the diff itself against the acceptance criteria and
+`docs/review-checklist.md`, and writes in the diff record and the PR notes that no independent review
+was run, at every Stop at, `none` included, where nobody is asked.
 <!-- /agent -->
 <!-- agent: agy -->
 "Your own agent" is a fresh agy sub-agent: **Running an agy review**.
@@ -1656,10 +1671,11 @@ and writes in the diff record and the PR notes that no independent review was ru
 <!-- agent: generic -->
 "Your own agent" is the one you are: for Codex, **Running a codex review**.
 Another agent, and Codex when `codex exec` cannot be started or fails twice, uses a fresh sub-agent of
-its own when it has one, with the diff, the base ref, the acceptance criteria and what else **Running a
-review command** lists in the prompt. When it has none, it reads the diff itself against the acceptance
-criteria and `docs/review-checklist.md`, and writes in the diff record and the PR notes that
-no independent review was run, at every Stop at, `none` included, where nobody is asked.
+its own when it has one, with the prompt **Running a review command** describes: what "What the
+reviewer is given" lists, as contents, and what to tell the reviewer. When it has none, it reads the
+diff itself against the acceptance criteria and `docs/review-checklist.md`, and writes in the diff
+record and the PR notes that no independent review was run, at every Stop at, `none` included, where
+nobody is asked.
 <!-- /agent -->
 
 <!-- agent: claude -->
@@ -1672,6 +1688,9 @@ checking diffs (its description mentions diffs, self-review or code review, or i
 Either way, tell it "Do not use any tool that changes files or runs commands, such as Write / Edit /
 Bash; only check the diff with Read / Grep / Glob and report a review" and "always return severity
 as must / want / scope", and run it (pass `reviewEffort`).
+The prompt carries what "What the reviewer is given" lists. The reviewer may not use Bash, so the
+diff and the untracked files' contents go in the prompt, or in a temporary file outside the repository
+named by its absolute path; `docs/review-checklist.md` can be named by path.
 With a `model`, pass it as the `Agent` tool's `model` parameter; with a `reasoningEffort`, pass it as
 its `effort` parameter. The repository's config is the instruction to set them. Leave out whichever
 is `null`, and leave out one the tool does not take (a model name outside its list, or a tool with
@@ -1690,12 +1709,11 @@ current state):
   `"share"`).
 - `Model`: leave unset (defaults to `"inherit"`). Do not pass a Claude model name or values from
   `reviewModel.claude` / `reviewReasoningEffort.claude`.
-- `Prompt`: include the diff (`git diff "$(git merge-base {base} HEAD)"`) and any untracked files
-  from `git status --short` (a `research` sub-agent runs in a read-only sandbox and may not be able
-  to run `git` against the worktree's parent `.git` directory), the base ref, the acceptance
-  criteria, `reviewEffort`, the false-positive list, and what was fixed in the latest round. If
-  the repository has `docs/review-checklist.md`, tell it to read it (including "Do not raise").
-  Do not explain why you implemented the change that way.
+- `Prompt`: what "What the reviewer is given" lists. Put the diff
+  (`git diff "$(git merge-base {base} HEAD)"`) and the contents of any untracked files from
+  `git status --short` in the prompt (a `research` sub-agent runs in a read-only sandbox and may not
+  be able to run `git` against the worktree's parent `.git` directory). `docs/review-checklist.md`
+  can be named by path: tell it to read it (including "Do not raise").
 
 Tell it "Report only, do not change any files" and "always return severity as must / want / scope"
 ("Severity vocabulary" above). Do **not** start the `claude` command for self-review. A `command` that

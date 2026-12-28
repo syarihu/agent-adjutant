@@ -536,3 +536,61 @@ fn the_snapshot_around_a_review_sees_edits_and_leaves_the_repository_alone() {
     std::fs::remove_file(repo.join(".git/index")).unwrap();
     assert!(!run("bash", &["-c", &script]).status.success());
 }
+
+/// What the reviewer is given is listed once, and every route to a review refers to that list.
+#[test]
+fn every_reviewer_is_given_the_one_list() {
+    const NAME: &str = "What the reviewer is given";
+    let fixture = Fixture::new(QUIET);
+    // Prose wraps, so whitespace is collapsed before anything is looked for.
+    let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (agent, own) in [
+        ("claude", Some("#### Running a Claude review")),
+        ("agy", Some("#### Running an agy review")),
+        ("generic", None),
+    ] {
+        let render =
+            |id: &str| fixture.ok(&["skill", "adj-worker", "--agent", agent, "--section", id]);
+        let text = render("review-loop");
+        let body = |heading: &str| {
+            let start = text
+                .find(&format!("\n{heading}\n"))
+                .unwrap_or_else(|| panic!("{agent} has no {heading}"))
+                + 1;
+            let rest = &text[start + heading.len()..];
+            collapse(&rest[..rest.find("\n#").unwrap_or(rest.len())])
+        };
+
+        let list = body(&format!("### {NAME}"));
+        for needle in [
+            "diff against the merge base",
+            "untracked files (what is in them",
+            "false-positive list",
+            "latest round",
+            "acceptance criteria",
+            "base ref",
+            "`reviewEffort`",
+            "`docs/review-checklist.md`",
+        ] {
+            assert!(list.contains(needle), "{agent}: {needle}");
+        }
+
+        let mut reviewers = vec![
+            "#### Running the named skill or agent",
+            "#### Running a codex review",
+            "#### Running a review command",
+        ];
+        reviewers.extend(own);
+        // For agy this is one line that names the subsection to follow.
+        if agent != "agy" {
+            reviewers.push("#### When no review can be run");
+        }
+        for heading in reviewers {
+            assert!(body(heading).contains(NAME), "{agent}: {heading}");
+        }
+
+        let called = collapse(&render("self-review"));
+        assert!(called.contains(NAME), "{agent}");
+        assert!(!called.contains("only the diff"), "{agent}");
+    }
+}
