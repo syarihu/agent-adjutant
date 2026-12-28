@@ -1492,20 +1492,27 @@ rather than telling it to read the file. Say "report only, do not change any fil
 Do not explain why you implemented the change that way.
 
 Nothing is committed during the loop, so `git status` looks the same after an edit to an already
-changed file. Compare contents instead: run this in the worktree before the command and again after
-it. It prints `git status` (which also shows a submodule that was changed) and two tree ids, of what is
-staged and of everything in the worktree but ignored files.
+changed file. Compare contents instead. Make a directory with `mktemp -d` for this review, and run this in
+the worktree before the command and again after it, with that directory as `{snap}` both times. It prints
+`git status` (which also shows a submodule that was changed) and two tree ids, of what is staged and of
+everything in the worktree but ignored files. The contents it reads are copied into `{snap}`, not into the
+repository's object store, where an untracked file with a secret in it would stay. `cp -p` keeps the
+index's time, which git needs to notice an edit made right after it was written.
 
 ```bash
-( set -e; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; git status --short --ignore-submodules=none; cp "$(git rev-parse --git-path index)" "$t/index"; git write-tree; GIT_INDEX_FILE="$t/index" git add -A; GIT_INDEX_FILE="$t/index" git write-tree )
+( set -e; cp -p "$(git rev-parse --git-path index)" '{snap}/index'; mkdir -p '{snap}/objects'; o=$(git rev-parse --git-path objects); export GIT_INDEX_FILE='{snap}/index' GIT_OBJECT_DIRECTORY='{snap}/objects' GIT_ALTERNATE_OBJECT_DIRECTORIES="$o"; git status --short --ignore-submodules=none; git write-tree; git add -A; git write-tree )
 ```
 
 If it exits non-zero before the review, do not start the review until it works. If it does after the
 review, treat the round as one whose worktree changed. If anything it printed differs, throw the round
-away and treat it as a failed run. Show the user what changed with `git diff {first id before} {first id
-after}` and `git diff {second id before} {second id after}`, and ask what to do with it before you go on,
-whatever Stop at says: the person may have made that edit while the review ran, so do not undo it
-yourself.
+away and treat it as a failed run. Show the user what changed, for the first ids and for the second ids:
+
+```bash
+GIT_OBJECT_DIRECTORY='{snap}/objects' GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --git-path objects)" git diff {id before} {id after}
+```
+
+Ask what to do with it before you go on, whatever Stop at says: the person may have made that edit while
+the review ran, so do not undo it yourself. Delete `{snap}` once it is no longer needed, on every outcome.
 
 **A command that exits non-zero, or prints nothing, has not reviewed anything.** It is never "zero
 must". Run it once more; if it fails or prints nothing again, follow **When no review can be run**.
