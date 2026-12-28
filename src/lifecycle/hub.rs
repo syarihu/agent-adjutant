@@ -2,6 +2,7 @@
 //! exec'ing its launch, reopening a saved session, bringing its tab to the front, stopping
 //! it, and closing it once it can be.
 
+mod await_moved_hub;
 mod cancel_hub_note;
 mod claim_launch;
 mod close;
@@ -23,6 +24,7 @@ mod stop;
 #[cfg(test)]
 mod tests;
 
+pub use await_moved_hub::*;
 pub use cancel_hub_note::*;
 pub use claim_launch::*;
 pub use close::*;

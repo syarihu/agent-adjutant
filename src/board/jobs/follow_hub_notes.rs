@@ -11,8 +11,8 @@ use crate::board::{Resident, Restarting, settings_now};
 use crate::infra::clock::now_secs;
 use crate::infra::notify;
 use crate::lifecycle::hub::{
-    HubNoteGuard, HubNoteStep, HubNoteWithdrawn, expire_unfollowed_hub_note, follow_hub_note,
-    hub_note_restart_command, hub_start_agent,
+    HubNoteGuard, HubNotePass, HubNoteStep, HubNoteWithdrawn, expire_unfollowed_hub_note,
+    follow_hub_note, hub_note_restart_command, hub_start_agent,
 };
 use crate::registry::{self, Context};
 
@@ -45,16 +45,10 @@ pub fn run(resident: &Resident) {
                     ..server.ctx.clone()
                 };
                 let guard = || restarting(&ctx);
-                // Read before the pass, which may end the request.
-                let moving_to = registry::hub_notes(&ctx.state, &slug)
-                    .ok()
-                    .and_then(|notes| notes.request)
-                    .filter(|request| request.moving)
-                    .and_then(|request| request.agent);
-                let Some(step) = follow_hub_note(&ctx, &guard) else {
+                let Some(pass) = follow_hub_note(&ctx, &guard) else {
                     continue;
                 };
-                if let Some(failure) = report(&ctx, &step, moving_to.as_deref()) {
+                if let Some(failure) = report(&ctx, &pass) {
                     failures.insert(slug, failure);
                 }
             }
@@ -85,8 +79,10 @@ fn restarting(ctx: &Context) -> Result<HubNoteGuard, String> {
 
 /// Tell the person of a request that came to nothing; what could not be carried out, as a line
 /// for the log.
-fn report(ctx: &Context, step: &HubNoteStep, moving_to: Option<&str>) -> Option<String> {
+fn report(ctx: &Context, pass: &HubNotePass) -> Option<String> {
+    let HubNotePass { step, request } = pass;
     let name = &ctx.repo.hub_name;
+    let moving_to = request.agent.as_deref().filter(|_| request.moving);
     let what = match moving_to {
         Some(_) => "move",
         None => "reset",
@@ -108,22 +104,13 @@ fn report(ctx: &Context, step: &HubNoteStep, moving_to: Option<&str>) -> Option<
         }
         HubNoteStep::Withdrawn(because) => withdrawn_notice(name, *because, moving_to),
         HubNoteStep::StartFailed(why) => {
-            let agent = match moving_to {
-                Some(agent) => Some(agent.to_string()),
-                // A reset that keeps the agent named for the hub.
-                None => registry::hub_notes(&ctx.state, &ctx.repo.slug)
-                    .ok()
-                    .and_then(|notes| notes.last_ended)
-                    .and_then(|ended| {
-                        let start = ended.start_on()?;
-                        hub_start_agent(
-                            ctx,
-                            Some(&start.agent),
-                            start.agent_over.as_deref(),
-                            start.moving,
-                        )
-                    }),
-            };
+            // The agent asked for, or the one a reset keeps.
+            let agent = hub_start_agent(
+                ctx,
+                request.agent.as_deref(),
+                request.agent_over.as_deref(),
+                request.moving,
+            );
             format!(
                 "{name} was stopped and could not be started {} ({why}). Its hub note is kept: \
                  start it with `{}` and it reads it.",

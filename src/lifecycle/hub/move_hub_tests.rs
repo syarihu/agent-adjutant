@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use super::await_moved_hub::await_moved_hub_with;
 use super::follow_hub_note::{Following, follow_hub_note_with, preflight_refusal};
 use super::move_hub::{HubMoveAs, MovingHub, move_hub_with};
 use super::request_hub_note::{Asking, request_hub_note_with};
@@ -175,6 +176,8 @@ struct Pass<'a> {
     old_hub: Liveness,
     /// Run as the start: says what it came to.
     start: Option<&'a dyn Fn() -> TabOutcome>,
+    /// What the hub that registered in an opened window turns out to be.
+    registered: Option<bool>,
 }
 
 impl<'a> Pass<'a> {
@@ -184,6 +187,7 @@ impl<'a> Pass<'a> {
             ended,
             old_hub: Liveness::Alive,
             start: None,
+            registered: None,
         }
     }
 
@@ -207,9 +211,10 @@ impl<'a> Pass<'a> {
                         None => opened(),
                     })
                 },
+                registered: &|_| self.registered,
             },
         );
-        (step, starts.into_inner())
+        (step.map(|pass| pass.step), starts.into_inner())
     }
 }
 
@@ -869,5 +874,75 @@ fn a_conversation_with_no_registry_name_keeps_the_name_of_its_own_program() {
         assert_eq!(launch.session, "sid-saved");
         assert!(matches!(launch.auto, Some(AutoResume::Resuming { .. })));
         assert_eq!(launch.started_on.one_off_agent.as_deref(), Some("claude"));
+    }
+}
+
+#[test]
+fn a_move_whose_window_brought_up_another_hub_is_not_done() {
+    for (registered, expected) in [
+        (Some(false), HubNoteStep::OtherAgent),
+        (Some(true), HubNoteStep::Reset),
+        (None, HubNoteStep::Reset),
+    ] {
+        let f = Fixture::running(&on("claude", false));
+        let ended = f.written_and_ended(Some("codex"));
+        let pass = Pass {
+            registered,
+            ..Pass::at(ended + 10, ended)
+        };
+        assert_eq!(pass.run(&f).0, Some(expected), "{registered:?}");
+    }
+    // A reset moves nothing, so nothing is waited for.
+    let f = Fixture::running(&on("codex", true));
+    let ended = f.written_and_ended(None);
+    let pass = Pass {
+        registered: Some(false),
+        ..Pass::at(ended + 10, ended)
+    };
+    assert_eq!(pass.run(&f).0, Some(HubNoteStep::Reset));
+}
+
+#[test]
+fn the_hub_that_registers_is_waited_for_and_a_stale_record_is_none() {
+    let f = Fixture::new();
+    let pauses = Cell::new(0);
+    let waited = |liveness: Liveness, register_at: Option<u32>| {
+        pauses.set(0);
+        await_moved_hub_with(&f.ctx, "codex", &|_, _| liveness, &|| {
+            pauses.set(pauses.get() + 1);
+            if register_at == Some(pauses.get()) {
+                f.claim(&on("claude", false));
+            }
+        })
+    };
+    assert_eq!(waited(Liveness::Alive, None), None);
+    assert_eq!(pauses.get(), 50);
+    assert_eq!(waited(Liveness::Alive, Some(3)), Some(false));
+    assert_eq!(pauses.get(), 3);
+    assert_eq!(waited(Liveness::Gone, None), None);
+    f.forget_record();
+    f.claim(&on("codex", false));
+    assert_eq!(waited(Liveness::Alive, None), Some(true));
+}
+
+#[test]
+fn a_nameless_conversation_is_not_reopened_by_another_program() {
+    let f =
+        Fixture::with(r#"{"repos": {}, "hubResumeRunner": "codex resume {sessionId} {prompt}"}"#);
+    f.save(&StartedOn::from_runner("claude {prompt}"));
+    registry::touch_hub_session(&f.ctx.state, SLUG, "sid-saved").unwrap();
+    let mut kept = StartedOn::from_runner("claude {prompt}");
+    kept.one_off_agent = Some("claude".to_string());
+    // Named now, then kept with the conversation from an earlier start.
+    for named in [Some("claude"), None] {
+        if named.is_none() {
+            f.save(&kept);
+        }
+        let launch = plan(&f, named, HubStart::Auto);
+        assert!(launch.resumed.is_none(), "{named:?}");
+        assert!(
+            matches!(launch.auto, Some(AutoResume::Skipped(Skip::Unresumable(_)))),
+            "{named:?}"
+        );
     }
 }

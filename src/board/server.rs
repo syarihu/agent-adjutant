@@ -109,6 +109,21 @@ impl Restarting {
         })
     }
 
+    /// Whether a restart of `key` is going on, or one answered so lately that its process may
+    /// not be up yet. Claims nothing.
+    pub fn underway(key: &str) -> bool {
+        Self::underway_at(key, Instant::now())
+    }
+
+    pub(super) fn underway_at(key: &str, now: Instant) -> bool {
+        let held = RESTARTING.lock().unwrap_or_else(|e| e.into_inner());
+        match held.as_ref().and_then(|map| map.get(key)) {
+            Some(Slot::InFlight) => true,
+            Some(Slot::Held(at)) => now.saturating_duration_since(*at) < RESTART_HOLD,
+            None => false,
+        }
+    }
+
     /// The restart answered with a new process on its way: keep refusing for `RESTART_HOLD`
     /// instead of letting go.
     pub fn hold(self) {

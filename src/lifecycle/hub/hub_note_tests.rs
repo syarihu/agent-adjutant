@@ -281,8 +281,10 @@ impl Pass {
                         })
                     })
                 },
+                registered: &|_| None,
             },
         )
+        .map(|pass| pass.step)
     }
 
     fn untouched(&self) -> bool {

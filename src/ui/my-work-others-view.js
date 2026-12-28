@@ -274,10 +274,13 @@ async function othersCloseReader(id) {
   }
 }
 
+/* A start, a stop or a move of the code-review hub is out: none of the three is taken on top of another. */
+const othersHubBusy = () => !!(others.starting || others.stopping || others.moving);
+
 /* Start the code-review hub in a new window. `starting` stays on until the records are read again (the task's document too, unless
    a read of it is already out), which narrows the time a start button is offered against a hub that is already up. */
 async function othersStartHub() {
-  if (!multiBoard || others.starting) return;
+  if (!multiBoard || othersHubBusy()) return;
   others.starting = true;
   renderOthersList(true);
   prRedraw();
@@ -301,7 +304,7 @@ async function othersStartHub() {
 /* Ask whether to stop the code-review hub, in the dialog the repositories' hubs use (`openHubStopDialog` in actions.js fills it
    for those). Its `close` listener below stops the hub when it was confirmed. */
 function othersOpenHubStop() {
-  if (!multiBoard || others.stopping) return;
+  if (!multiBoard || others.stopping || others.moving) return;
   if (others.starting) return note('hub を止める', true, 'hub を起動しています。起動してから止めてください');
   const text = othersHubStopText(othersHubView(others.doc?.hub, othersRecords()));
   document.getElementById('hub-stop-heading').textContent = 'hub を止める';
@@ -326,7 +329,7 @@ document.getElementById('hub-stop-dialog').addEventListener('close', e => {
 /* Stop the code-review hub (its pane closes). The records, the read-throughs and the queue stay, and so do the readers that run.
    The records are read again before the button is drawn, since it would be offered against the hub as it was. */
 async function othersStopHub() {
-  if (!multiBoard || others.stopping) return;
+  if (!multiBoard || othersHubBusy()) return;
   others.stopping = true;
   renderOthersList(true);
   try {
@@ -406,11 +409,11 @@ function othersRowHtml(rec, isNew, hubView, nowEst, records) {
 function othersHubHtml(hubView) {
   const stopped = hubView.state === 'stopped';
   const startStop = hubView.startable
-    ? `<button type="button" class="ov-act" data-ov-hub-start${others.starting ? ' aria-disabled="true"' : ''}>${others.starting ? '起動中…' : 'hub を起動'}</button>`
+    ? `<button type="button" class="ov-act" data-ov-hub-start${othersHubBusy() ? ' aria-disabled="true"' : ''}>${others.starting ? '起動中…' : 'hub を起動'}</button>`
     : hubView.stoppable
-      ? `<button type="button" class="ov-act" data-ov-hub-stop${others.stopping ? ' aria-disabled="true"' : ''}>${others.stopping ? '止めています…' : 'hub を止める'}</button>` : '';
+      ? `<button type="button" class="ov-act" data-ov-hub-stop${othersHubBusy() ? ' aria-disabled="true"' : ''}>${others.stopping ? '止めています…' : 'hub を止める'}</button>` : '';
   const move = hubView.canMove
-    ? `<button type="button" class="ov-act" data-ov-hub-move title="別のエージェントに引き継ぐ…" aria-label="hub を別のエージェントに引き継ぐ"${others.moving ? ' aria-disabled="true"' : ''}>${others.moving ? '引き継ぎ中…' : '引き継ぐ…'}</button>` : '';
+    ? `<button type="button" class="ov-act" data-ov-hub-move title="別のエージェントに引き継ぐ…" aria-label="hub を別のエージェントに引き継ぐ"${othersHubBusy() ? ' aria-disabled="true"' : ''}>${others.moving ? '引き継ぎ中…' : '引き継ぐ…'}</button>` : '';
   const hubActHtml = startStop || move ? `<span class="wk-acts">${move}${startStop}</span>` : '';
   return `<div class="wk-row ov-hub${stopped ? ' dim' : ''}" data-ov-hub>
     <span class="material-symbols-outlined wk-glyph ${stopped ? 'ov-dim' : 'ov-ready'}" aria-hidden="true">smart_toy</span><span class="wk-main">
@@ -528,7 +531,7 @@ function othersHeldSel(el) {
 function renderOthersList(force = false) {
   const root = wk('ov-groups');
   if (!root || nav.list !== 'review') return;
-  const sig = JSON.stringify([prefs.useReviews, prefs.reviewsOff, others.doc ? othersSig(others.doc, othersNowEst()) : null, prefs.othersRepo, prefs.othersStage, prefs.othersHideDone, othersMarks(), others.error, others.syncing, others.syncError, [...others.asking], [...others.closing], others.starting, others.stopping, nav.task, currentOrg()]);
+  const sig = JSON.stringify([prefs.useReviews, prefs.reviewsOff, others.doc ? othersSig(others.doc, othersNowEst()) : null, prefs.othersRepo, prefs.othersStage, prefs.othersHideDone, othersMarks(), others.error, others.syncing, others.syncError, [...others.asking], [...others.closing], others.starting, others.stopping, others.moving, nav.task, currentOrg()]);
   if (!force && sig === others.sig) return;
   others.sig = sig;
   const scroll = root.closest('.wk-list-scroll');

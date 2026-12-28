@@ -106,12 +106,12 @@ pub fn move_hub_agent(root: &Path, agent: &str, stopped: bool) -> Result<MovedHu
             "the hub is on {agent} already"
         )));
     }
-    crate::infra::terminal::ensure_tmux().map_err(MoveRefused::Failed)?;
     if stopped && registry::hub_status(root, &ctx.repo.slug, &ctx.repo.hub_name).present {
         return Err(MoveRefused::Refused(
             "a hub is running at this address now".to_string(),
         ));
     }
+    crate::infra::terminal::ensure_tmux().map_err(MoveRefused::Failed)?;
     move_and_start(&ctx, &ctx, &ctx.repo.hub_name, agent, known_as(stopped))
         .map_err(MoveRefused::Failed)
 }

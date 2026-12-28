@@ -350,7 +350,8 @@ mod others_drafts {
     fn moving_the_code_review_hub_is_refused_before_anything_is_stopped() {
         let sandbox = crate::testing::Sandbox::new(
             r#"{"repos": {}, "terminal": {"preset": "tmux"},
-                "agents": {"worker-only": {"runner": "x {prompt}"}}}"#,
+                "agents": {"worker-only": {"runner": "x {prompt}"},
+                           "stub": {"runner": "true {prompt}", "hubRunner": "true {name} {prompt}"}}}"#,
         );
         let r = resident(&sandbox.state());
         let moved = |body: &str| {
@@ -396,14 +397,11 @@ mod others_drafts {
             None,
         )
         .unwrap();
-        let (status, error) = moved(r#"{"agent": "codex", "stopped": true}"#);
-        // Where codex is not installed, that is what refuses it first.
+        // An agent whose program is `true`, and a refusal that comes before tmux is asked.
+        let (status, error) = moved(r#"{"agent": "stub", "stopped": true}"#);
         assert_eq!(status, 409, "{error}");
-        assert!(
-            error.contains("running at this address") || error.contains("was not found"),
-            "{error}"
-        );
-        assert_eq!(moved(r#"{"agent": "codex", "stopped": "yes"}"#).0, 400);
+        assert!(error.contains("running at this address"), "{error}");
+        assert_eq!(moved(r#"{"agent": "stub", "stopped": "yes"}"#).0, 400);
     }
 
     #[test]

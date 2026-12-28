@@ -736,7 +736,7 @@ const hubPaneOf = (h, s) => nav.pane === 'term' && view !== 'work' && !hubTermWh
 /* The hub's state as the pill says it: [text, class]. */
 function hubStatusOf(h, s) {
   const since = sinceLabel(hubRowOf(h)?.hubLastAlive);
-  const to = hubMoving.get(h.id) || (handOverTurning(h) ? h.handOver?.nextAgent : null);
+  const to = hubMoving.get(hubMovingKey(h)) || (handOverTurning(h) ? h.handOver?.nextAgent : null);
   return to ? [`${to} に引き継いでいます…`, 'pill-neutral']
     : handOverTurning(h) ? ['引き継いでリセットしています…', 'pill-neutral']
     : hubRestartPending(h) ? ['再起動しています…', 'pill-neutral']
@@ -844,6 +844,7 @@ const HAND_OVER_FAILURES = {
 /* The reasons that are said otherwise of a move to another agent. */
 const HUB_MOVE_FAILURES = {
   'not-written': '時間内に引き継ぎメモが書かれなかったため、取りやめました。もう一度頼むか、メモなしで引き継いでください',
+  'start-failed': 'hub を止めたあと起動できませんでした。メモは残っていて、次に起動する hub が読みます。「hub を起動」は設定のエージェントで起動します。頼んだエージェントで起動するには、コマンドを使ってください',
 };
 function handOverFailureHtml(h) {
   const failed = h.handOver?.lastFailure;

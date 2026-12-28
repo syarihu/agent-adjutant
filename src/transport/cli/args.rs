@@ -835,7 +835,8 @@ pub(crate) struct HubArgs {
     pub(crate) new: bool,
     /// Run the hub on this agent of `agents`, without changing `roles.hub`. A hub running on
     /// another agent is asked to write its hub note, and the resident server moves it then;
-    /// with --new a running hub is only brought forward
+    /// the code-review hub has no note and is moved directly, refused while its turn is running.
+    /// With --new a running hub is only brought forward
     #[arg(long, value_name = "NAME", conflicts_with = "resume")]
     pub(crate) agent: Option<String>,
     /// With --agent: stop a running hub and start it now, without asking it for a note

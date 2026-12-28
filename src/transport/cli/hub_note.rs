@@ -51,11 +51,18 @@ fn written_sentence(ctx: &Context, written: NoteWritten) -> String {
                                     answer: run the command in the message in the inbox, which \
                                     names the request"
             .to_string(),
-        NoteWritten::Kept => format!(
-            "hub note saved for the next hub. To start a new conversation that reads it, end \
-             this session and run `{}`",
-            hub_note_restart_command(&ctx.repo, kept_agent_of_hub(ctx).ok().flatten().as_deref())
-        ),
+        NoteWritten::Kept => match kept_agent_of_hub(ctx) {
+            Ok(kept) => format!(
+                "hub note saved for the next hub. To start a new conversation that reads it, \
+                 end this session and run `{}`",
+                hub_note_restart_command(&ctx.repo, kept.as_deref())
+            ),
+            // A command that left the agent out could start the hub on another.
+            Err(why) => format!(
+                "hub note saved for the next hub, but which agent this hub is kept on could not \
+                 be told ({why}), so no command to start it again is given"
+            ),
+        },
     }
 }
 
@@ -208,6 +215,18 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+    }
+
+    #[test]
+    fn no_restart_command_is_given_when_the_kept_agent_cannot_be_told() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let ctx = ctx(sandbox.state(), None);
+        let record = ctx.state.join(format!("hubs/{}.json", ctx.repo.slug));
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(record, "{").unwrap();
+        let said = written_sentence(&ctx, NoteWritten::Kept);
+        assert!(said.contains("could not be told"), "{said}");
+        assert!(!said.contains("adj hub --new"), "{said}");
     }
 
     #[test]

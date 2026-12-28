@@ -46,6 +46,7 @@ vm.runInContext(read('util.js'), ctx);
 vm.runInContext([
   cut('sessions-start.js', /^const hubResetting = [^\n]*;/m),
   cut('sessions-start.js', /^const hubMoving = [^\n]*;/m),
+  cut('sessions-start.js', /^const hubMovingKey = [^\n]*;/m),
   cut('sessions-start.js', /^const RESTART_MS = [^\n]*;/m),
   cut('sessions-start.js', /^const hubRestarting = [^\n]*;/m),
   cut('sessions-start.js', /^function restartPending[\s\S]*?^}/m),
@@ -56,6 +57,7 @@ vm.runInContext([
   cut('sessions-start.js', /^function hubStartingNow[\s\S]*?^}/m),
   cut('session-actions.js', /^const HAND_OVER_LABEL[\s\S]*?(?=^function sessionButtons)/m),
 ].join('\n'), ctx);
+vm.runInContext(cut('my-work-others-view.js', /^const othersHubBusy = [^\n]*/m), ctx);
 vm.runInContext(read('hub-move-agent.js'), ctx);
 const run = code => vm.runInContext(code, ctx);
 
@@ -141,6 +143,20 @@ test('a move is posted to the hub\'s own board with what was picked, and said', 
   assert.deepStrictEqual(posts.map(p => p[3]), [{ agent: 'codex', save: false, stopped: true }]);
 });
 
+test('a move another start got ahead of keeps the pick, as a failed one does', async () => {
+  ctx.repoHubStartedAt = null;
+  ctx.state.hubs = [hub()];
+  answer = { alreadyRunning: true, moved: false };
+  of('openHubMoveDialog(h)', ctx.state.hubs[0]);
+  await close('now', 'codex');
+  of('openHubMoveDialog(h)', ctx.state.hubs[0]);
+  assert.strictEqual(el('hub-move-select').value, 'codex');
+  answer = { requested: true, woken: true };
+  await close('save', 'codex');
+  of('openHubMoveDialog(h)', ctx.state.hubs[0]);
+  assert.strictEqual(el('hub-move-select').value, '');
+});
+
 test('the button the dialog does not offer stays hidden whatever its class sets', () => {
   assert.ok(read('sessions.css').includes('#hub-move-save[hidden] { display:none; }'));
 });
@@ -160,4 +176,46 @@ test('a waiting move names the agent in its pill, its cancel and the hub turning
   assert.ok(of('hubHandOverPillHtml(h)', waiting).includes('codex に引き継ぎ待ち'));
   assert.ok(of('hubHandOverCancelOf(h)', waiting).title.includes('codex への引き継ぎ'));
   assert.strictEqual(of('hubTurnover(h)', hub({ pending: true, stopping: true, nextAgent: 'codex' })), 'hub を codex に引き継いでいます');
+});
+
+test('the agent of a move that failed is offered again, to that hub only', async () => {
+  ctx.repoHubStartedAt = null;
+  ctx.state.sessions = [];
+  ctx.state.hubs = [hub()];
+  answer = new Error('no');
+  of('openHubMoveDialog(h)', ctx.state.hubs[0]);
+  await close('now', 'codex');
+  of('openHubMoveDialog(h)', ctx.state.hubs[0]);
+  assert.strictEqual(el('hub-move-select').value, 'codex');
+  of('openHubMoveDialog(h)', hub({}, { slug: 'other' }));
+  assert.strictEqual(el('hub-move-select').value, '');
+
+  ctx.others.doc = { hub: { slug: 'review', state: 'running', canMove: true, agents: ['codex'] } };
+  run('openReviewHubMoveDialog()');
+  await close('now', 'codex');
+  run('openReviewHubMoveDialog()');
+  assert.strictEqual(el('hub-move-select').value, 'codex');
+});
+
+test('a late answer marks no other repository\'s hub as starting', async () => {
+  ctx.repoHubStartedAt = null;
+  const h = hub();
+  ctx.state.hubs = [hub({}, { slug: 'other' })];
+  answer = { started: true, moved: true };
+  ctx.h = h;
+  await run('moveHubAgent(h, "codex", false, false, "/b/own")');
+  assert.strictEqual(ctx.repoHubStartedAt, null);
+  ctx.state.hubs = [h];
+  await run('moveHubAgent(h, "codex", false, false, "/b/own")');
+  assert.ok(ctx.repoHubStartedAt);
+});
+
+test('one request of the code-review hub at a time', () => {
+  posts.length = 0;
+  ctx.others = { doc: { hub: { slug: 'review', state: 'running', canMove: true, agents: ['codex'] } }, stopping: true };
+  notices.length = 0;
+  run('openReviewHubMoveDialog()');
+  run('moveReviewHub("codex", false)');
+  assert.deepStrictEqual(posts, []);
+  ctx.others = { doc: null };
 });

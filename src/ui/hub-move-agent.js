@@ -59,6 +59,9 @@ function reviewHubMoveTarget(hub) {
 }
 
 let hubMoveTarget = null;
+/* By hub (`hubMoveKey`): the agent picked in a move that failed, offered again when the dialog is reopened on it. */
+const hubMoveKept = new Map();
+const hubMoveKey = target => target.review ? 'review' : `${target.slug}/${target.id}`;
 function showHubMoveDialog(target) {
   hubMoveTarget = target;
   const texts = hubMoveTexts(target);
@@ -70,7 +73,8 @@ function showHubMoveDialog(target) {
   const select = sessEl('hub-move-select');
   select.innerHTML = [{ value: '', label: '選んでください' }, ...target.agents.map(name => ({ value: name, label: name }))]
     .map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
-  select.value = '';
+  const kept = hubMoveKept.get(hubMoveKey(target));
+  select.value = target.agents.includes(kept) ? kept : '';
   sessEl('hub-move-save').hidden = target.stopped || !target.canSave;
   sessEl('hub-move-go-label').textContent = target.stopped ? '引き継いで起動' : target.review ? '引き継ぐ' : 'メモなしで今すぐ引き継ぐ';
   drawHubMove();
@@ -92,7 +96,7 @@ function openHubMoveDialog(h) {
 
 function openReviewHubMoveDialog() {
   const hub = others.doc?.hub;
-  if (!hub?.canMove || others.moving) return note('別のエージェントに引き継げません', true);
+  if (!hub?.canMove || othersHubBusy()) return note('別のエージェントに引き継げません', true);
   showHubMoveDialog(reviewHubMoveTarget(hub));
 }
 
@@ -129,20 +133,27 @@ function moveHubAgent(h, agent, save, stopped, base) {
   return sessAct(handOverBusyKey(h), label, async () => {
     // A move at once stops the hub and opens the new one within the request: until the answer it counts as turning over.
     if (!save) {
-      hubMoving.set(h.id, agent);
+      hubMoving.set(hubMovingKey(h), agent);
       redrawHubPanel();
     }
     try {
       // `stopped` is what the person was shown: the board then stops no hub that has started since.
       const data = await boardApi(base, `/api/hubs/${enc(h.id)}/move-agent`, { method: 'POST', body: JSON.stringify({ agent, save, stopped }) });
-      if (data.started) {
+      if (data.moved === false) hubMoveKept.set(hubMoveKey({ slug: h.slug, id: h.id }), agent);
+      else hubMoveKept.delete(hubMoveKey({ slug: h.slug, id: h.id }));
+      // The markers name no board, so they are written only while the page still shows the hub's: an answer that comes late must
+      // not mark another repository's.
+      if (data.started && (state.hubs || []).some(x => x.id === h.id && x.slug === h.slug)) {
         if (h.parent) { if (h.key) hubKeyStartedAt[h.key] = Date.now(); } else repoHubStartedAt = Date.now();
       }
       const text = hubMoveSaid(data, agent);
       note(label, data.moved === false, text);
       showSessNotice(text, data.moved === false);
+    } catch (e) {
+      hubMoveKept.set(hubMoveKey({ slug: h.slug, id: h.id }), agent);
+      throw e;
     } finally {
-      hubMoving.delete(h.id);
+      hubMoving.delete(hubMovingKey(h));
       // Also after a failure: the old hub may be stopped already.
       await refresh();
       refreshWork(true);
@@ -152,14 +163,17 @@ function moveHubAgent(h, agent, save, stopped, base) {
 
 /* The code-review hub's, from its row in レビュー. */
 async function moveReviewHub(agent, stopped) {
-  if (others.moving) return;
+  if (othersHubBusy()) return;
   const label = '別のエージェントに引き継ぐ (hub コードレビュー)';
   others.moving = true;
   renderOthersList(true);
   try {
     const data = await boardApi('', '/api/others/hub/move-agent', { method: 'POST', body: JSON.stringify({ agent, stopped }) });
+    if (data.moved === false) hubMoveKept.set('review', agent);
+    else hubMoveKept.delete('review');
     note(label, data.moved === false, hubMoveSaid(data, agent));
   } catch (e) {
+    hubMoveKept.set('review', agent);
     note(label, true, e.message);
   } finally {
     try {

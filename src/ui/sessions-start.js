@@ -78,8 +78,9 @@ let repoHubStartedAt = null;
    not stopped. Read from the same markers a start from the board sets, and true for a hub
    whose reset is in flight (`hubResetting`: ids). */
 const hubResetting = new Set();
-/* Hubs a move without a note is out for: id → the agent. */
+/* Hubs a move without a note is out for, by `hubMovingKey` → the agent. Every repository's own hub has the same id. */
 const hubMoving = new Map();
+const hubMovingKey = h => `${h.slug}/${h.id}`;
 /* A restart is over when the page has seen a process other than the one it stopped, or when
    this long has passed (ms): the answer comes when the window is open, a moment before the new
    hub or worker writes its record. */
@@ -98,7 +99,7 @@ function restartPending(entry, s) {
 const hubRestartPending = h => restartPending(hubRestarting.get(h.id), h.state);
 /* Why a reset or restart of `h` is under way, or '' when neither is. A reset the board makes on a hub note is told by the board's
    state (`handOver`), so a page reloaded meanwhile knows it too. */
-const hubTurnover = h => hubMoving.has(h.id) ? `hub を ${hubMoving.get(h.id)} に引き継いでいます`
+const hubTurnover = h => hubMoving.has(hubMovingKey(h)) ? `hub を ${hubMoving.get(hubMovingKey(h))} に引き継いでいます`
   : hubResetting.has(h.id) ? 'hub をリセットしています'
   : handOverTurning(h) ? h.handOver?.nextAgent ? `hub を ${h.handOver.nextAgent} に引き継いでいます` : 'hub を引き継いでリセットしています'
   : hubRestartPending(h) ? 'hub を再起動しています' : '';
@@ -107,7 +108,7 @@ const hubWaitWhy = h => hubTurnover(h) || (hubStartingNow(h) ? 'hub を起動し
 /* Whether the board says `h` is between a hand-over's stop and the new hub's record (`handOver`: `stopping`, then `starting`). */
 const handOverTurning = h => !!(h.handOver?.stopping || h.handOver?.starting);
 function hubStartingNow(h) {
-  if (hubMoving.has(h.id) || hubResetting.has(h.id) || handOverTurning(h) || hubRestartPending(h)) return true;
+  if (hubMoving.has(hubMovingKey(h)) || hubResetting.has(h.id) || handOverTurning(h) || hubRestartPending(h)) return true;
   const at = h.parent ? (h.key ? hubKeyStartedAt[h.key] : null) : repoHubStartedAt;
   return !h.state?.present && at != null && Date.now() - at < HUB_STARTING_MS;
 }

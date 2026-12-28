@@ -116,10 +116,9 @@ fn hand_over_of(
         }),
     };
     let agents = move_targets(&ctx.settings, current.as_deref());
-    // Not the configured role's refusal: a move names another.
-    let move_why = if let Err(why) = &notes {
-        Some(why.clone())
-    } else if request.is_some() {
+    // Not the configured role's refusal: a move names another. Unreadable notes stop only the
+    // move that waits for one.
+    let move_why = if request.is_some() {
         Some("a hub note was already asked for".to_string())
     } else if let Some(why) = settings_refusal {
         Some(why.clone())
@@ -140,7 +139,7 @@ fn hand_over_of(
         "currentAgent": current,
         "agents": agents,
         "canMove": move_why.is_none(),
-        "canSaveAndMove": move_why.is_none() && followable,
+        "canSaveAndMove": move_why.is_none() && followable && notes.is_ok(),
         "moveWhy": move_why,
         "nextAgent": request.filter(|r| r.moving).and_then(|r| r.agent.as_deref()),
         "canRequest": why.is_none(),
@@ -266,6 +265,16 @@ mod tests {
         assert_eq!(down["canRequest"], false);
         assert_eq!(down["why"], "the hub is not running");
         assert!(of(true)["why"].as_str().unwrap().contains("ledger"));
+
+        // Notes that cannot be read stop the move that waits for one, and no other.
+        let notes = ctx.state.join("hub-notes/acme-widget.json");
+        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        std::fs::write(&notes, "{ not json").unwrap();
+        let unreadable = of(true);
+        assert_eq!(unreadable["canMove"], true, "{unreadable}");
+        assert_eq!(unreadable["canSaveAndMove"], false);
+        assert_eq!(unreadable["moveWhy"], Value::Null);
+        std::fs::remove_file(&notes).unwrap();
 
         registry::begin_hub_note_request(
             &ctx.state,

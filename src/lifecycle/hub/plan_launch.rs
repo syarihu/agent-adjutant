@@ -322,7 +322,16 @@ fn another_agent(ctx: &Context, saved: &registry::SavedSession) -> Option<Skip> 
     let one_off = saved
         .one_off_agent()
         .filter(|name| session_is_on(saved.agent_name(), saved.agent(), name));
-    if !named_now && agents::kept_hub_agent(&ctx.settings, one_off, saved.one_off_over()).is_some()
+    // A session with no registry name is reopened by the resume runner, whatever it was on: it
+    // is the agent `name` only when that runner runs the agent's own program too.
+    let reopened_on = |name: &str| {
+        session_is_on(None, saved.agent(), name)
+            && resume_command_for(&ctx.settings, Role::Hub, None)
+                .is_ok_and(|command| session_is_on(None, Some(command.program().as_str()), name))
+    };
+    if !named_now
+        && agents::kept_hub_agent(&ctx.settings, one_off, saved.one_off_over())
+            .is_some_and(|kept| saved.agent_name().is_some() || reopened_on(&kept))
     {
         return None;
     }
@@ -334,11 +343,25 @@ fn another_agent(ctx: &Context, saved: &registry::SavedSession) -> Option<Skip> 
         }
         None => "hubRunner".to_string(),
     };
+    // On the agent asked for or kept, and reopened by another program: said as what it is.
+    let asked = match named_now {
+        true => Some(chosen.as_str()),
+        false => one_off,
+    };
+    if saved.agent_name().is_none()
+        && let Some(name) = asked
+        && session_is_on(None, saved.agent(), name)
+        && !reopened_on(name)
+    {
+        return Some(Skip::Unresumable(format!(
+            "hubResumeRunner runs another program than {name}, which it was on"
+        )));
+    }
     let last = match saved.agent_name() {
         Some(name) if name == chosen => return None,
         Some(name) => name.to_string(),
         // Named for this start: a session with no name is on it only if it is that program's own.
-        None if named_now && session_is_on(None, saved.agent(), &chosen) => return None,
+        None if named_now && reopened_on(&chosen) => return None,
         None if named_now => saved.agent().unwrap_or("an agent not recorded").to_string(),
         None => {
             let last = saved.agent().map(str::to_string).or_else(|| {

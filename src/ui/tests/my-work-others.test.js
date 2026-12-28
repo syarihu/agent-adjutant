@@ -684,7 +684,8 @@ test('the hub row shows the persona the document gives the hub, through the prod
   const cut = viewSrc.match(/^function othersHubHtml[\s\S]*?^}/m);
   assert.ok(cut, 'not found: othersHubHtml');
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'persona.js'), 'utf8'), ctx);
-  vm.runInContext('var others = { starting: false, stopping: false }; var TOKEN = "tok";\n' + cut[0], ctx);
+  const busy = viewSrc.match(/^const othersHubBusy = [^\n]*/m);
+  vm.runInContext('var others = { starting: false, stopping: false }; var TOKEN = "tok";\n' + busy[0].replace('const', 'var') + '\n' + cut[0], ctx);
   const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
   const row = hub => { ctx.hubView = othersHubView(hub, []); return vm.runInContext('othersHubHtml(hubView)', ctx); };
   const withIt = row({ state: 'running', stoppable: true, persona });

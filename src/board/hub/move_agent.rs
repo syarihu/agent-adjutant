@@ -3,8 +3,8 @@ use super::start::start_context;
 use super::stop::stop_context;
 use crate::board::{Restarting, Server, settings_now};
 use crate::lifecycle::hub::{
-    HubMoveAs, HubNoteAsked, HubStart, TabOutcome, hub_context_for_agent, hub_note_restart_command,
-    hub_record_is_on, hub_startable, move_hub, start_hub,
+    HubMoveAs, HubNoteAsked, HubStart, TabOutcome, await_moved_hub, hub_context_for_agent,
+    hub_note_restart_command, hub_record_is_on, hub_startable, move_hub, start_hub,
 };
 use crate::mail::RepoHub;
 use crate::registry::{self, Context};
@@ -47,9 +47,20 @@ pub fn move_agent(
     if !hub_startable(&settings.terminal) {
         return Err("starting a hub from the board needs terminal.preset \"tmux\"".to_string());
     }
-    crate::infra::terminal::ensure_tmux()?;
     let starting = start_context(server, hub, settings.clone())?;
     let stopping = stop_context(server, hub, settings);
+    // Said before anything is asked of tmux; `move_hub` looks again under the claim.
+    if stopped
+        && registry::hub_status(
+            &stopping.state,
+            &stopping.repo.slug,
+            &stopping.repo.hub_name,
+        )
+        .present
+    {
+        return Err("a hub is running at this address now".to_string());
+    }
+    crate::infra::terminal::ensure_tmux()?;
     move_and_start(&stopping, &starting, &hub.name, agent, known_as(stopped))
         .map(HubAgentMove::Moved)
 }
@@ -85,8 +96,9 @@ pub(crate) fn move_and_start(
     })?;
     let on_agent = match &outcome {
         TabOutcome::Opened(_) => {
+            // Held before the wait, so that no restart comes in while the hub comes up.
             restarting.hold();
-            true
+            await_moved_hub(&target, agent) != Some(false)
         }
         TabOutcome::AlreadyRunning(_) => matches!(
             registry::read_hub_record(&target.state, &target.repo.slug),
