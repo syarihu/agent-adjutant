@@ -173,9 +173,9 @@ fn loosely(name: &str, listed: &str) -> bool {
     same_bot(name, listed) || (is_copilot(listed) && normalised(name).contains("copilot"))
 }
 
-/// Whether one word of a note is the listed bot's name: the whole of it at any length, or how it
-/// starts (`CodeRabbit` for `coderabbitai[bot]`). Not a word found further inside a login:
-/// "review" is not Copilot's `copilot-pull-request-reviewer`.
+/// Whether a word of a note, or several joined, is the listed bot's name: the whole of it at any
+/// length, or how it starts (`CodeRabbit` for `coderabbitai[bot]`). Not a word found further
+/// inside a login: "review" is not Copilot's `copilot-pull-request-reviewer`.
 fn word_names(word: &str, listed: &str) -> bool {
     let (word, listed) = (normalised(word), normalised(listed));
     !word.is_empty() && (word == listed || (word.chars().count() >= 4 && listed.starts_with(&word)))
@@ -307,11 +307,17 @@ pub(super) fn review_bots(body: &str, listed: &[String]) -> ReviewBots {
     // bot's.
     let names_listed = |line: &str| {
         line.split_once(':').is_some_and(|(_, status)| {
-            // With the punctuation a login may hold (`pr-agent`) and without it.
-            let whole = status.split(|c: char| !c.is_alphanumeric() && !"-_[]".contains(c));
-            whole
-                .chain(status.split(|c: char| !c.is_alphanumeric()))
-                .any(|word| listed.iter().any(|l| word_names(word, l)))
+            let words: Vec<&str> = status
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            // A name may be written in several words: "PR Agent", "pr-agent".
+            (0..words.len()).any(|from| {
+                (from + 1..=words.len()).any(|to| {
+                    let name = words[from..to].concat();
+                    listed.iter().any(|l| word_names(&name, l))
+                })
+            })
         })
     };
     // A line with a rate limit in it stops the merge, unless it is an unlisted bot's own line

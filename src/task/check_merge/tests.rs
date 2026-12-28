@@ -2130,6 +2130,20 @@ fn an_unlisted_bots_limit_that_names_a_listed_bot_is_a_persons() {
         ),
         "person"
     );
+    assert_eq!(
+        configured(
+            "pr-agent[bot]",
+            "PR Agent: handled\nOtherBot: rate limited (PR Agent was also rate limited)"
+        ),
+        "person"
+    );
+    assert_eq!(
+        configured(
+            "coderabbitai[bot]",
+            "OtherBot: rate limited (so was Code Rabbit)"
+        ),
+        "person"
+    );
     // A short name counts when it is the whole word.
     assert_eq!(
         configured(
