@@ -469,3 +469,70 @@ fn both_dialects_read_a_refusal_then_a_command_then_the_engine() {
         }
     }
 }
+
+/// The worker's check that a review changed nothing, run as the procedure prints it.
+#[test]
+fn the_snapshot_around_a_review_sees_edits_and_leaves_the_repository_alone() {
+    let fixture = Fixture::new(QUIET);
+    let out = fixture
+        .command(["skill", "adj-worker", "--section", "review-loop"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("git write-tree"))
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let snap = dir.path().join("snap");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&snap).unwrap();
+    let run = |program: &str, args: &[&str]| {
+        let mut cmd = std::process::Command::new(program);
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+        ] {
+            cmd.env_remove(name);
+        }
+        cmd.args(args).current_dir(&repo).output().unwrap()
+    };
+    let git = |args: &[&str]| {
+        let out = run("git", args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let script = line.replace("{snap}", snap.to_str().unwrap());
+    let snapshot = || {
+        let out = run("bash", &["-c", &script]);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&["add", "."]);
+    std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+    std::fs::write(repo.join("an untracked file"), "secret\n").unwrap();
+    let index = std::fs::read(repo.join(".git/index")).unwrap();
+
+    let before = snapshot();
+    assert_eq!(before, snapshot());
+    // Changed already, so `git status` alone would look the same.
+    std::fs::write(repo.join("a.txt"), "six\n").unwrap();
+    let edited = snapshot();
+    assert_ne!(before, edited);
+    assert_eq!(index, std::fs::read(repo.join(".git/index")).unwrap());
+    let blob = git(&["hash-object", "an untracked file"]);
+    assert!(!run("git", &["cat-file", "-e", &blob]).status.success());
+
+    git(&["add", "a.txt"]);
+    assert_ne!(edited, snapshot());
+    // A step that fails is not an answer.
+    std::fs::remove_file(repo.join(".git/index")).unwrap();
+    assert!(!run("bash", &["-c", &script]).status.success());
+}

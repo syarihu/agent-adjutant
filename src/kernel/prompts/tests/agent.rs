@@ -436,6 +436,17 @@ fn adj_worker_review_loop_is_tailored_for_agy_and_claude() {
             "{name} leaked close marker"
         );
         assert!(text.contains("#### Running a codex review"), "{name}");
+        assert!(
+            text.contains("#### When `engine` is `agy` and there is a `command`"),
+            "{name}"
+        );
+        assert!(text.contains("End of prompt: {random token}"), "{name}");
+        assert!(text.contains("git write-tree"), "{name}");
+        // The copies the snapshot makes stay out of the repository's object store.
+        assert!(
+            text.contains("GIT_OBJECT_DIRECTORY='{snap}/objects'"),
+            "{name}"
+        );
         assert!(text.contains("must / want / scope"), "{name}");
         assert!(text.contains("git status --short"), "{name}");
         assert!(

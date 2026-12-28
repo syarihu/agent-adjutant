@@ -11,20 +11,28 @@ use crate::infra::agent::Agent;
 use crate::infra::env::CODEX_HOME_ENV;
 use crate::infra::paths::{codex_home_from, home_dir};
 use crate::kernel::agents::{Role, configured_runner, program_of_process};
-use crate::kernel::config::{ReviewTuning, Settings};
+use crate::kernel::config::{ReviewEngine, ReviewTuning, Settings};
 use crate::kernel::prompts::resolve_agent;
 use crate::kernel::runner::{agent_from_runner, review_command};
 use crate::registry::{Context, ProcessTable};
 use crate::task::{
-    Engine, NoReviewer, Pick, Reason, Reviewer, ReviewerInForce, Usage, cache_path, command_tuning,
-    decide_chosen, decide_for, ledger_usage, newest_codex_limits, read_cache, reviewer_in_force,
+    Engine, NoReviewer, Pick, Reason, Reviewer, ReviewerInForce, Usage, cache_path, decide_chosen,
+    decide_for, ledger_usage, missing_program_refusal, newest_codex_limits, read_cache,
+    reviewer_in_force, round_tuning,
 };
 
 /// The one line the worker tells the user.
-fn message(engine: Engine, reason: &Reason, setting: &str, cache: &Path, now: i64) -> String {
+fn message(
+    engine: Engine,
+    reason: &Reason,
+    setting: &str,
+    by_command: bool,
+    cache: &Path,
+    now: i64,
+) -> String {
     let cache_disp = cache.display();
     match reason {
-        Reason::Pinned if engine == Engine::Agy => {
+        Reason::Pinned if engine == Engine::Agy && !by_command => {
             format!("reviewEngine is {setting}, so agy reviews this round with a fresh sub-agent")
         }
         Reason::Pinned => format!(
@@ -172,7 +180,14 @@ fn chosen_message(pick: &Pick<'_>, chosen: &str, cache: &Path, now: i64) -> Stri
         // The rate-limit reasons come up for claude and codex only.
         reason => format!(
             "roles.selfReview is {chosen}: {}",
-            message(engine.unwrap_or(Engine::Claude), reason, chosen, cache, now)
+            message(
+                engine.unwrap_or(Engine::Claude),
+                reason,
+                chosen,
+                pick.command.is_some(),
+                cache,
+                now
+            )
         ),
     }
 }
@@ -255,7 +270,9 @@ pub fn run(args: &ReviewEngineArgs) -> Result<i32, String> {
             codex_home_from(std::env::var(CODEX_HOME_ENV).ok().as_deref(), &home_dir());
         newest_codex_limits(&codex_home, now)
     };
-    let pick = if by_roles {
+    // `reviewEngine: "agy"` is run by command whoever asks; without a role chosen, the other values
+    // name what the worker does itself.
+    let pick = if by_roles || matches!(setting, ReviewEngine::Agy) {
         let reviewer = match chosen {
             Some(name) => Reviewer::Chosen(name),
             None => Reviewer::Setting(setting),
@@ -284,23 +301,10 @@ pub fn run(args: &ReviewEngineArgs) -> Result<i32, String> {
             command: None,
         }
     };
-    // `reviewModel` and `reviewReasoningEffort` for claude and codex, whatever chose them; an
-    // added agent's command runs on its entry's model.
-    let configured = ctx.settings.review_tunings.for_engine(&pick.engine);
-    let mut tuning = configured.cloned().unwrap_or_default();
-    let model_key = match configured {
-        Some(_) => format!("reviewModel.{}", pick.engine),
-        None => {
-            tuning.model = pick
-                .command
-                .and_then(|_| ctx.settings.agents.get(&pick.engine))
-                .and_then(|agent| agent.model.clone());
-            format!("agents.{}.model", pick.engine)
-        }
-    };
-    if let Some(line) = &pick.command {
-        tuning = command_tuning(&pick.engine, line, &model_key, tuning);
+    if let Some(why) = missing_program_refusal(&pick, || crate::infra::shell::on_path("agy")) {
+        return refuse(args, why);
     }
+    let tuning = round_tuning(&pick, &ctx.settings.review_tunings, &ctx.settings.agents);
     let command = pick.command.map(|line| {
         review_command(
             line.template,
@@ -316,7 +320,14 @@ pub fn run(args: &ReviewEngineArgs) -> Result<i32, String> {
                 "agy" => Engine::Agy,
                 _ => Engine::Claude,
             };
-            message(engine, &pick.reason, setting.as_str(), &cache, now)
+            message(
+                engine,
+                &pick.reason,
+                setting.as_str(),
+                pick.command.is_some(),
+                &cache,
+                now,
+            )
         }
     };
     let text = format!("{said}{}", tuning_note(&tuning));

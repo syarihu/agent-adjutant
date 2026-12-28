@@ -179,17 +179,17 @@ reviewEngine is codex, so codex reviews this round
 [claude {prompt} / codex / Some("agy") / json false] Some(0)
 reviewEngine is codex, so codex reviews this round
 [claude {prompt} / sometimes / None / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [claude {prompt} / sometimes / None / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [claude {prompt} / sometimes / Some("claude") / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [claude {prompt} / sometimes / Some("claude") / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [claude {prompt} / sometimes / Some("agy") / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [claude {prompt} / sometimes / Some("agy") / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [codex {prompt} / auto / None / json true] Some(0)
 {
   "cache": "<dir>/rate-limit-cache.json",
@@ -371,17 +371,17 @@ reviewEngine is codex, so codex reviews this round
 [codex {prompt} / codex / Some("agy") / json false] Some(0)
 reviewEngine is codex, so codex reviews this round
 [codex {prompt} / sometimes / None / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [codex {prompt} / sometimes / None / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [codex {prompt} / sometimes / Some("claude") / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [codex {prompt} / sometimes / Some("claude") / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [codex {prompt} / sometimes / Some("agy") / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [codex {prompt} / sometimes / Some("agy") / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [agy -i {prompt} / auto / None / json true] Some(0)
 {
   "cache": null,
@@ -563,14 +563,14 @@ reviewEngine is codex, so codex reviews this round
 [agy -i {prompt} / codex / Some("agy") / json false] Some(0)
 reviewEngine is codex, so codex reviews this round
 [agy -i {prompt} / sometimes / None / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [agy -i {prompt} / sometimes / None / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [agy -i {prompt} / sometimes / Some("claude") / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [agy -i {prompt} / sometimes / Some("claude") / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [agy -i {prompt} / sometimes / Some("agy") / json true] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"
 [agy -i {prompt} / sometimes / Some("agy") / json false] Some(1)
-adjutant: reviewEngine is "sometimes"; it takes "auto", "claude" or "codex"
+adjutant: reviewEngine is "sometimes"; it takes "auto", "claude", "codex" or "agy"

@@ -888,12 +888,13 @@ fn write_choices(fixture: &Fixture, text: &str) {
 fn a_choice_that_cannot_review_is_answered_as_a_refusal() {
     for (roles, choices, reason) in [
         (r#"{"selfReview": "nope"}"#, None, "nope"),
-        (r#"{"selfReview": "agy"}"#, None, "no selfReviewRunner"),
+        (r#"{"selfReview": "bare"}"#, None, "no selfReviewRunner"),
         (r#"{"selfReview": 3}"#, None, "has to be the name"),
         ("{}", Some("not json"), "config.roles.json"),
     ] {
         let fixture = Fixture::new(&format!(
-            r#"{{"repos": {{"acme/widget": {{}}}}, "roles": {roles}}}"#
+            r#"{{"repos": {{"acme/widget": {{}}}}, "roles": {roles},
+                "agents": {{"bare": {{"runner": "bare {{prompt}}"}}}}}}"#
         ));
         if let Some(choices) = choices {
             write_choices(&fixture, choices);
@@ -942,8 +943,10 @@ fn a_running_worker_started_with_nothing_chosen_stays_on_review_engine() {
 
 #[test]
 fn a_kept_reviewer_that_can_no_longer_review_is_refused() {
-    for (name, reason) in [("gone", "gone is not"), ("agy", "no selfReviewRunner")] {
-        let fixture = Fixture::new(r#"{"repos": {"acme/widget": {}}}"#);
+    for (name, reason) in [("gone", "gone is not"), ("bare", "no selfReviewRunner")] {
+        let fixture = Fixture::new(
+            r#"{"repos": {"acme/widget": {}}, "agents": {"bare": {"runner": "bare {prompt}"}}}"#,
+        );
         write_worker_keeping(&fixture, "claude", serde_json::json!({"selfReview": name}));
         assert_refused(&fixture, reason);
         assert_refused(&fixture, "chosen when this worker started");
@@ -1067,4 +1070,197 @@ fn a_worker_record_that_cannot_be_read_is_refused_only_while_something_is_chosen
     let (code, j) = answer(&plain, Some("claude"));
     assert_eq!(code, Some(0), "{j}");
     assert_eq!(j["engine"], "claude");
+}
+
+const AGY_LINE: &str = r#"agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}'"#;
+
+/// `without_codex`, with an `agy` to be found.
+fn with_agy(root: &Path) -> OsString {
+    let bin = root.join("agy-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let agy = bin.join("agy");
+    std::fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rest = without_codex(root);
+    std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest))).unwrap()
+}
+
+/// What `adj review-engine` answers in `fixture` on a machine with `agy` installed.
+fn answer_with_agy(fixture: &Fixture, agent: Option<&str>) -> (Option<i32>, serde_json::Value) {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = review_engine_as(fixture, tmp.path(), &with_agy(tmp.path()), agent, true);
+    let json = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+    (out.status.code(), json)
+}
+
+/// A repository whose worker runs `worker` and whose `reviewEngine` is agy, with `rest`.
+fn agy_engine_fixture(worker: &str, rest: &str) -> Fixture {
+    Fixture::new(&format!(
+        r#"{{"repos": {{"acme/widget": {{"reviewEngine": "agy"}}}},
+            "defaults": {{"agentRunner": "{worker} {{prompt}}"}}{rest}}}"#
+    ))
+}
+
+#[test]
+fn agy_reviews_by_command_for_every_worker_however_it_is_chosen() {
+    for worker in ["claude", "agy", "codex", "mine"] {
+        let plain = agy_engine_fixture(worker, "");
+        let by_worker = chosen_fixture(
+            r#"{"worker": "codex"}"#,
+            r#", "defaults": {"reviewEngine": "agy"}"#,
+            worker,
+        );
+        let by_reviewer = chosen_fixture(r#"{"selfReview": "agy"}"#, "", worker);
+        for (fixture, key) in [
+            (&plain, "reviewEngine"),
+            (&by_worker, "reviewEngine"),
+            (&by_reviewer, "roles.selfReview"),
+        ] {
+            for agent in [None, Some("claude"), Some("agy")] {
+                let (code, j) = answer_with_agy(fixture, agent);
+                assert_eq!(code, Some(0), "{worker} {key}: {j}");
+                assert_eq!(j["engine"], "agy", "{worker} {key}: {j}");
+                assert_eq!(j["command"], AGY_LINE, "{worker} {key}: {j}");
+                assert_eq!(j["setting"], "agy");
+                assert_eq!(j["reason"], "pinned");
+                assert_eq!(
+                    j["message"],
+                    format!("{key} is agy, so agy reviews this round")
+                );
+                assert!(j["model"].is_null() && j["reasoningEffort"].is_null());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hand_written_agy_command_wins_and_needs_no_agy() {
+    let written = r#", "agents": {"agy": {"selfReviewRunner": "mine-agy -r"}}"#;
+    let plain = agy_engine_fixture("claude", written);
+    let by_reviewer = chosen_fixture(r#"{"selfReview": "agy"}"#, written, "claude");
+    for fixture in [&plain, &by_reviewer] {
+        let (code, j) = answer(fixture, Some("claude"));
+        assert_eq!(code, Some(0), "{j}");
+        assert_eq!(j["command"], "mine-agy -r");
+    }
+}
+
+#[test]
+fn agys_built_in_review_is_refused_without_agy_on_path() {
+    let plain = agy_engine_fixture("claude", "");
+    let by_reviewer = chosen_fixture(r#"{"selfReview": "agy"}"#, "", "codex");
+    // Kept by the running worker, whatever is chosen now.
+    let kept = chosen_fixture(r#"{"selfReview": "agy"}"#, "", "claude");
+    write_choices(
+        &kept,
+        r#"{"repos": {"acme/widget": {"selfReview": "claude"}}}"#,
+    );
+    for fixture in [&plain, &by_reviewer, &kept] {
+        assert_refused(fixture, "agy is to review but is not on PATH");
+    }
+}
+
+#[test]
+fn which_model_agy_reviews_on() {
+    let session_model = r#""agy": {"model": "session-model"}"#;
+    let written =
+        r#""agy": {"model": "session-model", "selfReviewRunner": "mine-agy --model {model}"}"#;
+    let review_model = r#", "reviewModel": {"agy": "gemini-4-hydrogen-high"}"#;
+    for (agent, tuning, model, command) in [
+        (session_model, "", None, AGY_LINE.to_string()),
+        (
+            session_model,
+            review_model,
+            Some("gemini-4-hydrogen-high"),
+            format!("{AGY_LINE} --model 'gemini-4-hydrogen-high'"),
+        ),
+        (
+            written,
+            "",
+            Some("session-model"),
+            "mine-agy --model session-model".to_string(),
+        ),
+        (
+            written,
+            review_model,
+            Some("gemini-4-hydrogen-high"),
+            "mine-agy --model gemini-4-hydrogen-high".to_string(),
+        ),
+    ] {
+        let fixture = chosen_fixture(
+            r#"{"selfReview": "agy"}"#,
+            &format!(r#", "agents": {{{agent}}}, "defaults": {{"reviewEngine": "auto"{tuning}}}"#),
+            "claude",
+        );
+        let (code, j) = answer_with_agy(&fixture, Some("claude"));
+        assert_eq!(code, Some(0), "{j}");
+        assert_eq!(j["model"].as_str(), model, "{j}");
+        // The model is quoted only where the shell needs it.
+        assert_eq!(
+            j["command"].as_str().unwrap().replace('\'', ""),
+            command.replace('\'', ""),
+            "{j}"
+        );
+        assert_eq!(j["refused"], serde_json::json!([]));
+    }
+
+    // The key named is the one the model was written in.
+    let fixture = chosen_fixture(
+        r#"{"selfReview": "agy"}"#,
+        r#", "agents": {"agy": {"model": "session-model", "selfReviewRunner": "mine-agy"}}"#,
+        "claude",
+    );
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert!(j["model"].is_null());
+    assert!(
+        j["refused"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("agents.agy.model is session-model but"),
+        "{j}"
+    );
+}
+
+#[test]
+fn an_agy_workers_own_sub_agent_is_given_no_model() {
+    for (tuning, refused) in [
+        ("", 0),
+        (r#", "reviewModel": {"agy": "gemini-4-hydrogen-high"}"#, 1),
+    ] {
+        let config = with_review_tuning(&format!(r#""reviewEngine": "auto"{tuning}"#));
+        let fixture = Fixture::new(&config);
+        let (code, j) = answer(&fixture, Some("agy"));
+        assert_eq!(code, Some(0), "{j}");
+        assert_eq!(j["engine"], "agy");
+        assert!(j.get("command").is_none() && j["model"].is_null(), "{j}");
+        let said = j["refused"].as_array().unwrap();
+        assert_eq!(said.len(), refused, "{j}");
+        if refused == 1 {
+            assert!(
+                said[0]
+                    .as_str()
+                    .unwrap()
+                    .contains("an agy worker's own sub-agent"),
+                "{j}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reasoning_effort_for_agy_is_said_and_not_passed() {
+    let config = r#"{"repos": {"acme/widget": {"reviewEngine": "agy",
+        "reviewReasoningEffort": {"agy": "high"}}}}"#;
+    let (code, j) = answer_with_agy(&Fixture::new(config), None);
+    assert_eq!(code, Some(0), "{j}");
+    assert_eq!(j["command"], AGY_LINE);
+    assert!(j["reasoningEffort"].is_null());
+    assert!(
+        j["refused"][0]
+            .as_str()
+            .unwrap()
+            .contains("set reviewModel.agy"),
+        "{j}"
+    );
 }

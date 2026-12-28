@@ -1,11 +1,13 @@
 //! `reviewModel` and `reviewReasoningEffort`: which model reads the diff in a self-review round,
 //! and how hard it reasons, one value per review engine.
 //!
-//! Both are objects keyed by engine (`claude`, `codex`) rather than one key per engine, so a
-//! third engine is a new key inside them, not two more settings. They are merged per engine
-//! across `defaults` and the repository entry: a repository can set its Claude model and still
-//! inherit the codex one. Nothing is filled in when an engine has no value, so the reviewer
-//! then runs on whatever its own default is, as it did before the settings existed.
+//! Both are objects keyed by engine rather than one key per engine, so a new engine is a new key
+//! inside them, not two more settings. `reviewModel` takes `claude`, `codex` and `agy`;
+//! `reviewReasoningEffort` takes `claude` and `codex` only, since agy's reasoning level is part
+//! of its model name. They are merged per engine across `defaults` and the repository entry: a
+//! repository can set its Claude model and still inherit the codex one. Nothing is filled in when
+//! an engine has no value, so the reviewer then runs on whatever its own default is, as it did
+//! before the settings existed.
 
 use serde_json::{Map, Value};
 
@@ -15,8 +17,19 @@ use crate::kernel::runner::check_model;
 /// The repository-level keys this module owns.
 pub const REVIEW_TUNING_KEYS: [&str; 2] = ["reviewModel", "reviewReasoningEffort"];
 
-/// The engines a value can be given for, as `adj review-engine` names them.
-pub const REVIEW_ENGINES: [&str; 2] = ["claude", "codex"];
+/// The engines a model can be given for, as `adj review-engine` names them.
+pub const MODEL_ENGINES: [&str; 3] = ["claude", "codex", "agy"];
+
+/// The engines a reasoning effort can be given for.
+pub const EFFORT_ENGINES: [&str; 2] = ["claude", "codex"];
+
+/// The engines `key` takes a value for.
+fn engines_of(key: &str) -> &'static [&'static str] {
+    match key {
+        "reviewModel" => &MODEL_ENGINES,
+        _ => &EFFORT_ENGINES,
+    }
+}
 
 /// What the `Agent` tool's `effort` parameter takes. Fixed, unlike codex's list below: the
 /// Claude reviewer is started through that one parameter, and a value outside it is refused
@@ -38,6 +51,7 @@ pub struct ReviewTuning {
 pub struct ReviewTunings {
     pub claude: ReviewTuning,
     pub codex: ReviewTuning,
+    pub agy: ReviewTuning,
 }
 
 impl ReviewTunings {
@@ -46,6 +60,7 @@ impl ReviewTunings {
         match engine {
             "claude" => Some(&self.claude),
             "codex" => Some(&self.codex),
+            "agy" => Some(&self.agy),
             _ => None,
         }
     }
@@ -54,6 +69,7 @@ impl ReviewTunings {
         match engine {
             "claude" => Some(&mut self.claude),
             "codex" => Some(&mut self.codex),
+            "agy" => Some(&mut self.agy),
             _ => None,
         }
     }
@@ -66,9 +82,9 @@ pub(super) type MergeNotice = (Option<String>, String);
 /// Merge `key` per engine, the entry over `defaults`, and write the result into `resolved`
 /// (removing the key when no engine has a value). A `null` for an engine in the entry clears
 /// the value `defaults` gave it. A level that is not an object, a value that is neither a
-/// string nor `null`, and an engine name that is neither `claude` nor `codex` are reported and
-/// ignored, leaving what the level below gave standing. All but the unknown engine name also go
-/// to `notices`, so `adj review-engine` can say why a value it was given is not passed.
+/// string nor `null`, and an engine name `key` does not take are reported and ignored, leaving
+/// what the level below gave standing. All but the unknown engine name also go to `notices`, so
+/// `adj review-engine` can say why a value it was given is not passed.
 pub(super) fn merge_review_tuning(
     key: &str,
     defaults: &Map<String, Value>,
@@ -87,8 +103,9 @@ pub(super) fn merge_review_tuning(
             Value::Object(map) => map,
             other => {
                 let line = format!(
-                    "{place}{key} is {} but has to be an object keyed by engine (claude, codex): ignored",
-                    shape_of(other)
+                    "{place}{key} is {} but has to be an object keyed by engine ({}): ignored",
+                    shape_of(other),
+                    engines_of(key).join(", ")
                 );
                 warnings.push(line.clone());
                 notices.push((None, line));
@@ -96,14 +113,27 @@ pub(super) fn merge_review_tuning(
             }
         };
         for (engine, value) in map {
-            if !REVIEW_ENGINES.contains(&engine.as_str()) {
+            // Blank is unset, so it leaves an inherited value standing; only `null` clears it.
+            let blank = value.as_str().is_some_and(|text| text.trim().is_empty());
+            if key == "reviewReasoningEffort" && engine == "agy" {
+                if !blank && !value.is_null() {
+                    let line = format!(
+                        "{place}{key}.agy is ignored: agy's reasoning level is part of its model \
+                         name, so set reviewModel.agy (such as gemini-4-hydrogen-high)"
+                    );
+                    warnings.push(line.clone());
+                    notices.push((Some(engine.clone()), line));
+                }
+                continue;
+            }
+            if !engines_of(key).contains(&engine.as_str()) {
                 warnings.push(format!(
-                    "{place}{key}.{engine} is not a review engine (claude, codex): ignored"
+                    "{place}{key}.{engine} is not a review engine of {key} ({}): ignored",
+                    engines_of(key).join(", ")
                 ));
                 continue;
             }
-            // Blank is unset, so it leaves an inherited value standing; only `null` clears it.
-            if value.as_str().is_some_and(|text| text.trim().is_empty()) {
+            if blank {
                 continue;
             }
             match value {
@@ -152,7 +182,8 @@ pub(super) fn read_review_tunings(
             }
             None => {
                 tunings.claude.refused.push(line.clone());
-                tunings.codex.refused.push(line);
+                tunings.codex.refused.push(line.clone());
+                tunings.agy.refused.push(line);
             }
         }
     }

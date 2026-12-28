@@ -106,7 +106,7 @@ hub、worker、セルフレビューをどのエージェントに任せるか�
 | `runner` | worker を起動するコマンド。追加するエージェントで必須なのはこのフィールドだけです |
 | `resumeRunner` | worker を再開するコマンド。`{sessionId}` が必要です |
 | `hubRunner`、`hubResumeRunner` | hub 用の起動コマンドと再開コマンド。`hubRunner` がない追加エージェントは hub にできません |
-| `selfReviewRunner` | セルフレビューで差分をレビューするコマンド（[コマンドでレビューする](#コマンドでレビューするselfreviewrunner)を参照）。`claude` には組み込みであります |
+| `selfReviewRunner` | セルフレビューで差分をレビューするコマンド（[コマンドでレビューする](#コマンドでレビューするselfreviewrunner)を参照）。`claude` と `agy` には組み込みであります |
 | `model` | 両方の役割で使う既定のモデル。`--model` の指定、セッションに保存されたモデル、この値の順に優先します |
 | `args` | worker と hub に渡す追加の引数。文字列の配列で、1 要素が 1 引数です |
 | `workerArgs`、`hubArgs` | 片方の役割だけに渡す引数。`args` の後ろに並びます |
@@ -158,7 +158,7 @@ hub、worker、セルフレビューをどのエージェントに任せるか�
 | --- | --- |
 | `hub` | `agents` にあって `hubRunner` を持つ名前 |
 | `worker` | `agents` にある名前 |
-| `selfReview` | `auto`、`claude`、`codex`、または `selfReviewRunner` を持つエージェント |
+| `selfReview` | `auto`、`claude`、`codex`、`agy`、または `selfReviewRunner` を持つエージェント |
 
 **優先順位。** 役割ごとに、次の順で先に見つかったものを使います。
 
@@ -176,7 +176,7 @@ hub、worker、セルフレビューをどのエージェントに任せるか�
 
 **断る場合。** 登録されていない名前、`hubRunner` のないエージェントを hub にした場合、レビューできないエージェントをレビューに指定した場合、ボードのファイル（後述）が読めない場合は、`warnings` に出し、枠の確保やタブ、claim、記録を作る前に新規起動を断ります。worker の起動では `selfReview` も確認するので、何時間も後になって分かることはありません。ほかのエージェントに置き換えて起動することもありません。
 
-**動いているセッションと再開。** 変更は、このあと起動するセッションから反映されます。起動したときの選択はセッションと一緒に記録し、動いているあいだはその記録に従います。wake、手順の方言、`adj review-engine` が答える worker とレビュー担当が対象です。そのため、ボードや設定ファイルを変えても、ボードのファイルが読めなくなっても、動いている worker のレビュー担当は変わりません。ただし、そのレビュー担当が `agents` から削除されたか、`selfReviewRunner` がなくなった場合は断ります。`roles.worker` か `roles.selfReview` を選んでいるときに、worker の記録が読めないか、プロセスが動いているか判断できない場合も、`adj review-engine` は現在の選択で代用せずに断ります。何も選ばずに起動した worker は、これまでどおり `reviewEngine` に従います。再開は、そのセッションを起動したエージェントで開き直すので、`roles` を見ません。素の `adj hub` は、hub に選んだものと違うエージェントのセッションには自動で戻りません。新しく始めて、前のセッションのエージェントと会話の ID を伝えます。
+**動いているセッションと再開。** 変更は、このあと起動するセッションから反映されます。起動したときの選択はセッションと一緒に記録し、動いているあいだはその記録に従います。wake、手順の方言、`adj review-engine` が答える worker とレビュー担当が対象です。そのため、ボードや設定ファイルを変えても、ボードのファイルが読めなくなっても、動いている worker の、`roles.selfReview` で選んだレビュー担当は変わりません。ただし、そのレビュー担当が `agents` から削除されたか、`selfReviewRunner` がなくなった場合は断ります（`claude` と `agy` は組み込みのコマンドに戻ります）。`roles.worker` か `roles.selfReview` を選んでいるときに、worker の記録が読めないか、プロセスが動いているか判断できない場合も、`adj review-engine` は現在の選択で代用せずに断ります。`roles.selfReview` を選ばずに起動した worker は、これまでどおり `reviewEngine` に従うので、このキーを変えると次のレビューから反映されます。再開は、そのセッションを起動したエージェントで開き直すので、`roles` を見ません。素の `adj hub` は、hub に選んだものと違うエージェントのセッションには自動で戻りません。新しく始めて、前のセッションのエージェントと会話の ID を伝えます。
 
 **ボードでの選択。** ボードの設定の「エージェント」で選んだものは、リポジトリごとに、設定ファイルと同じ場所の `<設定ファイル名>.roles.json`（`config.json` なら `config.roles.json`）に保存します。`config.json` は書き換えません。`config.json` がリンクの場合も、リンクと同じ場所に置きます。中身は次の形です。
 
@@ -188,27 +188,37 @@ hub、worker、セルフレビューをどのエージェントに任せるか�
 
 #### コマンドでレビューする（`selfReviewRunner`）
 
-`agents.<名前>.selfReviewRunner` は、レビューのプロンプトを標準入力で受け取り、レビュー結果を標準出力に出すコマンドです。worktree で実行します。adjutant はサンドボックスをかけないので、**読み取り専用のコマンドにしてください**。置き換えるのは `{model}` だけです（エントリの `model`、`claude` と `codex` では `reviewModel`）。値はシェル用にクォート済みで埋め込むため、コマンド側では `{model}` を引用符で囲まないでください。単独の語として書くか、`--model={model}` の形で書きます。モデルがなければ取り除きます。直前のオプションが `-m` か、名前に `model` を含む `--` のオプションなら、オプションも一緒に取り除きます。ほかの名前のオプションは値のないまま残るので、その場合はモデルを必ず設定してください。セッション用の引数（`args`、`workerArgs`）は渡しません。`claude` には次のコマンドが組み込まれています。
+`agents.<名前>.selfReviewRunner` は、レビューのプロンプトを標準入力で受け取り、レビュー結果を標準出力に出すコマンドです。worktree で実行します。adjutant はサンドボックスをかけないので、**読み取り専用のコマンドにしてください**。置き換えるのは `{model}` だけです（エントリの `model`。`claude`、`codex`、`agy` については下の `reviewModel` の説明を参照してください）。値はシェル用にクォート済みで埋め込むため、コマンド側では `{model}` を引用符で囲まないでください。単独の語として書くか、`--model={model}` の形で書きます。モデルがなければ取り除きます。直前のオプションが `-m` か、名前に `model` を含む `--` のオプションなら、オプションも一緒に取り除きます。ほかの名前のオプションは値のないまま残るので、その場合はモデルを必ず設定してください。セッション用の引数（`args`、`workerArgs`）は渡しません。`claude` と `agy` にはコマンドが組み込まれています。`claude` は次のコマンドです。
 
 ```
 claude -p --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}
 ```
 
-`reviewReasoningEffort.claude` を設定していると、組み込みのコマンドには `--effort` も付きます。
+`reviewReasoningEffort.claude` を設定していると、`claude` の組み込みのコマンドには `--effort` も付きます。
+
+`agy` は次のコマンドです。
+
+```
+agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}' --model {model}
+```
+
+このコマンドは何も変更できません。プロンプトは標準入力で渡します。標準入力にパイプするだけで agy は print モードになります（`-p` は値が必要です）。拒否したツール（ファイルの書き込み、コマンドの実行、MCP）は、自分で許可ルールを書いていても拒否されます。拒否ルールは許可ルールより優先され、agy のサブエージェントにも適用されます。`--mode auto` を指定しているのは、保存された plan モードのままだと計画ファイルを書いて確認を求めて止まるためです。`--sandbox` は使いません。サンドボックスが書き込みを拒否すると、何も出力せず終了コード 0 で終わるためです。
+
+この組み込みのコマンドで agy がレビューするときに `agy` が `PATH` にないと、`adj review-engine` はレビューできないと返します。`reviewEngine`、`roles.selfReview`、動いている worker が保持している選択のどれで選んだ場合も同じです。自分で書いた `selfReviewRunner` と、agy の worker 自身のサブエージェントは確認しません。
 
 `adj review-engine --json` が `command` と一緒に返す `model` と `reasoningEffort` は、そのコマンドに実際に入っている値だけです。自分で書いたコマンドでは `reasoningEffort` は `null`、`{model}` のないコマンドでは `model` も `null` です。設定してあるのに使わなかった値は、`refused` と `message` に出します。
 
-`reviewModel` と `reviewReasoningEffort` は、これまでどおり `claude` と `codex` をキーにします。どのキーでこの2つを選んでも、同じように適用されます。追加したエージェントのレビューでは、コマンドの `{model}` に `agents.<名前>.model` が入ります。`agents.claude.model` と `agents.codex.model` はセッションのモデルで、レビューには使いません。
+`reviewModel`（キーは `claude`、`codex`、`agy`）と `reviewReasoningEffort`（`claude` と `codex`）は、どのキーでそのレビュー担当を選んでも同じように適用されます。追加したエージェントのレビューでは、コマンドの `{model}` に `agents.<名前>.model` が入ります。`agents.claude.model` と `agents.codex.model` はセッションのモデルで、レビューには使いません。`agy` では `reviewModel.agy` が優先です。`reviewModel.agy` がない場合、自分で書いたコマンドにはこれまでどおり `agents.agy.model` が入ります。組み込みのコマンドには `agents.agy.model` を渡さず、agy の既定のモデルで動きます。
 
-**worker ごとのレビュー担当。** 次の表は、`roles.worker` か `roles.selfReview` を選んで起動した worker の場合です。どちらも選んでいなければ、`reviewEngine` はこれまでどおりに働きます。`roles.worker` だけを選んだ場合は、`reviewEngine` の値の列を見てください。ただし、worker が `agy` で `reviewEngine` が `"claude"` のときは、これまでどおり自分のサブエージェントがレビューします。
+**worker ごとのレビュー担当。** 次の表は、`roles.worker` か `roles.selfReview` を選んで起動した worker の場合です。どちらも選んでいなければ、`reviewEngine` はこれまでどおりに働きます。`roles.worker` だけを選んだ場合は、`reviewEngine` の値の列を見てください。ただし、worker が `agy` で `reviewEngine` が `"claude"` のときは、これまでどおり自分のサブエージェントがレビューします。`reviewEngine: "agy"` の場合は、どちらも選んでいなくても `agy` の列のとおりです。
 
 | worker | `auto` | `claude` | `codex` | `agy` | 追加したエージェント |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `reviewEngine: "auto"` と同じ | `Agent` ツール | `codex exec` | `selfReviewRunner` がなければ断る | そのコマンド。なければ断る |
-| `agy` | 自分のサブエージェント | コマンド | `codex exec` | `selfReviewRunner` がなければ断る | そのコマンド。なければ断る |
-| `codex` とその他 | `reviewEngine: "auto"` と同じ。Claude が選ばれた回は Claude のコマンド | コマンド | `codex exec` | `selfReviewRunner` がなければ断る | そのコマンド。なければ断る |
+| `claude` | `reviewEngine: "auto"` と同じ | `Agent` ツール | `codex exec` | コマンド | そのコマンド。なければ断る |
+| `agy` | 自分のサブエージェント | コマンド | `codex exec` | コマンド（別の agy プロセス） | そのコマンド。なければ断る |
+| `codex` とその他 | `reviewEngine: "auto"` と同じ。Claude が選ばれた回は Claude のコマンド | コマンド | `codex exec` | コマンド | そのコマンド。なければ断る |
 
-自分で書いた `selfReviewRunner` は、`roles.worker` か `roles.selfReview` を選んでいれば、`claude` と `codex` でもそのコマンドを使います。コマンドが失敗したか何も出力しないことが2回続いた場合は、レビューとはみなしません。worker は「指摘なし」とせず、どうするかを確認します。
+自分で書いた `selfReviewRunner` は、`roles.worker` か `roles.selfReview` を選んでいれば、`claude` と `codex` でもそのコマンドを使います。`agy` のコマンドは、どちらも選んでいなくても `reviewEngine: "agy"` なら使います。コマンドが失敗したか何も出力しないことが2回続いた場合は、レビューとはみなしません。worker は「指摘なし」とせず、どうするかを確認します。
 
 ### エージェントのモデル指定（`--model`）
 - **CLI フラグ**: `adj work` / `adj worker` に `--model <MODEL>` を付けると、その worker セッションのモデルを指定できます。
@@ -308,16 +318,18 @@ Antigravity CLI（`agy`）は v1.3.5 から `--mode auto` に対応しており�
 どちらもリポジトリごと(または `defaults`)に、レビュー engine をキーにしたオブジェクトで書きます。レビュー担当は [`roles.selfReview`](#役割ごとのエージェントroles) か `reviewEngine` で選びます。
 
 ```json
-"reviewModel": { "claude": "sonnet", "codex": "gpt-5" },
+"reviewModel": { "claude": "sonnet", "codex": "gpt-5", "agy": "gemini-4-hydrogen-high" },
 "reviewReasoningEffort": { "claude": "high", "codex": "high" }
 ```
 
+- `reviewEngine` の値は `"auto"`、`"claude"`、`"codex"`、`"agy"` のどれかです。`"agy"` を指定すると、どの worker の差分も agy（Gemini）がコマンドでレビューします。agy 以外の worker では、`"auto"` が agy を選ぶことはありません。
+- `reviewModel` のキーは `claude`、`codex`、`agy` です。`reviewReasoningEffort` のキーは `claude` と `codex` だけです。agy の reasoning レベルはモデル名の一部なので、`reviewModel.agy` で指定してください（例 `gemini-4-hydrogen-high`）。`reviewReasoningEffort.agy` は警告を出して無視し、agy がレビューするときは `refused` にも出します。
 - `adj review-engine --json` は、選んだ engine に設定された `model` と `reasoningEffort` を返します(未設定なら `null`)。worker はこれをレビュアーに渡します。Claude なら `Agent` tool の `model` / `effort` パラメータ、codex なら `codex exec -m <model> -c model_reasoning_effort=<effort>` です。何も設定していない engine には何も渡さないので、これまでどおりレビュアー自身の既定で動きます。
-- agy の worker では、`reviewEngine: "codex"` は従来どおり codex を選びますが、`"auto"` と `"claude"` は Claude の利用枠を見ずに agy 自身の新しいサブエージェント（`engine: "agy"`）を選びます。`claude` の下に設定された `reviewModel` と `reviewReasoningEffort` は agy のサブエージェントには渡しません（`model` と `reasoningEffort` は `null`、`refused` は空です）。
+- agy の worker では、`reviewEngine: "codex"` は従来どおり codex を選びますが、`"auto"` と `"claude"` は Claude の利用枠を見ずに agy 自身の新しいサブエージェント（`engine: "agy"`）を選びます。agy のサブエージェントにはモデルも reasoning effort も渡しません（`model` と `reasoningEffort` は `null`）。`claude` の下に設定した値は渡さず、`refused` にも出しません。`reviewModel.agy` を設定している場合は、適用しないことを `refused` に出します。
 - engine ごとにマージします。リポジトリで `"claude"` だけ書いても、`"codex"` の値は `defaults` から引き継ぎます。リポジトリのエントリで engine に `null` を書くと、引き継いだ値を消せます。空文字は未設定と同じです。
-- モデル名に使える文字は `adj work --model` と同じです。Claude の effort は `low`、`medium`、`high`、`xhigh`、`max` のどれか(`Agent` tool が受け付ける値)で、codex の effort は英小文字の1語(`minimal`、`low`、`medium`、`high` など)なら通し、受け付けるかどうかは codex に任せます。オブジェクトでない値、`claude` / `codex` 以外の engine、これらの検査に通らない値は `warnings` に出して使いません。`defaults` の値があればそちらが残ります。`adj review-engine` も `refused` と `message` の末尾で伝えますが、伝えるのは選んだ engine の分だけです。もう片方の engine で拒んだ値は `warnings` にだけ出ます。
+- モデル名に使える文字は `adj work --model` と同じです。Claude の effort は `low`、`medium`、`high`、`xhigh`、`max` のどれか(`Agent` tool が受け付ける値)で、codex の effort は英小文字の1語(`minimal`、`low`、`medium`、`high` など)なら通し、受け付けるかどうかは codex に任せます。オブジェクトでない値、そのキーが受け付けない engine、これらの検査に通らない値は `warnings` に出して使いません。`defaults` の値があればそちらが残ります。`adj review-engine` も `refused` と `message` の末尾で伝えますが、伝えるのは選んだ engine の分だけです。ほかの engine で拒んだ値は `warnings` にだけ出ます。
 - `Agent` tool が受け付けないモデル名(受け付けるのは `sonnet`、`opus`、`haiku` などの別名)は、ここでは拒みません。一覧は tool 側が持っているためです。worker はその回だけモデルを渡さずにレビューし、そのことを人に伝えます。
-- `reviewEffort` は別の設定です。どちらの engine でもレビューのプロンプトで頼む「どこまで見るか」で、reasoning effort は変えません。
+- `reviewEffort` は別の設定です。どの engine でもレビューのプロンプトで頼む「どこまで見るか」で、reasoning effort は変えません。
 
 ---
 

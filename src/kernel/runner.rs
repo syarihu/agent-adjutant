@@ -1464,6 +1464,17 @@ mod tests {
     }
 
     #[test]
+    fn a_review_command_keeps_the_json_of_agys_settings() {
+        use crate::kernel::agents::AGY_REVIEW_RUNNER;
+        let fixed = r#"agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}'"#;
+        assert_eq!(review_command(AGY_REVIEW_RUNNER, None, None), fixed);
+        assert_eq!(
+            review_command(AGY_REVIEW_RUNNER, Some("gemini-4-hydrogen-high"), None),
+            format!("{fixed} --model gemini-4-hydrogen-high")
+        );
+    }
+
+    #[test]
     fn agent_from_runner_extracts_executable_name() {
         assert_eq!(
             agent_from_runner("claude --session-id {sessionId} --permission-mode auto"),

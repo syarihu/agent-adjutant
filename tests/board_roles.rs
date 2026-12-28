@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 const CONFIG: &str = r#"{
   "notification": "true",
   "terminal": {"preset": "tmux", "session": "adjutant-test", "socket": "scratch"},
-  "agents": {"reader": {"runner": "reader {prompt}", "selfReviewRunner": "reader --review"}},
+  "agents": {"reader": {"runner": "reader {prompt}", "selfReviewRunner": "reader --review"},
+             "bare": {"runner": "bare {prompt}"}},
   "defaults": {"agentRunner": "mine {prompt}", "agentResumeRunner": "mine {sessionId}"},
   "repos": {"acme/widget": {"taskSource": "github", "issueRepo": "acme/widget", "reviewEngine": "codex"}}
 }"#;
@@ -98,7 +99,8 @@ fn what_is_in_force_says_where_it_is_said() {
     assert_eq!(review["current"]["olderKey"], "reviewEngine");
     assert_eq!(review["current"]["command"], Value::Null);
     assert_eq!(option(review, "auto")["refusal"], Value::Null);
-    assert!(option(review, "agy")["refusal"].is_string());
+    assert_eq!(option(review, "agy")["refusal"], Value::Null);
+    assert!(option(review, "bare")["refusal"].is_string());
 }
 
 #[test]
@@ -148,6 +150,26 @@ fn a_choice_is_saved_beside_the_config_and_cleared_again() {
     );
 }
 
+const AGY_REVIEW: &str = r#"agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}' --model {model}"#;
+
+#[test]
+fn agys_review_command_is_shown() {
+    let fixture =
+        Fixture::new(&CONFIG.replace(r#""reviewEngine": "codex""#, r#""reviewEngine": "agy""#));
+    let resident = Resident::start(&fixture);
+    let answer = roles_of(&resident);
+    let review = role(&answer, "selfReview");
+    assert_eq!(review["current"]["agent"], "agy");
+    assert_eq!(review["current"]["command"], AGY_REVIEW);
+
+    let (status, answer) = choose(&resident, json!({"role": "selfReview", "agent": "agy"}));
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        role(&answer, "selfReview")["current"]["command"],
+        AGY_REVIEW
+    );
+}
+
 #[test]
 fn a_refused_choice_is_a_400_and_writes_nothing() {
     let fixture = Fixture::new(CONFIG);
@@ -155,7 +177,7 @@ fn a_refused_choice_is_a_400_and_writes_nothing() {
     for body in [
         json!({"role": "worker", "agent": "nope"}),
         json!({"role": "hub", "agent": "reader"}),
-        json!({"role": "selfReview", "agent": "agy"}),
+        json!({"role": "selfReview", "agent": "bare"}),
         json!({"role": "reviewer", "agent": "codex"}),
         json!({"role": "worker"}),
         json!({"role": "worker", "agent": 1}),

@@ -104,7 +104,7 @@ Which of them does the hub, a worker and the self-review is chosen with [`roles`
 | `runner` | Command that starts a worker. The only field an added agent must have |
 | `resumeRunner` | Command that reopens a worker. Needs `{sessionId}` |
 | `hubRunner`, `hubResumeRunner` | The same for a hub. An added agent without `hubRunner` cannot be a hub |
-| `selfReviewRunner` | Command that reviews a diff for the self-review (see [Reviewing with a command](#reviewing-with-a-command-selfreviewrunner)). Built in for `claude` |
+| `selfReviewRunner` | Command that reviews a diff for the self-review (see [Reviewing with a command](#reviewing-with-a-command-selfreviewrunner)). Built in for `claude` and `agy` |
 | `model` | Default model for both roles. An explicit `--model`, then the model saved with the session, win |
 | `args` | Extra arguments for workers and hubs: an array of strings, one element per argument |
 | `workerArgs`, `hubArgs` | The same for one role, added after `args` |
@@ -149,7 +149,7 @@ Which of them does the hub, a worker and the self-review is chosen with [`roles`
 | --- | --- |
 | `hub` | A name in `agents` that has a `hubRunner` |
 | `worker` | A name in `agents` |
-| `selfReview` | `auto`, `claude`, `codex`, or an agent with a `selfReviewRunner` |
+| `selfReview` | `auto`, `claude`, `codex`, `agy`, or an agent with a `selfReviewRunner` |
 
 **Which wins.** Each role is decided on its own, from the most specific place:
 
@@ -167,7 +167,7 @@ The older keys are `hubRunner` for the hub, `agentRunner` for a worker and `revi
 
 **What is refused.** A name that is not registered, an agent without `hubRunner` as the hub, an agent that cannot review as the reviewer, and a board file that cannot be read (below) are reported in `warnings`, and a fresh start is refused before a slot, a tab, a claim or a record is made. A worker start also checks `selfReview`, so the problem does not show up hours later. Nothing is replaced by another agent.
 
-**Running sessions and resuming.** A change applies to sessions started after it. What was chosen when a session started is recorded with it, and the session goes on by that: its wake, the dialect of its procedures, and the worker and the reviewer `adj review-engine` answers for. So a running worker keeps its reviewer, whatever is changed on the board or in the config, and even while the board's file cannot be read; a reviewer that has since been removed from `agents`, or has lost its `selfReviewRunner`, is refused. If the worker's record cannot be read, or whether its process runs cannot be told, while `roles.worker` or `roles.selfReview` is chosen, `adj review-engine` refuses rather than letting the current choice stand in. A worker started with nothing chosen keeps following `reviewEngine`. A resume reopens the session on the agent it was started on and does not consult `roles`. A plain `adj hub` does not automatically come back to a session of another agent than the one chosen for the hub: it starts a new one and says which agent the last session was on and the conversation's ID.
+**Running sessions and resuming.** A change applies to sessions started after it. What was chosen when a session started is recorded with it, and the session goes on by that: its wake, the dialect of its procedures, and the worker and the reviewer `adj review-engine` answers for. So a running worker keeps the reviewer `roles.selfReview` chose, whatever is changed on the board or in the config, and even while the board's file cannot be read; a reviewer that has since been removed from `agents`, or has lost its `selfReviewRunner`, is refused (`claude` and `agy` go back to their built-in command instead). If the worker's record cannot be read, or whether its process runs cannot be told, while `roles.worker` or `roles.selfReview` is chosen, `adj review-engine` refuses rather than letting the current choice stand in. A worker started with nothing chosen in `roles.selfReview` keeps following `reviewEngine`, so a change to that key reaches its next round. A resume reopens the session on the agent it was started on and does not consult `roles`. A plain `adj hub` does not automatically come back to a session of another agent than the one chosen for the hub: it starts a new one and says which agent the last session was on and the conversation's ID.
 
 **The board's choice.** The board's settings (エージェント) save one choice per repository in `<config file name>.roles.json` beside the config file (`config.roles.json` for `config.json`), and never write `config.json`. If `config.json` is a link, the file is still beside the link. It looks like this:
 
@@ -179,27 +179,37 @@ Keys it does not know are kept. If the file cannot be read, it is never rewritte
 
 #### Reviewing with a command (`selfReviewRunner`)
 
-`agents.<name>.selfReviewRunner` is a command that reads the review prompt on stdin, prints the review on stdout and runs in the worktree. It **has to be read-only**: adjutant does not sandbox it. Only `{model}` is replaced. Its value is already quoted, so do not put `{model}` inside quotes in the command, and write it as a word of its own or as `--model={model}`. It is filled from the entry's `model` (`reviewModel` for `claude` and `codex`). When there is no model it is removed, together with its option if that is `-m` or a `--` option with `model` in its name; an option of another name stays without a value, so set a model if you use one. The session arguments (`args`, `workerArgs`) are never passed to it. `claude` has this built in:
+`agents.<name>.selfReviewRunner` is a command that reads the review prompt on stdin, prints the review on stdout and runs in the worktree. It **has to be read-only**: adjutant does not sandbox it. Only `{model}` is replaced. Its value is already quoted, so do not put `{model}` inside quotes in the command, and write it as a word of its own or as `--model={model}`. It is filled from the entry's `model`; for `claude`, `codex` and `agy`, see `reviewModel` below. When there is no model it is removed, together with its option if that is `-m` or a `--` option with `model` in its name; an option of another name stays without a value, so set a model if you use one. The session arguments (`args`, `workerArgs`) are never passed to it. `claude` and `agy` have this built in. The one for `claude`:
 
 ```
 claude -p --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}
 ```
 
-`--effort` is added to the built-in line when `reviewReasoningEffort.claude` is set.
+`--effort` is added to the built-in line of `claude` when `reviewReasoningEffort.claude` is set.
+
+The one for `agy`:
+
+```
+agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}' --model {model}
+```
+
+It cannot change anything. The prompt comes on stdin, which alone puts agy in print mode (`-p` needs a value). The denied tools (writing files, running commands, MCP) hold against your own allow rules, which a deny rule wins over, and for agy's sub-agents too. `--mode auto` is pinned because a saved plan mode writes a plan file and stops to ask. `--sandbox` is not used, since a write it denies ends the run with no output and exit 0.
+
+Where agy is to review by this built-in line and `agy` is not on `PATH`, `adj review-engine` answers with a refusal, whether `reviewEngine`, `roles.selfReview` or a running worker's kept choice chose it. A `selfReviewRunner` of your own is not checked, and neither is an agy worker's own sub-agent.
 
 The `model` and `reasoningEffort` that `adj review-engine --json` answers with a `command` are only what the command carries. `reasoningEffort` is `null` for a command of your own, and `model` is `null` when the command has no `{model}`. Each configured value left out is said in `refused` and in `message`.
 
-`reviewModel` and `reviewReasoningEffort` stay keyed by `claude` and `codex` and apply to those two reviewers whichever key chose them. An added agent's review uses `agents.<name>.model` where its command has `{model}`. `agents.claude.model` and `agents.codex.model` are the models of sessions and never reach a review.
+`reviewModel` (keyed by `claude`, `codex` and `agy`) and `reviewReasoningEffort` (`claude` and `codex`) apply to those reviewers whichever key chose them. An added agent's review uses `agents.<name>.model` where its command has `{model}`. `agents.claude.model` and `agents.codex.model` are the models of sessions and never reach a review. For `agy`, `reviewModel.agy` comes first. Without it, a command of your own still runs on `agents.agy.model`, while the built-in line never takes it and runs on agy's default model.
 
-**Who reviews, for each worker.** The table is for a worker started with `roles.worker` or `roles.selfReview` chosen; with neither, `reviewEngine` works as before. With only `roles.worker`, the value of `reviewEngine` is the column, except that `reviewEngine: "claude"` on an `agy` worker is still its own sub-agent.
+**Who reviews, for each worker.** The table is for a worker started with `roles.worker` or `roles.selfReview` chosen; with neither, `reviewEngine` works as before. With only `roles.worker`, the value of `reviewEngine` is the column, except that `reviewEngine: "claude"` on an `agy` worker is still its own sub-agent. The `agy` column is the same with neither role chosen, for `reviewEngine: "agy"`.
 
 | Worker | `auto` | `claude` | `codex` | `agy` | An added agent |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | As `reviewEngine: "auto"` | `Agent` tool | `codex exec` | Refused without a `selfReviewRunner` | Its command; refused without one |
-| `agy` | Its own sub-agent | The command | `codex exec` | Refused without a `selfReviewRunner` | Its command; refused without one |
-| `codex`, and any other program | As `reviewEngine: "auto"`, with Claude's command where that picks Claude | The command | `codex exec` | Refused without a `selfReviewRunner` | Its command; refused without one |
+| `claude` | As `reviewEngine: "auto"` | `Agent` tool | `codex exec` | The command | Its command; refused without one |
+| `agy` | Its own sub-agent | The command | `codex exec` | The command, run as a separate agy process | Its command; refused without one |
+| `codex`, and any other program | As `reviewEngine: "auto"`, with Claude's command where that picks Claude | The command | `codex exec` | The command | Its command; refused without one |
 
-A `selfReviewRunner` you wrote yourself is used for that name, `claude` and `codex` included, once `roles.worker` or `roles.selfReview` is chosen. A command that fails or prints nothing twice is not a review, and the worker asks instead of treating it as nothing to fix.
+A `selfReviewRunner` you wrote yourself is used for that name, `claude` and `codex` included, once `roles.worker` or `roles.selfReview` is chosen; one for `agy` is also used under `reviewEngine: "agy"` with neither chosen. A command that fails or prints nothing twice is not a review, and the worker asks instead of treating it as nothing to fix.
 
 ### Agent Model Selection (`--model`)
 - **CLI flag**: `--model <MODEL>` on `adj work` or `adj worker` selects the agent model for that worker session.
@@ -299,16 +309,18 @@ Persona mode gives each session, workers and hubs, a name and an icon. They show
 Both are set per repository (or under `defaults`), as objects keyed by review engine. Who reviews is chosen with [`roles.selfReview`](#which-agent-does-each-role-roles) or `reviewEngine`:
 
 ```json
-"reviewModel": { "claude": "sonnet", "codex": "gpt-5" },
+"reviewModel": { "claude": "sonnet", "codex": "gpt-5", "agy": "gemini-4-hydrogen-high" },
 "reviewReasoningEffort": { "claude": "high", "codex": "high" }
 ```
 
+- `reviewEngine` takes `"auto"`, `"claude"`, `"codex"` or `"agy"`. `"agy"` has agy (Gemini) review every worker's diff by command. `"auto"` never picks agy for a worker that is not agy.
+- `reviewModel` takes `claude`, `codex` and `agy`. `reviewReasoningEffort` takes only `claude` and `codex`, because agy's reasoning level is part of its model name: set it with `reviewModel.agy` (such as `gemini-4-hydrogen-high`). `reviewReasoningEffort.agy` is ignored with a warning, and is listed in `refused` when agy reviews.
 - `adj review-engine --json` answers with the `model` and `reasoningEffort` set for the engine it picked (`null` when nothing is set). The worker passes them to the reviewer: for Claude, as the `Agent` tool's `model` and `effort` parameters; for codex, as `codex exec -m <model> -c model_reasoning_effort=<effort>`. An engine with nothing set gets nothing passed, so the reviewer runs on its own default as before.
-- For an agy worker, `reviewEngine: "codex"` still picks codex, while `"auto"` and `"claude"` both pick a fresh agy sub-agent (`engine: "agy"`) without checking Claude's usage windows. `reviewModel` and `reviewReasoningEffort` values configured under `claude` are not passed to an agy sub-agent (`model` and `reasoningEffort` are `null`, and `refused` is empty).
+- For an agy worker, `reviewEngine: "codex"` still picks codex, while `"auto"` and `"claude"` both pick a fresh agy sub-agent (`engine: "agy"`) without checking Claude's usage windows. No model or reasoning effort is passed to an agy sub-agent (`model` and `reasoningEffort` are `null`). Values configured under `claude` are left out silently; a `reviewModel.agy` is listed in `refused` as not applied.
 - They are merged per engine: a repository that sets only `"claude"` still inherits the `"codex"` value from `defaults`. A `null` for an engine in the repository entry clears the inherited value. A blank string is the same as unset.
-- Model names take the same characters as `adj work --model`. A Claude effort is one of `low`, `medium`, `high`, `xhigh`, `max` (what the `Agent` tool takes); a codex effort is any lowercase word (such as `minimal`, `low`, `medium`, `high`), left to codex to accept. A value that is not an object, an engine other than `claude` or `codex`, and a value that fails these checks are reported in `warnings` and not used; the value below it (from `defaults`) stays. `adj review-engine` also says so in `refused` and at the end of `message`, but only for the engine it picked: a refused value for the other engine is in `warnings` alone.
+- Model names take the same characters as `adj work --model`. A Claude effort is one of `low`, `medium`, `high`, `xhigh`, `max` (what the `Agent` tool takes); a codex effort is any lowercase word (such as `minimal`, `low`, `medium`, `high`), left to codex to accept. A value that is not an object, an engine the key does not take, and a value that fails these checks are reported in `warnings` and not used; the value below it (from `defaults`) stays. `adj review-engine` also says so in `refused` and at the end of `message`, but only for the engine it picked: a refused value for another engine is in `warnings` alone.
 - A model name the `Agent` tool does not take (it takes aliases such as `sonnet`, `opus`, `haiku`) is not refused here, because the list belongs to the tool. The worker leaves it out of that round and tells the person.
-- `reviewEffort` is separate: it is what the review prompt asks of the reviewer, on either engine, and it does not set the reasoning effort.
+- `reviewEffort` is separate: it is what the review prompt asks of the reviewer, on any engine, and it does not set the reasoning effort.
 
 ---
 

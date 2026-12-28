@@ -1661,6 +1661,38 @@ fn a_value_that_is_not_a_string_leaves_the_inherited_one_standing() {
 }
 
 #[test]
+fn agy_takes_a_review_model_and_no_reasoning_effort() {
+    let (config, settings, warnings) = resolve(
+        json!({"defaults": {"reviewReasoningEffort": {"agy": "high"}},
+        "repos": {"acme/app": app(json!({
+            "reviewModel": {"agy": "gemini-4-hydrogen-high"},
+            "reviewReasoningEffort": {"agy": " "}
+        }))}}),
+        "acme/app",
+    );
+    let agy = &settings.review_tunings.agy;
+    assert_eq!(agy.model.as_deref(), Some("gemini-4-hydrogen-high"));
+    assert_eq!(agy.reasoning_effort, None);
+    assert_eq!(agy.refused.len(), 1, "{:?}", agy.refused);
+    assert!(agy.refused[0].starts_with("defaults.reviewReasoningEffort.agy is ignored"));
+    assert!(agy.refused[0].contains("part of its model name"));
+    assert!(warnings.contains(&agy.refused[0]), "{warnings:?}");
+    assert!(config.unwrap().get("reviewReasoningEffort").is_none());
+    assert!(settings.review_tunings.claude.refused.is_empty());
+
+    // A dropped key is lost by agy as by the others.
+    let (_, settings, warnings) = resolve(
+        json!({"repos": {"acme/app": app(json!({"reviewModel": 5}))}}),
+        "acme/app",
+    );
+    assert_eq!(settings.review_tunings.agy.refused.len(), 1);
+    assert!(
+        warnings.iter().any(|w| w.contains("(claude, codex, agy)")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn persona_dir_is_a_machine_setting_read_from_the_top_level_alone_and_always_absolute() {
     let of = |raw: serde_json::Value| super::persona_dir::persona_dir_of(&raw);
     assert_eq!(of(json!({})), Ok(None));

@@ -142,7 +142,7 @@ otherwise.**
 | A bug outside the task (`adj-report`) | Send unasked, `## Scope` left out; list it in the final report. | Same as `none`. |
 | The final report | List each confirmation you answered yourself. | Same as `none`. |
 
-Still asked: a missing Base branch line, a failed `adj pr check-base`, a gate that waits while the
+Still asked: a missing Base branch line, a failed `adj pr check-base`, a worktree changed during a review, a gate that waits while the
 dashboard is `down`, a refused `gh pr ready`, drafts of replies to human reviewers, cleaning up the worktree (§done; not for a PR under Merge by `hub` or an eligible opted-in draft), and the `result` gate of an investigation-only task.
 
 A record sent back with `changes` is a person's only brake: read `adjutant_outbox` after opening
@@ -1362,9 +1362,9 @@ adj review-engine --json --agent claude
 
 It applies the reviewer `roles.selfReview` chose when this worker was started (where no worker is
 running, what is chosen now) and the `reviewEngine` setting (default `auto`) otherwise, and under
-`auto` the rate-limit check. It answers with `engine` (`claude`, `codex`, or the
-name of the agent chosen to review), `reason`, `message`, sometimes `command`, and `refusal` when no
-review can be run. When Claude's window trips, it also checks codex's own windows: if one of those is
+`auto` the rate-limit check. It answers with `engine` (`claude`, `codex`, `agy` with a `command`, or
+the name of the agent chosen to review), `reason`, `message`, sometimes `command`, and `refusal` when
+no review can be run. When Claude's window trips, it also checks codex's own windows: if one of those is
 short too, the review stays with Claude (`reason: "codex-tripped"`), since switching would only move
 the problem. Tell the user `message` as it is — it says which setting decided, which window tripped
 and when it resets, or why the check was skipped — then read the answer in this order:
@@ -1392,7 +1392,8 @@ configured value it does not carry is `null` and said in `refused`.
 ### Choosing the review engine
 
 For an agy worker, `reviewEngine: "codex"` still sends the review to codex, while `"claude"` and
-`"auto"` both use a fresh agy sub-agent (`invoke_subagent`). When `roles.selfReview` had a
+`"auto"` both use a fresh agy sub-agent (`invoke_subagent`). `reviewEngine: "agy"` (and
+`roles.selfReview: "agy"`) is run by `command`, a separate agy process. When `roles.selfReview` had a
 choice at the time you were started, that decides instead: `auto` is still your own sub-agent, `codex` is codex, and `claude` or another agent is
 run by the `command` the answer carries. Under `"auto"`, Claude's 5-hour / 7-day usage is not checked,
 and `reviewModel` / `reviewReasoningEffort` configured under `claude` are not passed to agy. **Ask
@@ -1402,7 +1403,8 @@ again at the start of every round**:
 adj review-engine --json --agent agy
 ```
 
-It answers with `engine` (`agy`, `codex`, or the name of the agent chosen to review), `reason`,
+It answers with `engine` (`agy`, with a `command` or without one, `codex`, or the name of the agent
+chosen to review), `reason`,
 `message`, sometimes `command`, and `refusal` when no review can be run. Tell the user `message` as it
 is, then read the answer in this order:
 
@@ -1487,11 +1489,48 @@ merge base (`git diff "$(git merge-base {base} HEAD)"`), the untracked files fro
 false-positive list, and what was fixed in the latest round. It may have no file tools either: if the
 repository has `docs/review-checklist.md`, put its contents in the prompt (including "Do not raise")
 rather than telling it to read the file. Say "report only, do not change any files" and "always return severity as must / want / scope" ("Severity vocabulary" above).
-Do not explain why you implemented the change that way. When it is done, check that the worktree has
-not changed (`git status --short`).
+Do not explain why you implemented the change that way.
+
+Nothing is committed during the loop, so `git status` looks the same after an edit to an already
+changed file. Compare contents instead. Make a directory with `mktemp -d` for this review, and run this in
+the worktree before the command and again after it, with that directory as `{snap}` both times. It prints
+`git status` (which also shows a submodule that was changed) and two tree ids, of what is staged and of
+everything in the worktree but ignored files. The contents it reads are copied into `{snap}`, not into the
+repository's object store, where an untracked file with a secret in it would stay. `cp -p` keeps the
+index's time, which git needs to notice an edit made right after it was written.
+
+```bash
+( set -e; cp -p "$(git rev-parse --git-path index)" '{snap}/index'; mkdir -p '{snap}/objects'; o=$(git rev-parse --git-path objects); export GIT_INDEX_FILE='{snap}/index' GIT_OBJECT_DIRECTORY='{snap}/objects' GIT_ALTERNATE_OBJECT_DIRECTORIES="$o"; git status --short --ignore-submodules=none; git write-tree; git add -A; git write-tree )
+```
+
+If it exits non-zero before the review, do not start the review until it works. If it does after the
+review, treat the round as one whose worktree changed. If anything it printed differs, throw the round
+away and treat it as a failed run. Show the user what changed, for the first ids and for the second ids:
+
+```bash
+GIT_OBJECT_DIRECTORY='{snap}/objects' GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --git-path objects)" git diff {id before} {id after}
+```
+
+Ask what to do with it before you go on, whatever Stop at says: the person may have made that edit while
+the review ran, so do not undo it yourself. Delete `{snap}` once it is no longer needed, on every outcome.
 
 **A command that exits non-zero, or prints nothing, has not reviewed anything.** It is never "zero
 must". Run it once more; if it fails or prints nothing again, follow **When no review can be run**.
+
+#### When `engine` is `agy` and there is a `command`
+
+This adds to **Running a review command** where the `command` itself starts the `agy` program. For any
+other command, only **Running a review command** applies. The built-in line (the one with `--settings`
+and its deny rules) denies MCP tools and the shell along with writing, and agy needs neither.
+
+- agy cuts stdin past about 190 KB without an error, so a review of a cut prompt looks complete. End
+  the prompt file with a line `End of prompt: {random token}`, and say at the top of the file to finish
+  the review with that token. The token appears nowhere else.
+- If the file is over 180000 bytes (`wc -c < '{prompt file}'`), do not send it on stdin. Send a second,
+  short prompt file instead: it gives the first file's absolute path, and says to read it with its file
+  tool to the last line, in as many calls as needed, follow it, and finish with the token on its last
+  line. Do not write the token in the short prompt.
+- Output without the token is a failed run, as is a non-zero exit or empty output.
 
 #### When no review can be run
 
@@ -1501,9 +1540,12 @@ and do not treat the loop as converged.
 - With Stop at `plan`, `diff` or `all`: open a `kind: "question"` gate following §gate with the reason
   in `facts`, and two choices: repair the reviewer and ask again, or review this task with your own
   agent (recommended). What reaches you is a repair of that reviewer's entry in `agents` (registered,
-  with a `selfReviewRunner` that works): choosing another reviewer applies only to workers started
-  later. Where the refusal says your worker record cannot be read, the repair is that record
-  (`.claude/adjutant-worker.json` in the worktree), not `agents`.
+  with a `selfReviewRunner` that works, or its program installed where the refusal says it is not on
+  PATH). Where `roles.selfReview` chose the reviewer, choosing another there applies only to workers
+  started later. Where `reviewEngine` chose it (nothing was chosen in `roles.selfReview` when you were
+  started), a change of `reviewEngine` also reaches your next `adj review-engine`. Where the refusal
+  says your worker record cannot be read, the repair is that record (`.claude/adjutant-worker.json` in
+  the worktree), not `agents`.
 - With Stop at `none` or `plan-only`: do not ask. Review with your own agent, and say in the diff record
   and the PR body's notes that the chosen reviewer did not run and why.
 
