@@ -191,6 +191,9 @@ function openStartDialog() {
   const sel = sessEl('start-hub');
   sel.innerHTML = hubs.map(h => `<option value="${esc(h.id)}">${esc(hubLabel(h))}</option>`).join('');
   sel.value = hubs.some(h => h.id === want) ? want : hubs[0]?.id || '';
+  // A new opening starts from the default, as its instruction starts empty.
+  sessEl('start-agent').innerHTML = '';
+  sessEl('start-agent')._filled = '';
   fillStartAgent();
   sessEl('start-instruction').value = '';
   startDlg.nameEdited = false;
@@ -198,17 +201,32 @@ function openStartDialog() {
   showDlgError('start-error', '');
   syncStartDialog();
   sessEl('start-dialog').showModal();
+  loadStartAgents();
   setTimeout(() => sessEl('start-instruction').focus(), 50);
 }
 
-/* The one agent a session can be started with is the board's answer of the moment, which another choice saved while the form is
-   open changes. Nothing the person typed is in this box. */
+/* The default is the board's answer of the moment, which another choice saved while the form is open changes; the registered
+   agents follow it. Returns the default's agent, '' when the board names none. */
 function fillStartAgent() {
   const h = (state.hubs || []).find(x => x.id === sessEl('start-hub').value);
   const agent = (h?._sessionStart || stateNow().sessionStart)?.agent || '';
   const box = sessEl('start-agent');
-  if (box.value !== agent) box.innerHTML = agent ? `<option value="${esc(agent)}">${esc(agent)}</option>` : '';
+  // With no default to show, what is there stays; the button is off meanwhile.
+  if (agent) fillAgentSelect(box, h?._base || BASE, { first: { value: agent, label: `${agent}（設定どおり）` }, prefix: START_PICKED });
   return agent;
+}
+/* What marks an option as an agent picked by name, as against the default, which may run the same program. The default's value is
+   a program's base name, which cannot hold a slash. */
+const START_PICKED = 'agent/';
+const startPicked = value => value.startsWith(START_PICKED) ? value.slice(START_PICKED.length) : '';
+function loadStartAgents() {
+  const h = (state.hubs || []).find(x => x.id === sessEl('start-hub').value);
+  loadAgentChoices(h?._base || BASE, syncStartDialog);
+}
+/* What a start of a session sends: `agent` is the configured one as ever, and a picked one has a key of its own. */
+function startBody({ instruction, hub, worktreeName }, configured, value) {
+  const chosen = startPicked(value);
+  return { instruction, hub, worktreeName, agent: chosen ? configured : value, ...(chosen ? { chosenAgent: chosen } : {}) };
 }
 
 /* Everything the dialog says that depends on the state or on what is typed; the typed values
@@ -238,10 +256,15 @@ function syncStartDialog() {
   sessEl('start-name').setAttribute('aria-invalid', String(!!problem));
 
   const agent = fillStartAgent();
+  const chosen = startPicked(String(sessEl('start-agent').value || ''));
+  const base = h?._base || BASE;
+  setText(sessEl('start-agent-note'), agentChoiceNote(base)
+    || (chosen ? 'この回だけ、選んだエージェントで起動します' : 'いま worker に設定されているエージェントで起動します'));
   const full = slotsFull();
   const slots = sessEl('start-slots');
-  // Reopened while the last request is still out: the button is off, and this says why.
-  const refused = h ? sessionStartRefusal(h) : '';
+  // Reopened while the last request is still out: the button is off, and this says why. What refuses the configured agent says
+  // nothing of one picked by name, which the server checks.
+  const refused = h && !chosen ? sessionStartRefusal(h) : '';
   const why = startDlg.busy ? '前の依頼を送信中…'
     : refused ? `worker を起動できません: ${refused}`
     : full ? `worker の枠が空いていません（稼働 ${state.workerSlots.busy} / 上限 ${state.workerSlots.max}）。どれかが終わってから依頼してください` : '';
@@ -255,7 +278,8 @@ sessEl('start-instruction').addEventListener('input', () => {
   syncStartDialog();
 });
 sessEl('start-name').addEventListener('input', () => { startDlg.nameEdited = true; syncStartDialog(); });
-sessEl('start-hub').addEventListener('change', syncStartDialog);
+sessEl('start-hub').addEventListener('change', () => { syncStartDialog(); loadStartAgents(); });
+sessEl('start-agent').addEventListener('change', syncStartDialog);
 sessEl('start-instruction').addEventListener('keydown', e => {
   if (!isConfirmKey(e)) return;
   e.preventDefault();
@@ -279,7 +303,7 @@ async function submitStart(e) {
   try {
     const data = await api('/api/sessions', {
       method: 'POST',
-      body: JSON.stringify({ instruction, hub, worktreeName, agent: sessEl('start-agent').value }),
+      body: JSON.stringify(startBody({ instruction, hub, worktreeName }, fillStartAgent(), sessEl('start-agent').value)),
     });
     // A request that got here is in the hub's inbox, whether or not the hub could be started:
     // the dialog is done, and the card in the hub's panel carries what is left to do.

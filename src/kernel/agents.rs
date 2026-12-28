@@ -12,7 +12,7 @@ mod capabilities;
 pub use builtin::*;
 pub use capabilities::*;
 
-use crate::kernel::config::{RoleKey, Roles, Settings};
+use crate::kernel::config::{RoleChoice, RoleKey, RoleSource, Roles, Settings};
 use crate::kernel::runner::{self, AgentCommand};
 
 /// The agent used when nothing chooses one.
@@ -123,6 +123,23 @@ pub fn role_agent(settings: &Settings, role: Role) -> &str {
         .roles
         .get(role.key())
         .map_or(DEFAULT_AGENT, |choice| choice.name.as_str())
+}
+
+/// `settings` with the worker's agent replaced by `name`, for one start someone named it for.
+/// From here it is a choice like one made through `roles`, so the start, what the session keeps
+/// and what reopens it all go by the name. `name` has to be a key of `agents`.
+pub fn with_worker_agent(settings: &Settings, name: &str) -> Result<Settings, String> {
+    if let Some(why) = role_agent_refusal(settings, RoleKey::Worker, name) {
+        return Err(why);
+    }
+    let mut settings = settings.clone();
+    settings.roles.worker = Some(RoleChoice {
+        name: name.to_string(),
+        source: RoleSource::Start,
+        set_aside: Vec::new(),
+        unusable: None,
+    });
+    Ok(settings)
 }
 
 /// Why the agent `name` cannot do `role`, or `None` when it can.

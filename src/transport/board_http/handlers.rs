@@ -33,7 +33,15 @@ pub(super) fn create_task(server: &Server, body: &[u8]) -> Result<Value, String>
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let new = crate::task::NewTask::from_json(&input)?;
-    let created = crate::task::create(&server.ctx, new, hand_over)?;
+    // A named agent is checked against the config as it is now, not as the server started.
+    let fresh = match new.agent {
+        Some(_) => Some(crate::registry::context_at(
+            server.ctx.repo.clone(),
+            server.ctx.state.clone(),
+        )?),
+        None => None,
+    };
+    let created = crate::task::create(fresh.as_ref().unwrap_or(&server.ctx), new, hand_over)?;
     let warnings = crate::transport::wording::create_warnings_json(&created.warnings);
     Ok(json!({
         "task": created.task,

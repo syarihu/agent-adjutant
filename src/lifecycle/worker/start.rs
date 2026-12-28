@@ -4,6 +4,7 @@ use crate::infra::paths::exe_path;
 use crate::infra::terminal::SpawnRequest;
 use crate::kernel::agents::{self, Role};
 use crate::kernel::config::{self, Settings};
+use crate::kernel::runner::AgentCommand;
 use crate::kernel::{identity, runner};
 use crate::lifecycle::{forwarded_env, title_command};
 use crate::registry::Context;
@@ -25,6 +26,12 @@ pub struct StartRequest {
     pub repo: Option<String>,
     /// The model the worker's agent runs on.
     pub model: Option<String>,
+    /// The agent `--agent` named for this start; `None` for the one on `task`'s record, or
+    /// what is configured.
+    pub agent: Option<String>,
+    /// The caller has read the task's record itself: `agent` is what it names, `None` included,
+    /// and the record is not asked again.
+    pub agent_from_record: bool,
     /// Set when this start is the hub handing `task` over, to be shown in the board's chat view.
     pub hand_over: Option<HandOver>,
 }
@@ -40,9 +47,13 @@ pub struct HandedOver {
     pub started: Started,
     /// Why the hand-over is not in the chat view's log, though the worker was started.
     pub log_warning: Option<String>,
+    /// The agent command a fresh start or one from the saved state is for, so that what is
+    /// checked afterwards is about it; `None` for a resume.
+    pub command: Option<AgentCommand>,
 }
 
-/// `start_and_hand_over` for a start that hands nothing over.
+/// `start_and_hand_over` without what it says beside the start.
+#[cfg(test)]
 pub fn start(ctx: &Context, request: &StartRequest, dry_run: bool) -> Result<Started, String> {
     Ok(start_and_hand_over(ctx, request, dry_run)?.started)
 }
@@ -59,8 +70,31 @@ pub fn start_and_hand_over(
     request: &StartRequest,
     dry_run: bool,
 ) -> Result<HandedOver, String> {
+    let task_id = request.task.as_deref();
+    let asked = named(request.agent.as_deref());
+    // Read for the title, and for the agent when the request names none.
+    let record = match task_id {
+        Some(id) if request.title.is_empty() || (asked.is_none() && !request.agent_from_record) => {
+            match crate::task::get(&ctx.state, &ctx.repo.slug, id) {
+                Ok(record) => Some(record),
+                // With a title of its own the start never needed the record to exist.
+                Err(why) if !request.title.is_empty() && why.starts_with("no such task") => None,
+                Err(why) => return Err(why),
+            }
+        }
+        _ => None,
+    };
+    let recorded = named(record.as_ref().and_then(|record| record.agent.as_deref()));
+    let from_record = request.agent_from_record || asked.is_none();
+    let agent = match request.agent_from_record {
+        true => asked,
+        false => asked.or(recorded),
+    };
     // Before anything: a choice that cannot be started leaves no slot and no tab behind.
-    let settings = settings_of_child(ctx, request)?;
+    let mut settings = settings_of_child(ctx, request)?;
+    if let Some(agent) = agent {
+        settings = Cow::Owned(agents::with_worker_agent(&settings, agent)?);
+    }
     agents::worker_start_refusal(&settings)?;
     // A blank model means none was chosen: nothing is checked or forwarded.
     let model = request.model.as_deref().filter(|m| !m.trim().is_empty());
@@ -76,18 +110,14 @@ pub fn start_and_hand_over(
         .prompt
         .as_deref()
         .unwrap_or(runner::WORKER_STARTUP_PROMPT);
-    let task_id = request.task.as_deref();
     // Named after the task's record rather than a title typed on the command line. The title
     // comes from an issue or a report, and quoted into the hub's shell it could close the
     // quote; the record's id is one this tool generated.
-    let from_record;
-    let title = match task_id {
-        Some(id) if request.title.is_empty() => {
-            from_record = crate::task::get(&ctx.state, &ctx.repo.slug, id)?.title;
-            from_record.as_str()
-        }
+    let title = match &record {
+        Some(record) if request.title.is_empty() => record.title.as_str(),
         _ => request.title.as_str(),
     };
+    let command = Some(agents::default_command(&settings, Role::Worker));
     // Asked here and not left to the spawn, because marking the slot writes into the
     // worktree and would create the very directory the spawn checks for — a mistyped path
     // would then open a tab in an empty directory outside any repository.
@@ -98,6 +128,7 @@ pub fn start_and_hand_over(
         return Ok(HandedOver {
             started: Started::Full(refusal),
             log_warning: None,
+            command,
         });
     }
     // The tab runs `adjutant worker`, not the agent directly. The agent is started by a
@@ -135,6 +166,12 @@ pub fn start_and_hand_over(
     }
     if let Some(m) = model {
         parts.push(format!("--model={m}"));
+    }
+    if let Some(agent) = agent {
+        parts.push(format!("--agent={agent}"));
+        if from_record {
+            parts.push("--agent-from-record".to_string());
+        }
     }
     let name_it = title_command(&ctx.settings, title);
     let to_use = super::start_from_checkpoint::checkpoint_to_use(
@@ -176,7 +213,13 @@ pub fn start_and_hand_over(
     Ok(HandedOver {
         started: Started::Opened(opened.done, unmarked),
         log_warning,
+        command,
     })
+}
+
+/// A name as given: blank is none.
+pub(super) fn named(agent: Option<&str>) -> Option<&str> {
+    agent.map(str::trim).filter(|agent| !agent.is_empty())
 }
 
 /// The settings the `adj worker` in the tab will read, for what is refused before the tab opens.

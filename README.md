@@ -206,13 +206,13 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 | --- | --- |
 | `adj hub [--tab] [--resume\|--new]` | Start the hub for this repository (`--resume` restores previous session, `--tab` opens in a new tab) |
 | `adj hub-note write\|show\|ack` | What a hub hands to the hub that starts after it on a new conversation: `write` saves it (JSON on stdin; `--request <id>` as the board's message gives it), `show` prints it, `ack --written-at <time>` files it once read. The board's 「引き継いでリセット」 asks for it and restarts the hub; with no request, or outside tmux, `write` prints how to start again |
-| `adj work --worktree … (--title … \| --task <id> \| --resume \| --from-checkpoint)` | Spawn a new tab/window and launch a worker in that worktree; `--from-checkpoint` starts a new conversation from the state the last session saved |
+| `adj work --worktree … (--title … \| --task <id> \| --resume \| --from-checkpoint)` | Spawn a new tab/window and launch a worker in that worktree; `--agent <name>` picks a registered agent for this start; `--from-checkpoint` starts a new conversation from the state the last session saved |
 | `adj worker --worktree … [--resume]` | Run the worker process inside a worktree (called internally by `work`) |
 | `adj server start\|stop\|status\|restart` | Manage the resident multi-repository dashboard server. `start` and `restart` check tmux, `gh` and its login, the MCP registration and the config first (a missing tmux with the tmux backend, or a config that does not parse, stops them); `status` prints the check list |
 | `adj focus [--worktree …]` | Raise the terminal tab for the hub or a worker |
 | `adj phase [--set …]` | View or update the worker's current progress phase |
 | `adj gate open\|list\|show\|answer\|close` | Manage structured human review gates |
-| `adj task add\|list\|show\|update\|refresh\|park\|unpark` | Manage task records and synchronize state with GitHub Issues/PRs |
+| `adj task add\|list\|show\|update\|refresh\|park\|unpark` | Manage task records and synchronize state with GitHub Issues/PRs; `--agent <name>` picks the agent of one task |
 | `adj task start --id <id> [--worktree …]` | Start a task's worker and keep its record in step: fresh, resumed or from the saved state, as the record says. Exit 0 started, 3 no free slot (queued with a note), 1 could not start or refused |
 | `adj task checkpoint --id <id>` | Worker only, after the board asked for it: write the state to carry on from into the task record (JSON on stdin), before the board closes the session |
 | `adj pr check-base --pr <n>` | Move a worker's PR to the brief's Base branch when its base differs; exits 1 with the reason when it cannot |

@@ -962,8 +962,23 @@ function openForm() {
   }
   formParent = null;
   document.getElementById('f-parent').hidden = true;
+  drawFormAgent();
+  loadAgentChoices(formBase(), drawFormAgent);
   document.getElementById('form').showModal();
 }
+/* The board the new-task form sends to, and the agents it offers for that board. */
+function formBase() {
+  return noBoard() ? `/b/${document.querySelector('#f-board select').value}` : BASE;
+}
+function drawFormAgent() {
+  const base = formBase();
+  fillAgentSelect(document.querySelector('#form select[name="agent"]'), base);
+  document.getElementById('f-agent-note').textContent = agentChoiceNote(base);
+}
+document.querySelector('#f-board select').addEventListener('change', () => {
+  drawFormAgent();
+  loadAgentChoices(formBase(), drawFormAgent);
+});
 /* The new-task form for a child of the parent at `parentUrl`, shown read-only and sent with the
    request. `slug` is the board the parent's task is on, which 「すべて」 would otherwise ask about. */
 function openChildForm(parentUrl, slug) {
@@ -978,7 +993,11 @@ function openChildForm(parentUrl, slug) {
   shown.textContent = `親タスク: ${parentUrl}`;
   shown.hidden = false;
   const board = form.querySelector('#f-board select');
-  if (slug && board && [...board.options].some(o => o.value === slug)) board.value = slug;
+  if (slug && board && [...board.options].some(o => o.value === slug)) {
+    board.value = slug;
+    drawFormAgent();
+    loadAgentChoices(formBase(), drawFormAgent);
+  }
 }
 
 async function submitForm(e) {
@@ -988,6 +1007,7 @@ async function submitForm(e) {
   // Only the person's words: the hub reads what is in them and confirms on a gate before it starts.
   const body = { body: bodyText, status, needsReading: true };
   if (formParent) body.parent = formParent;
+  if (f.get('agent')) body.agent = f.get('agent');
   const line = 'adj task add --needs-reading --body -' + (status === 'queued' ? ' --queue' : '');
   if (noBoard() && !f.get('board')) return note('adj task add', true, '作り先のボードを選んでください');
   try {

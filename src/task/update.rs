@@ -73,6 +73,9 @@ pub fn update_choosing_status(
 ) -> Result<Updated, String> {
     // Before the lock, so a refusal takes nothing.
     patch.check()?;
+    if let Some(Some(agent)) = &patch.agent {
+        create::check_agent(ctx, agent)?;
+    }
     // Read before the lock too: it asks git. An undo restores the marker it carries instead.
     let takeover = match (&patch.worktree, &patch.taken_over) {
         (Some(Some(worktree)), None) => taken_over::read(&create::resolved_worktree(worktree))?,
@@ -130,6 +133,9 @@ pub fn update_choosing_status(
             return Err(taken_over::TAKEN_OVER_JULES.to_string());
         }
         task.executor = executor;
+    }
+    if let Some(agent) = &patch.agent {
+        task.agent.clone_from(agent);
     }
     if let Some(kind) = patch.kind {
         task.kind = kind;

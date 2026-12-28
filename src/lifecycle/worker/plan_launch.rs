@@ -18,6 +18,10 @@ pub struct WorkerRequest {
     pub prompt: Option<String>,
     pub resume: bool,
     pub model: Option<String>,
+    /// The agent of a fresh start; `None` for what is configured. Refused with `resume`.
+    pub agent: Option<String>,
+    /// `agent` was taken from the task's record rather than asked for with `--agent`.
+    pub agent_from_record: bool,
 }
 
 /// What starting the worker came to.
@@ -74,6 +78,10 @@ fn plan(request: &WorkerRequest, agent: Option<&str>) -> Result<Planned, String>
     if let Some(m) = requested {
         runner::check_model(m)?;
     }
+    let asked = super::start::named(request.agent.as_deref());
+    if asked.is_some() && request.resume {
+        return Err("a resume stays on the agent its session was started on".to_string());
+    }
     let worktree = worker_worktree(request.worktree.as_deref())?;
     let resumed = match request.resume {
         true => Some(saved_worker_session(&worktree)?),
@@ -91,7 +99,7 @@ fn plan(request: &WorkerRequest, agent: Option<&str>) -> Result<Planned, String>
     // remembers — ahead of `ADJUTANT_HUB`, because the tab someone types `--resume` into
     // may have inherited that from a different hub entirely. Only an explicit `--hub`
     // outranks it.
-    let ctx = match &resumed {
+    let mut ctx = match &resumed {
         Some(saved) => {
             let told = request
                 .hub
@@ -137,6 +145,9 @@ fn plan(request: &WorkerRequest, agent: Option<&str>) -> Result<Planned, String>
             (command, name.map(str::to_string))
         }
         None => {
+            if let Some(agent) = asked {
+                ctx.settings = agents::with_worker_agent(&ctx.settings, agent)?;
+            }
             agents::worker_start_refusal(&ctx.settings)?;
             let agent = agent.unwrap_or_else(|| agents::role_agent(&ctx.settings, Role::Worker));
             let command = agents::start_command(&ctx.settings, Role::Worker, agent)?;
@@ -195,6 +206,12 @@ fn plan(request: &WorkerRequest, agent: Option<&str>) -> Result<Planned, String>
             .settings
             .roles
             .names(&[RoleKey::Worker, RoleKey::SelfReview]),
+    };
+    started_on.one_off_agent = match &resumed {
+        Some(saved) => saved.one_off_agent().map(str::to_string),
+        None => asked
+            .filter(|_| !request.agent_from_record)
+            .map(str::to_string),
     };
     let prompt = started_on.launch_prompt(prompt.unwrap_or(if resumed.is_some() {
         runner::WORKER_RESUME_PROMPT

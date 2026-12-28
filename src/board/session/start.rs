@@ -1,5 +1,5 @@
 use crate::board::{Server, SessionRequest, settings_now};
-use crate::kernel::agents::{Role, default_command};
+use crate::kernel::agents::{Role, default_command, with_worker_agent, worker_start_refusal};
 use crate::lifecycle::hub::{HubStart, TabOutcome, hub_startable, start_hub};
 use crate::mail::{self, DeliveryOutcome, Message, RepoHub};
 use crate::registry::{self, Context};
@@ -96,6 +96,8 @@ pub fn inbox_name(delivered: &DeliveryOutcome) -> Option<String> {
 pub struct StartSession {
     pub instruction: String,
     pub agent: Option<String>,
+    /// The agent the person picked, by its name in `agents`.
+    pub chosen_agent: Option<String>,
     pub worktree_name: Option<String>,
     pub hub: Option<String>,
 }
@@ -119,10 +121,17 @@ pub struct SessionAsked {
 pub fn start(server: &Server, request: StartSession) -> Result<SessionAsked, String> {
     let settings = settings_now(server);
     // Before the hub is asked: what the worker cannot be started with is said to the person
-    // here, not found out by the hub.
-    crate::kernel::agents::worker_start_refusal(&settings)?;
+    // here, not found out by the hub. A picked agent is what has to be startable then, whatever
+    // the configured one can do.
+    match &request.chosen_agent {
+        Some(name) => worker_start_refusal(&with_worker_agent(&settings, name)?)?,
+        None => worker_start_refusal(&settings)?,
+    }
     let configured = default_command(&settings, Role::Worker).program();
-    let agent = request.agent.as_deref().unwrap_or(&configured);
+    let agent = match request.chosen_agent {
+        Some(_) => &configured,
+        None => request.agent.as_deref().unwrap_or(&configured),
+    };
     if agent != configured {
         return Err(format!(
             "only {configured} can be started: it is the agent the worker runner is set to"
@@ -154,6 +163,7 @@ pub fn start(server: &Server, request: StartSession) -> Result<SessionAsked, Str
     let (hub, ctx) = hub_context(server, request.hub.as_deref(), settings)?;
     let session = SessionRequest {
         agent: agent.to_string(),
+        chosen_agent: request.chosen_agent,
         worktree_name: name.clone(),
         instruction: request.instruction,
     };
@@ -234,11 +244,26 @@ mod tests {
         let request = StartSession {
             instruction: "look at it".to_string(),
             agent: None,
+            chosen_agent: None,
             worktree_name: None,
             hub: None,
         };
         let why = start(&server, request).err().unwrap();
         assert!(why.contains("nope"), "{why}");
         assert!(!sandbox.state().join("inbox").exists());
+
+        // A picked agent is not held to what refuses the configured one, and goes on a line of
+        // its own.
+        let picked = |name: &str| StartSession {
+            instruction: "look at it".to_string(),
+            agent: None,
+            chosen_agent: Some(name.to_string()),
+            worktree_name: None,
+            hub: None,
+        };
+        assert!(start(&server, picked("nobody")).is_err());
+        let asked = start(&server, picked("agy")).unwrap();
+        let sent = std::fs::read_to_string(&asked.delivered.path).unwrap();
+        assert!(sent.contains("## Chosen agent  agy\n"), "{sent}");
     }
 }

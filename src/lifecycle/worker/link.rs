@@ -20,7 +20,7 @@ pub enum LinkTo {
     Existing(String),
     /// A task made for this link. Its status and worktree are the link's to decide, whatever
     /// the caller set.
-    New(NewTask),
+    New(Box<NewTask>),
 }
 
 /// What a link came to.
@@ -114,7 +114,7 @@ pub fn link(ctx: &Context, worktree: &Path, request: LinkRequest) -> Result<Link
     let mut done = Vec::new();
     let written = match request.to {
         LinkTo::Existing(id) => take(ctx, &path, held.as_deref(), &id, &mut done)?,
-        LinkTo::New(new) => make(ctx, &path, held.as_deref(), new, &mut done)?,
+        LinkTo::New(new) => make(ctx, &path, held.as_deref(), *new, &mut done)?,
     };
 
     let Written {

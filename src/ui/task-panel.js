@@ -918,7 +918,7 @@ function hubDetailHtml(h, s, opts = {}) {
   // Starting a session with no task, or a parent task's hub, asks this page's board: not another one's, nor one this server
   // does not serve.
   const away = hubAway(h);
-  const startOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().sessionStart?.agent ? '起動するエージェントが分かりません' : sessionStartRefusal(h));
+  const startOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().sessionStart?.agent ? '起動するエージェントが分かりません' : '');
   const parentOff = !stateNow().resident ? 'resident サーバーのボードからだけ使えます' : away || (!stateNow().hubStart?.available ? NO_START : '');
   const addBtn = (act, icon, label, off, title) =>
     `<button type="button" class="btn-m3-tonal" data-tp-hub="${act}"${off ? ' disabled' : ''} title="${esc(off || title)}"><span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">${icon}</span><span>${label}</span></button>`;

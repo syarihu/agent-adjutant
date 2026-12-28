@@ -270,8 +270,9 @@ test('a session form left open takes the agent the board answers with now, and k
   // A select keeps the value of the option it was filled with.
   const element = () => ({ value: '', set innerHTML(html) { this.value = (html.match(/value="([^"]*)"/) || [])[1] || ''; this.filled = (this.filled || 0) + 1; } });
   const state = { hubs: [{ id: 'hub' }], sessionStart: { agent: 'claude' } };
-  const ctx = vm.createContext({ state, stateNow: () => state, sessEl: id => (els[id] ||= element()), esc: s => s });
-  vm.runInContext(cut(start, /^function fillStartAgent[\s\S]*?^}/m), ctx);
+  const ctx = vm.createContext({ state, stateNow: () => state, sessEl: id => (els[id] ||= element()), esc: s => s, BASE: '' });
+  vm.runInContext(read('agent-choice.js'), ctx);
+  vm.runInContext([cut(start, /^const START_PICKED = [^\n]*;/m), cut(start, /^function fillStartAgent[\s\S]*?^}/m)].join('\n'), ctx);
   els['start-hub'] = { value: 'hub' };
   els['start-instruction'] = { value: 'half typed' };
   ctx.fillStartAgent();

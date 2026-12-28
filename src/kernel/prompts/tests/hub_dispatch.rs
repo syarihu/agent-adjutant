@@ -606,3 +606,24 @@ fn a_board_item_is_never_selected_by_project_number_alone() {
         assert!(sources.contains(needle), "lacks {needle}: {sources}");
     }
 }
+
+/// The name a person gives goes on a command line, so both places that put it there say what it
+/// has to be, and the choice of a session is read from its own line only.
+#[test]
+fn an_agent_is_passed_only_when_named_and_registered() {
+    for section in ["task-record", "session-request"] {
+        let text = part("adj-hub", section);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains("key of `settings.agents`"), "{text}");
+        assert!(text.contains("--agent '{"), "{text}");
+    }
+    let session = part("adj-hub", "session-request");
+    assert!(session.contains("`## Chosen agent`"), "{session}");
+    assert!(session.contains("`## Agent` is not a choice"), "{session}");
+    assert!(session.contains("`## Chosen agent` wins"), "{session}");
+    // The other places a person can name one after the record is there.
+    for section in ["jules-to-worker", "gate-answer", "request-start"] {
+        let text = part("adj-hub", section);
+        assert!(text.contains("--agent"), "{text}");
+    }
+}

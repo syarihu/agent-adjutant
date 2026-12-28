@@ -18,6 +18,7 @@ impl Task {
             done_when,
             stop_at: StopAt::default(),
             executor: Executor::default(),
+            agent: None,
             base: None,
             parent: None,
             after: Vec::new(),
@@ -2546,6 +2547,7 @@ fn a_patch_with_a_value_the_hub_could_not_quote_is_refused_before_any_write() {
             ..TaskPatch::default()
         },
         TaskPatch {
+            agent: None,
             base: Some(Some("main'; id".to_string())),
             ..TaskPatch::default()
         },

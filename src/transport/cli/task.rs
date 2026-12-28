@@ -39,6 +39,7 @@ pub fn add(args: &TaskAddArgs) -> Result<(), String> {
         },
         executor: task::Executor::parse(&args.executor)
             .ok_or_else(|| format!("no such executor: {} (worker or jules)", args.executor))?,
+        agent: args.agent.clone(),
         issue_url: args.issue_url.clone(),
         base: args.base.clone(),
         parent: args.parent.clone(),
@@ -164,6 +165,10 @@ pub fn update_cmd(args: &TaskUpdateArgs) -> Result<(), String> {
                 task::Executor::parse(s).ok_or(format!("no such executor: {s} (worker or jules)"))
             })
             .transpose()?,
+        agent: args
+            .agent
+            .as_deref()
+            .map(|v| Some(v.trim().to_string()).filter(|v| !v.is_empty())),
         kind: word(args.kind.as_deref())
             .map(task::Kind::parse)
             .transpose()?,

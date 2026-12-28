@@ -1,14 +1,14 @@
 use super::args::{FocusArgs, PhaseArgs, SpawnArgs, WorkArgs, WorkerArgs};
 use super::*;
 use crate::board::check_agents;
-use crate::kernel::agents::{Role, default_command};
+use crate::kernel::agents::Role;
 use crate::kernel::config::Settings;
 use crate::kernel::runner::AgentCommand;
 use crate::lifecycle::resume_command_for;
 use crate::lifecycle::worker::{
-    HandOver, Planned, SessionNote, StartRequest, Started, WorkerRequest, exec_launch,
-    focus_worker, plan_launch, register_launch, resume_worker, saved_worker_session,
-    start_and_hand_over, start_from_checkpoint, unused_checkpoint, worker_worktree,
+    HandOver, Planned, SessionNote, StartRequest, Started, WorkerRequest, checkpoint_start,
+    exec_launch, focus_worker, plan_launch, register_launch, resume_worker, saved_worker_session,
+    start_and_hand_over, unused_checkpoint, worker_worktree,
 };
 use crate::lifecycle::{Hooks, title_command};
 use crate::transport::wording::agent_start_lines;
@@ -76,6 +76,8 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
         prompt: args.prompt.clone(),
         repo: args.repo.clone(),
         model: args.model.clone(),
+        agent: args.agent.clone(),
+        agent_from_record: false,
     };
     let handed = start_and_hand_over(&ctx, &request, args.dry_run)?;
     if let Some(why) = &handed.log_warning {
@@ -90,8 +92,9 @@ pub fn work(args: &WorkArgs) -> Result<i32, String> {
             print_performed(&done, args.dry_run);
             say_unwatched(&ctx, args.dry_run);
             say_unmarked(unmarked.as_ref());
-            let command = default_command(&ctx.settings, Role::Worker);
-            say_agent_problems(&ctx.settings, Role::Worker, command, args.dry_run);
+            if let Some(command) = handed.command {
+                say_agent_problems(&ctx.settings, Role::Worker, command, args.dry_run);
+            }
             Ok(0)
         }
     }
@@ -166,7 +169,8 @@ fn work_from_checkpoint(
 ) -> Result<i32, String> {
     let saved = saved_worker_session(&worker_worktree(Some(worktree))?)?;
     let ctx = registry::context_of(identity::resolve(repo_arg, saved.hub.as_deref())?)?;
-    match start_from_checkpoint(&ctx, worktree, dry_run)? {
+    let handed = checkpoint_start(&ctx, worktree, dry_run)?;
+    match handed.started {
         Started::Full(refusal) => {
             eprintln!("adjutant: {refusal}");
             Ok(WORKER_LIMIT_EXIT)
@@ -175,8 +179,9 @@ fn work_from_checkpoint(
             print_performed(&done, dry_run);
             say_unwatched(&ctx, dry_run);
             say_unmarked(unmarked.as_ref());
-            let command = default_command(&ctx.settings, Role::Worker);
-            say_agent_problems(&ctx.settings, Role::Worker, command, dry_run);
+            if let Some(command) = handed.command {
+                say_agent_problems(&ctx.settings, Role::Worker, command, dry_run);
+            }
             Ok(0)
         }
     }
@@ -298,6 +303,8 @@ pub fn worker(args: &WorkerArgs) -> Result<(), String> {
         prompt: args.prompt.clone(),
         resume: args.resume,
         model: args.model.clone(),
+        agent: args.agent.clone(),
+        agent_from_record: args.agent_from_record,
     };
     // Resolved here as well, so a failure below can give the slot back. A worktree that cannot
     // be resolved is a refusal before anything was marked.

@@ -68,16 +68,21 @@ test('Ctrl or ⌘ with Enter sends, a plain Enter does not, and an IME\'s Enter 
   assert.strictEqual(send({ key: 'Enter', metaKey: true, keyCode: 229 }), false);
 });
 
+test('a picked agent goes with the request, and the default adds no key', () => {
+  assert.strictEqual(run('JSON.stringify(requestBody("do it", "queued", null, ""))'), '{"body":"do it","status":"queued","needsReading":true}');
+  assert.strictEqual(run('JSON.stringify(requestBody("do it", "queued", null, "agy"))'), '{"body":"do it","status":"queued","needsReading":true,"agent":"agy"}');
+});
+
 /* ── a send that outlives its dialog ── */
 
 const sendCtx = vm.createContext({});
 vm.runInContext([
-  cut(/^const requestBody = [^\n]*;/m), cut(/^let requestBusy = false;/m), cut(/^let requestDraft = '';/m), cut(/^let requestParent = null;/m),
+  cut(/^const requestBody = [^\n]*;/m), cut(/^let requestBusy = false;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m),
   cut(/^async function requestSend[\s\S]*?^}/m),
 ].join('\n'), sendCtx);
 const fakeLayer = (text, hub = 'w') => {
-  const el = { text: { value: text }, hub: { value: hub }, error: { textContent: '' }, buttons: [{ dataset: { reqSend: 'queued' }, disabled: false }] };
-  return { el, querySelector: sel => ({ '[data-req-text]': el.text, '[data-req-hub]': el.hub, '[data-req-error]': el.error })[sel], querySelectorAll: () => el.buttons };
+  const el = { text: { value: text }, hub: { value: hub }, agent: { value: '' }, error: { textContent: '' }, buttons: [{ dataset: { reqSend: 'queued' }, disabled: false }] };
+  return { el, querySelector: sel => ({ '[data-req-text]': el.text, '[data-req-hub]': el.hub, '[data-req-agent]': el.agent, '[data-req-error]': el.error })[sel], querySelectorAll: () => el.buttons };
 };
 function sendSetup() {
   const w = { current: null, closed: 0, notes: [], pending: null };
@@ -86,7 +91,7 @@ function sendSetup() {
     boardApi: () => new Promise((ok, no) => { w.pending = { ok, no }; }),
     note: (...a) => w.notes.push(a), handedNote: () => '', refreshWork: () => {}, refresh: () => {},
   });
-  vm.runInContext('requestBusy = false; requestDraft = ""; requestParent = null;', sendCtx);
+  vm.runInContext('requestBusy = false; requestDraft = ""; requestAgent = ""; requestParent = null;', sendCtx);
   return w;
 }
 const draft = () => vm.runInContext('requestDraft', sendCtx);
@@ -123,6 +128,54 @@ test('a send that finishes after the dialog was closed and opened again leaves t
   w2.pending.ok({});
   await done2;
   assert.strictEqual(reopened.el.text.value, '');
+  // And so does the agent picked for it, which the next request would be sent with.
+  const w3 = sendSetup();
+  vm.runInContext('requestAgent = "agy"', sendCtx);
+  w3.current = fakeLayer('do it');
+  w3.current.el.agent.value = 'agy';
+  const done3 = sendCtx.requestSend('queued');
+  const third = w3.current = fakeLayer('do it');
+  third.el.agent.value = 'agy';
+  w3.pending.ok({});
+  await done3;
+  assert.strictEqual(third.el.text.value, '');
+  assert.strictEqual(third.el.agent.value, '');
+});
+
+test('a draft whose agent was changed while the same text was being sent is kept', async () => {
+  const w = sendSetup();
+  const first = w.current = fakeLayer('do it');
+  first.el.agent.value = 'agy';
+  const done = sendCtx.requestSend('queued');
+  // Closed, opened again, another agent picked, and closed.
+  vm.runInContext('requestDraft = "do it"; requestAgent = "codex"', sendCtx);
+  w.current = null;
+  w.pending.ok({});
+  await done;
+  assert.strictEqual(draft(), 'do it');
+  assert.strictEqual(vm.runInContext('requestAgent', sendCtx), 'codex');
+});
+
+test('a send that finishes leaves a reopened dialog whose text, agent or parent is another alone', async () => {
+  const reopen = async (text, agent, parent) => {
+    const w = sendSetup();
+    w.current = fakeLayer('do it');
+    w.current.el.agent.value = 'agy';
+    const done = sendCtx.requestSend('queued');
+    vm.runInContext('requestDraft = "do it"; requestAgent = "agy"', sendCtx);
+    sendCtx.nextParent = parent;
+    vm.runInContext('requestParent = nextParent', sendCtx);
+    const again = w.current = fakeLayer(text);
+    again.el.agent.value = agent;
+    w.pending.ok({});
+    await done;
+    assert.strictEqual(draft(), '');
+    return [again.el.text.value, again.el.agent.value];
+  };
+  assert.deepStrictEqual(await reopen('do it, please', 'agy', null), ['do it, please', 'agy']);
+  assert.deepStrictEqual(await reopen('do it', 'codex', null), ['do it', 'codex']);
+  assert.deepStrictEqual(await reopen('do it', 'agy', 'https://x/1'), ['do it', 'agy']);
+  assert.deepStrictEqual(await reopen('do it', 'agy', null), ['', '']);
 });
 
 test('a send that fails after its dialog was replaced says so in a note and not in the new dialog', async () => {

@@ -309,6 +309,8 @@ fn a_worker_launched_where_no_board_is_known_is_not_named_so_the_sweep_has_nothi
         prompt: None,
         resume: true,
         model: None,
+        agent: None,
+        agent_from_record: false,
     }) else {
         panic!("expected planned launch");
     };
@@ -416,6 +418,8 @@ fn a_worker_started_before_its_board_is_registered_is_named_once_the_board_is_kn
         prompt: None,
         resume: false,
         model: None,
+        agent: None,
+        agent_from_record: false,
     }) else {
         panic!("expected planned launch");
     };
@@ -461,6 +465,8 @@ fn resuming_a_named_taskless_worker_on_a_task_moves_its_name_to_the_task() {
         prompt: None,
         resume: true,
         model: None,
+        agent: None,
+        agent_from_record: false,
     }) else {
         panic!("expected planned launch");
     };

@@ -353,6 +353,10 @@ pub struct WaitingChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRequest {
     pub agent: String,
+    /// The agent the person picked for this session, by its name in `agents`; `None` for what
+    /// is configured. A line of its own, since `## Agent` has always carried a program's name
+    /// that nobody chose.
+    pub chosen_agent: Option<String>,
     pub worktree_name: String,
     pub instruction: String,
 }
@@ -362,8 +366,12 @@ impl SessionRequest {
     /// uses so the hub reads both the same way. The instruction comes last and verbatim: it is
     /// free text, and anything after it would read as part of it.
     pub fn render_request(&self) -> String {
+        let chosen = match &self.chosen_agent {
+            Some(name) => format!("## Chosen agent  {name}\n"),
+            None => String::new(),
+        };
         format!(
-            "## Session       no task\n## Agent         {}\n## Worktree name {}\n## Instruction\n{}\n",
+            "## Session       no task\n## Agent         {}\n{chosen}## Worktree name {}\n## Instruction\n{}\n",
             self.agent,
             self.worktree_name,
             // `-` for none, as the other lines of a request say it: the hub starts the worker
@@ -691,6 +699,7 @@ mod tests {
     fn a_session_request_renders_its_fields_and_the_instruction_verbatim() {
         let request = SessionRequest {
             agent: "claude".to_string(),
+            chosen_agent: None,
             worktree_name: "try-retry".to_string(),
             instruction: "## not a header\n  keep 'quotes' and $vars\n".to_string(),
         };
@@ -704,5 +713,14 @@ mod tests {
             ..request
         };
         assert!(none.render_request().ends_with("## Instruction\n-\n"));
+        let chosen = SessionRequest {
+            chosen_agent: Some("agy".to_string()),
+            ..none
+        };
+        assert!(
+            chosen
+                .render_request()
+                .contains("## Agent         claude\n## Chosen agent  agy\n## Worktree name")
+        );
     }
 }

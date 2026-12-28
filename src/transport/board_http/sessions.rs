@@ -301,6 +301,7 @@ pub(super) fn start_session(server: &Server, body: &[u8]) -> Result<Value, Strin
     let request = StartSession {
         instruction: instruction.to_string(),
         agent: text(&input, "agent")?.map(str::to_string),
+        chosen_agent: text(&input, "chosenAgent")?.map(str::to_string),
         worktree_name: text(&input, "worktreeName")?.map(str::to_string),
         hub: text(&input, "hub")?.map(str::to_string),
     };
@@ -345,7 +346,7 @@ pub(super) fn link_session(server: &Server, id: &str, body: &[u8]) -> Result<Val
             fields.remove("worktreeName");
             fields.remove("status");
             fields.remove("worktree");
-            LinkTo::New(NewTask::from_json(&Value::Object(fields))?)
+            LinkTo::New(Box::new(NewTask::from_json(&Value::Object(fields))?))
         }
         (None, None) => return Err("a task or a newTask is required".to_string()),
     };

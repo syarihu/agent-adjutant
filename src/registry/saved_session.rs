@@ -149,6 +149,7 @@ pub fn prepare_joined_worker_session(
                 saved.other.insert("agent".to_string(), json!(agent));
                 // Another program than the one the name was started as.
                 saved.other.remove("agentName");
+                saved.other.remove("oneOffAgent");
                 rewrite_worker_session(
                     worktree,
                     &saved,
@@ -172,6 +173,9 @@ pub fn prepare_joined_worker_session(
             && let Some(name) = record.agent_name()
         {
             fields.insert("agentName".to_string(), json!(name));
+            if let Some(one_off) = record.other.get("oneOffAgent") {
+                fields.insert("oneOffAgent".to_string(), one_off.clone());
+            }
         }
         if let Some(runner) = record.runner() {
             fields.insert("runner".to_string(), json!(runner));

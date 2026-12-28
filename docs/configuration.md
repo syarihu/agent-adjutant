@@ -177,6 +177,15 @@ The older keys are `hubRunner` for the hub, `agentRunner` for a worker and `revi
 
 Keys it does not know are kept. If the file cannot be read, it is never rewritten, and until it is fixed or removed, fresh starts of a hub or a worker are refused with its name, and so is `adj review-engine` where no worker is running. Resumes, running workers and the board keep working.
 
+#### Another agent for one task
+
+One task can run on another agent than the worker's choice, without changing any setting. Name a registered agent:
+
+- on a task's record, with `adj task add --agent <name>` or `adj task update --id <id> --agent <name>` (`''` clears it). The board's forms offer the same choice, and the hub records it when you name one in words ("run this one on agy")
+- for one start only, with `adj work --agent <name>`. It is not written to the task's record
+
+A fresh start takes `--agent` first, then the record's agent, then what is configured. A resume stays on the agent the session was started on. A start from a saved checkpoint takes the `--agent` the worker was started with, else the record's, else what is configured, and passes the saved model on only when the agent is the same. A name that is not in `agents` is refused before anything is started or written. With nothing named, a start is as before. For a task handed to Jules the name is kept and unused until the task goes to a worker.
+
 #### Reviewing with a command (`selfReviewRunner`)
 
 `agents.<name>.selfReviewRunner` is a command that reads the review prompt on stdin, prints the review on stdout and runs in the worktree. It **has to be read-only**: adjutant does not sandbox it. Only `{model}` is replaced. Its value is already quoted, so do not put `{model}` inside quotes in the command, and write it as a word of its own or as `--model={model}`. It is filled from the entry's `model`; for `claude`, `codex` and `agy`, see `reviewModel` below. When there is no model it is removed, together with its option if that is `-m` or a `--` option with `model` in its name; an option of another name stays without a value, so set a model if you use one. The session arguments (`args`, `workerArgs`) are never passed to it. `claude` and `agy` have this built in. The one for `claude`:

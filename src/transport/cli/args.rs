@@ -582,6 +582,10 @@ pub(crate) struct WorkArgs {
     /// added to a claude runner without it (with --resume: default the model the session was started with)
     #[arg(long, value_name = "MODEL")]
     pub(crate) model: Option<String>,
+    /// The agent this one start runs on, by its name in agents (default: the one on the task's
+    /// record, else what is configured). Not written to the task's record
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["resume", "from_checkpoint"])]
+    pub(crate) agent: Option<String>,
     #[arg(long)]
     pub(crate) dry_run: bool,
 }
@@ -615,6 +619,12 @@ pub(crate) struct WorkerArgs {
     /// The task record ID when one is linked
     #[arg(long)]
     pub(crate) task: Option<String>,
+    /// The agent of a fresh start, by its name in agents (default: what is configured)
+    #[arg(long, value_name = "NAME", conflicts_with = "resume")]
+    pub(crate) agent: Option<String>,
+    /// --agent came from the task's record, not from a person
+    #[arg(long, hide = true, requires = "agent")]
+    pub(crate) agent_from_record: bool,
     #[arg(long)]
     pub(crate) dry_run: bool,
 }
@@ -1477,6 +1487,9 @@ pub(crate) struct TaskAddArgs {
     /// Who implements once the plan is approved: worker | jules
     #[arg(long, default_value = "worker")]
     pub(crate) executor: String,
+    /// The agent the person asked for, by its name in agents (default: what is configured)
+    #[arg(long, value_name = "NAME")]
+    pub(crate) agent: Option<String>,
     #[arg(long)]
     pub(crate) issue_url: Option<String>,
     /// What this one dispatch should branch from
@@ -1608,6 +1621,9 @@ pub(crate) struct TaskUpdateArgs {
     /// Who implements once the plan is approved: worker | jules
     #[arg(long)]
     pub(crate) executor: Option<String>,
+    /// The agent the next fresh start of this task runs on, by its name in agents ('' clears it)
+    #[arg(long, value_name = "NAME")]
+    pub(crate) agent: Option<String>,
     /// What the task is: start | file-and-start | investigate
     #[arg(long)]
     pub(crate) kind: Option<String>,
