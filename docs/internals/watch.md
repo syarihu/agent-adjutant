@@ -4,7 +4,7 @@ How a repository's watch reads, checks and starts issues, and how the board runs
 
 ## The `watch` module
 
-`watch`: a per-repository watch on this machine, one per hub and watched repository: its settings
+`watch` is a per-repository watch on this machine, one per hub and watched repository. It holds its settings
 (`add`, `edit`, `set_query`, `start`, `stop`, `remove`; the repository is this hub's own, the `issueRepo` of
 one of its `github` task sources, or, when a `github-project` board can be told (the only one, or the only one with `projectFields`),
 a repository of `issueKeys`, because a worker works in this hub's checkout; `fetch` reads the board from the config each time and adds
@@ -102,7 +102,7 @@ A `fetch` takes a per-watch try-lock, so a second one answers busy.
 
 ## What the board does for a watch
 
-`board::watch_actions` (what a person does to a watch from the page: add one or change its condition, and have the hub asked to make a query for it), `board::watch_signal` (telling the hub that a watch has something for it, as a message in its inbox).
+`board::watch_actions` is what a person does to a watch from the page: add one or change its condition, and have the hub asked to make a query for it. `board::watch_signal` is for telling the hub that a watch has something for it, as a message in its inbox.
 
 ## The `watch` message kind
 

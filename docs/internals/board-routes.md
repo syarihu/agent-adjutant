@@ -1,6 +1,6 @@
 # Board routes
 
-The routes of the board's HTTP server, one by one. How the handler reaches `board` is in [architecture](../architecture.md#how-the-board-gets-its-handler). Routes that belong to one feature are on its page, such as [PR review](pr-review.md) and [the watch](watch.md).
+A selection of the routes of the board's HTTP server, those of persona mode and the emulators included: who serves them and what they answer. For the complete list, `Route` in `src/transport/board_http/routes.rs` and `resident.rs` beside it. How the handler reaches `board` is in [architecture](../architecture.md#how-the-board-gets-its-handler). The routes of [PR review](pr-review.md) and [the watch](watch.md) are on their own pages.
 
 ## Routes every board answers
 
@@ -12,15 +12,19 @@ The routes of the board's HTTP server, one by one. How the handler reaches `boar
 
 `GET /api/personas/tasks?key=<key>` is answered by every board (not the resident's root): `board::view::persona_tasks` resolves `file:` pool keys and `id`s via `machine_persona_record_keys` (`persona_record_keys`), refuses `builtin:` keys with 400, and returns up to 100 matching tasks across the repository's hubs newest `updatedAt` first.
 
+`GET /api/personas`, `POST /api/personas` and `GET /api/personas/icon/<key>` are answered by every board, and by the resident at its root too, from the same machine record; the icon is looked up by key in the current pool and never from a path.
+
 ## Routes only the resident serves
 
 `Route::resident_only` lists these: a session's resume, restart,
-open and clean-up; reading a Markdown file of a session's worktree `GET /api/sessions/<id>/markdown?path=…` (`board::view::session_markdown`, built on `infra::paths::resolve_inside`, unix only; it takes the token in the header only); a task's read-through `GET|POST /api/tasks/<id>/ai` and handing its drafts to the worker `POST /api/tasks/<id>/hand`; starting a parent hub; the hub actions; the terminal; assets.
+open, clean-up, checkpoint and close, start from a checkpoint and move to another agent (`POST /api/sessions/<id>/resume|restart|open|cleanup|checkpoint-close|start-from-checkpoint|move-agent`); keeping a finished session and answering a prompt on its pane (`POST /api/sessions/<id>/keep|prompt`); reading a Markdown file of a session's worktree `GET /api/sessions/<id>/markdown?path=…` (`board::view::session_markdown`, built on `infra::paths::resolve_inside`, unix only; it takes the token in the header only); a task's read-through `GET|POST /api/tasks/<id>/ai` and handing its drafts to the worker `POST /api/tasks/<id>/hand`; starting a parent hub `POST /api/hubs`; the hub actions `POST /api/hubs/<id>/start|stop|close|reset|restart|hand-over|hand-over-cancel|move-agent`; the terminal; the emulators; the assets `/vendor/xterm.js` and `/vendor/xterm.css`.
+
+## What the resident serves at its root
 
 The
-resident also serves the page at `/`, `GET /vendor/xterm.js` and `/vendor/xterm.css` at its root (a reader's terminal has no board to load them from), `GET /api/boards`, `GET /api/server` and `POST /api/server/check` (the machine check), `GET /api/work`, `GET /api/personas`, `POST /api/personas` and `GET /api/personas/icon/<key>` (every board answers these three too, from the same machine record; the icon is looked up by key in the current pool and never from a path), `GET /api/emulators`, `POST /api/emulators/launch`, `POST /api/emulators/stop`, `POST /api/emulators/dismiss`, `GET /api/others`,
+resident also serves the page at `/`, `GET /vendor/xterm.js` and `/vendor/xterm.css` at its root (a reader's terminal has no board to load them from), `GET /api/boards`, `GET /api/server` and `POST /api/server/check` (the machine check), `GET /api/work`, the three persona routes named above (not `/api/personas/tasks`), `GET /api/watches` and `GET /api/watches/repos` (see [the watch](watch.md)), `GET /api/emulators`, `POST /api/emulators/launch`, `POST /api/emulators/stop`, `POST /api/emulators/dismiss`, `GET /api/others`,
 `POST /api/others/sync`, `POST /api/others/ai`, `POST /api/others/reader/close`, `POST /api/others/hub/start`,
-`POST /api/others/hub/stop`, `GET /api/others/record`, `GET /api/others/read`, `GET /api/others/diff`, `GET /api/others/drafts`, `POST /api/others/drafts`, and `POST /api/others/pending`.
+`POST /api/others/hub/move-agent`, `POST /api/others/hub/stop`, `GET /api/others/record`, `GET /api/others/read`, `GET /api/others/diff`, `GET /api/others/drafts`, `POST /api/others/drafts`, and `POST /api/others/pending`.
 
 ## A reader's terminal
 
@@ -45,7 +49,7 @@ reachable, or the file offers no control) and 4410 (it was there and has gone or
 
 `GET /api/emulators` (`board::emulator::overview`, worded by `board_http/emulator_ctl.rs`, which also maps the other operations' outcomes to the statuses below) answers `{emulators, avds, sdk}`: the emulators that run (id, name, the AVD, its adb serial, whether they can be shown), each AVD with whether it runs, is being started or failed (the end of its log, and its exit status: only the process that started the program knows that, so another process sees the end of the log alone), and whether an emulator program was found. `POST /api/emulators/launch {avd}` starts an AVD from that list (202; 404 unknown, 409 running or being started, 503 no SDK or 4 starts under way) and `POST /api/emulators/stop {id}` asks the emulator of a fresh discovery to shut down (gRPC `setVmState` SHUTDOWN); both need the token as a header and our Origin, as every POST does.
 
-`board::emulator` (the operations on emulators, which the panel, `adj emulator` and `adjutant_emulator` all call: the overview, starting, stopping, waiting for an emulator to boot and dismissing a start; `Env` says where to look and `LAUNCHES` holds the starts of the process).
+`board::emulator` holds the operations on emulators, which the panel, `adj emulator` and `adjutant_emulator` all call: the overview, starting, stopping, waiting for an emulator to boot and dismissing a start; `Env` says where to look and `LAUNCHES` holds the starts of the process.
 
 ## PR review routes
 

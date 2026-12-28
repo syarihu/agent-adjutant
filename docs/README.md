@@ -28,7 +28,7 @@ How single features work inside, for contributors and agents. The user guides ar
 |---|---|
 | [internals/pr-review.md](internals/pr-review.md) | PRs to review: records, read-throughs, readers and draft comments |
 | [internals/board-page.md](internals/board-page.md) | What the board page draws in 「いまの仕事」 and the TODO |
-| [internals/board-routes.md](internals/board-routes.md) | The board's HTTP and WebSocket routes, one by one |
+| [internals/board-routes.md](internals/board-routes.md) | A selection of the board's HTTP and WebSocket routes, persona mode's and the emulators' included |
 | [internals/watch.md](internals/watch.md) | How a watch reads, checks and starts issues |
 | [internals/session-handover.md](internals/session-handover.md) | Checkpoints, hub notes and moving a session to another agent |
 | [internals/agents.md](internals/agents.md) | Which agent a role, a session or a review runs |

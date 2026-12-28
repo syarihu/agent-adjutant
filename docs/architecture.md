@@ -6,7 +6,7 @@ How the crate is put together, for people and agents changing the code. The crat
 twelve modules in a fixed rank. What `adj` does for a user is in the [README](../README.md); this page
 is about where code goes.
 
-How the features work is described in [docs/internals/](internals/).
+How each feature works is described in [docs/internals/](internals/).
 
 ## The layers
 
@@ -66,7 +66,7 @@ is one example. The solid chain shows the order, not who calls whom: `lifecycle`
 `board` has ten public submodules on unix and nine elsewhere (`board::emulator` is unix only): `board::personas` (persona mode across boards, see [personas](internals/personas.md)), `board::hub` and `board::session` (what a person runs from the
 page), `board::worktree` (adding, listing and removing linked worktrees), `board::review` (reading PRs, see [PR review](internals/pr-review.md)), `board::view`
 (the read model), `board::jobs` (background work), `board::watch_actions` and `board::watch_signal` (see [the watch](internals/watch.md)) and `board::emulator` (the operations on emulators, see [board routes](internals/board-routes.md#emulators)). The rest of `board`
-(`daemon`, `resident`, `server`, `dedicated`, `check_machine`, `check_agent`, `token`, `url`, `last_lines`, `record_cache`, `model`) is private and
+(`daemon`, `resident`, `server`, `dedicated`, `check_machine`, `check_agent`, `token`, `url`, `last_lines`, `record_cache`, `model`, `ask_resident`, `worktree_diffs`) is private and
 re-exported from `src/board.rs`.
 
 Not every directory under `src/` is a module. `src/bin/` is the `adj` binary, `src/ui/` is the
@@ -78,11 +78,13 @@ fixtures.
 - `infra`: plumbing. `fs` (atomic writes, locks), `clock`, `paths` (`state_dir`, `home_dir`),
   `env` (names of forwarded variables), `shell`, `git`, `gh`, `terminal` (opening, raising, naming,
   closing and waking tabs, plus its settings types `TerminalSettings`, `Wake`, `Hook`), `agent`
-  (`Agent`), `notify`, `ide`, `template`, `pty` (unix only), `http`, `ws`, `protobuf`, `hpack`, `h2`, `grpc` (a small gRPC client over cleartext HTTP/2, std only), `emulator` (the running Android emulators and the few calls of their control service), `avd` (the AVDs, the SDK's emulator program, starting one apart from the server, what a process knows of its own starts that are under way or failed, and the claims that let the board, `adj emulator` and the MCP server see each other's), `random` (hex from the operating system's entropy). It names no other module, reads no
+  (`Agent`), `notify`, `ide`, `template`, `process` (process information read from the OS instead of spawning `ps`), `pty` (unix only), `http`, `ws`, `protobuf`, `hpack`, `h2`, `grpc` (a small gRPC client over cleartext HTTP/2, std only), `emulator` (the running Android emulators and the few calls of their control service), `avd` (the AVDs, the SDK's emulator program, starting one apart from the server, what a process knows of its own starts that are under way or failed, and the claims that let the board, `adj emulator` and the MCP server see each other's), `random` (hex from the operating system's entropy). It names no other module, reads no
   config and knows no domain type (task, gate, hub record).
 - `kernel`: `config` (location, defaults, resolve; `config::roles` and `config::role_choices` decide the agent of each role), `identity` (repository identity, worktrees),
   `worktree_state`, `prompts` (procedures, `render_skill`), `runner`, `agents`, `brief`, `taken_over`
-  (the branch config of a taken-over PR). `agents` is the registry of coding agents by name; how a role gets one is in
+  (the branch config of a taken-over PR), `base_branch` (the commit on origin a new branch or worktree
+  starts from), `agent_hooks` (the hooks adjutant wants from the agents it starts), `worktree_hooks`
+  (the repository's hooks run when a worktree is removed). `agents` is the registry of coding agents by name; how a role gets one is in
   [agents](internals/agents.md). `kernel` names only `infra` and holds no records on disk
   (`taken_over` keeps its keys in git's config).
 - `registry`: who is running and where. `Context` (repo, settings, resolved config, state dir),
@@ -157,7 +159,7 @@ fixtures.
    (`registry/context.rs`, `board/view/columns.rs`). Checked by `check-layering.sh` only for the
    names `usecase.rs`, `util.rs` and `common.rs`; the rest is by review
    ([review-checklist.md](review-checklist.md)).
-3. Private store. `mod store;` is private in `registry`, `mail`, `task`, `gate` and `watch`, and no other
+3. Private store. `mod store;` is private in `registry`, `mail`, `task`, `gate`, `watch` and `others`, and no other
    module builds those paths or takes those locks. The exception is
    `#[cfg(test)] pub(crate) use store::...` for fixtures in other modules' tests. Checked by the
    compiler; no script checks that a module keeps it private, and that no other module builds the
@@ -242,8 +244,9 @@ transport passes the handler in. `cli/serve.rs` passes `board_http::handle` for 
 `/b/<slug>` (`split_board_path`) and hands the rest to the same `routes::route`. Every board
 answers the same routes except the ones `Route::resident_only` lists: `route` answers
 those with 404 unless the server is the resident. The terminal is never a live route in `route`:
-the resident answers its WebSocket handshake first, and `route` always returns 404 for it. The routes are described one by one in
-[board routes](internals/board-routes.md).
+the resident answers its WebSocket handshake first, and `route` always returns 404 for it. What
+routes answer is in [board routes](internals/board-routes.md) and on the pages of [PR review](internals/pr-review.md) and
+[the watch](internals/watch.md).
 
 ## Walk-through: adding a task
 
@@ -335,27 +338,32 @@ In this walk-through the piece CLI and MCP share is `transport::wording::wake_no
 - Something every module needs that knows nothing of tasks, hubs or config: `infra`. Something that
   needs config but no records: `kernel`.
 - A board route: a variant of `Route` in `src/transport/board_http/routes.rs`, its path in
-  `Route::named` (or `Route::session` / `Route::hub` for a route with an id), its arm in
-  `Route::decoded` and in `route`, and the handler in `board_http/handlers.rs` or `sessions.rs`.
+  `Route::named`, or in the parser `named` hands its prefix to (`Route::task`, `Route::session`,
+  `Route::hub`, `Route::watch`), its arm in
+  `Route::decoded` and in `route`, and the handler in `board_http/handlers.rs`, `sessions.rs` or the
+  file for its feature (`watches.rs`, `personas.rs`, `roles.rs`, `report.rs`). A route only the
+  resident's root has (`/api/others/*`, `/api/work`, `/api/boards`, ...) is matched in
+  `board_http/resident.rs`; apart from the emulators', such a route has no `Route` variant.
   The handler calls an operation. What the page reads goes in `board::view`. An action that needs
   several modules' operations goes in `board::hub` or `board::session`; some call one operation
-  directly (`NudgeHub` calls `task::nudge`, `FocusHub` calls `lifecycle::hub::focus`). If only the
-  resident may serve it, because it reaches outside the repository's records, also add its variant
-  to `Route::resident_only`.
+  directly (`NudgeHub` calls `task::nudge`, `FocusHub` calls `lifecycle::hub::focus`). If a
+  route with a variant may be served by the resident only, because it reaches outside the
+  repository's records, also add the variant to `Route::resident_only`.
 - An MCP tool: `src/transport/mcp/tools/<name>.rs` with `definition` and `call`, a `pub(super) mod <name>;`
   line and a `Tool` entry in `TOOLS`, both in `src/transport/mcp/tools.rs`.
 - A CLI command: the clap variant in `src/transport/cli/args.rs` (`Commands`, or `TaskAction`,
   `GateAction`, ...), its arm in `src/transport/cli/run.rs`, and the function in the file for that
   command family under `src/transport/cli/`, re-exported with a `pub use` in
   `src/transport/cli.rs` (`run.rs` calls it through `super::`).
-- A new command, tool or route also needs its text in `README.md` and `README.ja.md`, and the clap
-  help or the MCP description.
+- A new command goes in the CLI command table of `README.md` and `README.ja.md`, and a new MCP tool
+  in their list of MCP tools, each with its clap help or MCP description. A route goes in
+  [board routes](internals/board-routes.md) or on its feature's page.
+- How a feature behaves is described on its page in [docs/internals/](internals/), not on this page.
 - Words two transports say the same way: `src/transport/wording.rs`. Words only one says: that
   transport.
 - A new module: declare `mod <name>;` in `src/lib.rs` and add it to `RANK` in
-  `scripts/check-layering.sh`, or the script fails with "not in any list". Also update the Layout
-  lists in `README.md` and `README.ja.md`, and this page (the flowchart and "What each module
-  holds").
+  `scripts/check-layering.sh`, or the script fails with "not in any list". Also update this page
+  (the flowchart and "What each module holds").
 - Before the PR: `make check`; for a move-only PR also `scripts/check-move-only.sh main`, and the
   `move-only` label on the PR.
 

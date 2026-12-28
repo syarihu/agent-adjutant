@@ -10,7 +10,7 @@ The record is the machine's and not a hub's, so these take a state root, as `oth
 
 ## Across every board
 
-`board::personas` (persona mode across every board, one file for each: `live_personas` (who is kept and who has a session to be named), `assign_live_personas`, `record_task_personas` (recording each assigned custom persona's record key onto its task record), `sweep_personas` (it notes who holds a name before it reads the boards, so a name given meanwhile is not freed) and `switch_personas`; the page's toggle and the resident's minute round, `jobs::personas` — which records before sweeping and again after assigning — call it).
+`board::personas` is persona mode across every board, one file for each: `live_personas` (who is kept and who has a session to be named), `assign_live_personas`, `record_task_personas` (recording each assigned custom persona's record key onto its task record), `sweep_personas` (it notes who holds a name before it reads the boards, so a name given meanwhile is not freed) and `switch_personas`; the page's toggle and the resident's minute round, `jobs::personas` — which records before sweeping and again after assigning — call it.
 
 ## On a task record
 
