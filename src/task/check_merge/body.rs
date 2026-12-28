@@ -134,7 +134,7 @@ pub(super) fn all_lines<'a>(body: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 /// A login or a bot's name reduced to what two spellings of one bot share.
-fn normalised(name: &str) -> String {
+pub(super) fn normalised(name: &str) -> String {
     name.to_lowercase()
         .replace("[bot]", "")
         .chars()
@@ -171,6 +171,14 @@ pub(super) fn is_copilot(login: &str) -> bool {
 /// whose login neither holds that name nor is held by it.
 fn loosely(name: &str, listed: &str) -> bool {
     same_bot(name, listed) || (is_copilot(listed) && normalised(name).contains("copilot"))
+}
+
+/// Whether one word of a note is the listed bot's name: the whole of it at any length, or how it
+/// starts (`CodeRabbit` for `coderabbitai[bot]`). Not a word found further inside a login:
+/// "review" is not Copilot's `copilot-pull-request-reviewer`.
+fn word_names(word: &str, listed: &str) -> bool {
+    let (word, listed) = (normalised(word), normalised(listed));
+    !word.is_empty() && (word == listed || (word.chars().count() >= 4 && listed.starts_with(&word)))
 }
 
 /// Whether the name a person typed stands for the listed bot `bot` and for no other. A name
@@ -240,7 +248,9 @@ pub(super) fn parenthesised_or_empty(note: &str) -> bool {
     for (at, c) in note.char_indices() {
         match c {
             '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
+            // One that closes nothing is not part of a note.
+            ')' if depth == 0 => return false,
+            ')' => depth -= 1,
             _ => {}
         }
         // Outside the parentheses anywhere but after the last of them.
@@ -294,13 +304,14 @@ pub(super) fn review_bots(body: &str, listed: &[String]) -> ReviewBots {
                 .all(|l| !normalised(l).is_empty() && !loosely(bot, l))
     };
     // Whether a status speaks of a listed bot too, so that the limit may not be the line's own
-    // bot's. Short words say too little to be a name.
+    // bot's.
     let names_listed = |line: &str| {
         line.split_once(':').is_some_and(|(_, status)| {
-            status
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|word| word.chars().count() >= 4)
-                .any(|word| listed.iter().any(|l| loosely(word, l)))
+            // With the punctuation a login may hold (`pr-agent`) and without it.
+            let whole = status.split(|c: char| !c.is_alphanumeric() && !"-_[]".contains(c));
+            whole
+                .chain(status.split(|c: char| !c.is_alphanumeric()))
+                .any(|word| listed.iter().any(|l| word_names(word, l)))
         })
     };
     // A line with a rate limit in it stops the merge, unless it is an unlisted bot's own line
@@ -332,12 +343,13 @@ pub(super) fn review_bots(body: &str, listed: &[String]) -> ReviewBots {
     bots
 }
 
-/// Whether `text` speaks of a pull request, with a URL or without one: `#12`, `.../pull/12`,
-/// `PR 12`, `pull request 12`.
+/// Whether `text` speaks of a pull request: a URL (the API's `.../pulls/12` too), `#12`, or the
+/// words themselves, unless they say that there is none ("no PR", "PR なし").
 pub(super) fn names_a_pr(text: &str) -> bool {
     let text = text.to_lowercase();
     let digit_first = |rest: &str| rest.starts_with(|c: char| c.is_ascii_digit());
     if text.contains("/pull/")
+        || text.contains("/pulls/")
         || text
             .match_indices('#')
             .any(|(at, _)| digit_first(&text[at + 1..]))
@@ -346,12 +358,26 @@ pub(super) fn names_a_pr(text: &str) -> bool {
     }
     ["pr", "pull request"].iter().any(|word| {
         text.match_indices(word).any(|(at, _)| {
+            let before = &text[..at];
             let rest = &text[at + word.len()..];
             let rest = rest.strip_prefix('s').unwrap_or(rest);
-            !text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
-                && digit_first(
-                    rest.trim_start_matches(|c: char| c.is_whitespace() || ":-#".contains(c)),
-                )
+            // Inside another word, as in "prompt" or "improved".
+            if before.ends_with(|c: char| c.is_ascii_alphanumeric())
+                || rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            {
+                return false;
+            }
+            let numbered = digit_first(
+                rest.trim_start_matches(|c: char| c.is_whitespace() || ":-#".contains(c)),
+            );
+            let denied = before
+                .split(|c: char| !c.is_alphanumeric())
+                .rfind(|word| !word.is_empty())
+                .is_some_and(|word| word == "no" || word == "without")
+                || ["なし", "無し"]
+                    .iter()
+                    .any(|none| rest.trim_start().starts_with(none));
+            numbered || !denied
         })
     })
 }
@@ -362,7 +388,7 @@ pub(super) fn pr_urls(text: &str) -> Vec<&str> {
         .filter_map(|piece| {
             let at = piece.find("https://").or_else(|| piece.find("http://"))?;
             let url = piece[at..].trim_end_matches(['.', ':', '!', '?']);
-            url.contains("/pull/").then_some(url)
+            (url.contains("/pull/") || url.contains("/pulls/")).then_some(url)
         })
         .collect()
 }

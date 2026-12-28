@@ -1385,7 +1385,7 @@ fn a_rate_limited_bot_is_a_persons() {
         f.set_line("Review bots", lines);
         assert_eq!(f.outcome(), "merge", "{lines}");
     }
-    for bad in [r#""coderabbit""#, "[1]", "null"] {
+    for bad in [r#""coderabbit""#, "[1]", "null", r#"[""]"#, r#"["[bot]"]"#] {
         let config =
             format!(r#"{{"repos": {{"acme/widget": {{"merge": "hub", "reviewBots": {bad}}}}}}}"#);
         let check = Fixture::with_config(&config).run();
@@ -1717,6 +1717,10 @@ fn a_line_under_a_value_is_read_too() {
         ("Head", "now ABCDEF0123456789"),
         ("Read up to", "then 2026-01-01T09:00:00Z"),
         ("Result", "https://github.com/acme/widget/pull/13"),
+        (
+            "Result",
+            "https://api.github.com/repos/acme/widget/pulls/13",
+        ),
         ("worktree", "/nowhere"),
         ("Branch", "other"),
     ] {
@@ -1960,7 +1964,8 @@ fn a_record_at_the_pr_stage_is_not_a_task_without_a_pr() {
     for pr in [None, Some("  ".to_string())] {
         let mut f = Fixture::new();
         f.records[0].pr = pr;
-        f.body = "## Result PR #12 opened\n".to_string();
+        // A result that names no PR, so that only the record's status speaks of one.
+        f.body = "## Result report only, 0 commits\n".to_string();
         let check = f.run_without_gh();
         assert_eq!(check.verdict.as_str(), "person");
         assert_eq!(codes(&check), ["no-pr-record"]);
@@ -1976,6 +1981,9 @@ fn none_takes_at_most_one_parenthesised_note() {
         ("none yet (waiting for CodeRabbit)", "person"),
         ("none yet", "person"),
         ("none (one) (two)", "person"),
+        ("none )", "person"),
+        ("none )(note)", "person"),
+        ("none (note))", "person"),
     ] {
         let line = format!("## Review bots {line}");
         assert_eq!(
@@ -2056,10 +2064,14 @@ fn a_result_naming_a_pr_without_a_url_is_not_one_without_a_pr() {
         "PR #12 opened",
         "opened #12",
         "see widget/pull/12",
+        "https://api.github.com/repos/acme/widget/pulls/12",
         "PR 12 opened",
         "pr12",
         "PRs: 12",
         "Pull Request 12 opened",
+        "Opened a draft PR; waiting for review",
+        "no PR at first, then a pull request",
+        "PR を開いた",
         "report only\nthen PR 12",
     ] {
         assert_eq!(result(named), "person", "{named}");
@@ -2068,6 +2080,10 @@ fn a_result_naming_a_pr_without_a_url_is_not_one_without_a_pr() {
         "report only, 0 commits",
         "report only, no PR",
         "report only, no PR, 0 commits",
+        "report only (no pull request)",
+        "調査のみ、PR なし",
+        "調査のみ、PRなし",
+        "improved the prompt",
         "improved 3 notes",
     ] {
         assert_eq!(result(none), "cleanup", "{none}");
@@ -2090,4 +2106,36 @@ fn an_unlisted_bots_limit_that_names_a_listed_bot_is_a_persons() {
     );
     assert_eq!(with("\nCopilot: rate limited, like coderabbitai"), "person");
     assert_eq!(with("Copilot: rate limited (for an hour)"), "merge");
+
+    let configured = |bot: &str, lines: &str| {
+        let mut f = Fixture::with_config(&format!(
+            r#"{{"repos": {{"acme/widget": {{"merge": "hub", "reviewBots": ["{bot}"]}}}}}}"#
+        ));
+        f.set_line("Review bots", &format!("## Review bots\n{lines}"));
+        f.outcome()
+    };
+    // An ordinary word that happens to be inside a long login is not its name.
+    assert_eq!(
+        configured(
+            "copilot-pull-request-reviewer[bot]",
+            "GitHub Copilot: handled\nCodeRabbit: rate limited (daily review quota exhausted)"
+        ),
+        "merge"
+    );
+    // A name written with its punctuation is one name.
+    assert_eq!(
+        configured(
+            "pr-agent[bot]",
+            "CodeRabbit: rate limited (pr-agent was also rate limited)"
+        ),
+        "person"
+    );
+    // A short name counts when it is the whole word.
+    assert_eq!(
+        configured(
+            "ci[bot]",
+            "CodeRabbit: rate limited (CI was also rate limited)"
+        ),
+        "person"
+    );
 }

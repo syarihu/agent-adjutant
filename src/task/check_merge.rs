@@ -425,6 +425,11 @@ fn review_bots(ctx: &Context) -> Option<Vec<String>> {
         .get("reviewBots")?
         .as_array()?
         .iter()
-        .map(|bot| bot.as_str().map(str::to_string))
+        .map(|bot| {
+            // An entry that names nobody would wait for nobody, without a word.
+            bot.as_str()
+                .filter(|bot| !body::normalised(bot).is_empty())
+                .map(str::to_string)
+        })
         .collect()
 }
