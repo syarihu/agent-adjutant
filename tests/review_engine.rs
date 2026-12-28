@@ -1264,3 +1264,207 @@ fn a_reasoning_effort_for_agy_is_said_and_not_passed() {
         "{j}"
     );
 }
+
+#[test]
+fn a_named_skill_is_answered_beside_the_usual_engine() {
+    let config = with_review_tuning(
+        r#""reviewEngine": "claude", "reviewModel": {"claude": "sonnet"},
+           "selfReview": {"skill": "my-code-review", "args": "--no-comment"}"#,
+    );
+    let fixture = Fixture::new(&config);
+    let (code, j) = answer(&fixture, Some("claude"));
+    assert_eq!(code, Some(0), "{j}");
+    assert_eq!(j["engine"], "claude");
+    assert_eq!(j["model"], "sonnet");
+    assert_eq!(
+        j["selfReview"],
+        serde_json::json!({"skill": "my-code-review", "args": "--no-comment"})
+    );
+    assert_eq!(
+        j["message"],
+        "selfReview names the skill my-code-review for this round. Without it: \
+         reviewEngine is claude, so Claude reviews this round (model sonnet)"
+    );
+}
+
+#[test]
+fn a_named_agent_takes_claudes_tuning_only_on_a_claude_worker() {
+    let config = with_review_tuning(
+        r#""reviewEngine": "codex", "reviewModel": {"claude": "sonnet"},
+           "reviewReasoningEffort": {"claude": "high"}, "selfReview": {"agent": "my-reviewer"}"#,
+    );
+    let fixture = Fixture::new(&config);
+    let (code, j) = answer(&fixture, Some("claude"));
+    assert_eq!(code, Some(0), "{j}");
+    assert_eq!(j["engine"], "codex");
+    assert_eq!(
+        j["selfReview"],
+        serde_json::json!({
+            "agent": "my-reviewer",
+            "model": "sonnet",
+            "reasoningEffort": "high",
+            "refused": [],
+        })
+    );
+    assert!(
+        j["message"].as_str().unwrap().starts_with(
+            "selfReview names the agent my-reviewer (model sonnet, reasoning effort high) for \
+             this round. Without it: reviewEngine is codex"
+        ),
+        "{j}"
+    );
+
+    write_worker(&fixture, "codex");
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert!(j["selfReview"]["model"].is_null(), "{j}");
+    assert!(j["selfReview"]["reasoningEffort"].is_null(), "{j}");
+}
+
+#[test]
+fn a_refused_claude_model_is_said_for_a_named_agent() {
+    let config = with_review_tuning(
+        r#""reviewEngine": "codex", "reviewModel": {"claude": "--yolo"},
+           "selfReview": {"agent": "my-reviewer"}"#,
+    );
+    let fixture = Fixture::new(&config);
+    let (_, j) = answer(&fixture, Some("claude"));
+    assert_eq!(j["refused"], serde_json::json!([]));
+    assert_eq!(j["selfReview"]["refused"].as_array().unwrap().len(), 1);
+    assert!(
+        j["message"]
+            .as_str()
+            .unwrap()
+            .contains("reviewModel.claude is ignored"),
+        "{j}"
+    );
+}
+
+#[test]
+fn a_refusal_carries_the_named_reviewer() {
+    let fixture = Fixture::new(
+        r#"{"repos": {"acme/widget": {"selfReview": {"skill": "my-code-review"}}},
+            "roles": {"selfReview": "nope"}}"#,
+    );
+    let (code, j) = answer(&fixture, Some("claude"));
+    assert_eq!(code, Some(1), "{j}");
+    assert!(j["engine"].is_null());
+    assert!(j["refusal"].as_str().unwrap().contains("nope"));
+    assert_eq!(j["selfReview"]["skill"], "my-code-review");
+    let message = j["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("selfReview names the skill my-code-review"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_bad_review_engine_fails_as_before_with_a_reviewer_named() {
+    let fixture = Fixture::new(&with_review_tuning(
+        r#""reviewEngine": "sometimes", "selfReview": {"agent": "my-reviewer"}"#,
+    ));
+    let tmp = tempfile::tempdir().unwrap();
+    let out = review_engine(&fixture, tmp.path(), &without_codex(tmp.path()), true);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("sometimes"));
+
+    // Where the worker reads who reviews, then.
+    let out = fixture.command(["config"]).output().unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        config["config"]["selfReview"],
+        serde_json::json!({"agent": "my-reviewer"})
+    );
+}
+
+#[test]
+fn a_named_agent_takes_no_tuning_from_a_configured_runner() {
+    let fixture = Fixture::new(
+        r#"{"repos": {"acme/widget": {"selfReview": {"agent": "my-reviewer"}}},
+            "defaults": {"agentRunner": "claude {prompt}", "reviewModel": {"claude": "sonnet"},
+                         "reviewReasoningEffort": {"claude": "high"}}}"#,
+    );
+    let (code, j) = answer(&fixture, None);
+    assert_eq!(code, Some(0), "{j}");
+    assert_eq!(j["selfReview"]["agent"], "my-reviewer");
+    assert!(j["selfReview"]["model"].is_null(), "{j}");
+    assert!(j["selfReview"]["reasoningEffort"].is_null(), "{j}");
+}
+
+#[test]
+fn a_named_agent_takes_no_tuning_where_the_worker_cannot_be_told() {
+    let fixture = Fixture::new(
+        r#"{"repos": {"acme/widget": {"selfReview": {"agent": "my-reviewer"}}},
+            "defaults": {"reviewModel": {"claude": "sonnet"}},
+            "roles": {"selfReview": "claude"}}"#,
+    );
+    let dir = fixture.repo.join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("adjutant-worker.json"), "not json").unwrap();
+    let (code, j) = answer(&fixture, Some("claude"));
+    assert_eq!(code, Some(1), "{j}");
+    assert_eq!(j["selfReview"]["agent"], "my-reviewer");
+    assert!(j["selfReview"]["model"].is_null(), "{j}");
+}
+
+#[test]
+fn a_refused_self_review_is_said() {
+    let fixture = Fixture::new(&with_review_tuning(
+        r#""reviewEngine": "claude", "selfReview": {"skill": "my-code-review", "agent": "my-reviewer"}"#,
+    ));
+    let (code, j) = answer(&fixture, Some("claude"));
+    assert_eq!(code, Some(0), "{j}");
+    assert!(j.get("selfReview").is_none(), "{j}");
+    let refused = j["refused"].as_array().unwrap();
+    assert_eq!(refused.len(), 1, "{j}");
+    let line = refused[0].as_str().unwrap();
+    assert!(line.contains("both skill and agent"), "{line}");
+    assert!(j["message"].as_str().unwrap().ends_with(line), "{j}");
+}
+
+#[test]
+fn without_json_the_named_reviewer_is_in_the_line() {
+    let fixture = Fixture::new(&with_review_tuning(
+        r#""reviewEngine": "claude", "selfReview": {"skill": "my-code-review"}"#,
+    ));
+    let tmp = tempfile::tempdir().unwrap();
+    let out = review_engine(&fixture, tmp.path(), &without_codex(tmp.path()), false);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "selfReview names the skill my-code-review for this round. Without it: \
+         reviewEngine is claude, so Claude reviews this round\n"
+    );
+}
+
+#[test]
+fn a_repositorys_named_reviewer_replaces_the_defaults() {
+    let fixture = Fixture::new(
+        r#"{"defaults": {"selfReview": {"skill": "my-code-review", "args": "--no-comment"}},
+            "repos": {"acme/widget": {"selfReview": {"agent": "my-reviewer"}}}}"#,
+    );
+    let (code, j) = answer(&fixture, Some("claude"));
+    assert_eq!(code, Some(0), "{j}");
+    assert_eq!(j["selfReview"]["agent"], "my-reviewer");
+    assert!(j["selfReview"].get("skill").is_none(), "{j}");
+    assert!(j["selfReview"].get("args").is_none(), "{j}");
+}
+
+#[test]
+fn a_dialect_in_capitals_from_the_environment_is_known_as_claude() {
+    let fixture = Fixture::new(&with_review_tuning(
+        r#""reviewEngine": "claude", "reviewModel": {"claude": "sonnet"},
+           "selfReview": {"agent": "my-reviewer"}"#,
+    ));
+    let tmp = tempfile::tempdir().unwrap();
+    let out = fixture
+        .command(["review-engine", "--json"])
+        .env("CLAUDE_CONFIG_DIR", tmp.path())
+        .env("CODEX_HOME", tmp.path().join("no-codex-home"))
+        .env("PATH", without_codex(tmp.path()))
+        .env("ADJUTANT_AGENT", "Claude")
+        .output()
+        .unwrap();
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["selfReview"]["model"], "sonnet", "{j}");
+}

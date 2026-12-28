@@ -514,3 +514,38 @@ fn a_sessions_program_comes_before_the_configured_runner_and_after_what_is_asked
     assert_eq!(agent(Some("claude"), None, Some("agy")), Agent::Claude);
     assert_eq!(agent(None, Some("claude-code"), Some("agy")), Agent::Claude);
 }
+
+#[test]
+fn every_dialect_runs_a_named_reviewer_first_in_its_own_way() {
+    let worker = find("adj-worker").unwrap();
+    for (agent, start) in [
+        (Agent::Claude, "`subagent_type`"),
+        (Agent::Agy, "Start it with `invoke_subagent`"),
+        (
+            Agent::Generic,
+            "whatever starts a sub-agent without your context",
+        ),
+    ] {
+        let text =
+            render_selection(worker, "", agent, &Selection::Ids(vec!["review-loop"])).unwrap();
+        let step = text
+            .find("0. `selfReview` is there → follow **Running the named skill or agent**")
+            .unwrap_or_else(|| panic!("{agent:?} has no step 0"));
+        let refusal = step + text[step..].find("1. `refusal` is there").unwrap();
+        assert!(step < refusal, "{agent:?}");
+
+        let section = &text[text.find("#### Running the named skill or agent").unwrap()
+            ..text.find("#### Running a codex review").unwrap()];
+        assert!(section.contains(start), "{agent:?}: {section}");
+        assert!(section.contains("Post nothing anywhere"), "{agent:?}");
+        for (other, theirs) in [
+            (Agent::Claude, "`subagent_type`"),
+            (Agent::Agy, "`invoke_subagent`"),
+            (Agent::Generic, "whatever starts a sub-agent"),
+        ] {
+            if other != agent {
+                assert!(!section.contains(theirs), "{agent:?}: {theirs}");
+            }
+        }
+    }
+}

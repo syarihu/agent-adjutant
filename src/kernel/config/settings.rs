@@ -212,6 +212,9 @@ pub struct Settings {
     /// `reviewModel` and `reviewReasoningEffort`, per engine. Empty for an unregistered repo.
     #[serde(skip)]
     pub review_tunings: ReviewTunings,
+    /// `selfReview`. Empty for an unregistered repo.
+    #[serde(skip)]
+    pub self_review: SelfReviewSetting,
     /// Repository to issue-key prefix, as `issueKeys` spells it. Empty for an unregistered repo.
     #[serde(skip)]
     pub issue_keys: serde_json::Map<String, Value>,
@@ -292,6 +295,7 @@ impl Default for Settings {
             verify: Vec::new(),
             review_engine: ReviewEngine::Auto,
             review_tunings: ReviewTunings::default(),
+            self_review: SelfReviewSetting::default(),
             issue_keys: serde_json::Map::new(),
             task_sources: Vec::new(),
         }

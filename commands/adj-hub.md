@@ -634,7 +634,7 @@ at the repo-entry level**, in `issueKeys`:
 
 | | Keys |
 | --- | --- |
-| **Directly on the repository entry** | `issueKeys`, `issueCreate` (for `adj-hub`), `baseBranch`, `verify`, `postCreate`, `onWorktreeRemove`, `reviewBots`, `reviewEffort`, `reviewEngine`, `reviewModel`, `reviewReasoningEffort`, `selfReviewRounds`, `draftPr`, `copilotReview`, `merge`, `stopAt` |
+| **Directly on the repository entry** | `issueKeys`, `issueCreate` (for `adj-hub`), `baseBranch`, `verify`, `postCreate`, `onWorktreeRemove`, `reviewBots`, `reviewEffort`, `reviewEngine`, `reviewModel`, `reviewReasoningEffort`, `selfReview`, `selfReviewRounds`, `draftPr`, `copilotReview`, `merge`, `stopAt` |
 | **Per source** | `type` (`taskSource` in the flat form), `projectOwner`, `projectNumber`, `projectFields`, `issueRepo` (`github` type only), `branchPattern`, `worktreeName`, `linear`, `jira` |
 | **This machine's settings** | `ide`, `terminal`, `notification`, `wake` / `hubWake` / `workerWake`, `roles`, `agents`, `agentRunner`, `hubRunner`, `agentEnv`, `worktreePattern`, `startupDashboard` |
 
