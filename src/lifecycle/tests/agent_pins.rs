@@ -53,6 +53,8 @@ fn worker_plan(out: &mut String, label: &str, wt: &Path, resume: bool, model: Op
         prompt: None,
         resume,
         model: model.map(str::to_string),
+        agent: None,
+        agent_from_record: false,
     };
     match worker::plan_launch(&request) {
         Ok(worker::Planned::Launch(launch)) => {
@@ -179,6 +181,8 @@ fn transcript(config: &str) -> String {
         prompt: None,
         repo: None,
         model: Some(model.to_string()),
+        agent: None,
+        agent_from_record: false,
     };
     std::fs::create_dir_all(sandbox.state().join("fresh")).unwrap();
     started(

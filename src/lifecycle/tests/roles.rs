@@ -18,6 +18,8 @@ fn request(wt: &Path, resume: bool) -> WorkerRequest {
         prompt: Some("go".to_string()),
         resume,
         model: None,
+        agent: None,
+        agent_from_record: false,
     }
 }
 
@@ -160,6 +162,8 @@ fn a_refused_start_leaves_no_slot_claim_record_or_tab() {
                 prompt: None,
                 repo: None,
                 model: None,
+                agent: None,
+                agent_from_record: false,
             };
             let why = worker::start(&ctx, &start, false).err().unwrap();
             assert!(why.contains(reason), "{why}");

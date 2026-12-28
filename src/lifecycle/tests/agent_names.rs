@@ -26,6 +26,8 @@ fn request(wt: &Path, resume: bool) -> WorkerRequest {
         prompt: Some("go".to_string()),
         resume,
         model: None,
+        agent: None,
+        agent_from_record: false,
     }
 }
 

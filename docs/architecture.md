@@ -89,7 +89,10 @@ fixtures.
   is looked up beside the four runner keys and never written into them. A session started from it keeps the
   registry name in the optional `agentName` key of its live record and saved session, beside `agent`, which
   stays the program's name. What `roles` or the board chose when a session was started is kept the same way
-  in the optional `roles` key, and the session goes on by it. It names only `infra` and holds no records on disk
+  in the optional `roles` key, and the session goes on by it. A task's record keeps the agent asked for in
+  its optional `agent` key, and a worker started with `--agent` keeps that name in the optional
+  `oneOffAgent` key of its live record and saved session, so that a start from its saved state goes on by
+  it while an agent taken from the record is read from the record again. It names only `infra` and holds no records on disk
   (`taken_over` keeps its keys in git's config).
 - `registry`: who is running and where. `Context` (repo, settings, resolved config, state dir),
   addressing, hub and worker records, `hub_status` / `worker_status`, saved sessions, the agent

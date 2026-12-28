@@ -58,6 +58,7 @@ fn refusals(keys: &str) -> String {
     let asked = StartSession {
         instruction: String::new(),
         agent: Some("nope".to_string()),
+        chosen_agent: None,
         worktree_name: None,
         hub: None,
     };

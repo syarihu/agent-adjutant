@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use super::request_checkpoint::{Presence, presence};
 use super::resume::{CheckpointNotMarked, Started, resume_worker, worker_worktree};
 use super::start::{HandOver, HandedOver, StartRequest, start_and_hand_over};
-use super::start_from_checkpoint::start_from_checkpoint;
+use super::start_from_checkpoint::checkpoint_start;
 use crate::infra::paths::{absolute, same_path};
 use crate::infra::terminal::Performed;
+use crate::kernel::runner::AgentCommand;
 use crate::kernel::{identity, runner};
 use crate::registry::{self, Context, Recorded};
 use crate::task::{self, Executor, Held, Status, Task, TaskPatch};
@@ -45,6 +46,9 @@ pub struct TaskStart {
     pub issue_unread: Option<String>,
     /// Why the hand-over is not in the chat view's log, though the worker was started.
     pub log_warning: Option<String>,
+    /// The agent command a fresh start or one from the saved state was for; `None` for a
+    /// resume, and for a start that did not get that far.
+    pub command: Option<AgentCommand>,
 }
 
 pub enum TaskStartOutcome {
@@ -255,9 +259,11 @@ fn carry_out(
         ),
     };
     let mut log_warning = None;
+    let mut command = None;
     let outcome = match launch(ctx, request, &way, &worktree) {
         Ok(handed) => {
             log_warning = handed.log_warning;
+            command = handed.command;
             match handed.started {
                 Started::Opened(done, unmarked) => TaskStartOutcome::Started(done, unmarked),
                 Started::Full(refusal) => TaskStartOutcome::NoSlot {
@@ -277,6 +283,7 @@ fn carry_out(
         outcome,
         issue_unread,
         log_warning,
+        command,
     })
 }
 
@@ -512,6 +519,7 @@ fn launch(
     let not_handed = |started| HandedOver {
         started,
         log_warning: None,
+        command: None,
     };
     match way {
         Way::Fresh => start_and_hand_over(
@@ -523,6 +531,8 @@ fn launch(
                 prompt: request.prompt.clone(),
                 repo: request.repo.clone(),
                 model: None,
+                agent: None,
+                agent_from_record: false,
                 hand_over: Some(HandOver {
                     line: request.chat_line.clone(),
                 }),
@@ -548,7 +558,7 @@ fn launch(
             )
             .map(not_handed)
         }
-        Way::Checkpoint(of_hub) => start_from_checkpoint(of_hub, &path, dry_run).map(not_handed),
+        Way::Checkpoint(of_hub) => checkpoint_start(of_hub, &path, dry_run),
         Way::Fails(_, why) => Err(why.clone()),
     }
 }

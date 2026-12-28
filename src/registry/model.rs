@@ -109,6 +109,9 @@ pub struct StartedOn {
     pub(crate) model: Option<String>,
     /// What `roles` or the board chose for this session when it was first started.
     pub roles: ChosenRoles,
+    /// The agent `--agent` named for this worker alone. A start from its saved state goes on
+    /// by it, where an agent taken from the task's record is read from the record again.
+    pub one_off_agent: Option<String>,
 }
 
 /// The agent's name chosen for each role that had a choice. Empty for a session started with
@@ -117,6 +120,9 @@ pub type ChosenRoles = BTreeMap<RoleKey, String>;
 
 /// The optional key of a record and a saved session that holds the `ChosenRoles`.
 const CHOSEN_ROLES_KEY: &str = "roles";
+
+/// The optional key that holds `StartedOn::one_off_agent`.
+const ONE_OFF_AGENT_KEY: &str = "oneOffAgent";
 
 fn kept_roles_of(other: &Map<String, Value>) -> ChosenRoles {
     let Some(kept) = other.get(CHOSEN_ROLES_KEY).and_then(Value::as_object) else {
@@ -148,6 +154,7 @@ impl StartedOn {
             agent_name: None,
             model: None,
             roles: ChosenRoles::new(),
+            one_off_agent: None,
         }
     }
 
@@ -186,6 +193,10 @@ impl StartedOn {
                 .collect();
             fields.insert(CHOSEN_ROLES_KEY.to_string(), Value::Object(kept));
         }
+        match &self.one_off_agent {
+            Some(name) => fields.insert(ONE_OFF_AGENT_KEY.to_string(), json!(name)),
+            None => fields.remove(ONE_OFF_AGENT_KEY),
+        };
     }
 }
 
@@ -643,6 +654,11 @@ impl SavedSession {
     /// What was chosen when it was started.
     pub fn kept_roles(&self) -> ChosenRoles {
         kept_roles_of(&self.other)
+    }
+
+    /// The agent `--agent` named for this session alone, when one was.
+    pub fn one_off_agent(&self) -> Option<&str> {
+        other_text(&self.other, ONE_OFF_AGENT_KEY)
     }
 }
 

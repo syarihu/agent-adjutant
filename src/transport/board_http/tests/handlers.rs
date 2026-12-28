@@ -195,3 +195,45 @@ fn reading_the_hub_s_title_is_a_post_that_a_hub_s_own_board_answers() {
     // Like waking it: a board served alone is where it lives, not only the resident.
     assert!(!Route::<String>::ReadHubTitle.resident_only());
 }
+
+#[test]
+fn a_task_created_from_the_page_is_checked_against_the_agents_registered_now() {
+    let _sandbox = crate::testing::Sandbox::new(r#"{"repos": {}}"#);
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = crate::registry::context_of(crate::kernel::identity::RepoInfo {
+        main: dir.path().to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    })
+    .unwrap();
+    let server = crate::board::Server {
+        ctx,
+        token: String::new(),
+        port: 0,
+        resident: false,
+        jules: Default::default(),
+        hub_titles: Default::default(),
+        last_lines: Default::default(),
+        prompts: Default::default(),
+        diffs: Default::default(),
+        record_cache: Default::default(),
+        machine: Default::default(),
+        terminals: Default::default(),
+        pr_poll: None,
+        waits: Default::default(),
+    };
+    let body = br#"{"title": "T", "status": "backlog", "agent": "mine"}"#;
+    assert!(super::super::handlers::create_task(&server, body).is_err());
+    // Registered after the server started.
+    std::fs::write(
+        crate::kernel::config::config_path(),
+        r#"{"repos": {}, "agents": {"mine": {"runner": "mine {prompt}"}}}"#,
+    )
+    .unwrap();
+    let made = super::super::handlers::create_task(&server, body).unwrap();
+    assert_eq!(made["task"]["agent"], "mine");
+}

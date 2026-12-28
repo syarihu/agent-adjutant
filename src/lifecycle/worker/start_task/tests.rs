@@ -479,6 +479,7 @@ fn a_status_changed_while_the_start_ran_is_not_overwritten() {
                 true => Ok(HandedOver {
                     started: Started::Full("full".to_string()),
                     log_warning: None,
+                    command: None,
                 }),
                 false => Err("the tab did not open".to_string()),
             }
@@ -560,6 +561,7 @@ fn start_that(f: &Fixture, full: bool, meanwhile: &dyn Fn()) -> PutBack {
             true => Ok(HandedOver {
                 started: Started::Full("full".to_string()),
                 log_warning: None,
+                command: None,
             }),
             false => Err("the agent cannot be started".to_string()),
         }

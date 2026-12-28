@@ -607,6 +607,10 @@ pub struct Task {
     /// choice did. Left out when it is the worker, so those records read back unchanged.
     #[serde(default, skip_serializing_if = "Executor::is_worker")]
     pub executor: Executor,
+    /// The agent the person asked for, by its name in `agents`; its worker is started on it.
+    /// Absent means what is configured, which is never written down as a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// What this one dispatch should branch from. `None` = the repository's `baseBranch`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
@@ -1088,6 +1092,8 @@ pub struct NewTask {
     /// `None` when the caller did not say: `create` takes the repository's configured default.
     pub stop_at: Option<StopAt>,
     pub executor: Executor,
+    /// See `Task::agent`.
+    pub agent: Option<String>,
     pub issue_url: Option<String>,
     pub base: Option<String>,
     pub parent: Option<String>,
@@ -1116,6 +1122,7 @@ impl Default for NewTask {
             done_when: DoneWhen::Pr,
             stop_at: None,
             executor: Executor::default(),
+            agent: None,
             issue_url: None,
             base: None,
             parent: None,
@@ -1161,6 +1168,11 @@ impl NewTask {
                 .ok_or_else(|| format!("no such executor: {s} (worker or jules)"))?,
             _ => read::<Executor>(fields, "executor")?.unwrap_or_default(),
         };
+        let agent = match fields.get("agent") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+            Some(other) => return Err(format!("agent has to be a string or null, not {other}")),
+        };
         let defaults = NewTask::default();
         Ok(NewTask {
             // The one exception to the types above: a title that is not a string has always
@@ -1174,6 +1186,7 @@ impl NewTask {
             done_when: read(fields, "doneWhen")?.unwrap_or(defaults.done_when),
             stop_at,
             executor,
+            agent,
             issue_url: read::<Option<String>>(fields, "issueUrl")?.flatten(),
             base: read::<Option<String>>(fields, "base")?.flatten(),
             parent: read::<Option<String>>(fields, "parent")?.flatten(),
@@ -1205,6 +1218,9 @@ pub struct TaskPatch {
     /// being turned away for a slot afterwards does not put the same question to them again.
     pub auto_start: Option<bool>,
     pub executor: Option<Executor>,
+    /// See `Task::agent`. Set from the command line only; in any status, since it applies to
+    /// the next fresh start.
+    pub agent: Option<Option<String>>,
     /// What the hub decided the request is, for a record that came with the person's words
     /// only. Set from the command line; the board never sends these six.
     pub kind: Option<Kind>,
@@ -1293,6 +1309,7 @@ impl TaskPatch {
                     Executor::parse(&s).ok_or(format!("no such executor: {s} (worker or jules)"))
                 })
                 .transpose()?,
+            agent: None,
             kind: None,
             done_when: None,
             stop_at: None,
@@ -1482,7 +1499,12 @@ pub fn render_request(task: &Task) -> String {
     // The lines below are then defaults the record carries, not answers: the hub reads the
     // body and asks the person on a gate before anything starts.
     if task.needs_reading {
-        out.push_str("## Read first    yes (only the body is the person's; the lines below are defaults, not answers)\n");
+        // The agent is only ever on the record because somebody chose it.
+        let except = match task.agent {
+            Some(_) => ", except Agent",
+            None => "",
+        };
+        out.push_str(&format!("## Read first    yes (only the body is the person's; the lines below are defaults, not answers{except})\n"));
     }
     out.push_str(&format!(
         "## Kind          {}\n",
@@ -1514,6 +1536,11 @@ pub fn render_request(task: &Task) -> String {
     // that did not choose.
     if task.executor == Executor::Jules {
         out.push_str("## Implementer   jules (handed to Jules once the plan is approved)\n");
+    }
+    if let Some(agent) = &task.agent {
+        out.push_str(&format!(
+            "## Agent         {agent} (chosen by the person)\n"
+        ));
     }
     let line = |label: &str, value: Option<&str>| format!("## {label}{}\n", value.unwrap_or("-"));
     out.push_str(&line("Issue         ", task.issue_url.as_deref()));

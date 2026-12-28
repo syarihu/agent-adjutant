@@ -319,7 +319,10 @@ fn a_link_to_a_session_that_has_not_started_writes_no_task() {
         ..NewTask::default()
     };
 
-    for to in [LinkTo::New(new), LinkTo::Existing(existing.id.clone())] {
+    for to in [
+        LinkTo::New(Box::new(new)),
+        LinkTo::Existing(existing.id.clone()),
+    ] {
         let err = link(&ctx, &worktree, LinkRequest { to, phase: None })
             .err()
             .unwrap();
@@ -364,7 +367,10 @@ fn a_picked_up_task_is_not_linked_to_a_session() {
         picked_up: Some(Box::new(picked())),
         ..NewTask::default()
     };
-    for to in [LinkTo::Existing(marked.id.clone()), LinkTo::New(new)] {
+    for to in [
+        LinkTo::Existing(marked.id.clone()),
+        LinkTo::New(Box::new(new)),
+    ] {
         let err = link(&ctx, &worktree, LinkRequest { to, phase: None })
             .err()
             .unwrap();
@@ -431,6 +437,8 @@ fn starting_a_worker_in_a_path_that_is_not_a_directory_touches_nothing() {
         prompt: None,
         repo: None,
         model: None,
+        agent: None,
+        agent_from_record: false,
     };
     let err = worker::start(&ctx, &request, false).err().unwrap();
     assert_eq!(err, format!("no such worktree: {}", wt.display()));
@@ -461,6 +469,8 @@ fn starting_a_worker_for_a_task_that_does_not_exist_claims_no_slot() {
         prompt: None,
         repo: None,
         model: None,
+        agent: None,
+        agent_from_record: false,
     };
     let err = worker::start(&ctx, &request, false).err().unwrap();
     assert_eq!(err, "no such task: nope");
@@ -489,6 +499,8 @@ fn starting_a_worker_forwards_model_flag_when_given() {
         prompt: None,
         repo: None,
         model: Some("opus".to_string()),
+        agent: None,
+        agent_from_record: false,
     };
     let worker::Started::Opened(performed, _) =
         worker::start(&ctx, &request_with_model, true).unwrap()
@@ -509,6 +521,8 @@ fn starting_a_worker_forwards_model_flag_when_given() {
         prompt: None,
         repo: None,
         model: None,
+        agent: None,
+        agent_from_record: false,
     };
     let worker::Started::Opened(performed, _) =
         worker::start(&ctx, &request_without_model, true).unwrap()
@@ -579,6 +593,8 @@ fn start_request(wt: &std::path::Path, model: Option<&str>) -> worker::StartRequ
         prompt: None,
         repo: None,
         model: model.map(str::to_string),
+        agent: None,
+        agent_from_record: false,
     }
 }
 
@@ -690,6 +706,7 @@ fn a_blank_model_is_not_forwarded_by_start_or_resume() {
 
 mod agent_names;
 mod agent_pins;
+mod one_task_agent;
 mod roles;
 
 /// Without `--repo` the worker in the tab reads the repository its worktree is in, so what is

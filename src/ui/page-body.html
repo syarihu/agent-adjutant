@@ -254,6 +254,9 @@
       <p id="f-parent" class="dlg-note" hidden></p>
       <label class="field"><span>やってほしいこと</span>
         <textarea name="body" required placeholder="やってほしいことを自分の言葉で。Issue の URL・番号・キー(WID-123 など)、分岐元のブランチ、親の Issue を書けば hub が読み取ります"></textarea></label>
+      <label class="field"><span>エージェント</span>
+        <select name="agent" aria-describedby="f-agent-note"></select>
+        <span class="note" id="f-agent-note" aria-live="polite"></span></label>
       <p class="dlg-note">hub が読んで、着手前にボードで確認します</p>
     </div>
     <div class="foot">
@@ -513,7 +516,7 @@
         <span class="note" id="start-name-note" aria-live="polite"></span></label>
       <label class="field"><span>エージェント</span>
         <select id="start-agent" aria-describedby="start-agent-note"></select>
-        <span class="note" id="start-agent-note">いま worker に設定されているエージェントで起動します</span></label>
+        <span class="note" id="start-agent-note" aria-live="polite"></span></label>
       <p id="start-slots" class="dlg-note" role="status" hidden></p>
       <p id="start-error" class="dlg-error" role="alert" hidden></p>
     </div>

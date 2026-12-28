@@ -74,7 +74,8 @@ function taskDetailParts(task, pick = {}) {
     waiting,
     review: gateForTab(task, 'review', all, pick),
     check: gateForTab(task, 'check', all, pick),
-    agent: sessionAgentLabel(own),
+    // What the record asks for says it until a session does.
+    agent: sessionAgentLabel(own) || task.agent || '',
     agentTip: sessionAgentTip(own),
   };
   const key = `detail:${nav.board}/${task.id}`;

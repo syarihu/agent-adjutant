@@ -50,6 +50,8 @@ pub enum RoleSource {
     Repository,
     Defaults,
     TopLevel,
+    /// Named for one start, by `--agent` or a task's record.
+    Start,
 }
 
 impl RoleSource {
@@ -59,6 +61,7 @@ impl RoleSource {
             RoleSource::Repository => "this repository's entry",
             RoleSource::Defaults => "defaults",
             RoleSource::TopLevel => "the top level",
+            RoleSource::Start => "this start",
         }
     }
 
@@ -67,7 +70,7 @@ impl RoleSource {
         match self {
             RoleSource::Repository => "this repository: ",
             RoleSource::Defaults => "defaults: ",
-            RoleSource::Board | RoleSource::TopLevel => "",
+            RoleSource::Board | RoleSource::TopLevel | RoleSource::Start => "",
         }
     }
 }

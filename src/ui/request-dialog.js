@@ -31,8 +31,8 @@ function requestPickBoard(boardList, { slug = null, navBoard = null, inWork = fa
 }
 
 /* The body of the request: only the person's words (the hub reads what is in them), needing reading, with the parent when the
-   dialog was opened for a child. */
-const requestBody = (text, status, parent = null) => ({ body: text, status, needsReading: true, ...(parent ? { parent } : {}) });
+   dialog was opened for a child and the agent when one was picked. */
+const requestBody = (text, status, parent = null, agent = '') => ({ body: text, status, needsReading: true, ...(parent ? { parent } : {}), ...(agent ? { agent } : {}) });
 
 /* Ctrl or ⌘ with Enter sends the request, unless the Enter is the IME's that confirms a conversion. */
 const requestSendKey = e => e.key === 'Enter' && !!(e.ctrlKey || e.metaKey) && !e.isComposing && e.keyCode !== 229;
@@ -40,6 +40,8 @@ const requestSendKey = e => e.key === 'Enter' && !!(e.ctrlKey || e.metaKey) && !
 let requestBusy = false;
 /* What was typed and not sent, kept between openings. */
 let requestDraft = '';
+/* The agent picked for it: kept and dropped together with it, and only the form's own while the dialog is open. */
+let requestAgent = '';
 let requestParent = null;
 
 const requestOptionsHtml = (options, chosen) => options.map(o => `<option value="${esc(o.value)}"${o.value === chosen ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
@@ -64,6 +66,8 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
     <label class="req-field"><span>リポジトリ</span><select data-req-repo${parent ? ' disabled' : ''}>${requestOptionsHtml(repos.map(r => ({ value: r, label: r })), repo)}</select></label>
     <label class="req-field"><span>hub</span><select data-req-hub${parent ? ' disabled' : ''}>${requestOptionsHtml(hubs.map(h => ({ value: h.slug, label: h.label })), hub)}</select></label>
     ${parent ? `<p class="req-parent">親タスク: ${esc(parent)}</p>` : ''}
+    <label class="req-field"><span>エージェント</span><select data-req-agent></select></label>
+    <p class="req-parent" data-req-agent-note aria-live="polite"></p>
     <textarea class="req-input" data-req-text placeholder="やってほしいこと" aria-label="依頼の内容">${esc(parent ? '' : requestDraft)}</textarea>
     <p class="req-error" role="alert" data-req-error></p>
   </div>`;
@@ -74,8 +78,12 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
     key: 'request', title: '依頼する', body, foot, opener: document.activeElement,
     onClose: layer => {
       // An unsent text stays for the next opening; a child's is not kept, as its parent is not.
-      const typed = dialogStack.layerEl(layer.key)?.querySelector('[data-req-text]')?.value;
-      if (typed != null && !requestParent) requestDraft = typed;
+      const form = dialogStack.layerEl(layer.key);
+      const typed = form?.querySelector('[data-req-text]')?.value;
+      if (typed != null && !requestParent) {
+        requestDraft = typed;
+        requestAgent = form.querySelector('[data-req-agent]').value;
+      }
       requestParent = null;
     },
   });
@@ -83,6 +91,22 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
   const layer = dialogStack.layerEl('request');
   if (requestBusy) for (const b of layer.querySelectorAll('[data-req-send]')) b.disabled = true;
   layer?.querySelector('[data-req-repo]')?.focus();
+  requestLoadAgents(layer, requestParent ? '' : requestAgent);
+}
+
+/* The agents of the board chosen in the dialog; `want` is the draft's, for a dialog just opened. */
+function requestDrawAgents(want = '') {
+  const layer = dialogStack.layerEl('request');
+  if (!layer) return;
+  const base = `/b/${layer.querySelector('[data-req-hub]').value}`;
+  fillAgentSelect(layer.querySelector('[data-req-agent]'), base, { want });
+  const note = layer.querySelector('[data-req-agent-note]');
+  note.textContent = agentChoiceNote(base);
+  note.hidden = !note.textContent;
+}
+function requestLoadAgents(layer, want = '') {
+  requestDrawAgents(want);
+  loadAgentChoices(`/b/${layer.querySelector('[data-req-hub]').value}`, () => requestDrawAgents());
 }
 
 /* Send: refused with a line in the dialog when it is empty; otherwise one request at a time, both buttons dimmed meanwhile. */
@@ -98,21 +122,24 @@ async function requestSend(status) {
   requestBusy = true;
   const buttons = () => [...(dialogStack.layerEl('request')?.querySelectorAll('[data-req-send]') || [])];
   for (const b of buttons()) b.disabled = true;
-  const body = requestBody(text, status, requestParent);
+  const parent = requestParent;
+  const body = requestBody(text, status, parent, layer.querySelector('[data-req-agent]').value);
   const line = 'adj task add --needs-reading --body -' + (status === 'queued' ? ' --queue' : '');
   // The dialog can be closed and opened again while this is out: what it does to the dialog is only for the one that sent.
   const mine = () => dialogStack.layerEl('request') === layer;
+  const wasSent = (typed, agent) => typed.trim() === text && agent === (body.agent || '');
   try {
     const data = await boardApi(`/b/${slug}`, '/api/tasks', { method: 'POST', body: JSON.stringify(body) });
     note(line, false, (status === 'queued' ? '記録して受信箱へ。hub が読んで、着手前にあなたに確認します' : 'Backlog は受信箱へ送信しません') + handedNote(data.handed));
     if (mine()) dialogStack.closeAll();
     else {
-      // Opened again since: its text is what was sent only if it was left alone.
-      const typed = dialogStack.layerEl('request')?.querySelector('[data-req-text]');
-      if (typed && typed.value.trim() === text) typed.value = '';
+      // Opened again since: it is what was sent only if its text and its agent were left alone, for the same parent.
+      const again = dialogStack.layerEl('request');
+      const [typed, picked] = ['[data-req-text]', '[data-req-agent]'].map(sel => again?.querySelector(sel));
+      if (again && requestParent === parent && wasSent(typed.value, picked.value)) typed.value = picked.value = '';
     }
     // After the layer's own close, which keeps the text: cleared only when it is what was sent, never what was typed since.
-    if (requestDraft.trim() === text) requestDraft = '';
+    if (wasSent(requestDraft, requestAgent)) { requestDraft = ''; requestAgent = ''; }
     refreshWork(true);
     refresh(true);
   } catch (e) {
@@ -139,6 +166,7 @@ document.getElementById('question-dialog').addEventListener('click', e => {
 document.getElementById('question-dialog').addEventListener('change', e => {
   const layer = requestEl(e);
   if (layer && e.target.matches('[data-req-repo]')) requestRepoChanged(layer);
+  if (layer && e.target.matches('[data-req-repo], [data-req-hub]')) requestLoadAgents(layer);
 });
 document.getElementById('question-dialog').addEventListener('keydown', e => {
   if (requestEl(e) && e.target.matches('[data-req-text]') && requestSendKey(e)) { e.preventDefault(); requestSend('queued'); }

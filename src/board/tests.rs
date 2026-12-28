@@ -308,6 +308,7 @@ fn a_task(id: &str, status: task::Status) -> task::Task {
         done_when: task::DoneWhen::Pr,
         stop_at: task::StopAt::Plan,
         executor: task::Executor::Worker,
+        agent: None,
         base: None,
         parent: None,
         after: Vec::new(),

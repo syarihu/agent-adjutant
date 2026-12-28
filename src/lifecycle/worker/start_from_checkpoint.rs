@@ -1,9 +1,12 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 use super::request_checkpoint::{Presence, presence};
 use super::resume::Started;
-use super::start::{StartRequest, start};
+use super::start::{HandedOver, StartRequest, named, start_and_hand_over};
 use super::{saved_worker_session, worker_worktree};
+use crate::kernel::agents::{self, Role};
+use crate::kernel::config::Settings;
 use crate::kernel::runner;
 use crate::registry::{self, Context};
 use crate::task;
@@ -90,6 +93,15 @@ pub fn start_from_checkpoint(
     worktree: &str,
     dry_run: bool,
 ) -> Result<Started, String> {
+    Ok(checkpoint_start(ctx, worktree, dry_run)?.started)
+}
+
+/// `start_from_checkpoint`, with the agent command it was for.
+pub fn checkpoint_start(
+    ctx: &Context,
+    worktree: &str,
+    dry_run: bool,
+) -> Result<HandedOver, String> {
     let worktree = worker_worktree(Some(worktree))?;
     // What the new session is started as: the hub, task, model and title of the one it
     // follows, never anything the caller names.
@@ -118,13 +130,41 @@ pub fn start_from_checkpoint(
         ));
     }
     // `start` asks too, but only after the note below is written into the worktree.
-    crate::kernel::agents::worker_start_refusal(&ctx.settings)?;
+    let mut request = request(ctx, &worktree, &saved, &record);
+    let settings = match request.agent.as_deref() {
+        Some(agent) => Cow::Owned(agents::with_worker_agent(&ctx.settings, agent)?),
+        None => Cow::Borrowed(&ctx.settings),
+    };
+    agents::worker_start_refusal(&settings)?;
+    if !keeps_model(&settings, &saved) {
+        request.model = None;
+    }
     if dry_run {
-        return start(ctx, &request(ctx, &worktree, &saved), true);
+        return start_and_hand_over(ctx, &request, true);
     }
     task::write_checkpoint_file(&worktree, &record, saved.hub.as_deref())?;
     // `start` marks the checkpoint used once the tab is open, as it does for any start here.
-    start(ctx, &request(ctx, &worktree, &saved), false)
+    start_and_hand_over(ctx, &request, false)
+}
+
+/// Whether the saved session's model goes with a start under `settings`. A model is one agent's
+/// own, and the record's agent may have been changed since: two entries of the registry are two
+/// agents even on one program. Only the programs can be compared without a name on either side,
+/// and for a session saved without one when nobody has chosen an agent since.
+fn keeps_model(settings: &Settings, saved: &registry::SavedSession) -> bool {
+    let command = agents::default_command(settings, Role::Worker);
+    let same_program = || {
+        let program = match command.name {
+            Some(_) => command.program(),
+            None => runner::agent_from_runner(&command.template),
+        };
+        saved.agent().is_none_or(|saved| saved == program)
+    };
+    match (saved.agent_name(), command.name.as_deref()) {
+        (None, None) => same_program(),
+        (None, Some(_)) if settings.roles.worker.is_none() => same_program(),
+        (saved_name, name) => saved_name == name,
+    }
 }
 
 /// The checkpoint a start in `worktree` is about to make use of, found before the start: the
@@ -172,7 +212,16 @@ pub(super) fn mark_used(
     }
 }
 
-fn request(ctx: &Context, worktree: &Path, saved: &registry::SavedSession) -> StartRequest {
+/// The agent is settled here, from the one read of `record` that the model is also kept by.
+pub(super) fn request(
+    ctx: &Context,
+    worktree: &Path,
+    saved: &registry::SavedSession,
+    record: &task::Task,
+) -> StartRequest {
+    // Asked for with `--agent` when the session was started, so it still is.
+    let one_off = named(saved.one_off_agent());
+    let agent = one_off.or(named(record.agent.as_deref()));
     StartRequest {
         hand_over: None,
         worktree: worktree.to_string_lossy().to_string(),
@@ -181,5 +230,7 @@ fn request(ctx: &Context, worktree: &Path, saved: &registry::SavedSession) -> St
         prompt: Some(runner::WORKER_CHECKPOINT_PROMPT.to_string()),
         repo: Some(ctx.repo.nwo.clone()),
         model: saved.model.clone(),
+        agent: agent.map(str::to_string),
+        agent_from_record: one_off.is_none(),
     }
 }

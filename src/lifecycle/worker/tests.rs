@@ -31,6 +31,8 @@ fn fresh(worktree: &Path) -> WorkerRequest {
         prompt: None,
         resume: false,
         model: None,
+        agent: None,
+        agent_from_record: false,
     }
 }
 
@@ -647,8 +649,8 @@ fn a_taskless_launch_never_names_a_key_whose_session_has_a_task_by_now() {
 mod checkpoint {
     use crate::lifecycle::worker::{
         CheckpointNotMarked, CheckpointStep, HandOver, StartRequest, Started, WithdrawnBecause,
-        WorkerClose, close_checkpointed_with, request_checkpoint_with, resume_worker, start,
-        start_and_hand_over, start_from_checkpoint,
+        WorkerClose, checkpoint_start, close_checkpointed_with, request_checkpoint_with,
+        resume_worker, start, start_and_hand_over, start_from_checkpoint,
     };
     use crate::mail::{self, Reached};
     use crate::registry::{self, AgentSession, AgentStatus, Context};
@@ -1263,8 +1265,125 @@ mod checkpoint {
         assert!(!f.wt().join(".claude/adjutant-checkpoint.md").exists());
     }
 
+    /// What a start from the saved state would run, for a session saved as `name` on `program`
+    /// with `one_off` asked for, and `recorded` on the task's record now.
+    fn checkpoint_command(
+        config: &str,
+        name: Option<&str>,
+        program: &str,
+        one_off: Option<&str>,
+        recorded: Option<&str>,
+    ) -> String {
+        let f = fixture_with(config, None);
+        closed_checkpoint(&f, None);
+        let mut on = registry::StartedOn::from_runner(program).named(name);
+        on.one_off_agent = one_off.map(str::to_string);
+        registry::save_worker_session(
+            f.wt(),
+            "T",
+            None,
+            Some(&f.task),
+            "old",
+            Some("opus"),
+            Some(&on),
+        )
+        .unwrap();
+        let patch = task::TaskPatch {
+            agent: Some(recorded.map(str::to_string)),
+            ..task::TaskPatch::default()
+        };
+        task::update(&f.ctx, &f.task, &patch, false).unwrap();
+        let handed = checkpoint_start(&f.ctx, &f.wt().to_string_lossy(), true).unwrap();
+        let Started::Opened(done, _) = handed.started else {
+            panic!("a free slot");
+        };
+        let staged = done.script.split_whitespace().last().unwrap();
+        std::fs::read_to_string(staged).unwrap_or_else(|_| done.script.clone())
+    }
+
+    #[test]
+    fn a_start_from_saved_state_goes_on_by_a_one_off_agent_else_the_record_s() {
+        let one_off = checkpoint_command(
+            SPAWN_ONLY,
+            Some("codex"),
+            "codex",
+            Some("codex"),
+            Some("agy"),
+        );
+        assert!(one_off.contains("--agent=codex"), "{one_off}");
+        assert!(!one_off.contains("--agent-from-record"), "{one_off}");
+        assert!(one_off.contains("--model=opus"), "{one_off}");
+
+        // No one-off, so a record changed since is honoured, and the model stays behind.
+        let changed = checkpoint_command(SPAWN_ONLY, Some("claude"), "claude", None, Some("agy"));
+        assert!(changed.contains("--agent=agy"), "{changed}");
+        assert!(changed.contains("--agent-from-record"), "{changed}");
+        assert!(!changed.contains("--model"), "{changed}");
+
+        let same = checkpoint_command(SPAWN_ONLY, Some("claude"), "claude", None, Some("claude"));
+        assert!(same.contains("--model=opus"), "{same}");
+    }
+
+    /// The record is read once: the start is told what it named, nothing included, so a record
+    /// changed in between cannot give one agent the other's model.
+    #[test]
+    fn a_start_from_saved_state_is_told_the_agent_the_record_named() {
+        let f = fixture_with(SPAWN_ONLY, None);
+        closed_checkpoint(&f, None);
+        let saved = registry::worker_session(f.wt()).unwrap();
+        let mut record = f.record();
+        let asked = |record: &task::Task| {
+            let request = crate::lifecycle::worker::start_from_checkpoint::request(
+                &f.ctx,
+                f.wt(),
+                &saved,
+                record,
+            );
+            assert!(request.agent_from_record);
+            request
+        };
+        let unnamed = asked(&record);
+        assert_eq!(unnamed.agent, None);
+        record.agent = Some("agy".to_string());
+        assert_eq!(asked(&record).agent.as_deref(), Some("agy"));
+
+        // Changed after that read: the start does not look again.
+        let patch = task::TaskPatch {
+            agent: Some(Some("codex".to_string())),
+            ..task::TaskPatch::default()
+        };
+        task::update(&f.ctx, &f.task, &patch, false).unwrap();
+        let handed = start_and_hand_over(&f.ctx, &unnamed, true).unwrap();
+        let Started::Opened(done, _) = handed.started else {
+            panic!("a free slot");
+        };
+        let staged = done.script.split_whitespace().last().unwrap();
+        let command = std::fs::read_to_string(staged).unwrap_or_else(|_| done.script.clone());
+        assert!(!command.contains("--agent"), "{command}");
+    }
+
+    /// Two entries on one program keep their own default models.
+    #[test]
+    fn the_saved_model_does_not_cross_to_another_entry_of_the_same_program() {
+        const TWO: &str = r#"{"repos": {}, "terminal": {"spawn": "true {cwd} {command}"},
+            "agents": {"cheap": {"runner": "claude {prompt}", "model": "haiku"}}}"#;
+        let other = checkpoint_command(TWO, Some("claude"), "claude", None, Some("cheap"));
+        assert!(other.contains("--agent=cheap"), "{other}");
+        assert!(!other.contains("--model"), "{other}");
+    }
+
     /// Starts a worker in `dir` the way `adj work` does, with a spawn that does nothing.
     fn start_in(f: &Fixture, dir: &Path, task: Option<&str>) -> Result<Started, String> {
+        start_named(f, dir, task, None)
+    }
+
+    /// The same with `--agent`.
+    fn start_named(
+        f: &Fixture,
+        dir: &Path,
+        task: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<Started, String> {
         start(
             &f.ctx,
             &StartRequest {
@@ -1275,6 +1394,8 @@ mod checkpoint {
                 prompt: None,
                 repo: Some("acme/widget".to_string()),
                 model: None,
+                agent: agent.map(str::to_string),
+                agent_from_record: false,
             },
             false,
         )
@@ -1295,6 +1416,8 @@ mod checkpoint {
             prompt: None,
             repo: Some("acme/widget".to_string()),
             model: None,
+            agent: None,
+            agent_from_record: false,
         };
         let log = || crate::mail::read_exchange(&f.ctx.state, &f.ctx.repo.slug, 0).unwrap();
         // Nothing was started by a dry run.
@@ -1404,7 +1527,11 @@ mod checkpoint {
             .join(&f.ctx.repo.slug)
             .join(format!("{}.json", f.task));
         std::fs::write(&record, "{ not json").unwrap();
-        let Started::Opened(_, unmarked) = start_in(&f, f.wt(), Some(&f.task)).unwrap() else {
+        // It may name the agent to start, so nothing is started on a guess.
+        assert!(start_in(&f, f.wt(), Some(&f.task)).is_err());
+        // With `--agent` nothing is asked of it, and the start goes on.
+        let started = start_named(&f, f.wt(), Some(&f.task), Some("claude"));
+        let Started::Opened(_, unmarked) = started.unwrap() else {
             panic!("the tab opens whatever the record says");
         };
         let unmarked = unmarked.expect("an unreadable record is reported");
@@ -1454,6 +1581,8 @@ mod checkpoint {
                 prompt: None,
                 repo: None,
                 model: None,
+                agent: None,
+                agent_from_record: false,
             },
             true,
         )

@@ -112,6 +112,8 @@ fn the_name_is_carried_into_the_session_a_restart_saves_and_reopens() {
         prompt: Some("go".to_string()),
         resume: true,
         model: None,
+        agent: None,
+        agent_from_record: false,
     };
     let Planned::Launch(launch) = plan_launch(&request).unwrap() else {
         panic!("nothing is running");

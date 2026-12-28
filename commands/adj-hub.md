@@ -139,7 +139,7 @@ to `hub` (§hub-merge) unless `config.merge` says `person`. `adj pr merge-check`
 | --- | --- |
 | Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out only when nothing names a Stop at: a record you create then takes `config.stopAt` (`none` under `autopilot`, unless the repository's `stopAt` says otherwise), and a record you update (a Read-first reading) keeps its own. A Stop at the request's text names, or that §board-request step 3 infers from its words, is passed explicitly. **With `--executor jules`, pass `--stop-at plan` when a Stop at that was not named would otherwise be `none` or `plan-only`** (both are refused for Jules; any other value is kept). One the request names (`none` or `plan-only` with Jules) is not switched to `plan` silently: ask the person (a worker with the named Stop at, or Jules with `plan`) and start neither until it is answered. |
 | A Stop at already on a record (a request with conditions, a task a person queued) or named in words (`diff`, `all`) | Kept. |
-| A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker --json < '{main}/.claude/task-request-{key}.md' && rm …`, then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
+| A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker [--agent '{agent}'] --json < '{main}/.claude/task-request-{key}.md' && rm …` (`--agent`: §task-record), then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
 | §request-file Step 2, something similar | Clearly the same bug in an **open** `github` issue: comment on it, queue nothing. A closed one (it came back), otherwise, or `jira` (never edit a ticket's body on your own): file a new one naming the candidate, and queue it only when its Scope is empty (row above); a "file only" Scope stays filed. |
 | A board reading with no open point (§board-request step 5) | Skip the dispatch gate: `adj task update --id {task_id} --read --auto-start true`, then §board-request-run. An open point still waits on the gate. |
 | Before starting any task (§next-slot, §board-request-run) | The overlap check below. |
@@ -383,6 +383,7 @@ things, and connecting them picks a branching point nobody asked for.
 and turn it into the issue's URL before passing it as `--parent` (the lookup is the same as step 3 of
 §existing-worktree). The worker decides the tracker and repo from the URL, so it
 cannot fetch from a bare key.
+**A named agent** ("run this on agy") goes with it too (§task-record).
 
 ### When the user needs to be asked
 
@@ -996,12 +997,18 @@ checkout, and stop with one line if either fails:**
   repository's hub may have started it already). One that has it was already handed over (by an
   earlier attempt, or by a re-read of the same board request): do not add it again, tell the person
   in one line that it is already with the repository's hub, and skip `handed.present` below.
+  When the person named an agent that record does not have and it is still `backlog` or `queued`, put it
+  there: `(cd '{main}' && env -u ADJUTANT_HUB adj task update --id {its id} --agent '{agent}')` (the rule
+  in §task-record). Once it has started, say that it runs on the agent it was started on.
 
 Then:
 
 ```bash
 (cd '{main}' && env -u ADJUTANT_HUB adj task add --needs-reading --queue --json --body - < '{main}/.claude/task-request-{key}.md') && rm '{main}/.claude/task-request-{key}.md'
 ```
+
+When the person named an agent for it, add `--agent '{agent}'` to that command (the rule in
+§task-record): the request's text is not the only thing that has to carry it.
 
 Why `env -u ADJUTANT_HUB` and the main checkout: `adj task add` addresses `$ADJUTANT_HUB`, which in
 this hub is this hub; without it, and standing in the main checkout (which has no worker record), it
@@ -2154,7 +2161,7 @@ card on the board. The worker starts clean, so that file is everything it knows.
   heredoc or the like.** Then:
 
   ```bash
-  adj task add --body - [--issue-url '{issue url}'] [--parent '{parent task url}'] --done-when {done when} [--stop-at {stop at}] --executor {implementer} --waiting-in '{worktree}' --json < '{worktree}/.claude/task-summary.md' \
+  adj task add --body - [--issue-url '{issue url}'] [--parent '{parent task url}'] --done-when {done when} [--stop-at {stop at}] --executor {implementer} [--agent '{agent}'] --waiting-in '{worktree}' --json < '{worktree}/.claude/task-summary.md' \
     && rm '{worktree}/.claude/task-summary.md'
   ```
 
@@ -2211,6 +2218,13 @@ card on the board. The worker starts clean, so that file is everything it knows.
   writes `jules` on the records it creates). Left out it is `worker`, and a task handed to Jules is recorded as
   the worker's: the board then waits on a worker that is never started, and `adj jules start` refuses
   the task. **The record and the route taken must match.**
+  **`--agent` is passed only when the person named an agent for this task**: never infer one, and never
+  write down the default's name. The name goes on a command line only when it is a key of
+  `settings.agents` (`adjutant_config`) made of letters, digits, `.`, `_` and `-`; for anything else,
+  ask which agent they meant. A record that is already there takes it with
+  `adj task update --id {task_id} --agent '{agent}'` (`''` clears it). It applies to that one task, on
+  every route that starts a worker, §existing-worktree and §take-over-pr included. A resume stays on the
+  agent its session was started on: asked to continue a started task on another agent, say so.
 
   **So that no worker is off the board.** Wherever it came in, every running worker has a card on the
   board. Without a record, a worker cannot tie the gates it opens to a card, and cannot move it to
@@ -2352,9 +2366,10 @@ LINE
   and no worker is. Tell the person both reasons; once the record can be written, run the same command
   again.
 
-- **Which agent it starts with is up to the config.** `adj task start` reads the agent chosen for the
-  worker (`settings.roles.worker`, else `settings.agentRunner`, else `claude` in Auto Mode) and
-  `settings.agentEnv` to build it. **Do not write a launch command into this procedure** — the moment it is written, it goes
+- **Which agent it starts with is the record's, else the config's.** `adj task start` reads the record's
+  `agent` by itself, so there is nothing to pass; without one it reads the agent chosen for the worker
+  (`settings.roles.worker`, else `settings.agentRunner`, else `claude` in Auto Mode). A resume stays on
+  the agent the session was started on. It reads `settings.agentEnv` to build it. **Do not write a launch command into this procedure** — the moment it is written, it goes
   stale when the config changes.
 - `{worktree}` is **an absolute path** (`git -C <worktree> rev-parse --show-toplevel`). The new tab's
   `cd` runs from the cwd passed to that tab, so the hub's cwd does not matter.
@@ -2500,7 +2515,9 @@ from that plan instead of planning again:
 1. `git -C '{worktree}' switch -c '{branch}'` — the branch name from the conventions in "3. Create
    the worktree" (decide it again the same way; the same conventions give the same name).
 2. Run the config's `postCreate`, as §worktree says.
-3. `adj task update --id {task_id} --executor worker`.
+3. `adj task update --id {task_id} --executor worker`. When the person's words (the comment included)
+   name an agent to implement it ("have Codex implement this"), add `--agent '{agent}'` here, before
+   §worker-spawn, under the rule in §task-record.
 4. Put the handover note on the record, then write the brief as §worker-brief says.
    For the note, **after `approve`** write "The plan was approved on the board: `.claude/jules-plan.md`. Implement from it; do not plan
    again."; **after `changes`** the plan was not approved, so write "A plan written for Jules is at
@@ -2767,7 +2784,7 @@ Run the moves of "Starting a task" (§pick-task, §claim, §worktree, §start-wo
   `issueKeys`. For `jira`, the issue key returned at filing is the key as it is. For a task handed
   to Jules, skip it and the assignment in 2: `adj jules prepare --issue '{issue url}'` in
   §jules-plan does both (In Progress is still 2's).
-- **4. Start the worker** (§start-worker; or **5. Hand it to Jules**, §jules-plan, when the requester asked for Jules) — `adj task add --done-when …` is the scope the requester gave; if none, `pr` ("up to a
+- **4. Start the worker** (§start-worker; or **5. Hand it to Jules**, §jules-plan, when the requester asked for Jules) — an agent the requester named goes on as `--agent` (§task-record). `adj task add --done-when …` is the scope the requester gave; if none, `pr` ("up to a
   PR"). `--stop-at` is left out here unless the requester gave one, so the record takes the configured default (`config.stopAt`; `none` under `autopilot`); for Jules pass `--stop-at plan` when that would be `none` or `plan-only` and the requester did not name it (a requester who named one with Jules: ask the person before `adj task add` / `adj jules prepare` — a worker with the named Stop at, or Jules with `plan` — and start neither until it is answered, since a dispatched record's Stop at can no longer be changed). `--issue-url` is the issue just filed, and **its title is the one used for filing** (Step 1
   of §start-worker saying "the title is held by §pick-task" is about that route).
   **`--parent` is the report's "Parent task" as it is, or, if that is `-`, the Found in task's**
@@ -2858,12 +2875,16 @@ with no open point skips the gate: "When `autopilot` is on").
    implementer (`jules` only when the text asks for it), and for a task with no issue the worktree
    name (a short lowercase slug, `login-crash`). Where the text could go either way, that is an open
    point; take the likelier one as the assumption.
+   **The agent** is not inferred. A `## Agent` line is the person's answer, even where the other lines are
+   defaults, and words in the body that name one ("run this on agy") are passed as `--agent`, under the
+   rule in §task-record. A name that is not in `settings.agents`, or an agent named together with Jules,
+   is an open point for the gate. When the record has one, `decided` shows it (`- Agent: {agent}`).
 4. **Write the reading to the record before asking** — the answer re-runs this route from the record,
    and the brief is written from it. The record stays `needsReading` until the person has confirmed
    the reading on the gate: `--read` is not written here (it is the answer's, below):
 
    ```bash
-   adj task update --id {task_id} --kind {kind} --done-when {done when} --stop-at {stop at} --executor {worker|jules} [--issue-url '{issue url}'] [--base 'origin/{name}'] [--parent '{parent url}'] [--worktree-name '{name}']
+   adj task update --id {task_id} --kind {kind} --done-when {done when} --stop-at {stop at} --executor {worker|jules} [--agent '{agent}'] [--issue-url '{issue url}'] [--base 'origin/{name}'] [--parent '{parent url}'] [--worktree-name '{name}']
    adj task fetch-issue --id {task_id} --take-title   # a GitHub issue: its title becomes the task's
    adj task update --id {task_id} --title - < '{main}/.claude/task-title-{task_id}.md' \
      && rm '{main}/.claude/task-title-{task_id}.md'   # an issue of another source: write the title you read to the file first
@@ -2930,7 +2951,7 @@ with no open point skips the gate: "When `autopilot` is on").
 
 - **Step 1 (§request-read) is done:** the record holds the answers — read on the gate, or given when the request was made.
   **For a record that went through §board-request, take the kind, parent, issue URL, base,
-  worktree name, executor, Done when and Stop at from `adj task show --id {task_id}`, not from the
+  worktree name, executor, agent, Done when and Stop at from `adj task show --id {task_id}`, not from the
   request message's `##` lines**: after a gate answer or on the slot-refill route they may be gone or
   stale (the parent below is the record's `parent`).
   If the `## Parent task` is a key, find its URL ("Write the parent task as a URL" in "When a person
@@ -2971,6 +2992,8 @@ with no open point skips the gate: "When `autopilot` is on").
     "decided": "- Kind: {kind}\n- Done when: {done when}\n- Stop at: {stop at}\n- Base: {base}\n- Worktree name: {worktree name}"
   }
   ```
+
+  When the record has an `agent`, add `- Agent: {agent}` to `decided`.
 
   The strings shown are in English only because this file is: write `title`, `focus`, `decided` and
   any labels in the person's language, and keep the choice `id`s as they are. Write the words
@@ -3034,9 +3057,17 @@ with no open point skips the gate: "When `autopilot` is on").
 ### A session request from the dashboard (`kind: session`)
 
 A person asked the board for a session with **no task**: a worker to talk to in its own tab, with
-nothing filed and no card yet. The body's `##` lines are the answers (`## Agent`, `## Worktree name`)
+nothing filed and no card yet. The body's `##` lines say what to start (`## Worktree name`, `## Chosen
+agent` when the person picked one, and `## Agent`, which only names the configured program)
 and `## Instruction` is what the person wants done, verbatim to the end of the body. **A `-` there
 means no instruction**: the person wants a session to talk to and has nothing to say yet.
+**A `## Chosen agent` line** (above `## Instruction`) is there only when the person picked an agent;
+`## Agent` is not a choice and is never passed on. Pass the chosen name to step 3 as
+`--agent '{chosen agent}'` only when it is a key of `settings.agents` made of letters, digits, `.`, `_`
+and `-`. Otherwise do not start the worker: say so and run `adj notify`.
+**With no such line, words in `## Instruction` that ask for the session to run on an agent** ("run this
+on agy"; a mere mention of one does not count) name it, under the same rule; the instruction itself
+still never goes on a command line. When the two differ, `## Chosen agent` wins.
 
 **No task record is made.** Do not run Steps 2 to 5 of §request-read (§request-file, §request-start, §request-reply), and do not
 `adj task add` for it. If the person later links the session to a task on the board, the record is
@@ -3072,15 +3103,15 @@ made or picked there and the session is told; that is not the hub's step.
 3. **Start the worker:**
 
    ```bash
-   adjutant work --worktree '{path}' --title '{final name}'
+   adjutant work --worktree '{path}' --title '{final name}' [--agent '{chosen agent}']
    ```
 
    `--title` rather than `--task`, since there is no record to take a title from. Run it one at a time,
    as in §worker-spawn.
    - **Exit code 3 is "no free worker slot".** There is no record to wait in, so nothing will pick this
      up later. Leave the worktree and the brief, and say in one line that the session was not started
-     and that `adjutant work --worktree '{path}' --title '{final name}'` on that path starts it when a
-     slot is free. Run `adj notify` too: the board checked for a free slot when the request came in,
+     and that `adjutant work --worktree '{path}' --title '{final name}'` (with the same `--agent`, when one
+     was chosen) on that path starts it when a slot is free. Run `adj notify` too: the board checked for a free slot when the request came in,
      so the requester believes it is starting and nothing else will tell them it did not.
    - **Any other failure:** say what failed in this tab, and run `adj notify` so a person at the board
      hears of it, because the requester has no address and nothing else will tell them.
@@ -3118,6 +3149,8 @@ the hub's inbox. Unlike a worker's gate it does not go to an outbox (the hub doe
 `subject` is `[gate {id}] {decision}`, and the body has the decision and comment and **a `## task` line
 saying which task it is about**. The gate is put away once answered, so it cannot be fetched with
 `adj gate show` — the body's `## task` is the only clue.
+**An agent the comment names**, whatever the decision that starts the task, goes on the record before it
+does (`--agent`, §task-record); a name that rule refuses is an open point.
 
 **If the parentheses on the `## gate` line say `relay`, go to "The answer about findings to pass to
 Jules" below; if they say `plan`, go to "The answer to a plan for Jules".** From here on it is about
@@ -3392,7 +3425,8 @@ The hub does not go into worktrees, so all that can be done here is **handing ov
      `done` or `cancelled`, **start that one** with `adj task start --id` (§worker-spawn), its brief
      written again with what the user asks in the Handover note (§worker-brief). A `dispatched` or `pr`
      record resumes by itself; a `backlog` or `queued` one gets `--note '(resume with --resume)'` first when
-     its conversation is to be carried on. A resumed worker is told to read its brief again. Only when there is none, follow "4. Start the worker":
+     its conversation is to be carried on. A resumed worker is told to read its brief again. An agent named
+     now goes on the record first (§task-record); a reopened conversation stays on its own. Only when there is none, follow "4. Start the worker":
      a record is made for that worktree's task (`adj task add --issue-url` of that task,
      `--done-when` from the user's instruction), and `adj task brief --base -` (or the base, when it is
      known, and `--language` as in §worker-brief) follows. A detached worktree is refused by
@@ -3431,6 +3465,7 @@ It needs no record in advance. **The person merges a taken-over PR; no setting c
 4. **A worker:** put the worktree on the record, which stamps the PR and its base by itself
    (`adj task add --waiting-in '{worktree}' --done-when pr` as §task-record says, the title from `pr.title`
    through the file; or `adj task update --id {task_id} --worktree '{worktree}'` for one already there).
+   An agent the person named goes on the record too (§task-record).
    It goes to a worker, never Jules. Put what to do in the handover note, then §worker-brief with
    `--base` the printed `base`, then §worker-spawn.
 

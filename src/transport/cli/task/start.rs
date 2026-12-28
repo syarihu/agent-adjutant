@@ -1,6 +1,7 @@
 //! `adj task start`: start a task's worker and say what became of it.
 
-use crate::kernel::agents::{Role, default_command};
+use crate::kernel::agents::Role;
+use crate::kernel::runner::AgentCommand;
 use crate::lifecycle::resume_command_for;
 use crate::lifecycle::worker::{
     PutBack, StartMode, StartTaskRequest, TaskStartOutcome, start_task,
@@ -49,7 +50,13 @@ pub fn start_cmd(args: &TaskStartArgs) -> Result<i32, String> {
                     StartMode::FromCheckpoint => "started from the saved state",
                 }
             );
-            say_problems(&ctx, started.mode, &started.worktree, args.dry_run);
+            say_problems(
+                &ctx,
+                started.mode,
+                &started.worktree,
+                started.command,
+                args.dry_run,
+            );
             Ok(0)
         }
         TaskStartOutcome::NoSlot { refusal, put_back } => {
@@ -90,11 +97,15 @@ fn what_became(id: &str, put_back: &PutBack) -> String {
 
 /// What the agent just started is missing: the command that starts it differs when the saved
 /// conversation was reopened.
-fn say_problems(ctx: &Context, mode: StartMode, worktree: &std::path::Path, dry_run: bool) {
+fn say_problems(
+    ctx: &Context,
+    mode: StartMode,
+    worktree: &std::path::Path,
+    started: Option<AgentCommand>,
+    dry_run: bool,
+) {
     let command = match mode {
-        StartMode::Fresh | StartMode::FromCheckpoint => {
-            Some(default_command(&ctx.settings, Role::Worker))
-        }
+        StartMode::Fresh | StartMode::FromCheckpoint => started,
         StartMode::Resumed => registry::worker_session(worktree).and_then(|saved| {
             resume_command_for(&ctx.settings, Role::Worker, saved.named_as().as_ref()).ok()
         }),

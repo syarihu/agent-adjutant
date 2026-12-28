@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::kernel::agents::role_agent_refusal;
+use crate::kernel::config::RoleKey;
 use crate::mail::DeliveryOutcome;
 use crate::registry::Context;
 
@@ -79,6 +81,15 @@ pub(super) fn check_typed(new: &NewTask) -> Result<(), String> {
         check_stop_at_executor(stop_at, new.executor)?;
     }
     Ok(())
+}
+
+/// Refuse a name that is not in `agents` before anything is written: no worker could be
+/// started on it.
+pub(super) fn check_agent(ctx: &Context, agent: &str) -> Result<(), String> {
+    match role_agent_refusal(&ctx.settings, RoleKey::Worker, agent) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
 }
 
 /// The Stop at a task takes when the request named none: the repository's configured
@@ -237,6 +248,13 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
     // Before anything reaches `gh` or the id is claimed: claiming writes a reservation, and a
     // refusal after it would leave that behind.
     check_typed(&new)?;
+    new.agent = new
+        .agent
+        .map(|agent| agent.trim().to_string())
+        .filter(|agent| !agent.is_empty());
+    if let Some(agent) = &new.agent {
+        check_agent(ctx, agent)?;
+    }
     if new.picked_up.is_some() {
         // The issue's text goes in its own file. In the body it would be on the record the board
         // serves, and in the request the hub reads, where it is taken for the person's words.
@@ -331,6 +349,7 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
         done_when: new.done_when,
         stop_at: new.stop_at.unwrap_or_default(),
         executor: new.executor,
+        agent: new.agent,
         base: new.base,
         parent: new.parent,
         after: normalize_after(new.after),
