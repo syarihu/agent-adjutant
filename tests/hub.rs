@@ -694,3 +694,297 @@ fn the_review_hub_belongs_to_no_repository() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+// ── another agent for the hub ────────────────────────────────────
+
+/// `QUIET` with an agent whose program is `true`, so that nothing of the host's is needed.
+fn stub_agent_config() -> String {
+    let mut config: serde_json::Value = serde_json::from_str(QUIET).unwrap();
+    config["agents"] = serde_json::json!({
+        "stub": {"runner": "true {prompt}", "hubRunner": "true {name} {prompt}"},
+    });
+    config.to_string()
+}
+
+/// A hub record naming `pid` as a hub running on claude.
+fn forge_hub_on_claude(fixture: &Fixture, pid: u32) {
+    let record = fixture.state.join("hubs").join(format!("{SLUG}.json"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let value = serde_json::json!({
+        "pid": pid,
+        "psStarted": ps_started(pid),
+        "hubName": HUB,
+        "cwd": fixture.repo,
+        "nameInCommand": false,
+        "agent": "claude",
+        "agentName": "claude",
+    });
+    std::fs::write(record, value.to_string()).unwrap();
+}
+
+fn said(fixture: &Fixture, args: &[&str]) -> (Option<i32>, String) {
+    let out = fixture.cmd(args);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code(), text)
+}
+
+#[test]
+fn an_agent_is_named_for_a_hub_that_is_not_running() {
+    let fixture = Fixture::new(QUIET);
+    let plain = fixture.ok(&["hub", "--dry-run"]);
+    assert!(plain.contains("claude -n"), "{plain}");
+    let named = fixture.ok(&["hub", "--agent", "codex", "--dry-run"]);
+    assert!(named.contains("codex"), "{named}");
+    assert!(!named.contains("claude -n"), "{named}");
+    assert!(
+        !fixture.state.join("hub-notes").exists(),
+        "a dry run writes nothing"
+    );
+
+    for (args, why) in [
+        (
+            &["hub", "--agent", "nobody", "--dry-run"][..],
+            "not an agent",
+        ),
+        (
+            &["hub", "--agent", "codex", "--resume"],
+            "cannot be used with",
+        ),
+        (&["hub", "--without-note"], "--agent"),
+        (
+            &["hub", "--agent", "codex", "--without-note", "--new"],
+            "cannot be used with",
+        ),
+    ] {
+        let (code, text) = said(&fixture, args);
+        assert_ne!(code, Some(0), "{args:?}: {text}");
+        assert!(text.contains(why), "{args:?}: {text}");
+    }
+}
+
+#[test]
+fn a_running_hub_is_brought_forward_or_asked_and_never_stopped_by_a_dry_run() {
+    let fixture = Fixture::new(&stub_agent_config());
+    let hub = Sleeper::new();
+    forge_hub_on_claude(&fixture, hub.pid());
+    let record = fixture.state.join("hubs").join(format!("{SLUG}.json"));
+    let before = std::fs::read_to_string(&record).unwrap();
+
+    // `--new` only starts: a running hub is brought forward whatever it runs on. So is one on
+    // the agent asked for.
+    for args in [
+        &["hub", "--new", "--agent", "stub", "--dry-run"][..],
+        &["hub", "--agent", "claude", "--dry-run"],
+    ] {
+        let (code, text) = said(&fixture, args);
+        assert_eq!(code, Some(0), "{args:?}: {text}");
+        assert!(text.contains("already running"), "{args:?}: {text}");
+    }
+    let (code, text) = said(
+        &fixture,
+        &["hub", "--agent", "stub", "--without-note", "--dry-run"],
+    );
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("would stop"), "{text}");
+
+    // No resident server: the hub cannot be asked, and the ways on are said.
+    let mut config: serde_json::Value = serde_json::from_str(&stub_agent_config()).unwrap();
+    config["terminal"] = serde_json::json!({ "preset": "tmux", "socket": "adj-test-no-server" });
+    let in_tmux = Fixture::new(&config.to_string());
+    forge_hub_on_claude(&in_tmux, hub.pid());
+    let (code, text) = said(&in_tmux, &["hub", "--agent", "stub"]);
+    assert_eq!(code, Some(1), "{text}");
+    for part in [
+        "adj server restart",
+        "--without-note",
+        "adj hub --new --agent stub",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+
+    // From inside the hub it would stop, a move without a note is refused.
+    let out = fixture
+        .command(["hub", "--agent", "stub", "--without-note"])
+        .env("ADJUTANT_HUB_SESSION", format!("{SLUG}/sid"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && text.contains("run from inside"),
+        "{text}"
+    );
+
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    assert!(!fixture.state.join("hub-notes").exists());
+}
+
+/// The `adj hub` the resident server opens to pay the start of a move runs while the request is
+/// still claimed.
+#[test]
+fn a_start_on_an_agent_goes_ahead_while_the_request_that_stopped_the_hub_is_claimed() {
+    let fixture = Fixture::new(&stub_agent_config());
+    let notes = fixture.state.join("hub-notes").join(format!("{SLUG}.json"));
+    std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    let gone = {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    };
+    let value = serde_json::json!({
+        "request": {
+            "id": "r1",
+            "requestedAt": "20260922T043000Z",
+            "sessionId": "s1",
+            "pid": gone,
+            "psStarted": "then",
+            "agent": "stub",
+            "moving": true,
+            "stoppingAt": "20260922T043100Z",
+        },
+        "note": {"writtenAt": "20260922T043000Z", "sessionId": "s1", "next": "merge",
+                 "stoppedAt": "20260922T043100Z"},
+    });
+    std::fs::write(&notes, value.to_string()).unwrap();
+    let (code, text) = said(&fixture, &["hub", "--agent=stub", "--new"]);
+    assert_eq!(code, Some(0), "{text}");
+    let after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&notes).unwrap()).unwrap();
+    assert_eq!(after["request"], value["request"]);
+}
+
+/// An agent that can reopen a hub's conversation, and a terminal that only writes down what it
+/// was handed.
+fn resumable_stub_config(fixture: &Fixture, spawned: &Path) -> String {
+    let mut config: serde_json::Value = serde_json::from_str(QUIET).unwrap();
+    config["agents"] = serde_json::json!({"stub": {
+        "runner": "true {prompt}",
+        "hubRunner": "true {name} --session-id {sessionId} {prompt}",
+        "hubResumeRunner": "true --resume {sessionId} {prompt}",
+    }});
+    config["terminal"] = serde_json::json!({"spawn": format!(
+        "echo {{cwd}} {{command}} > {}",
+        shell_quoted(&spawned.to_string_lossy())
+    )});
+    std::fs::write(&fixture.config, config.to_string()).unwrap();
+    config.to_string()
+}
+
+#[test]
+fn a_conversation_reopened_by_an_agent_named_for_it_keeps_the_name() {
+    for tab in [false, true] {
+        let fixture = Fixture::new(QUIET);
+        let spawned = fixture._dir.path().join("spawned");
+        resumable_stub_config(&fixture, &spawned);
+        let sessions = fixture.state.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = sessions.join(format!("{SLUG}.json"));
+        std::fs::write(
+            &saved,
+            serde_json::json!({
+                "sessionId": "sid-h", "nwo": "acme/widget", "hubName": HUB,
+                "agent": "true", "agentName": "stub", "later": 1,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        std::fs::write(
+            sessions.join(format!("{SLUG}.alive")),
+            serde_json::json!({"sessionId": "sid-h", "lastAlive": now}).to_string(),
+        )
+        .unwrap();
+        let args: &[&str] = match tab {
+            true => &["hub", "--agent", "stub", "--tab"],
+            false => &["hub", "--agent", "stub"],
+        };
+        fixture.ok(args);
+        if tab {
+            let line = std::fs::read_to_string(&spawned).unwrap();
+            assert!(line.contains("--resume"), "{line}");
+            assert!(!line.contains("--agent"), "{line}");
+        }
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+        assert_eq!(after["oneOffAgent"], "stub", "tab {tab}: {after}");
+        assert_eq!(after["later"], 1);
+    }
+}
+
+/// The dry run refuses what the request would.
+#[test]
+fn a_dry_run_of_a_move_needs_tmux_as_the_move_does() {
+    let mut config: serde_json::Value = serde_json::from_str(&stub_agent_config()).unwrap();
+    config["terminal"] = serde_json::json!({ "preset": "iterm2" });
+    let fixture = Fixture::new(&config.to_string());
+    let hub = Sleeper::new();
+    forge_hub_on_claude(&fixture, hub.pid());
+    let (code, text) = said(&fixture, &["hub", "--agent", "stub", "--dry-run"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("terminal.preset"), "{text}");
+}
+
+#[test]
+fn a_hub_asked_to_move_is_handed_no_flags_and_a_typo_makes_nothing() {
+    let fixture = Fixture::new(&stub_agent_config());
+    let hub = Sleeper::new();
+    forge_hub_on_claude(&fixture, hub.pid());
+    for args in [
+        &["hub", "--agent", "stub", "--no-dashboard"][..],
+        &["hub", "--agent", "stub", "--", "--verbose"],
+    ] {
+        let (code, text) = said(&fixture, args);
+        assert_eq!(code, Some(1), "{args:?}: {text}");
+        assert!(text.contains("cannot be passed on"), "{args:?}: {text}");
+    }
+    assert!(!fixture.state.join("hub-notes").exists());
+
+    let mut config: serde_json::Value = serde_json::from_str(QUIET).unwrap();
+    config["agents"] = serde_json::json!({
+        "missing": {"runner": "acme-no-such-agent {prompt}", "hubRunner": "acme-no-such-agent {name} {prompt}"},
+    });
+    let fresh = Fixture::new(&config.to_string());
+    for agent in ["nobody", "missing"] {
+        let (code, text) = said(&fresh, &["hub", "--review", "--agent", agent]);
+        assert_eq!(code, Some(1), "{agent}: {text}");
+        assert!(
+            !fresh.state.exists(),
+            "nothing is made for a refusal: {agent}"
+        );
+    }
+}
+
+/// A clone of the same repository has the same hub address and another checkout.
+#[test]
+fn a_hub_running_in_another_checkout_is_not_moved_from_here() {
+    let fixture = Fixture::new(&stub_agent_config());
+    let hub = Sleeper::new();
+    forge_hub_on_claude(&fixture, hub.pid());
+    let record = fixture.state.join("hubs").join(format!("{SLUG}.json"));
+    let other = fixture._dir.path().join("other-clone");
+    std::fs::create_dir_all(&other).unwrap();
+    let text = std::fs::read_to_string(&record).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    value["cwd"] = serde_json::json!(other);
+    std::fs::write(&record, value.to_string()).unwrap();
+    for args in [
+        &["hub", "--agent", "stub"][..],
+        &["hub", "--agent", "stub", "--without-note"],
+        &["hub", "--agent", "stub", "--without-note", "--dry-run"],
+    ] {
+        let (code, text) = said(&fixture, args);
+        assert_eq!(code, Some(1), "{args:?}: {text}");
+        assert!(text.contains("other-clone"), "{args:?}: {text}");
+    }
+    assert!(!fixture.state.join("hub-notes").exists());
+    // Bringing it forward writes nothing, from anywhere.
+    let (code, text) = said(&fixture, &["hub", "--new", "--agent", "stub", "--dry-run"]);
+    assert_eq!(code, Some(0), "{text}");
+}

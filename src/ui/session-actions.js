@@ -146,13 +146,18 @@ function hubHandOverPillHtml(h) {
     : ho.written ? '引き継ぎメモは書き終わりました。hub のターンが終わると、新しい会話で起動し直します'
     : 'hub が引き継ぎメモを書くのを待っています。30 分たつと取りやめます';
   const held = ho.wakeNote && !ho.written ? `\nhub を起こせていません: ${ho.wakeNote}` : '';
-  return `<span class="m3-pill pill-warn" title="${esc(title + held)}">${ho.written ? 'まもなくリセット' : '引き継ぎ待ち'}</span>`;
+  // A request to move to another agent is the same wait, named for the agent.
+  const said = ho.nextAgent ? (ho.written ? `まもなく ${ho.nextAgent} に引き継ぎ` : `${ho.nextAgent} に引き継ぎ待ち`)
+    : ho.written ? 'まもなくリセット' : '引き継ぎ待ち';
+  return `<span class="m3-pill pill-warn" title="${esc((ho.nextAgent ? title.replace('新しい会話で', `${ho.nextAgent} の新しい会話で`) : title) + held)}">${esc(said)}</span>`;
 }
 
 /* 「取りやめる」 while the request is waiting; none once the hub is being stopped. */
 function hubHandOverCancelOf(h) {
   if (!h?.handOver?.pending || h.handOver.stopping) return null;
-  return { act: 'hub-hand-over-cancel', icon: 'close', label: '取りやめる', title: '引き継いでリセットを取りやめます。hub は止めません', disabled: sessBusy.has(handOverBusyKey(h)) };
+  const agent = h.handOver.nextAgent;
+  const title = agent ? `${agent} への引き継ぎを取りやめます。hub は止めません` : '引き継いでリセットを取りやめます。hub は止めません';
+  return { act: 'hub-hand-over-cancel', icon: 'close', label: '取りやめる', title, disabled: sessBusy.has(handOverBusyKey(h)) };
 }
 
 /* `base` is the route of the hub's own board. */
@@ -168,7 +173,10 @@ async function postHandOver(h, base, path, label, said) {
 }
 const hubHandOver = (h, base) => postHandOver(h, base, 'hand-over', HAND_OVER_LABEL, data =>
   'hub に引き継ぎメモを頼みました。書き終わると新しい会話で起動し直します' + (data.woken === false && data.why ? `（hub を起こせていません: ${data.why}）` : ''));
-const hubHandOverCancel = (h, base) => postHandOver(h, base, 'hand-over-cancel', '引き継いでリセットを取りやめ', () => '引き継いでリセットを取りやめました');
+const hubHandOverCancel = (h, base) => {
+  const what = h.handOver?.nextAgent ? '引き継ぎ' : '引き継いでリセット';
+  return postHandOver(h, base, 'hand-over-cancel', `${what}を取りやめ`, () => `${what}を取りやめました`);
+};
 
 /* What `runSessionAction` does with the two, for the hub of the session. */
 function runHandOverAction(act, s) {
@@ -199,6 +207,8 @@ function sessionButtons(s) {
     if (reset) menu.push(reset);
     const handOver = hubHandOverButton(s);
     if (handOver) menu.push(handOver);
+    const move = hubMoveButton(s);
+    if (move) menu.push(move);
   }
   if (boardTerminalReady(s)) {
     const open = state.sessionOpen;
@@ -264,6 +274,8 @@ function runSessionAction(act, s) {
     case 'hub-hand-over':
     case 'hub-hand-over-cancel':
       return runHandOverAction(act, s);
+    case 'hub-move-agent':
+      return openHubMoveDialog((state.hubs || []).find(x => x.id === s.id));
     case 'hub-stop':
     case 'hub-close':
       return openHubStopDialog(s.id, act === 'hub-stop' ? 'stop' : 'close');

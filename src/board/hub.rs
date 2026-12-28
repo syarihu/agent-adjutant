@@ -8,6 +8,7 @@
 mod ask_hub_note;
 mod close;
 mod find;
+mod move_agent;
 mod reset;
 mod restart;
 mod start;
@@ -17,6 +18,7 @@ mod take_back_hub_note;
 pub use ask_hub_note::*;
 pub use close::*;
 pub use find::*;
+pub use move_agent::*;
 pub use reset::*;
 pub use restart::*;
 pub use start::*;

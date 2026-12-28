@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::infra::clock::now_secs;
 use crate::kernel::identity::review_hub_at;
-use crate::lifecycle::hub::hub_startable;
+use crate::lifecycle::hub::{hub_record_agent, hub_startable};
 use crate::others::{LastSync, MAX_READING, Record, last_sync, list, record};
 use crate::registry::{self, Context};
 
@@ -50,6 +50,13 @@ pub struct ReviewHub {
     /// The name and icon of the hub while persona mode is on and the hub holds one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persona: Option<super::persona::PersonaCard>,
+    /// The agent the hub is on, or had last.
+    pub current_agent: Option<String>,
+    /// The other agents it could be moved to.
+    pub agents: Vec<String>,
+    /// Whether it can be moved now; `move_why` says why not.
+    pub can_move: bool,
+    pub move_why: Option<String>,
 }
 
 /// Read-only: a sync is the only thing that writes these records. The hub's state is a read
@@ -78,8 +85,11 @@ fn review_hub(root: &Path, records: &[Record]) -> ReviewHub {
     };
     let up = registry::hub_status(root, &info.slug, &info.hub_name).present;
     // A config that cannot be read is a terminal nothing can be opened in.
-    let tmux =
-        registry::review_context(root).is_ok_and(|ctx| hub_startable(&ctx.settings.terminal));
+    let ctx = registry::review_context(root).ok();
+    let tmux = ctx
+        .as_ref()
+        .is_some_and(|ctx| hub_startable(&ctx.settings.terminal));
+    let moving = move_of(root, &info.slug, ctx.as_ref(), tmux);
     let startable = !up && tmux;
     let persona = registry::read_machine_personas(root)
         .of(&registry::persona_hub_owner(&info.slug))
@@ -95,6 +105,52 @@ fn review_hub(root: &Path, records: &[Record]) -> ReviewHub {
         startable,
         stoppable: up && tmux,
         can_read: up && tmux,
+        current_agent: moving.current,
+        agents: moving.agents,
+        can_move: moving.why.is_none(),
+        move_why: moving.why,
+    }
+}
+
+struct ReviewHubMove {
+    current: Option<String>,
+    agents: Vec<String>,
+    why: Option<String>,
+}
+
+fn move_of(root: &Path, slug: &str, ctx: Option<&Context>, tmux: bool) -> ReviewHubMove {
+    let record = match registry::read_hub_record(root, slug) {
+        registry::Recorded::Found(record) => Ok(Some(record)),
+        registry::Recorded::Absent => Ok(None),
+        registry::Recorded::Unreadable => Err(registry::hub_cannot_tell(root, slug)),
+    };
+    let current = match record.as_ref() {
+        Ok(Some(record)) => hub_record_agent(record).map(str::to_string),
+        _ => registry::hub_session(root, slug).and_then(|saved| {
+            saved
+                .agent_name()
+                .or_else(|| saved.agent())
+                .map(str::to_string)
+        }),
+    };
+    let agents = ctx.map_or_else(Vec::new, |ctx| {
+        super::hub_note::move_targets(&ctx.settings, current.as_deref())
+    });
+    let why = if !tmux {
+        Some("starting a hub from the board needs terminal.preset \"tmux\"".to_string())
+    } else if let Err(why) = &record {
+        Some(why.clone())
+    } else if let Some(why) = ctx.and_then(|ctx| ctx.settings.roles.unreadable.clone()) {
+        Some(why)
+    } else if agents.is_empty() {
+        Some("no other agent can be a hub".to_string())
+    } else {
+        None
+    };
+    ReviewHubMove {
+        current,
+        agents,
+        why,
     }
 }
 

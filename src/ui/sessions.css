@@ -42,6 +42,7 @@
 .cleanup-force[hidden] { display:none; }
 /* The button classes set their own display, which beats the attribute. */
 #move-agent-save[hidden], #move-agent-go[hidden] { display:none; }
+#hub-move-save[hidden] { display:none; }
 .cleanup-force summary { cursor:pointer; font-weight:600; }
 .cleanup-force p { margin:8px 0 0; }
 .cleanup-force input { width:100%; box-sizing:border-box; padding:8px 10px; font:13px var(--font-mono); }

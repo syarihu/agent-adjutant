@@ -2,7 +2,8 @@ use super::start::start_context;
 use super::stop::stop_context;
 use crate::board::{Server, settings_now};
 use crate::lifecycle::hub::{
-    HubStart, TabOutcome, hub_startable, start_hub, stop_hub, withdraw_hub_note_before,
+    HubStart, TabOutcome, hub_context_for_agent, hub_reset_refusal, hub_startable,
+    kept_agent_of_hub, start_hub, stop_hub, withdraw_hub_note_before,
 };
 use crate::mail::RepoHub;
 
@@ -22,10 +23,13 @@ pub fn reset(server: &Server, hub: &RepoHub) -> Result<Reopened, String> {
     if !hub_startable(&settings.terminal) {
         return Err("starting a hub from the board needs terminal.preset \"tmux\"".to_string());
     }
-    crate::kernel::agents::role_refusal(&settings, crate::kernel::config::RoleKey::Hub)?;
-    crate::infra::terminal::ensure_tmux()?;
     let start_ctx = start_context(server, hub, settings.clone())?;
     let stopping = stop_context(server, hub, settings);
+    // Read before the stop, which clears the record: an agent named for this hub is kept.
+    let kept = kept_agent_of_hub(&stopping)?;
+    hub_reset_refusal(&stopping, kept.as_deref(), &crate::infra::shell::on_path)?;
+    let start_ctx = hub_context_for_agent(&start_ctx, kept.as_deref())?;
+    crate::infra::terminal::ensure_tmux()?;
     withdraw_hub_note_before(&stopping)?;
     let was_running = stop_hub(&stopping)?;
     match start_hub(&start_ctx, HubStart::New) {

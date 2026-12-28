@@ -1,7 +1,8 @@
 //! The session a hub or a worker was started into, kept so it can be reopened.
 
 use super::store::{
-    hub_alive_path, hub_session_path, read_session, session_of, worker_session_path,
+    hub_alive_path, hub_session_lock_path, hub_session_path, read_session, session_of,
+    worker_session_path,
 };
 use super::*;
 use serde_json::Map;
@@ -63,6 +64,7 @@ pub fn save_hub_session(
     session_id: &str,
     started_on: Option<&StartedOn>,
 ) -> Result<PathBuf, String> {
+    let _lock = crate::infra::fs::lock(&hub_session_lock_path(root, slug))?;
     let path = hub_session_path(root, slug);
     let mut record = json!({
         "sessionId": session_id,
@@ -310,6 +312,7 @@ fn worker_session_value(
 /// before it, and leaving it would have the next `--resume` — or a plain `adj hub`, while
 /// that older hub's last beat is still recent — reopen a conversation two hubs ago.
 pub fn forget_hub_session(root: &Path, slug: &str) -> Result<(), String> {
+    let _lock = crate::infra::fs::lock(&hub_session_lock_path(root, slug))?;
     remove_if_present(&hub_session_path(root, slug))?;
     remove_if_present(&hub_alive_path(root, slug))?;
     remove_if_present(&hub_session_path(root, slug).with_extension("talk"))

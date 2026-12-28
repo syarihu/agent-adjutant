@@ -2,13 +2,16 @@
 
 use super::*;
 
+/// Why a second request is refused.
+pub const HUB_NOTE_PENDING: &str = "a hub note was already asked for and is being waited on";
+
 /// Record `request` as the pending one. Refused while another is pending. The caller reserves the
 /// first wake (`wake_tried_at`) in it, so the job cannot wake the hub too while the request is
 /// still waking it.
 pub fn begin_hub_note_request(root: &Path, slug: &str, request: NoteRequest) -> Result<(), String> {
     change(root, slug, |notes| {
         if notes.request.is_some() {
-            return Err("a hub note was already asked for and is being waited on".to_string());
+            return Err(HUB_NOTE_PENDING.to_string());
         }
         notes.request = Some(request);
         Ok(())

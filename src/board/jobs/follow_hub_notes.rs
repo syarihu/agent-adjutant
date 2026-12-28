@@ -11,8 +11,8 @@ use crate::board::{Resident, Restarting, settings_now};
 use crate::infra::clock::now_secs;
 use crate::infra::notify;
 use crate::lifecycle::hub::{
-    HubNoteGuard, HubNoteStep, HubNoteWithdrawn, expire_unfollowed_hub_note, follow_hub_note,
-    hub_note_restart_command,
+    HubNoteGuard, HubNotePass, HubNoteStep, HubNoteWithdrawn, expire_unfollowed_hub_note,
+    follow_hub_note, hub_note_restart_command, hub_start_agent,
 };
 use crate::registry::{self, Context};
 
@@ -45,10 +45,10 @@ pub fn run(resident: &Resident) {
                     ..server.ctx.clone()
                 };
                 let guard = || restarting(&ctx);
-                let Some(step) = follow_hub_note(&ctx, &guard) else {
+                let Some(pass) = follow_hub_note(&ctx, &guard) else {
                     continue;
                 };
-                if let Some(failure) = report(&ctx, &step) {
+                if let Some(failure) = report(&ctx, &pass) {
                     failures.insert(slug, failure);
                 }
             }
@@ -79,8 +79,14 @@ fn restarting(ctx: &Context) -> Result<HubNoteGuard, String> {
 
 /// Tell the person of a request that came to nothing; what could not be carried out, as a line
 /// for the log.
-fn report(ctx: &Context, step: &HubNoteStep) -> Option<String> {
+fn report(ctx: &Context, pass: &HubNotePass) -> Option<String> {
+    let HubNotePass { step, request } = pass;
     let name = &ctx.repo.hub_name;
+    let moving_to = request.agent.as_deref().filter(|_| request.moving);
+    let what = match moving_to {
+        Some(_) => "move",
+        None => "reset",
+    };
     let message = match step {
         HubNoteStep::Woken | HubNoteStep::AskedAgain | HubNoteStep::Reset => return None,
         HubNoteStep::ResetWithRequestLeft(why) => {
@@ -89,18 +95,35 @@ fn report(ctx: &Context, step: &HubNoteStep) -> Option<String> {
             ));
         }
         HubNoteStep::StopFailed(why) => {
-            return Some(format!("{name} could not be stopped for its reset: {why}"));
+            return Some(format!("{name} could not be stopped for its {what}: {why}"));
         }
         HubNoteStep::Failed(why) => {
             return Some(format!(
                 "the hub note of {name} could not be followed: {why}"
             ));
         }
-        HubNoteStep::Withdrawn(because) => withdrawn_notice(name, *because),
-        HubNoteStep::StartFailed(why) => format!(
-            "{name} was stopped and could not be started again ({why}). Its hub note is kept: \
-             start it with `{}` and it reads it.",
-            hub_note_restart_command(&ctx.repo)
+        HubNoteStep::Withdrawn(because) => withdrawn_notice(name, *because, moving_to),
+        HubNoteStep::StartFailed(why) => {
+            // The agent asked for, or the one a reset keeps.
+            let agent = hub_start_agent(
+                ctx,
+                request.agent.as_deref(),
+                request.agent_over.as_deref(),
+                request.moving,
+            );
+            format!(
+                "{name} was stopped and could not be started {} ({why}). Its hub note is kept: \
+                 start it with `{}` and it reads it.",
+                match moving_to {
+                    Some(agent) => format!("on {agent}"),
+                    None => "again".to_string(),
+                },
+                hub_note_restart_command(&ctx.repo, agent.as_deref())
+            )
+        }
+        HubNoteStep::OtherAgent => format!(
+            "{name}: another start of the hub came first, on another agent, so it was not moved{}.",
+            moving_to.map_or_else(String::new, |agent| format!(" to {agent}"))
         ),
     };
     registry::notify_person(
@@ -111,24 +134,36 @@ fn report(ctx: &Context, step: &HubNoteStep) -> Option<String> {
         &message,
     )
     .err()
-    .map(|why| format!("the reset of {name} that came to nothing could not be announced: {why}"))
+    .map(|why| format!("the {what} of {name} that came to nothing could not be announced: {why}"))
 }
 
-fn withdrawn_notice(name: &str, because: HubNoteWithdrawn) -> String {
+fn withdrawn_notice(name: &str, because: HubNoteWithdrawn, moving_to: Option<&str>) -> String {
+    let (not_done, without) = match moving_to {
+        Some(agent) => (
+            format!("it was not moved to {agent}"),
+            "move it without a note",
+        ),
+        None => ("it was not reset".to_string(), "reset it without a note"),
+    };
     match because {
         HubNoteWithdrawn::NotWritten => format!(
-            "{name}: the hub did not write its note in time, so it was not reset. Try again, or \
-             reset it without a note."
+            "{name}: the hub did not write its note in time, so {not_done}. Try again, or \
+             {without}."
         ),
         HubNoteWithdrawn::NotStopped => format!(
-            "{name}: the hub wrote its note but could not be stopped in time, so it was not \
-             reset. The note is kept."
+            "{name}: the hub wrote its note but could not be stopped in time, so {not_done}. \
+             The note is kept."
         ),
-        HubNoteWithdrawn::HubGone => {
-            format!("{name}: the hub stopped before it was reset, so nothing was started.")
-        }
+        HubNoteWithdrawn::HubGone => match moving_to {
+            Some(agent) => format!(
+                "{name}: the hub stopped before it was moved to {agent}, so nothing was started."
+            ),
+            None => {
+                format!("{name}: the hub stopped before it was reset, so nothing was started.")
+            }
+        },
         HubNoteWithdrawn::OtherSession => {
-            format!("{name}: another session is running as the hub now, so it was not reset.")
+            format!("{name}: another session is running as the hub now, so {not_done}.")
         }
     }
 }
@@ -139,11 +174,13 @@ mod tests {
 
     #[test]
     fn a_request_that_came_to_nothing_says_which_hub_and_what_is_left() {
-        let not_written = withdrawn_notice("adjutant-acme", HubNoteWithdrawn::NotWritten);
+        let not_written = withdrawn_notice("adjutant-acme", HubNoteWithdrawn::NotWritten, None);
         assert!(not_written.starts_with("adjutant-acme:"), "{not_written}");
         assert!(not_written.contains("without a note"), "{not_written}");
-        let not_stopped = withdrawn_notice("adjutant-acme", HubNoteWithdrawn::NotStopped);
+        let not_stopped = withdrawn_notice("adjutant-acme", HubNoteWithdrawn::NotStopped, None);
         assert!(not_stopped.contains("note is kept"), "{not_stopped}");
+        let moving = withdrawn_notice("adjutant-acme", HubNoteWithdrawn::NotWritten, Some("codex"));
+        assert!(moving.contains("not moved to codex"), "{moving}");
     }
 
     /// The claim the job takes is the one the page's restart takes.

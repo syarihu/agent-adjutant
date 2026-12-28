@@ -4,7 +4,12 @@
 use serde_json::{Value, json};
 
 use crate::infra::clock::{epoch_from_stamp, now_secs};
-use crate::lifecycle::hub::{hub_note_restart_command, hub_note_settings_refusal};
+use crate::kernel::agents;
+use crate::kernel::config::{RoleKey, Settings};
+use crate::lifecycle::hub::{
+    hub_context_for_agent, hub_note_restart_command, hub_note_settings_refusal, hub_record_agent,
+    hub_start_agent,
+};
 use crate::mail::RepoHub;
 use crate::registry::{
     self, Context, ENDED_CANCELLED, ENDED_DONE, ENDED_START_FAILED, HubNotes, ProcessTable,
@@ -47,8 +52,22 @@ fn last_failure(ctx: &Context, hub: &RepoHub, notes: &HubNotes) -> Option<Value>
     let command = (ended.why == ENDED_START_FAILED && (!hub.parent || hub.key.is_some()))
         .then(|| ctx.repo.clone().addressed(hub.key.as_deref()).ok())
         .flatten()
-        .map(|repo| hub_note_restart_command(&repo));
-    said.then(|| json!({ "at": ended.at, "why": ended.why, "command": command }))
+        .map(|repo| {
+            let agent = ended.start_on().and_then(|start| {
+                hub_start_agent(
+                    ctx,
+                    Some(&start.agent),
+                    start.agent_over.as_deref(),
+                    start.moving,
+                )
+            });
+            hub_note_restart_command(&repo, agent.as_deref())
+        });
+    let move_to = ended
+        .start_on()
+        .filter(|start| start.moving)
+        .map(|start| start.agent.as_str());
+    said.then(|| json!({ "at": ended.at, "why": ended.why, "command": command, "agent": move_to }))
 }
 
 fn hand_over_of(
@@ -68,6 +87,8 @@ fn hand_over_of(
         Some("a hub note was already asked for".to_string())
     } else if let Some(why) = settings_refusal {
         Some(why.clone())
+    } else if let Some(why) = reset_agent_refusal(ctx, hub) {
+        Some(why)
     } else if !hub.state.present {
         Some("the hub is not running".to_string())
     } else if hub.parent && hub.key.is_none() {
@@ -80,7 +101,47 @@ fn hand_over_of(
     } else {
         None
     };
+    let record = match registry::read_hub_record(&ctx.state, &hub.slug) {
+        registry::Recorded::Found(record) => Ok(Some(record)),
+        registry::Recorded::Absent => Ok(None),
+        registry::Recorded::Unreadable => Err(registry::hub_cannot_tell(&ctx.state, &hub.slug)),
+    };
+    let current = match record.as_ref() {
+        Ok(Some(record)) => hub_record_agent(record).map(str::to_string),
+        _ => registry::hub_session(&ctx.state, &hub.slug).and_then(|saved| {
+            saved
+                .agent_name()
+                .or_else(|| saved.agent())
+                .map(str::to_string)
+        }),
+    };
+    let agents = move_targets(&ctx.settings, current.as_deref());
+    // Not the configured role's refusal: a move names another. Unreadable notes stop only the
+    // move that waits for one.
+    let move_why = if request.is_some() {
+        Some("a hub note was already asked for".to_string())
+    } else if let Some(why) = settings_refusal {
+        Some(why.clone())
+    } else if hub.parent && hub.key.is_none() {
+        Some("the key of this hub is not known".to_string())
+    } else if let Err(why) = &record {
+        Some(why.clone())
+    } else if let Some(why) = &ctx.settings.roles.unreadable {
+        Some(why.clone())
+    } else if agents.is_empty() {
+        Some("no other agent can be a hub".to_string())
+    } else {
+        None
+    };
+    let followable = hub.state.present
+        && registry::hub_agent_session(&ctx.state, processes, &hub.slug).is_some();
     json!({
+        "currentAgent": current,
+        "agents": agents,
+        "canMove": move_why.is_none(),
+        "canSaveAndMove": move_why.is_none() && followable && notes.is_ok(),
+        "moveWhy": move_why,
+        "nextAgent": request.filter(|r| r.moving).and_then(|r| r.agent.as_deref()),
         "canRequest": why.is_none(),
         "why": why,
         "pending": request.is_some(),
@@ -104,6 +165,32 @@ fn hand_over_of(
             "stopped": n.stopped_at.is_some(),
         })),
     })
+}
+
+/// The agents a hub could be moved to: those that can be a hub, without the one it is on.
+pub(super) fn move_targets(settings: &Settings, current: Option<&str>) -> Vec<String> {
+    settings
+        .agents
+        .keys()
+        .filter(|name| Some(name.as_str()) != current)
+        .filter(|name| agents::role_agent_refusal(settings, RoleKey::Hub, name).is_none())
+        .cloned()
+        .collect()
+}
+
+/// Why the agent a reset of `hub` would start it on cannot: the one kept with it, or else the
+/// configured one.
+fn reset_agent_refusal(ctx: &Context, hub: &RepoHub) -> Option<String> {
+    let kept = match registry::read_hub_record(&ctx.state, &hub.slug) {
+        registry::Recorded::Found(record) => {
+            agents::kept_hub_agent(&ctx.settings, record.one_off_agent(), record.one_off_over())
+        }
+        _ => None,
+    };
+    match hub_context_for_agent(ctx, kept.as_deref()) {
+        Ok(start) => agents::role_refusal(&start.settings, RoleKey::Hub).err(),
+        Err(why) => Some(why),
+    }
 }
 
 #[cfg(test)]
@@ -158,6 +245,19 @@ mod tests {
             hubs[0].hand_over.take().unwrap()
         };
         let of = |present| of_board(true, present);
+        // A stopped hub can be moved, not asked: and a board a hub serves does neither.
+        let stopped = of(false);
+        assert_eq!(stopped["canMove"], true);
+        assert_eq!(stopped["canSaveAndMove"], false);
+        assert_eq!(stopped["moveWhy"], Value::Null);
+        assert_eq!(stopped["currentAgent"], Value::Null);
+        assert!(
+            stopped["agents"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("codex"))
+        );
+        assert_eq!(of_board(false, true)["canMove"], false);
         let alone = of_board(false, true);
         assert_eq!(alone["canRequest"], false);
         assert!(alone["why"].as_str().unwrap().contains("resident"));
@@ -165,6 +265,16 @@ mod tests {
         assert_eq!(down["canRequest"], false);
         assert_eq!(down["why"], "the hub is not running");
         assert!(of(true)["why"].as_str().unwrap().contains("ledger"));
+
+        // Notes that cannot be read stop the move that waits for one, and no other.
+        let notes = ctx.state.join("hub-notes/acme-widget.json");
+        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        std::fs::write(&notes, "{ not json").unwrap();
+        let unreadable = of(true);
+        assert_eq!(unreadable["canMove"], true, "{unreadable}");
+        assert_eq!(unreadable["canSaveAndMove"], false);
+        assert_eq!(unreadable["moveWhy"], Value::Null);
+        std::fs::remove_file(&notes).unwrap();
 
         registry::begin_hub_note_request(
             &ctx.state,
@@ -180,6 +290,8 @@ mod tests {
         registry::note_hub_note_wake(&ctx.state, "acme-widget", "r1", Some("busy")).unwrap();
         let pending = of(true);
         assert_eq!(pending["pending"], true);
+        assert_eq!(pending["canMove"], false);
+        assert_eq!(pending["nextAgent"], Value::Null);
         assert_eq!(pending["written"], false);
         assert_eq!(pending["stopping"], false);
         assert_eq!(pending["wakeNote"], "busy");

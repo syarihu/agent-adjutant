@@ -347,6 +347,64 @@ mod others_drafts {
     }
 
     #[test]
+    fn moving_the_code_review_hub_is_refused_before_anything_is_stopped() {
+        let sandbox = crate::testing::Sandbox::new(
+            r#"{"repos": {}, "terminal": {"preset": "tmux"},
+                "agents": {"worker-only": {"runner": "x {prompt}"},
+                           "stub": {"runner": "true {prompt}", "hubRunner": "true {name} {prompt}"}}}"#,
+        );
+        let r = resident(&sandbox.state());
+        let moved = |body: &str| {
+            let mut req = request("POST", "/api/others/hub/move-agent", &[]);
+            req.body = body.as_bytes().to_vec();
+            let mut out = Vec::new();
+            route_resident(&r, &req, &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let status: u16 = text.split(' ').nth(1).unwrap().parse().unwrap();
+            let body: Value = serde_json::from_str(text.split_once("\r\n\r\n").unwrap().1).unwrap();
+            (
+                status,
+                body["error"].as_str().unwrap_or_default().to_string(),
+            )
+        };
+        for body in ["", "{}", r#"{"agent": " "}"#, r#"{"agent": 1}"#] {
+            assert_eq!(moved(body).0, 400, "{body}");
+        }
+        for (agent, why) in [
+            ("nobody", "not an agent"),
+            ("worker-only", "cannot be a hub"),
+        ] {
+            let (status, error) = moved(&format!(r#"{{"agent": "{agent}"}}"#));
+            assert_eq!(status, 409, "{agent}");
+            assert!(error.contains(why), "{error}");
+        }
+        // Shown stopped on the page, started since: left running.
+        let info = crate::kernel::identity::review_hub_at(&sandbox.state());
+        let (status, others) = call(&r, "GET", "/api/others");
+        assert_eq!(status, 200);
+        assert_eq!(others["hub"]["canMove"], true, "{others}");
+        assert_eq!(others["hub"]["currentAgent"], Value::Null);
+        let agents = others["hub"]["agents"].as_array().unwrap();
+        assert!(agents.contains(&json!("codex")) && !agents.contains(&json!("worker-only")));
+        crate::registry::claim_hub(
+            &sandbox.state(),
+            &info.slug,
+            &info.hub_name,
+            &info.main,
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        // An agent whose program is `true`, and a refusal that comes before tmux is asked.
+        let (status, error) = moved(r#"{"agent": "stub", "stopped": true}"#);
+        assert_eq!(status, 409, "{error}");
+        assert!(error.contains("running at this address"), "{error}");
+        assert_eq!(moved(r#"{"agent": "stub", "stopped": "yes"}"#).0, 400);
+    }
+
+    #[test]
     fn a_sync_body_that_is_not_a_list_of_owners_is_refused_before_anything_runs() {
         let root = tempfile::tempdir().unwrap();
         let r = resident(root.path());

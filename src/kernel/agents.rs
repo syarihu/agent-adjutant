@@ -129,17 +129,54 @@ pub fn role_agent(settings: &Settings, role: Role) -> &str {
 /// From here it is a choice like one made through `roles`, so the start, what the session keeps
 /// and what reopens it all go by the name. `name` has to be a key of `agents`.
 pub fn with_worker_agent(settings: &Settings, name: &str) -> Result<Settings, String> {
-    if let Some(why) = role_agent_refusal(settings, RoleKey::Worker, name) {
+    with_start_agent(settings, RoleKey::Worker, name)
+}
+
+/// `with_worker_agent` for the hub. What was chosen for it before is remembered, since the
+/// session started now keeps it beside the name (`Roles::configured_hub`).
+pub fn with_hub_agent(settings: &Settings, name: &str) -> Result<Settings, String> {
+    let mut chosen = with_start_agent(settings, RoleKey::Hub, name)?;
+    // A second override keeps the first answer: an override is never "what was configured".
+    if chosen.roles.hub_before_start.is_none() {
+        chosen.roles.hub_before_start = Some(settings.roles.hub.as_ref().map(|c| c.name.clone()));
+    }
+    Ok(chosen)
+}
+
+fn with_start_agent(settings: &Settings, role: RoleKey, name: &str) -> Result<Settings, String> {
+    if let Some(why) = role_agent_refusal(settings, role, name) {
         return Err(why);
     }
     let mut settings = settings.clone();
-    settings.roles.worker = Some(RoleChoice {
+    let choice = Some(RoleChoice {
         name: name.to_string(),
         source: RoleSource::Start,
         set_aside: Vec::new(),
         unusable: None,
     });
+    match role {
+        RoleKey::Worker => settings.roles.worker = choice,
+        RoleKey::Hub => settings.roles.hub = choice,
+        RoleKey::SelfReview => settings.roles.self_review = choice,
+    }
     Ok(settings)
+}
+
+/// The agent kept with a hub, when it is still the one to start it on: `--agent` named `one_off`
+/// while `over` was what `roles.hub` chose (`None`: nothing), the choice is still the same, and
+/// the agent can still be a hub.
+pub fn kept_hub_agent(
+    settings: &Settings,
+    one_off: Option<&str>,
+    over: Option<&str>,
+) -> Option<String> {
+    let name = one_off?;
+    if settings.roles.configured_hub().as_deref() != over {
+        return None;
+    }
+    role_agent_refusal(settings, RoleKey::Hub, name)
+        .is_none()
+        .then(|| name.to_string())
 }
 
 /// Why the agent `name` cannot do `role`, or `None` when it can.

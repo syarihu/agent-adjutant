@@ -13,7 +13,7 @@ use super::auth::{page_rings, refuse};
 use super::notify_poll::{json_with, own_notifier, poll_headers};
 use super::routes::{Route, decode_segment, no_such_route, route};
 use crate::board::Resident;
-use crate::board::review::{CloseRefused, RequestRefused};
+use crate::board::review::{CloseRefused, MoveRefused, RequestRefused};
 use crate::board::view::{boards_cached, others, work};
 use crate::lifecycle::hub::TabOutcome;
 use crate::lifecycle::review::{AskError, CloseError};
@@ -238,6 +238,7 @@ pub(super) fn route_resident(
         ("POST", "/api/others/ai") => ask_for_read(resident, req, out),
         ("POST", "/api/others/reader/close") => close_reader(resident, req, out),
         ("POST", "/api/others/hub/start") => start_review_hub(resident, req, out),
+        ("POST", "/api/others/hub/move-agent") => move_review_hub(resident, req, out),
         ("POST", "/api/others/hub/stop") => stop_review_hub(resident, out),
         ("GET", "/api/others/record") => stored_record(resident, req, out),
         ("GET", "/api/others/read") => stored_read(resident, req, out),
@@ -426,6 +427,46 @@ fn start_review_hub(
         // The input was fine and the start itself failed: not the caller's mistake.
         Err(e) => http::json(out, 500, &json!({ "error": e }).to_string()),
     }
+}
+
+/// `POST /api/others/hub/move-agent`: move the code-review hub to the agent `{"agent": ...}`
+/// names.
+fn move_review_hub(
+    resident: &Resident,
+    req: &Request,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    let input: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let agent = input
+        .get("agent")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|agent| !agent.is_empty());
+    let Some(agent) = agent else {
+        return http::json(
+            out,
+            400,
+            &json!({ "error": "an agent is required" }).to_string(),
+        );
+    };
+    let stopped = match input.get("stopped") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Bool(stopped)) => *stopped,
+        Some(_) => {
+            return http::json(
+                out,
+                400,
+                &json!({ "error": "stopped has to be true or false" }).to_string(),
+            );
+        }
+    };
+    let moved = crate::board::review::move_hub_agent(&resident.root, agent, stopped);
+    let (status, answer) = match moved {
+        Ok(done) => (200, super::handlers::moved_hub(done)),
+        Err(MoveRefused::Refused(why)) => (409, json!({ "error": why })),
+        Err(MoveRefused::Failed(why)) => (500, json!({ "error": why })),
+    };
+    http::json(out, status, &answer.to_string())
 }
 
 /// `POST /api/others/hub/stop`: close the pane of the code-review hub. The body is ignored; the

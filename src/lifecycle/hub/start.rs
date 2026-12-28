@@ -1,4 +1,5 @@
 use super::ensure_home;
+use super::hub_agent::named_for_this_start;
 use super::plan_launch::recent_hub_session;
 use super::resume::saved_hub_session;
 use crate::infra::paths::exe_path;
@@ -154,6 +155,11 @@ pub fn hub_would_resume(ctx: &Context) -> bool {
     recent_hub_session(ctx).0.is_some()
 }
 
+/// The saved conversation a plain start of the hub `ctx` addresses would reopen.
+pub fn resumable_hub_session(ctx: &Context) -> Option<registry::SavedSession> {
+    recent_hub_session(ctx).0
+}
+
 /// Whether the board may start a hub under these settings.
 pub fn hub_startable(terminal: &crate::infra::terminal::TerminalSettings) -> bool {
     crate::infra::terminal::backend_name(terminal) == "tmux"
@@ -204,6 +210,21 @@ fn open_hub_tab(
         Some(true) => parts.push("--dashboard".to_string()),
         Some(false) => parts.push("--no-dashboard".to_string()),
         None => {}
+    }
+    // An agent named for this start has to reach the tab, above the separator too. `adj hub
+    // --agent` without `--new` asks a running hub to move, which a tab must never do, so what
+    // `Auto` comes to is decided here: a conversation to come back to is reopened by
+    // `--resume` alone, which reopens it on its own agent and refuses `--agent`.
+    let named = named_for_this_start(ctx);
+    let start = match (named, start) {
+        (Some(_), HubStart::Auto) if recent_hub_session(ctx).0.is_some() => HubStart::Resume,
+        (Some(_), HubStart::Auto) => HubStart::New,
+        _ => start,
+    };
+    if let Some(name) = named
+        && start != HubStart::Resume
+    {
+        parts.push(format!("--agent={name}"));
     }
     // Above the separator for the same reason, and dropped just as silently if it were not
     // here: the tab would decide for itself what it had been told. `Auto` is left to it —

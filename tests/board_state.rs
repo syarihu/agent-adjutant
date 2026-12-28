@@ -337,6 +337,12 @@ fn state_path() -> String {
 /// A hub that is not running, with no hub note asked for or waiting.
 fn expected_no_hand_over() -> Value {
     json!({
+        "agents": ["agy", "claude", "codex"],
+        "canMove": true,
+        "canSaveAndMove": false,
+        "currentAgent": null,
+        "moveWhy": null,
+        "nextAgent": null,
         "canRequest": false,
         "lastFailure": null,
         "pending": false,

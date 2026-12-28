@@ -12,6 +12,7 @@ use super::*;
 
 mod ack;
 mod claim_stop;
+mod leave_unwritten;
 mod mark_start;
 mod mark_turn_ended;
 mod outdate;
@@ -22,6 +23,7 @@ mod write;
 
 pub use ack::*;
 pub use claim_stop::*;
+pub use leave_unwritten::*;
 pub use mark_start::*;
 pub use mark_turn_ended::*;
 pub use outdate::*;
@@ -87,6 +89,17 @@ pub struct NoteRequest {
     /// Set when the board has claimed the hub to stop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_at: Option<String>,
+    /// The agent the hub is started on once it has been stopped; `None` for the configured one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// For a reset that keeps `agent`: what `roles.hub` chose then, so that a choice made since
+    /// wins at the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_over: Option<String>,
+    /// Set when the person asked for another agent; a reset that keeps the agent the hub is on
+    /// names it in `agent` and is no move.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub moving: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -124,6 +137,13 @@ pub struct HubNote {
     /// Notes of other sessions that nobody read, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<HubNote>,
+    /// Set for a note adj left in the hub's place: the hub was moved to another agent without
+    /// writing one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unwritten: bool,
+    /// The agent the hub was on before such a move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -139,8 +159,44 @@ pub struct LastEnded {
     /// One of the `ENDED_*` words; a newer binary's word is kept.
     #[serde(default)]
     pub why: String,
+    /// What the request that ended was to start the hub on. See `LastEnded::start_on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_on: Option<StartOn>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The agent a request that ended named.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartOn {
+    /// The id of the request it was part of. An older binary carries keys it does not know into
+    /// the next ending, so this says which ending it belongs to.
+    #[serde(default)]
+    pub request: String,
+    #[serde(default)]
+    pub agent: String,
+    /// Whether the person asked for another agent (`NoteRequest::moving`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub moving: bool,
+    /// `NoteRequest::agent_over`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_over: Option<String>,
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+impl LastEnded {
+    /// The agent the request that ended this way named, if it named one.
+    pub fn start_on(&self) -> Option<&StartOn> {
+        self.start_on
+            .as_ref()
+            .filter(|start| start.request == self.id && !start.agent.is_empty())
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// The hub was started again on the note.
@@ -157,6 +213,8 @@ pub const ENDED_HUB_GONE: &str = "hub-gone";
 pub const ENDED_OTHER_SESSION: &str = "other-session";
 /// The hub was stopped and could not be started again.
 pub const ENDED_START_FAILED: &str = "start-failed";
+/// The hub was to move to another agent, and the one that runs now is not on it.
+pub const ENDED_OTHER_AGENT: &str = "other-agent";
 
 /// The notes of the hub `slug`. A file that is not there is no notes; one that cannot be read is
 /// an error, never "no note".

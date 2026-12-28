@@ -330,6 +330,19 @@ pub(crate) fn recorded_version(root: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The key of `server.json` a resident writes when it starts a hub on the agent its note was
+/// asked for. A binary without it would reset the hub on the configured agent instead, and two
+/// builds can carry one version.
+const MOVES_HUBS_KEY: &str = "movesHubs";
+
+/// Whether a resident server is running that moves a hub as it is asked.
+pub fn resident_moves_hubs(root: &Path) -> bool {
+    resident_running(root)
+        && crate::infra::fs::read_json(&server_record_path(root))
+            .and_then(|record| record.get(MOVES_HUBS_KEY).and_then(Value::as_bool))
+            == Some(true)
+}
+
 /// Write `server.json` for this process, which has bound `port`.
 pub(crate) fn record_server(root: &Path, port: u16) -> Result<(), String> {
     let pid = std::process::id();
@@ -339,6 +352,7 @@ pub(crate) fn record_server(root: &Path, port: u16) -> Result<(), String> {
         "port": port,
         "startedAt": crate::infra::clock::utc_stamp(crate::infra::clock::now_secs()),
         "version": env!("CARGO_PKG_VERSION"),
+        MOVES_HUBS_KEY: true,
     });
     crate::infra::fs::write_json(&server_record_path(root), &record)
 }

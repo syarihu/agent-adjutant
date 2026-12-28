@@ -66,6 +66,11 @@ pub fn hub_session_path(root: &Path, slug: &str) -> PathBuf {
     root.join("sessions").join(format!("{slug}.json"))
 }
 
+/// Held by whatever writes the saved session of a hub.
+pub(super) fn hub_session_lock_path(root: &Path, slug: &str) -> PathBuf {
+    root.join("sessions").join(format!("{slug}.lock"))
+}
+
 /// When a hub session was last known to be running, kept in a file of its own.
 ///
 /// Not a field in the session file, because the two have different writers: the session is

@@ -840,6 +840,41 @@
     </div>
   </form>
 </dialog>
+<dialog id="hub-move-dialog" aria-labelledby="hub-move-title" aria-describedby="hub-move-text hub-move-warnings">
+  <form method="dialog">
+    <div class="head">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;">swap_horiz</span>
+        <span id="hub-move-title">別のエージェントに引き継ぐ</span>
+      </div>
+      <button type="submit" value="cancel" class="m3-icon-button" style="padding:4px;" title="キャンセル" aria-label="キャンセル">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:20px;">close</span>
+      </button>
+    </div>
+    <div class="body close-help">
+      <div class="target">
+        <div id="hub-move-name" class="name"></div>
+      </div>
+      <p id="hub-move-text"></p>
+      <label class="field"><span>引き継ぎ先のエージェント</span>
+        <select id="hub-move-select"></select></label>
+      <ul id="hub-move-warnings" class="cleanup-facts" hidden></ul>
+      <p id="hub-move-note"></p>
+      <p id="hub-move-setting"></p>
+    </div>
+    <div class="foot">
+      <button type="submit" value="cancel" class="btn-m3-text" autofocus>キャンセル</button>
+      <button type="submit" value="save" id="hub-move-save" class="btn-m3-primary">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">save</span>
+        <span>メモを頼んで引き継ぐ</span>
+      </button>
+      <button type="submit" value="now" id="hub-move-go" class="btn-m3-tonal">
+        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:16px;">swap_horiz</span>
+        <span id="hub-move-go-label">引き継ぐ</span>
+      </button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="cleanup-dialog" aria-labelledby="cleanup-title" aria-describedby="cleanup-text">
   <form method="dialog">

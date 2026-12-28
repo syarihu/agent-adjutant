@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::board::Restarting;
 use crate::kernel::identity::{REVIEW_SLUG, linked_worktrees};
 use crate::registry::{
     Recorded, addresses_checked, hub_session_checked, persona_hub_owner, persona_owner_of_worker,
@@ -59,7 +60,8 @@ pub fn live_personas(root: &Path) -> Result<Live, String> {
         Recorded::Absent => {}
         Recorded::Unreadable => return Err("the code-review hub's record cannot be read".into()),
     }
-    if hub_session_checked(root, REVIEW_SLUG)?.is_some() {
+    // A move stops it and starts it: between the two there may be neither record nor session.
+    if hub_session_checked(root, REVIEW_SLUG)?.is_some() || Restarting::underway(REVIEW_SLUG) {
         live.retain.insert(review);
     }
     let mut workers = Vec::new();

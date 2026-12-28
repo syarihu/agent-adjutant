@@ -204,7 +204,7 @@ You can answer gates on the web board, in the worker's terminal (`adj gate close
 
 | Command | Description |
 | --- | --- |
-| `adj hub [--tab] [--resume\|--new]` | Start the hub for this repository (`--resume` restores previous session, `--tab` opens in a new tab) |
+| `adj hub [--tab] [--resume\|--new]` / `adj hub [--tab] --agent <name> [--new\|--without-note]` | Start the hub for this repository (`--resume` restores previous session, `--tab` opens in a new tab). `--agent` runs it on another registered agent without changing `roles.hub`; a running hub is asked for its hub note first and moved by the resident server, or stopped at once with `--without-note` |
 | `adj hub-note write\|show\|ack` | What a hub hands to the hub that starts after it on a new conversation: `write` saves it (JSON on stdin; `--request <id>` as the board's message gives it), `show` prints it, `ack --written-at <time>` files it once read. The board's 「引き継いでリセット」 asks for it and restarts the hub; with no request, or outside tmux, `write` prints how to start again |
 | `adj work --worktree … (--title … \| --task <id> \| --resume \| --from-checkpoint)` | Spawn a new tab/window and launch a worker in that worktree; `--agent <name>` picks a registered agent for this start; `--from-checkpoint` starts a new conversation from the state the last session saved. With `--agent` it moves the task to that agent, with a note or without one (add `--task <id>` when the worktree has neither a saved session nor a worker record, and `--hub` if the task is another hub's) |
 | `adj worker --worktree … [--resume]` | Run the worker process inside a worktree (called internally by `work`) |

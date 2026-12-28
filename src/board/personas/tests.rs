@@ -148,6 +148,12 @@ fn the_code_review_hub_is_kept_and_named_while_its_record_exists() {
     let w = World::new();
     let hub = persona_hub_owner(crate::kernel::identity::REVIEW_SLUG);
     assert!(!live_personas(w.root.path()).unwrap().retain.contains(&hub));
+    // Between the stop and the start of a move, or while the new one comes up.
+    let restarting =
+        crate::board::Restarting::claim(crate::kernel::identity::REVIEW_SLUG, "the hub").unwrap();
+    assert!(live_personas(w.root.path()).unwrap().retain.contains(&hub));
+    drop(restarting);
+    assert!(!live_personas(w.root.path()).unwrap().retain.contains(&hub));
     std::fs::create_dir_all(w.root.path().join("hubs")).unwrap();
     std::fs::write(
         w.root.path().join("hubs").join("review.json"),

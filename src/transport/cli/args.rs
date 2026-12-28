@@ -833,6 +833,15 @@ pub(crate) struct HubArgs {
     /// Start a new session even when the last one ended within hubAutoResumeHours
     #[arg(long)]
     pub(crate) new: bool,
+    /// Run the hub on this agent of `agents`, without changing `roles.hub`. A hub running on
+    /// another agent is asked to write its hub note, and the resident server moves it then;
+    /// the code-review hub has no note and is moved directly, refused while its turn is running.
+    /// With --new a running hub is only brought forward
+    #[arg(long, value_name = "NAME", conflicts_with = "resume")]
+    pub(crate) agent: Option<String>,
+    /// With --agent: stop a running hub and start it now, without asking it for a note
+    #[arg(long, requires = "agent", conflicts_with = "new")]
+    pub(crate) without_note: bool,
     /// Skip the dashboard collection this hub runs at startup (overrides startupDashboard)
     #[arg(long, conflicts_with = "dashboard")]
     pub(crate) no_dashboard: bool,
