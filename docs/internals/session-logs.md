@@ -18,7 +18,7 @@ Contracts for the resident server and board routes that read a session's Markdow
 
 `GET /api/sessions/<id>/talk?after=<n>` (answered by every board):
 
-- Returns `{sessionId, entries, last}`, where `entries` holds logged entries with `seq > n` (`after` defaults to 0 when absent or blank; a non-number is refused) and `last` is the highest sequence number in the log (0 when empty).
+- Returns `{sessionId, entries, last, now}`, where `entries` holds logged entries with `seq > n` (`after` defaults to 0 when absent or blank; a non-number is refused), `last` is the highest sequence number in the log (0 when empty), and `now` is the server's unix time in seconds (used by the chat view to align send times without trusting the browser's clock).
 - Sequence numbers are increasing but not contiguous; `last < n` tells the caller the log started over (for example if the clock moved back) and to read again from 0.
 - Each entry carries `{seq, at, kind, text, failed}` (plus optional `notice`, and `source` on a reply the agent wrote earlier in its turn: the id of the Claude Code transcript entry it was read from).
 - Kinds: `prompt` (the session's own prompts), `tool` (tool runs), `reply` (replies), and `notice`:

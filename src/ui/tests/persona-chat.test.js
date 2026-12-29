@@ -318,22 +318,25 @@ test('composer: a gate alone leaves typing and sending open, the terminal asking
 
 test('pending rows appear muted with 送信済み and are acknowledged one-to-one by matching prompts or dropped after 60 s', () => {
   const t0 = localSec(2026, 12, 17, 16, 0, 0);
-  const pending = [{ id: 1, text: 'hello\nline 2', at: t0 }];
+  const pending = [{ id: 1, text: 'hello\nline 2', at: t0, afterSeq: 1, serverAt: t0 }];
 
-  // Kept when no matching prompt has arrived yet and under 60 s.
+  // Kept when no prompt newer than afterSeq has arrived yet and under 60 s.
   assert.equal(personaChatPrunePending(pending, [{ seq: 1, at: t0 - 5, kind: 'prompt', text: 'hello\nline 2' }], t0 + 59).length, 1);
-  // Dropped when a prompt with matching text (after trimming and collapsing whitespace) arrives at >= at - 1.
+  // Dropped when a prompt with matching text (after trimming and collapsing whitespace) arrives at seq > afterSeq.
   assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0, kind: 'prompt', text: 'hello\nline 2' }], t0 + 2).length, 0);
-  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 - 1, kind: 'prompt', text: '  hello   line 2 ' }], t0 + 2).length, 0);
+  assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 - 300, kind: 'prompt', text: '  hello   line 2 ' }], t0 + 2).length, 0);
   // A prompt with different text does not drop a pending row.
   assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 + 3, kind: 'prompt', text: 'other text' }], t0 + 4).length, 1);
-  // Dropped after 60 s even if no matching prompt arrived.
+  // Dropped after 60 s on the browser's clock even if no matching prompt arrived.
   assert.equal(personaChatPrunePending(pending, [], t0 + 60).length, 0);
   // Non-prompt entries with matching text do not drop a pending prompt.
   assert.equal(personaChatPrunePending(pending, [{ seq: 2, at: t0 + 5, kind: 'reply', text: 'hello\nline 2' }], t0 + 10).length, 1);
 
   // Two rows sent in the same second with only one prompt logged -> one row stays; two prompts drop both.
-  const two = [{ id: 1, text: 'same text', at: t0 }, { id: 2, text: 'same text', at: t0 }];
+  const two = [
+    { id: 1, text: 'same text', at: t0, afterSeq: 9, serverAt: t0 },
+    { id: 2, text: 'same text', at: t0, afterSeq: 9, serverAt: t0 },
+  ];
   const oneLogged = personaChatPrunePending(two, [{ seq: 10, at: t0, kind: 'prompt', text: 'same text' }], t0 + 2);
   assert.equal(oneLogged.length, 1);
   assert.equal(oneLogged[0].id, 2);
@@ -347,9 +350,9 @@ test('pending rows appear muted with 送信済み and are acknowledged one-to-on
   const acked = new Set();
   const onAck = seq => acked.add(seq);
   const logA = [{ seq: 20, at: t0, kind: 'prompt', text: 'はい' }];
-  assert.equal(personaChatPrunePending([{ id: 1, text: 'はい', at: t0 }], logA, t0 + 1, { acked, onAck }).length, 0);
+  assert.equal(personaChatPrunePending([{ id: 1, text: 'はい', at: t0, afterSeq: 19, serverAt: t0 }], logA, t0 + 1, { acked, onAck }).length, 0);
   assert.deepEqual([...acked], [20]);
-  const second = personaChatPrunePending([{ id: 2, text: 'はい', at: t0 + 1 }], logA, t0 + 1, { acked, onAck });
+  const second = personaChatPrunePending([{ id: 2, text: 'はい', at: t0 + 1, afterSeq: 19, serverAt: t0 + 1 }], logA, t0 + 1, { acked, onAck });
   assert.equal(second.length, 1, 'the spent prompt does not acknowledge the second row');
   const logB = logA.concat([{ seq: 21, at: t0 + 1, kind: 'prompt', text: 'はい' }]);
   assert.equal(personaChatPrunePending(second, logB, t0 + 2, { acked, onAck }).length, 0);
@@ -357,8 +360,8 @@ test('pending rows appear muted with 送信済み and are acknowledged one-to-on
 
   // A prompt the log cut (its first characters and …) acknowledges the long text it was cut from.
   const long = 'x'.repeat(60) + ' tail';
-  assert.equal(personaChatPrunePending([{ id: 3, text: long, at: t0 }], [{ seq: 30, at: t0, kind: 'prompt', text: 'x'.repeat(60) + '…' }], t0 + 1).length, 0);
-  assert.equal(personaChatPrunePending([{ id: 4, text: 'y' + long, at: t0 }], [{ seq: 31, at: t0, kind: 'prompt', text: 'x'.repeat(60) + '…' }], t0 + 1).length, 1);
+  assert.equal(personaChatPrunePending([{ id: 3, text: long, at: t0, afterSeq: 29, serverAt: t0 }], [{ seq: 30, at: t0, kind: 'prompt', text: 'x'.repeat(60) + '…' }], t0 + 1).length, 0);
+  assert.equal(personaChatPrunePending([{ id: 4, text: 'y' + long, at: t0, afterSeq: 30, serverAt: t0 }], [{ seq: 31, at: t0, kind: 'prompt', text: 'x'.repeat(60) + '…' }], t0 + 1).length, 1);
 
   const html = personaChatListHtml({ entries: [], pending, persona });
   assert.ok(html.includes('pc-pending') && html.includes('送信済み') && html.includes('あなた') && html.includes('hello\nline 2'));
@@ -474,7 +477,7 @@ test('notices keep agent reply grouping, reset user grouping, split tool runs, a
   assert.equal(items[8].grouped, false, 'user prompt after a notice starts a new header');
 
   // Neither a notice entry nor a legacy notice prompt acknowledges a pending prompt with matching text.
-  const pending = [{ id: 1, text: taskNotice, at: t0 }];
+  const pending = [{ id: 1, text: taskNotice, at: t0, afterSeq: 19, serverAt: t0 }];
   assert.equal(
     personaChatPrunePending(pending, [{ seq: 20, at: t0, kind: 'notice', text: taskNotice }], t0 + 2).length,
     1,
@@ -1285,11 +1288,12 @@ test('a pending prompt takes its place in time and keeps it once the log has the
   const exchange = { hub: 'hub:s', personas: {}, entries: [mailed(1, t0 - 5, { subject: 'older' }), mailed(2, t0 + 1, { subject: 'newer' })] };
   const order = html => ['older', 'my words', 'newer'].map(w => html.indexOf(w));
   const rising = at => at.every((v, i) => v >= 0 && (i === 0 || v > at[i - 1]));
-  const row = { id: 1, text: 'my words', at: t0 };
+  const row = { id: 1, text: 'my words', at: t0 + 300, afterSeq: 6, serverAt: t0 };
   assert.ok(rising(order(personaChatListHtml({ persona, pending: [row], exchange }))));
   const logged = [{ seq: 7, at: t0 + 30, kind: 'prompt', text: 'my words' }];
   const sentAt = new Map();
-  assert.deepEqual(personaChatPrunePending([row], logged, t0 + 31, { onAck: (seq, at) => sentAt.set(seq, at) }), []);
+  assert.deepEqual(personaChatPrunePending([row], logged, t0 + 331, { onAck: (seq, at) => sentAt.set(seq, at) }), []);
+  assert.equal(sentAt.get(7), t0);
   assert.ok(rising(order(personaChatListHtml({ persona, entries: logged, exchange, sentAt }))));
 });
 
@@ -1299,7 +1303,7 @@ test('a sent prompt is placed by when it was sent, pending or logged, and the re
   const order = html => ['my words', 'worker said', 'ran a tool'].map(w => html.indexOf(w));
   const rising = at => at.every((v, i) => v >= 0 && (i === 0 || v > at[i - 1]));
   const tool = { seq: 6, at: t0 + 20, kind: 'tool', text: 'ran a tool' };
-  const row = { id: 1, text: 'my words', at: t0 + 10 };
+  const row = { id: 1, text: 'my words', at: t0 - 300, afterSeq: 6, serverAt: t0 + 10 };
   assert.ok(rising(order(personaChatListHtml({ persona, entries: [tool], pending: [row], exchange }))));
   const entries = [tool, { seq: 7, at: t0 + 30, kind: 'prompt', text: 'my words' }];
   assert.ok(rising(order(personaChatListHtml({ persona, entries, exchange, sentAt: new Map([[7, t0 + 10]]) }))));
@@ -1307,6 +1311,119 @@ test('a sent prompt is placed by when it was sent, pending or logged, and the re
   const late = [{ seq: 1, at: t0 + 40, kind: 'reply', text: 'first logged' }, { seq: 2, at: t0, kind: 'reply', text: 'older text' }];
   const html = personaChatListHtml({ persona, entries: late });
   assert.ok(html.indexOf('first logged') < html.indexOf('older text'));
+});
+
+test('pending matching and placement ignore skewed browser clocks', () => {
+  const serverT0 = localSec(2026, 12, 17, 12, 0, 0);
+  const exchange = {
+    hub: 'hub:s',
+    personas: {},
+    entries: [mailed(1, serverT0 - 5, { subject: 'before send' }), mailed(2, serverT0 + 5, { subject: 'after send' })],
+  };
+  const oldPrompt = { seq: 10, at: serverT0 - 10, kind: 'prompt', text: 'ping' };
+  const newPrompt = { seq: 11, at: serverT0, kind: 'prompt', text: 'ping' };
+  const queuedPrompt = { seq: 12, at: serverT0 + 35, kind: 'prompt', text: 'later' };
+
+  for (const skew of [3, 300, -3, -300]) {
+    const browserT0 = serverT0 + skew;
+    const row = { id: 1, text: 'ping', at: browserT0, afterSeq: 10, serverAt: serverT0 };
+    // An older prompt with the same text before the send never matches, even when the browser clock is behind.
+    assert.equal(personaChatPrunePending([row], [oldPrompt], browserT0 + 1).length, 1, `skew ${skew}`);
+    // The new prompt matches immediately, even when the browser clock is ahead by seconds or minutes.
+    const sentAt = new Map();
+    assert.equal(personaChatPrunePending([row], [oldPrompt, newPrompt], browserT0 + 1, {
+      onAck: (seq, at) => { if (at != null) sentAt.set(seq, at); },
+    }).length, 0, `skew ${skew}`);
+    assert.equal(sentAt.get(11), serverT0, `skew ${skew}`);
+    // Placed in server time between 'before send' and 'after send' both pending and logged, while the old prompt stays before 'before send'.
+    for (const html of [
+      personaChatListHtml({ persona, entries: [oldPrompt], pending: [row], exchange }),
+      personaChatListHtml({ persona, entries: [oldPrompt, newPrompt], exchange, sentAt }),
+    ]) {
+      const firstPing = html.indexOf('ping');
+      const before = html.indexOf('before send');
+      const secondPing = html.indexOf('ping', firstPing + 1);
+      const after = html.indexOf('after send');
+      assert.ok(firstPing >= 0 && firstPing < before && before < secondPing && secondPing < after,
+        `skew ${skew}: ${[firstPing, before, secondPing, after]}`);
+    }
+    // Queued prompt logged later stays placed at serverT0 (before 'after send').
+    const queuedRow = { id: 2, text: 'later', at: browserT0, afterSeq: 11, serverAt: serverT0 };
+    const queuedSentAt = new Map();
+    assert.equal(personaChatPrunePending([queuedRow], [queuedPrompt], browserT0 + 35, {
+      onAck: (seq, at) => { if (at != null) queuedSentAt.set(seq, at); },
+    }).length, 0, `skew ${skew}`);
+    assert.equal(queuedSentAt.get(12), serverT0, `skew ${skew}`);
+    const queuedHtml = personaChatListHtml({ persona, entries: [queuedPrompt], exchange, sentAt: queuedSentAt });
+    const qIdx = ['before send', 'later', 'after send'].map(w => queuedHtml.indexOf(w));
+    assert.ok(qIdx[0] >= 0 && qIdx[0] < qIdx[1] && qIdx[1] < qIdx[2], `queued skew ${skew}: ${qIdx}`);
+    // The 60 s TTL still runs on the browser's own clock.
+    assert.equal(personaChatPrunePending([row], [], browserT0 + 59).length, 1, `ttl keep skew ${skew}`);
+    assert.equal(personaChatPrunePending([row], [], browserT0 + 60).length, 0, `ttl drop skew ${skew}`);
+  }
+});
+
+test('a pending row sent before the log is known stays at the end until server time arrives and matches safely', () => {
+  const serverT0 = localSec(2026, 12, 17, 12, 0, 0);
+  const old = { seq: 1, at: serverT0 - 60, kind: 'prompt', text: 'はい' };
+  const fresh = { seq: 2, at: serverT0, kind: 'prompt', text: 'はい' };
+  const rowUnknown = { id: 1, text: 'はい', at: serverT0 - 600, afterSeq: null, serverAt: null };
+  // Before server time is known, it does not match anything and is placed at the end without using the browser clock.
+  assert.equal(personaChatPrunePending([rowUnknown], [old, fresh], serverT0 - 599).length, 1);
+  const unknownHtml = personaChatListHtml({
+    persona,
+    entries: [{ seq: 1, at: serverT0 - 60, kind: 'reply', text: 'earlier reply' }],
+    pending: [rowUnknown],
+  });
+  assert.ok(unknownHtml.indexOf('earlier reply') < unknownHtml.indexOf('はい'));
+  // Once server time is known, an old prompt still does not match, while a prompt at or after send time does.
+  const rowKnown = { ...rowUnknown, serverAt: serverT0 };
+  assert.equal(personaChatPrunePending([rowKnown], [old], serverT0 - 599).length, 1);
+  const sentAt = new Map();
+  assert.equal(personaChatPrunePending([rowKnown], [old, fresh], serverT0 - 599, {
+    onAck: (seq, at) => { if (at != null) sentAt.set(seq, at); },
+  }).length, 0);
+  assert.equal(sentAt.get(2), serverT0);
+});
+
+test('pcFetch learns server clock offset, backfills unknown pending rows, and resets pending cursor on /clear', async () => {
+  const serverT0 = localSec(2026, 12, 17, 12, 0, 0);
+  // Simulate a browser clock 3 minutes ahead of the server.
+  const fakeDate = class extends Date {
+    constructor(...args) { super(...args); }
+    static now() { return (serverT0 + 180) * 1000; }
+  };
+  const answers = [];
+  const view = vm.createContext({
+    TextEncoder, TextDecoder, Date: fakeDate, setTimeout, clearTimeout,
+    prefs: {}, wk: () => null, document: { querySelector: () => null }, enc: encodeURIComponent,
+    api: () => new Promise(resolve => answers.push(resolve)),
+  });
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'persona-chat-view.js']) vm.runInContext(read(file), view, { filename: file });
+  // Push a pending row before any /talk response has landed (afterSeq: null, serverAt: null).
+  vm.runInContext(`
+    pcPending.set('b/s1', [{ id: 1, text: 'hello', at: ${serverT0 + 180}, afterSeq: null, serverAt: null }]);
+    pcFetch('b/s1', 's1', 0);
+  `, view);
+  answers.shift()({ sessionId: 'old', entries: [], last: 10, now: serverT0 });
+  await new Promise(resolve => setImmediate(resolve));
+  const afterLoad = vm.runInContext("({ offset: pcClockOffsetSec, serverAt: pcPending.get('b/s1')[0].serverAt })", view);
+  assert.equal(afterLoad.offset, -180);
+  assert.equal(afterLoad.serverAt, serverT0);
+
+  // Now simulate /clear: sessionId changes and seq restarts at 1.
+  vm.runInContext(`
+    pcAcked.set('b/s1', new Set([1, 2]));
+    pcSentAt.set('b/s1', new Map([[1, ${serverT0 - 10}]]));
+    pcPending.set('b/s1', [{ id: 2, text: 'after clear', at: ${serverT0 + 180}, afterSeq: 10, serverAt: ${serverT0} }]);
+    pcFetch('b/s1', 's1', 10);
+  `, view);
+  answers.shift()({ sessionId: 'new', entries: [{ seq: 1, at: serverT0 + 1, kind: 'prompt', text: 'after clear' }], last: 1, now: serverT0 + 1 });
+  await new Promise(resolve => setImmediate(resolve));
+  const afterReset = vm.runInContext("({ acked: [...(pcAcked.get('b/s1') || [])], sentAt: [...(pcSentAt.get('b/s1') || [])], afterSeq: pcPending.get('b/s1')[0].afterSeq })", view);
+  assert.deepEqual(afterReset.acked, []);
+  assert.deepEqual(afterReset.sentAt, []);
+  assert.equal(afterReset.afterSeq, 0);
 });
 
 test('an incremental answer keeps the names and titles that held entries still use, and drops the others', () => {
