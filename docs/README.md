@@ -26,9 +26,14 @@ How single features work inside, for contributors and agents. The user guides ar
 
 | Document | Description |
 |---|---|
-| [internals/pr-review.md](internals/pr-review.md) | PRs to review: records, read-throughs, readers and draft comments |
+| [internals/pr-review.md](internals/pr-review.md) | PRs to review: records, `lastSync`, `state` derivation, and module map |
+| [internals/pr-review-page.md](internals/pr-review-page.md) | PR review page (`/?view=review`), diff/comment rendering, and a task's PR dialog |
+| [internals/pr-review-read-through.md](internals/pr-review-read-through.md) | PR read-through pipeline, closing readers, sandboxed `reviewerRunner`, split proposals, and schema |
+| [internals/pr-review-drafts.md](internals/pr-review-drafts.md) | PR review draft comments, pushing pending reviews, and handing comments to a worker |
 | [internals/board-page.md](internals/board-page.md) | What the board page draws in 「いまの仕事」 and the TODO |
+| [internals/board-panels.md](internals/board-panels.md) | Tool window strip, emulator panel, terminal `.md` links, persona bar/chat, and card placement rules |
 | [internals/board-routes.md](internals/board-routes.md) | A selection of the board's HTTP and WebSocket routes, persona mode's and the emulators' included |
+| [internals/session-logs.md](internals/session-logs.md) | Reading a session's Markdown files, conversation log (`talk`), and hub-worker exchange log (`exchange`) |
 | [internals/watch.md](internals/watch.md) | How a watch reads, checks and starts issues |
 | [internals/session-handover.md](internals/session-handover.md) | Checkpoints, hub notes and moving a session to another agent |
 | [internals/agents.md](internals/agents.md) | Which agent a role, a session or a review runs |
