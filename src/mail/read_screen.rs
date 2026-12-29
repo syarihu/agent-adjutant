@@ -1206,5 +1206,193 @@ pub fn prompt_answerable(
     Ok(())
 }
 
+/// Whether the text after `glyph` on a Claude Code prompt row is drawn as a prompt suggestion.
+///
+/// Earlier Claude Code draws every character faint (`\x1b[2m`). Claude Code 2.1.358 draws the
+/// first character under the cursor with reverse video (`\x1b[7m`) and every following
+/// non-whitespace character faint (`\x1b[0;2m`). At least one faint character is required so a
+/// lone character under a reverse cursor is never mistaken for a suggestion.
+fn claude_suggestion_after_glyph(raw: &str, glyph: char) -> bool {
+    let mut faint = false;
+    let mut reverse = false;
+    let mut past_glyph = false;
+    let mut seen_any = false;
+    let mut seen_faint = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() != Some(&'[') {
+                continue;
+            }
+            chars.next();
+            let mut params = String::new();
+            let mut last = ' ';
+            for c in chars.by_ref() {
+                last = c;
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+                params.push(c);
+            }
+            if last == 'm' {
+                let mut parts = params.split(';');
+                while let Some(p) = parts.next() {
+                    match p {
+                        "" | "0" => {
+                            faint = false;
+                            reverse = false;
+                        }
+                        "22" => faint = false,
+                        "2" => faint = true,
+                        "27" => reverse = false,
+                        "7" => reverse = true,
+                        "38" | "48" => {
+                            let skip = if parts.next() == Some("2") { 3 } else { 1 };
+                            for _ in 0..skip {
+                                parts.next();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            continue;
+        }
+        if !past_glyph {
+            past_glyph = c == glyph;
+        } else if !c.is_whitespace() {
+            if !seen_any {
+                seen_any = true;
+                if faint {
+                    seen_faint = true;
+                } else if !reverse {
+                    return false;
+                }
+            } else if faint {
+                seen_faint = true;
+            } else {
+                return false;
+            }
+        }
+    }
+    seen_any && seen_faint
+}
+
+/// Whether `plain` above a Claude Code input box shows a previous turn (a user prompt, a reply
+/// or tool marker, or a completed-turn summary line) rather than only the fresh-session banner.
+fn claude_has_turn_above(above: &[Line]) -> bool {
+    above.iter().any(|l| {
+        let trimmed = l.plain.trim_start();
+        trimmed.starts_with('⏺')
+            || trimmed.starts_with("❯ ")
+            || trimmed.starts_with("❯\u{a0}")
+            || trimmed.chars().next().is_some_and(|c| "✻✽✶✳✢".contains(c))
+                && (trimmed.contains(" for ") || trimmed.contains(" · done"))
+    })
+}
+
+/// Whether `text` matches the example command Claude Code draws in an empty fresh-session box
+/// (`Try "how do I log an error?"` or a narrow cut ending in `…`).
+fn claude_example_command(text: &str) -> bool {
+    text.starts_with("Try \"")
+        && (text.ends_with('"') || text.ends_with('…') || text.ends_with("…\""))
+}
+
+/// The column right after `❯` and its following spaces on a prompt row, where Claude Code parks
+/// the cursor over a suggestion.
+fn claude_prompt_start_col(plain: &str) -> Option<u32> {
+    let mut chars = plain.chars();
+    let mut col = 0u32;
+    let mut found_glyph = false;
+    for c in chars.by_ref() {
+        if c == '❯' {
+            col += 1;
+            found_glyph = true;
+            break;
+        }
+        if !c.is_whitespace() {
+            return None;
+        }
+        col += 1;
+    }
+    if !found_glyph {
+        return None;
+    }
+    for c in chars {
+        if c.is_whitespace() {
+            col += 1;
+        } else {
+            break;
+        }
+    }
+    Some(col)
+}
+
+/// The next prompt Claude Code suggests faintly inside an idle input box, or `None` when absent
+/// or uncertain. Does not affect `pane_state` (wake safety).
+///
+/// Rejects non-Claude agents, tmux copy mode, the ctrl+o transcript view, menus/questions,
+/// running turns, multi-line boxes (which could hold ambiguous wraps), truncated suggestions
+/// ending in `…`, fresh-session example commands, and any text that is not drawn as a faint
+/// suggestion.
+pub fn prompt_suggestion(agent: Agent, screen: &PaneScreen) -> Option<String> {
+    if agent != Agent::Claude || screen.in_mode {
+        return None;
+    }
+    let lines: Vec<Line> = screen
+        .text
+        .lines()
+        .map(|raw| Line {
+            plain: strip_escapes(raw),
+            raw: raw.to_string(),
+        })
+        .collect();
+    let bottom_line = lines.iter().rev().find(|l| !l.plain.trim().is_empty());
+    if bottom_line.is_some_and(|l| claude_transcript_footer(&l.plain)) {
+        return None;
+    }
+    let input = input_box(Agent::Claude, &lines)?;
+    let pointed_from = input.bottom + 1;
+    let asking = lines.iter().enumerate().any(|(row, l)| {
+        let lower = l.plain.to_lowercase();
+        (row >= pointed_from && is_pointed_option(&l.plain))
+            || ASKING_HINTS.iter().any(|h| lower.contains(h))
+            || CLAUDE_ASKING_HINTS.iter().any(|h| lower.contains(h))
+    });
+    if asking || claude_turn_running(&lines, &input) {
+        return None;
+    }
+    // Fail closed on multi-row input boxes so wrapped lines are never joined ambiguously.
+    if lines[input.top + 2..input.bottom]
+        .iter()
+        .any(|l| !l.plain.trim().is_empty())
+    {
+        return None;
+    }
+    let first = lines.get(input.top + 1)?;
+    if screen.cursor_y as usize == input.top + 1 {
+        let start_col = claude_prompt_start_col(&first.plain)?;
+        if screen.cursor_x != start_col {
+            return None;
+        }
+    }
+    if !claude_suggestion_after_glyph(&first.raw, '❯') {
+        return None;
+    }
+    let text = first
+        .plain
+        .trim_start()
+        .trim_start_matches('❯')
+        .trim()
+        .to_string();
+    if text.is_empty() || text.ends_with('…') || claude_example_command(&text) {
+        return None;
+    }
+    if !claude_has_turn_above(&lines[..input.top]) {
+        return None;
+    }
+    Some(text)
+}
+
 #[cfg(test)]
 mod tests;

@@ -160,6 +160,7 @@ function pcPollNow() {
   pcStopPoll();
   const { key, sessionId } = pcShell;
   pcExchangeFetch(key, sessionId);
+  pcSuggestionFetch();
   if (pcInFlight.has(key)) return;
   const held = pcCacheGet(key);
   const after = held.loaded ? held.last : 0;
@@ -738,13 +739,124 @@ function pcSyncSend() {
   }
 }
 
-/* Keeps the composer's placeholder and `enterkeyhint` in step with the current main pointer. */
+/* Returns the reason the composer cannot send right now ('' when allowed). */
+function pcCurrentWhy() {
+  if (!pcAvail) return '';
+  return personaChatComposer({
+    sendWhy: workSendWhy(),
+    prompt: pcAvail.prompt,
+    merged: pcAvail.merged,
+    permission: pcAvail.permission,
+  }).why;
+}
+
+/* Updates the in-memory prompt suggestion and syncs the keyboard placeholder and touch button using text only. */
+function pcSetSuggestion(raw) {
+  const shell = pcShell;
+  const el = pcEl();
+  if (!shell || !el) return;
+  const next = personaChatNormalizeSuggestion(raw);
+  shell.suggestion = next;
+  const box = el.querySelector('.pc-input');
+  const btn = el.querySelector('[data-pc-suggest]');
+  const label = btn?.querySelector('.pc-suggest-text');
+  const coarse = personaChatCoarsePointer();
+  const showBtn = Boolean(next && coarse && box && !box.disabled && !box.value);
+  if (btn) {
+    btn.hidden = !showBtn;
+    if (showBtn) {
+      btn.setAttribute('aria-label', `入力候補を入れる: ${next}`);
+      btn.title = next;
+      if (label) label.textContent = next;
+    } else {
+      btn.removeAttribute('aria-label');
+      btn.removeAttribute('title');
+      if (label) label.textContent = '';
+    }
+  }
+  pcSyncComposerHint(box, shell.name);
+  if (showBtn) pcKeepBottomOnResize();
+}
+
+/* Invalidates any in-flight suggestion read and clears the displayed suggestion. */
+function pcInvalidateSuggestion(shell = pcShell) {
+  if (!shell) return;
+  shell.suggestionReq++;
+  shell.suggestionInFlight = false;
+  if (shell.suggestion) pcSetSuggestion('');
+}
+
+/* Reads `/api/sessions/<id>/suggestion` only for an open, visible, idle Claude Code session with an empty unlocked composer. */
+function pcSuggestionFetch() {
+  const shell = pcShell;
+  const el = pcEl();
+  if (!shell || !el || !pcAvail || document.hidden) return;
+  const box = el.querySelector('.pc-input');
+  const eligible = personaChatSuggestionEligible({
+    agent: pcAvail.s?.agent,
+    present: pcAvail.s?.present,
+    state: restingState(pcAvail.s, stateNow()),
+    why: pcCurrentWhy(),
+    draft: box?.value || '',
+  });
+  if (!eligible) {
+    pcInvalidateSuggestion(shell);
+    return;
+  }
+  if (shell.suggestionInFlight) return;
+  shell.suggestionInFlight = true;
+  const token = ++shell.suggestionReq;
+  api(`/api/sessions/${enc(shell.sessionId)}/suggestion`).then(answer => {
+    if (pcShell !== shell || shell.suggestionReq !== token) return;
+    shell.suggestionInFlight = false;
+    const curBox = pcEl()?.querySelector('.pc-input');
+    const stillEligible = pcAvail && personaChatSuggestionEligible({
+      agent: pcAvail.s?.agent,
+      present: pcAvail.s?.present,
+      state: restingState(pcAvail.s, stateNow()),
+      why: pcCurrentWhy(),
+      draft: curBox?.value || '',
+    });
+    if (!stillEligible) {
+      if (shell.suggestion) pcSetSuggestion('');
+      return;
+    }
+    pcSetSuggestion(answer?.suggestion);
+  }).catch(() => {
+    if (pcShell !== shell || shell.suggestionReq !== token) return;
+    shell.suggestionInFlight = false;
+    if (shell.suggestion) pcSetSuggestion('');
+  });
+}
+
+/* Puts the active suggestion into the empty composer without sending it. */
+function pcAcceptSuggestion({ composing = false } = {}) {
+  const shell = pcShell;
+  const box = pcEl()?.querySelector('.pc-input');
+  if (!shell || !box || box.disabled) return false;
+  const text = personaChatAcceptSuggestion(box.value, shell.suggestion, { composing });
+  if (!text) return false;
+  box.value = text;
+  workSendDrafts.set(shell.draftKey, text);
+  pcSetSuggestion('');
+  box.focus({ preventScroll: true });
+  try {
+    const end = text.length;
+    box.setSelectionRange(end, end);
+  } catch { /* ignore */ }
+  pcAnnounce('入力候補を入力欄に入れました');
+  return true;
+}
+
+/* Keeps the composer's placeholder and `enterkeyhint` in step with the current main pointer and active suggestion. */
 function pcSyncComposerHint(box = pcEl()?.querySelector('.pc-input'), name = pcShell?.name) {
   if (!box || !name) return;
   const coarse = personaChatCoarsePointer();
-  const hint = personaChatPlaceholder(name, coarse);
+  const showGhost = Boolean(pcShell?.suggestion && !coarse && !box.value && !box.disabled);
+  const hint = showGhost ? pcShell.suggestion : personaChatPlaceholder(name, coarse);
   const enterHint = personaChatEnterKeyHint(coarse);
   if (box.placeholder !== hint) box.placeholder = hint;
+  box.classList?.toggle('has-suggestion', showGhost);
   if (box.getAttribute('enterkeyhint') !== enterHint) box.setAttribute('enterkeyhint', enterHint);
 }
 
@@ -784,6 +896,9 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       popHtml: null,
       press: null,
       paneWatch: null,
+      suggestion: '',
+      suggestionReq: 0,
+      suggestionInFlight: false,
     };
     const body = el.querySelector('.pc-body');
     if (body && typeof ResizeObserver === 'function') {
@@ -818,6 +933,15 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
   }
 
   pcSyncSend();
+  const canSuggest = personaChatSuggestionEligible({
+    agent: s?.agent,
+    present: s?.present,
+    state: restingState(s, st),
+    why: pcCurrentWhy(),
+    draft: box?.value || '',
+  });
+  if (!canSuggest) pcInvalidateSuggestion(pcShell);
+  else if (pcShell.suggestion) pcSetSuggestion(pcShell.suggestion);
   pcSyncTopPad(el);
   pcRenderList({ forceScroll: mountedNow });
 
@@ -874,6 +998,7 @@ async function personaChatSend() {
   if (!shell || !box || !sendBtn || box.disabled || sendBtn.disabled || workSending) return;
 
   const text = workSendBody(box.value);
+  pcInvalidateSuggestion(shell);
   const sentAt = Math.floor(Date.now() / 1000);
   const held = pcCacheGet(shell.key);
   const afterSeq = held.loaded ? held.last : null;
@@ -924,6 +1049,7 @@ const personaChatSendSafely = () => personaChatSend()
     const task = e.target.closest('[data-pc-x-task]');
     if (task && pcShell?.pop) return void pcPopOpenTask(task);
     if (e.target.closest('[data-pc-open-term]')) return void personaChatClose();
+    if (e.target.closest('[data-pc-suggest]')) return void pcAcceptSuggestion();
     const sendBtn = e.target.closest('[data-pc-send]');
     if (sendBtn && !sendBtn.disabled) return void personaChatSendSafely();
     const jump = e.target.closest('[data-pc-jump]');
@@ -960,6 +1086,12 @@ const personaChatSendSafely = () => personaChatSend()
       if (pcShell.pop) return void pcPopClose('mention');
       return void personaChatClose();
     }
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.matches?.('.pc-input')) {
+      if (pcAcceptSuggestion({ composing: e.isComposing || e.keyCode === 229 })) {
+        e.preventDefault();
+      }
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && e.target.matches?.('.pc-input')) {
       // Where the main pointer is coarse (such as a phone), Enter stays a newline and only the button sends.
       if (personaChatCoarsePointer()) return;
@@ -974,6 +1106,7 @@ const personaChatSendSafely = () => personaChatSend()
     if (!pcShell || !e.target.matches?.('.pc-input')) return;
     if (e.target.value) workSendDrafts.set(pcShell.draftKey, e.target.value);
     else workSendDrafts.delete(pcShell.draftKey);
+    if (e.target.value) pcInvalidateSuggestion(pcShell);
   });
 
   // Outside presses are seen on the whole page, and so is a release, which can land anywhere.
@@ -1007,6 +1140,10 @@ const personaChatSendSafely = () => personaChatSend()
   }
 
   if (typeof matchMedia === 'function') {
-    matchMedia('(pointer: coarse)').addEventListener?.('change', () => { if (pcShell) pcSyncComposerHint(); });
+    matchMedia('(pointer: coarse)').addEventListener?.('change', () => {
+      if (!pcShell) return;
+      if (pcShell.suggestion) pcSetSuggestion(pcShell.suggestion);
+      else pcSyncComposerHint();
+    });
   }
 })();

@@ -7,7 +7,10 @@ use crate::infra::http::Request;
 #[test]
 fn a_session_route_names_a_session_id_and_an_action() {
     fn method(action: &str) -> &'static str {
-        if matches!(action, "git" | "message" | "talk" | "markdown") {
+        if matches!(
+            action,
+            "git" | "message" | "talk" | "suggestion" | "markdown"
+        ) {
             "GET"
         } else {
             "POST"
@@ -19,6 +22,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
             "git" => Route::SessionGit(id),
             "message" => Route::SessionMessage(id),
             "talk" => Route::SessionTalk(id),
+            "suggestion" => Route::SessionSuggestion(id),
             "markdown" => Route::SessionMarkdown(id),
             "resume" => Route::Session(id, SessionAction::Resume),
             "restart" => Route::Session(id, SessionAction::Restart),
@@ -36,6 +40,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
         "git",
         "message",
         "talk",
+        "suggestion",
         "markdown",
         "resume",
         "restart",

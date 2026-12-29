@@ -81,6 +81,27 @@ const personaChatPlaceholder = (name, coarse = personaChatCoarsePointer()) => (c
   ? `${name} にメッセージを送る… (Enter で改行 / 送信ボタンで送信)`
   : `${name} にメッセージを送る… (Enter で送信 / Shift+Enter で改行)`);
 
+/* Normalises a suggestion returned by `/api/sessions/<id>/suggestion` into a non-empty plain string, or ''. */
+function personaChatNormalizeSuggestion(raw) {
+  if (typeof raw !== 'string') return '';
+  const text = raw.replace(/\r/g, '').trim();
+  if (!text || text.includes('\0')) return '';
+  return text;
+}
+
+/* Whether the chat view should poll for and show a Claude Code prompt suggestion right now. */
+function personaChatSuggestionEligible({ agent = '', present = false, state = '', why = '', draft = '' } = {}) {
+  return Boolean(present && agent === 'claude' && state === 'done' && !why && !String(draft ?? ''));
+}
+
+/* Returns the suggestion text to place into an empty composer on Tab or tap, or null when it must not be accepted. */
+function personaChatAcceptSuggestion(currentValue, suggestion, { composing = false } = {}) {
+  if (composing) return null;
+  if (String(currentValue ?? '')) return null;
+  const text = personaChatNormalizeSuggestion(suggestion);
+  return text || null;
+}
+
 /* Accessible name for the chat region: who the chat is with, and the session's state when known. */
 const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
 
@@ -810,6 +831,9 @@ function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
     + '<span>新しいメッセージ</span></button>'
     + '</div>'
     + '<div class="pc-foot">'
+    + '<button type="button" class="pc-suggest" data-pc-suggest hidden>'
+    + '<span class="material-symbols-outlined pc-suggest-ico" aria-hidden="true">auto_awesome</span>'
+    + '<span class="pc-suggest-text"></span></button>'
     + '<div class="pc-notice" hidden></div>'
     + '<div class="pc-composer">'
     + `<label class="sr-only" for="${esc(inputId)}">${esc(name)} にメッセージを送る</label>`

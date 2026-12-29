@@ -54,6 +54,15 @@ fn fixture(name: &str) -> &'static str {
         "claude-325-working-todos" => {
             include_str!("../../fixtures/panes/claude-325-working-todos.txt")
         }
+        "claude-358-example-cmd" => {
+            include_str!("../../fixtures/panes/claude-358-example-cmd.txt")
+        }
+        "claude-358-suggestion" => {
+            include_str!("../../fixtures/panes/claude-358-suggestion.txt")
+        }
+        "claude-358-suggestion-narrow" => {
+            include_str!("../../fixtures/panes/claude-358-suggestion-narrow.txt")
+        }
         "agy-idle" => include_str!("../../fixtures/panes/agy-idle.txt"),
         "agy-idle-after-turn" => include_str!("../../fixtures/panes/agy-idle-after-turn.txt"),
         "agy-idle-auto-hint" => include_str!("../../fixtures/panes/agy-idle-auto-hint.txt"),
@@ -2367,4 +2376,142 @@ fn a_queued_message_or_task_list_around_the_spinner_is_still_working() {
         ),
         PaneState::Working
     );
+}
+
+// ── prompt suggestions ───────────────────────────────────────────
+
+#[test]
+fn prompt_suggestion_reads_live_358_capture_and_rejects_example_and_narrow_cut() {
+    let suggested = parse_pane_screen(fixture("claude-358-suggestion"));
+    assert_eq!(
+        prompt_suggestion(Agent::Claude, &suggested).as_deref(),
+        Some("Add a test for an empty file too")
+    );
+    assert_eq!(prompt_suggestion(Agent::Agy, &suggested), None);
+    assert_eq!(prompt_suggestion(Agent::Generic, &suggested), None);
+
+    // Fresh-session example commands must never be returned as suggestions.
+    let example_358 = parse_pane_screen(fixture("claude-358-example-cmd"));
+    assert_eq!(prompt_suggestion(Agent::Claude, &example_358), None);
+    let example_284 = parse_pane_screen(fixture("claude-idle"));
+    assert_eq!(prompt_suggestion(Agent::Claude, &example_284), None);
+
+    // Narrow truncated suggestions ending in `…` are rejected rather than filling a cut string.
+    let narrow = parse_pane_screen(fixture("claude-358-suggestion-narrow"));
+    assert_eq!(prompt_suggestion(Agent::Claude, &narrow), None);
+}
+
+#[test]
+fn prompt_suggestion_accepts_all_faint_and_japanese_single_line_and_rejects_ambiguous_states() {
+    let rule = "─".repeat(40);
+    let make = |above: &[&str], input_rows: &[&str], under: &[&str], cursor_x: u32| {
+        let mut rows: Vec<&str> = Vec::new();
+        rows.extend_from_slice(above);
+        rows.push(&rule);
+        let cursor_y = rows.len() as u32;
+        rows.extend_from_slice(input_rows);
+        rows.push(&rule);
+        rows.extend_from_slice(under);
+        PaneScreen {
+            text: rows.join("\n"),
+            in_mode: false,
+            cursor_x,
+            cursor_y,
+        }
+    };
+    let done_turn = &["⏺ Done.", "✻ Cooked for 3s · done 12:00", ""];
+
+    // Earlier Claude Code style: every character faint (\x1b[2m).
+    let all_faint = make(
+        done_turn,
+        &["\x1b[39m❯\u{a0}\x1b[2mRun the unit tests\x1b[0m"],
+        &[MODE],
+        2,
+    );
+    assert_eq!(
+        prompt_suggestion(Agent::Claude, &all_faint).as_deref(),
+        Some("Run the unit tests")
+    );
+
+    // Wide Japanese suggestion on a single line (2.1.358 style).
+    let jp = make(
+        done_turn,
+        &["\x1b[39m❯\u{a0}\x1b[7mテ\x1b[0;2mストを追加する\x1b[0m"],
+        &[MODE],
+        2,
+    );
+    assert_eq!(
+        prompt_suggestion(Agent::Claude, &jp).as_deref(),
+        Some("テストを追加する")
+    );
+
+    // Typed text (even with a reverse cursor on the first char) is never a suggestion.
+    let typed = make(
+        done_turn,
+        &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0mdd a test"],
+        &[MODE],
+        2,
+    );
+    assert_eq!(prompt_suggestion(Agent::Claude, &typed), None);
+
+    // A single reverse-video char with no faint continuation is rejected.
+    let one_char = make(done_turn, &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0m"], &[MODE], 2);
+    assert_eq!(prompt_suggestion(Agent::Claude, &one_char), None);
+
+    // A wake line typed into the box is not faint and never returned.
+    let wake = make(
+        done_turn,
+        &["\x1b[39m❯\u{a0}The hub sent you something"],
+        &[MODE],
+        2,
+    );
+    assert_eq!(prompt_suggestion(Agent::Claude, &wake), None);
+
+    // Fresh-session banner with no completed turn is rejected even if the text does not start with Try.
+    let banner_only = make(
+        &[" Claude Code v2.1.358", ""],
+        &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test\x1b[0m"],
+        &[MODE],
+        2,
+    );
+    assert_eq!(prompt_suggestion(Agent::Claude, &banner_only), None);
+
+    // Multi-line input box is rejected so wrapped text is never joined ambiguously.
+    let multi = make(
+        done_turn,
+        &[
+            "\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test",
+            "\x1b[2mfor empty files\x1b[0m",
+        ],
+        &[MODE],
+        2,
+    );
+    assert_eq!(prompt_suggestion(Agent::Claude, &multi), None);
+
+    // Cursor not parked at prompt start is rejected.
+    let wrong_cursor = make(
+        done_turn,
+        &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test\x1b[0m"],
+        &[MODE],
+        5,
+    );
+    assert_eq!(prompt_suggestion(Agent::Claude, &wrong_cursor), None);
+
+    // Running turn, asking prompt, copy mode, and transcript view are all rejected.
+    let running = make(
+        &["✻ Thinking… (3s · thinking)", ""],
+        &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test\x1b[0m"],
+        &[MODE],
+        2,
+    );
+    assert_eq!(prompt_suggestion(Agent::Claude, &running), None);
+
+    let mut copy_mode = all_faint.clone();
+    copy_mode.in_mode = true;
+    assert_eq!(prompt_suggestion(Agent::Claude, &copy_mode), None);
+
+    let perm = parse_pane_screen(fixture("claude-permission"));
+    assert_eq!(prompt_suggestion(Agent::Claude, &perm), None);
+    let transcript = parse_pane_screen(fixture("claude-325-transcript"));
+    assert_eq!(prompt_suggestion(Agent::Claude, &transcript), None);
 }
