@@ -350,6 +350,11 @@
           </div>
           <span class="note" id="settings-theme-help">設定はこのブラウザにのみ保存されます</span>
         </fieldset>
+        <fieldset class="field" id="settings-app-name-field" aria-describedby="settings-app-name-help">
+          <legend>アプリ名</legend>
+          <input type="text" id="settings-app-name" placeholder="adj" autocomplete="off" aria-label="アプリ名">
+          <span class="note" id="settings-app-name-help">スマホでアプリとしてインストールしたときに、2台のPCを見分けるための名前です（既定は adj、PC名は自動で入りません）。Chrome がアプリを作るとき、この名前を含む manifest が Google のサーバーに送られます。秘密にしたい名前は入れないでください。設定はこのブラウザ（このポート）にのみ保存され、変更は新しくインストールしたアプリに反映されます</span>
+        </fieldset>
       </div>
       <div role="tabpanel" class="settings-panel" id="settings-panel-notify" tabindex="0" aria-labelledby="settings-tab-notify" hidden>
         <div class="field">

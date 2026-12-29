@@ -243,6 +243,20 @@ function applyTheme() {
   const root = document.documentElement;
   if (prefs.theme) root.dataset.theme = prefs.theme; else delete root.dataset.theme;
 }
+const MAX_APP_NAME_CHARS = 64;
+const cleanAppName = v => {
+  if (typeof v !== 'string') return undefined;
+  const cleaned = [...v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, MAX_APP_NAME_CHARS).join('').trim();
+  return cleaned || undefined;
+};
+if (cleanAppName(prefs.appName) === undefined) delete prefs.appName;
+else prefs.appName = cleanAppName(prefs.appName);
+function applyAppName() {
+  const manifest = document.getElementById('app-manifest');
+  if (!manifest) return;
+  const name = cleanAppName(prefs.appName);
+  manifest.setAttribute('href', name && name !== 'adj' ? `/manifest.webmanifest?name=${encodeURIComponent(name)}` : '/manifest.webmanifest');
+}
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch {} };
 
 /* The list column's toggle: its icon, and its name, which carries the 新着 count its badge shows while the column is hidden (the label

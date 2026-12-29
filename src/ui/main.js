@@ -352,4 +352,7 @@ window.addEventListener('hashchange', async () => {
     writeStoredToken(incoming.token);
   }
 });
+if ('serviceWorker' in navigator && !isAppShell()) {
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+}
 boot();

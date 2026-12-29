@@ -8,6 +8,10 @@ A selection of the routes of the board's HTTP server, those of persona mode and 
 
 Generated board URLs (`board_url`, `resident_board_url`, `phoneBoardUrl`) carry the token in the fragment (`#token=...`). On load, `src/ui/core.js` extracts `#token=` (falling back to `?token=` for compatibility), immediately removes it from the URL via `history.replaceState`, probes the server, and stores a valid token in `localStorage['adj.token']` without overwriting an existing valid token when given a bad link. `nav.js` `urlOf` omits the token. Subresources that cannot set custom headers (`/vendor/xterm.{js,css}`, `/api/personas/icon/<key>`, and the three WebSocket endpoints) still pass `?token=`. Gate reports continue to render inside a `sandbox="allow-scripts"` iframe loaded from a `blob:` URL with their own CSP unchanged.
 
+### Public PWA assets
+
+`GET /manifest.webmanifest`, `GET /icons/icon-192.png`, `GET /icons/icon-512.png`, and `GET /sw.js` (exact root paths only, non-WebSocket-upgrade; checked by `is_public_pwa_request` and served by `assets::serve_pwa_asset`) are served without a token because browsers fetch them without custom headers. Odd spellings, subpaths, and `/b/<slug>/...` variants fall through to `auth::refuse`. The default manifest is fixed (`name` / `short_name` `adj`, `start_url: "/"`, `scope: "/"`, `display: "standalone"`) and contains no token, repository name, path, or computer name; an optional `?name=` query parameter is sanitized (control chars stripped, trimmed, capped at 64 Unicode chars) and reflected only into `name` and `short_name` without reading any server state. `src/ui/pwa/sw.js` intercepts only `event.request.mode === 'navigate'` with network-first and returns an inline 503 offline HTML page only when the network request rejects, never storing HTML or API responses.
+
 ## Routes every board answers
 
 `GET /api/gates/answered?days=N` (1 to 30 days, 7 when absent) is one every board answers: the gates on its answered shelf that are not quick and were answered in that time, newest first, at most 50 (`board::view::answered_gates`, for the TODO's 回答済み).
