@@ -39,6 +39,26 @@
   <button type="button" class="rail-btn" id="btn-settings" data-action="settings" title="設定" aria-label="設定">
     <span class="material-symbols-outlined rail-pill" aria-hidden="true">settings</span><span class="rail-lbl">設定</span>
   </button>
+
+  <div class="rail-more" id="rail-more">
+    <button type="button" class="rail-btn" id="nav-more" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-more-menu" title="その他">
+      <span class="material-symbols-outlined rail-pill" aria-hidden="true">more_horiz</span><span class="rail-lbl">その他</span><span class="rail-badge zero" id="nav-more-count" title="あなたのレビューを待っている PR の数">0</span><span class="ov-stale-dot" id="nav-more-stale-dot" role="img" aria-label="同期が古くなっています" hidden></span>
+    </button>
+    <div class="rail-more-menu" id="nav-more-menu" role="menu" aria-label="その他の画面" hidden>
+      <button type="button" class="rail-more-item" role="menuitem" data-more-for="nav-review" data-action="review" tabindex="-1">
+        <span class="material-symbols-outlined" aria-hidden="true">rate_review</span><span class="rail-more-lbl">レビュー</span><span class="rail-badge zero" id="nav-more-review-count" title="あなたのレビューを待っている PR の数">0</span><span class="ov-stale-dot" id="nav-more-review-stale-dot" role="img" aria-label="同期が古くなっています" hidden></span>
+      </button>
+      <button type="button" class="rail-more-item" role="menuitem" data-more-for="nav-boards" data-action="boards" tabindex="-1">
+        <span class="material-symbols-outlined" aria-hidden="true">stacked_bar_chart</span><span class="rail-more-lbl">工程</span>
+      </button>
+      <button type="button" class="rail-more-item" role="menuitem" data-more-for="nav-watch" data-action="watch" tabindex="-1">
+        <span class="material-symbols-outlined" aria-hidden="true">visibility</span><span class="rail-more-lbl">見張り</span>
+      </button>
+      <button type="button" class="rail-more-item" role="menuitem" data-more-for="btn-settings" data-action="settings" tabindex="-1">
+        <span class="material-symbols-outlined" aria-hidden="true">settings</span><span class="rail-more-lbl">設定</span>
+      </button>
+    </div>
+  </div>
   <div class="todo-pop" id="todo-pop" role="dialog" aria-label="あなたの番" hidden></div>
 </nav>
 

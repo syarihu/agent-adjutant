@@ -332,7 +332,7 @@ function go(patch = {}, { replace = false } = {}) {
   if (boardChanged) switchBoard(); else leaveWork(prev);
   const url = urlOf();
   const fromList = prev.view === 'work' && nav.view === 'work' && prev.list === nav.list && !prev.task && !!nav.task;
-  if (replace || url === location.pathname + location.search) history.replaceState(null, '', url);
+  if (replace || history.state?.adjRailMore || url === location.pathname + location.search) history.replaceState(null, '', url);
   else history.pushState(fromList ? { adjFromList: true } : null, '', url);
   if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
   applyNav(boardChanged, onlyPanelMoved(prev));
@@ -430,6 +430,9 @@ function runBoardJob() {
 }
 
 window.addEventListener('popstate', e => {
+  if (typeof railMoreOpen === 'function' && railMoreOpen() && !e.state?.adjRailMore) {
+    closeRailMore({ refocus: false, pop: false });
+  }
   pendingGate = null;
   // An older link's dialog is armed again only if the address now shown carries it.
   pendingOwnRead = null;

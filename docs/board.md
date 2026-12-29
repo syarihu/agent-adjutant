@@ -129,7 +129,7 @@ A 3-column operational view for active sessions, hubs, gates, and review request
 - いまの仕事 and レビュー keep separate selections.
 
 #### Phone-width windows (≤720px)
-- The navigation rail moves to the bottom (the organisation menu opens upward).
+- The navigation rail moves to the bottom (the organisation menu opens upward). It keeps the organisation switch, いまの仕事, TODO, and 検索, and moves レビュー, 工程, 見張り, and 設定 into an upward menu behind その他 (hidden when no entries remain). その他 shows the レビュー badge and stale dot while closed and is highlighted when one of its views is open. The menu closes on pressing outside, Escape, choosing an entry, or the browser's back gesture.
 - いまの仕事, レビュー, and TODO show one pane at a time: the list first, then the selected item with a back button (also hooked up to the browser's back gesture).
 - A session's heading collapses to one line (back button, avatar, title, 「チャット」 / 「ターミナル」 switch when available, and `⋯` menu); the state, links, metadata, and action buttons move into the `⋯` menu.
 - In Chrome on Android, opening the on-screen keyboard resizes the page (`interactive-widget=resizes-content`) so the chat input, bottom rail, and dialog inputs stay above it; while the chat view is shown, the terminal behind it keeps its size.
