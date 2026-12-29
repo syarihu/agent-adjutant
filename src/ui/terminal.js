@@ -341,8 +341,8 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
     if (frame || disposed) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      // A hidden container has no size to fit to.
-      if (!disposed && fit && container.clientWidth > 0 && container.clientHeight > 0) fit.fit();
+      // A hidden container has no size to fit to, and an inert one (covered by the chat view) keeps its PTY size.
+      if (!disposed && fit && !container.hasAttribute('inert') && container.clientWidth > 0 && container.clientHeight > 0) fit.fit();
     });
   };
   const line = text => term && term.write(`\r\n\x1b[2m[${text}]\x1b[0m\r\n`);
