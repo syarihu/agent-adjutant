@@ -553,6 +553,23 @@ fn every_dialect_runs_a_named_reviewer_first_in_its_own_way() {
             "{agent:?}: {section}"
         );
         assert!(
+            section
+                .contains("- Whether, where and when to post is up to the skill or agent itself."),
+            "{agent:?}: {section}"
+        );
+        assert!(
+            section.contains("and commands the skill or agent runs to post as its own\ninstructions say are allowed"),
+            "{agent:?}: {section}"
+        );
+        assert!(
+            !section.contains("Commands that only read are allowed"),
+            "{agent:?}: {section}"
+        );
+        assert!(
+            !text.contains("**Report only**; reviewer must"),
+            "{agent:?}: unconditional Report only in One round"
+        );
+        assert!(
             !section.contains("Post nothing anywhere"),
             "{agent:?}: {section}"
         );

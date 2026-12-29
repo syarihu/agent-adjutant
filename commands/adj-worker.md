@@ -1254,8 +1254,9 @@ Run round 1, show results (High → Medium → Low), then:
 
 ### One round
 
-1. **Review** — pick the engine ("Choosing the review engine" below). **Report only**; reviewer must
-   not touch files. Give it "What the reviewer is given" above.
+1. **Review** — pick the engine ("Choosing the review engine" below). The reviewer must not touch
+   files (and unless `selfReview` names a skill or agent that posts, it is report only). Give it
+   "What the reviewer is given" above.
 2. **Triage (always yours)** — verify each finding against the real code before editing:
    - **Valid must** → add to this round's fix set.
    - **False positive** → add to the false-positive list with a one-line reason.
@@ -1435,11 +1436,11 @@ Say that these rules win over the skill's or agent's own instructions:
 - Change no files, and commit and push nothing.
 - Return findings as must / want / scope, translating its own severity words. Paste the definitions
   from "Severity vocabulary" above.
+- Whether, where and when to post is up to the skill or agent itself.
 
-Whether, where and when to post is up to the skill or agent itself.
-
-Commands that only read are allowed (`git diff`, or a reviewer started read-only, such as
-`codex exec --sandbox read-only`), since a skill may need them.
+Commands that only read (`git diff`, or a reviewer started read-only, such as
+`codex exec --sandbox read-only`) and commands the skill or agent runs to post as its own
+instructions say are allowed, as long as they change no files and commit or push nothing.
 
 Take the snapshot of **Running a review command** below before and after the sub-agent, and do what
 that section says when something differs.
