@@ -387,7 +387,7 @@ body.panel-pop #task-panel {
   .rail-btn .ov-stale-dot { top: 1px; left: 4px; }
   /* Work and TODO show one pane at a time: list first, then the selected item with a way back. */
   body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #side-list {
-    grid-column: 1; grid-row: 1; width: auto; height: auto; min-height: 0; border-right: 0; border-bottom: 0;
+    display: flex; grid-column: 1; grid-row: 1; width: auto; height: auto; min-height: 0; border-right: 0; border-bottom: 0;
   }
   body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #app-main { display: none; }
   body:is(.view-work, .view-todo).narrow-detail #side-list { display: none; }

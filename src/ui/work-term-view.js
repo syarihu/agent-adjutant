@@ -193,11 +193,13 @@ function workTermSession() {
 function onWorkTermHeadClick(e) {
   if (e.target.closest('[data-wk-back]')) return void mobileBackToList();
   const inMore = !!e.target.closest('.wk-more-menu');
+  const openerOf = b => inMore ? (workMoreEl()?.querySelector('[data-wk-more]') || b) : b;
   // 「下読みを見る」 / 「下読みする」: the task's AI 下読み, as a dialog; the second asks for a read too.
   const own = e.target.closest('[data-own-read]');
   if (own) {
+    if (own.disabled) return;
     if (inMore) closeWorkMore(false);
-    return own.disabled ? undefined : openOwnReadDialog(own, { ask: own.dataset.ownRead === 'ask' });
+    return openOwnReadDialog(openerOf(own), { ask: own.dataset.ownRead === 'ask' });
   }
   const b = e.target.closest('[data-wk-term-act]');
   if (!b || b.disabled) return;
@@ -206,16 +208,16 @@ function onWorkTermHeadClick(e) {
   const s = workTermSession();
   if (act === 'detail') {
     const task = isTaskRef(nav.task) ? taskById(nav.task) : null;
-    return task ? openTaskDetail(task, b) : undefined;
+    return task ? openTaskDetail(task, openerOf(b)) : undefined;
   }
   if (act === 'parent') {
     const p = workSelectedParent(workSelected());
-    return p ? openWorkParentDetail(p, b) : undefined;
+    return p ? openWorkParentDetail(p, openerOf(b)) : undefined;
   }
   if (!s) return;
   if (act === 'hubinfo') {
     const hub = (stateNow().hubs || []).find(h => h.id === s.id);
-    return hub ? openWorkHubInfo(hub, b) : undefined;
+    return hub ? openWorkHubInfo(hub, openerOf(b)) : undefined;
   }
   if (act === 'hand-over-cancel') return runSessionAction('hub-hand-over-cancel', s);
   // The same two the session's buttons have, with the same checks.
@@ -234,7 +236,7 @@ const workMoreItems = () => {
   const box = workMoreEl();
   if (!box) return [];
   const sel = isNarrowViewport()
-    ? '.wk-more-item:not(:disabled), .wk-more-acts button:not(:disabled)'
+    ? '.wk-more-meta a[href], .wk-more-meta button:not(:disabled), .wk-more-acts button:not(:disabled), .wk-more-item:not(:disabled)'
     : '.wk-more-item:not(:disabled)';
   return [...box.querySelectorAll(sel)];
 };
@@ -245,7 +247,11 @@ function openWorkMore({ focus = true } = {}) {
   if (!box) return;
   box.querySelector('.wk-more-menu').hidden = false;
   box.querySelector('[data-wk-more]').setAttribute('aria-expanded', 'true');
-  if (focus) workMoreItems()[0]?.focus();
+  if (focus) {
+    const items = workMoreItems();
+    const firstAct = items.find(el => !el.closest('.wk-more-meta'));
+    (firstAct || items[0])?.focus();
+  }
 }
 
 /* Shut. `refocus` gives the keyboard back to the button. */

@@ -416,7 +416,8 @@ function todoDrawCard(items) {
     todo.card = null;
     const why = todoBoardError(key);
     const text = todoGoneOf(key) ? 'この質問は、もう待っていません' : why ? `このボードを読めませんでした: ${why}` : '読み込み中…';
-    return todoSetHtml('card', el, `<div class="todo-card-empty"><p class="todo-hint">${esc(text)}</p></div>`);
+    const back = `<button type="button" class="tool-btn todo-back" data-todo-back aria-label="一覧に戻る" title="一覧に戻る">${qcIcon('arrow_back')}</button>`;
+    return todoSetHtml('card', el, `<article class="qc todo-article"><header class="qd-head">${back}</header><div class="todo-card-empty"><p class="todo-hint">${esc(text)}</p></div></article>`);
   }
   todoDrawGateCard(el, key, g);
 }
@@ -444,6 +445,7 @@ function todoFollow(force = false) {
   if (!todoAnsweredHas(todo.sel)) todo.sel = todoPickSelection(todo.sel, todo.keys, keys);
   if (inView && !todo.sel && todo.narrowOpen) {
     todo.narrowOpen = false;
+    if (history.state?.adjTodoDetail) history.replaceState(null, '', urlOf());
     syncNarrowPane();
   }
   todo.keys = keys;
@@ -451,8 +453,11 @@ function todoFollow(force = false) {
     if (todo.popOpen) todoPopClose();
     // A row to read stays unseen only while it is the selected one.
     for (const [k, kind] of todo.visit) if (kind === 'read' && k !== todo.sel) todo.visit.delete(k);
-    // The one-tap rows are in front of the person as they are drawn; the card marks the row to read as it is drawn, so it comes first and the badge follows.
-    todoMarkSeen(todoMarkEntries(items).filter(e => e.kind === 'clean' || e.kind === 'prompt' || (e.kind === 'quick' && todoGateOf(e.key))));
+    // The one-tap rows are in front of the person as they are drawn (unless hidden behind the detail card at ≤ 720px);
+    // the card marks the row to read as it is drawn, so it comes first and the badge follows.
+    if (!isNarrowViewport() || !todo.narrowOpen) {
+      todoMarkSeen(todoMarkEntries(items).filter(e => e.kind === 'clean' || e.kind === 'prompt' || (e.kind === 'quick' && todoGateOf(e.key))));
+    }
     todoDrawCard(items);
     todoDrawBadge(items);
     todoDrawList(items);
@@ -488,7 +493,12 @@ function todoLeave() {
 function todoOpen(sel = null) {
   if (sel) todo.sel = sel;
   if (view !== 'todo') go({ board: 'all', view: 'todo', task: null, pane: 'detail' });
-  else todoFollow(true);
+  if (sel && isNarrowViewport() && !todo.narrowOpen) {
+    todo.narrowOpen = true;
+    history.pushState({ adjTodoDetail: true }, '', urlOf());
+    syncNarrowPane();
+  }
+  todoFollow(true);
 }
 
 function todoSelect(key) {

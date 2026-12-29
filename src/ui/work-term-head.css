@@ -74,7 +74,7 @@
   .wk-hd .wk-term-title { font-size: 14px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wk-hd-top > .wk-hd-main > :is(.wk-hd-line, .wk-hub-line) { display: none; }
   .wk-hd-meta { flex: none; padding: 0 6px 0 0; border-top: 0; }
-  .wk-hd-meta .wk-term-sub { display: none; }
+  .wk-hd-meta > .wk-term-sub { display: none; }
   .wk-hd-acts { margin-left: 0; flex-wrap: nowrap; }
   .wk-hd-acts > :not(.wk-more) { display: none; }
   .wk-hd-top .wk-view-switch { padding: 5px 8px; font-size: 12px; gap: 4px; }

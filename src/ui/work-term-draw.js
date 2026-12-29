@@ -147,13 +147,14 @@ function drawWorkTerm() {
   const held = document.activeElement?.closest?.('#wk-term-head button');
   const heldInMore = !!held?.closest?.('.wk-more-menu');
   const heldAt = !held || heldInMore ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
-    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcView != null ? '[data-pc-view]' : null;
+    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcView != null ? '[data-pc-view]' : held.dataset.wkBack != null ? '[data-wk-back]' : null;
   const drawHead = () => setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
   const chatMode = () => (typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '');
   const chatAtHead = chatMode();
   const restoreHeld = () => {
     if (heldAt && !held.isConnected && !wk('wk-term-head').contains(document.activeElement)) {
-      const root = isNarrowViewport() ? wk('wk-term-head').querySelector('.wk-more-menu') : wk('wk-term-head');
+      const menu = isNarrowViewport() ? wk('wk-term-head').querySelector('.wk-more-menu') : null;
+      const root = menu && !menu.hidden ? menu : wk('wk-term-head');
       (root?.querySelector(`${heldAt}:not(:disabled)`) || wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`))?.focus({ preventScroll: true });
     }
   };

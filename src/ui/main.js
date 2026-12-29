@@ -118,7 +118,7 @@ async function refreshAll(base = BASE) {
 /* 「レビュー」 in the rail: the PR shown last opens again while its record is still in the selected organisation's list (else that organisation would be switched back), else the list with nothing selected. */
 function openReviewList() {
   if (view === 'work' && nav.list === 'review') return;
-  const last = prView.last && othersInOrg().some(r => r.id === prView.last) ? prView.last : null;
+  const last = !isNarrowViewport() && prView.last && othersInOrg().some(r => r.id === prView.last) ? prView.last : null;
   go({ board: 'all', view: 'work', list: 'review', task: last ? PR_REF + last : null, pane: 'detail' });
 }
 

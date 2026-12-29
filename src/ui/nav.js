@@ -451,6 +451,7 @@ window.addEventListener('popstate', e => {
   const prev = { ...nav };
   Object.assign(nav, { watch: null }, next);
   if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
+  else if (nav.view === 'todo' && typeof todo !== 'undefined') todo.narrowOpen = !!e.state?.adjTodoDetail && !!todo.sel;
   backToWorkList(prev);
   if (boardChanged) switchBoard(); else leaveWork(prev);
   applyNav(boardChanged, onlyPanelMoved(prev));
