@@ -319,12 +319,6 @@ pub(super) fn strip_escapes(line: &str) -> String {
     out
 }
 
-/// Whether everything drawn after the prompt glyph on this line is drawn faint, which is how
-/// Claude shows the suggestion it fills an empty box with. Text someone typed is not.
-fn faint_after_glyph(raw: &str, glyph: char) -> bool {
-    sgr_after_glyph(raw, glyph, false)
-}
-
 /// Whether everything drawn after the prompt glyph on this line is drawn faint or with a
 /// non-default foreground colour. Live agy 1.6.5 draws its empty-prompt hint with a theme
 /// foreground colour (`\x1b[38;5;109m`), while user-typed text uses the default foreground.
@@ -503,13 +497,23 @@ fn input_box(agent: Agent, lines: &[Line]) -> Option<InputBox> {
             .trim_start_matches(glyph)
             .trim()
             .to_string();
-        let suggestion = agent == Agent::Claude && faint_after_glyph(&first.raw, glyph);
+        let suggestion = if agent == Agent::Claude {
+            let box_raw = lines[top + 1..bottom]
+                .iter()
+                .map(|l| l.raw.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            claude_suggestion_after_glyph(&box_raw, glyph)
+        } else {
+            false
+        };
         if suggestion {
             text.clear();
-        }
-        for line in &lines[top + 2..bottom] {
-            text.push(' ');
-            text.push_str(line.plain.trim());
+        } else {
+            for line in &lines[top + 2..bottom] {
+                text.push(' ');
+                text.push_str(line.plain.trim());
+            }
         }
         return Some(InputBox {
             text: text.trim().to_string(),
@@ -1206,12 +1210,13 @@ pub fn prompt_answerable(
     Ok(())
 }
 
-/// Whether the text after `glyph` on a Claude Code prompt row is drawn as a prompt suggestion.
+/// Whether the text after `glyph` inside a Claude Code input box is drawn as a prompt suggestion.
 ///
 /// Earlier Claude Code draws every character faint (`\x1b[2m`). Claude Code 2.1.358 draws the
 /// first character under the cursor with reverse video (`\x1b[7m`) and every following
 /// non-whitespace character faint (`\x1b[0;2m`). At least one faint character is required so a
-/// lone character under a reverse cursor is never mistaken for a suggestion.
+/// lone character under a reverse cursor is never mistaken for a suggestion. `raw` may hold
+/// several box rows joined by `\n`, carrying SGR state across rows.
 fn claude_suggestion_after_glyph(raw: &str, glyph: char) -> bool {
     let mut faint = false;
     let mut reverse = false;

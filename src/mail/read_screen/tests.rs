@@ -94,6 +94,13 @@ const FIXTURES: &[(Agent, &str, PaneState)] = &[
     (Agent::Claude, "claude-menu", PaneState::Asking),
     (Agent::Claude, "claude-354-menu", PaneState::Asking),
     (Agent::Claude, "claude-354-narrow-menu", PaneState::Asking),
+    (Agent::Claude, "claude-358-example-cmd", PaneState::Idle),
+    (Agent::Claude, "claude-358-suggestion", PaneState::Idle),
+    (
+        Agent::Claude,
+        "claude-358-suggestion-narrow",
+        PaneState::Idle,
+    ),
     (Agent::Claude, "claude-narrow-working", PaneState::Working),
     (
         Agent::Claude,
@@ -653,6 +660,171 @@ fn a_suggestion_in_an_empty_box_is_not_typed_text() {
     let mut typed = screen.clone();
     typed.text = typed.text.replace("\x1b[2m", "");
     assert_eq!(pane_state(Agent::Claude, &typed), PaneState::Typing);
+}
+
+#[test]
+fn claude_358_suggestions_and_example_commands_read_idle_and_typed_text_stays_typing() {
+    for name in [
+        "claude-358-suggestion",
+        "claude-358-example-cmd",
+        "claude-358-suggestion-narrow",
+    ] {
+        let screen = parse_pane_screen(fixture(name));
+        assert_eq!(
+            pane_state(Agent::Claude, &screen),
+            PaneState::Idle,
+            "{name}"
+        );
+        // The same text without faint styling is typed text.
+        let mut typed = screen.clone();
+        typed.text = typed.text.replace("\x1b[0;2m", "\x1b[0m");
+        assert_eq!(
+            pane_state(Agent::Claude, &typed),
+            PaneState::Typing,
+            "{name} without faint"
+        );
+    }
+
+    let rule = "─".repeat(40);
+    let make = |input_rows: &[&str]| {
+        let mut rows: Vec<&str> = Vec::new();
+        rows.push("⏺ Done.");
+        rows.push(&rule);
+        let cursor_y = rows.len() as u32;
+        rows.extend_from_slice(input_rows);
+        rows.push(&rule);
+        rows.push(MODE);
+        PaneScreen {
+            text: rows.join("\n"),
+            in_mode: false,
+            cursor_x: 2,
+            cursor_y,
+        }
+    };
+
+    // Earlier all-faint wrapped suggestion (both repeating \x1b[2m and carrying SGR state).
+    assert_eq!(
+        pane_state(
+            Agent::Claude,
+            &make(&[
+                "\x1b[39m❯\u{a0}\x1b[2mAdd a test for",
+                "\x1b[2man empty file too\x1b[0m",
+            ])
+        ),
+        PaneState::Idle
+    );
+    assert_eq!(
+        pane_state(
+            Agent::Claude,
+            &make(&[
+                "\x1b[39m❯\u{a0}\x1b[2mAdd a test for",
+                "an empty file too\x1b[0m",
+            ])
+        ),
+        PaneState::Idle
+    );
+
+    // 2.1.358 wrapped suggestion (reverse first char, faint across the rest of the box).
+    assert_eq!(
+        pane_state(
+            Agent::Claude,
+            &make(&[
+                "\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test for",
+                "\x1b[2man empty file too\x1b[0m",
+            ])
+        ),
+        PaneState::Idle
+    );
+    assert_eq!(
+        pane_state(
+            Agent::Claude,
+            &make(&[
+                "\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test for",
+                "an empty file too\x1b[0m",
+            ])
+        ),
+        PaneState::Idle
+    );
+
+    // A suggestion-like first row followed by non-faint typed text stays Typing.
+    assert_eq!(
+        pane_state(
+            Agent::Claude,
+            &make(&[
+                "\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test for",
+                "\x1b[0mreal text",
+            ])
+        ),
+        PaneState::Typing
+    );
+    assert_eq!(
+        pane_state(
+            Agent::Claude,
+            &make(&["\x1b[39m❯\u{a0}\x1b[2mfaint start", "\x1b[0mreal text"])
+        ),
+        PaneState::Typing
+    );
+
+    // User-typed text always stays Typing regardless of cursor position, length, or wrapping.
+    for (label, rows) in [
+        (
+            "single char under cursor",
+            &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0m"][..],
+        ),
+        (
+            "cursor on first char",
+            &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0mdd a test"][..],
+        ),
+        (
+            "cursor in middle",
+            &["\x1b[39m❯\u{a0}A\x1b[7md\x1b[0md a test"][..],
+        ),
+        (
+            "cursor at end",
+            &["\x1b[39m❯\u{a0}Add a test\x1b[7m \x1b[0m"][..],
+        ),
+        (
+            "multiline with reverse first char",
+            &["\x1b[39m❯\u{a0}\x1b[7mA\x1b[0m", "bcd"][..],
+        ),
+        (
+            "multiline plain text",
+            &["\x1b[39m❯\u{a0}first line", "second line"][..],
+        ),
+        (
+            "reverse across first two chars",
+            &["\x1b[39m❯\u{a0}\x1b[7mAb\x1b[0;2mcd\x1b[0m"][..],
+        ),
+    ] {
+        assert_eq!(
+            pane_state(Agent::Claude, &make(rows)),
+            PaneState::Typing,
+            "{label}"
+        );
+    }
+
+    // Wake safety: a suggestion does not satisfy shows_typed_line, and the typed wake line does.
+    let wake_line = "The hub sent you something";
+    let suggested = parse_pane_screen(fixture("claude-358-suggestion"));
+    assert!(!shows_typed_line(Agent::Claude, &suggested, wake_line));
+    let after_wake = make(&["\x1b[39m❯\u{a0}The hub sent you something\x1b[7m \x1b[0m"]);
+    assert!(shows_typed_line(Agent::Claude, &after_wake, wake_line));
+    let suggestion_with_wake =
+        make(&["\x1b[39m❯\u{a0}Add a test for an empty file tooThe hub sent you something"]);
+    assert!(!shows_typed_line(
+        Agent::Claude,
+        &suggestion_with_wake,
+        wake_line
+    ));
+    let faint_suggestion_with_wake = make(&[
+        "\x1b[39m❯\u{a0}\x1b[7mA\x1b[0;2mdd a test for",
+        "\x1b[0mThe hub sent you something",
+    ]);
+    assert!(!shows_typed_line(
+        Agent::Claude,
+        &faint_suggestion_with_wake,
+        wake_line
+    ));
 }
 
 // ── the last line of output ──────────────────────────────────────
