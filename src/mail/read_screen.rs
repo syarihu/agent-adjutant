@@ -72,9 +72,55 @@ const AGY_ASKING_HINTS: &[&str] = &["↑/↓ navigate"];
 // foreground colour, with the cursor resting right after `> `.
 const AGY_EMPTY_PROMPT_HINTS: &[&str] =
     &["Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"];
+// agy 1.6.5 cuts the empty-prompt hint onto one line with ASCII `...` when the pane is narrower
+// than the full hint, leaving one column of right margin (prompt line length == border_width - 1).
+const AGY_CUT_HINT_SUFFIX: &str = "...";
+// Long enough that casually typed text beginning with the hint words is not mistaken for it;
+// at 30 columns the visible prefix is 24 characters.
+const AGY_CUT_HINT_MIN_PREFIX: usize = 20;
 
 fn agy_empty_prompt_hint(text: &str) -> bool {
     AGY_EMPTY_PROMPT_HINTS.contains(&text)
+}
+
+/// Whether `input` holds an agy empty-prompt hint cut with `...` because the pane is too narrow
+/// for the full wording. Requires a single-row box whose rendered prompt line fills the exact
+/// `border_width - 1` column budget agy 1.6.5 cuts to, a prefix at least `AGY_CUT_HINT_MIN_PREFIX`
+/// characters long, and SGR styling (faint or non-default foreground colour) on every non-blank
+/// character after `>`. Typed text uses the terminal's default foreground, so even typing the
+/// exact cut string and moving the cursor back to `> ` stays `PaneState::Typing`.
+fn agy_cut_empty_prompt_hint(lines: &[Line], input: &InputBox) -> bool {
+    if input.bottom != input.top + 2 {
+        return false;
+    }
+    let (Some(first), Some(bottom)) = (lines.get(input.top + 1), lines.get(input.bottom)) else {
+        return false;
+    };
+    let Some(prefix) = input.text.strip_suffix(AGY_CUT_HINT_SUFFIX) else {
+        return false;
+    };
+    if prefix.chars().count() < AGY_CUT_HINT_MIN_PREFIX {
+        return false;
+    }
+    if !styled_after_glyph(&first.raw, '>') {
+        return false;
+    }
+    let leading = first
+        .plain
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .count();
+    let border_width = bottom.plain.trim().chars().count();
+    let available = border_width.saturating_sub(1);
+    let line_len = first.plain.trim_end().chars().count();
+    if line_len != available {
+        return false;
+    }
+    AGY_EMPTY_PROMPT_HINTS.iter().any(|hint| {
+        prefix.len() < hint.len()
+            && hint.starts_with(prefix)
+            && leading + 2 + hint.chars().count() > available
+    })
 }
 
 /// Whether the cursor sits on the prompt line right after `> `, where agy parks it over an
@@ -274,9 +320,21 @@ pub(super) fn strip_escapes(line: &str) -> String {
 }
 
 /// Whether everything drawn after the prompt glyph on this line is drawn faint, which is how
-/// an agent shows the suggestion it fills an empty box with. Text someone typed is not.
+/// Claude shows the suggestion it fills an empty box with. Text someone typed is not.
 fn faint_after_glyph(raw: &str, glyph: char) -> bool {
+    sgr_after_glyph(raw, glyph, false)
+}
+
+/// Whether everything drawn after the prompt glyph on this line is drawn faint or with a
+/// non-default foreground colour. Live agy 1.6.5 draws its empty-prompt hint with a theme
+/// foreground colour (`\x1b[38;5;109m`), while user-typed text uses the default foreground.
+fn styled_after_glyph(raw: &str, glyph: char) -> bool {
+    sgr_after_glyph(raw, glyph, true)
+}
+
+fn sgr_after_glyph(raw: &str, glyph: char, allow_colored_fg: bool) -> bool {
     let mut faint = false;
+    let mut colored_fg = false;
     let mut past_glyph = false;
     let mut any = false;
     let mut chars = raw.chars().peekable();
@@ -299,10 +357,30 @@ fn faint_after_glyph(raw: &str, glyph: char) -> bool {
                 let mut parts = params.split(';');
                 while let Some(p) = parts.next() {
                     match p {
-                        "" | "0" | "22" => faint = false,
+                        "" | "0" => {
+                            faint = false;
+                            colored_fg = false;
+                        }
+                        "22" => faint = false,
                         "2" => faint = true,
+                        "39" => colored_fg = false,
+                        "30" | "31" | "32" | "33" | "34" | "35" | "36" | "37" | "90" | "91"
+                        | "92" | "93" | "94" | "95" | "96" | "97" => colored_fg = true,
                         // A colour's own arguments are not attributes: `38;5;2` is not faint.
-                        "38" | "48" => {
+                        "38" => {
+                            let mode = parts.next();
+                            let skip = if mode == Some("2") { 3 } else { 1 };
+                            let mut complete = matches!(mode, Some("2" | "5"));
+                            for _ in 0..skip {
+                                if parts.next().is_none() {
+                                    complete = false;
+                                }
+                            }
+                            if complete {
+                                colored_fg = true;
+                            }
+                        }
+                        "48" => {
                             let skip = if parts.next() == Some("2") { 3 } else { 1 };
                             for _ in 0..skip {
                                 parts.next();
@@ -318,7 +396,7 @@ fn faint_after_glyph(raw: &str, glyph: char) -> bool {
             past_glyph = c == glyph;
         } else if !c.is_whitespace() {
             any = true;
-            if !faint {
+            if !faint && !(allow_colored_fg && colored_fg) {
                 return false;
             }
         }
@@ -533,7 +611,7 @@ fn read_pane(agent: Agent, screen: &PaneScreen) -> Reading {
         return reading(PaneState::Unknown);
     };
     let agy_hint = agent == Agent::Agy
-        && agy_empty_prompt_hint(&input.text)
+        && (agy_empty_prompt_hint(&input.text) || agy_cut_empty_prompt_hint(&lines, &input))
         && agy_cursor_at_hint_start(&lines, input.top + 1, screen);
     if !agy_hint && !input.text.is_empty() {
         return Reading {
