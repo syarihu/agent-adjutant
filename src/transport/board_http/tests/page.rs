@@ -647,10 +647,11 @@ fn the_sidebar_lists_boards_and_has_no_hub_footer() {
         "popstate",
         "function mergeStates",
         "id=\"f-board\"",
-        "'?token='",
+        "TOKEN_STORAGE_KEY",
     ] {
         assert!(UI_HTML.contains(piece), "{piece}");
     }
+    assert!(!UI_HTML.contains("'?token=' + encodeURIComponent(TOKEN)"));
     for piece in ["id=\"hub-rows\"", "自律 hub", "function renderHubRows"] {
         assert!(!UI_HTML.contains(piece), "{piece}");
     }

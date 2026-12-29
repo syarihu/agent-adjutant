@@ -932,4 +932,17 @@
   </form>
 </dialog>
 
+<section id="auth-gate" class="auth-gate" role="region" aria-labelledby="auth-gate-title" hidden>
+  <div class="auth-gate-card">
+    <h1 id="auth-gate-title" class="auth-gate-title">ボードを開くにはトークンが必要です</h1>
+    <p id="auth-gate-desc" class="auth-gate-desc">このブラウザにはまだこのポート用のトークンが保存されていません。次のコマンドで出力される URL（#token=... 付き）から開いてください。</p>
+    <ul class="auth-gate-cmds">
+      <li><span>常駐サーバーを起動して開く:</span> <code>adj server start</code></li>
+      <li><span>起動中サーバーの URL を確認する:</span> <code>adj server status</code></li>
+      <li><span>単独ボードを起動して開く:</span> <code>adj serve</code></li>
+    </ul>
+    <p class="auth-gate-note">一度開くとトークンはこのブラウザのこのポートに保存され、アドレスバーからは取り除かれます。</p>
+  </div>
+</section>
+
 <script>

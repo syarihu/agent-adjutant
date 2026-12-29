@@ -49,9 +49,9 @@ fn the_resident_root_is_taken_against_the_checkout_it_was_typed_in() {
 fn a_board_url_carries_its_path() {
     assert_eq!(
         resident_board_url(4577, "acme-x-1", "tok"),
-        "http://127.0.0.1:4577/b/acme-x-1/?token=tok"
+        "http://127.0.0.1:4577/b/acme-x-1/#token=tok"
     );
-    assert_eq!(board_url(4577, "tok"), "http://127.0.0.1:4577/?token=tok");
+    assert_eq!(board_url(4577, "tok"), "http://127.0.0.1:4577/#token=tok");
 }
 
 #[test]

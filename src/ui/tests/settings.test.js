@@ -147,7 +147,7 @@ test('settings opened before the page knows it serves several boards get the mis
   dlg.open = false;
   ctx.settingsBoardsKnown();
   assert.strictEqual(shown, 1);
-  assert.match(read('main.js'), /await probeBoards\(\);\n.*\n  settingsBoardsKnown\(\);/);
+  assert.match(read('main.js'), /await resolveAuthAndBoards\(urlToken\);\n  if \(!ok\) return;\n[\s\S]*?  settingsBoardsKnown\(\);/);
 });
 
 test('without the Notification API the settings say so and nothing throws', () => {

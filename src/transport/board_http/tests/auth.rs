@@ -206,3 +206,68 @@ fn a_request_says_whether_its_page_rings_notifications() {
     assert!(!rings(&[]));
     assert!(!rings(&[("X-Adjutant-Notify", "yes")]));
 }
+
+#[test]
+fn the_static_page_is_served_without_a_token_and_cannot_be_framed() {
+    for path in ["/", "/index.html", "/review"] {
+        assert!(super::super::routes::is_page_request(&request(
+            "GET",
+            path,
+            &[]
+        )));
+        assert!(super::super::resident::is_resident_page_request(&request(
+            "GET",
+            path,
+            &[]
+        )));
+    }
+    for path in [
+        "/b/acme-widget-1/",
+        "/b/acme-widget-1/index.html",
+        "/b/acme-widget-1/review",
+        "/b/does-not-exist/",
+    ] {
+        assert!(
+            super::super::resident::is_resident_page_request(&request("GET", path, &[])),
+            "{path}"
+        );
+    }
+    // Non-page routes and upgrades are never treated as the unauthenticated HTML shell.
+    for (method, path) in [
+        ("POST", "/"),
+        ("GET", "/api/boards"),
+        ("GET", "/b/acme-widget-1/api/state"),
+        ("GET", "/vendor/xterm.js"),
+        ("GET", "/api/personas/icon/builtin:1"),
+        ("GET", "/b/../etc/passwd"),
+    ] {
+        assert!(
+            !super::super::resident::is_resident_page_request(&request(method, path, &[])),
+            "{method} {path}"
+        );
+    }
+    assert!(!super::super::routes::is_page_request(&request(
+        "GET",
+        "/",
+        &upgrade_headers(Some("http://127.0.0.1:4577"))
+    )));
+    assert!(!super::super::resident::is_resident_page_request(&request(
+        "GET",
+        "/b/acme-widget-1/",
+        &upgrade_headers(Some("http://127.0.0.1:4577"))
+    )));
+
+    let mut out = Vec::new();
+    super::super::assets::serve_page(&mut out).unwrap();
+    let raw = String::from_utf8(out).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+    let headers: Vec<&str> = head.split("\r\n").collect();
+    assert_eq!(headers[0], "HTTP/1.1 200 OK", "{head}");
+    assert!(
+        headers.contains(&"Content-Security-Policy: frame-ancestors 'none'"),
+        "{head}"
+    );
+    assert!(headers.contains(&"X-Frame-Options: DENY"), "{head}");
+    assert!(body.contains("id=\"auth-gate\""), "missing auth gate");
+    assert!(!body.contains(TOKEN), "token leaked into HTML");
+}

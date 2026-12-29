@@ -646,10 +646,14 @@ fn hub_mcp_as(fixture: &Fixture, hub: Option<&str>, slug: &str) -> (Reaped, serd
     (child, tool_result(&reply))
 }
 
-/// `GET` the board's page, and answer with the status line.
+/// `GET` the board's page, and check that the token in `#token=` authenticates a protected route.
 fn fetch(url: &str) -> String {
     let rest = url.strip_prefix("http://").unwrap();
-    let (host, path) = rest.split_once('/').unwrap();
+    let (host, raw_path) = rest.split_once('/').unwrap();
+    let (path, frag) = match raw_path.split_once('#') {
+        Some((p, f)) => (p, Some(f)),
+        None => (raw_path, None),
+    };
     let mut stream = std::net::TcpStream::connect(host).unwrap();
     write!(
         stream,
@@ -660,6 +664,23 @@ fn fetch(url: &str) -> String {
     std::io::BufReader::new(stream)
         .read_line(&mut status)
         .unwrap();
+    if let Some(token) = frag.and_then(|f| f.strip_prefix("token=")) {
+        assert!(!token.is_empty(), "empty token in {url}");
+        let mut api = std::net::TcpStream::connect(host).unwrap();
+        write!(
+            api,
+            "GET /api/state HTTP/1.1\r\nHost: {host}\r\nX-Adjutant-Token: {token}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut api_status = String::new();
+        std::io::BufReader::new(api)
+            .read_line(&mut api_status)
+            .unwrap();
+        assert!(
+            api_status.contains(" 200 "),
+            "protected /api/state rejected token from {url}: {api_status}"
+        );
+    }
     status
 }
 
@@ -899,7 +920,7 @@ fn a_hub_s_mcp_server_serves_its_board_for_as_long_as_it_runs() {
         .expect("no board")
         .to_string();
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
-    assert!(url.contains("?token="), "{url}");
+    assert!(url.contains("#token="), "{url}");
     assert!(fetch(&url).contains(" 200 "), "{url}");
 
     // The session ends: the pipe closes, the server exits, and the board goes with it.

@@ -104,7 +104,7 @@ fn a_resident_serves_a_board_for_a_repository_with_no_hub() {
         list[0]["url"]
             .as_str()
             .unwrap()
-            .contains(&format!("/b/{SLUG}/?token=")),
+            .contains(&format!("/b/{SLUG}/#token=")),
         "{list}"
     );
 
@@ -166,7 +166,7 @@ fn a_hub_s_mcp_server_does_not_start_a_second_board_while_a_resident_serves() {
         "{stderr}"
     );
     assert!(
-        !stderr.contains("?token="),
+        !stderr.contains("?token=") && !stderr.contains("#token="),
         "the token reached a log: {stderr}"
     );
     assert!(
@@ -210,7 +210,7 @@ fn a_parent_task_hub_s_board_is_served_at_its_own_path() {
         config["board"]["url"]
             .as_str()
             .unwrap()
-            .contains(&format!("/b/{FEATURE_SLUG}/?token=")),
+            .contains(&format!("/b/{FEATURE_SLUG}/#token=")),
         "{config}"
     );
 
@@ -441,7 +441,7 @@ fn a_second_resident_is_refused_while_one_runs() {
     // Started without --foreground it is not an error: it says where the one that runs is.
     let said = fixture.ok(&["server", "start", "--no-open"]);
     assert!(said.contains("already running"), "{said}");
-    assert!(said.contains(&format!("/b/{SLUG}/?token=")), "{said}");
+    assert!(said.contains(&format!("/b/{SLUG}/#token=")), "{said}");
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn stopping_the_resident_leaves_no_board() {
     );
     // The person who asked is told the whole URL; the log the server writes is kept private
     // and never holds the token.
-    assert!(started.contains("?token="), "{started}");
+    assert!(started.contains("#token="), "{started}");
     {
         use std::os::unix::fs::PermissionsExt;
         let log = fixture.state.join("server.log");

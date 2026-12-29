@@ -174,6 +174,26 @@ const XTERM_CSS: &str = concat!(
     include_str!("../../ui/vendor/xterm/xterm.css"),
 );
 
+/// Extra headers sent on every response serving `UI_HTML`.
+///
+/// The page itself carries no secret and is served without a token, so a page on another port of
+/// `127.0.0.1` (same-site to browsers, because sites ignore ports) could otherwise frame it and
+/// drive it with the token stored in `localStorage`.
+const PAGE_HEADERS: &[(&str, &str)] = &[
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("X-Frame-Options", "DENY"),
+];
+
+pub(super) fn serve_page(out: &mut impl std::io::Write) -> std::io::Result<()> {
+    crate::infra::http::respond_with(
+        out,
+        200,
+        "text/html; charset=utf-8",
+        PAGE_HEADERS,
+        UI_HTML.as_bytes(),
+    )
+}
+
 /// The scripts and styles the board terminal loads, as `(content type, body)`. A page fetches
 /// them only when it opens a terminal.
 pub(super) fn vendor_asset(path: &str) -> Option<(&'static str, &'static str)> {

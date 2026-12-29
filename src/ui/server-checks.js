@@ -64,6 +64,8 @@ function scDraw() {
 }
 
 async function scLoad() {
+  if (typeof authBlocked !== 'undefined' && authBlocked) return;
+  if (typeof TOKEN !== 'undefined' && !TOKEN) return;
   try {
     const data = await boardApi('', '/api/server');
     if (!scAnswered(data)) return;

@@ -27,7 +27,7 @@
    /b/<slug>/?view=work&task=<id>&pane=ai                 an older link to a task's AI 下読み (pane: ai, or ai-drafts): the task opens
                                                            in いまの仕事 and its AI 下読み dialog opens over it
    A board served on its own has no list of boards, so it is `board: null` at `/`. Every
-   address carries `?token=`: the server refuses a GET without it. The addresses of the セッション
+   The token is stored in localStorage and sent as a header, so internal links keep clean URLs. The addresses of the セッション
    tab and of 要対応, which are gone, are sent on by nav-legacy.js. */
 /* The task panel's tabs, as `pane=` names them; anything else is 詳細 (タスクサマリ). */
 const PANES = ['detail', 'term', 'review', 'check', 'history'];
@@ -231,15 +231,18 @@ function parseUrl(loc = location) {
 
 function urlOf(n = nav) {
   const path = n.board && n.board !== 'all' ? `/b/${n.board}/` : '/';
-  let url = path + '?token=' + encodeURIComponent(TOKEN);
-  if (n.view === 'work') url += n.list === 'review' ? '&view=review' : '&view=work';
-  else if (n.view === 'todo') url += `&view=${n.view}`;
-  else if (n.view === 'watch') url += '&view=watch' + (n.watch ? `&watch=${encodeURIComponent(n.watch).replace(/%2F/g, '/')}` : '');
+  const params = [];
+  if (n.view === 'work') params.push(n.list === 'review' ? 'view=review' : 'view=work');
+  else if (n.view === 'todo') params.push(`view=${n.view}`);
+  else if (n.view === 'watch') {
+    params.push('view=watch');
+    if (n.watch) params.push(`watch=${encodeURIComponent(n.watch).replace(/%2F/g, '/')}`);
+  }
   // 「すべて」 is what `/` no longer opens.
-  else if (n.view === 'agent' && multiBoard && path === '/') url += '&view=agent';
-  if (n.task) url += `&task=${encodeURIComponent(n.task)}`;
-  if (n.task && n.pane !== 'detail') url += `&pane=${n.pane}`;
-  return url;
+  else if (n.view === 'agent' && multiBoard && path === '/') params.push('view=agent');
+  if (n.task) params.push(`task=${encodeURIComponent(n.task)}`);
+  if (n.task && n.pane !== 'detail') params.push(`pane=${n.pane}`);
+  return params.length ? `${path}?${params.join('&')}` : path;
 }
 
 /* A change of address that is not a move: the card being looked at, the gate being read. */

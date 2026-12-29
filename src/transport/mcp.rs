@@ -287,13 +287,13 @@ fn start_board() {
 /// which is the kind of file that gets attached to a bug report. The hub gets the whole URL
 /// from `adjutant_config`.
 fn say_serving(url: &str) {
-    let place = url.split('?').next().unwrap_or(url);
+    let place = url.split(['?', '#']).next().unwrap_or(url);
     eprintln!("adjutant: serving the board at {place}");
 }
 
 /// The same for a board the resident server serves, which this hub started nothing for.
 fn say_resident(url: &str) {
-    let place = url.split('?').next().unwrap_or(url);
+    let place = url.split(['?', '#']).next().unwrap_or(url);
     eprintln!("adjutant: the resident server serves the board at {place}");
 }
 

@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::infra::clock::now_secs;
 use crate::infra::http::{self, Request};
 
-use super::assets::{UI_HTML, vendor_asset};
+use super::assets::{serve_page, vendor_asset};
 use super::auth::{page_rings, refuse};
 use super::handlers::{
     act_on_hub, act_on_worktree, answer_gate, ask_for_task_read, create_task, fetch_issue,
@@ -37,11 +37,23 @@ use crate::watch;
 
 // ── routing ──────────────────────────────────────────────────────────
 
+/// Whether `req` asks for the static HTML shell (`GET` on `/`, `/index.html` or `/review`, and
+/// not a WebSocket upgrade). That shell holds no repository name, path or state, so it is served
+/// without a token; every API call, asset, icon and WebSocket stays behind `refuse`.
+pub(super) fn is_page_request(req: &Request) -> bool {
+    req.method == "GET"
+        && !crate::infra::ws::is_upgrade(&req.headers)
+        && matches!(req.path.as_str(), "/" | "/index.html" | "/review")
+}
+
 pub fn handle(server: &Server, mut stream: TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let Some(req) = http::read_request(&mut reader)? else {
         return Ok(());
     };
+    if is_page_request(&req) {
+        return serve_page(&mut stream);
+    }
     if let Some((status, why)) = refuse(&server.token, server.port, &req) {
         return http::json(&mut stream, status, &json!({ "error": why }).to_string());
     }
@@ -443,7 +455,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Err(e) => return reply(out, Err::<(), _>(e)),
     };
     match route {
-        Route::Page => http::html(out, UI_HTML),
+        Route::Page => serve_page(out),
         Route::State { sessions, lines } => {
             // A board served alone is where the page rings from; under the resident that is
             // `/api/boards`, and the page's polls of one board say nothing new.

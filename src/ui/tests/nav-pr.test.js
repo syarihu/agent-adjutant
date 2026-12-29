@@ -92,14 +92,14 @@ test('an older link to a task\'s AI 下読み opens the task on its own pane and
     assert.strictEqual(w.c.pendingOwnRead, 'acme/t1', pane);
   }
   // The pane never comes back out in an address.
-  assert.strictEqual(w.urlOf({ board: 'acme', view: 'work', list: 'task', task: 't1', pane: 'detail' }), '/b/acme/?token=t&view=work&task=t1');
+  assert.strictEqual(w.urlOf({ board: 'acme', view: 'work', list: 'task', task: 't1', pane: 'detail' }), '/b/acme/?view=work&task=t1');
   // Outside the work view, or on something that is not a task, the pane is dropped and no dialog is asked for.
   w.c.pendingOwnRead = null;
   assert.strictEqual(w.parse('/b/acme/?token=t&task=t1&pane=ai').pane, 'detail');
   assert.strictEqual(w.parse('/b/acme/?token=t&view=human&task=t1&pane=ai-drafts').pane, 'detail');
   // An old human-board address opens the board with the same task, and the address written for it never says `human`.
   assert.deepStrictEqual(w.parse('/b/acme/?token=t&view=human&task=t1&pane=term'), { board: 'acme', view: 'agent', list: 'task', task: 't1', pane: 'term' });
-  assert.strictEqual(w.urlOf({ board: 'acme', view: 'agent', task: 't1', pane: 'term' }), '/b/acme/?token=t&task=t1&pane=term');
+  assert.strictEqual(w.urlOf({ board: 'acme', view: 'agent', task: 't1', pane: 'term' }), '/b/acme/?task=t1&pane=term');
   // Not a task: a hub, a session, a parent, a gate, a review request, or nothing.
   for (const ref of ['hub:h1', 'session:s1', 'parent:acme%2Fw%231', 'gate:acme%2Fg1']) {
     assert.strictEqual(w.parse(`/b/acme/?token=t&view=work&task=${ref}&pane=ai`).pane, 'detail', ref);
@@ -117,20 +117,20 @@ test('`/` opens the work view, and 「すべて」 is asked for by name', () => 
   const w = world();
   assert.deepStrictEqual(w.parse('/?token=t'), { board: 'all', view: 'work', list: 'task', task: null, pane: 'detail' });
   assert.deepStrictEqual(w.parse('/?token=t&view=agent'), { board: 'all', view: 'agent', list: 'task', task: null, pane: 'detail' });
-  assert.strictEqual(w.urlOf({ board: 'all', view: 'agent', list: 'task', task: null, pane: 'detail' }), '/?token=t&view=agent');
+  assert.strictEqual(w.urlOf({ board: 'all', view: 'agent', list: 'task', task: null, pane: 'detail' }), '/?view=agent');
   assert.deepStrictEqual(w.parse(w.urlOf({ board: 'all', view: 'agent', list: 'task', task: null, pane: 'detail' })), { board: 'all', view: 'agent', list: 'task', task: null, pane: 'detail' });
   // A board's own address is the agent board, with no `view` in it; a board served alone is too.
   assert.deepStrictEqual(w.parse('/b/acme/?token=t'), { board: 'acme', view: 'agent', list: 'task', task: null, pane: 'detail' });
-  assert.strictEqual(w.urlOf({ board: 'acme', view: 'agent', list: 'task', task: null, pane: 'detail' }), '/b/acme/?token=t');
+  assert.strictEqual(w.urlOf({ board: 'acme', view: 'agent', list: 'task', task: null, pane: 'detail' }), '/b/acme/');
   assert.deepStrictEqual(world(false).parse('/?token=t'), { board: null, view: 'agent', list: 'task', task: null, pane: 'detail' });
-  assert.strictEqual(world(false).urlOf({ board: null, view: 'agent', list: 'task', task: null, pane: 'detail' }), '/?token=t');
+  assert.strictEqual(world(false).urlOf({ board: null, view: 'agent', list: 'task', task: null, pane: 'detail' }), '/');
 });
 
 test('レビュー has an address of its own, and an older PR link from the work view lands on it', () => {
   const w = world();
   assert.deepStrictEqual(w.parse('/?token=t&view=review'), { board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' });
-  assert.strictEqual(w.urlOf({ board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' }), '/?token=t&view=review');
-  assert.strictEqual(w.urlOf({ board: 'all', view: 'work', list: 'task', task: null, pane: 'detail' }), '/?token=t&view=work');
+  assert.strictEqual(w.urlOf({ board: 'all', view: 'work', list: 'review', task: null, pane: 'detail' }), '/?view=review');
+  assert.strictEqual(w.urlOf({ board: 'all', view: 'work', list: 'task', task: null, pane: 'detail' }), '/?view=work');
   // It survives a reload: what is written reads back as the same.
   const review = { board: 'all', view: 'work', list: 'review', task: PR, pane: 'detail' };
   assert.deepStrictEqual(w.parse(w.urlOf(review)), review);

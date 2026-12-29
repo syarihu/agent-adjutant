@@ -54,7 +54,7 @@ function phoneStateLabel(state) {
 
 function phoneBoardUrl(port, token) {
   if (!Number.isInteger(port) || port <= 0 || typeof token !== 'string' || !token) return '';
-  return `http://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`;
+  return `http://127.0.0.1:${port}/#token=${encodeURIComponent(token)}`;
 }
 
 function phoneErrorText(status, body) {
