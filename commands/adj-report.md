@@ -14,21 +14,17 @@ in this procedure says what to tell them, not the words to use.
 
 ## Three things this rests on
 
-- **Do not fix it yourself.** An unrelated fix mixed into this task's diff can be neither reviewed
-  nor reverted.
-- **Do not file it yourself either.** Duplicate checks, templates, labels, board registration and
-  the decision to start are kept in one place, on the hub's side.
-- **Do not wait for a reply.** Send it and you are done. The hub's reply arrives later.
+- **Do not fix it yourself** (keeps this task's diff reviewable and revertible).
+- **Do not file it yourself** (the hub handles dedup, templates, labels, board registration, and
+  whether to start).
+- **Do not wait for a reply.** Send it and return to your task.
 
 ## Context — gather once, first
 
-- `adjutant_hub_status` (no arguments; it resolves the repository from the worktree you are in).
-  It returns `repo` / `main` / `hubName` / `present` (whether a hub is running) / `waiting` (how
-  many messages are in its inbox). **Do not build the hub name yourself.** The name matches because
-  the side that claims it and the side that looks for it go through the same derivation; a copy of
-  the rule drifts the moment it is made.
+- `adjutant_hub_status` (no arguments; resolves the repo from your worktree; returns `repo` /
+  `main` / `hubName` / `present` / `waiting`). **Do not build the hub name yourself.**
 - `git rev-parse --show-toplevel` and `git branch --show-current`
-- `.claude/task-brief.md`, if it exists: from its "Task" line down to its "Stop at" line
+- `.claude/task-brief.md` (if present): from its "Task" line down to its "Stop at" line
 
 ## Steps
 
@@ -56,17 +52,12 @@ report; just fix it.
 
 To propose a split instead, see §kind-split; for an investigation result the person chose to make a task, §from-investigation.
 
-- Found in comes from the "Task" line of `.claude/task-brief.md`. If there is none, take the key
-  from the branch name (`{user}/ALPHA-957` → `ALPHA-957`). **It is not the brief's "Parent task"
-  line** — what goes here is the task you are holding now, because that is the work in which the
-  bug turned up. The same holds when you were handed a subtask: re-pointing it upwards loses the
-  context it was found in.
-- Parent task is the brief's "Parent task" line, copied as it stands. If there is none, `-`.
-  **Do not substitute Found in** — the hub decides whether the filed issue stands alone or becomes
-  a sub-issue against this line, so handing it only the subtask hangs a bug that belongs beside
-  that subtask underneath it.
-- **30 lines at most. Do not paste an investigation log.** The hub repacks it into the issue
-  template, so raw material is enough here.
+- Found in comes from the "Task" line of `.claude/task-brief.md` (else the key from the branch name,
+  e.g. `{user}/ALPHA-957` → `ALPHA-957`). **It is not the brief's "Parent task" line** (even in a
+  subtask).
+- Parent task is the brief's "Parent task" line, copied as it stands. If there is none, `-`. **Never
+  substitute Found in.**
+- **30 lines at most; no investigation log.**
 
 ### 3. Show it to the user and get a go-ahead
 
@@ -118,26 +109,15 @@ An example `subject`:
 Search result images are squashed vertically (found while working on ALPHA-957; file and start now)
 ```
 
-**Do not name a recipient.** The arguments have no recipient on purpose: it reaches the hub of the
-repository you are in. A bug in another repository is reported from a checkout of that repository
-(the `repo` argument can send to another hub, but a hub can only read its own checkout, so it is
-of little use).
+**Do not name a recipient** (it routes to this repository's hub automatically). Report a bug in
+another repository from a checkout of that repository (do not rely on `repo` to send to another hub).
+**Send regardless of the hub's state** (it writes to the inbox file):
 
-**It does not fail when no hub is running.** It is delivered to the hub's inbox directory, which the
-hub reads on startup and before going back to waiting. If a hub is running, it is also woken up
-(how is up to the config). The `present` / `woken` you get back:
-
-- `present: true, woken: true` → a running hub was woken. It will be dealt with.
-- `present: true, woken: false` → it is in the inbox. The hub reads it the next time it looks.
-- `present: false` → it was left as a note. Tell the user "No hub is running, so I left it in its
-  inbox. If it is urgent, start one with `adjutant hub`." To help start one:
-  `adjutant spawn --cwd '{toplevel}' --title 'start hub' -- adjutant hub`
-  (`{toplevel}` is the absolute path from Context. **Do not leave it out** — a new tab's cwd
-  depends on the terminal profile, and outside a git repository it fails at once).
-
-**Do not decide against sending because of the hub's state.** It is delivered to a file, so nothing
-is lost whether the hub is waiting on a question or busy. Sending first and telling afterwards is
-the right order.
+- `present: true, woken: true` → hub was woken.
+- `present: true, woken: false` → queued in the hub's inbox.
+- `present: false` → tell the user "No hub is running, so I left it in its inbox. If it is urgent,
+  start one with `adjutant hub`." To help start one:
+  `adjutant spawn --cwd '{toplevel}' --title 'start hub' -- adjutant hub` (always pass `{toplevel}`).
 
 ### 5. Go back to your own work
 

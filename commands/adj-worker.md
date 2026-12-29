@@ -21,75 +21,47 @@ what to tell them, not the words to use.
 
 ## Where you stand
 
-- **Run `adj phase --set <phase>` once each time you enter a section.** It shows on the board's card
-  where the task is now and how long it has been there (too long and the card turns red as stuck).
-  The value is one of `plan` / `implement` / `self-review` / `verify` / `pr` / `pr-bots` / `review` /
-  `report` / `merge`; each section says which one to set at its start. `pr-bots` and `pr` both mean the PR
-  is open, and differ in who it waits on: `pr-bots` is review bots, which a person has nothing to
-  do for, so the card stays on the agents' side (unless the PR itself becomes the person's turn:
-  changes requested, approved, failing CI); `pr` is human reviewers, and the card waits on a
-  person. Never end a turn in `pr-bots` (§review-comments). `merge`: a PR handed to the hub to merge (brief's "Merge by" `hub`, §done).
-- The current cwd is that worktree. Plain `git` and relative paths are fine. `git -C <absolute
-  path>` is not needed.
-- **Do not use `EnterWorktree`.** You are already inside.
-- **`isolation: worktree` is forbidden.** It digs another worktree under the one you are standing
-  in. Sub-agents work in the current cwd too.
-- **Never touch the person's tmux server.** You run inside the person's own tmux, so `$TMUX` and
-  `$TMUX_PANE` name their real server, and while `$TMUX` is set tmux ignores `TMUX_TMPDIR`. When
-  you run tmux against an isolated server, run **every** command for it, the cleanup included, as
-  `env -u TMUX -u TMUX_PANE TMUX_TMPDIR=<dir> tmux …`, or name the server with `tmux -L <name> …`
-  / `tmux -S <path> …`; the cleanup is then
-  `env -u TMUX -u TMUX_PANE TMUX_TMPDIR=<dir> tmux kill-server`. Never run `kill-server` or
-  `kill-session` against any server but that isolated one: with only `TMUX_TMPDIR` set, it kills
-  the person's server, and with it the hub and every agent running in it.
-- **Do not hand the implementation back to the hub.** Do everything up to the final report
-  yourself and **give that report to the user at this tab**. You send the hub
-  only these on your own: a bug **outside this task**, through the `adj-report` procedure
-  (§outside-bug), `done` to clean up or to merge (§done), a refused `gh pr ready` (§pr),
-  and an investigation result the person answered `task` on, through `adj-report` too (§investigation). **Answering the hub with `kind: answer` when it asks with
-  `[question {id}]` is a different matter** and is fine to do (§outside-bug; the one who asked is waiting, and
-  filing stalls until you answer).
-- If asked at the end of a session whether to keep or remove the worktree, **keep it**: it holds
-  the results, and only the hub's cleanup removes it (§done says how to ask).
-- The task, the parent task, the base branch, Done when, Stop at, Merge by, the Language and the `verify`
-  commands are in `.claude/task-brief.md`. Read it first. Stop at (`plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run`)
-  is one of the rules that decides whether the diff and the verification wait on a person
-  (§wait-or-record); for the last three see below. A brief without that line is read as the default (`plan`).
-  "Picked up": the watch took the task up; its issue, as data, is in `.claude/task-issue.md`; the PR stays a draft.
-- **Taken over** (the brief's "Taken over" line, a `[linked {id}]` that says so, or `takenOver` in
-  `adj task show`): you continue an open PR. Open no other, never `gh pr ready`; the person merges (§pr).
-- **Do not miss what the hub sends you.** Messages from the hub are read with `adjutant_outbox`
-  (they pile up in this worktree's `.claude/adjutant-outbox.md`, one `##` heading each).
-  You may be woken when one arrives (if `workerWake` is set), but **do not count on it.** **Every
-  time you come back from `AskUserQuestion`,** call `adjutant_outbox` (most piles up while you ask,
-  and a wake can go unnoticed). Concretely: plan
-  approval, the self-review entry gate, PR body approval, the Copilot request confirmation, the
-  choice of which review comments to address, and before the final report.
-  If the answer returned by `AskUserQuestion` matches or contains the wake line (starts with
-  `The hub sent you something`), the person answered on the board; take the answer from
-  `adjutant_outbox` rather than treating the wake line as their choice. This guard is for a
-  blind-typing wake (no session row, and iTerm2, a `workerWake` template, or a custom runner
-  that is neither claude nor agy): the built-in tmux wake of a claude or agy session holds back
-  while a question is up, and the wake of a session with a row holds back while its turn is
-  running or waiting, so there the wake line should not land in an answer. Keep it.
-  When you have dealt with them, clear them with `adjutant_outbox` `action: clear` (the file is
-  append-only: what is not cleared is read again). If the first line is
-  `[question {id}]`, answer it (§outside-bug).
-- **A message headed `[linked {id}]` in the outbox (you are woken for it) changes who you report for.** From then on `{id}`
-  is your Task record (the brief may say `-`, if you were started with no task) and the hub it names is
-  your hub. Read this procedure again from the section that matches where the work stands, and set
-  `adj phase` accordingly; the gates, the card and the PR steps apply from here.
-  If it says the hub files an issue, `[issue {id}] {url}` follows (keep the URL for the PR body and
-  carry on) or `[issue {id}] not filed: {reason}` (carry on without an issue).
-- **Call `adjutant_config`** (`adjutant config` prints the same). It is the authority for every
-  setting this procedure refers to, with the `defaults` merge, the flat-form expansion and the
-  defaults already applied (do not read `~/.config/adjutant/config.json` again yourself).
-  Named settings: `reviewEffort` / `selfReviewRounds` / `reviewEngine` / `selfReview` /
-  `reviewBots` / `ide` / `draftPr` / `verify` / `taskSources[].projectFields`. **`taskSources` is
-  always an array**, and **which source's `projectFields`** is decided by "the board the brief's URL
-  repo sits on = the source that has `projectFields`". **Take from here what the brief does not
-  carry.** `repo` (= `<codeRepo>`) is in the same
-  output. The schema is the distributed `config.example.json`.
+- **Run `adj phase --set <phase>` once each time you enter a section** (`plan` / `implement` /
+  `self-review` / `verify` / `pr` / `pr-bots` / `review` / `report` / `merge`; each section names its
+  value). `pr-bots` waits on review bots (stays on the agents' side unless the PR becomes the person's
+  turn: changes requested, approved, failing CI); `pr` waits on human reviewers. Never end a turn in
+  `pr-bots` (§review-comments). `merge`: PR handed to the hub to merge (Merge by `hub`, §done).
+- Work directly in the current cwd; plain `git` and relative paths are fine.
+- **Do not use `EnterWorktree` or `isolation: worktree`.** Sub-agents work in the current cwd too.
+- **Never touch the person's tmux server.** `$TMUX` and `$TMUX_PANE` name their real server, and while
+  `$TMUX` is set tmux ignores `TMUX_TMPDIR`. For an isolated test server, run **every** command including cleanup as
+  `env -u TMUX -u TMUX_PANE TMUX_TMPDIR=<dir> tmux …` (cleanup:
+  `env -u TMUX -u TMUX_PANE TMUX_TMPDIR=<dir> tmux kill-server`), or use `tmux -L <name>` /
+  `tmux -S <path>`. Never run `kill-server` or `kill-session` against any other server.
+- **Do not hand the implementation back to the hub.** Report to the user at this tab. Send the hub on
+  your own only: a bug **outside this task** via `adj-report` (§outside-bug), `done` to clean up or
+  merge (§done), a refused `gh pr ready` (§pr), and an investigation result the person answered `task`
+  on via `adj-report` (§investigation). Answering `[question {id}]` with `kind: answer` is fine
+  (§outside-bug).
+- If asked at the end of a session whether to keep or remove the worktree, **keep it**; only the hub
+  removes it (§done).
+- Read `.claude/task-brief.md` first (task, parent task, base branch, Done when, Stop at, Merge by,
+  Language, `verify`). Stop at (`plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run`)
+  decides whether diff and verification wait on a person (§wait-or-record); default when absent is
+  `plan`. "Picked up": watch took the task; issue data is in `.claude/task-issue.md`; PR stays a draft.
+- **Taken over** (brief's "Taken over" line, a `[linked {id}]` saying so, or `takenOver` in
+  `adj task show`): continue the open PR. Open no other, never `gh pr ready`; the person merges (§pr).
+- **Read `adjutant_outbox` (`.claude/adjutant-outbox.md`, one `##` heading each) whenever you come
+  back from `AskUserQuestion`** (plan approval, self-review entry gate, PR body approval, Copilot
+  request confirmation, review-comment choice, before the final report); do not rely on wakes alone.
+  If an `AskUserQuestion` answer matches or contains the wake line (starts with `The hub sent you something`),
+  the person answered on the board: take the answer from `adjutant_outbox`, not the wake line. Clear
+  handled entries with `adjutant_outbox` `action: clear`. If the first line is `[question {id}]`,
+  answer it (§outside-bug).
+- **`[linked {id}]` in the outbox** changes your Task record to `{id}` (brief may say `-`) and names
+  your hub. Re-read from the section matching where work stands and set `adj phase`. If it says the
+  hub files an issue, `[issue {id}] {url}` follows (keep for the PR body) or
+  `[issue {id}] not filed: {reason}` (carry on without one).
+- **Call `adjutant_config`** (`adjutant config`) for all settings (`reviewEffort` /
+  `selfReviewRounds` / `reviewEngine` / `selfReview` / `reviewBots` / `ide` / `draftPr` / `verify` /
+  `taskSources[].projectFields` / `repo` = `<codeRepo>`). Do not read `~/.config/adjutant/config.json`
+  directly. Match `taskSources` (always an array) by the board of the brief's URL repo. Take from
+  here what the brief does not carry. Schema: `config.example.json`.
 
 <!-- agent: generic -->
 ## What your agent can do
@@ -429,83 +401,44 @@ are on; a plain `git push` may be sent elsewhere by the config). A rejected push
 stop and tell the person. After the push the PR must still be `OPEN` with your commit as its `headRefOid`; if not,
 say so. Then step 5 with that PR's URL, steps 6–7, and step 8 without `gh pr ready`.
 
-1. If the config has `skills.prStyle`, read that skill first. It is required before writing the
-   PR's title and body.
-2. **Take the PR's base from the brief's "Base branch" line.** What the hub decided (the
-   `baseBranch` rule, or a branching point given for this dispatch only) is written as a
-   commit-ish (`origin/main`, `origin/release/1.2`, `origin/feature/x`), so the branch name with
-   `origin/` stripped (`main` / `release/1.2` / `feature/x`) is the base. That line is the only
-   record of what the worktree was branched from; drop it and the PR targets the repository's
-   default branch — on a repo with release branches every commit "in release but not in the
-   default branch" lands in the diff, a huge diff the reviewers have never seen, and merging it
-   puts the release into the default branch. When the line is missing or `-`, **do not guess the
-   default branch. Ask the user.** On the route where the hub writes a brief without creating the
-   worktree (handing over an existing worktree), nobody has filled that line.
-3. If the config has `skills.createPr`, call it (the title, body, draft and template are its
-   business; with Stop at `none`, `plan-only` or `plan-then-run` it is not to ask for approval of the body, and the body gets the
-   notes part from "When Stop at lets the task run on"). Pass it the worktree path, the task's URL, the config's `draftPr` (default `true` =
-   open as a draft) and **the base branch from step 2**. **With the brief's "Picked up" line, pass
-   draft `true` whatever `draftPr` says, and do not give it the issue's URL to fetch (it would read
-   the issue itself): give it the PR's subject in words, from `.claude/task-issue.md`. The PR always
-   opens as a draft, on both routes.** The base is not left to createPr because
-   it has no way to know what the hub chose — the decision is written only in the brief. Without
-   createPr, open it yourself with `gh pr create --base '<the branch name from step 2>'` (without
-   `--base` the PR targets the default branch); add `--draft` when the config's `draftPr` is true (the default) or with the brief's "Picked up" line.
-4. **Once the PR is open, check its base first** with `adj pr check-base --pr <n>` (or
-   `adjutant_pr_check_base` with `pr` and this worktree as `cwd`). Do this before asking for a
-   review. It takes the base from the brief as step 2 does, compares it with the PR's base and moves
-   the PR there if they differ. createPr is an external skill that promises nothing about how it decides
-   the base, so this is the only way an auto-mode worker notices a PR opened on the default branch.
-   **If it fails, stop here and tell the user what it said** (do not go on to step 5). Ask for a
-   review with the wrong base and the bot reads a huge wrong diff; fixing the base afterwards does
-   not re-run the review, so §review-comments ends up triaging that wrong review.
-5. **Move the board's card to "in review".** If the brief's Task record line is not `-`:
+1. If the config has `skills.prStyle`, read it before writing the PR title and body.
+2. **Take the PR's base from the brief's "Base branch" line**, with `origin/` stripped (`origin/main` →
+   `main`). If missing or `-`, **do not guess the default branch; ask the user.**
+3. If the config has `skills.createPr`, call it (under Stop at `none` / `plan-only` / `plan-then-run`,
+   skip body approval and add the notes part from "When Stop at lets the task run on"). Pass the
+   worktree path, task URL, `draftPr` (default `true`), and **the base branch from step 2**. **With
+   "Picked up", pass draft `true` whatever `draftPr` says, and do not pass the issue URL (give the
+   subject from `.claude/task-issue.md` instead).** Without `createPr`, run
+   `gh pr create --base '<the branch name from step 2>'` (without `--base` the PR targets the default branch); add `--draft` when the config's `draftPr` is true
+   (the default) or with the brief's "Picked up" line.
+4. **Check the PR base first**: `adj pr check-base --pr <n>` (or `adjutant_pr_check_base` with `pr`
+   and this worktree as `cwd`). It moves the PR base if it differs from the brief. **If it fails, stop here and tell the user**; do not go on to step 5.
+5. **Move the card to "in review"** when Task record is not `-`:
    ```bash
    adj task update --id {task record} --status pr --pr <the PR's URL>
    ```
-   Without this, the card stays "in progress" after the PR is open. Whoever watches the board
-   cannot tell whether it is waiting for review or still being worked on.
-6. **Whether to ask Copilot for a review is decided by the brief's "Copilot review" line.** The hub
-   writes it from the config's `copilotReview`:
-   - `ask` — open a `kind: "question"` gate following §gate:
+6. **Copilot review** is decided solely by the brief's "Copilot review" line (from `copilotReview`;
+   `reviewBots` only sets which bots to wait for):
+   - `ask` (or missing, `-`, or any value other than these three, treat it as `ask`) — open a `kind: "question"` gate (§gate):
      `title: "Request a review from Copilot?"`, `focus: "Should Copilot be asked to review this PR?"`,
-     `facts`: what you read of the PR (lines changed, files, the state of CI),
+     `facts`: what you read of the PR (lines changed, files, the state of CI; "could not check" if unreadable, never a guess),
      `choices`: `[{"id": "request", "label": "Request it", "recommended": true}, {"id": "skip", "label": "Do not request it"}]`,
-     `"quick": true` (a fixed confirmation answered with one press: it carries nothing but `facts`
-     and `choices`). A fact you could not read is written as "could not check", never a guess.
-     If `request` was approved or chosen, request it in step 7; if `skip`, skip step 7.
-   - `always` — request it in step 7 without asking.
-   - `never` — do not ask and do not request it. Skip step 7.
-   With Stop at `none`, `plan-only` or `plan-then-run`, `ask` is not asked: take `request`.
-   If the line is missing, `-`, or any value other than these three, treat it as `ask`. A brief the
-   hub did not write this line into (such as handing over an existing worktree) then still asks
-   before requesting, as before (with Stop at `none`, `plan-only` or `plan-then-run`, that `ask` too takes `request`).
-   `reviewBots` says which bots' reviews to wait for; whether to request one is decided by this
-   line alone.
-7. To request it, `mcp__claude_ai_GitHub_Remote_MCP__request_copilot_review`.
-   Fallback: `gh api repos/<codeRepo>/pulls/<n>/requested_reviewers -X POST -f
-   'reviewers[]=Copilot'`
-8. **With the brief's "Picked up" line, never mark the PR ready (`gh pr ready`): it stays a draft for a
-   person to decide on (the brief's "Draft PR" says `yes`).** Otherwise, **when the brief's "Merge by" is `hub`, mark the PR ready (`gh pr ready <n>`) without asking** (a
-   draft cannot be merged, and the person has already chosen that the hub merges it; refused → "When
-   marking the PR ready is refused", at the end of this section). A PR that is already not a draft
-   (`gh pr view <n> -R <codeRepo> --json isDraft`, as with `draftPr` false) needs no `gh pr ready`: do
-   not run it. With Merge by
-   `person`, or no such line, whether to mark it ready is asked or left as §review-comments says; with Stop at
-   `none` or `plan-then-run` (not taken over), when no bot is going to review it, mark it ready here without asking.
-   Print the PR's URL. If a bot is going to review it (Copilot was requested, or `reviewBots`
-   names a bot the repository runs by itself — Copilot listed there counts only when it was
-   requested), run `adj phase --set pr-bots` and go straight on to the wait for it in §review-comments: with the PR
-   recorded, a card in `pr` waits on a person, and until review bots have had their say there is
-   nothing for a person to do. If no bot is going to review it, the PR is
-   people's to review now: `adj phase --set pr` (with the brief's "Merge by" `hub`, do step 9, then
-   go on to §done's "When the hub merges" instead). **If you stop here instead of waiting, set
-   `adj phase --set pr` first** — a card left in `pr-bots` never reaches people on the board.
-9. If the task source has an **In Review** state, move it there. The hub already moved it to In
-   Progress when it started. For `github-project`, pass that source's
-   `projectFields.inReviewOptionId` to `gh project item-edit`. **Do nothing on a board without
-   `inReviewOptionId`** — on a board that updates Status from the PR automatically, moving it by
-   hand does harm, and leaving the key out is how that is said.
+     `"quick": true`. If `request`, do step 7; else skip.
+   - `always` — do step 7 without asking.
+   - `never` — do not ask or request; skip step 7.
+   Under Stop at `none` / `plan-only` / `plan-then-run`, `ask` takes `request` without asking.
+7. Request via `mcp__claude_ai_GitHub_Remote_MCP__request_copilot_review` (fallback:
+   `gh api repos/<codeRepo>/pulls/<n>/requested_reviewers -X POST -f 'reviewers[]=Copilot'`).
+8. **With "Picked up", never run `gh pr ready` (stays a draft).** Otherwise, **when the brief's "Merge by" is `hub`, mark the PR ready (`gh pr ready <n>`) without asking** (refused → "When marking the PR ready is refused" below).
+   Skip if `isDraft` (`gh pr view <n> -R <codeRepo> --json isDraft`) is already `false`. With Merge by
+   `person` or absent: see §review-comments (under Stop at `none` or `plan-then-run`, not taken over,
+   and no bot expected, mark ready here without asking). Print the PR URL.
+   - Bot expected (Copilot requested, or a bot in `reviewBots` that runs automatically; Copilot in
+     `reviewBots` counts only if requested): `adj phase --set pr-bots`, then wait in §review-comments.
+   - If no bot is going to review it, the PR is people's to review now: `adj phase --set pr` (with Merge by `hub`, do step 9 then §done "When the hub merges"). **If stopping here instead of waiting, set `adj phase --set pr` first.**
+9. If the task source has an **In Review** state, move it there (the hub already moved it to In
+   Progress). For `github-project`, pass `projectFields.inReviewOptionId` to `gh project item-edit`.
+   **Do nothing on a board without `inReviewOptionId`.**
 
 **With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line**, go directly
 to §done after step 9 if no bot is expected. Otherwise do so when §review-comments ends,
@@ -554,21 +487,18 @@ more reviewer; the only difference is how replies are handled (step 6).
 
 ### If a bot is going to review, wait for it
 
-If a bot is going to review the PR (as in step 8 of §pr: you asked Copilot for a review, or
-`reviewBots` names a bot the repository runs by itself), it takes a few minutes, so poll rather
-than have the user come back later:
+If a bot is expected (§pr step 8), poll every 60 s (give up after 10 min and tell the user; under
+Stop at `none` / `plan-only` / `plan-then-run`, carry on and note it in the final report):
 
 ```bash
 gh pr view <n> -R <codeRepo> --json reviews \
   --jq '[.reviews[] | select(.author.login | test("copilot"; "i"))] | length'
 ```
 
-Match against the logins in `reviewBots`. Unlike `gh api .../reviews`, this `.author.login` **has
-no `[bot]` suffix**, so do not compare for an exact match. Every 60 seconds; give up after 10
-minutes and tell the user (with Stop at `none`, `plan-only` or `plan-then-run`, do not ask: carry on and say so in the final report). After a push (step 5), wait for the count to go past what it was
-before the push, not merely for one review to exist. Skip this wait only when no bot is going to
-review. Keep the phase at `pr-bots` while you wait, and set `adj phase --set review` once the
-review is in (or you gave up) and you start working through the comments.
+Match against `reviewBots`. Unlike `gh api .../reviews`, this `.author.login` has no `[bot]` suffix,
+so do not compare for an exact match. After a push (step 5), wait for the count to exceed what it was
+before the push. Keep phase at `pr-bots` while you wait; set `adj phase --set review` once the review
+is in (or you gave up).
 
 ### Working through the comments
 
@@ -614,25 +544,23 @@ instructions.
    it again, or a bot in `reviewBots` reviews every push by itself), run `adj phase --set pr-bots`
    and wait for it as above; otherwise run `adj phase --set pr` so the board shows the ball has
    returned to reviewers.
-6. Replies, and only to humans:
-   - **Do not reply to bot comments.** The only reader of a thread from Copilot or any other review
-     bot is a bot, so a reply helps nobody. If it is valid, just fix it; if not, just leave it; tell
-     the user about either one directly. If a judgement is worth keeping for human readers, write it
-     in the PR body rather than in the thread.
-   - **Human reviewers may be replied to.** Then first read `skills.commentStyle` from the config
-     if there is one, show a draft, and post only once it is approved. Do not let an agent post it.
-7. Loop back to step 2 until nothing is unresolved (with Stop at `none`, `plan-only` or `plan-then-run`: until no `must` is; list
-   the findings left unaddressed in the final report) (run `adj phase --set review` again when a new
-   round starts), then, unless the brief's "Merge by" is `hub`, offer to mark the PR ready for review (`gh pr ready <n>`; with Stop at `none` or `plan-then-run`, just do it; **with Stop at `plan-only`, do not offer and do not run it: the PR stays as `draftPr` made it; with the brief's "Picked up" line, or taken over, do not offer and do not run it: the PR stays as it is**). Keep the phase
-   as `pr` (`adj phase --set pr`) while waiting for the next review round. With the brief's "Merge by"
-   `hub` there is no offer: the PR was marked ready in §pr step 8 (refused → §pr "When marking the PR
-   ready is refused"), and once the bots are done do §pr step 9 if it has not been done, then go on to §done's "When the hub
-   merges" instead of waiting in `pr`. With "Cleanup after draft: enabled" on the picked-up
-   brief's Draft PR line, finish §pr step 9 and go to §done then too.
-   **Do not end a turn in `pr-bots`.** It says you are the one waiting for the bots, so the card
-   stays on the agents' side (unless the PR itself is the person's turn) and is never flagged, even
-   once your tab is closed. Left behind, a PR waiting on people never reaches them on the board. Whenever you stop waiting for the
-   bots, set `pr`.
+6. Replies (humans only):
+   - **Do not reply to bot comments.** Fix valid ones, leave invalid ones, tell the user directly;
+     put any worth-keeping judgement in the PR body.
+   - **Human reviewers**: read `skills.commentStyle` if set, show a draft, and post only after
+     approval. Do not let an agent post it.
+7. Loop to step 2 until nothing is unresolved (under Stop at `none` / `plan-only` / `plan-then-run`:
+   until no `must` remains; list unaddressed findings in the final report), setting
+   `adj phase --set review` each round. Then:
+   - Unless Merge by is `hub`, offer `gh pr ready <n>` (under Stop at `none` or `plan-then-run`, run
+     it; **under `plan-only`, "Picked up", or taken over, neither offer nor run it**). Keep phase at
+     `pr` while waiting.
+   - With Merge by `hub`: no offer (marked ready in §pr step 8; refused → §pr "When marking the PR ready is refused"). Do §pr step 9 if not
+     done, then §done "When the hub merges".
+   - With "Cleanup after draft: enabled" on a picked-up brief's Draft PR line: finish §pr step 9 and
+     go to §done.
+   **Do not end a turn in `pr-bots`** (a card left there never reaches people on the board). Whenever
+   you stop waiting for bots, set `pr`.
 
 <!-- section: outside-bug -->
 ## 7. When you find a bug outside the task
@@ -814,26 +742,22 @@ the person chose cleanup, include `## Cleanup approval` with the question gate I
 
 ### When the hub merges (the brief's "Merge by" is `hub`, and the task ended in a PR)
 
-The person chose, per repository, that the hub merges the PR once you say it is ready, so there is
-no cleanup gate: the merge is the hub's, and the hub's own `adjutant_config` is what lets it merge,
-not anything you write. Your part is to say whether the PR is ready and then stop.
+No cleanup gate: the hub merges and cleans up once you report ready (its own `adjutant_config`
+authorises merging).
 
-1. **No gate is still open** (`adj gate list`), and `git status --short` and
-   `git log HEAD --not --remotes` are empty. Deal with what you can; if you cannot, it is not ready.
-2. **Ready means all of these**: no `must` finding is left open, neither from the self-review (the diff record's `findings`, §self-review) nor from review comments (§review-comments), `verify` passed on the
-   head you pushed (§verify), and every review bot that was going to review has been handled (its
-   findings addressed, or it said nothing to address). A rate limit does not make the PR unready: a bot
-   that is not in `reviewBots` and answered with one holds nothing, and for one in `reviewBots` send `done`
-   with its line as it is: the hub does not merge it by itself and hands it to the person. The PR is not a draft either
-   (`gh pr view <n> -R <codeRepo> --json isDraft`): one that was ready before (opened so, or marked)
-   was put back to a draft by someone, so leave it: it is not ready (step 4). Otherwise, one whose
-   `gh pr ready` was refused follows §pr "When marking the PR ready is refused", and one you have not tried to
-   mark ready, run it.
-3. **Ready: do not open the cleanup gate.** Send `adjutant_send` with `kind` `done` **once**, `cwd` this
-   worktree's absolute path (the hub finds the worktree by that header), `subject`
-   `<key> ready to merge: PR #<n>` (the brief's Task line gives the key; without one, the task's title), and a
-   `chatLine` in persona mode (§persona). The
-   body is the lines of the ordinary `done` above plus these:
+1. **No gate is open** (`adj gate list`), and `git status --short` and
+   `git log HEAD --not --remotes` are empty. If you cannot clear them, it is not ready.
+2. **Ready means**: no open `must` (self-review `findings` or review comments), `verify` passed on
+   the pushed head, and every expected review bot is handled (`handled` / `no findings`). Rate
+   limits do not make the PR unready: a bot that is not in `reviewBots` and answered with one holds nothing,
+   and for one in `reviewBots` send `done` with its line as it is (the hub hands it to the person instead of merging).
+   PR must not be a draft (`gh pr view <n> -R <codeRepo> --json isDraft`): if it was ready before and
+   someone reverted it to draft, leave it (step 4). Otherwise: refused `gh pr ready` → §pr "When
+   marking the PR ready is refused"; not yet tried → run it.
+3. **Ready: do not open the cleanup gate.** Send `adjutant_send` with `kind` `done` **once**,
+   `cwd` this worktree's absolute path, `subject` `<key> ready to merge: PR #<n>` (without a key,
+   the task's title), and `chatLine` in persona mode (§persona). Body: the ordinary `done` lines above
+   plus:
 
    ```
    ## Ready to merge         yes
@@ -843,22 +767,16 @@ not anything you write. Your part is to say whether the PR is ready and then sto
    ## Review bots            {bot}: handled | no findings | rate limited | not started   (one line per bot)
    ```
 
-   `## Review bots` has one line per bot that was going to review the PR, by §pr step 8's rule (a bot in
-   `reviewBots` the repository runs by itself, and Copilot only when it was requested); write `none` when no bot was:
-   `handled` (its findings were addressed), `no findings`, `rate limited`, or `not started` (it never reviewed).
-   Say what is true. The hub's check reads these values as written (`yes`, `0`, all 40 characters of the
-   head, a time or `none`), so put no remark on their lines: notes go after a blank line below the last
-   heading's value. It does not merge while a bot is `not started`, or while a bot in `reviewBots` is
-   `rate limited`; a rate limit of a bot that is not in `reviewBots` does not hold the merge.
-   Then `adj phase --set merge` and end the turn without waiting: tell the person at this tab that the PR
-   was handed to the hub to merge.
-4. **Not ready: do not send `done`.** (A draft left only by a refused `gh pr ready` follows §pr "When marking the PR
-   ready is refused" instead.) Run `adj phase --set report`, tell the person at this tab why (an open
-   `must`, a failed `verify`, a bot finding left, something unpushed), and let them decide. Once they have
-   been dealt with, come back to step 1 of this subsection (not to the cleanup gate above).
-5. **If the hub wakes you** (a late review or comment, red CI, the branch behind its base), the PR was not merged and the worktree
-   is kept. Do what its message says, `adj phase --set review` (or `pr-bots` while waiting for a bot) while you do, push, run
-   `verify` again, and start again from step 1 (the new push may bring new reviews, so steps 1–2 hold again before another `done`).
+   `## Review bots`: one line per bot expected by §pr step 8 (or `none`). Values must be exact
+   (`yes`, `0`, 40-char head, UTC timestamp or `none`), with no remarks on those lines; put notes
+   after a blank line below the last heading. Then `adj phase --set merge` and end the turn without
+   waiting, telling the user the PR was handed to the hub to merge.
+4. **Not ready: do not send `done`.** (Refused `gh pr ready` only → §pr "When marking the PR ready
+   is refused".) Run `adj phase --set report`, tell the user why, and once resolved restart from
+   step 1 (not the cleanup gate).
+5. **If the hub wakes you** (late review/comment, red CI, behind base), do what it says with
+   `adj phase --set review` (or `pr-bots` while waiting for a bot), push, re-run `verify`, and
+   restart from step 1.
 
 <!-- section: gate -->
 ## Appendix — Show a person and wait (gate)
@@ -1042,21 +960,39 @@ JSON
 
 ### After opening
 
-`adj gate open` returns **`server: "up"` or `"down"`**, and for a waiting gate the **`wakeLine`** that will be typed when answered on the board (absent when terminal waking is turned off in settings). Branch on it:
+`adj gate open` returns `server` (`"up"` / `"down"`) and, for a waiting gate, `wakeLine` (absent when
+terminal waking is disabled). Branch on it:
 
-- **A record opened with `"wait": false`** — whatever `server` says, **do not wait, and do not end
-  the turn.** The reply carries `"wait": false` and "go on with your work", so go straight on to the
-  next step. Even on `down`, do not ask with `AskUserQuestion` (it is a record because there is
-  nothing to ask).
-- **When the gate waits (`wait: true`)**:
-  - **`up` with `wakeLine` and `wakeChecksScreen`** — the gate is on the board and the wake holds back while a question or a running turn is there (read from this tab's screen on tmux, or from the session's row on any terminal), and on tmux also while a person is typing. Say in one line that it is on the board and waiting for a decision, and **end the turn without `AskUserQuestion`**, so the prompt is empty when an answer on the board wakes you. The next input is one of two:
-    - **The wake line** (equals or starts with `The hub sent you something`): call `adjutant_outbox` (or `adj outbox`), verify that the answer's `## gate` line matches the current gate ID, take the decision/chosen choice/comment from the outbox, and clear the outbox (`adjutant_outbox` `action: clear`). If the outbox message was for something else, handle it and end the turn again while the gate waits (a `[checkpoint]` message is handled by §checkpoint, which ends the turn too).
-    - **The person's own message in this tab** (any message, while the gate waits): **call `adjutant_outbox` first.** An answer given on the board whose wake was held back (the person was typing, or the screen was not recognised) is waiting there. If it holds the answer for this gate (the `## gate` line matches), take the decision from it and clear the outbox. Otherwise, if the message is clearly a decision on this gate, treat it as the terminal answer and close the gate with `adjutant_gate_close` with `terminal: true` and a one-line `comment` saying what the person decided (or `adj gate close --id {gate id} --terminal --comment '…'`), as in "Answered in the terminal" below; if that reports `alreadyAnswered: true`, read `adjutant_outbox` again and take the decision from there. If the message is about something else, answer it and end the turn again while the gate waits; do not close the gate.
-  - **`up` with `wakeLine`, without `wakeChecksScreen`** (no session row, and iTerm2, a `workerWake` template, or a custom runner that is neither claude nor agy — a wake that types blind) — the gate is open on the board and waking is enabled. **Ask the same thing with `AskUserQuestion` in this tab too** (a single-question prompt with options matching the gate's `choices`, or the default options such as "Approve (Recommended)" / "Request changes" / "Reject" for plan, "Approve (Recommended)" / "Request changes" for diff / verify, or 分かった / 続けて聞く / これをタスクにする for result). Whichever answer comes first is taken:
-    - **Answered on the board**: Answering the gate on the board wakes the worker by typing `wakeLine` (or the default starting with `The hub sent you something...`) followed by Enter into the tab. That wake line arrives as the answer to that question, as free text. When the response equals or contains the wake line (or starts with `The hub sent you something`), **do not treat it as the person's choice**. Call `adjutant_outbox` (or `adj outbox` in the worker tab), verify that the answer's `## gate` line matches the current gate ID, take the decision/chosen choice/comment from the outbox, and clear the outbox (`adjutant_outbox` `action: clear`). If the outbox message was for something else (such as a hub notice or question), handle that message and continue waiting for the gate answer. A `[checkpoint]` message is the exception: follow §checkpoint, which ends your turn even though this question is open.
-    - **Answered in the terminal**: When `AskUserQuestion` returns with an actual choice or comment from the user (not the wake line), **immediately close the gate on the board** with `adjutant_gate_close` with `terminal: true` and a one-line `comment` saying what the person decided (or `adj gate close --id {gate id} --terminal --comment '…'`) so the card does not linger on the board waiting. If you forget, the board closes it once you move on (the next phase or the next gate) and records it as answered in the terminal without what was decided, so close it yourself. If `adjutant_gate_close` reports `alreadyAnswered: true` (or the gate was already answered on the board), the board answer arrived first: take the decision from the board/outbox instead. Otherwise, proceed with the choice made in the terminal.
-  - **`up` without `wakeLine`** (terminal waking disabled) — say in one line that it is on the board and waiting for a decision, and **end the turn**. Do not poll. Do not ask with `AskUserQuestion` (because answering on the board cannot wake the tab).
-  - **`down`** — the dashboard is not running. **Nobody will see it on the board.** Close the gate with `adjutant_gate_close` (or `adj gate close --id {gate id}`) so it does not linger, and ask with `AskUserQuestion` in this tab as usual. Proceed with the terminal answer.
+- **Record (`"wait": false`)** — whatever `server` says, **do not wait or end the turn**; go straight
+  to the next step. Even on `down`, do not call `AskUserQuestion`.
+- **Waiting gate (`wait: true`)**:
+  - **`up` with `wakeLine` and `wakeChecksScreen`** — say in one line that it is on the board and
+    waiting, and **end the turn without `AskUserQuestion`**. Next input:
+    - **Wake line** (equals or starts with `The hub sent you something`): call `adjutant_outbox` (or
+      `adj outbox`), verify `## gate` matches this gate ID, apply the decision/choice/comment, and
+      clear (`action: clear`). If the message is unrelated, handle it and keep waiting
+      (`[checkpoint]` follows §checkpoint, ending the turn).
+    - **Person's message in this tab**: **call `adjutant_outbox` first** (a held-back board answer
+      may be waiting). If its `## gate` matches, apply it and clear. Otherwise, if it clearly
+      decides this gate, close the gate with `adjutant_gate_close` (`terminal: true`, one-line `comment`;
+      or `adj gate close --id {gate id} --terminal --comment '…'`). If `alreadyAnswered: true`, read
+      the outbox again and use that answer. If unrelated, answer it and keep waiting without closing
+      the gate.
+  - **`up` with `wakeLine`, without `wakeChecksScreen`** (blind-typing wake) — **also ask with
+    `AskUserQuestion`** (matching `choices`, or defaults: Approve (Recommended)/Request changes/Reject for `plan`,
+    Approve (Recommended)/Request changes for `diff`/`verify`, 分かった/続けて聞く/これをタスクにする for `result`).
+    Take whichever arrives first:
+    - **Board answer** (`AskUserQuestion` returns text matching/containing `wakeLine` or starting
+      with `The hub sent you something`): **do not treat it as the choice**. Call `adjutant_outbox`,
+      verify `## gate` matches, apply it, and clear. Unrelated messages: handle and keep waiting
+      (`[checkpoint]` follows §checkpoint, ending the turn).
+    - **Terminal answer**: immediately call `adjutant_gate_close` (`terminal: true`, one-line
+      `comment`; or `adj gate close --id {gate id} --terminal --comment '…'`) so the board card closes
+      with the decision. If `alreadyAnswered: true`, take the board/outbox answer instead.
+  - **`up` without `wakeLine`** — say in one line that it is on the board and waiting, and **end
+    the turn**. Do not poll or call `AskUserQuestion`.
+  - **`down`** — close the gate (`adjutant_gate_close` / `adj gate close --id {gate id}`) and ask
+    with `AskUserQuestion` in this tab.
 
 <!-- section: gate-html -->
 ### Attaching an HTML report
@@ -1265,107 +1201,82 @@ after one re-review.
 
 ### Severity vocabulary (shared by all engines)
 
-Severity has these three levels. Whether a round goes to Claude, agy, codex or another agent, **have it
-report in this vocabulary** (say so in the prompt). If the vocabulary changes with the engine, the convergence check
-below misfires on one side.
+Have every engine report in these three levels (state them in the prompt):
 
-- **must** — a defect if merged. Wrong behaviour, a crash, data loss, security.
-- **want** — correct, but could be better. Readability, reuse, an edge case that does not occur now.
-- **scope** — a change the task did not ask for. A refactor on the side, formatting, leftover debug
-  logging.
+- **must** — a defect if merged (wrong behaviour, crash, data loss, security).
+- **want** — correct, but could be better (readability, reuse, unlikely edge case).
+- **scope** — unrequested change (side refactor, formatting, leftover debug logging).
 
-Only **must** decides convergence. want / scope are left in `findings` as `open`, and whoever reads
-the diff gate or record decides whether to fix them (a record can be sent back with `changes`).
+Only **must** decides convergence. `want` / `scope` stay `open` in `findings` for the reader of the
+diff gate or record.
 
 ### Collecting what to review
 
-What is reviewed is the current cwd. Plain `git …`, the reviewer's working directory is `.`, and
-for codex `--cd .`. Apply fixes yourself (`Edit`). If you handed the implementation to another agent,
-send it back to that id. **`isolation: worktree` is forbidden** — it digs another worktree under the
-one you are standing in.
+Review the current cwd (`--cd .` for codex). Apply fixes yourself (`Edit`), or send them back to the
+implementing agent id. **`isolation: worktree` is forbidden.** Triage, sweep, convergence checks and
+the final report always stay with you, never the reviewer.
 
-Triage, sweep, the convergence check and the final report always stay **with whoever is running the
-loop**. They are not handed to the reviewer.
-
-**Nothing is committed during the loop**, so `git diff {base}...HEAD` is empty. Do not review that.
-Collect the diff as `git diff "$(git merge-base {base} HEAD)"` (tracked changes) and always add the
-`??` lines of `git status --short --untracked-files=all` (untracked files) — new files are exactly the
-blind spot of a reviewer who reads only the diff. Without that option git prints a wholly new directory
-as one line, not the files in it.
+Nothing is committed during the loop, so `git diff {base}...HEAD` is empty. Collect tracked changes
+as `git diff "$(git merge-base {base} HEAD)"` and always add the `??` lines of
+`git status --short --untracked-files=all` (without `--untracked-files=all`, a new directory appears
+as one line instead of its files).
 
 ### What the reviewer is given
 
-One list, for every engine and every round. The section for each engine says only how these are
-carried (in the prompt, or by path) and what else the reviewer is told.
+One list for every engine and every round (each engine section says only how to pass these):
 
-- The diff against the merge base and the untracked files (what is in them, not only their names),
-  collected as above.
+- The diff against the merge base and the untracked files (what is in them, not only their names).
 - The base ref, the acceptance criteria and `reviewEffort`.
-- The false-positive list: the rejected findings + a one-line reason each, with "these were checked
-  against the real code and judged false positives, so do not raise them again". This is what
-  matters most: without it the reviewer raises the same false positives forever and the loop never
-  converges.
-- What was fixed in the latest round (what changed, not why you fixed it that way), so it reviews
-  the current state rather than the history.
-- `docs/review-checklist.md`, if the repository has it, including "Do not raise".
+- The false-positive list: rejected findings with a one-line reason each, and "these were checked
+  against the real code and judged false positives, so do not raise them again".
+- What was fixed in the latest round (what changed, not why).
+- `docs/review-checklist.md`, if present, including "Do not raise".
 
-Round 1 has neither the false-positive list nor a latest round. Leave out the reasons for the
-implementation. A false-positive reason says why the finding does not hold in the code, and is fine.
+Round 1 has neither the false-positive list nor a latest round. Omit reasons for the implementation
+(false-positive reasons are fine).
 
 ### Entry gate (ask once, not every round)
 
-Run round 1 first, show the results in order of severity (High → Medium → Low), then:
+Run round 1, show results (High → Medium → Low), then:
 
-- No valid must survived triage → already converged. Report and move on.
-- Otherwise open a `kind: "question"` gate following §gate:
-  `title: "Self-review: continue until convergence?"`,
+- Zero valid `must` after triage → already converged; report and move on.
+- Otherwise open a `kind: "question"` gate (§gate): `title: "Self-review: continue until convergence?"`,
   `focus: "Self-review round 1 found must-level issues. Should I continue reviewing and fixing until convergence?"`,
-  `facts`: round 1's must and want counts and the engine, `"quick": true`,
+  `facts`: round 1's `must`/`want` counts and engine, `"quick": true`,
   `choices`: `[{"id": "continue", "label": "Keep going", "recommended": true}, {"id": "once", "label": "Fix once"}, {"id": "skip", "label": "Do not fix"}]`.
-  These strings are in English only because this file is: write `title`, `focus` and the labels in
-  the brief's "Language", and keep the choice `id`s as they are.
-  - **Keep going (Recommended)** (choice: `continue`) → from then on, run to convergence **without asking each round**.
-  - **Fix once** (choice: `once`) → fix once, re-review once, and stop.
-  - **Do not fix** (choice: `skip`) → skip and move on.
-  - In either of the last two, if a valid must is left, stop the diff gate in §self-review on `unsure`
-    (§wait-or-record). With Stop at `none`, `plan-only` or `plan-then-run` nothing is asked here (take `continue`), as "When Stop at lets
-    the task run on" says.
+  Write `title`, `focus` and labels in the brief's "Language"; keep the choice `id`s.
+  - `continue` → run to convergence without asking each round.
+  - `once` → fix once, re-review once, stop.
+  - `skip` → skip and move on.
+  - For `once`/`skip`, if a valid `must` remains, stop the diff gate (§self-review) on `unsure`
+    (§wait-or-record). Under Stop at `none`, `plan-only` or `plan-then-run`, do not ask (take
+    `continue`).
 
 ### One round
 
-1. **Review** — pick the engine for the round ("Choosing the review engine" below) and have it
-   review the diff. **Report only**; do not let the reviewer touch files.
-   - How to collect the diff and the reviewer's working directory are as in "Collecting what to
-     review" above.
-   - In every round, give it what "What the reviewer is given" above lists.
-2. **Triage — always on the side running the loop.** Do not let the reviewer certify its own
-   findings. Check each finding against the real code before touching it (the same principle as
-   with Copilot: do not take it at face value).
-   - **Valid must** → into this round's set of fixes.
-   - **False positive** → onto the false-positive list with a one-line reason.
-   - **want / scope** → recorded but not counted for convergence. A person decides whether to fix
-     them, as in "Severity vocabulary" above.
-3. **Sweep** — for each valid finding, grep the whole diff for **the kind of defect**, not the
-   reported line, and fold what turns up into the same set of fixes. The reviewer only saw what it
-   looked at, and the same drift is often sitting in a file it skipped.
-4. **Fix** — fix the round's valid findings **all at once** (do not run a fix per finding).
-5. On to the next round.
+1. **Review** — pick the engine ("Choosing the review engine" below). **Report only**; reviewer must
+   not touch files. Give it "What the reviewer is given" above.
+2. **Triage (always yours)** — verify each finding against the real code before editing:
+   - **Valid must** → add to this round's fix set.
+   - **False positive** → add to the false-positive list with a one-line reason.
+   - **want / scope** → record only; do not count for convergence.
+3. **Sweep** — for each valid finding, grep the whole diff for **the kind of defect** and fold
+   matches into the fix set.
+4. **Fix** — fix all valid findings from this round **at once**.
+5. Repeat.
 
 ### Convergence / stopping conditions
 
-Stop when any one holds:
+Stop when any holds:
 
-- **Converged**: **zero valid must** in the round — whether it was "no findings" or everything fell
-  to false positive / want / scope in triage. This is the goal (valid findings have run out and
-  only wrong ones come back). "No findings" is merely the easy case.
-- **Round limit**: `selfReviewRounds` (default 5). Report "stopped after N rounds" and what remains.
-  If a valid must remains, stop the diff gate in §self-review on `round-limit` and ask there whether to go on
-  (put the remaining must in `findings` as `open`). With Stop at `none`, `plan-only` or `plan-then-run`, do not stop: keep the diff as a
-  record with the must left `open`, and list it in the PR body's notes.
-- **No progress**: a valid finding survived your own fix round untouched, or two findings started
-  going back and forth (fixing A brings B back, and vice versa). Another round will not help. Write
-  the remaining must in `unsure`, and stop the diff gate in §self-review on `unsure` to hand it to the user
-  (with Stop at `none`, `plan-only` or `plan-then-run`, keep it as a record and list it in the PR body's notes).
+- **Converged**: **zero valid must** in the round (no findings, or all triaged away).
+- **Round limit**: `selfReviewRounds` (default 5). Report "stopped after N rounds" and remaining
+  items. If a valid `must` remains, stop the diff gate on `round-limit` with remaining `must` as
+  `open` in `findings` (under Stop at `none`, `plan-only` or `plan-then-run`: keep as a record and
+  list in the PR body notes).
+- **No progress**: a valid finding survived your fix round untouched, or two findings oscillate (A↔B).
+  Write remaining `must` in `unsure` and stop the diff gate on `unsure` (under Stop at `none`,
+  `plan-only` or `plan-then-run`: keep as a record and list in the PR body notes).
 
 ### Final report
 
@@ -1380,9 +1291,8 @@ Self-review: converged in 3 rounds (engine: R1-2 Claude / R3 codex)
   Open want / scope: <finding>
 ```
 
-The reasons for false positives can be reused. Offer to save them to lk (`lk add … --scope user`);
-with Stop at `none`, `plan-only` or `plan-then-run`, do not save, and list them in the final report.
-Later reviews, and codex reading lk directly, stop raising the same false positives.
+Offer to save false-positive reasons to lk (`lk add … --scope user`); under Stop at `none`,
+`plan-only` or `plan-then-run`, do not save and list them in the final report.
 
 <!-- agent: claude -->
 ### Choosing the review engine (switching on 5h / 7d headroom)
@@ -1395,37 +1305,24 @@ rising while the loop runs:
 adj review-engine --json --agent claude
 ```
 
-It applies the reviewer `roles.selfReview` chose when this worker was started (where no worker is
-running, what is chosen now) and the `reviewEngine` setting (default `auto`) otherwise, and under
-`auto` the rate-limit check. It answers with `engine` (`claude`, `codex`, `agy` with a `command`, or
-the name of the agent chosen to review), `reason`, `message`, sometimes `command`, and `refusal` when
-no review can be run. When Claude's window trips, it also checks codex's own windows: if one of those is
-short too, the review stays with Claude (`reason: "codex-tripped"`), since switching would only move
-the problem. Tell the user `message` as it is — it says which setting decided, which window tripped
-and when it resets, or why the check was skipped — then read the answer in this order:
+It applies `roles.selfReview` (from when this worker started; else current) or `reviewEngine`
+(default `auto`, with rate-limit checks; if codex's window is also short it stays on Claude with
+`reason: "codex-tripped"`). It returns `engine`, `reason`, `message`, optional `command`, optional
+`refusal`, and `model` / `reasoningEffort` (`reviewModel` / `reviewReasoningEffort`, or `null`;
+refused values are `null` and explained in `refused` / `message` — do not pass refused values by
+hand). Tell the user `message` as is, then follow the first match:
 
-0. `selfReview` is there → follow **Running the named skill or agent** below, before anything else
-   in this list. Skip it for a skill or agent you have already fallen back from in this task.
-1. `refusal` is there (`engine` is `null`, and the command exits non-zero) → follow **When no review
-   can be run** below. This is an answer, not a command that failed.
-2. `command` is there → follow **Running a review command** below, whatever `engine` says.
-3. `engine: "codex"` → follow **Running a codex review** below.
-4. `engine: "claude"` → follow **Running a Claude review** below.
+0. `selfReview` is there → follow **Running the named skill or agent** (skip any already fallen back from).
+1. `refusal` is there (`engine: null`, non-zero exit) → **When no review can be run**.
+2. `command` is there → **Running a review command**, whatever `engine` says (add neither `model`
+   nor `reasoningEffort`; the command carries them).
+3. `engine: "codex"` → **Running a codex review**.
+4. `engine: "claude"` → **Running a Claude review**.
 
-The command fails without a `refusal` → tell the user what it printed. If `adjutant_config` has a
-`selfReview`, follow step 0 with it (no model, reasoning effort or engine to pass). Else, or after
-falling back from it, go on with **Running a Claude review** below, with no `model` and no
-`reasoningEffort` (there is no answer to take them from); tell the user the configured ones were not
-applied this round.
-
-It also answers with `model` and `reasoningEffort`: what the repository's `reviewModel` and
-`reviewReasoningEffort` set for that engine, or `null` when they set nothing. Pass them as the two
-sections below say, and pass nothing for a `null`, so the reviewer runs on its own default. A
-configured value adjutant refused is `null` too, and `refused` (also at the end of `message`) says
-why; do not pass the refused value by hand. `reasoningEffort` is not `reviewEffort`: `reviewEffort`
-stays what the prompt asks of the reviewer, on either engine.
-With a `command`, add neither: `model` and `reasoningEffort` are what the command already carries, and a
-configured value it does not carry is `null` and said in `refused`.
+Command failed without `refusal` → tell the user what it printed; if `adjutant_config` has
+`selfReview`, run step 0 (no model/effort/engine); else (or after fallback) run **Running a Claude
+review** with no `model` or `reasoningEffort` (tell the user configured ones were not applied).
+`reasoningEffort` is not `reviewEffort` (`reviewEffort` stays in the prompt).
 <!-- /agent -->
 <!-- agent: agy -->
 ### Choosing the review engine
@@ -1573,110 +1470,85 @@ fallback names the one that did review it.
 ```bash
 codex exec --sandbox read-only --cd . --add-dir ~/.config/lk - < {prompt file}
 ```
-With a `model`, add `-m {model}`; with a `reasoningEffort`, add
-`-c model_reasoning_effort={reasoningEffort}`, both before the `-` (for example
-`codex exec -m 'gpt-5' -c 'model_reasoning_effort=high' --sandbox read-only …`). Single-quote
-each as shown: `adj review-engine` has checked neither holds a quote, but a model name may hold
-`[` `]`, which the shell would otherwise expand. Leave out whichever is `null`.
-adjutant passes any lowercase word as a codex effort and leaves codex to accept it, so if
-`codex exec` fails on the model or the effort, run it again without the value it refused, keeping
-the other, and once more without both if it then refuses the other one. Tell the user which values
-codex refused.
-`{prompt file}` is the path of a temporary file you wrote out. The prompt is long and full of
-quotes, so pass it on standard input rather than as an argument.
-The prompt file carries what "What the reviewer is given" lists. codex can read files and run git
-read-only, so it may collect the diff itself with `git diff "$(git merge-base {base} HEAD)"` and read
-the untracked files (it lists them with `git status --short --untracked-files=all`) and
-`docs/review-checklist.md` by path; the rest must be in the prompt.
-**The sandbox is `read-only`.** You are asking for "report only, do not change the code", so there
-is no reason to hand over write access. Making it unable to touch anything is surer than relying on
-the request and noticing afterwards in `git status` (a reviewer that fixes things is not an
-independent review but an endorsement of your own implementation).
-Say "report only, do not change the code" in the prompt, and **that severity must come back as
-must / want / scope** ("Severity vocabulary" above). When it is done, check that the worktree has
-not changed, to be safe (`git status --short --untracked-files=all`).
+
+With non-null `model`, add `-m '{model}'`; with non-null `reasoningEffort`, add
+`-c 'model_reasoning_effort={reasoningEffort}'`, both before `-` (single-quoted so shells do not
+expand `[` / `]`). If `codex exec` refuses either value, retry without the refused one, keeping the
+other (then without both if needed), and tell the user which values were refused.
+
+Write "What the reviewer is given" to `{prompt file}` (codex may collect
+`git diff "$(git merge-base {base} HEAD)"`, read the untracked files — it lists them with
+`git status --short --untracked-files=all` — and read `docs/review-checklist.md` by path; put the
+rest in the prompt). Keep `--sandbox read-only`. Tell it "report only, do not change the code" and
+"severity must come back as must / want / scope" ("Severity vocabulary" above). Afterwards check
+`git status --short --untracked-files=all`.
 
 #### Running a review command
 
-The `command` in the answer is the whole command line. Write the prompt to a temporary file and run it
-in the worktree as a group with the prompt on the group's stdin, since a command may be a pipeline and
-`a | b < file` would feed `b`, with `pipefail` so that a failed reviewer keeps its status:
+Write the prompt to a temporary file and run `command` in the worktree with `pipefail` so a pipeline
+feeds the group's stdin and keeps failure status:
 
 ```bash
 ( set -o pipefail; {command} ) < '{prompt file}'
 ```
 
-The reviewer has no shell, so the prompt has to carry all of "What the reviewer is given" as
-contents, with the diff taken against the merge base (`git diff "$(git merge-base {base} HEAD)"`) and
-the untracked files from `git status --short --untracked-files=all`. It may have no file tools either:
-if the repository has `docs/review-checklist.md`, put its contents in the prompt (including "Do not
-raise") rather than telling it to read the file. Say "report only, do not change any files" and
-"always return severity as must / want / scope" ("Severity vocabulary" above).
+The reviewer has no shell, so include all of "What the reviewer is given" as contents: diff against
+the merge base (`git diff "$(git merge-base {base} HEAD)"`), the untracked files from
+`git status --short --untracked-files=all`, and `docs/review-checklist.md` contents (including "Do
+not raise") if present. Tell it "report only, do not change any files" and "always return severity
+as must / want / scope" ("Severity vocabulary" above).
 
-Nothing is committed during the loop, so `git status` looks the same after an edit to an already
-changed file. Compare contents instead. Make a directory with `mktemp -d` for this review, and run this in
-the worktree before the command and again after it, with that directory as `{snap}` both times. It prints
-`git status` (which also shows a submodule that was changed) and two tree ids, of what is staged and of
-everything in the worktree but ignored files. The contents it reads are copied into `{snap}`, not into the
-repository's object store, where an untracked file with a secret in it would stay. `cp -p` keeps the
-index's time, which git needs to notice an edit made right after it was written.
+Nothing is committed during the loop, so compare contents instead of `git status` alone. Create
+`{snap}` with `mktemp -d` and run this before and after the command (copies into `{snap}`, leaving
+the repository's object store untouched; `cp -p` preserves index mtime):
 
 ```bash
 ( set -e; cp -p "$(git rev-parse --git-path index)" '{snap}/index'; mkdir -p '{snap}/objects'; o=$(git rev-parse --git-path objects); export GIT_INDEX_FILE='{snap}/index' GIT_OBJECT_DIRECTORY='{snap}/objects' GIT_ALTERNATE_OBJECT_DIRECTORIES="$o"; git status --short --ignore-submodules=none; git write-tree; git add -A; git write-tree )
 ```
 
-If it exits non-zero before the review, do not start the review until it works. If it does after the
-review, treat the round as one whose worktree changed. If anything it printed differs, throw the round
-away and treat it as a failed run. Show the user what changed, for the first ids and for the second ids:
+Non-zero exit before review → do not start until it works. Non-zero exit after review, or any
+output difference → discard the round, treat as failed, show the diffs for both id pairs:
 
 ```bash
 GIT_OBJECT_DIRECTORY='{snap}/objects' GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --git-path objects)" git diff {id before} {id after}
 ```
 
-Ask what to do with it before you go on, whatever Stop at says: the person may have made that edit while
-the review ran, so do not undo it yourself. Delete `{snap}` once it is no longer needed, on every outcome.
+Ask the user what to do before continuing, whatever Stop at says (do not undo it yourself). Delete
+`{snap}` on every outcome.
 
-**A command that exits non-zero, or prints nothing, has not reviewed anything.** It is never "zero
-must". Run it once more; if it fails or prints nothing again, follow **When no review can be run**.
+**Non-zero exit or empty output is a failed run, never "zero must".** Retry once; if it fails or
+prints nothing again, follow **When no review can be run**.
 
 #### When `engine` is `agy` and there is a `command`
 
-This adds to **Running a review command** where the `command` itself starts the `agy` program. For any
-other command, only **Running a review command** applies. The built-in line (the one with `--settings`
-and its deny rules) denies MCP tools and the shell along with writing, and agy needs neither.
+Adds to **Running a review command** when `command` starts `agy` itself (built-in `--settings` deny
+rules block MCP/shell/writes):
 
-- agy cuts stdin past about 190 KB without an error, so a review of a cut prompt looks complete. End
-  the prompt file with a line `End of prompt: {random token}`, and say at the top of the file to finish
-  the review with that token. The token appears nowhere else.
-- If the file is over 180000 bytes (`wc -c < '{prompt file}'`), do not send it on stdin. Send a second,
-  short prompt file instead: it gives the first file's absolute path, and says to read it with its file
-  tool to the last line, in as many calls as needed, follow it, and finish with the token on its last
-  line. Do not write the token in the short prompt.
-- Output without the token is a failed run, as is a non-zero exit or empty output.
+- agy silently cuts stdin past ~190 KB. End the prompt file with `End of prompt: {random token}`
+  (unique in the file) and ask at the top to finish the review with that token.
+- Over 180000 bytes (`wc -c < '{prompt file}'`): do not pipe it on stdin. Send a short prompt file
+  giving the first file's absolute path, instructing agy to read it to the last line (in as many
+  calls as needed), follow it, and finish with the token. Do not write the token in the short prompt.
+- Missing token = failed run (same as non-zero exit or empty output).
 
 #### When no review can be run
 
-This is for a `refusal` in the answer (with `selfReview`, once you have fallen back from it), and for a
-review command that failed twice. Do not count a round
-and do not treat the loop as converged.
+For a `refusal` (after any `selfReview` fallback) or a review command that failed twice. Do not
+count a round or treat the loop as converged.
 
-- With Stop at `plan`, `diff` or `all`: open a `kind: "question"` gate following §gate with the reason
-  in `facts`, and two choices: repair the reviewer and ask again, or review this task with your own
-  agent (recommended). What reaches you is a repair of that reviewer's entry in `agents` (registered,
-  with a `selfReviewRunner` that works, or its program installed where the refusal says it is not on
-  PATH). Where `roles.selfReview` chose the reviewer, choosing another there applies only to workers
-  started later. Where `reviewEngine` chose it (nothing was chosen in `roles.selfReview` when you were
-  started), a change of `reviewEngine` also reaches your next `adj review-engine`. Where the refusal
-  says your worker record cannot be read, the repair is that record (`.claude/adjutant-worker.json` in
-  the worktree), not `agents`.
-- With Stop at `none`, `plan-only` or `plan-then-run`: do not ask. Review with your own agent, and say in the diff record
-  and the PR body's notes that the chosen reviewer did not run and why.
+- Stop at `plan`, `diff` or `all`: open a `kind: "question"` gate (§gate) with the reason in `facts`
+  and two choices: repair the reviewer and ask again, or review this task with your own agent
+  (recommended). Repair means updating its entry in `agents` (registered, working
+  `selfReviewRunner`, or installed on `PATH`), or `.claude/adjutant-worker.json` if the refusal says
+  the worker record cannot be read. Changing `roles.selfReview` applies only to workers started
+  later; changing `reviewEngine` applies on the next `adj review-engine` (when `roles.selfReview`
+  was unset at start).
+- Stop at `none`, `plan-only` or `plan-then-run`: do not ask; review with your own agent and note in
+  the diff record and PR body why the chosen reviewer did not run.
 
-The `model` and `reasoningEffort` of the answer belong to the reviewer that did not run: pass neither to
-your own agent.
-
-Once you review with your own agent, keep to it for the rest of this task's rounds without asking again,
-except where step 0 applies again because `selfReview` names a new skill or agent.
+The answer's `model` and `reasoningEffort` belong to the reviewer that did not run: pass neither to
+your own agent. Keep using your own agent for the rest of this task's rounds without asking again
+(except when step 0 applies because `selfReview` names a new skill or agent).
 
 <!-- agent: claude -->
 "Your own agent" is the one you are: for Claude Code, **Running a Claude review**; for Codex,
@@ -1703,46 +1575,34 @@ nobody is asked.
 <!-- agent: claude -->
 #### Running a Claude review
 
-Check the description of the `Agent` tool; leaving out `general-purpose` and triage agents (whose
-description or name mentions triage), if there is an agent that specialises in code review and
-checking diffs (its description mentions diffs, self-review or code review, or it is something like
-`self-reviewer`), pick it. If there is none, pick `subagent_type: "general-purpose"`.
-Either way, tell it "Do not use any tool that changes files or runs commands, such as Write / Edit /
-Bash; only check the diff with Read / Grep / Glob and report a review" and "always return severity
-as must / want / scope", and run it (pass `reviewEffort`).
-The prompt carries what "What the reviewer is given" lists. The reviewer may not use Bash, so the
-diff and the untracked files' contents go in the prompt, or in a temporary file outside the repository
-named by its absolute path; `docs/review-checklist.md` can be named by path.
-With a `model`, pass it as the `Agent` tool's `model` parameter; with a `reasoningEffort`, pass it as
-its `effort` parameter. The repository's config is the instruction to set them. Leave out whichever
-is `null`, and leave out one the tool does not take (a model name outside its list, or a tool with
-no `effort` parameter): run the review without it and tell the user which value could not be passed.
+Pick a review-specialist agent from `Agent` (excluding `general-purpose` and triage agents) if one
+exists; else `subagent_type: "general-purpose"`. Tell it "Do not use any tool that changes files or
+runs commands, such as Write / Edit / Bash; only check the diff with Read / Grep / Glob and report a
+review" and "always return severity as must / want / scope" (pass `reviewEffort`). Include "What the
+reviewer is given" (diff and untracked file contents in the prompt or an external temp file;
+`docs/review-checklist.md` may be named by path). Pass non-null `model` as `model` and non-null
+`reasoningEffort` as `effort`; skip any value the tool does not accept and tell the user which could
+not be passed.
 <!-- /agent -->
 <!-- agent: agy -->
 #### Running an agy review
 
-Start a **fresh** sub-agent with `invoke_subagent` on every round (do not reuse a previous round's
-`conversationId` via `send_message`, so each round is an independent reader that sees only the
-current state):
+Start a **fresh** `invoke_subagent` every round (never reuse `conversationId` via `send_message`):
 
-- `TypeName`: `"research"` (read-only tools for exploring the codebase and reading files).
-- `Role`: a short 2–5 word title for this reviewer (for example `"Self-review Diff Reviewer"`).
-- `Workspace`: leave unset (defaults to `"inherit"`, the current worktree; do not pass `"branch"` or
-  `"share"`).
-- `Model`: leave unset (defaults to `"inherit"`). Do not pass a Claude model name or values from
-  `reviewModel.claude` / `reviewReasoningEffort.claude`.
-- `Prompt`: what "What the reviewer is given" lists. Put the diff
-  (`git diff "$(git merge-base {base} HEAD)"`) and the contents of any untracked files from
-  `git status --short --untracked-files=all` in the prompt (a `research` sub-agent runs in a read-only
-  sandbox and may not be able to run `git` against the worktree's parent `.git` directory).
-  `docs/review-checklist.md` can be named by path: tell it to read it (including "Do not raise").
+- `TypeName`: `"research"`
+- `Role`: short 2–5 word title (e.g. `"Self-review Diff Reviewer"`)
+- `Workspace`: leave unset (defaults to `"inherit"`; do not pass `"branch"` or `"share"`)
+- `Model`: leave unset (defaults to `"inherit"`; do not pass Claude model or `reviewModel.claude` /
+  `reviewReasoningEffort.claude` values)
+- `Prompt`: "What the reviewer is given", including the diff
+  (`git diff "$(git merge-base {base} HEAD)"`) and any untracked files from
+  `git status --short --untracked-files=all` (`research` is sandboxed and may not access parent
+  `.git`). `docs/review-checklist.md` may be named by path (including "Do not raise").
 
-Tell it "Report only, do not change any files" and "always return severity as must / want / scope"
-("Severity vocabulary" above). Do **not** start the `claude` command for self-review. A `command` that
-`adj review-engine` answered with is not that: run it as **Running a review command** says, in place of
-the sub-agent. Wait for the
-sub-agent's reply rather than polling in a loop. When it finishes, check that the worktree has not
-changed (`git status --short --untracked-files=all`).
+Tell it "Report only, do not change any files" and "always return severity as must / want / scope".
+Do **not** start the `claude` command for self-review. A `command` returned by `adj review-engine`
+runs via **Running a review command** instead. Wait for the reply without polling; afterwards check
+`git status --short --untracked-files=all`.
 <!-- /agent -->
 - Whichever engine reviewed, **triage, sweep, the convergence check and the fixes stay with you**.
   Choosing the engine only changes "who reads the diff".
