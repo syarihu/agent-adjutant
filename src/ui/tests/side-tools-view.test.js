@@ -170,7 +170,7 @@ function multiPage() {
   const props = {};
   p.c.document.body.style.setProperty = (k, v) => { props[k] = v; if (k === '--side-w') p.wk('side-col').offsetWidth = parseInt(v, 10); };
   p.c.emuHooks = { resizes: [] };
-  const api = p.run(`globalThis.emuReg = { id: 'emulator', icon: 'smartphone', label: 'E', multi: true,
+  const api = p.run(`globalThis.emuReg = { id: 'emulator', icon: 'android', label: 'E', multi: true,
     widths: { tabs: { min: 280, def: 360, max: 600 }, split: { min: 560, def: 700, max: 1000 } },
     mount() {}, show() {}, hide() {}, resize(r) { emuHooks.resizes.push(r); }, select() {} };
     sideToolsRegister(emuReg)`);

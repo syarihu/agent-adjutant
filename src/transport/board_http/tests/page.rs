@@ -185,7 +185,8 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
             .count(),
         1
     );
-    assert!(UI_HTML.contains("id: 'emulator', icon: 'smartphone'"));
+    assert!(UI_HTML.contains("id: 'emulator', icon: 'android'"));
+    assert!(UI_HTML.contains("id: 'phone', icon: 'phonelink'"));
     assert!(at("const qaSide = ") < at("const emuSide = "));
     assert!(at("function sideTabsCreate") < at("const emuSide = "));
     assert!(at("function stRowHtml") < at("function emPaneHtml"));

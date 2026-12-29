@@ -22,7 +22,7 @@ let emuStrip = null;
 
 /* The panel's registration. It keeps its layout here, which the strip reads (`sideLayout`): two screens side by side need more room than one. */
 const emuReg = {
-  id: 'emulator', icon: 'smartphone', label: 'エミュレータ', multi: true,
+  id: 'emulator', icon: 'android', label: 'エミュレータ', multi: true,
   widths: { tabs: { min: 300, def: 380, max: 640 }, split: { min: 600, def: 780, max: 1200 } },
   layout: 'tabs',
 };
