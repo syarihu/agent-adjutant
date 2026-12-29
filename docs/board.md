@@ -131,6 +131,7 @@ A 3-column operational view for active sessions, hubs, gates, and review request
 - The navigation rail moves to the bottom (the organisation menu opens upward).
 - いまの仕事, レビュー, and TODO show one pane at a time: the list first, then the selected item with a back button (also hooked up to the browser's back gesture).
 - A session's heading collapses to one line (back button, avatar, title, 「チャット」 / 「ターミナル」 switch when available, and `⋯` menu); the state, links, metadata, and action buttons move into the `⋯` menu.
+- In Chrome on Android, opening the on-screen keyboard resizes the page (`interactive-widget=resizes-content`) so the chat input, bottom rail, and dialog inputs stay above it; while the chat view is shown, the terminal behind it keeps its size.
 - Wider windows stay unchanged.
 
 #### Organisation, repository and hierarchy

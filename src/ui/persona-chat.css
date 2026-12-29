@@ -28,8 +28,9 @@
   --pc-line-fill-hover: var(--md-sys-color-surface-container);
 }
 .wk-term-chat:empty { display: none; }
-/* What the chat stands in for keeps its box, so `#wk-term-host` never resizes: the terminal, the buttons over it, and the persona bar's
-   40px row (whose `.pt-bar`, z-index 2, and `.pt-panel`, z-index 3, would otherwise paint over the chat). */
+/* What the chat stands in for keeps its box (and while `inert`, `terminal.js` skips fitting so the PTY keeps its size even when the
+   viewport height changes): the terminal, the buttons over it, and the persona bar's 40px row (whose `.pt-bar`, z-index 2, and
+   `.pt-panel`, z-index 3, would otherwise paint over the chat). */
 .wk-term-stage:has(> .wk-term-chat:not(:empty)) > :is(.tp-term-host, .wk-term-fabs, .wk-term-persona) {
   visibility: hidden;
   pointer-events: none;

@@ -76,9 +76,19 @@ function pcAvailability(sel, s) {
 }
 
 /* Toggles `inert` on the hidden terminal host, its buttons and the persona bar so neither clicks nor Tab reach them while the chat is
-   shown in their place. */
+   shown in their place. While inert, `terminal.js` skips fitting so the PTY keeps its size; leaving inert refits it to the container. */
 function pcSetInert(on) {
+  const wasInert = wk('wk-term-host')?.hasAttribute('inert');
   for (const id of ['wk-term-host', 'wk-term-fabs', 'wk-term-persona']) wk(id)?.toggleAttribute('inert', on);
+  if (!on && wasInert && workTerm.ended == null) workTerm.term?.fit();
+}
+
+/* Keeps the end of the chat in view when `.pc-body` changes height (such as when an on-screen keyboard opens or the composer grows),
+   unless the person had scrolled up or a mention popover is holding the list still. */
+function pcKeepBottomOnResize() {
+  if (!pcShell?.stickBottom || pcShell.pop) return;
+  const list = pcEl()?.querySelector('.pc-list');
+  if (list) list.scrollTop = list.scrollHeight;
 }
 
 /* Keeps the chat header clear of `#wk-term-ask` when questions slide down over the stage. Never resizes `#wk-term-host`. */
@@ -777,7 +787,10 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
     };
     const body = el.querySelector('.pc-body');
     if (body && typeof ResizeObserver === 'function') {
-      pcShell.paneWatch = new ResizeObserver(() => pcPopPlace());
+      pcShell.paneWatch = new ResizeObserver(() => {
+        pcKeepBottomOnResize();
+        pcPopPlace();
+      });
       pcShell.paneWatch.observe(body);
     }
     mountedNow = true;
