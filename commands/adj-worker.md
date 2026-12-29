@@ -421,7 +421,7 @@ say so. Then step 5 with that PR's URL, steps 6–7, and step 8 without `gh pr r
    `reviewBots` only sets which bots to wait for):
    - `ask` (or missing, `-`, or any value other than these three, treat it as `ask`) — open a `kind: "question"` gate (§gate):
      `title: "Request a review from Copilot?"`, `focus: "Should Copilot be asked to review this PR?"`,
-     `facts`: PR stats and CI state ("could not check" if unreadable, never a guess),
+     `facts`: what you read of the PR (lines changed, files, the state of CI; "could not check" if unreadable, never a guess),
      `choices`: `[{"id": "request", "label": "Request it", "recommended": true}, {"id": "skip", "label": "Do not request it"}]`,
      `"quick": true`. If `request`, do step 7; else skip.
    - `always` — do step 7 without asking.
