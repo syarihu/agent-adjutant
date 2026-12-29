@@ -60,6 +60,9 @@ fn fixture(name: &str) -> &'static str {
         "agy-idle-after-turn-auto-hint" => {
             include_str!("../../fixtures/panes/agy-idle-after-turn-auto-hint.txt")
         }
+        "agy-narrow-idle-auto-hint" => {
+            include_str!("../../fixtures/panes/agy-narrow-idle-auto-hint.txt")
+        }
         "agy-typing" => include_str!("../../fixtures/panes/agy-typing.txt"),
         "agy-working" => include_str!("../../fixtures/panes/agy-working.txt"),
         "agy-working-typed" => include_str!("../../fixtures/panes/agy-working-typed.txt"),
@@ -137,6 +140,7 @@ const FIXTURES: &[(Agent, &str, PaneState)] = &[
     (Agent::Agy, "agy-idle-after-turn", PaneState::Idle),
     (Agent::Agy, "agy-idle-auto-hint", PaneState::Idle),
     (Agent::Agy, "agy-idle-after-turn-auto-hint", PaneState::Idle),
+    (Agent::Agy, "agy-narrow-idle-auto-hint", PaneState::Idle),
     (Agent::Agy, "agy-typing", PaneState::Typing),
     (Agent::Agy, "agy-working", PaneState::Working),
     (Agent::Agy, "agy-working-typed", PaneState::Typing),
@@ -1789,6 +1793,178 @@ fn agy_auto_mode_hint_is_idle_but_modified_or_partial_hints_are_typing() {
 
     // The hint string in Claude's prompt box (without faint escape) is still Typing.
     let claude = screen_at(&[BORDER, &format!("❯ {HINT}"), BORDER, MODE], 2, 1);
+    assert_eq!(pane_state(Agent::Claude, &claude), PaneState::Typing);
+}
+
+#[test]
+fn agy_cut_auto_mode_hint_in_narrow_pane_is_idle_but_typed_text_stays_typing() {
+    const HINT: &str = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
+    let screen_at = |lines: &[&str], cursor_x: u32, cursor_y: u32| {
+        parse_pane_screen(&format!(
+            "{}\n{PANE_META_SEPARATOR}\n0\t{cursor_x}\t{cursor_y}\n",
+            lines.join("\n")
+        ))
+    };
+    let narrow_hint = |width: usize, style: &str| {
+        let border = "─".repeat(width);
+        let available = width - 1;
+        let prefix_len = available - 2 - 3; // "> " and "..."
+        let prefix = &HINT[..prefix_len];
+        let row = format!("\x1b[38;5;111m>\x1b[39m {style}{prefix}...");
+        (border, row)
+    };
+
+    // Captured 50-column fixture reads as Idle and allows waking.
+    let narrow_fixture = parse_pane_screen(fixture("agy-narrow-idle-auto-hint"));
+    assert_eq!(pane_state(Agent::Agy, &narrow_fixture), PaneState::Idle);
+    let pane = FakePane::new(&[
+        fixture("agy-narrow-idle-auto-hint").to_string(),
+        with_typed(fixture("agy-typing"), "hello typed", WAKE),
+    ]);
+    let done = pane.wake(Agent::Agy, WAKE);
+    assert!(done.ran, "{done:?}");
+
+    // Widths from 30 through 69 cut the hint to `border_width - 1` columns and read as Idle.
+    for width in [30usize, 35, 40, 45, 50, 60, 68, 69] {
+        let (border, row) = narrow_hint(width, "\x1b[38;5;109m");
+        let s = screen_at(&[&border, &row, &border, "? for shortcuts"], 2, 1);
+        assert_eq!(pane_state(Agent::Agy, &s), PaneState::Idle, "width={width}");
+    }
+
+    // Alternate hint styles (faint, bright ANSI foreground, truecolor) also read as Idle.
+    for style in ["\x1b[2m", "\x1b[90m", "\x1b[38;2;120;130;140m"] {
+        let (border, row) = narrow_hint(50, style);
+        let s = screen_at(&[&border, &row, &border, "? for shortcuts"], 2, 1);
+        assert_eq!(
+            pane_state(Agent::Agy, &s),
+            PaneState::Idle,
+            "style={style:?}"
+        );
+    }
+
+    // Truncated SGR colour sequences fail closed as Typing.
+    for style in ["\x1b[38;5m", "\x1b[38;2;120;130m"] {
+        let (border, row) = narrow_hint(50, style);
+        let s = screen_at(&[&border, &row, &border, "? for shortcuts"], 2, 1);
+        assert_eq!(
+            pane_state(Agent::Agy, &s),
+            PaneState::Typing,
+            "style={style:?}"
+        );
+    }
+
+    // At 70 columns the full hint fits (69 == 70 - 1) and is accepted verbatim.
+    let border_70 = "─".repeat(70);
+    let full_row = format!("\x1b[38;5;111m>\x1b[39m \x1b[38;5;109m{HINT}");
+    let full_70 = screen_at(
+        &[&border_70, &full_row, &border_70, "? for shortcuts"],
+        2,
+        1,
+    );
+    assert_eq!(pane_state(Agent::Agy, &full_70), PaneState::Idle);
+
+    // A cut hint at 70 columns (where the full hint already fits) stays Typing.
+    let cut_70 = format!("\x1b[38;5;111m>\x1b[39m \x1b[38;5;109m{}...", &HINT[..64]);
+    assert_eq!(
+        pane_state(
+            Agent::Agy,
+            &screen_at(&[&border_70, &cut_70, &border_70, "? for shortcuts"], 2, 1)
+        ),
+        PaneState::Typing
+    );
+
+    // Unstyled typed text matching the exact cut hint stays Typing even with cursor at `> `.
+    let (border_50, unstyled_50) = narrow_hint(50, "");
+    assert_eq!(
+        pane_state(
+            Agent::Agy,
+            &screen_at(
+                &[&border_50, &unstyled_50, &border_50, "? for shortcuts"],
+                2,
+                1
+            )
+        ),
+        PaneState::Typing
+    );
+
+    // Cursor moved away from `> ` on a narrow hint stays Typing.
+    let (border_50, styled_50) = narrow_hint(50, "\x1b[38;5;109m");
+    for (cx, cy) in [(10, 1), (49, 1), (2, 2)] {
+        assert_eq!(
+            pane_state(
+                Agent::Agy,
+                &screen_at(
+                    &[&border_50, &styled_50, &border_50, "? for shortcuts"],
+                    cx,
+                    cy
+                )
+            ),
+            PaneState::Typing,
+            "cursor=({cx}, {cy})"
+        );
+    }
+
+    // A wide pane holding the same cut text (not cut because of width) stays Typing.
+    let wide_border = "─".repeat(100);
+    assert_eq!(
+        pane_state(
+            Agent::Agy,
+            &screen_at(
+                &[&wide_border, &styled_50, &wide_border, "? for shortcuts"],
+                2,
+                1
+            )
+        ),
+        PaneState::Typing
+    );
+
+    // A pane so narrow that the prefix is below 20 characters stays Typing.
+    let (border_25, styled_25) = narrow_hint(25, "\x1b[38;5;109m");
+    assert_eq!(
+        pane_state(
+            Agent::Agy,
+            &screen_at(
+                &[&border_25, &styled_25, &border_25, "? for shortcuts"],
+                2,
+                1
+            )
+        ),
+        PaneState::Typing
+    );
+
+    // A cut hint whose second line holds wrapped text inside the box stays Typing.
+    assert_eq!(
+        pane_state(
+            Agent::Agy,
+            &screen_at(
+                &[
+                    &border_50,
+                    &styled_50,
+                    "  ...",
+                    &border_50,
+                    "? for shortcuts"
+                ],
+                2,
+                1
+            )
+        ),
+        PaneState::Typing
+    );
+
+    // A cut hint on a working screen still reads as Working.
+    let working_text = fixture("agy-working");
+    assert!(working_text.contains("\n>\n"));
+    let working_border = "─".repeat(50);
+    let working = parse_pane_screen(
+        &working_text
+            .replace(&"─".repeat(100), &working_border)
+            .replace("\n>\n", &format!("\n{styled_50}\n")),
+    );
+    assert_eq!(pane_state(Agent::Agy, &working), PaneState::Working);
+
+    // The cut hint text in Claude's prompt box (without faint) is still Typing.
+    let claude_cut = format!("❯ {}...", &HINT[..44]);
+    let claude = screen_at(&[&border_50, &claude_cut, &border_50, MODE], 2, 1);
     assert_eq!(pane_state(Agent::Claude, &claude), PaneState::Typing);
 }
 

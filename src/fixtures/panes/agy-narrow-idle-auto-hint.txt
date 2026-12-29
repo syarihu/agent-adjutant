@@ -1,0 +1,18 @@
+
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.5
+  user (Example Plan)
+  Model Name
+  /home/user/project
+
+──────────────────────────────────────────────────
+[38;5;111m>[39m [38;5;109mAuto mode: edits & safe commands auto-approv...
+──────────────────────────────────────────────────
+ Model Name │ ctx  ░░░░░░░░░ 0% │ 5h ▉
+@@adjutant:pane@@
+0	2	13
