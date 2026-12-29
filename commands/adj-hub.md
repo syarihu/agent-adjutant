@@ -65,11 +65,12 @@ This procedure names Claude Code's tools. Where yours differ, follow this instea
   do the step yourself **except**: The watch judge (§watch) must have no tools (you never judge
   those candidates yourself; leave undecided), and Jules planner (§jules-plan) works in a worktree
   (tell the person, keep the prepared record and open no gate).
-- **Waiting:** do not assume a finished sub-agent or background command wakes a turn. Finish
-  independent work (inbox, waiting line), then wait for it and handle its result before ending the
-  turn (including turns ending with a question). Check background commands with long waits, not a
-  tight loop; re-check the inbox before waiting. **Exception:** after writing the hub note the board
-  asked for, stop sub-agents first (§hub-note) and leave background commands to the next hub.
+- **Waiting.** Do not count on a finished sub-agent or background command to start a turn for you.
+  Finish independent work (inbox, waiting line), then wait for it and handle its result before
+  ending the turn (including turns ending with a question). Check background commands with long
+  waits, not a tight loop; re-check the inbox before waiting. **One exception:** once you have
+  written the hub note the board asked for, leave what still runs in the background to the next hub
+  and end the turn. Stop sub-agents first, as §hub-note says (board's hub note: stop it first).
 - `EnterWorktree`, `isolation: worktree`, `Monitor`, `SendMessage`, `Edit`, `Write`: use your
   equivalents; forbidden ones stay forbidden.
 
@@ -125,11 +126,11 @@ Overlap = same files/module or dependency.
 - Each §next-slot pass releases held `queued` tasks whose blocker is `done` or `cancelled`.
 - No stacking yet: overlap always waits.
 
-**Still stops for a person:** failed `verify`; every §hub-merge `person` outcome; missing or
-interactive `issueCreate.command`; report for another repo; open `needs-user` or question;
-§ready-refused; §split-request; Jules plan; `autoStart: false` dispatch gate; a `plan-then-run`
-plan; reading with an open point; merging a `plan-only` or taken-over PR; editing a Jira ticket's
-body.
+**Still stops for a person:** failed `verify`; every §hub-merge `person` outcome; no
+`issueCreate.command`, or an interactive one the report cannot answer; report for another repo; open
+`needs-user` or question; §ready-refused; §split-request; Jules plan; `autoStart: false` dispatch
+gate; a `plan-then-run` plan; reading with an open point; merging a `plan-only` or taken-over PR;
+editing a Jira ticket's body.
 
 ## Context — gather in the first block after starting
 
@@ -176,7 +177,8 @@ Run all in a single tool block:
      saying "list" collects it.
    - Include `board.url` if `board` is not `null`.
    - Briefly fold in `adjutant_refresh` counts (`done`, `open` count, URLs of `closed`/`unreadable`
-     for a person to decide — **do not close/cancel them yourself** — and `failed` errors).
+     for a person to decide — **do not set a task whose PR was closed to `done` or `cancelled`
+     yourself** — and `failed` errors).
    - If collection was sent, append a one-line cleanup note when it returns.
 
 ## Waiting
@@ -191,9 +193,10 @@ Run all in a single tool block:
 <!-- /agent -->
 - **Always go back to waiting** when done. Ask the user only when a person is at this tab; for a
   worker request needing a question, ack first (§request-read).
-- **Wakes:** `adjutant send` runs `settings.hubWake` to nudge this tab (body stays in the inbox). On
-  tmux it types only at an empty prompt; sessions with `running`/`waiting` in `adj agent-sessions`
-  are not woken. **Check `adjutant_pending`:**
+- **Wakes:** `adjutant send` runs `settings.hubWake` to nudge this tab (body stays in the inbox).
+  **When woken, start by looking at `adjutant_pending`.** On tmux it types only at an empty prompt;
+  sessions with `running`/`waiting` in `adj agent-sessions` are not woken. **Check
+  `adjutant_pending`:**
   - on startup
   - right before going back to waiting (not after a hub note, §hub-note)
   - in the first block when a person talks to you
@@ -1968,9 +1971,10 @@ card on the board. The worker starts clean, so that file is everything it knows.
     only, §parent-structure). **The same rule holds for `adj task update --parent`.**
   - `--done-when`: `pr` (default) / `verify` / `report-only` (§adj-worker/pr, §adj-worker/investigation).
   - `--stop-at`: `plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run` (`plan` = plan
-    waits; `diff` = plan + diff; `all` = plan + diff + verify; `none` = nothing waits, all recorded;
-    `plan-only` = only plan waits, PR left as `draftPr` says for person to merge; `plan-then-run` =
-    `plan-only` until plan approved, `none` after). Dashboard requests use the leading value of
+    approval, with diff and verify waiting only when a check needs a person; `diff` = plan + diff;
+    `all` = plan + diff + verify; `none` = nothing waits, all recorded; `plan-only` = only plan
+    waits, PR left as `draftPr` says for person to merge; `plan-then-run` = `plan-only` until plan
+    approved, `none` after). Dashboard requests use the leading value of
     `## Stop at`. **On a `## Read first` `yes` record that line is a default: a Stop at read from
     the text wins over it and is passed.** Rules for reading words:
     - `diff` / `all` only when explicitly asked ("see the diff too" / "see verification too").
@@ -2629,12 +2633,14 @@ reading with no open point skips the gate: "When `autopilot` is on").
      `--pr '{url}'` (from number and `<codeRepo>`, validated as a URL).
    - **In a parent task's hub, an existing issue the text names to work on is checked as "A key that
      is not one of your children" says, before anything below.** One that is not a child is neither
-     read into this record nor put on a gate: hand it to the repo hub, and only once that succeeds
-     close this record with `adj task update --id {task_id} --status cancelled` and `--note` (via
-     file, "Keep task text off the shell").
-3. **Infer the rest from text** (defaults: Done when `pr`, Stop at = record's own `config.stopAt`,
-   implementer `worker`, base `baseBranch`). **On a `## Read first` `yes` record, `## Stop at` is a
-   default, not an answer: a Stop at read from the text wins over it** (full rules in §task-record):
+     read into this record nor put on a gate: hand the request's words to the repository's hub as
+     that step says, and only once that has gone through close this record with
+     `adj task update --id {task_id} --status cancelled` and a `--note` saying it was handed to the
+     repository's hub (the note through a file, "Keep task text off the shell").
+3. **Infer the rest from text** (defaults: Done when `pr`, Stop at = the record's own (the
+   configured default `config.stopAt`: `plan` unless set, `none` under `autopilot`), implementer
+   `worker`, base `baseBranch`). **On a `## Read first` `yes` record, `## Stop at` is a default, not
+   an answer: a Stop at read from the text wins over it** (full rules in §task-record):
    - `none` only when asked for no approvals at all (plan included).
    - No approval after plan → `plan-only` if the PR is named as the place to stop or the person
      keeps the merge for themselves, else `plan-then-run` when merge/end is named; if neither,
