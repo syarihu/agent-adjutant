@@ -650,6 +650,9 @@ mod session_markdown {
             let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(parsed["sessionId"], "agent-http-1");
             assert_eq!(parsed["last"], seq2);
+            let now = parsed["now"].as_i64().expect("now must be an integer");
+            let here = crate::infra::clock::now_secs();
+            assert!((here - now).abs() <= 5, "now {now} far from {here}");
             let entries = parsed["entries"].as_array().unwrap();
             assert_eq!(entries.len(), 2);
             assert_eq!(entries[0]["seq"], seq1);

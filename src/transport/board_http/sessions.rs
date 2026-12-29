@@ -197,7 +197,7 @@ fn parse_after(raw: Option<&str>) -> Result<u64, String> {
 }
 
 /// The conversation log of a session's agent after `after`, as
-/// `{sessionId, entries: [{seq, at, kind, text, failed, notice?}], last}`. `after` is validated before
+/// `{sessionId, entries: [{seq, at, kind, text, failed, notice?}], last, now}`. `after` is validated before
 /// the session is looked up so bad input is refused without side effects.
 pub(super) fn talk_of_session(
     server: &Server,
@@ -211,6 +211,7 @@ pub(super) fn talk_of_session(
         "sessionId": read.session_id,
         "entries": entries,
         "last": read.last,
+        "now": crate::infra::clock::now_secs(),
     }))
 }
 

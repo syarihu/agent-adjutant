@@ -24,12 +24,14 @@ const pcExInFlight = new Set();
 const pcReqToken = new Map();
 /* Expanded multi-tool run keys per session key; kept while the page stays open. */
 const pcOpenTools = new Map();
-/* Optimistic pending prompt rows per session key: `[{ id, text, at }]`. */
+/* Optimistic pending prompt rows per session key: `[{ id, text, at, afterSeq, serverAt }]`. */
 const pcPending = new Map();
 /* The `seq` of logged prompts that already acknowledged a pending row, per session key, so one prompt never acknowledges two. */
 const pcAcked = new Map();
-/* When the pending row of each acknowledged prompt was sent, by `seq`, per session key: it keeps the prompt's place. */
+/* When the pending row of each acknowledged prompt was sent (in the server's clock), by `seq`, per session key: it keeps the prompt's place. */
 const pcSentAt = new Map();
+/* Estimated `serverNowSec - browserNowSec` from the most recent `/talk` response, or null before one arrives with `now`. */
+let pcClockOffsetSec = null;
 /* User avatar URLs that failed to load: not asked for again when the list is drawn again. */
 const pcBadMeAvatars = new Set();
 let pcPendingSeq = 0;
@@ -193,6 +195,7 @@ function pcFetch(key, sessionId, after) {
     controller?.abort();
   }, PC_FETCH_TIMEOUT_MS);
 
+  const reqStartMs = Date.now();
   const opts = controller ? { signal: controller.signal } : {};
   api(`/api/sessions/${enc(sessionId)}/talk?after=${after}`, opts).then(answer => {
     clearTimeout(timeoutId);
@@ -210,6 +213,17 @@ function pcFetch(key, sessionId, after) {
     }
     if (pcReqToken.get(key) !== token) return;
     pcInFlight.delete(key);
+    if (typeof answer?.now === 'number' && Number.isFinite(answer.now)) {
+      pcClockOffsetSec = answer.now - Math.round((reqStartMs + Date.now()) / 2000);
+      const pending = pcPending.get(key);
+      if (pending) {
+        for (const p of pending) {
+          if (p && typeof p.at === 'number' && Number.isFinite(p.at) && !Number.isFinite(p.serverAt)) {
+            p.serverAt = p.at + pcClockOffsetSec;
+          }
+        }
+      }
+    }
     const latestHeld = pcCacheGet(key);
     if (after > 0 && (!latestHeld.loaded || latestHeld.last < after)) {
       if (pcShell && pcShell.key === key) pcFetch(key, sessionId, 0);
@@ -219,8 +233,17 @@ function pcFetch(key, sessionId, after) {
     const prevLast = latestHeld.last;
     const prevLen = latestHeld.entries.length;
     const merged = personaChatMerge(latestHeld, answer, after, { maxEntries: PC_MAX_ENTRIES });
-    if (merged.reset) {
+    const sessionReset = Boolean(latestHeld.sessionId && merged.state.sessionId !== latestHeld.sessionId);
+    if (merged.reset || sessionReset) {
       pcOpenTools.delete(key);
+      pcAcked.delete(key);
+      pcSentAt.delete(key);
+      const pending = pcPending.get(key);
+      if (pending) {
+        for (const p of pending) {
+          if (p) p.afterSeq = 0;
+        }
+      }
     }
     pcCachePut(key, merged.state);
     if (!pcShell || pcShell.key !== key) return;
@@ -231,7 +254,6 @@ function pcFetch(key, sessionId, after) {
       return;
     }
     const grew = merged.state.last > prevLast || merged.state.entries.length > prevLen;
-    const sessionReset = Boolean(latestHeld.sessionId && merged.state.sessionId !== latestHeld.sessionId);
     const hasNewReply = wasLoaded && !merged.reset && !sessionReset
       && merged.state.entries.some(e => e.seq > prevLast && e.kind === 'reply');
     pcRenderList({ grew });
@@ -599,7 +621,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   let sentAt = pcSentAt.get(key);
   if (!sentAt) { sentAt = new Map(); pcSentAt.set(key, sentAt); }
   const activePending = personaChatPrunePending(rawPending, held.entries, nowSec,
-    { acked, onAck: (seq, at) => { acked.add(seq); sentAt.set(seq, at); } });
+    { acked, onAck: (seq, placeAt) => { acked.add(seq); if (Number.isFinite(placeAt)) sentAt.set(seq, placeAt); } });
   if (activePending.length) pcPending.set(key, activePending); else pcPending.delete(key);
 
   const st = stateNow();
@@ -840,6 +862,8 @@ async function personaChatSend() {
 
   const text = workSendBody(box.value);
   const sentAt = Math.floor(Date.now() / 1000);
+  const held = pcCacheGet(shell.key);
+  const afterSeq = held.loaded ? held.last : null;
   const target = { board: shell.board, sessionId: shell.sessionId, draftKey: shell.draftKey, sent: false };
   const { went, entered } = await workSendCore({ box, buttons: [sendBtn], withEnter: true, target, typed: true, stillOn: () => pcShell === shell });
   if (!went) {
@@ -848,8 +872,9 @@ async function personaChatSend() {
   }
   if (target.sent && entered) {
     if (box.isConnected) box.value = '';
+    const serverAt = pcClockOffsetSec !== null ? sentAt + pcClockOffsetSec : null;
     const list = pcPending.get(shell.key) || [];
-    list.push({ id: ++pcPendingSeq, text, at: sentAt });
+    list.push({ id: ++pcPendingSeq, text, at: sentAt, afterSeq, serverAt });
     pcPending.set(shell.key, list);
   } else if (target.sent) {
     if (box.value) workSendDrafts.set(shell.draftKey, box.value);

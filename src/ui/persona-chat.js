@@ -194,15 +194,20 @@ function personaChatSameText(logged, sent) {
   return head.length > 0 && sent.startsWith(head);
 }
 
-/* Drops optimistic pending prompt rows one-to-one once a distinct server `prompt` entry arrives
-   (searched in log order, `at >= p.at - 1`, matching text after trimming and collapsing whitespace),
-   or once they are at least `ttlSec` (60 s) old. `acked` holds the `seq` of prompts that acknowledged a row on an earlier call,
-   which are skipped; `onAck(seq, sentAt)` is told each prompt this call uses and when its row was sent, for the caller to keep. */
+/* Drops optimistic pending prompt rows one-to-one once a distinct server `prompt` entry arrives,
+   or once they are at least `ttlSec` (60 s) old on the browser's own clock (`nowSec - p.at`).
+   When `p.afterSeq` is known (a finite number), matching checks `e.seq > p.afterSeq` without comparing
+   the browser's and server's clocks. When nothing was known of the log at send time (`p.afterSeq` absent)
+   and `p.serverAt` has been learned from the server's clock, matching checks `e.at >= p.serverAt - 2`
+   (server clock vs server clock). `acked` holds the `seq` of prompts that acknowledged a row on an earlier
+   call, which are skipped; `onAck(seq, serverAt)` is told each prompt this call uses and its send time
+   in the server's clock (or `null` when unknown), for the caller to keep. */
 function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING_TTL_SEC, acked = null, onAck = null } = {}) {
   if (!Array.isArray(pending) || !pending.length) return [];
   const prompts = [];
   for (const e of entries || []) {
-    if (e?.kind !== 'prompt' || personaChatIsNotice(e) || typeof e.at !== 'number' || !Number.isFinite(e.at)) continue;
+    if (e?.kind !== 'prompt' || personaChatIsNotice(e) || typeof e.seq !== 'number' || !Number.isFinite(e.seq)
+      || typeof e.at !== 'number' || !Number.isFinite(e.at)) continue;
     // A prompt that acknowledged a row on an earlier call is spent: the row it took is gone, and it must not take another.
     if (acked && acked.has(e.seq)) continue;
     prompts.push({ seq: e.seq, at: e.at, norm: personaChatNormText(e.text) });
@@ -213,14 +218,19 @@ function personaChatPrunePending(pending, entries, nowSec, { ttlSec = PC_PENDING
     if (!p || typeof p.at !== 'number' || !Number.isFinite(p.at)) continue;
     if (typeof nowSec === 'number' && Number.isFinite(nowSec) && (nowSec - p.at) >= ttlSec) continue;
     const pNorm = personaChatNormText(p.text);
+    const hasAfterSeq = typeof p.afterSeq === 'number' && Number.isFinite(p.afterSeq);
+    const hasServerAt = typeof p.serverAt === 'number' && Number.isFinite(p.serverAt);
     let matched = false;
-    for (let i = 0; i < prompts.length; i++) {
-      if (used.has(i)) continue;
-      if (prompts[i].at >= p.at - 1 && personaChatSameText(prompts[i].norm, pNorm)) {
-        used.add(i);
-        if (typeof onAck === 'function') onAck(prompts[i].seq, p.at);
-        matched = true;
-        break;
+    if (hasAfterSeq || hasServerAt) {
+      for (let i = 0; i < prompts.length; i++) {
+        if (used.has(i)) continue;
+        const afterSend = hasAfterSeq ? prompts[i].seq > p.afterSeq : prompts[i].at >= p.serverAt - 2;
+        if (afterSend && personaChatSameText(prompts[i].norm, pNorm)) {
+          used.add(i);
+          if (typeof onAck === 'function') onAck(prompts[i].seq, hasServerAt ? p.serverAt : null);
+          matched = true;
+          break;
+        }
       }
     }
     if (!matched) kept.push(p);
@@ -302,24 +312,30 @@ function personaChatMergeTimeline(entries, exchange) {
 }
 
 /* The conversation with the prompts the person sent from here put where they were sent: the pending rows, and the logged prompts
-   whose send time is kept (the log dates a prompt when the agent took it, which can be later). Each goes before the first entry
-   dated later than its send time and carries that time as `orderAt`. Everything else stays in log order, since the text of an
-   earlier turn can carry an older time. */
+   whose send time in the server's clock is kept (the log dates a prompt when the agent took it, which can be later). Each goes
+   before the first entry dated later than its send time and carries that time as `orderAt`. A pending row whose server-clock send
+   time is not yet known stays at the end without mixing in the browser's clock. Everything else stays in log order, since the text
+   of an earlier turn can carry an older time. */
 function personaChatPlaceSent(entries, pending, sentAt) {
   const out = [];
   const sent = [];
+  const tail = [];
   for (const e of entries || []) {
     if (e?.kind === 'prompt' && sentAt.has(e.seq)) sent.push({ ...e, orderAt: sentAt.get(e.seq) });
     else out.push(e);
   }
   for (const p of pending || []) {
-    sent.push({ seq: -1, at: p.at, orderAt: p.at, kind: 'prompt', text: p.text, failed: false, pending: true });
+    if (typeof p?.serverAt === 'number' && Number.isFinite(p.serverAt)) {
+      sent.push({ seq: -1, at: p.serverAt, orderAt: p.serverAt, kind: 'prompt', text: p.text, failed: false, pending: true });
+    } else {
+      tail.push({ seq: -1, at: null, kind: 'prompt', text: p.text, failed: false, pending: true });
+    }
   }
   for (const row of sent.sort((a, b) => a.orderAt - b.orderAt)) {
     const next = out.findIndex(e => (e?.orderAt ?? e?.at) > row.orderAt);
     out.splice(next < 0 ? out.length : next, 0, row);
   }
-  return out;
+  return tail.length ? out.concat(tail) : out;
 }
 
 /* Transforms raw log entries (optionally followed by pending prompt rows) into display items:
