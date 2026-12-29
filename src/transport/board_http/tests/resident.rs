@@ -49,6 +49,7 @@ mod others_drafts {
             record_cache: Default::default(),
             work_cache: Default::default(),
             emulators_dir: None,
+            phone: Default::default(),
         }
     }
 

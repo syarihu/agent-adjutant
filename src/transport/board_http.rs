@@ -9,6 +9,7 @@ mod emulator_ctl;
 mod handlers;
 mod notify_poll;
 mod personas;
+mod phone;
 mod report;
 mod resident;
 mod roles;

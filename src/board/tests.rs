@@ -2263,6 +2263,7 @@ fn resident_over(root: &Path) -> Resident {
         record_cache: Default::default(),
         work_cache: Default::default(),
         emulators_dir: None,
+        phone: Default::default(),
     }
 }
 

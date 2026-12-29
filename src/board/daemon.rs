@@ -241,6 +241,7 @@ impl BoundResident {
             emulators_dir: crate::infra::emulator::default_dir(),
             #[cfg(not(unix))]
             emulators_dir: None,
+            phone: Arc::default(),
         });
         {
             let resident = Arc::clone(&resident);

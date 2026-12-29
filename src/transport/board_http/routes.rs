@@ -109,6 +109,9 @@ pub(super) enum Route<Id = String> {
     /// `GET /api/emulators`: the emulators on this machine. The resident answers it at its root,
     /// and no board does.
     Emulators,
+    /// `/api/phone*`: Android phone pairing and adb reverse. The resident answers it at its root,
+    /// and no board does.
+    Phone,
     /// `GET /api/roles`: which agent does each role of the board's repository.
     Roles,
     /// `POST /api/roles {role, agent}`: the board's choice of one.
@@ -173,6 +176,7 @@ impl<Id> Route<Id> {
                 | Route::Hub(..)
                 | Route::Terminal(_)
                 | Route::Emulators
+                | Route::Phone
                 | Route::Asset(..)
         )
     }
@@ -248,6 +252,14 @@ impl<'a> Route<&'a str> {
                 "POST",
                 "/api/emulators/launch" | "/api/emulators/stop" | "/api/emulators/dismiss",
             ) => Route::Emulators,
+            ("GET", "/api/phone")
+            | (
+                "POST",
+                "/api/phone/connect"
+                | "/api/phone/disconnect"
+                | "/api/phone/pair"
+                | "/api/phone/pair/cancel",
+            ) => Route::Phone,
             ("GET", _) => match vendor_asset(path) {
                 Some((kind, body)) => Route::Asset(kind, body),
                 None => return Ok(None),
@@ -399,6 +411,7 @@ impl<'a> Route<&'a str> {
             Route::GateReport(id) => Route::GateReport(id),
             Route::AnsweredGates { days } => Route::AnsweredGates { days },
             Route::Emulators => Route::Emulators,
+            Route::Phone => Route::Phone,
             Route::Roles => Route::Roles,
             Route::SetRole => Route::SetRole,
             Route::Personas => Route::Personas,
@@ -420,7 +433,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
     };
     // A terminal is a WebSocket, answered by the resident before routing, and the emulators are the
     // resident's own root route; here neither is a route.
-    if matches!(named, Route::Terminal(_) | Route::Emulators)
+    if matches!(named, Route::Terminal(_) | Route::Emulators | Route::Phone)
         || (named.resident_only() && !server.resident)
     {
         return no_such_route(out);
@@ -543,7 +556,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         }
         Route::PersonaIcon(key) => personas::icon(&key, out),
         Route::PersonaTasks(key) => personas::tasks(&server.ctx, &key, out),
-        Route::Terminal(_) | Route::Emulators => no_such_route(out),
+        Route::Terminal(_) | Route::Emulators | Route::Phone => no_such_route(out),
     }
 }
 
