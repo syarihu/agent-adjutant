@@ -16,32 +16,45 @@ function phoneStatus(text) {
   if (el) el.textContent = text;
 }
 
-function phoneRender() {
+function phoneFocusKeyOf(body) {
+  const focused = document.activeElement;
+  if (!body || !focused || !body.contains(focused)) return null;
+  return ['data-ph-connect', 'data-ph-disconnect', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle']
+    .map(attr => (focused.hasAttribute(attr) ? [attr, focused.getAttribute(attr)] : null))
+    .find(Boolean) || null;
+}
+
+function phoneRestoreFocus(body, focusKey) {
+  if (!body || !focusKey) return;
+  const [attr, val] = focusKey;
+  const match = [...body.querySelectorAll(`[${attr}]`)].find(el => el.getAttribute(attr) === val);
+  if (match && !match.disabled) match.focus({ preventScroll: true });
+}
+
+function phoneRender(focusOverride = null) {
   const body = phoneEl()?.querySelector('.ph-body');
   if (!body) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (phoneSide.pairingQr && phoneSide.pairingQr.expiresAt > 0 && phoneSide.pairingQr.expiresAt <= nowSec) {
+    phoneSide.pairingQr = null;
+  }
   const port = phoneSide.data?.port || Number(location.port) || 0;
   const url = phoneSide.showUrlQr ? phoneBoardUrl(port, TOKEN) : '';
   const html = phoneBodyHtml(phoneSide.data, {
     showUrlQr: phoneSide.showUrlQr,
     boardUrl: url,
     busy: phoneSide.busy,
-    nowSec: Math.floor(Date.now() / 1000),
+    nowSec,
     pairingQr: phoneSide.pairingQr,
   });
-  if (html === phoneSide.lastHtml) return;
-  const focused = document.activeElement;
-  const focusKey = focused && body.contains(focused)
-    ? ['data-ph-connect', 'data-ph-disconnect', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle']
-        .map(attr => (focused.hasAttribute(attr) ? [attr, focused.getAttribute(attr)] : null))
-        .find(Boolean)
-    : null;
+  if (html === phoneSide.lastHtml) {
+    if (focusOverride) phoneRestoreFocus(body, focusOverride);
+    return;
+  }
+  const focusKey = focusOverride || phoneFocusKeyOf(body);
   phoneSide.lastHtml = html;
   body.innerHTML = html;
-  if (focusKey) {
-    const [attr, val] = focusKey;
-    const match = [...body.querySelectorAll(`[${attr}]`)].find(el => el.getAttribute(attr) === val);
-    match?.focus({ preventScroll: true });
-  }
+  phoneRestoreFocus(body, focusKey);
 }
 
 function phoneSchedule() {
@@ -62,6 +75,8 @@ async function phonePost(path, body = {}) {
 
 async function phoneAct(label, run) {
   if (phoneSide.busy) return;
+  const body = phoneEl()?.querySelector('.ph-body');
+  const focusBefore = phoneFocusKeyOf(body);
   phoneSide.busy = true;
   phoneStatus(label);
   phoneRender();
@@ -69,17 +84,18 @@ async function phoneAct(label, run) {
     await run();
   } finally {
     phoneSide.busy = false;
-    phoneRender();
+    phoneRender(focusBefore);
   }
   if (phoneSide.shown) {
     // Discard any GET /api/phone started before this mutation so stale data cannot wipe pairingQr.
+    clearTimeout(phoneSide.timer);
     phoneSide.gen++;
     phoneSide.fetching = -1;
-    phoneRead().then(phoneSchedule);
+    phoneRead({ keepStatus: true }).then(phoneSchedule);
   }
 }
 
-async function phoneRead() {
+async function phoneRead({ keepStatus = false } = {}) {
   const gen = phoneSide.gen;
   if (!phoneSide.shown || phoneSide.fetching === gen || document.hidden) return;
   phoneSide.fetching = gen;
@@ -93,11 +109,14 @@ async function phoneRead() {
       if (!parsed.pairing || parsed.pairing.status !== 'waiting' || (phoneSide.pairingQr && phoneSide.pairingQr.name !== parsed.pairing.name)) {
         phoneSide.pairingQr = null;
       }
-      if (!phoneSide.busy) phoneStatus('');
+      if (!phoneSide.busy && !keepStatus) phoneStatus('');
       phoneRender();
     }
   } catch {
-    if (gen === phoneSide.gen && phoneSide.shown) phoneStatus(PHONE_LIST_FAILED);
+    if (gen === phoneSide.gen && phoneSide.shown) {
+      phoneRender();
+      phoneStatus(PHONE_LIST_FAILED);
+    }
   } finally {
     if (phoneSide.fetching === gen) phoneSide.fetching = -1;
   }
@@ -126,7 +145,7 @@ function phoneMount(host) {
             phoneStatus(phoneErrorText(status, body));
           } else {
             phoneSide.pairingQr = typeof body?.name === 'string' && typeof body?.qrPayload === 'string'
-              ? { name: body.name, qrPayload: body.qrPayload }
+              ? { name: body.name, qrPayload: body.qrPayload, expiresAt: Number.isFinite(body.expiresAt) ? body.expiresAt : 0 }
               : null;
             phoneStatus('');
           }
@@ -188,13 +207,13 @@ function phoneMount(host) {
 
 function phoneShow(_sel, { focus = false } = {}) {
   phoneSide.shown = true;
-  phoneSide.gen++;
+  const openGen = ++phoneSide.gen;
   phoneSide.lastHtml = '';
   phoneRender();
   phoneStatus('読み込み中…');
   phoneRead().then(() => {
     phoneSchedule();
-    if (focus && phoneSide.shown) {
+    if (focus && phoneSide.shown && phoneSide.gen === openGen) {
       (phoneEl()?.querySelector('[data-ph-pair-start]') || phoneEl()?.querySelector('[data-ph-close]'))?.focus({ preventScroll: true });
     }
   });

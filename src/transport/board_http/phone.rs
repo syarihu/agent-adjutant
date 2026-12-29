@@ -20,10 +20,22 @@ fn error(status: u16, why: &str) -> (u16, Value) {
 }
 
 fn phone_error(err: PhoneError) -> (u16, Value) {
+    if let PhoneError::PortInUse(port) = err {
+        let suggested = if port < u16::MAX { port + 1 } else { 4578 };
+        return (
+            409,
+            json!({
+                "error": err.as_message(),
+                "why": "port-in-use",
+                "port": port,
+                "suggestedPort": suggested,
+            }),
+        );
+    }
     let status = match err {
         PhoneError::BadSerial => 400,
         PhoneError::DeviceNotFound => 404,
-        PhoneError::DeviceNotReady => 409,
+        PhoneError::DeviceNotReady | PhoneError::PortInUse(_) => 409,
         PhoneError::AdbMissing => 503,
         PhoneError::Entropy | PhoneError::Adb(_) => 502,
     };

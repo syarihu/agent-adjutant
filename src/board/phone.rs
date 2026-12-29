@@ -11,6 +11,7 @@ use crate::infra::clock::now_secs;
 use crate::infra::random;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -68,6 +69,7 @@ pub enum PhoneError {
     BadSerial,
     DeviceNotFound,
     DeviceNotReady,
+    PortInUse(u16),
     Entropy,
     Adb(AdbError),
 }
@@ -79,6 +81,7 @@ impl PhoneError {
             PhoneError::BadSerial => "invalid device serial",
             PhoneError::DeviceNotFound => "device is not connected",
             PhoneError::DeviceNotReady => "device is not ready (authorize USB/wireless debugging)",
+            PhoneError::PortInUse(_) => "port is already in use by another computer",
             PhoneError::Entropy => "could not generate a random pairing password",
             PhoneError::Adb(e) => e.as_message(),
         }
@@ -87,6 +90,7 @@ impl PhoneError {
 
 struct PairingSession {
     generation: u64,
+    cancel: Arc<AtomicBool>,
     name: String,
     status: PairingStatus,
     qr_payload: Option<String>,
@@ -234,11 +238,19 @@ fn require_ready_device(adb: &Path, serial: &str) -> Result<(), PhoneError> {
     Ok(())
 }
 
-/// Set up `adb -s <serial> reverse tcp:<port> tcp:<port>` and open the board URL on the phone.
+/// Set up `adb -s <serial> reverse --no-rebind tcp:<port> tcp:<port>` (unless this computer's
+/// `reverse --list` already owns that rule) and open the board URL on the phone.
 pub fn connect(state: &PhoneState, port: u16, token: &str, serial: &str) -> Result<(), PhoneError> {
     let adb = state.resolve_adb().ok_or(PhoneError::AdbMissing)?;
     require_ready_device(&adb, serial)?;
-    adb::reverse_add(&adb, serial, port).map_err(PhoneError::Adb)?;
+    // Fail closed if `reverse --list` fails: we must not overwrite a port we cannot verify is ours.
+    let owned = adb::device_has_reverse(&adb, serial, port).map_err(PhoneError::Adb)?;
+    if !owned {
+        adb::reverse_add_no_rebind(&adb, serial, port).map_err(|e| match e {
+            AdbError::PortInUse => PhoneError::PortInUse(port),
+            other => PhoneError::Adb(other),
+        })?;
+    }
     let url = crate::board::board_url(port, token);
     adb::open_url(&adb, serial, &url).map_err(PhoneError::Adb)?;
     Ok(())
@@ -265,12 +277,17 @@ pub fn start_pairing(state: &PhoneState) -> Result<PairingView, PhoneError> {
         .unwrap_or(0)
         .saturating_add(state.pairing_ttl.as_secs());
 
+    let cancel = Arc::new(AtomicBool::new(false));
     let (generation, view) = {
         let mut guard = state.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = guard.session.as_ref() {
+            prev.cancel.store(true, Ordering::SeqCst);
+        }
         guard.next_generation += 1;
         let generation = guard.next_generation;
         let session = PairingSession {
             generation,
+            cancel: Arc::clone(&cancel),
             name: name.clone(),
             status: PairingStatus::Waiting,
             qr_payload: Some(qr_payload),
@@ -288,7 +305,16 @@ pub fn start_pairing(state: &PhoneState) -> Result<PairingView, PhoneError> {
     let spawned = std::thread::Builder::new()
         .name("adj-phone-pair".to_string())
         .spawn(move || {
-            watch_pairing(adb, pairing, generation, name, password, ttl, poll_interval);
+            watch_pairing(
+                adb,
+                pairing,
+                generation,
+                cancel,
+                name,
+                password,
+                ttl,
+                poll_interval,
+            );
         });
     if spawned.is_err() {
         let mut guard = state.pairing.lock().unwrap_or_else(|e| e.into_inner());
@@ -305,9 +331,12 @@ pub fn start_pairing(state: &PhoneState) -> Result<PairingView, PhoneError> {
     Ok(view)
 }
 
-/// Cancel any active pairing session and clear its secrets immediately.
+/// Cancel any active pairing session, signal its watcher command to terminate, and clear secrets.
 pub fn cancel_pairing(state: &PhoneState) {
     let mut guard = state.pairing.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(prev) = guard.session.as_ref() {
+        prev.cancel.store(true, Ordering::SeqCst);
+    }
     guard.next_generation += 1;
     guard.session = None;
 }
@@ -335,10 +364,12 @@ fn finish_pairing(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn watch_pairing(
     adb: PathBuf,
     pairing: Arc<Mutex<PairingInner>>,
     generation: u64,
+    cancel: Arc<AtomicBool>,
     name: String,
     password: String,
     ttl: Duration,
@@ -346,21 +377,34 @@ fn watch_pairing(
 ) {
     let deadline = Instant::now() + ttl;
     while Instant::now() < deadline {
-        if !is_active(&pairing, generation) {
+        if cancel.load(Ordering::SeqCst) || !is_active(&pairing, generation) {
             return;
         }
-        if let Ok(services) = adb::list_mdns_services(&adb)
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let mdns_timeout = remaining.min(adb::CMD_TIMEOUT);
+        if let Ok(services) = adb::list_mdns_services_cancellable(&adb, mdns_timeout, &cancel)
             && let Some(svc) = services.into_iter().find(|s| {
                 s.name == name
                     && (s.service_type == "_adb-tls-pairing._tcp"
                         || s.service_type == "_adb-tls-pairing._tcp.")
             })
         {
-            if !is_active(&pairing, generation) {
+            if cancel.load(Ordering::SeqCst) || !is_active(&pairing, generation) {
                 return;
             }
-            match adb::pair(&adb, &svc.address, &password) {
+            let pair_timeout = deadline
+                .saturating_duration_since(Instant::now())
+                .min(adb::PAIR_TIMEOUT);
+            if pair_timeout.is_zero() {
+                break;
+            }
+            match adb::pair_cancellable(&adb, &svc.address, &password, pair_timeout, &cancel) {
                 Ok(()) => finish_pairing(&pairing, generation, PairingStatus::Paired, None),
+                Err(AdbError::Cancelled) => return,
+                Err(AdbError::Timeout) => break,
                 Err(e) => finish_pairing(
                     &pairing,
                     generation,
@@ -370,7 +414,13 @@ fn watch_pairing(
             }
             return;
         }
-        std::thread::sleep(poll_interval);
+        let sleep_for = deadline
+            .saturating_duration_since(Instant::now())
+            .min(poll_interval);
+        if sleep_for.is_zero() {
+            break;
+        }
+        std::thread::sleep(sleep_for);
     }
     finish_pairing(
         &pairing,
@@ -418,8 +468,8 @@ mod tests {
         let stub = make_stub(
             dir.path(),
             &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_8\\nUSB99\\tunauthorized\\n' ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\nUsbFfs tcp:9000 tcp:9000\\n'\n    fi\n    ;;\nesac\n",
-                log.display()
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_8\\nUSB99\\tunauthorized\\n' ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\nUsbFfs tcp:9000 tcp:9000\\n'\n    fi\n    ;;\nesac\n",
+                adb::shell_quote(&log.display().to_string())
             ),
         );
         let state = PhoneState::with_adb(
@@ -448,12 +498,13 @@ mod tests {
             Err(PhoneError::BadSerial)
         );
 
-        // Ready device connects and disconnects only tcp:4577.
+        // Ready device already owned by this PC reopens without calling reverse --no-rebind.
         connect(&state, 4577, "tok", "192.168.1.5:5555").unwrap();
         disconnect(&state, 4577, "192.168.1.5:5555").unwrap();
 
         let recorded = std::fs::read_to_string(&log).unwrap();
-        assert!(recorded.contains("-s 192.168.1.5:5555 reverse tcp:4577 tcp:4577"));
+        assert!(!recorded.contains("reverse tcp:4577 tcp:4577"));
+        assert!(!recorded.contains("reverse --no-rebind"));
         assert!(recorded.contains("-s 192.168.1.5:5555 reverse --remove tcp:4577"));
         assert!(!recorded.contains("--remove-all"));
         assert!(!recorded.contains("9000"));
@@ -461,15 +512,41 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn pairing_generates_random_payload_pairs_via_mdns_and_clears_secret() {
+    fn connect_refuses_to_overwrite_port_owned_by_another_computer() {
         let dir = tempfile::tempdir().unwrap();
-        let name_file = dir.path().join("name");
+        let log = dir.path().join("args.log");
         let stub = make_stub(
             dir.path(),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in\n  mdns)\n    if [ -f '{}' ]; then\n      NAME=$(cat '{}')\n      printf 'List of discovered mdns services\\n%s\\t_adb-tls-pairing._tcp.\\t192.168.1.9:41111\\n' \"$NAME\"\n    fi\n    ;;\n  pair) printf 'Successfully paired to %s\\n' \"$2\" ;;\nesac\n",
-                name_file.display(),
-                name_file.display()
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_8\\n' ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--no-rebind\" ]; then\n      echo 'adb: error: cannot rebind existing socket' >&2\n      exit 1\n    fi\n    ;;\nesac\n",
+                adb::shell_quote(&log.display().to_string())
+            ),
+        );
+        let state = PhoneState::with_adb(
+            Some(stub),
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+        );
+
+        assert_eq!(
+            connect(&state, 4577, "tok", "192.168.1.5:5555"),
+            Err(PhoneError::PortInUse(4577))
+        );
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert!(recorded.contains("reverse --no-rebind tcp:4577 tcp:4577"));
+        assert!(!recorded.contains("am start"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pairing_generates_random_payload_pairs_via_mdns_and_clears_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let name_file = dir.path().join("name");
+        let quoted_name_file = adb::shell_quote(&name_file.display().to_string());
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in\n  mdns)\n    if [ -f {quoted_name_file} ]; then\n      NAME=$(cat {quoted_name_file})\n      printf 'List of discovered mdns services\\n%s\\t_adb-tls-pairing._tcp.\\t192.168.1.9:41111\\n' \"$NAME\"\n    fi\n    ;;\n  pair) printf 'Successfully paired to %s\\n' \"$2\" ;;\nesac\n"
             ),
         );
         let state = PhoneState::with_adb(

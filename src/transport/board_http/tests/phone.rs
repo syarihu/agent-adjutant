@@ -125,8 +125,8 @@ fn post_connect_disconnect_pair_cancel_work_with_stub_adb() {
     let stub = make_stub(
         dir.path(),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
-            log.display()
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
+            crate::infra::adb::shell_quote(&log.display().to_string())
         ),
     );
     let r = resident(
@@ -191,7 +191,7 @@ fn post_connect_disconnect_pair_cancel_work_with_stub_adb() {
     assert_eq!(status_of(&resp), 200);
 
     let recorded = std::fs::read_to_string(&log).unwrap();
-    assert!(recorded.contains("-s 192.168.1.5:5555 reverse tcp:4577 tcp:4577"));
+    assert!(recorded.contains("-s 192.168.1.5:5555 reverse --list"));
     assert!(recorded.contains("-s 192.168.1.5:5555 reverse --remove tcp:4577"));
     assert!(!recorded.contains("--remove-all"));
 }

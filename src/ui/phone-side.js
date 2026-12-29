@@ -59,13 +59,21 @@ function phoneBoardUrl(port, token) {
 function phoneErrorText(status, body) {
   if (status === 503) return PHONE_NO_ADB;
   if (status === 404) return 'そのスマホは接続されていません。';
+  if (status === 409 && body?.why === 'port-in-use') {
+    const port = Number.isInteger(body.port) ? body.port : 4577;
+    const suggested = Number.isInteger(body.suggestedPort) ? body.suggestedPort : port + 1;
+    return `スマホ側のポート ${port} は別の PC が使っているため上書きしませんでした。この PC のサーバーを別のポートで起動し直してください（例: adj server restart --port ${suggested}）。`;
+  }
   if (status === 409) return 'スマホ側で USB / ワイヤレスデバッグを許可してください。';
   if (status === 400) return 'リクエストの内容が正しくありません。';
   return (body && typeof body.error === 'string' && body.error) ? `失敗しました: ${body.error}` : '操作に失敗しました。';
 }
 
 function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
-  const qrPayload = pairing?.status === 'waiting' && pairingQr?.name === pairing.name ? pairingQr.qrPayload : (pairing?.status === 'waiting' ? pairing.qrPayload : null);
+  const expired = pairing?.status === 'waiting' && pairing.expiresAt > 0 && pairing.expiresAt <= nowSec;
+  const qrPayload = !expired && pairing?.status === 'waiting' && pairingQr?.name === pairing.name && (!(pairingQr.expiresAt > 0) || pairingQr.expiresAt > nowSec)
+    ? pairingQr.qrPayload
+    : (!expired && pairing?.status === 'waiting' ? pairing.qrPayload : null);
   if (pairing && pairing.status === 'waiting' && qrPayload) {
     const left = pairing.expiresAt > nowSec ? Math.max(0, Math.round(pairing.expiresAt - nowSec)) : 0;
     const svg = typeof qrSvg === 'function' ? qrSvg(qrPayload, { label: 'ワイヤレスデバッグのペアリング用QRコード' }) : '';
@@ -78,7 +86,7 @@ function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
   }
   let note = '';
   if (pairing?.status === 'paired') note = '<p class="ph-pair-status ph-ok" role="status">ペアリングが完了しました。下の一覧から開いてください。</p>';
-  else if (pairing?.status === 'expired') note = '<p class="ph-pair-status" role="status">ペアリングがタイムアウトしました。やり直してください。</p>';
+  else if (pairing?.status === 'expired' || expired) note = '<p class="ph-pair-status" role="status">ペアリングがタイムアウトしました。やり直してください。</p>';
   else if (pairing?.status === 'failed') note = `<p class="ph-pair-status ph-err" role="alert">ペアリングに失敗しました${pairing.message ? `（${esc(pairing.message)}）` : ''}。</p>`;
   return `${note}<button type="button" class="ph-btn ph-btn-primary" data-ph-pair-start${busy ? ' disabled' : ''}>QRコードでペアリング</button>`;
 }

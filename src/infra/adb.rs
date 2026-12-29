@@ -11,6 +11,7 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Default timeout for quick `adb` calls (`devices`, `mdns services`, `reverse`, `am start`).
@@ -39,6 +40,8 @@ pub enum AdbError {
     BadSerial,
     BadUrl,
     Timeout,
+    Cancelled,
+    PortInUse,
     Spawn,
     Failed,
 }
@@ -49,6 +52,8 @@ impl AdbError {
             AdbError::BadSerial => "invalid device serial",
             AdbError::BadUrl => "invalid board URL",
             AdbError::Timeout => "adb timed out",
+            AdbError::Cancelled => "adb command cancelled",
+            AdbError::PortInUse => "port is already in use on the phone",
             AdbError::Spawn => "could not start adb",
             AdbError::Failed => "adb command failed",
         }
@@ -166,6 +171,22 @@ pub fn adb_from_env() -> Option<PathBuf> {
 /// Run `adb` with exact argv and a wall-clock timeout, draining stdout/stderr without deadlocking.
 /// Returns stdout as lossy UTF-8 when the process exits with status 0.
 pub fn run_adb(adb: &Path, args: &[&str], timeout: Duration) -> Result<String, AdbError> {
+    run_adb_cancellable(adb, args, timeout, None)
+}
+
+/// Internal output captured only for fixed-keyword inspection (stderr is never returned or logged).
+struct AdbOutput {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_adb_raw(
+    adb: &Path,
+    args: &[&str],
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<AdbOutput, AdbError> {
     let mut child = Command::new(adb)
         .args(args)
         .stdin(Stdio::null())
@@ -178,23 +199,32 @@ pub fn run_adb(adb: &Path, args: &[&str], timeout: Duration) -> Result<String, A
     let mut stderr_pipe = child.stderr.take();
 
     // Drain pipes on helper threads so a chatty `adb` cannot fill the pipe buffer and deadlock.
-    let stdout_handle = std::thread::spawn(move || {
+    // Send results over channels so pipe cleanup cannot hang past the timeout if a grandchild
+    // keeps stdout/stderr open after the child exits.
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut pipe) = stdout_pipe {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = stdout_tx.send(buf);
     });
-    let stderr_handle = std::thread::spawn(move || {
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut pipe) = stderr_pipe {
             let _ = pipe.read_to_end(&mut buf);
         }
-        buf
+        let _ = stderr_tx.send(buf);
     });
 
     let deadline = Instant::now() + timeout;
     let status = loop {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err(AdbError::Cancelled);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) => {
@@ -213,14 +243,36 @@ pub fn run_adb(adb: &Path, args: &[&str], timeout: Duration) -> Result<String, A
         }
     };
 
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let _stderr = stderr_handle.join().unwrap_or_default();
-
     let status = status?;
-    if !status.success() {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let drain_wait = remaining.max(Duration::from_millis(100));
+    let stdout = stdout_rx
+        .recv_timeout(drain_wait)
+        .map_err(|_| AdbError::Timeout)?;
+    let stderr = stderr_rx
+        .recv_timeout(Duration::from_millis(50))
+        .unwrap_or_default();
+
+    Ok(AdbOutput {
+        status,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    })
+}
+
+/// Like [`run_adb`], but kills the child promptly when `cancel` becomes `true`.
+/// Pipe draining is bounded by the remaining timeout so an inherited descriptor cannot block forever.
+pub fn run_adb_cancellable(
+    adb: &Path,
+    args: &[&str],
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String, AdbError> {
+    let out = run_adb_raw(adb, args, timeout, cancel)?;
+    if !out.status.success() {
         return Err(AdbError::Failed);
     }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+    Ok(out.stdout)
 }
 
 /// Parse `adb devices -l` output into device entries.
@@ -298,16 +350,26 @@ pub fn list_devices(adb: &Path) -> Result<Vec<AdbDevice>, AdbError> {
     Ok(parse_devices(&out))
 }
 
-pub fn list_mdns_services(adb: &Path) -> Result<Vec<MdnsService>, AdbError> {
-    let out = run_adb(adb, &["mdns", "services"], CMD_TIMEOUT)?;
+pub fn list_mdns_services_cancellable(
+    adb: &Path,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<MdnsService>, AdbError> {
+    let out = run_adb_cancellable(adb, &["mdns", "services"], timeout, Some(cancel))?;
     Ok(parse_mdns_services(&out))
 }
 
-pub fn pair(adb: &Path, address: &str, password: &str) -> Result<(), AdbError> {
+pub fn pair_cancellable(
+    adb: &Path,
+    address: &str,
+    password: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), AdbError> {
     if !valid_pair_address(address) || password.is_empty() {
         return Err(AdbError::Failed);
     }
-    let out = run_adb(adb, &["pair", address, password], PAIR_TIMEOUT)?;
+    let out = run_adb_cancellable(adb, &["pair", address, password], timeout, Some(cancel))?;
     // `adb pair` can exit 0 on some versions while printing a failure message, so reject
     // outputs that mention failure or error.
     let lower = out.to_ascii_lowercase();
@@ -325,12 +387,30 @@ pub fn device_has_reverse(adb: &Path, serial: &str, port: u16) -> Result<bool, A
     Ok(output_has_reverse(&out, port))
 }
 
-pub fn reverse_add(adb: &Path, serial: &str, port: u16) -> Result<(), AdbError> {
+/// Add `tcp:<port> tcp:<port>` with `--no-rebind` so an existing reverse owned by another
+/// computer is never overwritten.
+pub fn reverse_add_no_rebind(adb: &Path, serial: &str, port: u16) -> Result<(), AdbError> {
     if !valid_serial(serial) {
         return Err(AdbError::BadSerial);
     }
     let spec = format!("tcp:{port}");
-    run_adb(adb, &["-s", serial, "reverse", &spec, &spec], CMD_TIMEOUT)?;
+    let out = run_adb_raw(
+        adb,
+        &["-s", serial, "reverse", "--no-rebind", &spec, &spec],
+        CMD_TIMEOUT,
+        None,
+    )?;
+    if !out.status.success() {
+        let lower = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+        if lower.contains("cannot rebind")
+            || lower.contains("already")
+            || lower.contains("in use")
+            || lower.contains("eaddrinuse")
+        {
+            return Err(AdbError::PortInUse);
+        }
+        return Err(AdbError::Failed);
+    }
     Ok(())
 }
 
@@ -488,8 +568,8 @@ UsbFfs tcp:8080 tcp:3000
         let log = dir.path().join("args.log");
         let stub = dir.path().join("adb");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  mdns) printf 'List of discovered mdns services\\nadjutant-deadbeef\\t_adb-tls-pairing._tcp.\\t192.168.1.5:40000\\n' ;;\n  pair) printf 'Successfully paired to %s\\n' \"$2\" ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
-            log.display()
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  mdns) printf 'List of discovered mdns services\\nadjutant-deadbeef\\t_adb-tls-pairing._tcp.\\t192.168.1.5:40000\\n' ;;\n  pair) printf 'Successfully paired to %s\\n' \"$2\" ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
+            shell_quote(&log.display().to_string())
         );
         std::fs::write(&stub, script).unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -498,7 +578,7 @@ UsbFfs tcp:8080 tcp:3000
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].serial, "192.168.1.5:5555");
         assert!(device_has_reverse(&stub, "192.168.1.5:5555", 4577).unwrap());
-        reverse_add(&stub, "192.168.1.5:5555", 4577).unwrap();
+        reverse_add_no_rebind(&stub, "192.168.1.5:5555", 4577).unwrap();
         open_url(
             &stub,
             "192.168.1.5:5555",
@@ -506,10 +586,17 @@ UsbFfs tcp:8080 tcp:3000
         )
         .unwrap();
         reverse_remove(&stub, "192.168.1.5:5555", 4577).unwrap();
-        pair(&stub, "192.168.1.5:40000", "pw123").unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            list_mdns_services_cancellable(&stub, CMD_TIMEOUT, &cancel)
+                .unwrap()
+                .len(),
+            1
+        );
+        pair_cancellable(&stub, "192.168.1.5:40000", "pw123", PAIR_TIMEOUT, &cancel).unwrap();
 
         let recorded = std::fs::read_to_string(&log).unwrap();
-        assert!(recorded.contains("-s 192.168.1.5:5555 reverse tcp:4577 tcp:4577"));
+        assert!(recorded.contains("-s 192.168.1.5:5555 reverse --no-rebind tcp:4577 tcp:4577"));
         assert!(recorded.contains("-s 192.168.1.5:5555 reverse --remove tcp:4577"));
         assert!(!recorded.contains("--remove-all"));
         assert!(recorded.contains(

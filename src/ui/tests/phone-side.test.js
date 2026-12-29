@@ -80,4 +80,22 @@ test('formats HTTP errors cleanly', () => {
   assert.match(P.phoneErrorText(503, {}), /adb が見つかりません/);
   assert.match(P.phoneErrorText(404, {}), /接続されていません/);
   assert.match(P.phoneErrorText(409, {}), /デバッグを許可/);
+  const portInUse = P.phoneErrorText(409, { why: 'port-in-use', port: 4577, suggestedPort: 4578 });
+  assert.match(portInUse, /別の PC/);
+  assert.match(portInUse, /adj server restart --port 4578/);
+});
+
+test('expires waiting pairing QR independently of overview reads', () => {
+  const html = P.phoneBodyHtml(
+    {
+      adbAvailable: true,
+      port: 4577,
+      devices: [],
+      pairing: { status: 'waiting', name: 'adjutant-1234', qrPayload: null, expiresAt: 1000 },
+    },
+    { pairingQr: { name: 'adjutant-1234', qrPayload: 'WIFI:T:ADB;S:adjutant-1234;P:0123456789abcdef;;', expiresAt: 1000 }, nowSec: 1000 }
+  );
+  assert.doesNotMatch(html, /<svg class="qr-svg"/);
+  assert.match(html, /タイムアウトしました/);
+  assert.match(html, /QRコードでペアリング/);
 });
