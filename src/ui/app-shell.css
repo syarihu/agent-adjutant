@@ -21,6 +21,7 @@
   --app-blur: blur(16px);
   background: transparent;
 }
+[data-shell="app"] #settings-app-name-field { display: none; }
 [data-shell="app"] body { background: var(--app-fill); }
 
 [data-shell="app"] #nav-rail,

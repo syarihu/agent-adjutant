@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::infra::clock::now_secs;
 use crate::infra::http::{self, Request};
 
-use super::assets::{serve_page, vendor_asset};
+use super::assets::{serve_page, serve_pwa_asset, vendor_asset};
 use super::auth::{page_rings, refuse};
 use super::handlers::{
     act_on_hub, act_on_worktree, answer_gate, ask_for_task_read, create_task, fetch_issue,
@@ -46,6 +46,17 @@ pub(super) fn is_page_request(req: &Request) -> bool {
         && matches!(req.path.as_str(), "/" | "/index.html" | "/review")
 }
 
+/// Whether `req` asks for a public, exact-path PWA asset (`manifest.webmanifest`, icons, or
+/// `sw.js`). Browsers fetch these without the token header; they hold no secret or machine state.
+pub(super) fn is_public_pwa_request(req: &Request) -> bool {
+    req.method == "GET"
+        && !crate::infra::ws::is_upgrade(&req.headers)
+        && matches!(
+            req.path.as_str(),
+            "/manifest.webmanifest" | "/icons/icon-192.png" | "/icons/icon-512.png" | "/sw.js"
+        )
+}
+
 pub fn handle(server: &Server, mut stream: TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let Some(req) = http::read_request(&mut reader)? else {
@@ -53,6 +64,10 @@ pub fn handle(server: &Server, mut stream: TcpStream) -> std::io::Result<()> {
     };
     if is_page_request(&req) {
         return serve_page(&mut stream);
+    }
+    if is_public_pwa_request(&req) {
+        let _ = serve_pwa_asset(&req, &mut stream)?;
+        return Ok(());
     }
     if let Some((status, why)) = refuse(&server.token, server.port, &req) {
         return http::json(&mut stream, status, &json!({ "error": why }).to_string());

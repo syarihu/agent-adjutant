@@ -179,17 +179,43 @@ test('only light and dark are kept as a theme; anything else follows the system'
   for (const v of ['system', 'Dark', '', 1, null]) assert.strictEqual(clean(v), undefined);
 });
 
-test('the head script applies the saved theme from the same key core.js writes', () => {
+test('cleanAppName trims, removes control chars, caps at 64 chars, and rejects blanks', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext([
+    cut(core, /^const MAX_APP_NAME_CHARS = .*$/m),
+    cut(core, /^const cleanAppName = [\s\S]*?^};/m),
+  ].join('\n'), ctx);
+  const clean = v => vm.runInContext(`cleanAppName(${JSON.stringify(v)})`, ctx);
+  assert.strictEqual(clean('  Home Mac  '), 'Home Mac');
+  assert.strictEqual(clean('Work\n\tMac'), 'WorkMac');
+  assert.strictEqual(clean('   \n  '), undefined);
+  assert.strictEqual(clean(''), undefined);
+  assert.strictEqual(clean(null), undefined);
+  assert.strictEqual(clean('a'.repeat(100)).length, 64);
+});
+
+test('the head script applies the saved theme and app name from the same key core.js writes', () => {
   const storageKey = cut(core, /^const PREF_KEY = .*$/m).match(/'([^']+)'/)[1];
   const script = read('page-head.html').match(/<script>([\s\S]*?)<\/script>/)[1];
   const apply = stored => {
     const dataset = {};
+    let manifestHref = '/manifest.webmanifest';
+    const manifest = { setAttribute(k, v) { if (k === 'href') manifestHref = v; } };
     vm.runInContext(script, vm.createContext({
-      localStorage: { getItem: k => (k === storageKey ? stored : null) }, document: { documentElement: { dataset } },
+      localStorage: { getItem: k => (k === storageKey ? stored : null) },
+      document: { documentElement: { dataset }, getElementById: id => (id === 'app-manifest' ? manifest : null) },
     }));
-    return dataset.theme;
+    return { theme: dataset.theme, manifestHref };
   };
-  assert.strictEqual(apply('{"theme":"dark"}'), 'dark');
-  assert.strictEqual(apply('{"theme":"light"}'), 'light');
-  for (const stored of [null, '{}', '{"theme":"blue"}', 'not json', 'null']) assert.strictEqual(apply(stored), undefined);
+  assert.deepStrictEqual(apply('{"theme":"dark","appName":"Home Mac"}'), {
+    theme: 'dark',
+    manifestHref: '/manifest.webmanifest?name=Home%20Mac',
+  });
+  assert.deepStrictEqual(apply('{"theme":"light","appName":"adj"}'), {
+    theme: 'light',
+    manifestHref: '/manifest.webmanifest',
+  });
+  for (const stored of [null, '{}', '{"theme":"blue"}', '{"appName":"   "}', 'not json', 'null']) {
+    assert.deepStrictEqual(apply(stored), { theme: undefined, manifestHref: '/manifest.webmanifest' });
+  }
 });

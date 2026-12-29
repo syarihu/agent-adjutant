@@ -174,6 +174,39 @@ const XTERM_CSS: &str = concat!(
     include_str!("../../ui/vendor/xterm/xterm.css"),
 );
 
+const ICON_192_PNG: &[u8] = include_bytes!("../../ui/icons/icon-192.png");
+const ICON_512_PNG: &[u8] = include_bytes!("../../ui/icons/icon-512.png");
+const SW_JS: &str = include_str!("../../ui/pwa/sw.js");
+const DEFAULT_APP_NAME: &str = "adj";
+const MAX_APP_NAME_CHARS: usize = 64;
+
+fn manifest_json(name: &str) -> String {
+    serde_json::json!({
+        "name": name,
+        "short_name": name,
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f9f9fc",
+        "theme_color": "#f9f9fc",
+        "icons": [
+            {
+                "src": "/icons/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any"
+            },
+            {
+                "src": "/icons/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any"
+            }
+        ]
+    })
+    .to_string()
+}
+
 /// Extra headers sent on every response serving `UI_HTML`.
 ///
 /// The page itself carries no secret and is served without a token, so a page on another port of
@@ -192,6 +225,64 @@ pub(super) fn serve_page(out: &mut impl std::io::Write) -> std::io::Result<()> {
         PAGE_HEADERS,
         UI_HTML.as_bytes(),
     )
+}
+
+/// Sanitize a user-supplied app name from the manifest query string.
+/// Never falls back to any machine name, repo name or path.
+pub(super) fn sanitize_app_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_APP_NAME_CHARS)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Serve one of the public, exact-path PWA assets (`manifest.webmanifest`, icons, `sw.js`).
+/// Returns `Ok(false)` when `path` is not one of the exact allowed paths.
+pub(super) fn serve_pwa_asset(
+    req: &crate::infra::http::Request,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<bool> {
+    match req.path.as_str() {
+        "/manifest.webmanifest" => {
+            let name = req
+                .param("name")
+                .and_then(sanitize_app_name)
+                .unwrap_or_else(|| DEFAULT_APP_NAME.to_string());
+            let body = manifest_json(&name);
+            crate::infra::http::respond(
+                out,
+                200,
+                "application/manifest+json; charset=utf-8",
+                body.as_bytes(),
+            )?;
+            Ok(true)
+        }
+        "/icons/icon-192.png" => {
+            crate::infra::http::respond(out, 200, "image/png", ICON_192_PNG)?;
+            Ok(true)
+        }
+        "/icons/icon-512.png" => {
+            crate::infra::http::respond(out, 200, "image/png", ICON_512_PNG)?;
+            Ok(true)
+        }
+        "/sw.js" => {
+            crate::infra::http::respond_with(
+                out,
+                200,
+                "text/javascript; charset=utf-8",
+                &[("Service-Worker-Allowed", "/")],
+                SW_JS.as_bytes(),
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// The scripts and styles the board terminal loads, as `(content type, body)`. A page fetches

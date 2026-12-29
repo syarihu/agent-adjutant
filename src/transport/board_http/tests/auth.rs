@@ -271,3 +271,70 @@ fn the_static_page_is_served_without_a_token_and_cannot_be_framed() {
     assert!(body.contains("id=\"auth-gate\""), "missing auth gate");
     assert!(!body.contains(TOKEN), "token leaked into HTML");
 }
+
+#[test]
+fn only_exact_root_pwa_paths_pass_without_a_token() {
+    for path in [
+        "/manifest.webmanifest",
+        "/icons/icon-192.png",
+        "/icons/icon-512.png",
+        "/sw.js",
+    ] {
+        assert!(
+            super::super::routes::is_public_pwa_request(&request("GET", path, &[])),
+            "{path}"
+        );
+        assert!(
+            !super::super::routes::is_public_pwa_request(&request("POST", path, &[])),
+            "POST {path}"
+        );
+        assert!(
+            !super::super::routes::is_public_pwa_request(&request(
+                "GET",
+                path,
+                &upgrade_headers(Some("http://127.0.0.1:4577")),
+            )),
+            "upgrade {path}"
+        );
+    }
+
+    // Odd spellings, subpaths, case changes, percent-encoding, dot segments, and board-scoped
+    // paths must all stay behind `refuse`.
+    for path in [
+        "/manifest.webmanifest/",
+        "/manifest.webmanifest/extra",
+        "//manifest.webmanifest",
+        "/%6danifest.webmanifest",
+        "/MANIFEST.WEBMANIFEST",
+        "/./manifest.webmanifest",
+        "/icons/../manifest.webmanifest",
+        "/icons/icon-192.png/",
+        "/icons/icon-192.png.bak",
+        "/icons/icon-512.png/",
+        "/icons/icon-512.png.bak",
+        "/icons/other.png",
+        "/icons/%69con-192.png",
+        "/icons/icon-1024.png",
+        "//icons/icon-192.png",
+        "/sw.js/",
+        "/sw.js.map",
+        "/SW.JS",
+        "//sw.js",
+        "/%73w.js",
+        "/./sw.js",
+        "/b/acme-widget-1/manifest.webmanifest",
+        "/b/acme-widget-1/icons/icon-192.png",
+        "/b/acme-widget-1/icons/icon-512.png",
+        "/b/acme-widget-1/sw.js",
+    ] {
+        assert!(
+            !super::super::routes::is_public_pwa_request(&request("GET", path, &[])),
+            "must refuse {path}"
+        );
+        assert_eq!(
+            refuse(TOKEN, PORT, &request("GET", path, &[])).map(|(s, _)| s),
+            Some(403),
+            "unauthenticated {path}"
+        );
+    }
+}

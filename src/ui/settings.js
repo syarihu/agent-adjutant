@@ -89,6 +89,8 @@ const focusSettingsTab = () => settingsEl(`settings-tab-${settingsUi.last}`).foc
 
 function drawSettings() {
   for (const radio of document.querySelectorAll('input[name="settings-theme"]')) radio.checked = radio.value === (prefs.theme || 'system');
+  const appNameInput = settingsEl('settings-app-name');
+  if (appNameInput && document.activeElement !== appNameInput) appNameInput.value = prefs.appName || '';
   drawDisplayDialog();
   drawNotifyDialog();
 }
@@ -198,6 +200,22 @@ function returnSettingsFocus() {
       savePrefs();
       applyTheme();
     });
+  }
+
+  const appNameInput = settingsEl('settings-app-name');
+  if (appNameInput) {
+    const saveAppName = () => {
+      const name = cleanAppName(appNameInput.value);
+      if (name) prefs.appName = name; else delete prefs.appName;
+      savePrefs();
+      applyAppName();
+    };
+    appNameInput.addEventListener('input', () => {
+      if (settingsUi.composing === appNameInput) return;
+      saveAppName();
+    });
+    appNameInput.addEventListener('change', saveAppName);
+    appNameInput.addEventListener('compositionend', saveAppName);
   }
 
   // For the app's menu item (app/src-tauri/src/main.rs). A menu choice must not open a dialog in the middle of an IME conversion.

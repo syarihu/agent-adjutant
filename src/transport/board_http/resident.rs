@@ -8,10 +8,12 @@ use crate::infra::clock::{now_secs, utc_stamp};
 use crate::infra::http::{self, Request};
 use crate::infra::ws;
 
-use super::assets::{serve_page, vendor_asset};
+use super::assets::{serve_page, serve_pwa_asset, vendor_asset};
 use super::auth::{page_rings, refuse};
 use super::notify_poll::{json_with, own_notifier, poll_headers};
-use super::routes::{Route, decode_segment, is_page_request, no_such_route, route};
+use super::routes::{
+    Route, decode_segment, is_page_request, is_public_pwa_request, no_such_route, route,
+};
 use crate::board::Resident;
 use crate::board::review::{CloseRefused, MoveRefused, RequestRefused};
 use crate::board::view::{boards_cached, others, work};
@@ -91,6 +93,10 @@ pub fn handle_resident(resident: &Resident, mut stream: TcpStream) -> std::io::R
     };
     if is_resident_page_request(&req) {
         return serve_page(&mut stream);
+    }
+    if is_public_pwa_request(&req) {
+        let _ = serve_pwa_asset(&req, &mut stream)?;
+        return Ok(());
     }
     if let Some((status, why)) = refuse(&resident.token, resident.port, &req) {
         return http::json(&mut stream, status, &json!({ "error": why }).to_string());

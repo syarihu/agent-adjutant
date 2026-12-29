@@ -4,13 +4,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9f9fc">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111318">
+<link rel="manifest" id="app-manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
 <title>adj</title>
 
-<!-- Before the first paint, so a chosen theme does not flash the system's. The key is core.js's PREF_KEY. -->
+<!-- Before the first paint, so a chosen theme does not flash the system's, and so Chrome sees a custom app name on the manifest link early. The key is core.js's PREF_KEY. -->
 <script>
 try {
-  const theme = JSON.parse(localStorage.getItem('adj-board-split'))?.theme;
+  const saved = JSON.parse(localStorage.getItem('adj-board-split'));
+  const theme = saved?.theme;
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  const appName = typeof saved?.appName === 'string'
+    ? [...saved.appName.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, 64).join('').trim()
+    : '';
+  const manifest = document.getElementById('app-manifest');
+  if (manifest && appName && appName !== 'adj') {
+    manifest.setAttribute('href', `/manifest.webmanifest?name=${encodeURIComponent(appName)}`);
+  }
 } catch {}
 </script>
 

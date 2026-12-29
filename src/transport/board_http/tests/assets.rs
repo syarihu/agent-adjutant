@@ -1,8 +1,124 @@
 //! The terminal assets.
 
-use super::super::assets::vendor_asset;
+use super::super::assets::{sanitize_app_name, serve_pwa_asset, vendor_asset};
 use super::super::routes::Route;
 use super::fixtures::*;
+use crate::infra::http::Request;
+
+fn png_dimensions(bytes: &[u8]) -> (u32, u32) {
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "not a PNG");
+    let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+    let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+    (w, h)
+}
+
+fn raw_get(path: &str, query: Vec<(&str, &str)>) -> Request {
+    Request {
+        method: String::from("GET"),
+        path: path.to_string(),
+        query: query
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        headers: Vec::new(),
+        body: Vec::new(),
+    }
+}
+
+fn split_response(raw: &[u8]) -> (Vec<String>, &[u8]) {
+    let pos = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8(raw[..pos].to_vec()).unwrap();
+    let headers = head.split("\r\n").map(str::to_string).collect();
+    (headers, &raw[pos + 4..])
+}
+
+#[test]
+fn the_manifest_icons_and_service_worker_carry_no_secret_or_machine_info() {
+    // Default manifest
+    let mut out = Vec::new();
+    assert!(serve_pwa_asset(&raw_get("/manifest.webmanifest", vec![]), &mut out).unwrap());
+    let (headers, body) = split_response(&out);
+    assert_eq!(headers[0], "HTTP/1.1 200 OK");
+    assert!(
+        headers
+            .iter()
+            .any(|h| h == "Content-Type: application/manifest+json; charset=utf-8")
+    );
+    assert!(headers.iter().any(|h| h == "Cache-Control: no-store"));
+    assert!(
+        headers
+            .iter()
+            .any(|h| h == "X-Content-Type-Options: nosniff")
+    );
+    let body_text = std::str::from_utf8(body).unwrap();
+    assert!(!body_text.contains(TOKEN), "token leaked into manifest");
+    let manifest: serde_json::Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(manifest["name"], "adj");
+    assert_eq!(manifest["short_name"], "adj");
+    assert_eq!(manifest["start_url"], "/");
+    assert_eq!(manifest["scope"], "/");
+    assert_eq!(manifest["display"], "standalone");
+    let icons = manifest["icons"].as_array().unwrap();
+    assert_eq!(icons.len(), 2);
+    assert_eq!(icons[0]["src"], "/icons/icon-192.png");
+    assert_eq!(icons[0]["sizes"], "192x192");
+    assert_eq!(icons[1]["src"], "/icons/icon-512.png");
+    assert_eq!(icons[1]["sizes"], "512x512");
+
+    // Custom app name via query param is sanitized and escaped.
+    let mut out = Vec::new();
+    assert!(
+        serve_pwa_asset(
+            &raw_get(
+                "/manifest.webmanifest",
+                vec![("name", "  Home\nMac \"1\"  ")]
+            ),
+            &mut out
+        )
+        .unwrap()
+    );
+    let (_, body) = split_response(&out);
+    let manifest: serde_json::Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(manifest["name"], "HomeMac \"1\"");
+    assert_eq!(manifest["short_name"], "HomeMac \"1\"");
+    assert_eq!(manifest["start_url"], "/");
+
+    // Blank / control-only name falls back to the fixed default.
+    assert_eq!(sanitize_app_name("   \n\t  "), None);
+    assert_eq!(
+        sanitize_app_name(&"a".repeat(100)).unwrap().chars().count(),
+        64
+    );
+
+    // Icons
+    for (path, size) in [("/icons/icon-192.png", 192), ("/icons/icon-512.png", 512)] {
+        let mut out = Vec::new();
+        assert!(serve_pwa_asset(&raw_get(path, vec![]), &mut out).unwrap());
+        let (headers, body) = split_response(&out);
+        assert_eq!(headers[0], "HTTP/1.1 200 OK");
+        assert!(headers.iter().any(|h| h == "Content-Type: image/png"));
+        assert_eq!(png_dimensions(body), (size, size), "{path}");
+    }
+
+    // Service worker: offline navigation fallback only, never caches API or HTML.
+    let mut out = Vec::new();
+    assert!(serve_pwa_asset(&raw_get("/sw.js", vec![]), &mut out).unwrap());
+    let (headers, body) = split_response(&out);
+    assert_eq!(headers[0], "HTTP/1.1 200 OK");
+    assert!(headers.iter().any(|h| h == "Service-Worker-Allowed: /"));
+    assert!(headers.iter().any(|h| h == "Cache-Control: no-store"));
+    let sw = std::str::from_utf8(body).unwrap();
+    assert!(sw.contains("event.request.mode !== 'navigate'"));
+    assert!(!sw.contains("caches.open"));
+    assert!(!sw.contains(".put("));
+    assert!(!sw.contains(".add("));
+    assert!(!sw.contains(".addAll("));
+    assert!(!sw.contains(TOKEN));
+
+    // Unknown paths are rejected by serve_pwa_asset.
+    let mut out = Vec::new();
+    assert!(!serve_pwa_asset(&raw_get("/sw.js/", vec![]), &mut out).unwrap());
+}
 
 #[test]
 fn the_terminal_assets_are_only_served_by_the_resident_server() {
