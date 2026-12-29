@@ -126,18 +126,32 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
   const linked = !!own && linkedWorktree(own);
   // The panel's AI 下読み: whether the heading offers to ask for it or to see it.
   taskRead.headMode = task ? taskReadHeadMode(task, taskRead.key === taskReadKey(task) ? taskRead.doc : null, othersNowEst(), prStateOf(task)) : '';
-  const acts = workTermHeadActsHtml({
+  const actsMain = workTermHeadActsHtml({
     task: !!task, ownRead: taskRead.headMode, parent: !!workSelectedParent(sel), hub: !!hub, ide: linked,
     close: linked && own.kind === 'worker' && !!own.present,
     closeWhy: own && restartingNow(own) ? '再起動しています' : '',
     checkpointWait: own && checkpointPending(own) ? checkpointWaitTitle(own) : '',
     ...(own && checkpointPending(own) ? { checkpointWaitLabel: checkpointWaitLabel(own) } : {}),
-  })
+  });
+  // What moves into the ⋯ menu at phone width (≤ 720px), keeping the heading to one line.
+  const lineHtml = `${parts.line}${state}${parts.picked}${task ? ghHeadLinksHtml(task) : ''}`;
+  const hubStatusHtml = hub ? (() => {
+    const hs = hubSessionOf(hub);
+    const [text, cls] = hubStatusOf(hub, hs);
+    return workHubStatusLineHtml(text, cls, hubCountsOf(hub), workHubHandOverHtml(hub));
+  })() : '';
+  const mobileMeta = lineHtml || parts.meta || hubStatusHtml
+    ? `<div class="wk-more-meta" role="group" aria-label="詳細">${lineHtml ? `<div class="wk-hd-line">${lineHtml}</div>` : ''}${hubStatusHtml}${parts.meta ? `<div class="wk-term-sub">${parts.meta}</div>` : ''}</div>`
+    : '';
+  const mobileActsHtml = actsMain.replace(/<button\b/g, '<button role="menuitem" tabindex="-1"');
+  const mobileActs = mobileActsHtml ? `<div class="wk-more-acts">${mobileActsHtml}</div>` : '';
+  const acts = actsMain
     // The ⋯ menu is the last item of the row.
-    + workTermMoreHtml(workTermMoreItems(own));
+    + workTermMoreHtml(workTermMoreItems(own), mobileMeta + mobileActs);
   // The switch between the terminal and the persona chat view, at the right end of the first row (persona-chat-view.js).
   const view = typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '';
-  const top = `<div class="wk-hd-top">${parts.ava}<div class="wk-hd-main">${main}</div>${view ? workTermViewSwitchHtml(view) : ''}</div>`;
+  const back = `<button type="button" class="tool-btn wk-hd-back" data-wk-back aria-label="一覧に戻る" title="一覧に戻る">${qcIcon('arrow_back')}</button>`;
+  const top = `<div class="wk-hd-top">${back}${parts.ava}<div class="wk-hd-main">${main}</div>${view ? workTermViewSwitchHtml(view) : ''}</div>`;
   const second = parts.meta || acts
     ? `<div class="wk-hd-meta"><div class="wk-term-sub">${parts.meta}</div>${acts ? `<span class="wk-hd-acts">${acts}</span>` : ''}</div>`
     : '';

@@ -36,6 +36,7 @@ const todo = {
   items: null,     // what `todoMine` said at the last round
   keys: [],        // what can be selected, as last drawn
   sel: null,       // the selected key (a gate's): the page's, not the address's
+  narrowOpen: false, // at ≤ 720px, whether the selected card is shown instead of the list
   html: { pop: null, list: null, card: null },
   card: null,      // { key, head, body } of the gate drawn on the right
   popOpen: false,
@@ -335,8 +336,9 @@ function todoEmptyCardHtml(items) {
    scrolled to), and the foot only when another gate is selected, so that what is typed in it is never lost. */
 function todoDrawGateCard(el, key, g) {
   // Drawn in the view, selected and read: it is in front of the person (the auto-selected first row, and the one that takes the place of an answered one, count).
+  // On phone width, the card is hidden behind the list until a row is opened (`todo.narrowOpen`).
   const item = todo.items?.read.find(w => w.key === key);
-  if (item && view === 'todo') todoMarkSeen([{ key, since: todoSinceOf(item), kind: 'read' }]);
+  if (item && view === 'todo' && (!isNarrowViewport() || todo.narrowOpen)) todoMarkSeen([{ key, since: todoSinceOf(item), kind: 'read' }]);
   const ctx = todoCtxOf(g);
   // The selected card is the one read: the AI 下読み of its task's PR is asked for it alone, and the card is drawn again when it comes.
   questionReadEnsure(g, ctx.task);
@@ -347,7 +349,8 @@ function todoDrawGateCard(el, key, g) {
   const shown = todo.card?.key === key && el.querySelector('article[data-qc-gate]');
   if (!shown) {
     todo.html.card = null;
-    el.innerHTML = `<article class="qc todo-article" data-qc-gate="${esc(key)}"><header class="qd-head"><div class="qd-head-main">${c.head}</div></header>`
+    const back = `<button type="button" class="tool-btn todo-back" data-todo-back aria-label="一覧に戻る" title="一覧に戻る">${qcIcon('arrow_back')}</button>`;
+    el.innerHTML = `<article class="qc todo-article" data-qc-gate="${esc(key)}"><header class="qd-head">${back}<div class="qd-head-main">${c.head}</div></header>`
       + `<div class="qd-body" tabindex="0" role="region" aria-label="内容">${c.body}</div><footer class="qd-foot">${c.foot}</footer></article>`;
     todo.card = { key, head: c.head, body: c.body };
     return;
@@ -381,7 +384,8 @@ function todoDrawAnsweredCard(el, key) {
   const shown = todo.card?.key === key && el.querySelector('article[data-qc-gate]');
   if (!shown) {
     todo.html.card = null;
-    el.innerHTML = `<article class="qc todo-article" data-qc-gate="${esc(key)}"><header class="qd-head"><div class="qd-head-main">${c.head}</div></header>`
+    const back = `<button type="button" class="tool-btn todo-back" data-todo-back aria-label="一覧に戻る" title="一覧に戻る">${qcIcon('arrow_back')}</button>`;
+    el.innerHTML = `<article class="qc todo-article" data-qc-gate="${esc(key)}"><header class="qd-head">${back}<div class="qd-head-main">${c.head}</div></header>`
       + `<div class="qd-body" tabindex="0" role="region" aria-label="内容">${body}</div><footer class="qd-foot">${foot}</footer></article>`;
     todo.card = { key, head: c.head, body, foot };
     return;
@@ -438,6 +442,10 @@ function todoFollow(force = false) {
   const keys = todoSelectable(items);
   // An answered gate that is still listed stays selected: it is not one of the waiting, which the pick chooses among.
   if (!todoAnsweredHas(todo.sel)) todo.sel = todoPickSelection(todo.sel, todo.keys, keys);
+  if (inView && !todo.sel && todo.narrowOpen) {
+    todo.narrowOpen = false;
+    syncNarrowPane();
+  }
   todo.keys = keys;
   if (inView) {
     if (todo.popOpen) todoPopClose();
@@ -485,6 +493,11 @@ function todoOpen(sel = null) {
 
 function todoSelect(key) {
   todo.sel = key;
+  if (isNarrowViewport() && !todo.narrowOpen) {
+    todo.narrowOpen = true;
+    history.pushState({ adjTodoDetail: true }, '', urlOf());
+  }
+  syncNarrowPane();
   // Choosing an answered card again tries a board whose state could not be read once more.
   const failed = todoIsAnsweredKey(key) ? todo.boards[todoAnsweredFind(key)?._slug] : null;
   if (failed?.error) failed.at = 0;
@@ -599,6 +612,7 @@ function todoPromptClick(b, box) {
 }
 
 function todoClick(e) {
+  if (e.target.closest('[data-todo-back]')) return void mobileBackToList();
   const promptKey = e.target.closest('[data-wk-prompt-key]');
   if (promptKey) return todoPromptClick(promptKey, e.currentTarget);
   const promptTerm = e.target.closest('[data-wk-prompt-terminal]');

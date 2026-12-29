@@ -159,9 +159,10 @@
   height: calc(100% + var(--app-titlebar, 0px));
   padding-top: calc(12px + var(--app-titlebar, 0px));
 }
-/* On a narrow window (a large page zoom) the docked panel floats from the top (shell.css): from below the strip here. */
+/* On a narrow window (a large page zoom) the docked panel floats from the top (shell.css): from below the strip here, and the rail sits at the bottom. */
 @media (max-width: 720px) {
   [data-shell="app"] body:not(.panel-pop) #task-panel { top: var(--app-titlebar, 0px); }
+  [data-shell="app"] #nav-rail { margin-top: 0; height: auto; padding-top: 4px; }
 }
 
 /* The tool window strip and the column its panels open in (side-tools.css): columns like the docked panel, so they take the same veil. A

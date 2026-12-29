@@ -142,14 +142,18 @@ function workTermViewSwitchHtml(view) {
 
 /* The ⋯ button at the right end of the heading's button row and the small menu under it, for a worker's less common operations. `items` are
    { act, icon, label, title, disabled, attrs }: a click on one is heard by work-term-view.js through `data-wk-more-act` (`attrs` is
-   extra attributes, already escaped). No items, no button. The menu starts shut; work-term-view.js opens and closes it. */
-function workTermMoreHtml(items = []) {
-  if (!items.length) return '';
+   extra attributes, already escaped). `mobileHtml` is extra markup shown inside the menu only at ≤ 720px (the heading's meta and actions
+   moved off the single-line mobile heading). No items and no mobileHtml, no button. The menu starts shut; work-term-view.js opens and closes it. */
+function workTermMoreHtml(items = [], mobileHtml = '') {
+  if (!items.length && !mobileHtml) return '';
   const row = it => `<button type="button" class="wk-more-item" role="menuitem" tabindex="-1" data-wk-more-act="${esc(it.act)}"${it.attrs || ''}`
     + `${it.title ? ` title="${esc(it.title)}"` : ''}${it.disabled ? ' disabled' : ''}>${qcIcon(it.icon)}<span>${esc(it.label)}</span></button>`;
-  return '<span class="wk-more">'
+  const extra = mobileHtml ? `<div class="wk-more-mobile">${mobileHtml}</div>` : '';
+  const sep = mobileHtml && items.length ? '<div class="wk-more-sep" role="separator"></div>' : '';
+  const cls = items.length ? 'wk-more' : 'wk-more wk-more-mobile-only';
+  return `<span class="${cls}">`
     + `<button type="button" class="btn-m3-text wk-more-btn" data-wk-more aria-label="ほかの操作" title="ほかの操作" aria-haspopup="menu" aria-expanded="false">${qcIcon('more_horiz')}</button>`
-    + `<div class="wk-more-menu" role="menu" aria-label="ほかの操作" hidden>${items.map(row).join('')}</div></span>`;
+    + `<div class="wk-more-menu" role="menu" aria-label="ほかの操作" hidden>${extra}${sep}${items.map(row).join('')}</div></span>`;
 }
 
 /* A hub's status in one line under its title: the pill the panel's head had, and the counts the 詳細 tab had in its first card.

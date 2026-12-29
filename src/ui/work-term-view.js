@@ -191,11 +191,17 @@ function workTermSession() {
 }
 
 function onWorkTermHeadClick(e) {
+  if (e.target.closest('[data-wk-back]')) return void mobileBackToList();
+  const inMore = !!e.target.closest('.wk-more-menu');
   // 「下読みを見る」 / 「下読みする」: the task's AI 下読み, as a dialog; the second asks for a read too.
   const own = e.target.closest('[data-own-read]');
-  if (own) return own.disabled ? undefined : openOwnReadDialog(own, { ask: own.dataset.ownRead === 'ask' });
+  if (own) {
+    if (inMore) closeWorkMore(false);
+    return own.disabled ? undefined : openOwnReadDialog(own, { ask: own.dataset.ownRead === 'ask' });
+  }
   const b = e.target.closest('[data-wk-term-act]');
   if (!b || b.disabled) return;
+  if (inMore) closeWorkMore(false);
   const act = b.dataset.wkTermAct;
   const s = workTermSession();
   if (act === 'detail') {
@@ -217,11 +223,21 @@ function onWorkTermHeadClick(e) {
   if (act === 'close' && s.kind === 'worker' && linkedWorktree(s)) return runSessionAction('close', s);
 }
 wk('wk-term-head').addEventListener('click', e => withPanelState(() => onWorkTermHeadClick(e)));
+wk('wk-mid-row')?.addEventListener('click', e => {
+  if (e.target.closest('[data-wk-back]')) mobileBackToList();
+});
 
 /* ── the ⋯ menu of a worker's heading ── */
 
 const workMoreEl = () => wk('wk-term-head').querySelector('.wk-more');
-const workMoreItems = () => [...(workMoreEl()?.querySelectorAll('.wk-more-item:not(:disabled)') || [])];
+const workMoreItems = () => {
+  const box = workMoreEl();
+  if (!box) return [];
+  const sel = isNarrowViewport()
+    ? '.wk-more-item:not(:disabled), .wk-more-acts button:not(:disabled)'
+    : '.wk-more-item:not(:disabled)';
+  return [...box.querySelectorAll(sel)];
+};
 
 /* Open, as the repository menu is: the keyboard goes into it only when asked. */
 function openWorkMore({ focus = true } = {}) {

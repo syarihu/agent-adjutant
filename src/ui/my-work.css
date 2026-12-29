@@ -8,10 +8,10 @@
 @media (min-width: 721px) and (max-width: 1024px) {
   body.view-work:not(.panel-pop) #task-panel { max-width: calc(100vw - var(--rail-w) - var(--list-w) - 240px); }
 }
-/* On a phone-width window the list sits above the terminal (shell.css puts it there); the work view gives it more height. */
+/* On a phone-width window work shows one pane at a time (shell.css), so the list fills the full height above the bottom rail. */
 @media (max-width: 720px) {
-  body.view-work #side-list { height: 60vh; }
-  body.view-work #side-list .wk-list { min-height: 220px; }
+  body.view-work #side-list { height: auto; }
+  body.view-work #side-list .wk-list { min-height: 0; }
 }
 /* Hidden by the toggle at the head of the middle (#rail-toggle): only in this view, whose middle has the toggle to bring it back. The rail stays. */
 body.view-work.rail-hidden #side-list { display: none; }

@@ -398,6 +398,7 @@ function workResolveLast(last) {
 function workRestoreSelection() {
   if (!work.restore || !work.doc || view !== 'work') return;
   work.restore = false;
+  if (typeof isNarrowViewport === 'function' && isNarrowViewport()) return;
   if (nav.task || nav.list === 'review' || pendingGate || pendingTask) return;
   const last = workResolveLast(workLastRead(currentOrg()));
   if (last?.parent) return selectWorkParent(last.parent, { replace: true });

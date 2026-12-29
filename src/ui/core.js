@@ -201,6 +201,16 @@ function markRail() {
   if (ask) ask.hidden = on === 'nav-review';
 }
 
+/* Whether the window is phone-width (≤ 720px), where work and TODO show one pane at a time and the rail sits at the bottom. */
+const narrowMedia = typeof matchMedia === 'function' ? matchMedia('(max-width: 720px)') : null;
+const isNarrowViewport = () => !!narrowMedia?.matches;
+function syncNarrowPane() {
+  const inTodo = view === 'todo';
+  const detail = view === 'work' ? !!nav.task : inTodo ? (typeof todo !== 'undefined' && !!todo.narrowOpen && !!todo.sel) : false;
+  document.body.classList.toggle('narrow-detail', isNarrowViewport() && detail);
+}
+if (narrowMedia?.addEventListener) narrowMedia.addEventListener('change', () => syncNarrowPane());
+
 function applyLayout() {
   const boards = document.getElementById('boards');
   if (!boards) return;
@@ -211,6 +221,7 @@ function applyLayout() {
   document.getElementById('list-resize')?.setAttribute('aria-valuenow', String(listW));
   // The class only takes effect in 「いまの仕事」, whose middle has the toggle (my-work.css).
   document.body.classList.toggle('rail-hidden', prefs.railHidden);
+  syncNarrowPane();
   renderRailToggle();
   document.body.style.setProperty('--board-side-w', `${prefs.boardSideWidth}px`);
   document.body.style.setProperty('--board-col-w', `${prefs.boardColWidth}px`);
