@@ -110,6 +110,7 @@ fn the_manifest_icons_and_service_worker_carry_no_secret_or_machine_info() {
     let sw = std::str::from_utf8(body).unwrap();
     assert!(sw.contains("event.request.mode !== 'navigate'"));
     assert!(!sw.contains("caches.open"));
+    assert!(!sw.contains("caches.delete"));
     assert!(!sw.contains(".put("));
     assert!(!sw.contains(".add("));
     assert!(!sw.contains(".addAll("));

@@ -204,18 +204,19 @@ function returnSettingsFocus() {
 
   const appNameInput = settingsEl('settings-app-name');
   if (appNameInput) {
-    const saveAppName = () => {
+    const saveAppName = (syncInput = false) => {
       const name = cleanAppName(appNameInput.value);
       if (name) prefs.appName = name; else delete prefs.appName;
+      if (syncInput && appNameInput.value !== (name || '')) appNameInput.value = name || '';
       savePrefs();
       applyAppName();
     };
     appNameInput.addEventListener('input', () => {
       if (settingsUi.composing === appNameInput) return;
-      saveAppName();
+      saveAppName(false);
     });
-    appNameInput.addEventListener('change', saveAppName);
-    appNameInput.addEventListener('compositionend', saveAppName);
+    appNameInput.addEventListener('change', () => saveAppName(true));
+    appNameInput.addEventListener('compositionend', () => saveAppName(false));
   }
 
   // For the app's menu item (app/src-tauri/src/main.rs). A menu choice must not open a dialog in the middle of an IME conversion.
