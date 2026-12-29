@@ -108,7 +108,7 @@ AppleScript でタブ作成、タイトル設定、入力送信を行います�
 ```json
 "agents": {
   "claude":  { "model": "opus", "workerArgs": ["--append-system-prompt", "Keep planning here."] },
-  "myagent": { "runner": "myagent run {sessionId} {prompt}", "resumeRunner": "myagent resume {sessionId} {prompt}" }
+  "myagent": { "runner": "myagent run {sessionId} {args} {prompt}", "resumeRunner": "myagent resume {sessionId} {args} {prompt}" }
 }
 ```
 
@@ -121,7 +121,7 @@ AppleScript でタブ作成、タイトル設定、入力送信を行います�
 | `hubRunner`、`hubResumeRunner` | hub 用（`hubRunner` がないと hub になれません） |
 | `selfReviewRunner` | 読み取り専用の差分レビューコマンド（`claude` と `agy` は組み込み） |
 | `model` | worker / hub 共通の既定モデル（`--model` と保存済みモデルが優先） |
-| `args`、`workerArgs`、`hubArgs` | 追加引数の配列。要素ごとにシェルクォート（`[]` で継承クリア、`null` でフィールド・エージェント削除） |
+| `args`、`workerArgs`、`hubArgs` | 追加引数の配列。要素ごとにシェルクォート（`[]` で継承クリア、`null` でフィールド・エージェント削除）。Claude 以外のテンプレートには `{args}` が必要（Claude は省略時に `claude` 直後へ挿入） |
 
 `codex` と `agy` の組み込みコマンドは次のとおりです。
 
@@ -156,7 +156,7 @@ AppleScript でタブ作成、タイトル設定、入力送信を行います�
 
 優先順位は役割ごとに次の順で決まります。
 
-1. ボードの設定（`config.json` 隣の `<設定ファイル名>.roles.json` に保存、`config.json` は変更しない）
+1. ボードの設定（`config.json` 隣の `<設定ファイル stem>.roles.json` に保存。例: `config.roles.json`。`config.json` は変更しない）
 2. リポジトリの `roles.<役割>`、なければ従来のキー（`hubRunner`、`agentRunner`、`reviewEngine`）
 3. `defaults`（同じ順序）
 4. 最上位（同じ順序。`reviewEngine` は最上位では読まない）
@@ -185,6 +185,8 @@ AppleScript でタブ作成、タイトル設定、入力送信を行います�
 - 組み込み `agy`: `agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}' --model {model}`（プロンプトは標準入力）
 
 worker とレビュー指定の組み合わせを次の表に示します。
+
+この表は `roles.worker` または `roles.selfReview` を指定している場合の動作です（両方未指定で `reviewEngine: "claude"` のみの場合、`agy` worker ではコマンドではなく自身のサブエージェントを使います）。
 
 | Worker | `auto` | `claude` | `codex` | `agy` | 追加エージェント |
 | --- | --- | --- | --- | --- | --- |
@@ -343,7 +345,7 @@ Stop at を指定せずに作られた新規タスクの既定値を設定しま
 
 `true` のときの動作は次のとおりです。
 
-- 明示設定がない限り `merge` を `"hub"`、`stopAt` を `"none"` にします（優先順位はリポジトリ > `defaults`。リポジトリで `autopilot: false` とした場合は `"person"` / `"plan"` に固定せず、`defaults` の `merge` / `stopAt` へフォールバックします）。
+- `merge` を `"hub"`、`stopAt` を `"none"` に設定します。それぞれの優先順位は、リポジトリ固有の値 → リポジトリの `autopilot`（`true` は `"hub"` / `"none"`、`false` は `defaults` へフォールバック）→ `defaults` の値 → `defaults` の `autopilot`（`true` は `"hub"` / `"none"`）→ `"person"` / `"plan"` の順です。
 - `## Scope` のないバグ報告を起票してキューに入れます（自動着手には `maxWorkers` が必要です）。
 - 未解決の質問がないボード依頼の着手確認を省略します。
 - 進行中のタスクと重なるタスクを保留します（`Waiting for task <key>: overlaps <area>`）。

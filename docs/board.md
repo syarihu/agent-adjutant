@@ -271,7 +271,7 @@ For internal mechanics, see [session handover](internals/session-handover.md).
 - **Open Externally** (`POST /api/sessions/<id>/open`): attach via your native terminal (e.g. `tmux -CC attach`).
 - **Clean Up** (`POST /api/sessions/<id>/cleanup`): remove worktree and branch when clean (`force: true` with directory name if dirty).
 - **Keep** (`POST /api/sessions/<id>/keep`): hide the clean-up prompt for a merged session (`cleanupKeptAt`; returns 404 for unknown session, 400 for a hub, 500 on write error). Starting a worker again in that worktree clears it.
-- **Answer Prompt** (`POST /api/sessions/<id>/prompt`): send option key `1`..`9` to a terminal prompt after verifying its screen fingerprint.
+- **Answer Prompt** (`POST /api/sessions/<id>/prompt`, body `{"id": "<fingerprint>", "key": "<digit>"}`): send option key `1`..`9` to a terminal prompt after verifying its screen fingerprint.
 
 ### Terminal Prompts (Permissions and Choice Lists)
 When Claude Code or `agy` asks a prompt directly in its terminal (and no gate is open):

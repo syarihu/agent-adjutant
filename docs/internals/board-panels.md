@@ -92,6 +92,6 @@ The rule is whole-word-or-nothing; when in doubt, no link is made:
   - A session with no task goes by its phase and never into セルフレビュー.
 - **Stacks**: a card or row in a stack shows a chip with `stacks` and 「N/M」; opening its popover shows top-to-bottom order and closes on Escape, click outside, scroll moving the chip, resize, or focus leaving.
 - **Wait badges**: warn after an hour, alarm after a day.
-- **Terminal prompts** (`POST /api/sessions/<id>/prompt`):
+- **Terminal prompts** (`POST /api/sessions/<id>/prompt`, body `{"id": "<fingerprint>", "key": "<digit>"}`):
   - Checked against the screen fingerprint (`id`) immediately before sending keys; a stale fingerprint returns 409.
   - Returns 200 `{"sent": true}` on success, 400 when key is not an option, prompt cannot be read reliably, or not running in tmux, 404 when session not found.

@@ -90,7 +90,7 @@ If you only set `terminal.spawn`, focus/close/wake now use tmux unless you also 
 ```json
 "agents": {
   "claude":  { "model": "opus", "workerArgs": ["--append-system-prompt", "Keep planning here."] },
-  "myagent": { "runner": "myagent run {sessionId} {prompt}", "resumeRunner": "myagent resume {sessionId} {prompt}" }
+  "myagent": { "runner": "myagent run {sessionId} {args} {prompt}", "resumeRunner": "myagent resume {sessionId} {args} {prompt}" }
 }
 ```
 
@@ -101,7 +101,7 @@ If you only set `terminal.spawn`, focus/close/wake now use tmux unless you also 
 | `hubRunner`, `hubResumeRunner` | Same for hubs (without `hubRunner`, an added agent cannot be a hub). |
 | `selfReviewRunner` | Read-only diff review command (built in for `claude` and `agy`). |
 | `model` | Default model for workers and hubs (overridden by `--model` and saved session model). |
-| `args`, `workerArgs`, `hubArgs` | Extra argument arrays, shell-quoted per element (`[]` clears inherited arrays; `null` clears fields/agents). |
+| `args`, `workerArgs`, `hubArgs` | Extra argument arrays, shell-quoted per element (`[]` clears inherited arrays; `null` clears fields/agents). Non-Claude templates must include `{args}`; Claude templates without `{args}` insert them right after `claude`. |
 
 Built-in commands for non-Claude agents:
 - `codex`: `codex {args} --no-daemon --model {model} --approve-for-me {prompt}` / `codex resume {sessionId} {args} --no-daemon --model {model} --approve-for-me {prompt}`
@@ -129,7 +129,7 @@ Selects a registered agent per role at top level, in `defaults`, or per reposito
 | `selfReview` | `auto`, `claude`, `codex`, `agy`, or an agent with `selfReviewRunner` |
 
 Precedence per role:
-1. Board setting (saved in `<config file name>.roles.json` beside `config.json`, never modifying `config.json`)
+1. Board setting (saved in `<config file stem>.roles.json` beside `config.json`, e.g. `config.roles.json`; never modifies `config.json`)
 2. Repository `roles.<role>`, else legacy key (`hubRunner`, `agentRunner`, `reviewEngine`)
 3. `defaults` (same order)
 4. Top level (same order; `reviewEngine` is not read at top level)
@@ -155,6 +155,8 @@ Fresh start precedence: `--agent` > task record > config. Checkpoint restart pre
 
 - Built-in `claude`: `claude -p --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config --permission-mode dontAsk --no-session-persistence --model {model}` (`--effort` added when `reviewReasoningEffort.claude` is set).
 - Built-in `agy`: `agy --mode auto --disable-slash-commands --settings '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)"]}}' --model {model}` (prompt on stdin).
+
+The table applies when `roles.worker` or `roles.selfReview` is chosen (with `reviewEngine: "claude"` alone on an `agy` worker, it still uses its own sub-agent rather than a command):
 
 | Worker | `auto` | `claude` | `codex` | `agy` | Added agent |
 | --- | --- | --- | --- | --- | --- |
@@ -299,7 +301,7 @@ Failed `verify` that could not be fixed always stops for a person. Tasks handed 
 Set per repository or under `defaults` (default: `false`; unregistered repositories are never on autopilot).
 
 When `true`:
-- Presets `merge` to `"hub"` and `stopAt` to `"none"` unless explicitly set (repository > `defaults`; `autopilot: false` at repository level falls back to `defaults`' `merge` / `stopAt` rather than forcing `"person"` / `"plan"`).
+- Presets `merge` to `"hub"` and `stopAt` to `"none"`. Full precedence for each key: repository's own value; else repository `autopilot` (`true` → `"hub"` / `"none"`, `false` falls back to `defaults`); else `defaults`' value; else `defaults`' `autopilot` (`true` → `"hub"` / `"none"`); else `"person"` / `"plan"`.
 - Files and queues worker bug reports without `## Scope` (needs `maxWorkers` to start queued tasks automatically).
 - Skips the start check for board requests with no open questions.
 - Holds tasks overlapping in-progress work (`Waiting for task <key>: overlaps <area>`).

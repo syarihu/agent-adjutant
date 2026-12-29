@@ -315,7 +315,7 @@ macOS 以外では `Option` を `Alt` に読み替えてください。
 - **外部ターミナルで開く**（`POST /api/sessions/<id>/open`）: ネイティブ端末（例: `tmux -CC attach`）で接続します。
 - **片付ける**（`POST /api/sessions/<id>/cleanup`）: 変更がコミット・push 済みなら worktree とローカルブランチを削除します（未コミット変更があるときはディレクトリ名付きで `force: true` が必要）。
 - **残す**（`POST /api/sessions/<id>/keep`）: マージ済みセッションの片付け確認を隠します（`cleanupKeptAt`）。不明なセッションは 404、hub は 400、書き込み失敗は 500 を返します。その worktree で worker を起動し直すと解除されます。
-- **ターミナル質問への回答**（`POST /api/sessions/<id>/prompt`）: 画面フィンガープリントを確認してから選択肢キー `1`〜`9` を送ります。
+- **ターミナル質問への回答**（`POST /api/sessions/<id>/prompt`、body `{"id": "<fingerprint>", "key": "<digit>"}`）: 画面フィンガープリントを確認してから選択肢キー `1`〜`9` を送ります。
 
 ### ターミナル質問（権限確認・選択肢リスト）
 
