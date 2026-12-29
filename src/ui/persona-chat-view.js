@@ -775,6 +775,7 @@ function pcSetSuggestion(raw) {
     }
   }
   pcSyncComposerHint(box, shell.name);
+  if (showBtn) pcKeepBottomOnResize();
 }
 
 /* Invalidates any in-flight suggestion read and clears the displayed suggestion. */

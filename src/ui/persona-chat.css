@@ -531,6 +531,13 @@ button.pc-x-pop-task {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Keep the jump button and the end of the conversation clear of the floating suggestion button without moving the composer. */
+.pc:has(.pc-suggest:not([hidden])) .pc-jump {
+  bottom: 52px;
+}
+.pc:has(.pc-suggest:not([hidden])) .pc-list {
+  padding-bottom: 52px;
+}
 .pc-notice {
   display: flex;
   align-items: center;
