@@ -23,6 +23,7 @@ function phoneCleanOverview(body) {
           model: typeof d.model === 'string' && d.model.trim() ? d.model.trim() : null,
           wireless: d.wireless === true,
           reversed: d.reversed === true ? true : d.reversed === false ? false : null,
+          reverseState: typeof d.reverseState === 'string' ? d.reverseState : (d.reversed === true ? 'ours' : d.reversed === false ? 'none' : 'unknown'),
         }))
     : [];
   const p = body.pairing && typeof body.pairing === 'object' ? body.pairing : null;
@@ -98,9 +99,14 @@ function phoneDevicesHtml(devices, busy) {
   return `<ul class="ph-devices">${devices.map(d => {
     const title = d.model || d.serial;
     const ready = d.state === 'device';
+    const rs = d.reverseState || (d.reversed === true ? 'ours' : d.reversed === false ? 'none' : 'unknown');
     const tags = [d.wireless ? 'ワイヤレス' : 'USB', phoneStateLabel(d.state)];
-    if (d.reversed === true) tags.push('転送中');
-    else if (d.reversed === null) tags.push('転送状態不明');
+    if (rs === 'ours') tags.push('転送中');
+    else if (rs === 'other') tags.push('別の PC が使用中');
+    else if (rs === 'unverified') tags.push('ポート使用中（未確認）');
+    else if (rs === 'unknown') tags.push('転送状態不明');
+    const connectLabel = rs === 'ours' ? '開き直す' : 'このスマホで開く';
+    const showDisconnect = rs === 'ours' || rs === 'unverified';
     return `<li class="ph-device">`
       + `<div class="ph-device-info">`
       + `<div class="ph-device-name">${esc(title)}</div>`
@@ -108,8 +114,8 @@ function phoneDevicesHtml(devices, busy) {
       + `<div class="ph-device-tags">${tags.map(t => `<span class="ph-tag">${esc(t)}</span>`).join('')}</div>`
       + `</div>`
       + `<div class="ph-device-actions">`
-      + `<button type="button" class="ph-btn ph-btn-primary" data-ph-connect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>${d.reversed === true ? '開き直す' : 'このスマホで開く'}</button>`
-      + (d.reversed === true ? `<button type="button" class="ph-btn" data-ph-disconnect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>切断</button>` : '')
+      + `<button type="button" class="ph-btn ph-btn-primary" data-ph-connect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>${connectLabel}</button>`
+      + (showDisconnect ? `<button type="button" class="ph-btn" data-ph-disconnect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>切断</button>` : '')
       + `</div>`
       + `</li>`;
   }).join('')}</ul>`;

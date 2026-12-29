@@ -335,14 +335,37 @@ pub fn parse_mdns_services(output: &str) -> Vec<MdnsService> {
     services
 }
 
-/// Whether `adb -s <serial> reverse --list` output contains an exact `tcp:<port> tcp:<port>` rule.
-pub fn output_has_reverse(output: &str, port: u16) -> bool {
+/// Ownership status of `tcp:<port>` on the phone, as determined by comparing the 1st column
+/// (the phone-side transport name) of `adb reverse --list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReverseOwner {
+    None,
+    Ours,
+    Other,
+}
+
+/// Find the `(transport, local)` columns of the first `reverse --list` line for remote `tcp:<port>`.
+pub fn parse_reverse_entry(output: &str, port: u16) -> Option<(String, String)> {
     let target = format!("tcp:{port}");
-    output.lines().any(|line| {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        // Format: `<transport-or-serial> <remote> <local>` (e.g. `UsbFfs tcp:4577 tcp:4577`).
-        parts.len() >= 3 && parts[1] == target && parts[2] == target
+    output.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let transport = parts.next()?;
+        let remote = parts.next()?;
+        let local = parts.next()?;
+        (remote == target).then(|| (transport.to_string(), local.to_string()))
     })
+}
+
+/// Determine whether remote `tcp:<port>` in `reverse --list` belongs to `my_transport`.
+pub fn parse_reverse_owner(output: &str, port: u16, my_transport: &str) -> ReverseOwner {
+    let target = format!("tcp:{port}");
+    match parse_reverse_entry(output, port) {
+        None => ReverseOwner::None,
+        Some((transport, local)) if transport == my_transport && local == target => {
+            ReverseOwner::Ours
+        }
+        Some(_) => ReverseOwner::Other,
+    }
 }
 
 pub fn list_devices(adb: &Path) -> Result<Vec<AdbDevice>, AdbError> {
@@ -379,12 +402,61 @@ pub fn pair_cancellable(
     Ok(())
 }
 
-pub fn device_has_reverse(adb: &Path, serial: &str, port: u16) -> Result<bool, AdbError> {
+/// Raw output of `adb -s <serial> reverse --list` for lightweight polling.
+pub fn reverse_list(adb: &Path, serial: &str) -> Result<String, AdbError> {
     if !valid_serial(serial) {
         return Err(AdbError::BadSerial);
     }
-    let out = run_adb(adb, &["-s", serial, "reverse", "--list"], CMD_TIMEOUT)?;
-    Ok(output_has_reverse(&out, port))
+    run_adb(adb, &["-s", serial, "reverse", "--list"], CMD_TIMEOUT)
+}
+
+struct TempReverseGuard<'a> {
+    adb: &'a Path,
+    serial: &'a str,
+    temp_port: u16,
+}
+
+impl Drop for TempReverseGuard<'_> {
+    fn drop(&mut self) {
+        let _ = reverse_remove(self.adb, self.serial, self.temp_port);
+    }
+}
+
+/// Identify this computer's phone-side transport name by temporarily binding `tcp:0 tcp:<port>`,
+/// reading its row in `reverse --list`, and always removing the temporary binding afterwards.
+///
+/// AOSP's `adb reverse --list` returns listeners from all computers attached to the phone, and
+/// `reverse --remove` deletes by port name alone, so callers must verify ownership here before
+/// opening, rebinding, or removing `tcp:<port>`.
+pub fn probe_reverse_owner(
+    adb: &Path,
+    serial: &str,
+    port: u16,
+) -> Result<(String, ReverseOwner), AdbError> {
+    if !valid_serial(serial) {
+        return Err(AdbError::BadSerial);
+    }
+    let local_spec = format!("tcp:{port}");
+    let temp_out = run_adb(
+        adb,
+        &["-s", serial, "reverse", "tcp:0", &local_spec],
+        CMD_TIMEOUT,
+    )?;
+    let temp_port: u16 = temp_out
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&p| p != 0)
+        .ok_or(AdbError::Failed)?;
+    let _guard = TempReverseGuard {
+        adb,
+        serial,
+        temp_port,
+    };
+    let list_out = reverse_list(adb, serial)?;
+    let (my_transport, _) = parse_reverse_entry(&list_out, temp_port).ok_or(AdbError::Failed)?;
+    let owner = parse_reverse_owner(&list_out, port, &my_transport);
+    Ok((my_transport, owner))
 }
 
 /// Add `tcp:<port> tcp:<port>` with `--no-rebind` so an existing reverse owned by another
@@ -528,15 +600,27 @@ adb-R5CT12345-abCDef\t_adb-tls-connect._tcp.\t192.168.0.12:38941
     }
 
     #[test]
-    fn checks_exact_reverse_rule() {
+    fn checks_exact_reverse_rule_and_owner() {
         let raw = "\
-UsbFfs tcp:4577 tcp:4577
+host-45 tcp:4577 tcp:4577
 UsbFfs tcp:8080 tcp:3000
 ";
-        assert!(output_has_reverse(raw, 4577));
-        assert!(!output_has_reverse(raw, 4578));
-        assert!(!output_has_reverse(raw, 8080));
-        assert!(!output_has_reverse(raw, 3000));
+        assert_eq!(
+            parse_reverse_owner(raw, 4577, "host-45"),
+            ReverseOwner::Ours
+        );
+        assert_eq!(
+            parse_reverse_owner(raw, 4577, "host-99"),
+            ReverseOwner::Other
+        );
+        assert_eq!(
+            parse_reverse_owner(raw, 4578, "host-45"),
+            ReverseOwner::None
+        );
+        assert_eq!(
+            parse_reverse_owner(raw, 8080, "UsbFfs"),
+            ReverseOwner::Other
+        );
     }
 
     #[test]
@@ -577,7 +661,11 @@ UsbFfs tcp:8080 tcp:3000
         let devices = list_devices(&stub).unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].serial, "192.168.1.5:5555");
-        assert!(device_has_reverse(&stub, "192.168.1.5:5555", 4577).unwrap());
+        assert!(
+            reverse_list(&stub, "192.168.1.5:5555")
+                .unwrap()
+                .contains("tcp:4577 tcp:4577")
+        );
         reverse_add_no_rebind(&stub, "192.168.1.5:5555", 4577).unwrap();
         open_url(
             &stub,

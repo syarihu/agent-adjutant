@@ -42,10 +42,12 @@ test('escapes device fields and renders connect/disconnect buttons by reverse st
     adbAvailable: true,
     port: 4577,
     devices: [
-      { serial: 's<1>', state: 'device', model: 'Pixel <b>9</b>', wireless: true, reversed: false },
-      { serial: 's2', state: 'device', model: null, wireless: false, reversed: true },
-      { serial: 's3', state: 'unauthorized', model: 'Phone', wireless: false, reversed: false },
-      { serial: 's4', state: 'device', model: 'Unknown', wireless: true, reversed: null },
+      { serial: 's<1>', state: 'device', model: 'Pixel <b>9</b>', wireless: true, reversed: false, reverseState: 'none' },
+      { serial: 's2', state: 'device', model: null, wireless: false, reversed: true, reverseState: 'ours' },
+      { serial: 's3', state: 'unauthorized', model: 'Phone', wireless: false, reversed: false, reverseState: 'none' },
+      { serial: 's4', state: 'device', model: 'Unknown', wireless: true, reversed: null, reverseState: 'unknown' },
+      { serial: 's5', state: 'device', model: 'OtherPC', wireless: true, reversed: false, reverseState: 'other' },
+      { serial: 's6', state: 'device', model: 'Restarted', wireless: true, reversed: null, reverseState: 'unverified' },
     ],
     pairing: null,
   });
@@ -55,8 +57,12 @@ test('escapes device fields and renders connect/disconnect buttons by reverse st
   assert.ok(html.includes('開き直す'));
   assert.ok(html.includes('data-ph-disconnect="s2"'));
   assert.ok(!html.includes('data-ph-disconnect="s&lt;1&gt;"'));
+  assert.ok(!html.includes('data-ph-disconnect="s5"'));
+  assert.ok(html.includes('data-ph-disconnect="s6"'));
   assert.ok(html.includes('未承認'));
   assert.ok(html.includes('転送状態不明'));
+  assert.ok(html.includes('別の PC が使用中'));
+  assert.ok(html.includes('ポート使用中（未確認）'));
 });
 
 test('renders pairing QR SVG and board URL QR SVG when requested', () => {
