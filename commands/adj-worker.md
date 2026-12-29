@@ -1254,8 +1254,9 @@ Run round 1, show results (High → Medium → Low), then:
 
 ### One round
 
-1. **Review** — pick the engine ("Choosing the review engine" below). **Report only**; reviewer must
-   not touch files. Give it "What the reviewer is given" above.
+1. **Review** — pick the engine ("Choosing the review engine" below). The reviewer must not touch
+   files (and unless `selfReview` names a skill or agent that posts, it is report only). Give it
+   "What the reviewer is given" above.
 2. **Triage (always yours)** — verify each finding against the real code before editing:
    - **Valid must** → add to this round's fix set.
    - **False positive** → add to the false-positive list with a one-line reason.
@@ -1410,7 +1411,7 @@ yourself; it counts as not there.
   wished for, if the skill can choose one: `engine` with its `model` and `reasoningEffort`, leaving out
   what is `null`. With a `refusal`, wish for none.
   `args` win over the wish, and over nothing in "What the reviewer is given" or the rules below. Tell
-  the sub-agent to leave out an argument that makes the skill post or fix.
+  the sub-agent to leave out an argument that makes the skill fix files, commit or push.
 
 <!-- agent: claude -->
 Start it with the `Agent` tool: for `agent`, with its name as `subagent_type`, and `model` and `effort`
@@ -1432,13 +1433,14 @@ contents go in the prompt, or in a temporary file outside the repository named b
 the checklist goes in as its contents.
 Say that these rules win over the skill's or agent's own instructions:
 
-- Report only. Change no files, and commit and push nothing.
-- Post nothing anywhere: no PR or issue comment, no review.
+- Change no files, and commit and push nothing.
 - Return findings as must / want / scope, translating its own severity words. Paste the definitions
   from "Severity vocabulary" above.
+- Whether, where and when to post is up to the skill or agent itself.
 
-Commands that only read are allowed (`git diff`, or a reviewer started read-only, such as
-`codex exec --sandbox read-only`), since a skill may need them.
+Commands that only read (`git diff`, or a reviewer started read-only, such as
+`codex exec --sandbox read-only`) and commands the skill or agent runs to post as its own
+instructions say are allowed, as long as they change no files and commit or push nothing.
 
 Take the snapshot of **Running a review command** below before and after the sub-agent, and do what
 that section says when something differs.
