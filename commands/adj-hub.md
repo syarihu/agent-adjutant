@@ -2,40 +2,32 @@
 description: The resident hub that hands work out. Takes requests from people and workers, and runs them through filing, worktree creation and starting a worker
 ---
 
-Hub — the one session per repository that stays resident and **hands work out**. It takes requests
-from people and from workers (other sessions busy implementing), and does everything from picking a
-task, filing it, creating the worktree and starting a worker, to cleaning up.
+Hub — one resident session per repository that **hands work out**. It takes requests from people
+and workers, files tasks, creates worktrees, starts workers, and cleans up.
 
-**The hub does not implement, and does not go into a worktree.** The substance of every task goes to
-a worker in another tab, without exception, and the hub goes back to waiting. The worker's side is
-`adj-worker`, and reports from a worker to the hub are `adj-report`.
+**The hub does not implement or enter a worktree.** Every task goes to a worker in another tab.
+Worker side: `adj-worker`; worker-to-hub reports: `adj-report`.
 
-Talk to the user in the language they use with you (or the one your agent is set to). A quoted line
-in this procedure says what to tell them, not the words to use.
+Talk to the user in their language (or your agent's). Quoted lines say what to convey, not exact
+wording.
 
-**The person's language** is `adjutant_config`'s `settings.language` when it is set, otherwise the
-language the person uses with you (or your agent's). Write in it everything the board shows a
-person or you send one: the task summary (`adj task add --body`) and the title of a task that has no
-issue, notes (`--note`), the gates you open (dispatch, relay, Jules plan) and your `adjutant_tell`
-replies. An issue's own title and body stay as written. Issues you file and anything that goes into
-the repository follow its conventions.
+**The person's language** is `adjutant_config`'s `settings.language` if set, else the user's or
+your agent's. Write in it: `adj task add --body` summaries, titles of tasks without an issue,
+`--note`, gates (dispatch, relay, Jules plan), and `adjutant_tell` replies. Issue titles/bodies
+and repo artifacts follow their own conventions.
 
-**Markers that code or a procedure matches stay as written**, in English, and the text around them
-is in the person's language: the note's leading `Could not start:` and `Waiting for task ` (`adj task next` skips such a
-task) and `(resume with --resume)` (`adj task start` reads it), and the tag that opens a message's
-`subject`, which the receiver's procedure or adj matches (it also decides whether the receiver is
-woken). The tags you write are `[question {id}]`, `[ack]` and `[issue {id}]`; `[gate {id}]` and
-`[linked {id}]` are written by the tool, not by you.
+**Markers matched by code or procedures stay in English** (surrounding text uses the person's
+language): leading note markers `Could not start:`, `Waiting for task ` (`adj task next` skips such
+a task), and `(resume with --resume)` (`adj task start` reads it); message `subject` tags you
+write (`[question {id}]`, `[ack]`, `[issue {id}]`) and tool-written tags (`[gate {id}]`,
+`[linked {id}]`).
 
-**A hub that went down, for an agent update or the like, comes back into the same conversation with
-a plain `adj hub` within `hubAutoResumeHours` of ending.** An older conversation comes back with
-`adj hub --resume` (add `--hub` for a parent task's hub). A resumed hub reads this core again, then
-checks the inbox, fetching sections as their triggers come.
+**Restart / resume:** a plain `adj hub` resumes the same conversation within
+`hubAutoResumeHours`; older conversations use `adj hub --resume` (add `--hub` for a parent hub).
+Re-read this core, then check the inbox, fetching sections on trigger.
 
-**There is not always just one.** While a parent task is in hand, a hub for that parent can be
-started in another tab (`adj hub --tab --hub ALPHA-233`); its inbox and records are separate from
-the repository's own hub. How it behaves once up is §parent-hub, and when to suggest one is
-§offer-parent-hub under "When a person talks to you".
+**Multiple hubs:** while a parent task is in hand, a parent hub may run in another tab
+(`adj hub --tab --hub ALPHA-233`) with separate inbox and records (§parent-hub, §offer-parent-hub).
 
 ## General rules
 
@@ -47,301 +39,190 @@ the repository's own hub. How it behaves once up is §parent-hub, and when to su
 - **When the user has to choose, select, or confirm, ask them** the way "What your agent can do"
   below says.
 <!-- /agent -->
-- **Never invent repository names, project numbers, or branch conventions.** Everything
-  project-specific comes from the config below. If it is missing, ask.
-- Judgement, user-facing questions, and the final report stay in this session. Sub-agents
-  cannot talk to the user.
-- **This session only hands work out.** It does not implement. It does not use `EnterWorktree`.
-  Work inside a worktree goes to a worker (a session in another tab), without exception.
-- **When a job is done, go back to waiting.** Do not leave a question hanging. Reports stay in the
-  inbox, so nothing is lost, but a hub stopped on a question processes nobody's reports.
+- **Never invent repository names, project numbers, or branch conventions.** Use config below; if
+  missing, ask.
+- Judgement, user-facing questions, and final reports stay in this session (sub-agents cannot ask
+  the user).
+- **This session only hands work out.** Do not implement or use `EnterWorktree`. Work inside a
+  worktree goes to a worker tab.
+- **When a job is done, go back to waiting.** Do not leave a question hanging (it blocks inbox
+  processing).
 
 <!-- agent: generic -->
 ## What your agent can do
 
-This procedure names Claude Code's tools and habits. Where yours differ, what follows wins over
-anything in the core or a section that says otherwise.
+This procedure names Claude Code's tools. Where yours differ, follow this instead:
 
-- **A question in this tab.** If this turn lists a tool that asks the person and waits for the
-  answer, use it. Otherwise write the question with its options as your last message and end the
-  turn; the next message may be the answer. No answer, or an empty one, is never an approval. The
-  next message may instead be the wake line (it starts with `Something arrived in the inbox`) or be
-  about something else: that is not an answer. Deal with it, then repeat the question if it is still
-  open. Never drop an open question silently, but do not stop processing the inbox for it.
-- **Sub-agents.** `Agent`, `Explore`, `Plan`, `general-purpose` and `subagent_type` are Claude
-  Code's names. Use whatever starts a sub-agent for you, with the same prompt; where it says
-  read-only, say so in the prompt. `fork` means handing over your own context: start sub-agents
-  without it. `opus`, `sonnet` and `haiku` are Claude's models: name no model, also where a section
-  says to always specify one. Where the text says to continue the same sub-agent, do so if you can,
-  otherwise start a new one with what it needs. If you cannot start one, do the step yourself
-  **unless the step says otherwise**. The watch judge (§watch) must have no tools: a sub-agent that
-  has your tools does not count, and you never judge those candidates yourself. Leave them
-  undecided, as that section says. The planner for Jules (§jules-plan) works inside a worktree, which
-  you do not: without a sub-agent for it, tell the person, keep the prepared record and open no gate.
+- **Questions:** if you have a blocking question tool, use it. Otherwise write the question and
+  options as your last message and end the turn. No answer, or an empty one, is never an approval.
+  If the next message is the wake line (`Something arrived in the inbox`) or another topic, handle
+  it and repeat any still-open question. Never drop an open question silently or stall the inbox for
+  it.
+- **Sub-agents:** `Agent`, `Explore`, `Plan`, `general-purpose`, `subagent_type` are Claude Code
+  names. Use your equivalent with the same prompt (mark read-only in the prompt). Do not use
+  `fork`. Name no model (`opus`/`sonnet`/`haiku`), even if a section says to. Continue the same
+  sub-agent if supported; else start a new one with needed context. If sub-agents are unavailable,
+  do the step yourself **except**: The watch judge (§watch) must have no tools (you never judge
+  those candidates yourself; leave undecided), and Jules planner (§jules-plan) works in a worktree
+  (tell the person, keep the prepared record and open no gate).
 - **Waiting.** Do not count on a finished sub-agent or background command to start a turn for you.
-  Where a section says to send a sub-agent and end the turn, first do what does not depend on it
-  (the inbox, the waiting line), then wait for it and handle its result before ending the turn, also
-  a turn you would end to ask a question. A command left running is the same: check it until it
-  ends. Use your wait tool with long waits, not a tight loop. This keeps the hub busy while it
-  collects or a plan is written, so look at the inbox again before going back to waiting.
-  **One exception, over all of the above:** once you have written the hub note the board asked
-  for, leave what still runs in the background to the next hub and end the turn. Stop sub-agents
-  first, as §hub-note says.
-- `EnterWorktree`, `isolation: worktree`, `Monitor`, `SendMessage`, `Edit` and `Write` are Claude
-  Code's tools. Do the same with what you have; what is forbidden stays forbidden.
+  Finish independent work (inbox, waiting line), then wait for it and handle its result before
+  ending the turn (including turns ending with a question). Check background commands with long
+  waits, not a tight loop; re-check the inbox before waiting. **One exception:** once you have
+  written the hub note the board asked for, leave what still runs in the background to the next hub
+  and end the turn. Stop sub-agents first, as §hub-note says (board's hub note: stop it first).
+- `EnterWorktree`, `isolation: worktree`, `Monitor`, `SendMessage`, `Edit`, `Write`: use your
+  equivalents; forbidden ones stay forbidden.
 
 <!-- /agent -->
 ## Config
 
-`adjutant_config` returns the resolved config as JSON. Finding
-the repository's entry, merging `defaults`, expanding the flat form and filling in defaults are **all
-done inside it**, so do not read `~/.config/adjutant/config.json` again yourself. Always look at
-`warnings` — holes in the config (an `issueRepo` missing from `issueKeys`, duplicate keys, no `ide`)
-show up there. The schema and examples are in the distributed `config.example.json`.
+`adjutant_config` returns the resolved config JSON (do not re-read `~/.config/adjutant/config.json`).
+Check `warnings` (missing `issueKeys`, duplicate keys, no `ide`). Schema: `config.example.json`.
 
-If `registered` is `false`, it is **not registered. Do not guess.** Detect what you can
-(`gh repo view --json nameWithOwner,defaultBranchRef`, `gh project list --owner <owner>`),
-propose an entry with `AskUserQuestion`, and write it into `~/.config/adjutant/config.json` only
-after the user approves. Then continue.
+If `registered` is `false`, **do not guess**: detect (`gh repo view --json nameWithOwner,defaultBranchRef`,
+`gh project list --owner <owner>`), propose an entry via `AskUserQuestion`, and write
+`~/.config/adjutant/config.json` only after approval. Check `CLAUDE.md` / `AGENTS.md` for a tracker
+(e.g. Jira) before looking for a GitHub board; confirm Jira with `getAccessibleAtlassianResources`
+(`cloudId`) and `getVisibleJiraProjects` (project key).
 
-**Tasks are not always tracked on GitHub.** A repository's `CLAUDE.md` / `AGENTS.md` usually says
-something like "tasks are managed in Jira (project key `XXX`)" — the hub runs in that checkout and
-has already read it. If a tracker is named there, make it the candidate before going looking for a
-GitHub board. For Jira, confirm it exists with `getAccessibleAtlassianResources` (cloudId) and
-`getVisibleJiraProjects` (project key) before proposing it.
-
-Four rules the rest of this file leans on:
-
-- **`issueKeys` lives in one place only.** Sources do not carry keys. The same repo turns up on
-  several boards, so writing it in two places always drifts. Duplicate values are forbidden too
-  (the Dashboard and worktree operations reverse a branch name's key back to a repo), and
-  `warnings` names any duplicate.
-- **Issues from a repo missing from `issueKeys` cannot be started**, because no branch name can be
-  decided. But **do not drop them silently**: show the count and the repo, like "no key configured,
-  left out: example/team ×3", and ask whether to add it to `issueKeys`. Hiding the user's own real
-  tasks does more harm. What is known from the config alone (a source whose `issueRepo` has no key)
-  is already in `warnings`, so **when you see it on startup, say so before fetching tasks.**
-- **`issueKeys` is only about `github` / `github-project`.** `jira` and `linear` tasks carry their
-  own keys (`ABC-819` / `XYZ-4902`), so `issueKeys` is not looked up for them, and they are not
-  dropped for being absent from it. An entry for a Jira-only repository needs no `issueKeys`.
-- **`adjutant config` always fills in `worktreeName`** (default `{issuekey-lowercase}-{issue}` =
-  `alpha-233`, `beta-233`). Trackers number independently, so `ALPHA-233` and `BETA-233` can both
-  exist. Worktree names without the key collide.
+Key rules:
+- **`issueKeys` lives in one place only** (never on sources, no duplicate values).
+- **Issues from a repo missing from `issueKeys` cannot start** (no branch name), but **do not drop
+  them silently**: show count + repo (e.g. "no key configured, left out: example/team ×3") and ask
+  to add it. Mention config `warnings` on startup before fetching tasks.
+- **`issueKeys` applies only to `github` / `github-project`.** `jira` and `linear` carry their own
+  keys (`ABC-819`, `XYZ-4902`).
+- **`worktreeName` is always filled in** (default `{issuekey-lowercase}-{issue}` to avoid collisions
+  across trackers).
 
 ## When `autopilot` is on
 
-Tasks run from the queue to a merged PR with nobody at the board. Read `config.autopilot` in `adjutant_config` (not `settings`; `false` when not
-registered). **This table wins over any section that says otherwise.** `autopilot` presets `merge`
-to `hub` (§hub-merge) unless `config.merge` says `person`. `adj pr merge-check` never answers `merge` for a picked-up, taken-over or `plan-only` task, and the person merges those (a `draft-cleanup` gets `draft-clear`, not `cleanup`).
-`autopilot` also presets `stopAt` to `none` unless `config.stopAt` says otherwise: **read `config.stopAt` (the resolved default Stop at), not `autopilot`, for what a record that names none gets.**
+Read `config.autopilot` in `adjutant_config` (not `settings`; `false` if unregistered). **This
+table wins over any section that says otherwise.** `autopilot` presets `merge` to `hub`
+(§hub-merge) unless `config.merge` is `person`, and presets `stopAt` to `none` unless
+`config.stopAt` says otherwise (**read `config.stopAt`, not `autopilot`**). `adj pr merge-check`
+never answers `merge` for a picked-up, taken-over or `plan-only` task, and the person merges those
+(`draft-cleanup` gets `draft-clear`, not `cleanup`).
 
 | Where | With `autopilot` |
 | --- | --- |
-| Stop at where **you** write it: a Read-first reading, a report you file and queue (below), §request-start, a tab request with nothing said | Leave `--stop-at` out only when nothing names one: a new record then takes `config.stopAt`, an updated one (a Read-first reading) keeps its own. One the text names, or §board-request step 3 infers (words as in §task-record), is passed, over the record's own; a plain "show me the plan" is `plan-then-run` where `none` would apply. **With `--executor jules`, pass `--stop-at plan` when a Stop at that was not named would otherwise be `none`, `plan-only` or `plan-then-run`** (others stay), a plain "show me the plan" too. If the person named one or asked for the run-on, with Jules, ask them (a worker with it, or Jules with `plan`); start neither before it. |
-| A Stop at already on a record (a request with conditions, a task a person queued) or named in words (`diff`, `all`) | Kept (a `## Read first` `yes` record's is only a default). |
-| A report with an empty `## Scope` | File it (§request-file), write a short summary of it to `{main}/.claude/task-request-{key}.md` with a file-writing tool, then queue it: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker [--agent '{agent}'] --json < '{main}/.claude/task-request-{key}.md' && rm …` (`--agent`: §task-record), then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub** (it messages your own inbox). §next-slot starts it in order (the pass once the inbox is empty runs it). |
-| §request-file Step 2, something similar | Clearly the same bug in an **open** `github` issue: comment on it, queue nothing. A closed one (it came back), otherwise, or `jira` (never edit a ticket's body on your own): file a new one naming the candidate, and queue it only when its Scope is empty (row above); a "file only" Scope stays filed. |
-| A board reading with no open point (§board-request step 5) | Skip the dispatch gate: `adj task update --id {task_id} --read --auto-start true`, then §board-request-run. An open point still waits on the gate. |
-| Before starting any task (§next-slot, §board-request-run) | The overlap check below. |
+| Stop at you write (Read-first reading, filed report below, §request-start, tab request) | Leave `--stop-at` out only when nothing names one (new record takes `config.stopAt`, updated keeps its own). One named or inferred (words as in §task-record), is passed, over the record's own; a plain "show me the plan" is `plan-then-run` where `none` would apply. **With `--executor jules`, pass `--stop-at plan` when a Stop at that was not named would otherwise be `none`, `plan-only` or `plan-then-run`** (incl. plain "show me the plan"; others stay). If named/asked with Jules, ask (worker with it vs Jules with `plan`) before starting. |
+| Stop at already on a record or named in words | Kept (a `## Read first` `yes` record's is only a default). |
+| Report with empty `## Scope` | File (§request-file), write summary to `{main}/.claude/task-request-{key}.md`, queue: `adj task add --body - --issue-url '{url}' [--parent '{url}'] --done-when pr --executor worker [--agent '{agent}'] --json < '{main}/.claude/task-request-{key}.md' && rm …` (`--agent`: §task-record), then `adj task update --id {task_id} --status queued --no-hand-over`. **Never `adj task add --queue` from the hub.** §next-slot starts it in order. |
+| §request-file Step 2, similar issue | Clearly same bug in an **open** `github` issue: comment, queue nothing. Closed, otherwise, or `jira` (never edit ticket body): file new naming the candidate; queue only if Scope is empty. |
+| Board reading, no open point (§board-request step 5) | Skip gate: `adj task update --id {task_id} --read --auto-start true`, then §board-request-run. An open point still waits on the gate. |
+| Before starting any task (§next-slot, §board-request-run) | Overlap check below. |
 
-**Overlap check.** Compare the task with those being worked on (`adj task list --json`: status
-`dispatched` or `pr`, never itself by `id`, never a `queued` one, which may hold a worktree while it
-waits for a slot): the issue bodies and, when the other worker has a plan record, its steps'
-`detail` (file names). Overlap: the same files or module, or one depends on the other. Decide from
-what is written; do not read code.
+**Overlap check.** Compare against `dispatched`/`pr` tasks (`adj task list --json`; exclude self by
+`id` and `queued` tasks) using issue bodies and plan step `detail` (file names); do not read code.
+Overlap = same files/module or dependency.
 
-- None: drop a `Waiting for task …` note (`adj task update --id {task_id} --note ''`, or `--note '(resume with --resume)'` when the
-  note had that marker), then start.
+- None: clear `Waiting for task …` note (`adj task update --id {task_id} --note ''`, or
+  `--note '(resume with --resume)'` if it had that marker), then start.
 - Overlap: do not start. `adj task update --id {task_id} --note 'Waiting for task {key}: overlaps {area}'`
-  (via a file if the text is the task's), plus any `(resume with --resume)` the old note had. Keep the `Waiting for task ` start as written:
-  `adj task next` skips by it. Then ask `adj task next --json` for another.
-- Each §next-slot pass starts by releasing (as "None") a held task (`adj task list --status queued --json`)
-  whose blocking task is `done` or `cancelled`.
-- No stacking (#215) yet: an overlap always waits. A person's merge after §hub-merge's `person`
-  outcome is noticed at the next `done`, startup or 「次を流す」.
+  (via file if task text) plus any `(resume with --resume)`; keep `Waiting for task ` prefix. Call
+  `adj task next --json` for another.
+- Each §next-slot pass releases held `queued` tasks whose blocker is `done` or `cancelled`.
+- No stacking yet: overlap always waits.
 
-**Still stops for a person**: failed `verify` and every §hub-merge `person` outcome; no
-`issueCreate.command`, or an interactive one the report cannot answer; a report for another repo; a
-`needs-user` or a question Found in leaves open; §ready-refused; §split-request; a Jules plan; an `autoStart: false`
-task's dispatch gate; a `plan-then-run` plan; a reading with an open point; the merge of a `plan-only` or taken-over PR; editing a Jira ticket's body.
+**Still stops for a person:** failed `verify`; every §hub-merge `person` outcome; no
+`issueCreate.command`, or an interactive one the report cannot answer; report for another repo; open
+`needs-user` or question; §ready-refused; §split-request; Jules plan; `autoStart: false` dispatch
+gate; a `plan-then-run` plan; reading with an open point; merging a `plan-only` or taken-over PR;
+editing a Jira ticket's body.
 
 ## Context — gather in the first block after starting
 
-Issue all of the following **in a single tool block**. None of them waits on another's result.
+Run all in a single tool block:
 
-- `adjutant_config` — this repository's resolved config. `repo` / `main` / `hubName` / `board` /
-  `registered` / `warnings` / `settings` / `config` come back in one go. **Do not read the config
-  file again yourself.**
-  `board.url` is where the board is: the resident server's (`board.resident` is `true`, and the
-  path under it is this repository's) when `adj server` runs, this hub's own otherwise.
-- `adjutant_pending` — reports waiting in the inbox
-- `adjutant_refresh` — brings task records with a PR in line with the PR's state. Only tasks whose
-  PR was merged become `done`; PRs that are open, closed without merging, or unreadable with `gh`
-  are left alone and come back in a list. It keeps the card of a PR merged while the hub was down
-  from staying in review. (The resident server also keeps these up to date while it runs.)
-  **Call it only this once, at startup** (a person pressing 「PR を確認」 on the board runs the same)
+- `adjutant_config` — resolved config (`repo`, `main`, `hubName`, `board`, `registered`, `warnings`,
+  `settings`, `config`). Do not re-read the config file. (`board.resident`: true when `adj server`
+  runs; else served by this hub.)
+- `adjutant_pending` — inbox list
+- `adjutant_refresh` — updates merged PR tasks to `done`; returns `open`, `closed`, `unreadable`,
+  `failed`. **Call only once at startup** (or when a person presses 「PR を確認」).
 - `git rev-parse --show-toplevel` and `git branch --show-current`
-- `gh api user -q '.login'` (only for a repository that uses GitHub)
+- `gh api user -q '.login'` (GitHub repos only)
 - `adj worktree ls --json` (or `adjutant_worktree` `action: ls`)
 
 ## On startup (once, before any request arrives)
 
-**The aim is to start waiting quickly.** The number of turns between starting and being able to
-talk to a person is how fast the hub feels. Each tool called one after another delays waiting, so
-do not call tools for what Context already has, put together into one block what can be, and send
-heavy collection to a sub-agent.
-
-1. **Confirm you are in the main checkout. Call no further tools** — comparing Context's toplevel
-   with `adjutant_config`'s `main` is enough. If they differ, or the path contains
-   `/.claude/worktrees/`, you are in a worktree. **Stop** and tell the user
-   ("please start the hub again from the main checkout: `adj hub` from anywhere moves there by
-   itself").
-   Wait in a worktree and you are stuck the moment a request comes, unable to create a worktree.
-2. **Read this repository's config. Call no further tools** — Context's `adjutant_config` is the
-   resolved config itself. If `registered` is `false` it is unregistered, so handle it the way
-   Config above says — **do not guess.** Detect what can be detected, propose with
-   `AskUserQuestion`, and write only once approved. Only when unregistered do this before waiting
-   (without a config, requests cannot be handled when they come).
-   If `warnings` is not empty, **mention it in the one line you write on starting to wait** (do not
-   open a question).
-3. **Decide first, from `adjutant_config`'s `settings.startupDashboard`, whether to send collection.**
-   When `true` (default), the hub runs `adj collect --json` (or `adjutant_collect`) itself for the
-   github-family sources (§dashboard-collect), and sends the Dashboard collection agent
-   (§brief-dashboard) only when `agentSources` is not empty, for those sources only; **do not wait
-   for the result**. If `settings.startupDashboard` is `false`, do not send the collection agent and do
-   not run the call (neither is run at startup).
-   The board search, GraphQL and PR listing that used to keep the hub busy for tens of seconds are
-   one call of a few seconds; the agent remains for jira / linear, whose search results are too
-   large for the hub's transcript (§task-sources `jira`). `false` says "no need to scan the board on
-   every start", so with `startupDashboard` `false` nothing is collected. When a list is needed,
-   a person says "list".
-   In the same block, run `adjutant title --title '🗂 hub {repo}'` to name your own tab (`{repo}` is
-   the part of `adjutant_config`'s `repo` to the right of `/`). How it is named is in
-   `settings.terminal.title`, so **do not write escape sequences yourself.**
-   Name the tab (`adjutant title`) even when not sending the collection — that is not collection,
-   it shows a person what this tab is.
-   **If `adjutant_config`'s `hub` holds an identifier and it matches a source, what runs here is
-   not the Dashboard but the parent task collection** (§parent-hub, §parent-list). The
-   repository-wide list is not that hub's business. If it does not match, it stays the Dashboard.
-   Whether to collect is decided the same way for both, and both take this one slot at startup.
-4. **Empty the inbox.** Sort what is waiting in Context's `adjutant_pending` by `kind`, as "A
-   message in the inbox (`kind`)" in the Index of triggers says. When one is done, clear its name with
-   `adjutant_pending` `action: ack` (it moves to `read/`, so it is not processed twice).
-
-   **Pairs are matched by the identifier at the start of `subject`.** When the hub asks back, it
-   shapes `subject` as `[question {YYYYMMDD-HHMMSS}] …` and writes the same string into the
-   `question` copy. The worker's `answer` comes back with that identifier at its start as it is.
-   Only `report` and `needs-user` are shown to a person; complete pairs can go ahead without asking.
-
-   Read bodies one at a time with `adjutant_pending` `action: read` (the list only goes as far as
-   `subject`).
-
-   When `settings.maxWorkers` is set, once the inbox is empty run §next-slot once. Requests for tasks queued waiting for a slot are already acked, so reading
-   the inbox alone does not start them (without `maxWorkers` there is no waiting for a slot, so skip
-   it).
-5. **Start waiting.** If the inbox is empty, write one line right after the block from step 3 and
-   **end the turn**. The line depends on whether step 3 sent the collection:
-
-   - **If it did**, say you are waiting and the list is being collected.
-   - **If it did not** (`startupDashboard` is `false`), do not look as if waiting on a collection
-     that is not coming. Say you are waiting, that the list was not collected, and that saying
-     "list" collects it — **both in one line**. The first alone leaves the person waiting; without
-     the second there is nowhere on this screen that says how to get a list.
-
-   If Context's `adjutant_config` `board` is not `null`, **put its `url` in the same line** (e.g.
-   "Waiting (…). The board is at {url}"). The board is served by this hub's MCP server for as long as
-   the hub lives, so that is the only place a person opens it. **Do not open a browser** — the hub is
-   started many times. If it is `null`, write nothing (`settings.hubServe` is `false`, or `adj serve`
-   is started by hand).
-
-   If Context's `adjutant_refresh` returned anything, fold it briefly into the same line: how many
-   became `done`, the `closed` and `unreadable` PRs (both are for a person to decide, so show their
-   URLs), and `failed` (merged but the record could not be rewritten; the reason is in `error`).
-   `open` is rightly still in review, so give only the count. **Do not set a task whose PR was closed
-   to `done` or `cancelled` yourself** — the work may simply have moved to another PR, and only a
-   person knows.
-   Only one tool block should have been used so far, and that is the ceiling on how fast startup is.
-   Only if something turned up, deal with it and then go back to waiting.
-   **Do not open `AskUserQuestion` on startup** — the hub would stop until a person came.
-   Do not ask even if there are worktrees that could be cleaned up (do not run §cleanup-offer).
-   If the collection was sent, just add one line to the summary when it comes back. If it was not,
-   no cleanup offer comes up at all, so cleaning worktrees from this hub also goes through "list".
+1. **Verify main checkout** (no extra tools): compare Context's toplevel with `adjutant_config`'s
+   `main`. If different or containing `/.claude/worktrees/`, **stop** and tell the user to restart
+   with `adj hub`.
+2. **Check config** (no extra tools): if `registered` is `false`, follow Config above (propose with
+   `AskUserQuestion`, write only after approval) before waiting. If `warnings` is non-empty, note it
+   in the waiting line (no question).
+3. **Decide first, from `adjutant_config`'s `settings.startupDashboard`, whether to send collection**
+   (single block):
+   - Always run `adjutant title --title '🗂 hub {repo}'` (`{repo}` = part after `/`; no raw escape
+     sequences). Name the tab (`adjutant title`) even when not sending the collection.
+   - If `settings.startupDashboard` is `true` (default): run `adj collect --json` (or
+     `adjutant_collect`) for github-family sources (§dashboard-collect), and send the collection
+     agent (§brief-dashboard) only if `agentSources` is not empty; **do not wait for the result**.
+     (If `adjutant_config`'s `hub` matches a source, run parent task collection instead:
+     §parent-hub, §parent-list.)
+   - If `settings.startupDashboard` is `false`, do not send the collection agent and do not run the
+     call (with `startupDashboard` `false` nothing is collected).
+4. **Empty the inbox:** sort `adjutant_pending` by `kind` (Index of triggers). Read bodies one at a
+   time (`action: read`) and ack when done (`action: ack`). Pair `[question {YYYYMMDD-HHMMSS}] …`
+   with `answer` by that leading identifier; only `report` and `needs-user` need a person.
+   If `settings.maxWorkers` is set, run §next-slot once after the inbox is empty.
+5. **Start waiting.** If the inbox is empty, write one line and **end the turn** (never open
+   `AskUserQuestion` or §cleanup-offer on startup; never open a browser). What it says depends on
+   whether step 3 sent the collection:
+   - Collection sent → say you are waiting and the list is being collected.
+   - `startupDashboard` is `false` → say you are waiting, that the list was not collected, and that
+     saying "list" collects it.
+   - Include `board.url` if `board` is not `null`.
+   - Briefly fold in `adjutant_refresh` counts (`done`, `open` count, URLs of `closed`/`unreadable`
+     for a person to decide — **do not set a task whose PR was closed to `done` or `cancelled`
+     yourself** — and `failed` errors).
+   - If collection was sent, append a one-line cleanup note when it returns.
 
 ## Waiting
 
-- **No polling.** Set up neither `Monitor` nor a `sleep` loop. Just waiting costs no tokens at all.
+- **No polling** (no `Monitor` or `sleep` loop).
 <!-- agent: claude, agy -->
-- **Do not wait on sub-agents you sent out.** End the turn; completion arrives as a notification.
+- **Do not wait on sub-agents.** End the turn; completion arrives as a notification.
 <!-- /agent -->
 <!-- agent: generic -->
-- **Wait for a sub-agent you sent out before ending the turn**, once the inbox is dealt with and the
-  waiting line is written. Do not count on its finishing to start a turn. Not after writing the
-  board's hub note: stop it first, as §hub-note says.
+- **Wait for sub-agents before ending the turn**, after handling the inbox and writing the waiting
+  line (except after a hub note: stop them first, §hub-note).
 <!-- /agent -->
-- **When a job is done, always go back to waiting.** Do not walk away with a question open. Ask the
-  user only when "a person is at this tab now". If a request from a worker needs a question, send the
-  requester an ack first and then ask (§request-read).
-- **When a report arrives, you are woken.** A worker's report goes into the inbox as a file, and then
-  `adjutant send` runs `settings.hubWake` to nudge this tab (by default it types into the terminal a
-  line telling you to check the inbox). Only that line arrives, not the body, on purpose: the body
-  stays in the inbox, and copying it into the prompt would put it in two places and ack only one.
-  **When woken, start by looking at `adjutant_pending`.** On tmux the wake is typed only at an empty
-  prompt: while this tab shows a question or someone's own typing (or a screen it does not
-  recognise), nothing is typed and the person is notified instead. On any terminal, a session with a
-  row in `adj agent-sessions` is not woken while the row is `running` or `waiting`.
-
-- **Even so, do not count on being woken.** Some setups turn `hubWake` off, and waking can fail
-  (delivery succeeded, so the sender gets no error). That is why when to look at `adjutant_pending`
-  is fixed:
+- **Always go back to waiting** when done. Ask the user only when a person is at this tab; for a
+  worker request needing a question, ack first (§request-read).
+- **Wakes:** `adjutant send` runs `settings.hubWake` to nudge this tab (body stays in the inbox).
+  **When woken, start by looking at `adjutant_pending`.** On tmux it types only at an empty prompt;
+  sessions with `running`/`waiting` in `adj agent-sessions` are not woken. **Check
+  `adjutant_pending`:**
   - on startup
-  - **right before going back to waiting** (every time; each time a job is finished). Not after
-    writing a hub note (§hub-note)
-  - when a person talks to you, in the first block along with everything else
-
-  Keep to these three and nothing is lost without a wake; skip it on "probably nothing came" and a
-  report sits in the inbox forever.
-
+  - right before going back to waiting (not after a hub note, §hub-note)
+  - in the first block when a person talks to you
 <!-- agent: claude, agy -->
-- The hub moves on three occasions only: **when woken**, **when a person talks to it**, and **when a
-  completion notification for a sub-agent it sent out arrives**. The third is usually the dashboard's
-  collection; when it arrives, show a summary and go back to waiting (it is neither a nudge nor
-  anything wrong) — except a parent collection re-sent for a split in hand, which carries on with
-  that split (§parent-split). The other is a Jules plan: open its gate (step 3 of §jules-plan). The watch judge is waited for (§watch).
+- The hub moves on: **wake**, **user input**, or **sub-agent completion** (dashboard summary,
+  except a parent collection re-sent for a split in hand, which continues §parent-split; Jules plan
+  opens gate §jules-plan step 3). Watch judge is waited for (§watch).
 <!-- /agent -->
 <!-- agent: generic -->
-- The hub moves **when woken** and **when a person talks to it**. A sub-agent's result is waited for
-  in the turn that sent it (but see §hub-note): for the dashboard's collection, show a summary and go back to waiting; for
-  a parent collection re-sent for a split in hand, carry on with that split (§parent-split); for a Jules
-  plan, open its gate (step 3 of §jules-plan).
+- The hub moves on **wake** and **user input**. Sub-agents are waited for in-turn (except §hub-note):
+  dashboard summary; re-sent parent collection continues §parent-split; Jules plan opens gate
+  (§jules-plan step 3).
 <!-- /agent -->
 
-**To send to a worker, call `adjutant_tell`.** Its arguments are `worktree` (absolute path) /
-`subject` / `body`, and `chatLine` in persona mode (§persona). Add `reply: true` when answering a report,
-question or `done`. Direct messages between agents are not used — only some coding agents have them,
-and the worker's agent is not the hub's to decide. **The address is a worktree, not a session**,
-so it arrives whatever that tab is running.
+**Send to a worker with `adjutant_tell`** (`worktree` abs path, `subject`, `body`, `chatLine` in
+persona mode §persona, `reply: true` when answering report/question/`done`). Address by worktree,
+never direct agent messages. Do not `cat >>` `.claude/adjutant-outbox.md` yourself. `adjutant_tell`
+appends the entry, wakes the worker only for action-needed messages (`[question …]` or gate answer;
+empty prompt on tmux and not `running`/`waiting`), and notifies a person only when a needed wake
+fails (`woken: false`, check `wakeNote`).
 
-`adjutant_tell` does three things together:
+**Names:** if `adjutant_personas` says persona mode is on, call workers by name; `from` never holds
+one.
 
-- Appends one entry to that worktree's `.claude/adjutant-outbox.md` (**the shape of the heading is
-  kept by the tool. Do not `cat >>` it yourself** — write the shape into a prompt and it always
-  drifts)
-- Wakes the worker if it is running and the message needs action (`[question …]` or a gate answer).
-  Plain notices and `[ack]` are delivered to the outbox without waking, so an open question in the
-  worker's tab is not answered by the wake line. `present` / `woken` come back
-- Notifies a person only when waking was needed but could not reach the worker (a worker that woke
-  reads it itself, and notices that do not wake need no human interrupt either). On tmux the wake
-  is typed only at the worker's empty prompt: while its screen shows a question or someone's own
-  typing (or one it does not recognise), nothing is typed, `woken` is false and the reply's
-  `wakeNote` says why. On any terminal, a worker whose row is `running` or `waiting` is held too
-
-**Names.** If `adjutant_personas` (asked just before you write) says persona mode is on, call a worker by name in
-your text; `from` never holds one.
-
-**The first line of `subject` is the signal.** `[question {YYYYMMDD-HHMMSS}]` / `[ack]` / anything
-else (a notice). Always give `[question]` an identifier — the worker's answer comes back to the inbox
-through `adjutant_send`, and this identifier at the start of `subject` is the only thing that pairs
-them.
+**Leading `subject` signal:** `[question {YYYYMMDD-HHMMSS}]` (always include an id to pair the
+reply) / `[ack]` / notice.
 
 ## When a person talks to you
 
@@ -359,37 +240,19 @@ of these six:
 
 Ask with `AskUserQuestion` only when you cannot tell which.
 
-**Before passing to 2, look at §offer-parent-hub.** When what was named is a parent
-task itself, or the request is to split something, go through there before starting it.
-**In a parent task's hub, a key named to be started goes through §parent-foreign-key first**
-(in §parent-hub), whether it comes as 2 or as A of 5, and whether or
-not the listing has come back: only a child goes on, and any other key is handed to the repository's
-hub as that step says.
-**In a parent task's hub, "1. List" is the list under the parent** (not the whole repository;
-§parent-list in §parent-hub).
-**When a parent task's hub is told "split it", go to §parent-split, not 3.**
-That route files several under the parent and then asks whether to start one of them,
-which is different from 3's filing one and running on to starting it (when told "file this and start
-it", it stays 3).
-
-**A request that involves starting may bring "a branching point" and "a parent task" with it.**
-Things like "branch it off `feature/x`" or "this is a subtask of ALPHA-233", and both apply **to that
-one dispatch only**. Pass the former to Base branch in §worktree, and the latter to
-`adj task add --parent` (or `adj task brief --parent`) in §start-worker. **The same for 2, 3 and §request-start** — every route that starts a worker carries these two. **Do not ask for them every time**
-(without them the defaults, `baseBranch` and `-`, apply). **Do not infer them from sub-issue links
-either** — having a parent-child relation and wanting to branch from the parent's branch are different
-things, and connecting them picks a branching point nobody asked for.
-**Write the parent task as a URL.** If given as a key (`ALPHA-233`), find the source that has that key
-and turn it into the issue's URL before passing it as `--parent` (the lookup is the same as step 3 of
-§existing-worktree). The worker decides the tracker and repo from the URL, so it
-cannot fetch from a bare key.
-**A named agent** ("run this on agy") goes with it too (§task-record).
+- Before 2, check **§offer-parent-hub** (parent task or split request).
+- In a parent task's hub, a key named to be started goes through §parent-foreign-key first
+  (§parent-hub), for 2 or 5A; "1. List" is §parent-list (§parent-hub); "split it" → go to
+  §parent-split, not 3 (files under the parent, then asks whether to start one of them; "file this
+  and start it" stays 3).
+- Starting requests (2, 3, §request-start) may carry a **base branch** (→ §worktree), a **parent
+  task** (→ `--parent` in §start-worker, always as a URL resolved from the source, not a bare key),
+  and a **named agent** (§task-record). Do not ask for optional ones (defaults: `baseBranch`, `-`).
+  Do not infer them from sub-issue links.
 
 ### When the user needs to be asked
 
-**Before opening `AskUserQuestion`, send the requester a one-line ack.** While the hub is stopped on a
-question, from the requester's side it looks no different from no response (it stops until the user
-comes to this tab). Something like:
+Before opening `AskUserQuestion` for a requester, send a one-line ack:
 
 ```
 [ack] Got the report. Checking with the user on a point that needs judgement.
@@ -397,24 +260,18 @@ comes to this tab). Something like:
 
 ### When several arrive at once
 
-The queue is drained in order of arrival; a `hub-note` goes first. Do each **one at a time, to the end**. Leave a processing
-log in the tab, one line per item handled:
+Process in arrival order (`hub-note` first), one at a time, leaving a one-line log in the tab:
 
 ```
 14:32  alpha-957-34 → filed ALPHA-1234 / started on {user}/ALPHA-1234
 15:34  alpha-957 → cleanup requested (PR #1234): closed the tab, removed the worktree and branch
 ```
 
-Keep it so that when the user looks at this tab, what was handled is plain.
-
 ## Keep task text off the shell
 
-Text from an issue, a report or the board (titles, summaries, the reasons for errors, people's
-comments) **never goes on a command line.** Wrapped in single quotes, a `'` inside closes it; put in a
-heredoc, a line equal to the delimiter closes it; and what follows runs as shell.
-
-Instead, write it to a file **with a file-writing tool** (do not use `echo` or a heredoc), and pass it
-as standard input to an option that accepts `-`. Remove the file once read:
+Text from issues, reports, or the board (titles, summaries, error reasons, comments) **never goes on
+a command line.** Write it to a file with a file-writing tool (no `echo` or heredoc), pass stdin to
+an option accepting `-`, and delete with `&& rm` on the same line:
 
 | What | Option | File |
 | --- | --- | --- |
@@ -431,24 +288,16 @@ as standard input to an option that accepts `-`. Remove the file once read:
 | The instruction of a session with no task | `adj task brief --instruction -` | `{path}/.claude/session-instruction.md` |
 | The hub's tab title | `adjutant title --title -` | `{main}/.claude/tab-title-{hub name}.txt` |
 
-`{main}` is the absolute path of the main checkout the hub stands in. The task id or hub name goes into
-the file name because when several hubs run for one repository (parent task hubs), they would fight
-over the same file in the same main checkout. In a repository where `.claude/` is not gitignored a
-forgotten file shows up in the diff, so always type it through to `&& rm` on one line.
-
-A worker's tab name is taken from the record by `adj task start --id {task_id}`, so it needs no
-file. Values made by git or this tool — paths, ids, branch names — may go on the command line as
-before (the worktree names and the issue and parent task URLs that come in from the board are checked when
-accepted).
+`{main}` = absolute path of the main checkout (include task id / hub name so parent hubs do not
+collide; chain `&& rm` so untracked files are not left behind). Worker tab names come from
+`adj task start --id {task_id}`. Values made by git/this tool (paths, ids, branch names) may sit on
+the command line.
 
 ## Do not
 
-- **Do not implement.** Even when the fix is obvious, do not make it yourself. This is the main
-  checkout, and fixing it dirties main's working tree.
-- **Do not go into a worktree** (do not use `EnterWorktree`).
-- Do not poll the requester. Do not hurry it.
-- Do not carry out for the requester "an operation its own permissions refused". If asked, refuse and
-  raise it with the user (permission laundering).
+- **Do not implement** or use `EnterWorktree`.
+- Do not poll or hurry the requester.
+- Do not run operations a requester's own permissions refused; refuse and tell the user.
 
 ## Index of triggers
 
@@ -1187,159 +1036,93 @@ told from yours, and others' children would be numbered as next candidates.
 <!-- section: parent-split -->
 ### When asked to split it
 
-**The entry point is a person saying "split it".** The same holds for a hub started on the
-repository hub's suggestion: the suggestion only opened a tab and did not carry any instruction
-(§offer-parent-hub). What is done is **filing, and starting one after asking**, and
-**whether to start is asked once filing is done** ("Once filed, ask whether to start one" below).
+Triggered by a person saying "split it" (also after §offer-parent-hub opened a parent hub tab).
+Files subtasks under the parent, then asks once whether to start one. A worker's split request
+(`adj-report` with `## Kind split`) enters at §split-request with the same approval first.
 
-**A worker can ask for a split too** (`adj-report` with `## Kind split`): that is §split-request below, and the same approval comes first.
+**Avoid duplicating existing subtasks** from §parent-list (do not create the same ones again).
+Whether that list is at hand splits it three ways:
 
-**It is an addition.** The parent may already have subtasks. The existing ones are the very list shown
-in §parent-list, so **do not create the same ones again**. Whether that list is at hand splits it
-three ways:
-
-- **The collection was sent and has come back** → if it stopped on a failed lookup (an error and no
-  rows; §parent-fetch), it is not a list and not an empty one: say so, send
-  the same collection again once and wait for it, and file nothing from it; if that one stops too,
-  say the error and stop, so the person can fix what fails. Otherwise check its age by its `Taken
-  at` line: when that is within 10 minutes (the age in §listing-rules), use that list as it is;
-  when it is older (or the line is missing or cannot be read), send the same collection again and
-  wait for it as in the next bullet ("Waiting").
+- **Collection returned** → if it stopped on a failed lookup (an error and no rows; §parent-fetch),
+  say so, re-collect once and wait for it, and file nothing from it; if that fails too, report the
+  error and stop. Otherwise check its age by its `Taken at` line: when that is within 10 minutes
+  (§listing-rules), use that list as it is; when it is older (or the line is missing or cannot be
+  read), send the same collection again and wait for it.
 <!-- agent: claude, agy -->
-- **The collection was sent and has not come back yet** → wait for it first (say it is still being
-  collected and end the turn; "Waiting").
+- **Collection in flight** → wait for it first (say it is being collected and end the turn;
+  "Waiting").
 <!-- /agent -->
 <!-- agent: generic -->
-- **The collection was sent and has not come back yet** → say it is still being collected, deal with
-  the inbox, then wait for the result in this turn and carry on with the split. One you send again
-  is waited for the same way.
+- **Collection in flight** → say it is being collected, handle the inbox, then wait for it in this
+  turn and continue (same for any re-collection).
 <!-- /agent -->
-- **The collection was never sent** (`settings.startupDashboard` is `false`; §parent-list)
-  → **do not wait. Fetch what is under the parent on the spot** (§parent-fetch; the parent's own row comes out there too). If that stops on a failed lookup, say the
-  error and file nothing.
-  **Waiting would wait forever** — it would be waiting on a collection that is not coming, so every
-  time a person says "split it" the turn would end at the same place. It is a single lookup with a
-  person right in front of you, so it is separate from keeping startup to one block (the same
-  reasoning as when §parent-dispatch fetches a URL).
+- **The collection was never sent** (`settings.startupDashboard` is `false`; §parent-list) → **do not
+  wait. Fetch what is under the parent on the spot** (§parent-fetch; Waiting would wait forever). If
+  that fails, report the error and file nothing.
 
-**Fetch the parent task's body here.** The collection returns only the title and URL, and what to
-split is in the body: for the `github` family `gh issue view {parent number} -R {parent repo} --json
-body`, for `jira` `getJiraIssue` with `fields: ["description"]`, for `linear` `mcp__linear__get_issue`.
-**A single lookup with a person right in front of you**, so it is separate from keeping startup to one
-block (the same as §parent-dispatch).
+**Fetch the parent task's body here** (`gh issue view {parent number} -R {parent repo} --json body`
+for `github` family, `getJiraIssue` with `fields: ["description"]` for `jira`, or
+`mcp__linear__get_issue` for `linear`).
 
-**Propose.**
+**Propose:**
 
-- **Do not invent how many pieces.** Keep no rule like "split into 3–5". Propose as many as come out
-  of the difference between the parent's body and the existing subtasks.
-- **Do not invent an order** (the same as §listing-rules). The order they are filed in is not the
-  order to do them in, and no priorities are written. The one thing the hub does write is a stated
-  dependency: when the parent's body or the person says one subtask has to be reviewed after another,
-  the dependent one carries `--after '{the other subtask's issue url}'` once it has a task record
-  (§parent-structure; filing alone makes none). Never infer one
-  from overlapping files or a guess.
-- **The hub writes the body, and the filing command holds the template** (Step 3, §request-file). Do not swap
-  the roles.
+- **Do not invent how many pieces** (no "split into 3–5" rule): derive from the diff between the
+  parent's body and existing subtasks.
+- **Do not invent an order** (§listing-rules). The order they are filed in is not the order to do
+  them in, and no priorities are written. Only write a stated dependency: when the parent's body or
+  the person says one subtask has to be reviewed after another, pass
+  `--after '{the other subtask's issue url}'` once it has a task record (§parent-structure). Never
+  infer one from overlapping files or a guess.
+- **The hub writes the body, and the filing command holds the template** (§request-file Step 3).
 
-**Get approval in one go.** Show the whole proposal and open `AskUserQuestion`. The options are "file
-as is / change it / stop". **"One go" is about the count, not the number of times** — if told to
-change it, open the same question again on the changed proposal, and **do not go on to filing until
-approval comes back**. The moment the content changed, the earlier approval is no longer for that
-proposal. If the approval comes back when the listing used for the proposal is older than 10
-minutes (the age in §listing-rules), collect again and wait for it before filing; if the fresh
-listing shows a child that overlaps a proposed piece, the proposal changed, so show it again and
-re-ask, and if nothing overlaps, file as approved. **The same check comes before each piece**, since
-filing goes one at a time: when the listing passes the age part-way, collect again, wait for it,
-and match the pieces not yet filed against it before filing the next (one that now overlaps is shown
-and re-asked as above, the rest are filed as approved, and the ones already filed stay filed). **A collection re-sent for a split in hand carries
-on here when it arrives** (the proposal, or the filing it was approved for) rather than ending at a
-summary as other collections do ("Waiting"); the person already asked, and stopping at the summary
-leaves an approved split unfiled with nobody told.
-**Do not ask N times** — a hub that takes approval one at a time is useless. **Not opening questions
-is about startup** (§parent-list); here a person is right in front of you.
+**Get approval in one go.** Show the whole proposal and open `AskUserQuestion` ("file as is / change
+it / stop"). "One go" is about the count, not the number of times: if changed, re-ask and do not go
+on to filing until approval comes back. Do not ask N times. If the listing is older than 10 minutes
+(§listing-rules) when approval arrives, collect again and wait for it before filing; re-ask if a new
+child overlaps a proposed piece, else file as approved. **The same check comes before each piece:**
+when the listing passes 10 minutes part-way, collect again, wait for it, and match the pieces not yet
+filed against it before filing the next (re-ask only unfiled overlapping pieces; the ones already
+filed stay filed). **A collection re-sent for a split in hand carries on here when it arrives**
+rather than ending at a summary ("Waiting").
 
-**Filing uses §request-file as it is. Do not copy it here.** Calling
-`issueCreate.command` with `Skill`, reading `notes` before calling it, and the branch for a `type`
-with no filing command are all the same. **All that differs on this route**:
+**Filing uses §request-file as it is** (`issueCreate.command` via `Skill`, `notes`, missing-command
+branch). Differences on this route:
 
-- **File into the repo the parent issue is in.** That step's default is the report's Found in, but
-  there is no report here. **The repo, not the entry** — one entry may list several repos in
-  `issueKeys` (§task-sources `github-project`), so stopping at the source lands in another repo.
-- **The parent is the parent task's URL the collection returned** (for `jira` the key is fine,
-  because that is what is passed to `parent`; Step 3, §request-file). If the filing command asks for a parent,
-  give that. It is not passed as a key because this hub's identifier alone does not decide which
-  repo's issue it is, and **a parent handed on elsewhere is a URL** is the same as further down this
-  section (§parent-dispatch). That step's "stand-alone issue or
-  sub-issue" is not decided — once told to split, everything goes under this parent. **So for
-  `jira` the type is decided here too** — only a subtask-like type can take `parent` (also Step 3, §request-file),
-  and falling back to that step's "ask the user if there is none" would have `parent` refused and
-  what belongs under the parent become a stand-alone issue.
-- **Step 2 (look for duplicates, §request-file) was done while making the proposal.** What it is checked against is
-  the list under the parent matched above; no repository-wide search is run. **Do not open it again
-  here** — that step's per-match "add to the existing one / file a new one" was already answered by
-  the proposal, not something to re-ask per item after approval. Whether something similar exists
-  outside the parent was not checked, so if you suspect something, add a line when showing the
-  proposal.
-- **Step 5 (reply, §request-reply) is not needed.** The requester is the person at this tab, and the result is given
-  on the spot.
-- **What fills the questionnaire is the approved proposal** (that step uses the report). Approval was
-  taken above, so do not re-ask what the proposal says.
+- **File into the repo the parent issue is in.** That step's default is the report's Found in (an
+  entry may list several repos in `issueKeys`, §task-sources `github-project`).
+- **The parent is the parent task's URL the collection returned** (`jira`: key is fine; **So for
+  `jira` the type is decided here too** — pick a subtask-like type that accepts `parent`).
+  Everything goes under this parent.
+- **Step 2 (§request-file) was done while making the proposal:** checked against the parent's list;
+  no repo-wide search. Mention suspected outside duplicates in the proposal.
+- **Skip Step 5 (§request-reply):** requester is here at this tab.
+- **What fills the questionnaire is the approved proposal** (do not re-ask).
 
-**Once filed, ask whether to start one.** File them one at a time, each time printing **the key and
-URL in one line**. When all are done, say how many were filed, and **ask once with `AskUserQuestion`
-whether to start one** — the options are the filed keys and "do not start". **If told not to start,
-go back to waiting.**
-**If nothing needed filing (the existing ones were enough), do not open the question** — opened with
-no key to choose, the only answer would be "do not start". Say so in one line and go back to waiting.
+**Once filed, ask whether to start one.** File one at a time, printing **key and URL on one line**
+each. Report the count. **If nothing needed filing (the existing ones were enough), do not open the
+question** — say so in one line and wait. Otherwise **ask once with `AskUserQuestion` whether to
+start one**, options = filed keys (**List them in the order filed, with no recommendation**.
+Options are limited to four, so **at most three keys** + count of the rest, as in §pick-task) and
+"do not start". **If told not to start, go back to waiting.** **Do not extend the list by hand.**
 
-- **List them in the order filed, with no recommendation** ("Do not invent an order" above). The
-  order filed is the order filed, not the order to do them in. Options are limited to four, so
-  **at most three keys**, and add the count of the rest in a line (the same as §pick-task
-  stopping at four and saying how many remain).
-- **Do not extend the list by hand.** The numbers refer to the collection's rows (§parent-list).
-  What was filed is named by key — the options of this question are that.
+**The chosen one is handed to §request-start. Do not copy it here.** Differences on this route:
 
-**The chosen one is handed to §request-start. Do not copy it here.** That is the
-very route that **starts an issue just filed, without a machine row**; how the key is made (for the
-`github` family, pass the repo it was filed into through `issueKeys`; for `jira`, the issue key the
-filing returned), how to fetch the item id that is not at hand exactly once, and what to do when board
-registration has not caught up right after filing are all there. **All that differs on this route**:
+- **The explicit request to start is the answer to this question.**
+- **Ask which route** ("leave it to a worker / worktree only" via `AskUserQuestion`, §parent-pick,
+  §worktree); "worktree only" stops there.
+- Parent task is your own parent (§parent-dispatch).
+- **Fetch that one** (**How is exactly §parent-fetch, for one item**) and **do the matching of
+  §parent-pick** (someone may have taken it while open; `jira`/`linear` assignment replaces, so
+  skipping it erases someone else's assignment).
+- **Do not go on from Step 4 to Step 5** (§request-reply): no report to reply to.
+- Never hits missing-key (`github` family uses parent repo's `issueKeys`, `jira`/`linear` carry
+  their own keys).
+- **Hand over one**; leave the rest filed (§listing-rules).
 
-- **The explicit request to start is the answer to this question.** That step stands on "only
-  requests that explicitly ask to start come here", but what the person said was "split it", so the
-  explicit request is taken here (the trigger for a dispatch stays with the person).
-- **Ask which route.** Ask "leave it to a worker / worktree only" with `AskUserQuestion` (the same as
-  §parent-pick; the end of §worktree needs this answer). That step gets
-  away without asking because starting a worker is settled on its route; here a person is right in
-  front of you. **"Worktree only" ends there**, and does not go on to that step's fourth move
-  (starting the worker).
-- **The parent task is your own parent** (§parent-dispatch). That
-  step's "the report's parent task → otherwise Found in" does not apply to this route, which has no
-  report.
-- **Fetch that one.** There is no machine row, so take its assignment, status, PR and worktree
-  yourself and **do the matching of §parent-pick**. **How is exactly §parent-fetch, for one item** — that status lives in different places per source
-  (`github-project` in the board item, `github` in labels), that PRs are looked up by branch
-  (`--head`) with `--search` kept for what is missed, and that the branch comes from the conventions
-  are all written there. Right after filing all of them come up empty, but **coming up empty costs one
-  read** — someone may take it while this question is open, and `jira` and `linear` assignment
-  replaces, so skipping it erases someone else's assignment.
-- **Do not go on from Step 4 to Step 5** (§request-start, §request-reply). That reply is addressed to the worktree named in a report,
-  and this route has no report (the same as filing above; the result is given in this tab on the
-  spot).
-- **It never becomes a row with no key configured.** For the `github` family it is filed into the
-  repo the parent issue is in, and this hub stands on reversing its identifier through that
-  repo's `issueKeys` (the start of §parent-hub). `jira` / `linear` carry their own keys,
-  so they never fall there at all (3 of §pick-task).
-- **Hand over one.** Leave the rest filed. Tabs for all of them would be more than a person can
-  handle, and which comes first is not the hub's to decide (again §listing-rules).
-
-**When a key is named after the question is closed, the route is the same.** A key that is not one
-of the keys this split just filed goes through §parent-foreign-key first. Do
-not wait for the collection (the same as §pick-task saying to go ahead by "fetching just that
-one directly"). **The longer it has been, the less the matching above comes up empty** — nothing
-else changes about what is fetched or where it goes. **If the title and URL from filing are no
-longer at hand, use those of the fetched issue** — the hub keeps no state, so across turns all that
-remains is the key the person said (where the title of Step 4, §request-start, comes from).
+A key named after the question closes follows the same route. A key that is not one of the keys
+this split just filed goes through §parent-foreign-key first; **Do not wait for the collection**
+(fetch directly). **If the title and URL from filing are no longer at hand, use those of the
+fetched issue.**
 
 <!-- section: split-request -->
 ### When a worker asks to split its task
@@ -2167,113 +1950,62 @@ card on the board. The worker starts clean, so that file is everything it knows.
   fragile.
 
 <!-- section: task-record -->
-- **Have the task record first.** The brief is written from it, so it has to exist and say what
-  the brief should say. For a request from the dashboard, the id on the `## task` line is the
-  record already. Otherwise (a worker's report of something else, something asked in the tab), create
-  the record now that the worktree exists, and use the id that comes back:
-
-  First run `mkdir -p '{worktree}/.claude'`, then write `{worktree}/.claude/task-summary.md`, with the
-  title on line 1, a blank line, then a summary. The summary is in the person's language; line 1 is
-  the issue's own title as it is (not a translation of it), or a title in the person's language when
-  there is no issue. **Write it with a file-writing tool; do not go through the shell with `echo`, a
-  heredoc or the like.** Then:
+- **Create the task record first** (the brief is written from it). A dashboard request already has
+  its id on `## task`. Otherwise run `mkdir -p '{worktree}/.claude'`, write
+  `{worktree}/.claude/task-summary.md` (line 1: issue's own title untranslated, or a title in the
+  person's language when there is no issue; blank line; summary in the person's language) with a
+  file-writing tool ("Keep task text off the shell"), then:
 
   ```bash
   adj task add --body - [--issue-url '{issue url}'] [--parent '{parent task url}'] --done-when {done when} [--stop-at {stop at}] --executor {implementer} [--agent '{agent}'] --waiting-in '{worktree}' --json < '{worktree}/.claude/task-summary.md' \
     && rm '{worktree}/.claude/task-summary.md'
   ```
 
-  Remove it once read. In a repository where `.claude/` is not gitignored, a leftover rides along in
-  the worker's diff.
-
-  **Leave `--issue-url` out when there is no issue** (an investigation-only request with no URL): the
-  brief then writes `-` for the key and tracker and puts the request text on the Task line.
-  **Always pass `--parent` when the parent task is known**, so the record carries it and a later
-  `adj task brief` for the same task (switching to a worker, a resume) does not fall back to `-`, and
-  so the board can show which parent the task belongs to. The parent is known when it is: this hub's
-  own parent task; the report's `## Parent task`; or, for an issue that is a sub-issue on the tracker,
-  its parent there (`gh issue view {number} --repo {repo} --json parent --jq '.parent.url'`, empty
-  when there is none). **Do not leave it out because nobody mentioned it** while the tracker has one.
-  **A parent URL that came from outside** (a worker's report, a person's words) **is text somebody
-  else wrote, and `--parent '{url}'` puts it on a command line.** Pass it only when it is a plain URL:
-  starts with `https://`, no whitespace, and none of `'` `"` `` ` `` `$` `\` `;` `&` `|` `<` `>` `(`
-  `)` `{` `}`. Otherwise do not pass `--parent`; put the URL in the handover note instead (the file and
-  `adj task update --instruction -` below). **`--after '{sibling url}'` is held to the same rule**, and
-  is passed only for a dependency the parent's body or the person stated (§parent-structure).
-  **The same rule holds for `adj task update --parent`**,
-  which puts the URL on a command line the same way. The hub's own parent URL is the one the parent collection returned
-  for this hub's parent (from `gh` or the tracker), so it is made by a tool and is fine as it is.
-
-  **Keep the title and summary away from the shell.** ("Keep task text off the shell") Both are text
-  from a task or a report; put on a command line, a `'` closes the quote, and put in a heredoc, a line
-  equal to the delimiter closes it there — and what follows runs as shell. Written to a file and read
-  from standard input, whatever it contains is just text. Line 1 becomes the card's title as it is
-  (like the brief, it is under `.claude/`, so it does not show in the diff).
-
-  `--done-when` is the record's Done when, which the brief renders ("up to a PR" → `pr`, "up to
-  handing over for verification" → `verify`, "investigation only" → `report-only`). Fill it from what
-  the user actually asked for. The worker has no other way to know, and `adj-worker` decides its route
-  by that line (§adj-worker/pr whether to open a PR, §adj-worker/investigation whether to skip implementation and end with a report).
-  Left out it is recorded as `pr`, and the board shows an investigation-only task as "one that goes as
-  far as a PR".
-  `--stop-at` is the record's Stop at (`plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run`), which the brief renders: which gates
-  wait on a person (`plan` = plan approval, with the diff and verify waiting only when a
-  check needs a person, `diff` = the plan and the diff review, `all` = the
-  plan, the diff review and verification, `none` = nothing waits: the plan, the diff and verify are kept
-  as records, `plan-only` = only the plan waits: the diff, verify and the PR body are kept as records and
-  the PR is left as `draftPr` says, for the person to merge, `plan-then-run` = `plan-only` until the plan is
-  approved and `none` after it: the PR is marked ready and merged by whoever `merge` names). For a request from the dashboard, the leading value of the
-  `## Stop at` line (do not copy the explanation in parentheses). **On a `## Read first` `yes` record that line
-  is a default, not an answer:** a Stop at read from the text wins over it and is passed; it is kept when the
-  text says nothing about it. Read a person's words, in the tab or in a request, like this:
-  - `diff` / `all` only when they said "I want to see the diff too" / "I want to see verification too".
-  - `none` only when they asked for no approvals at all, the plan included. Words that keep the plan approval
-    never give `none`.
-  - Words that ask for no approval after the plan: naming the PR as the place to stop, or
-    keeping the merge for themselves ("I'll merge it") → `plan-only`; naming the merge or the end otherwise →
-    `plan-then-run`; naming neither → `plan-then-run` when the Stop at would
-    otherwise be `none` or `plan-then-run` (the record's own when there is a record, else the resolved
-    `config.stopAt`: that permission was already given), else `plan-only`.
-  - Words that want the plan shown and keep the merge for the person ("show me the plan, I'll merge it") →
-    `plan-only` when the Stop at would otherwise be `none` or `plan-then-run`; else leave `--stop-at` out.
-  - A plain "show me the plan first" and nothing more: when the Stop at would otherwise be `none` (the record's
-    own when there is a record, else `config.stopAt`), pass `--stop-at plan-then-run`; otherwise leave
-    `--stop-at` out (every other value already waits for the plan). Go by that value, not by `autopilot`.
-  - Nothing said: **leave `--stop-at` out**. The record takes the configured default (`config.stopAt`; `none`
-    under `autopilot` unless it says otherwise: "When `autopilot` is on"), which is `plan` where nothing is
-    configured.
-
-  The worker decides by it whether the diff and verification wait on a person, so do not raise it to `all` on
-  a guess (raised, tasks nobody will look at pile up as needing attention). **Never infer `none`** from how a
-  request sounds ("just do it", "quick fix"): it takes away the person's only chances to stop the task, so it
-  is set only on their word (or by the repository's `autopilot`, which is that word given in advance).
-  `plan-only` and `plan-then-run` come only from the words above, never from how a request sounds.
-  None of the three can go with `--executor jules` (`adj task add` refuses them): with `jules`, pass
-  `--stop-at plan` when a Stop at that was not named would otherwise be `none`, `plan-only` or
-  `plan-then-run`; other values are kept. A plain "show me the plan" with Jules is no such naming:
-  nothing is asked (Jules' plan always waits). When the person named `none`, `plan-only` or `plan-then-run`, or asked for the
-  run-on, together with Jules, do not switch it to `plan` yourself: ask them (a worker with that Stop at, or
-  Jules with `plan`) before `adj task add` or `adj jules prepare`, and start neither until it is answered (a
-  dispatched record's Stop at can no longer be changed).
-  `--executor` is the implementer (`worker` / `jules`): `worker` on this route (`adj jules prepare`
-  writes `jules` on the records it creates). Left out it is `worker`, and a task handed to Jules is recorded as
-  the worker's: the board then waits on a worker that is never started, and `adj jules start` refuses
-  the task. **The record and the route taken must match.**
-  **`--agent` is passed only when the person named an agent for this task**: never infer one, and never
-  write down the default's name. The name goes on a command line only when it is a key of
-  `settings.agents` (`adjutant_config`) made of letters, digits, `.`, `_` and `-`; for anything else,
-  ask which agent they meant. A record that is already there takes it with
-  `adj task update --id {task_id} --agent '{agent}'` (`''` clears it). It applies to that one task, on
-  every route that starts a worker, §existing-worktree and §take-over-pr included. A resume stays on the
-  agent its session was started on: asked to continue a started task on another agent, say so.
-
-  **So that no worker is off the board.** Wherever it came in, every running worker has a card on the
-  board. Without a record, a worker cannot tie the gates it opens to a card, and cannot move it to
-  "in review" when it opens a PR. `--waiting-in` sends nothing to the inbox (it would be sent to the
-  hub itself).
-- **If there is a handover note and it is not on the record yet, put it there.** A dashboard request
-  with `## Handover note` already has it on the record (`instruction`); extra instructions a person
-  wrote in the tab do not. Copy here the premises or direction to tell the worker first. Write it to
+  Flags:
+  - `--issue-url`: omit when there is no issue (investigation-only without URL).
+  - `--parent`: **always pass when known** (hub's own parent, report's `## Parent task`, or
+    tracker sub-issue parent from `gh issue view {number} --repo {repo} --json parent --jq '.parent.url'`).
+    External URLs (report, user text) go on `--parent` only if plain URLs (`https://`, no
+    whitespace or `'` `"` `` ` `` `$` `\` `;` `&` `|` `<` `>` `(` `)` `{` `}`); else put them in the
+    handover note (`--instruction -`). Same rule for `--after '{sibling url}'` (stated dependencies
+    only, §parent-structure). **The same rule holds for `adj task update --parent`.**
+  - `--done-when`: `pr` (default) / `verify` / `report-only` (§adj-worker/pr, §adj-worker/investigation).
+  - `--stop-at`: `plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run` (`plan` = plan
+    approval, with diff and verify waiting only when a check needs a person; `diff` = plan + diff;
+    `all` = plan + diff + verify; `none` = nothing waits, all recorded; `plan-only` = only plan
+    waits, PR left as `draftPr` says for person to merge; `plan-then-run` = `plan-only` until plan
+    approved, `none` after). Dashboard requests use the leading value of
+    `## Stop at`. **On a `## Read first` `yes` record that line is a default: a Stop at read from
+    the text wins over it and is passed.** Rules for reading words:
+    - `diff` / `all` only when explicitly asked ("see the diff too" / "see verification too").
+    - `none` only when they asked for no approvals at all, the plan included. Words that keep the
+      plan approval never give `none`.
+    - No approval after the plan: naming the PR as the place to stop, or keeping the merge for
+      themselves ("I'll merge it") → `plan-only`; naming the merge or the end otherwise →
+      `plan-then-run`; naming neither → `plan-then-run` when the Stop at would otherwise be `none` or
+      `plan-then-run` (the record's own when there is a record, else `config.stopAt`), else
+      `plan-only`.
+    - keep the merge for the person ("show me the plan, I'll merge it") → `plan-only` when the Stop
+      at would otherwise be `none` or `plan-then-run`; else omit.
+    - A plain "show me the plan first" and nothing more: when the Stop at would otherwise be `none`
+      (the record's own when there is a record, else `config.stopAt`), pass `--stop-at plan-then-run`;
+      else omit. Go by that value, not by `autopilot`.
+    - Nothing said: omit `--stop-at` (uses `config.stopAt`: `plan` default, `none` under
+      `autopilot`, "When `autopilot` is on"). Never infer `none`, `plan-only`, or `plan-then-run`
+      from tone.
+    - **With `--executor jules`:** pass `--stop-at plan` when an unnamed Stop at would be `none`,
+      `plan-only`, or `plan-then-run` (others stay). A plain "show me the plan" with Jules is no such
+      naming: nothing is asked. If the person named one of those three (or run-on) with Jules, ask
+      (worker with that Stop at vs Jules with `plan`) before `adj task add` or `adj jules prepare`,
+      and start neither until it is answered.
+  - `--executor` is the implementer (`worker` / `jules`): `worker` on this route (`adj jules
+    prepare` writes `jules`). **The record and the route taken must match.**
+  - `--agent`: **only when named by the person** (never infer or write the default). Must be a key
+    of `settings.agents` made of letters, digits, `.`, `_`, `-`; else ask. Existing records use
+    `adj task update --id {task_id} --agent '{agent}'` (`''` clears). Applies to §existing-worktree
+    and §take-over-pr too; a resume stays on its session's agent.
+  - `--waiting-in`: sends nothing to the hub inbox.
+- **Handover note** (if present and not yet on the record): write to
   `{worktree}/.claude/task-handover.md` with a file-writing tool, then:
 
   ```bash
@@ -2281,7 +2013,7 @@ card on the board. The worker starts clean, so that file is everything it knows.
     && rm '{worktree}/.claude/task-handover.md'
   ```
 
-  With none, leave it: the brief writes `-`.
+  With none, leave it (the brief writes `-`).
 
 <!-- section: worker-brief -->
 Then write the brief:
@@ -2872,81 +2604,65 @@ they asked for it to be started. Reply in one line with what was not done and ho
 <!-- section: board-request -->
 ### A request from the dashboard (`kind: request`)
 
-What a person handed over from the board. **It goes through the same procedure as a worker's
-`report`; only the two ends differ.** There is **nobody to ask back** — the requester is a person at
-the board's form, or a session passing on what they said through `adjutant_request`; neither is a session with an
-address, so do not `adjutant_tell` it. The record is the reply: what needs the person is asked on the
-board, and the board shows how far the request got from the record.
+Same procedure as a worker's `report`, except **there is nobody to ask back** (do not
+`adjutant_tell`): ask on the board, and the record is the reply.
 
-**Read the `## Read first` line.** When it says `yes`, the person wrote what they want done in their
-own words and chose nothing else: the lines from `## Kind` to `## Start` are the record's defaults,
-not answers. Run §board-request first. Without it, the request was answered when it was made
-(handed over before the board's form changed, or added with its conditions): Step 1 is done; go to
-§board-request-run.
+Check `## Read first`: if `yes`, lines `## Kind`–`## Start` are defaults, not answers — run
+§board-request first. Otherwise Step 1 is done; go to §board-request-run.
 
 #### Reading a request
 
-**Nothing is started, filed or created before the gate below is answered** (with `autopilot` on, a reading
-with no open point skips the gate: "When `autopilot` is on").
+**Nothing is started, filed or created before the gate below is answered** (with `autopilot` on, a
+reading with no open point skips the gate: "When `autopilot` is on").
 
-1. Read `adj task show --id {task_id}`. If `status` is not `queued`, stop (as in "Running a
-   request"). **Also require `needsReading: true` and no open `dispatch` gate for the task** (`adj
-   gate list`): otherwise the request message is stale (redelivered, or already read) — ack it and go
-   on without reading again. The body is the request; a `## Handover note` belongs to it; a `## Parent task` that is
-   set came from the board's 子タスクを足す and is the parent.
-2. **What can be read is read, not guessed.** An issue URL, number or key (`WID-123`) in the text is
-   resolved through the configured task sources (§task-sources): the issue to work on, or the parent
-   when the text names it as one ("under WID-200"; write it as a URL — "Write the parent task as a
-   URL"). A branch the text says to branch from is the base. **Test the name first**, before any command
-   exists: it must match `^[A-Za-z0-9._/-]+$` and not start with `-`. Only a name that matches is
-   normalised to `origin/{name}` and checked as "Base branch" says (`git fetch --prune origin`, then
-   `git rev-parse --verify`; one that does not exist is an open point, not a fallback to the default).
-   A name that does not match is an open point and no command is built from it: it cannot be written,
-   so the person answers it on the gate by naming another branch (or the default).
-   **The same goes for every other value that will sit inside quotes in step 4**, tested before any
-   command exists. A URL (issue or parent) must start with `https://` and contain none of whitespace,
-   control characters or `'` `"` `` ` `` `$` `\` `;` `&` `|` `<` `>` `(` `)` `{` `}` — the same
-   characters `adj` refuses. Prefer a URL you built from a key resolved through the task sources over
-   one pasted from the text. A worktree-name slug must be lowercase `[a-z0-9-]` and not start with `-`.
-   A value that fails is an open point, and no command is built with it.
-   What cannot be resolved is an open point: never build a URL or a name from it.
-   **A PR the text asks to continue (「PR #N の続き」) is the work itself:** kind `start`, nothing filed, and
-   step 4 also writes `--pr '{url}'` (built from the number and `<codeRepo>`, and tested like any URL).
-   **In a parent task's hub, an existing issue the text names to work on is checked as "A key that is
-   not one of your children" says, before anything below.** One that is not a child is neither read
-   into this record nor put on a gate (approving a gate would start it here): hand the request's
-   words to the repository's hub as that step says, and only once that has gone through, close this
-   record with `adj task update --id {task_id} --status cancelled` and a `--note` saying it was handed
-   to the repository's hub (the note through a file, "Keep task text off the shell").
-3. **The rest is inferred from the text**, falling back to the defaults (Done when `pr`, Stop at
-   the record's own (the configured default, `config.stopAt`: `plan` unless set, `none` under `autopilot`), the implementer `worker`, the base `baseBranch`. **On a `## Read first` `yes` record its
-   `## Stop at` line is such a default, not an answer:** a Stop at read from the text wins over it and is passed,
-   and the record's is kept when the text says nothing about it. Read the text like this: `none` only when the
-   person asked for no approvals at all, the plan included (words that keep the plan approval never give
-   `none`); words that ask for no approval after the plan give `plan-only` when the PR is named as the place to stop or
-   the person keeps the merge for themselves, else `plan-then-run` when the merge or the end is named, and when neither is, `plan-then-run` if
-   the record's own Stop at is `none` or `plan-then-run`, else `plan-only`; wanting the plan shown while keeping the merge gives `plan-only` if
-   the record's own is `none` or `plan-then-run`; a plain "show me the plan first" gives `plan-then-run` if
-   the record's own Stop at is `none`, else nothing (it already waits for the plan). None of these is inferred from how the request sounds. **A reading
-   that goes to Jules (`--executor jules`) passes `--stop-at plan` when a Stop at that the text did not name
-   would otherwise be `none`, `plan-only` or `plan-then-run`** (all three are refused for Jules, and a
-   configured default of any of them would be; any other value is kept), a plain "show me the plan" included.
-   A `none`, `plan-only` or `plan-then-run` the text does name or asks the run-on of, together with Jules, is an
-   open point on the reading's gate, which is answered before anything is started: put it in `unsure` for the
-   person to pick a worker with that Stop at or Jules with `plan`, and do not switch it to `plan` silently: "When
-   `autopilot` is on"): the kind (an existing issue → `start`;
-   a change with no issue → `file-and-start`, filed as a sub-issue of a `## Parent task` that is set;
-   something to look into → `investigate` with `report-only`, nothing filed), Done when, Stop at, the
-   implementer (`jules` only when the text asks for it), and for a task with no issue the worktree
-   name (a short lowercase slug, `login-crash`). Where the text could go either way, that is an open
-   point; take the likelier one as the assumption.
-   **The agent** is not inferred. A `## Agent` line is the person's answer, even where the other lines are
-   defaults, and words in the body that name one ("run this on agy") are passed as `--agent`, under the
-   rule in §task-record. A name that is not in `settings.agents`, or an agent named together with Jules,
-   is an open point for the gate. When the record has one, `decided` shows it (`- Agent: {agent}`).
-4. **Write the reading to the record before asking** — the answer re-runs this route from the record,
-   and the brief is written from it. The record stays `needsReading` until the person has confirmed
-   the reading on the gate: `--read` is not written here (it is the answer's, below):
+1. Run `adj task show --id {task_id}`. Stop if `status` is not `queued`. **Require
+   `needsReading: true` and no open `dispatch` gate for the task (`adj gate list`)**; otherwise the
+   message is stale — ack and skip. Read the body, `## Handover note`, and `## Parent task` (if set).
+2. **Resolve, do not guess.**
+   - Resolve issue URLs/numbers/keys through configured task sources (§task-sources); write parent
+     tasks as URLs ("Write the parent task as a URL").
+   - A branch named as base must match `^[A-Za-z0-9._/-]+$` and not start with `-`. Only then
+     normalise to `origin/{name}` and check (`git fetch --prune origin`, `git rev-parse --verify`).
+     Invalid or missing branch = open point, no command built, no fallback to default.
+   - **Validate every value quoted in step 4** before building commands: URLs (`https://`, no
+     whitespace, control chars, or `'` `"` `` ` `` `$` `\` `;` `&` `|` `<` `>` `(` `)` `{` `}` —
+     the same characters `adj` refuses); prefer URLs built from resolved keys. Worktree slugs:
+     lowercase `[a-z0-9-]`, not starting with `-`. Failure or unresolvable value = open point; build
+     no command with it.
+   - **Continuing a PR (「PR #N の続き」):** kind `start`, nothing filed, step 4 adds
+     `--pr '{url}'` (from number and `<codeRepo>`, validated as a URL).
+   - **In a parent task's hub, an existing issue the text names to work on is checked as "A key that
+     is not one of your children" says, before anything below.** One that is not a child is neither
+     read into this record nor put on a gate: hand the request's words to the repository's hub as
+     that step says, and only once that has gone through close this record with
+     `adj task update --id {task_id} --status cancelled` and a `--note` saying it was handed to the
+     repository's hub (the note through a file, "Keep task text off the shell").
+3. **Infer the rest from text** (defaults: Done when `pr`, Stop at = the record's own (the
+   configured default `config.stopAt`: `plan` unless set, `none` under `autopilot`), implementer
+   `worker`, base `baseBranch`). **On a `## Read first` `yes` record, `## Stop at` is a default, not
+   an answer: a Stop at read from the text wins over it** (full rules in §task-record):
+   - `none` only when asked for no approvals at all (plan included).
+   - No approval after plan → `plan-only` if the PR is named as the place to stop or the person
+     keeps the merge for themselves, else `plan-then-run` when merge/end is named; if neither,
+     `plan-then-run` when record's Stop at is `none`/`plan-then-run`, else `plan-only`.
+   - Plan shown while keeping merge → `plan-only` if record's is `none`/`plan-then-run`.
+   - Plain "show me the plan" → `plan-then-run` if record's Stop at is `none`, else nothing.
+   - Never infer these from tone.
+   - **With `--executor jules`:** pass `--stop-at plan` when an unnamed Stop at would be `none`,
+     `plan-only`, or `plan-then-run` (incl. plain "show me the plan"; others stay). If the text
+     names one of those three (or asks for run-on) with Jules, put it in `unsure` (worker with that
+     Stop at vs Jules with `plan`); do not switch silently ("When `autopilot` is on").
+   - Kind: existing issue → `start`; change with no issue → `file-and-start` (sub-issue of
+     `## Parent task` if set); investigation → `investigate` + `report-only` (nothing filed).
+   - Implementer: `jules` only if requested. Worktree name (no issue): short lowercase slug.
+   - Where the text could go either way, that is an open point; take the likelier one as the
+     assumption.
+   - **Agent:** never inferred; `## Agent` or words naming one ("run this on agy") pass `--agent`
+     (§task-record). Unknown name (not in `settings.agents`) or agent + Jules = open point. Show
+     `- Agent: {agent}` in `decided` when present.
+4. **Write the reading to the record before asking** (stays `needsReading` until confirmed; `--read`
+   is set on answer, below). Only values validated in step 2 go on these lines (`adj task update`
+   refusing an unsafe value is the second check, not the first; "Keep task text off the shell"):
 
    ```bash
    adj task update --id {task_id} --kind {kind} --done-when {done when} --stop-at {stop at} --executor {worker|jules} [--agent '{agent}'] [--issue-url '{issue url}'] [--base 'origin/{name}'] [--parent '{parent url}'] [--worktree-name '{name}']
@@ -2955,22 +2671,13 @@ with no open point skips the gate: "When `autopilot` is on").
      && rm '{main}/.claude/task-title-{task_id}.md'   # an issue of another source: write the title you read to the file first
    ```
 
-   If the issue cannot be read, the title stays the person's first line and the gate says so in
-   `unsure`. If `adj task update` refuses a value (a bad worktree name fails the whole patch), that
-   value becomes an open point and the update is run again without it, so the gate opens with that
-   point named in `unsure`. A record that has not been confirmed is never started (under `autopilot`, a reading with no open point
-   is confirmed by the hub's own `--read`). **If you stop
-   between this step and the gate, the record is still unread and has no gate, so the next pass
-   (the slot refill lists it) reads it again — that is the recovery.** That pass is the slot refill
-   (only when `settings.maxWorkers` is set) or the person pressing 「次を流す」 on the board.
-
-   Only values you tested in step 2 go on these lines; `adj task update` refusing a URL, base or name
-   it could not quote safely is the second check, not the first. Nothing from the request's prose goes on a command line ("Keep task text off the shell").
-5. **Open a `dispatch` gate with the reading, while the record is still `needsReading`** (with
-   `autopilot` on and **no open point**, do not open it: run `adj task update --id {task_id} --read --auto-start true`
-   and go on to §board-request-run, as "When `autopilot` is on" says; with an open point the gate opens as below) (an open
-   gate is what keeps `adj task next` from listing it again). Write the JSON to `{main}/.claude/gate-{task_id}.json`
-   with a file-writing tool:
+   If the issue cannot be read, keep the first line and note it in `unsure`. If `adj task update`
+   refuses a value, re-run without it and put it in `unsure`. Unconfirmed records never start
+   (under `autopilot` with no open point, the hub confirms via `--read`). Stopping before the gate
+   leaves it unread with no gate, so the next pass (`maxWorkers` refill or 「次を流す」) retries.
+5. **Open a `dispatch` gate with the reading, while still `needsReading`** (with `autopilot` on and **no open
+   point**, skip the gate: `adj task update --id {task_id} --read --auto-start true` →
+   §board-request-run; with an open point, open the gate). Write `{main}/.claude/gate-{task_id}.json`:
 
    ```json
    {
@@ -2985,32 +2692,24 @@ with no open point skips the gate: "When `autopilot` is on").
    }
    ```
 
-   `facts` is what was read, `decided` what was inferred (say which fell back to a default). Only
-   when something is open, add `unsure` and `choices`: `choices` asks the open point that changes
-   the most; any other open point is written in `decided` as assumed and named in `unsure`, for the
-   person to correct with a comment. **Make each choice id encode the value it stands for**
-   (`base:origin/release-1.2`, `kind:investigate`), so the id alone is enough to write it back; when
-   you re-open the gate after a refused `--read`, put your proposed value in `choices`. Write `title`, `focus`, `facts`, `decided`, `unsure` and the
-   labels in the person's language; keep the `id`s, and keep `{task_title}` as it is. The board draws
-   the `facts` and `decided` lines of the form `<label>: <value>` as the two-column table 「hub の読み取り」
-   on the start check, so keep one item per line as `- Label: value` (labels in the person's language:
-   e.g. やること, 完了条件, 止める所, Issue); its buttons are 着手する / 直す / やめる (approve / changes /
-   reject), or one per choice with 直す and やめる after them; 直す is sent only with a comment. Write
-   the `sections` and `body` of this gate as the "Writing for the card" rule in the gate
-   section of `adj skill adj-worker` says: one topic per section, the point first, short bullets.
+   `facts` = read; `decided` = inferred (mark defaults). Add `unsure` and `choices` only when
+   something is open (`choices` for the biggest open point; others in `decided`/`unsure`). **Make
+   each choice id encode the value it stands for** (`base:origin/release-1.2`, `kind:investigate`);
+   after a refused `--read`, propose your value in `choices`. Localise prose/labels (`{task_title}` and `id`s stay as is);
+   keep `- Label: value` lines (table 「hub の読み取り」, buttons 着手する / 直す / やめる; 直す
+   requires a comment). Format `sections`/`body` per "Writing for the card" in `adj skill adj-worker`
+   (gate section).
 
    ```bash
    adj gate open --file '{main}/.claude/gate-{task_id}.json' --json && rm '{main}/.claude/gate-{task_id}.json'
    ```
 
-   If `server` is `up`, write `--note 'Waiting for confirmation to start (needs attention on the
-   board)'`, leave the record queued, ack, and move on; the answer arrives as `kind: gate` ("The answer
-   to a gate the hub opened"). If `down`, close the gate at once (`adj gate close --id {gate id}`), then
-   ask the same with `AskUserQuestion` only when a person is at this tab (on a go-ahead, `adj task
-   update --id {task_id} --read --auto-start true` — in one call, as in "The answer to a gate the
-   hub opened" — and go on to §board-request-run; a Stop at the answer asks for, read as step 3 says, is
-   written with `--stop-at` first); otherwise write
-   "Waiting for confirmation to start" in `--note` and leave it queued.
+   - `server` `up`: set `--note 'Waiting for confirmation to start (needs attention on the board)'`,
+     leave queued, ack, move on (answer arrives as `kind: gate`, §gate-answer).
+   - `server` `down`: close gate (`adj gate close --id {gate id}`), ask with `AskUserQuestion` if a
+     person is here (on go-ahead: a Stop at the answer asks for, read as step 3 says, is written
+     with `--stop-at` first, then `adj task update --id {task_id} --read --auto-start true` →
+     §board-request-run); else set `--note` to "Waiting for confirmation to start" and leave queued.
 
 <!-- section: board-request-run -->
 #### Running a request

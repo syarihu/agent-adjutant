@@ -10,7 +10,7 @@ How a role gets its coding agent, what the registry of agents holds, and which p
 - Unregistered repos and missing config files still apply `roles` (for missing config, only the board's choice exists); `reviewEngine`, `reviewModel` and `selfReview` remain registered-repo only.
 - The code-review hub follows `defaults` and top-level `roles.hub`.
 - A running worker keeps the `roles` recorded at start. If its record cannot be read (or process liveness cannot be told) while `roles.worker` or `roles.selfReview` is chosen, `adj review-engine` refuses rather than falling back to the current choice.
-- A one-off hub agent (`adj hub --agent` or board move) is stored as `oneOffAgent` with `oneOffOver` (what `roles.hub` chose then) and cleared on reset when `roles.hub` changes.
+- A one-off hub agent (`adj hub --agent` or board move) is stored as `oneOffAgent` with `oneOffOver` (what `roles.hub` chose then) and cleared on reset when `roles.hub` changes. Without `--new`, moving a running hub asks for its hub note via the resident server (tmux required), so `--dashboard`, `--no-dashboard` and extra agent arguments are refused there.
 
 ## The registry of agents
 

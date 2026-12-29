@@ -70,8 +70,16 @@ function personaChatNoticeInfo(text, notice = null) {
   return { label: '通知', detail: '', failed: false, icon: 'notifications', tone: '' };
 }
 
-/* Placeholder text for the composer, naming the persona and the Enter / Shift+Enter rule. */
-const personaChatPlaceholder = name => `${name} にメッセージを送る… (Enter で送信 / Shift+Enter で改行)`;
+/* True when the main pointer is coarse (e.g. a phone or tablet). Read on demand so a change is picked up at once. */
+const personaChatCoarsePointer = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/* Hint for the on-screen keyboard's return key matching the current Enter rule. */
+const personaChatEnterKeyHint = (coarse = personaChatCoarsePointer()) => (coarse ? 'enter' : 'send');
+
+/* Placeholder text for the composer, naming the persona and the Enter rule for the current main pointer. */
+const personaChatPlaceholder = (name, coarse = personaChatCoarsePointer()) => (coarse
+  ? `${name} にメッセージを送る… (Enter で改行 / 送信ボタンで送信)`
+  : `${name} にメッセージを送る… (Enter で送信 / Shift+Enter で改行)`);
 
 /* Accessible name for the chat region: who the chat is with, and the session's state when known. */
 const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
@@ -776,6 +784,7 @@ function personaChatNoticeHtml(reason) {
 function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
   const name = personaName(persona);
   const inputId = `${id}-input`;
+  const coarse = personaChatCoarsePointer();
   return `<section class="pc" data-key="${esc(key)}" role="region" aria-label="${esc(personaChatLabel(name))}">`
     + '<div class="pc-body">'
     + '<div class="pc-list" tabindex="0" role="region" aria-label="会話"></div>'
@@ -788,7 +797,7 @@ function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
     + '<div class="pc-notice" hidden></div>'
     + '<div class="pc-composer">'
     + `<label class="sr-only" for="${esc(inputId)}">${esc(name)} にメッセージを送る</label>`
-    + `<textarea class="pc-input" id="${esc(inputId)}" rows="2" placeholder="${esc(personaChatPlaceholder(name))}"></textarea>`
+    + `<textarea class="pc-input" id="${esc(inputId)}" rows="2" enterkeyhint="${personaChatEnterKeyHint(coarse)}" placeholder="${esc(personaChatPlaceholder(name, coarse))}"></textarea>`
     + '<button type="button" class="btn-m3-primary pc-send" data-pc-send aria-label="送る" title="送る">'
     + '<span class="material-symbols-outlined" aria-hidden="true">send</span></button>'
     + '</div></div>'

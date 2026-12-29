@@ -23,7 +23,7 @@ The right-edge strip in 「いまの仕事」 is shown only in 「いまの仕�
 - List polling: every 5 seconds while open, every 1.5 seconds while an emulator is starting.
 - Only visible screens stream (one in tabs, two in a split); every stream stops when the panel is hidden.
 - Input mapping:
-  - Printable ASCII is typed as keys; any other text, typed text over 1 KiB (such as a long IME commit), and every paste go through the emulator's clipboard (replacing it).
+  - Printable ASCII is typed as keys; any other text, typed text over 1 KiB (such as a long IME commit), and every paste (`Cmd+V`, `Ctrl+V` elsewhere) go through the emulator's clipboard (replacing it). With a Japanese input method, the confirmed text is sent.
   - `Cmd`/`Ctrl` combinations other than paste (select all, copy, undo) and Shift with arrows are not sent.
   - A paste or typed text over 64 KiB is refused with a message.
   - Tab goes to the emulator; Shift+Tab leaves the screen; Escape hides the panel (closing an open tab menu first).
@@ -69,6 +69,7 @@ The rule is whole-word-or-nothing; when in doubt, no link is made:
   - Folds consecutive tool runs into one expandable line (a tool run starting while no agent group is open opens the agent's header; a reply within 5 minutes of the last tool joins it; a notice inside the group keeps it open).
   - System notice colors: blue for tool run, green for finished background task, purple for sub-agent report, red for failure, gray for other notices.
   - Bare `http://` or `https://` URLs outside code spans/blocks open outside the board.
+  - Sending: Enter sends and Shift+Enter inserts a newline; when the main pointer is coarse (such as on a phone), Enter inserts a newline and messages are sent with the send button.
   - Terminal prompts stop sending (draft is kept) and show 「ターミナルを開く」; a gate waiting only on the board does not stop sending.
   - `prefs.personaChatGithub` (on by default) shows your messages with `/api/work`'s `me` login and avatar (falling back to 「あなた」 and the person glyph until loaded, or the login with the glyph if the avatar fails).
 

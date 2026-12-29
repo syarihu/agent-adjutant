@@ -65,7 +65,7 @@
 - worker をデタッチウィンドウ（`tmux new-window -d`）で起動し、3 秒間監視します（即終了したら枠を解放）。
 - PID、TTY、プロセス親子関係からペインを特定します。
 - wake 前に `tmux capture-pane` で画面を確認し、質問・メニュー・入力中を検出したら入力を控えてデスクトップ通知を出します。
-- フォーカス/終了は `adj focus` / `adj close`、直接操作は `adj tmux`（`pane`、`spawn`、`wake`、`focus`、`close`）を使います。
+- フォーカス/終了は `adj focus`（`select-window` / `select-pane`）/ `adj close`（`kill-window`）、直接操作は `adj tmux`（`pane`、`spawn`、`wake`、`focus`、`close`）を使います。
 - 接続は `tmux attach -t adjutant`（iTerm2 制御モードは `tmux -CC attach -t adjutant`）です。
 - 環境変数 `$ADJUTANT_TMUX_SESSION`（既定 `"adjutant"`）と `$ADJUTANT_TMUX_SOCKET`（`tmux -L <socket>`）で上書きできます。
 - tmux 外で素の `adj hub` を実行するとボードからターミナルを開けません。`adj hub --tab` を使ってください。
@@ -203,7 +203,7 @@ worker とレビュー指定の組み合わせを次の表に示します。
 - `adj work --model <MODEL>` または `adj worker --model <MODEL>` で指定できます。
 - テンプレート内の `{model}` はシェルクォートされます。未指定時は `{model}` と直前の `-m` または `--*model*`（あるいは `--*model*={model}`）ごと削除します。
 - `{model}` も `--model` もない `claude` ランナーには `claude` 直後へ `--model <MODEL>` を挿入します。それ以外の `{model}` なしランナーは明示 `--model` を拒否します。
-- 使用可能な文字は `A-Z a-z 0-9 . _ - : / @ [ ]` の 1〜128 文字（先頭は英数字）です。
+- 使用可能な文字は `A-Z a-z 0-9 . _ - : / @ [ ]` の 1〜128 文字（先頭は英数字。例: `opus`、`sonnet`、`claude-opus-5-5`、`sonnet[1m]`、`openai/gpt-5`）です。
 - `.claude/adjutant-session.json` に保存され、`--resume` 時に再利用します（明示 `--model` で上書き可能）。
 
 ### セッションのライフサイクルと自動再開
@@ -280,7 +280,7 @@ worker と hub に表示用の名前とアイコンを付ける機能です（�
 ```
 
 - `reviewEngine` は `"auto"`、`"claude"`、`"codex"`、`"agy"` を受け付けます。`"auto"` は `agy` 以外の worker に `agy` を選びません。
-- `reviewReasoningEffort` は `claude`（`low`/`medium`/`high`/`xhigh`/`max`）と `codex`（任意の英小文字語）だけです。`agy` の推論強度は `reviewModel.agy` のモデル名に含めます。
+- `reviewReasoningEffort` は `claude`（`low`/`medium`/`high`/`xhigh`/`max`）と `codex`（任意の英小文字語。例: `minimal`、`low`、`medium`、`high`）だけです。`agy` の推論強度は `reviewModel.agy` のモデル名に含めます。
 - Claude では `Agent` ツールの `model`/`effort`、codex では `codex exec -m <model> -c model_reasoning_effort=<effort>` として渡ります。
 - `agents.claude.model` と `agents.codex.model` はセッション用モデルであり、レビューには渡りません。`agy` では `reviewModel.agy` が優先され、未指定時はカスタムの `selfReviewRunner` なら `agents.agy.model` を使い、組み込みの `agy` コマンドは `{model}` を指定せず agy の既定モデルで動きます。追加エージェントは `agents.<名前>.model` を `{model}` に使います。
 - `agy` worker では `"auto"` と `"claude"` のどちらも `agy` サブエージェントを使います（`model`/`effort` は渡りません）。

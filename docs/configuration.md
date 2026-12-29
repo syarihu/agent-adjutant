@@ -53,7 +53,7 @@ Used when `terminal.preset` is unset or `"tmux"` (unknown presets warn in `adj c
 - Spawns workers in detached windows (`tmux new-window -d`) and monitors them for 3 seconds (freeing the slot if they exit immediately).
 - Locates panes by inspecting PIDs, TTYs, and process hierarchy.
 - Inspects the screen (`tmux capture-pane`) before waking and withholds input when a prompt, menu, or in-progress typing is detected (sending a desktop notification instead).
-- Focus/close: `adj focus` / `adj close`. Direct CLI: `adj tmux` (`pane`, `spawn`, `wake`, `focus`, `close`).
+- Focus/close: `adj focus` (`select-window` / `select-pane`) and `adj close` (`kill-window`). Direct CLI: `adj tmux` (`pane`, `spawn`, `wake`, `focus`, `close`).
 - Attach anytime with `tmux attach -t adjutant` (or `tmux -CC attach -t adjutant`).
 - Overrides: `$ADJUTANT_TMUX_SESSION` (default `"adjutant"`) and `$ADJUTANT_TMUX_SOCKET` (`tmux -L <socket>`).
 - Running plain `adj hub` outside tmux works in that terminal, but the board cannot attach to it; use `adj hub --tab`.
@@ -171,7 +171,7 @@ A command that fails or prints nothing twice is not treated as clean; the worker
 - Flag: `adj work --model <MODEL>` or `adj worker --model <MODEL>`.
 - `{model}` is shell-quoted in templates; when unset, `{model}` and its preceding `-m` or `--*model*` flag (or `--*model*={model}`) are removed.
 - Claude runners without `{model}` or `--model` get `--model <MODEL>` inserted after `claude`. Other runners without `{model}` refuse explicit `--model`.
-- Allowed characters: 1–128 ASCII chars from `A-Z a-z 0-9 . _ - : / @ [ ]`, starting with a letter or digit.
+- Allowed characters: 1–128 ASCII chars from `A-Z a-z 0-9 . _ - : / @ [ ]`, starting with a letter or digit (e.g. `opus`, `sonnet`, `claude-opus-5-5`, `sonnet[1m]`, `openai/gpt-5`).
 - Saved in `.claude/adjutant-session.json` and reused on `--resume` (overridden by an explicit `--model`).
 
 ### Session Lifecycle and Auto-Resume
@@ -241,7 +241,7 @@ Set per repository or under `defaults` (merged per engine; `null` clears inherit
 ```
 
 - `reviewEngine` accepts `"auto"`, `"claude"`, `"codex"`, or `"agy"`. `"auto"` never picks `agy` for a non-`agy` worker.
-- `reviewReasoningEffort` accepts only `claude` (`low`/`medium`/`high`/`xhigh`/`max`) and `codex` (any lowercase word); `agy` puts reasoning level inside `reviewModel.agy`.
+- `reviewReasoningEffort` accepts only `claude` (`low`/`medium`/`high`/`xhigh`/`max`) and `codex` (any lowercase word, e.g. `minimal`, `low`, `medium`, `high`); `agy` puts reasoning level inside `reviewModel.agy`.
 - Passed to Claude as `Agent` tool `model`/`effort`, and to codex as `codex exec -m <model> -c model_reasoning_effort=<effort>`.
 - `agents.claude.model` and `agents.codex.model` are session models and never reach a review. For `agy`, `reviewModel.agy` takes precedence; without it, a custom `selfReviewRunner` falls back to `agents.agy.model`, while the built-in `agy` command leaves `{model}` unset (agy's default). Added agents use `agents.<name>.model` for `{model}`.
 - For an `agy` worker, `"auto"` and `"claude"` both pick an `agy` sub-agent (no `model`/`effort` passed).
