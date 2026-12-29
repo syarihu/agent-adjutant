@@ -16,6 +16,7 @@ mod roles;
 mod session_exchange;
 #[cfg(unix)]
 mod session_markdown;
+mod session_suggestion;
 mod session_talk;
 mod sessions;
 mod state;
@@ -37,6 +38,7 @@ pub use roles::*;
 pub use session_exchange::*;
 #[cfg(unix)]
 pub use session_markdown::*;
+pub use session_suggestion::*;
 pub use session_talk::*;
 pub use sessions::*;
 pub use state::*;

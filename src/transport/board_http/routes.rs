@@ -26,7 +26,7 @@ use super::sessions::{
     answer_prompt_answer, checkpoint_close_session, clean_up_session, exchange_of_session,
     git_of_session, keep_session_answer, last_message_of_session, link_session, move_agent_session,
     open_session, restart_session, resume_session, serve_session_markdown,
-    start_from_checkpoint_session, start_session, talk_of_session,
+    start_from_checkpoint_session, start_session, suggestion_of_session, talk_of_session,
 };
 use super::watches::{act_on_watch, create_watch, show_watch};
 use crate::board::Server;
@@ -107,6 +107,8 @@ pub(super) enum Route<Id = String> {
     SessionMessage(Id),
     /// `GET <id>/talk?after=<n>`: the session's conversation log after sequence `n`.
     SessionTalk(Id),
+    /// `GET <id>/suggestion`: the prompt suggestion shown in the session's tmux pane, if any.
+    SessionSuggestion(Id),
     /// `GET <id>/exchange?after=<n>`: what passed between the session's hub and its workers
     /// after sequence `n`.
     SessionExchange(Id),
@@ -344,6 +346,7 @@ impl<'a> Route<&'a str> {
             ("GET", "git") => Route::SessionGit(raw),
             ("GET", "message") => Route::SessionMessage(raw),
             ("GET", "talk") => Route::SessionTalk(raw),
+            ("GET", "suggestion") => Route::SessionSuggestion(raw),
             ("GET", "exchange") => Route::SessionExchange(raw),
             ("GET", "markdown") => Route::SessionMarkdown(raw),
             ("POST", "link") => Route::LinkSession(raw),
@@ -408,6 +411,7 @@ impl<'a> Route<&'a str> {
             Route::SessionGit(raw) => Route::SessionGit(decode_segment(raw)?),
             Route::SessionMessage(raw) => Route::SessionMessage(decode_segment(raw)?),
             Route::SessionTalk(raw) => Route::SessionTalk(decode_segment(raw)?),
+            Route::SessionSuggestion(raw) => Route::SessionSuggestion(decode_segment(raw)?),
             Route::SessionExchange(raw) => Route::SessionExchange(decode_segment(raw)?),
             Route::SessionMarkdown(raw) => Route::SessionMarkdown(decode_segment(raw)?),
             Route::Session(raw, action) => Route::Session(decode_segment(raw)?, action),
@@ -537,6 +541,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::SessionGit(id) => reply(out, git_of_session(server, &id)),
         Route::SessionMessage(id) => reply(out, last_message_of_session(server, &id)),
         Route::SessionTalk(id) => reply(out, talk_of_session(server, &id, req.param("after"))),
+        Route::SessionSuggestion(id) => reply(out, suggestion_of_session(server, &id)),
         Route::SessionExchange(id) => {
             reply(out, exchange_of_session(server, &id, req.param("after")))
         }

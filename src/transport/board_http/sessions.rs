@@ -13,7 +13,8 @@ use crate::board::session::{
     keep_session, link, move_agent, open, restart, resume, start,
 };
 use crate::board::view::{
-    find_session, session_exchange_of, session_git, session_last_message, session_talk_of,
+    find_session, session_exchange_of, session_git, session_last_message, session_suggestion_of,
+    session_talk_of,
 };
 use crate::board::{Server, settings_now};
 use crate::infra::http::{self, Request};
@@ -213,6 +214,12 @@ pub(super) fn talk_of_session(
         "last": read.last,
         "now": crate::infra::clock::now_secs(),
     }))
+}
+
+/// The prompt suggestion currently shown in a session's tmux pane, as `{suggestion}`.
+pub(super) fn suggestion_of_session(server: &Server, id: &str) -> Result<Value, String> {
+    let suggestion = session_suggestion_of(server, id)?;
+    Ok(json!({ "suggestion": suggestion }))
 }
 
 /// What passed between the session's hub and its workers after `after`, as

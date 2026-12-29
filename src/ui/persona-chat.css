@@ -489,6 +489,7 @@ button.pc-x-pop-task {
 
 /* ── Composer & disabled notice ── */
 .pc-foot {
+  position: relative;
   flex: none;
   padding: 8px 14px 12px;
   background: var(--md-sys-color-surface-container-low);
@@ -496,6 +497,39 @@ button.pc-x-pop-task {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.pc-suggest {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: calc(100% + 6px);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-shape-corner-full);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  box-shadow: var(--md-elevation-1);
+  cursor: pointer;
+}
+.pc-suggest[hidden] { display: none; }
+.pc-suggest:hover { background: var(--md-sys-color-surface-container-highest); }
+.pc-suggest-ico { flex: none; font-size: 16px; color: var(--md-sys-color-primary); }
+.pc-suggest-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pc-notice {
   display: flex;
@@ -536,6 +570,10 @@ button.pc-x-pop-task {
   line-height: 1.45;
 }
 .pc-input:disabled { opacity: .6; cursor: not-allowed; }
+.pc-input.has-suggestion::placeholder {
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: .72;
+}
 .pc-send {
   flex: none;
   width: 40px;
@@ -555,6 +593,7 @@ button.pc-x-pop-task {
 button.pc-x-pop-task:focus-visible,
 .pc-x-pop:focus-visible,
 .pc-open-term:focus-visible,
+.pc-suggest:focus-visible,
 .pc-input:focus-visible,
 .pc-send:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);

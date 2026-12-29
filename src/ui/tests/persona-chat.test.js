@@ -38,6 +38,9 @@ const api = vm.runInContext(`({
   personaChatMergeTimeline,
   personaChatExchangePopHtml,
   personaChatPopPlace,
+  personaChatNormalizeSuggestion,
+  personaChatSuggestionEligible,
+  personaChatAcceptSuggestion,
 })`, ctx);
 const {
   personaChatCoarsePointer,
@@ -2089,4 +2092,110 @@ test('composer placeholder, enterkeyhint, and Enter key follow pointer: coarse d
   assert.equal(press().prevented, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(sends, 2);
+});
+
+test('prompt suggestion helpers only allow empty idle Claude sessions and never accept during IME composition', () => {
+  assert.equal(api.personaChatNormalizeSuggestion('  Run cargo test  '), 'Run cargo test');
+  assert.equal(api.personaChatNormalizeSuggestion(''), '');
+  assert.equal(api.personaChatNormalizeSuggestion(null), '');
+  assert.equal(api.personaChatNormalizeSuggestion('bad\0text'), '');
+
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'claude', present: true, state: 'done', why: '', draft: '' }), true);
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'agy', present: true, state: 'done', why: '', draft: '' }), false);
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'claude', present: false, state: 'done', why: '', draft: '' }), false);
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'claude', present: true, state: 'working', why: '', draft: '' }), false);
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'claude', present: true, state: 'permission', why: '', draft: '' }), false);
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'claude', present: true, state: 'done', why: 'blocked', draft: '' }), false);
+  assert.equal(api.personaChatSuggestionEligible({ agent: 'claude', present: true, state: 'done', why: '', draft: 'draft' }), false);
+
+  assert.equal(api.personaChatAcceptSuggestion('', 'Add a test', { composing: false }), 'Add a test');
+  assert.equal(api.personaChatAcceptSuggestion('existing draft', 'Add a test', { composing: false }), null);
+  assert.equal(api.personaChatAcceptSuggestion('', 'Add a test', { composing: true }), null);
+  assert.equal(api.personaChatAcceptSuggestion('', '', { composing: false }), null);
+
+  const shell = personaChatShellHtml({ persona, key: 'b/w', id: 'pc' });
+  assert.ok(shell.includes('data-pc-suggest'), 'shell includes touch suggestion button');
+  assert.ok(shell.includes('class="pc-suggest" data-pc-suggest hidden>'), 'suggestion button starts hidden');
+});
+
+test('in-flight suggestion response is dropped after pcInvalidateSuggestion and Tab respects IME composition', async () => {
+  const listeners = {};
+  const attrs = {};
+  let resolveApi;
+  const label = { textContent: '' };
+  const btn = {
+    hidden: true,
+    title: '',
+    setAttribute(k, v) { attrs[k] = v; },
+    removeAttribute(k) { delete attrs[k]; },
+    querySelector: sel => (sel === '.pc-suggest-text' ? label : null),
+  };
+  const box = {
+    value: '',
+    disabled: false,
+    placeholder: '',
+    sel: null,
+    matches: sel => sel === '.pc-input',
+    focus() {},
+    setSelectionRange(a, b) { this.sel = [a, b]; },
+    getAttribute: k => attrs[k] || null,
+    setAttribute(k, v) { attrs[k] = v; },
+    classList: { toggle() {} },
+  };
+  const root = {
+    addEventListener(type, fn) { listeners[type] = fn; },
+    querySelector: sel => (sel === '.pc-input' ? box : sel === '[data-pc-suggest]' ? btn : null),
+  };
+  const view = vm.createContext({
+    TextEncoder, TextDecoder, setTimeout, clearTimeout,
+    prefs: { personaChat: true },
+    work: { doc: {} },
+    workTerm: { board: 'b', sessionId: 'w1', term: {} },
+    workSendDrafts: new Map(),
+    workSending: false,
+    workSendWhy: () => '',
+    workAskEl: () => null,
+    state: {},
+    restingState: () => 'done',
+    wk: id => (id === 'wk-term-chat' ? root : null),
+    document: { hidden: false, addEventListener() {} },
+    enc: encodeURIComponent,
+    matchMedia: () => ({ matches: false }),
+    api: () => new Promise(resolve => { resolveApi = resolve; }),
+  });
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'persona-chat-view.js']) {
+    vm.runInContext(read(file), view, { filename: file });
+  }
+  vm.runInContext(`
+    pcShell = { key: 'b/w1', sessionId: 'w1', draftKey: 'b/w1', name: 'きつね', suggestion: '', suggestionReq: 0, suggestionInFlight: false };
+    pcAvail = { s: { agent: 'claude', present: true }, prompt: null, merged: null, permission: false };
+    pcSuggestionFetch();
+  `, view);
+  assert.equal(typeof resolveApi, 'function');
+
+  // Sending/typing invalidates the in-flight request so its late response is ignored.
+  vm.runInContext('pcInvalidateSuggestion(pcShell);', view);
+  resolveApi({ suggestion: 'stale suggestion' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(vm.runInContext('pcShell.suggestion', view), '');
+
+  // Tab accepts only when not composing and composer is empty.
+  vm.runInContext("pcSetSuggestion('Add a test');", view);
+  const pressTab = (over = {}) => {
+    const e = {
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+      isComposing: false, keyCode: 9, target: box, prevented: false,
+      preventDefault() { this.prevented = true; },
+      ...over,
+    };
+    listeners.keydown(e);
+    return e;
+  };
+  assert.equal(pressTab({ isComposing: true }).prevented, false);
+  assert.equal(box.value, '');
+  assert.equal(pressTab().prevented, true);
+  assert.equal(box.value, 'Add a test');
+  assert.equal(vm.runInContext('pcShell.suggestion', view), '');
+  // With no suggestion left, Tab is not intercepted.
+  assert.equal(pressTab().prevented, false);
 });

@@ -88,6 +88,7 @@ fn only_the_resident_serves_what_reaches_outside_the_repository() {
         ("GET", "/api/sessions/x/git"),
         ("GET", "/api/sessions/x/message"),
         ("GET", "/api/sessions/x/talk"),
+        ("GET", "/api/sessions/x/suggestion"),
         ("POST", "/api/hub/next"),
         ("POST", "/api/hub/wake"),
         ("POST", "/api/worktrees/focus"),
