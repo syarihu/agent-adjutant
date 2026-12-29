@@ -11,7 +11,10 @@ function writeStoredToken(tok) {
   try {
     if (tok) localStorage.setItem(TOKEN_STORAGE_KEY, tok);
     else localStorage.removeItem(TOKEN_STORAGE_KEY);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function extractUrlToken(loc = location) {

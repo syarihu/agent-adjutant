@@ -4,8 +4,8 @@ body.auth-locked > :not(#auth-gate):not(script) { display: none !important; }
   position: fixed;
   inset: 0;
   display: flex;
-  align-items: center;
   justify-content: center;
+  overflow-y: auto;
   padding: 24px;
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
@@ -13,6 +13,7 @@ body.auth-locked > :not(#auth-gate):not(script) { display: none !important; }
 }
 .auth-gate[hidden] { display: none; }
 .auth-gate-card {
+  margin: auto;
   max-width: 520px;
   width: 100%;
   padding: 28px 32px;

@@ -149,7 +149,34 @@ document.addEventListener('click', e => {
 /* Whether this server serves several boards: the resident answers the list of them, a board
    served on its own does not know the route. Distinguishes 403 (bad/missing token) from 404
    (single-board server, token accepted). Never mutates global `TOKEN` before the probe succeeds,
-   so concurrent polls keep sending the previously accepted token. */
+   and preserves `multiBoard` on transient failures so resident polling does not stop. */
+let authEpoch = 0;
+let urlTokenRetryTimer = 0;
+
+function clearAuthGate() {
+  authBlocked = false;
+  document.body.classList.remove('auth-locked');
+  const gate = document.getElementById('auth-gate');
+  if (gate) gate.hidden = true;
+}
+
+function scheduleUrlTokenRetry(candidate, attempt = 0) {
+  clearTimeout(urlTokenRetryTimer);
+  if (attempt >= 5) return;
+  const epoch = authEpoch;
+  urlTokenRetryTimer = setTimeout(async () => {
+    if (epoch !== authEpoch) return;
+    const res = await probeBoardsWith(candidate);
+    if (epoch !== authEpoch) return;
+    if (res === 'ok' || res === 'single') {
+      TOKEN = candidate;
+      writeStoredToken(candidate);
+      return;
+    }
+    if (res === 'error') scheduleUrlTokenRetry(candidate, attempt + 1);
+  }, 2000 * (attempt + 1));
+}
+
 async function probeBoardsWith(candidate) {
   try {
     boards = await boardApi('', '/api/boards', { headers: { 'X-Adjutant-Token': candidate } });
@@ -158,23 +185,29 @@ async function probeBoardsWith(candidate) {
     return 'ok';
   } catch (e) {
     if (e && e.status === 403) return 'unauthorized';
-    multiBoard = false;
-    return e && e.status === 404 ? 'single' : 'error';
+    if (e && e.status === 404) {
+      multiBoard = false;
+      return 'single';
+    }
+    return 'error';
   }
 }
 
-async function resolveAuthAndBoards() {
+async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
+  const epoch = ++authEpoch;
   const stored = readStoredToken();
-  if (URL_TOKEN) {
-    const res = await probeBoardsWith(URL_TOKEN);
+  if (urlToken) {
+    const res = await probeBoardsWith(urlToken);
+    if (epoch !== authEpoch) return false;
     if (res === 'ok' || res === 'single') {
-      TOKEN = URL_TOKEN;
-      writeStoredToken(URL_TOKEN);
+      TOKEN = urlToken;
+      writeStoredToken(urlToken);
       return true;
     }
     if (res === 'unauthorized') {
-      if (stored && stored !== URL_TOKEN) {
+      if (stored && stored !== urlToken) {
         const fallback = await probeBoardsWith(stored);
+        if (epoch !== authEpoch) return false;
         if (fallback === 'ok' || fallback === 'single') {
           TOKEN = stored;
           return true;
@@ -192,12 +225,14 @@ async function resolveAuthAndBoards() {
       showAuthGate('invalid');
       return false;
     }
-    // Transient/network error: keep candidate in memory without overwriting stored token.
-    TOKEN = URL_TOKEN;
+    // Transient/network error: keep candidate in memory and retry verification without overwriting stored token.
+    TOKEN = urlToken;
+    scheduleUrlTokenRetry(urlToken);
     return true;
   }
   if (stored) {
     const res = await probeBoardsWith(stored);
+    if (epoch !== authEpoch) return false;
     if (res === 'unauthorized') {
       writeStoredToken('');
       TOKEN = '';
@@ -212,9 +247,10 @@ async function resolveAuthAndBoards() {
   return false;
 }
 
-async function boot() {
-  const ok = await resolveAuthAndBoards();
+async function boot(urlToken = URL_TOKEN) {
+  const ok = await resolveAuthAndBoards(urlToken);
   if (!ok) return;
+  if (typeof scLoad === 'function') scLoad();
   document.body.classList.toggle('single-board', !multiBoard);
   settingsBoardsKnown();
   if (typeof syncRailMore === 'function') syncRailMore();
@@ -290,12 +326,19 @@ window.addEventListener('hashchange', async () => {
     history.replaceState(null, '', location.pathname + incoming.cleanSearch + incoming.remainingHash);
   } catch {}
   if (!incoming.token) return;
+  const epoch = ++authEpoch;
+  clearTimeout(urlTokenRetryTimer);
   if (authBlocked) {
     const res = await probeBoardsWith(incoming.token);
+    if (epoch !== authEpoch) return;
     if (res === 'ok' || res === 'single') {
       TOKEN = incoming.token;
-      writeStoredToken(incoming.token);
-      location.reload();
+      if (writeStoredToken(incoming.token)) {
+        location.reload();
+      } else {
+        clearAuthGate();
+        boot(incoming.token);
+      }
     } else if (res === 'unauthorized') {
       TOKEN = readStoredToken() || '';
       showAuthGate('invalid');
@@ -303,6 +346,7 @@ window.addEventListener('hashchange', async () => {
     return;
   }
   const res = await probeBoardsWith(incoming.token);
+  if (epoch !== authEpoch) return;
   if (res === 'ok' || res === 'single') {
     TOKEN = incoming.token;
     writeStoredToken(incoming.token);
