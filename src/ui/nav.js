@@ -275,9 +275,23 @@ function switchBoard() {
 }
 
 /* From 「レビュー」 to 「いまの仕事」 with nothing selected: the view did not change, so `setView` does not bring back the session
-   selected last; it is asked for here, as arriving from another view asks for it. */
+   selected last; it is asked for here, as arriving from another view asks for it (not on phone-width windows, which start on the list). */
 function backToWorkList(prev) {
-  if (prev.view === 'work' && prev.list === 'review' && nav.view === 'work' && nav.list === 'task' && !nav.task) work.restore = true;
+  if (prev.view === 'work' && prev.list === 'review' && nav.view === 'work' && nav.list === 'task' && !nav.task && !isNarrowViewport()) work.restore = true;
+}
+
+/* Returns from a selected session, PR or TODO card to its list on phone-width windows, reusing the history entry when we pushed one. */
+function mobileBackToList() {
+  if (view === 'todo') {
+    if (history.state?.adjTodoDetail) return void history.back();
+    if (typeof todo !== 'undefined') todo.narrowOpen = false;
+    syncNarrowPane();
+    return;
+  }
+  if (view === 'work') {
+    if (history.state?.adjFromList) return void history.back();
+    go({ board: 'all', view: 'work', list: nav.list, task: null, pane: 'detail' });
+  }
 }
 
 /* From the work view to 「すべて」: the board did not change, but the state was emptied while the work view
@@ -317,9 +331,12 @@ function go(patch = {}, { replace = false } = {}) {
   backToWorkList(prev);
   if (boardChanged) switchBoard(); else leaveWork(prev);
   const url = urlOf();
+  const fromList = prev.view === 'work' && nav.view === 'work' && prev.list === nav.list && !prev.task && !!nav.task;
   if (replace || url === location.pathname + location.search) history.replaceState(null, '', url);
-  else history.pushState(null, '', url);
+  else history.pushState(fromList ? { adjFromList: true } : null, '', url);
+  if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
   applyNav(boardChanged, onlyPanelMoved(prev));
+  syncNarrowPane();
   askWorkOnMove(prev.view, boardChanged);
 }
 
@@ -412,18 +429,32 @@ function runBoardJob() {
   fn();
 }
 
-window.addEventListener('popstate', () => {
+window.addEventListener('popstate', e => {
   pendingGate = null;
   // An older link's dialog is armed again only if the address now shown carries it.
   pendingOwnRead = null;
   const next = parseUrl(location);
   boardJob = null;
-  if (sameNav(next, nav)) return;
+  if (sameNav(next, nav)) {
+    if (view === 'todo' && typeof todo !== 'undefined') {
+      if (todo.narrowOpen && !e.state?.adjTodoDetail) {
+        todo.narrowOpen = false;
+        syncNarrowPane();
+      } else if (!todo.narrowOpen && e.state?.adjTodoDetail && todo.sel) {
+        todo.narrowOpen = true;
+        syncNarrowPane();
+      }
+    }
+    return;
+  }
   const boardChanged = next.board !== nav.board;
   const prev = { ...nav };
   Object.assign(nav, { watch: null }, next);
+  if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
+  else if (nav.view === 'todo' && typeof todo !== 'undefined') todo.narrowOpen = !!e.state?.adjTodoDetail && !!todo.sel;
   backToWorkList(prev);
   if (boardChanged) switchBoard(); else leaveWork(prev);
   applyNav(boardChanged, onlyPanelMoved(prev));
+  syncNarrowPane();
   askWorkOnMove(prev.view, boardChanged);
 });

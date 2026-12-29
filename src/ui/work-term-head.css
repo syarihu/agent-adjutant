@@ -62,3 +62,22 @@
   content: ''; position: absolute; left: -9px; top: 15%; bottom: 15%; width: 1px; background: var(--md-sys-color-outline-variant);
 }
 .wk-view-switch { flex: none; }
+.wk-hd-back { display: none; flex: none; }
+/* At phone width (≤ 720px), the session heading stays on one line: back, avatar, title, chat/terminal switch, and ⋯ menu. */
+@media (max-width: 720px) {
+  .wk-hd { flex-direction: row; align-items: center; }
+  .wk-hd-top { flex: 1; min-width: 0; gap: 8px; padding: 6px 4px 6px 6px; min-height: 44px; }
+  .wk-hd-back { display: inline-flex; padding: 6px; }
+  body.board-side .wk-hd-back { display: none; }
+  .wk-hd-ava { width: 28px; height: 28px; }
+  .wk-hd-main { gap: 0; }
+  .wk-hd .wk-term-title { font-size: 14px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wk-hd-top > .wk-hd-main > :is(.wk-hd-line, .wk-hub-line) { display: none; }
+  .wk-hd-meta { flex: none; padding: 0 6px 0 0; border-top: 0; }
+  .wk-hd-meta > .wk-term-sub { display: none; }
+  .wk-hd-acts { margin-left: 0; flex-wrap: nowrap; }
+  .wk-hd-acts > :not(.wk-more) { display: none; }
+  .wk-hd-top .wk-view-switch { padding: 5px 8px; font-size: 12px; gap: 4px; }
+  .wk-hd-top .wk-view-switch .material-symbols-outlined { font-size: 16px; }
+  .wk-hd-acts .wk-more-btn { padding: 5px 6px; }
+}

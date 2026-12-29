@@ -157,10 +157,10 @@ test('going back leaves no dialog armed, unless the address now shown asks for i
   let handler;
   const c = vm.createContext({
     window: { addEventListener: (t, f) => { handler = f; } }, location: { pathname: '/b/acme/', search: '?token=t&view=work&task=t1' },
-    pendingGate: 'g', pendingOwnRead: 'acme/t1', boardJob: {}, nav: { board: 'acme', view: 'agent', list: 'task', task: null, pane: 'detail' },
-    parseUrl: w.c.parseUrl, sameNav: () => true,
+    pendingGate: 'g', pendingOwnRead: 'acme/t1', boardJob: {}, view: 'agent', nav: { board: 'acme', view: 'agent', list: 'task', task: null, pane: 'detail' },
+    parseUrl: w.c.parseUrl, sameNav: () => true, isNarrowViewport: () => false, syncNarrowPane: () => {},
   });
-  vm.runInContext(cut(navSrc, /^window\.addEventListener\('popstate', \(\) => \{[\s\S]*?\n\}\);/m), c);
+  vm.runInContext(cut(navSrc, /^window\.addEventListener\('popstate', e => \{[\s\S]*?\n\}\);/m), c);
   handler();
   assert.strictEqual(c.pendingOwnRead, null);
   // The address shown carries the old pane: parseUrl arms it again (its context is the one that holds the variable).

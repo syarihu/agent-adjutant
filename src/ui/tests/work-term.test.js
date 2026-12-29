@@ -241,6 +241,17 @@ test('the ⋯ menu lists its items in the order given, disabled ones carry their
   const second = html.slice(html.indexOf('data-wk-more-act="goto-board"'), html.indexOf('data-wk-more-act="copy"'));
   assert.ok(!second.includes(' disabled') && second.includes('data-board="b&lt;1"'));
   assert.ok(html.includes('パスをコピー &lt;x&gt;') && !html.includes('<x>'));
+  assert.ok(!html.includes('wk-more-mobile') && !html.includes('wk-more-sep'));
+});
+
+test('the ⋯ menu carries phone-only content and hides its button on desktop when there are no worker items', () => {
+  const onlyMobile = api.workTermMoreHtml([], '<div class="wk-more-meta">meta</div>');
+  assert.ok(onlyMobile.includes('wk-more-mobile-only'));
+  assert.ok(onlyMobile.includes('wk-more-mobile') && onlyMobile.includes('meta'));
+  assert.ok(!onlyMobile.includes('wk-more-sep'));
+  const both = api.workTermMoreHtml([{ act: 'copy', icon: 'content_copy', label: 'コピー' }], '<div class="wk-more-meta">meta</div>');
+  assert.ok(!both.includes('wk-more-mobile-only'));
+  assert.ok(both.indexOf('wk-more-mobile') < both.indexOf('wk-more-sep') && both.indexOf('wk-more-sep') < both.indexOf('data-wk-more-act="copy"'));
 });
 
 test('a folded start check draws the lead answer button: the kind\'s primary, or the recommended choice, or none', () => {

@@ -127,6 +127,12 @@ A 3-column operational view for active sessions, hubs, gates, and review request
 - Clicking or pressing Enter on a row focuses the terminal once attached.
 - いまの仕事 and レビュー keep separate selections.
 
+#### Phone-width windows (≤720px)
+- The navigation rail moves to the bottom (the organisation menu opens upward).
+- いまの仕事, レビュー, and TODO show one pane at a time: the list first, then the selected item with a back button (also hooked up to the browser's back gesture).
+- A session's heading collapses to one line (back button, avatar, title, 「チャット」 / 「ターミナル」 switch when available, and `⋯` menu); the state, links, metadata, and action buttons move into the `⋯` menu.
+- Wider windows stay unchanged.
+
 #### Organisation, repository and hierarchy
 - Switch organisations from the avatar at the top of the rail (badge counts items waiting in other organisations).
 - A parent task has its own group only while a parent-task hub is running; otherwise its children appear under the repository's hub.

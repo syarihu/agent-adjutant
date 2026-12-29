@@ -367,16 +367,39 @@ body.panel-pop #task-panel {
 }
 #tp-scrim { position: fixed; inset: 0; z-index: 59; background: rgba(0, 0, 0, .45); }
 #tp-scrim[hidden] { display: none; }
-/* On a narrow window the panel floats over the board, from either side. */
+/* On a narrow window the rail moves to the bottom; work and TODO show one pane at a time, and other views keep the list above. */
 @media (max-width: 720px) {
-  #task-panel { max-width: none; position: fixed; top: 0; bottom: 0; left: 76px; width: calc(100% - 104px); z-index: 25; box-shadow: var(--md-elevation-4); }
-  body.panel-right:not(.panel-pop) #task-panel { left: auto; right: 0; width: 88%; }
+  #task-panel { max-width: none; position: fixed; top: 0; bottom: 0; left: 0; width: 100%; z-index: 40; box-shadow: var(--md-elevation-4); }
+  body.panel-right:not(.panel-pop) #task-panel { left: 0; right: 0; width: 100%; }
   .tp-resize { display: none; }
-  /* The rail stays; the list goes above the middle. */
-  body { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  #nav-rail { grid-column: 1; grid-row: 1 / -1; z-index: 30; }
-  #side-list { grid-column: 2; grid-row: 1; width: auto; height: 45vh; border-right: 0; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
-  #app-main { grid-column: 2; grid-row: 2; min-height: 0; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #nav-rail {
+    grid-column: 1; grid-row: 2; z-index: 30;
+    flex-direction: row; width: auto; height: auto;
+    border-right: 0; border-top: 1px solid var(--md-sys-color-outline-variant);
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+    gap: 2px; justify-content: space-around; align-items: stretch;
+  }
+  .rail-fab, .rail-grow { display: none; }
+  .rail-btn { width: auto; flex: 1 1 0; min-width: 0; padding: 4px 0; font-size: 9px; letter-spacing: -.02em; }
+  .rail-btn .rail-pill { width: 34px; height: 24px; font-size: 20px; }
+  .rail-btn .rail-badge { top: 0; right: 2px; font-size: 9px; padding: 0 4px; }
+  .rail-btn .ov-stale-dot { top: 1px; left: 4px; }
+  /* Work and TODO show one pane at a time: list first, then the selected item with a way back. */
+  body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #side-list {
+    display: flex; grid-column: 1; grid-row: 1; width: auto; height: auto; min-height: 0; border-right: 0; border-bottom: 0;
+  }
+  body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #app-main { display: none; }
+  body:is(.view-work, .view-todo).narrow-detail #side-list { display: none; }
+  body:is(.view-work, .view-todo).narrow-detail #app-main { grid-column: 1; grid-row: 1; min-height: 0; }
+  body.empty-guide-on #app-main { display: flex !important; grid-column: 1; grid-row: 1; min-height: 0; }
+  /* Other views (工程 / 見張り) keep the list above the main view, over the bottom rail. */
+  body:not(.view-work):not(.view-todo) { grid-template-rows: auto minmax(0, 1fr) auto; }
+  body:not(.view-work):not(.view-todo) #side-list {
+    grid-column: 1; grid-row: 1; width: auto; height: 35vh; border-right: 0; border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+  body:not(.view-work):not(.view-todo) #app-main { grid-column: 1; grid-row: 2; min-height: 0; }
+  body:not(.view-work):not(.view-todo) #nav-rail { grid-column: 1; grid-row: 3; }
   #list-resize { display: none; }
 }
 

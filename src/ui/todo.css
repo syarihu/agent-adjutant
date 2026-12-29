@@ -100,8 +100,12 @@ body.view-todo #wk-rate { display: none; }
 #todo-card .diff { overflow-x: auto; }
 #todo-card .qd-body:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
 
-/* On a phone-width window the list sits above the card (shell.css puts it there), as 「いまの仕事」's does. */
+/* On a phone-width window TODO shows one pane at a time (shell.css), with a back button in the card head. */
+.todo-back { display: none; flex: none; }
 @media (max-width: 720px) {
-  body.view-todo #side-list { height: 50vh; }
-  body.view-todo #side-list .todo-list { min-height: 180px; }
+  body.view-todo #side-list { height: auto; }
+  body.view-todo #side-list .todo-list { min-height: 0; }
+  .todo-back { display: inline-flex; }
+  #todo-card .qd-head { display: flex; align-items: flex-start; gap: 6px; padding: 10px 12px; }
+  #todo-card .qd-head-main { flex: 1; min-width: 0; }
 }

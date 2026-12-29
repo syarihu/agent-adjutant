@@ -79,3 +79,12 @@ Its rows are keyed `answered:<board>/<gate id>`, are never in `todoSelectable` o
 ## 離れていた間に
 
 The page's [read marks](board-routes.md#get-apiwork) also bound 離れていた間に (`src/ui/my-work-away.js`): what happened to a task after the later of the time the person left it and the time they last acted on it, the events read from the document alone and the last action also from the gates the task panel has loaded, for the count on a row and the timeline above the task summary; a parent shows its children's, each by its own marks, and has no mark of its own.
+
+## Phone-width layout (≤ 720px)
+
+At `max-width: 720px`, `isNarrowViewport()` (`src/ui/core.js`) drives `body.narrow-detail` through `syncNarrowPane()`, keeping wider viewports unchanged:
+
+- **Bottom rail**: `shell.css` places `#nav-rail` along the bottom row and hides `.rail-fab` and `.rail-grow`. `org-switch.css` opens `.org-menu` upward, and `app-shell.css` drops the desktop title-bar offset on `#nav-rail`.
+- **Single-pane views**: In `view-work` (including `nav.list === 'review'`) and `view-todo`, `narrow-detail` hides `#side-list` and shows `#app-main`; without it, `#side-list` fills row 1. `workRestoreSelection()` skips auto-selection at `≤ 720px`, and `backToWorkList()` does not set `work.restore`. `body.empty-guide-on` overrides this so `#app-main` stays visible.
+- **History and back**: Selecting a work/review row from an empty list calls `history.pushState({ adjFromList: true }, …)`; selecting a TODO row calls `history.pushState({ adjTodoDetail: true }, …)` and sets `todo.narrowOpen = true`. `mobileBackToList()` (`src/ui/nav.js`) calls `history.back()` when those flags are set, otherwise navigates back directly. `popstate` clears `todo.narrowOpen` when `sameNav(next, nav)` holds and `adjTodoDetail` is absent. Hidden TODO cards at `≤ 720px` are not marked seen until opened.
+- **One-line heading and menu**: `workTermHeadHtml` (`src/ui/work-term-head.js`) always passes the metadata, hub status, and heading actions into `workTermMoreHtml(items, mobileHtml)` inside `.wk-more-mobile` (hidden above 720px; `.wk-more-mobile-only` hides the `⋯` button above 720px when a hub has no worker items). `work-term-head.css` lays `.wk-hd` out in one row with `[data-wk-back]`, avatar, ellipsised title, `.wk-view-switch`, and `.wk-more`. `task-read.css` hides `#rail-toggle` at `≤ 720px` and removes the desktop left-padding offset; `#wk-mid-back` serves as the back button for PR read-throughs.

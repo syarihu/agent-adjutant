@@ -19,6 +19,14 @@ body:not(.board-side) .wk-term:not(.wk-mid-empty-on):has(> .wk-term-head > .wk-h
   position: absolute; top: 0; left: 0; z-index: 3; height: 68px; min-height: 0; padding: 0 0 0 14px; border: 0;
 }
 body:not(.board-side) .wk-term:not(.wk-mid-empty-on):has(#wk-mid-tabs[hidden]) > .wk-term-head .wk-hd-top { padding-left: 62px; }
+.wk-mid-back { display: none; flex: none; }
+@media (max-width: 720px) {
+  #rail-toggle { display: none; }
+  body:not(.board-side) .wk-term:not(.wk-mid-empty-on):has(> .wk-term-head > .wk-hd):has(#wk-mid-tabs[hidden]) > .wk-mid-row { display: none; }
+  body:not(.board-side) .wk-term:not(.wk-mid-empty-on):has(> .wk-term-head > .wk-hd) #wk-mid-back { display: none; }
+  body:not(.board-side) .wk-term:not(.wk-mid-empty-on):has(#wk-mid-tabs[hidden]) > .wk-term-head .wk-hd-top { padding-left: 6px; }
+  .wk-mid-back { display: inline-flex; padding: 6px; }
+}
 
 /* A heading with buttons (a task's or hub's in 「いまの仕事」, and a review request's with 「GitHub で開く」, 「読み直す」, 「レビューを送る」 and 「拡大」) has the title
    and the meta line over the full width, and the buttons on a row of their own under them, at its right end, wrapping when the middle is narrow. */

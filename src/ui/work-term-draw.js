@@ -137,18 +137,25 @@ function drawWorkTerm() {
   const headFor = `${panelSlug()}/${nav.task}`;
   const moreOpen = !!moreMenu && !moreMenu.hidden && workHeadFor === headFor;
   workHeadFor = headFor;
-  const moreFocus = moreOpen ? document.activeElement?.closest?.('#wk-term-head [data-wk-more-act]')?.dataset.wkMoreAct : null;
+  const moreFocusEl = moreOpen ? document.activeElement?.closest?.('#wk-term-head .wk-more-menu button') : null;
+  const moreFocus = moreFocusEl?.dataset.wkMoreAct || null;
+  const moreFocusSel = !moreFocusEl || moreFocus ? null
+    : moreFocusEl.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(moreFocusEl.dataset.wkTermAct)}"]`
+    : moreFocusEl.dataset.ownRead != null ? '[data-own-read]' : null;
   // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button, 「ターミナル」 / 「チャット」) is put back on the
   // same button of the new heading, if it has one. (A choice in the ⋯ menu is put back below.)
   const held = document.activeElement?.closest?.('#wk-term-head button');
-  const heldAt = !held ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
-    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcView != null ? '[data-pc-view]' : null;
+  const heldInMore = !!held?.closest?.('.wk-more-menu');
+  const heldAt = !held || heldInMore ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
+    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcView != null ? '[data-pc-view]' : held.dataset.wkBack != null ? '[data-wk-back]' : null;
   const drawHead = () => setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
   const chatMode = () => (typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '');
   const chatAtHead = chatMode();
   const restoreHeld = () => {
     if (heldAt && !held.isConnected && !wk('wk-term-head').contains(document.activeElement)) {
-      wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`)?.focus({ preventScroll: true });
+      const menu = isNarrowViewport() ? wk('wk-term-head').querySelector('.wk-more-menu') : null;
+      const root = menu && !menu.hidden ? menu : wk('wk-term-head');
+      (root?.querySelector(`${heldAt}:not(:disabled)`) || wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`))?.focus({ preventScroll: true });
     }
   };
   drawHead();
@@ -158,6 +165,7 @@ function drawWorkTerm() {
   if (moreOpen && typeof openWorkMore === 'function' && wk('wk-term-head').querySelector('.wk-more-menu')?.hidden) {
     openWorkMore({ focus: false });
     if (moreFocus) wk('wk-term-head').querySelector(`[data-wk-more-act="${CSS.escape(moreFocus)}"]:not(:disabled)`)?.focus();
+    else if (moreFocusSel) wk('wk-term-head').querySelector(`.wk-more-menu ${moreFocusSel}:not(:disabled)`)?.focus();
   }
   // Session ids are the board's own (every repository has a `hub`): a socket is not carried to another board.
   if (workTerm.board !== nav.board) disposeTermSlot(workTerm);
