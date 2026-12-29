@@ -105,3 +105,27 @@ test('expires waiting pairing QR independently of overview reads', () => {
   assert.match(html, /タイムアウトしました/);
   assert.match(html, /QRコードでペアリング/);
 });
+
+test('renders auto-reconnect state and offline saved entries with escaping', () => {
+  const cleaned = P.phoneCleanOverview({
+    adbAvailable: true,
+    port: 4577,
+    devices: [
+      { serial: '192.168.1.5:5555', state: 'device', model: 'Pixel 9', wireless: true, reversed: true, reverseState: 'ours', autoReconnect: true, autoReconnectId: 'R5CT1' },
+      { serial: '192.168.1.6:5555', state: 'device', model: 'Pixel 8', wireless: true, reversed: false, reverseState: 'none', autoReconnect: false },
+    ],
+    autoReconnectDevices: [
+      { serialno: 'R5CT1', model: 'Pixel 9', enabledAt: 1000 },
+      { serialno: 'OFF<1>', model: 'Gone <b>Phone</b>', enabledAt: 1001 },
+    ],
+    pairing: null,
+  });
+  const html = P.phoneBodyHtml(cleaned);
+  assert.ok(html.includes('自動でつなぎ直す中'));
+  assert.ok(html.includes('data-ph-auto-off="192.168.1.5:5555"'));
+  assert.ok(html.includes('data-ph-auto-id="R5CT1"'));
+  assert.ok(html.includes('data-ph-auto-on="192.168.1.6:5555"'));
+  assert.ok(html.includes('Gone &lt;b&gt;Phone&lt;/b&gt;'));
+  assert.ok(html.includes('data-ph-auto-off-id="OFF&lt;1&gt;"'));
+  assert.match(P.phoneErrorText(409, { why: 'no-device-id' }), /識別子/);
+});

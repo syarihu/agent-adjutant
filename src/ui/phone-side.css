@@ -21,6 +21,7 @@
 .ph-btn:disabled { opacity: 0.5; cursor: default; }
 .ph-btn-primary { background: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
 .ph-btn-primary:hover:not(:disabled) { opacity: 0.9; background: var(--md-sys-color-primary); }
+.ph-btn-on { border-color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 
 .ph-pair-active, .ph-url-qr { display: flex; flex-direction: column; gap: 8px; }
 .ph-pair-hint, .ph-pair-meta, .ph-empty-hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--md-sys-color-on-surface-variant); }
@@ -38,4 +39,6 @@
 .ph-device-serial { font-size: 11px; color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
 .ph-device-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .ph-tag { padding: 1px 6px; border-radius: var(--md-shape-corner-full); background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); font-size: 11px; }
+.ph-tag-on { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.ph-device-saved { border-style: dashed; }
 .ph-device-actions { display: flex; flex-wrap: wrap; gap: 8px; }

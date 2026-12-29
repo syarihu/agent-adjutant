@@ -6,18 +6,21 @@
 //! interpolated into the URL passed to `adb shell am start` and is never returned in
 //! [`PhoneOverview`] or error messages.
 
-use crate::infra::adb::{self, AdbError, ReverseOwner};
+use crate::infra::adb::{self, AdbDevice, AdbError, ReverseOwner};
 use crate::infra::clock::now_secs;
+use crate::infra::fs::write_json_private;
 use crate::infra::random;
-use serde::Serialize;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const PAIRING_TTL: Duration = Duration::from_secs(120);
 const PAIRING_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const AUTO_RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
+const AUTO_RECONNECT_FILE: &str = "phone-auto-reconnect.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,6 +44,37 @@ pub struct DeviceEntry {
     /// `Some(false)` when absent or verified owned by another computer; `None` when unverified or unreadable.
     pub reversed: Option<bool>,
     pub reverse_state: ReverseState,
+    pub auto_reconnect: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_reconnect_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoReconnectRecord {
+    serialno: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    enabled_at: u64,
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AutoReconnectFile {
+    #[serde(default)]
+    devices: Vec<AutoReconnectRecord>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoReconnectView {
+    pub serialno: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub enabled_at: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -72,6 +106,7 @@ pub struct PhoneOverview {
     pub adb_available: bool,
     pub port: u16,
     pub devices: Vec<DeviceEntry>,
+    pub auto_reconnect_devices: Vec<AutoReconnectView>,
     pub pairing: Option<PairingView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -83,8 +118,10 @@ pub enum PhoneError {
     BadSerial,
     DeviceNotFound,
     DeviceNotReady,
+    NoDeviceId,
     PortInUse(u16),
     Entropy,
+    Storage,
     Adb(AdbError),
 }
 
@@ -95,8 +132,10 @@ impl PhoneError {
             PhoneError::BadSerial => "invalid device serial",
             PhoneError::DeviceNotFound => "device is not connected",
             PhoneError::DeviceNotReady => "device is not ready (authorize USB/wireless debugging)",
+            PhoneError::NoDeviceId => "could not read a stable hardware identifier for this phone",
             PhoneError::PortInUse(_) => "port is already in use by another computer",
             PhoneError::Entropy => "could not generate a random pairing password",
+            PhoneError::Storage => "could not read or save auto-reconnect settings",
             PhoneError::Adb(e) => e.as_message(),
         }
     }
@@ -140,14 +179,71 @@ struct PairingInner {
     session: Option<PairingSession>,
 }
 
+#[derive(Default)]
+struct AutoReconnectState {
+    file: AutoReconnectFile,
+    load_error: Option<String>,
+}
+
+fn auto_reconnect_path(root: &Path) -> PathBuf {
+    root.join(AUTO_RECONNECT_FILE)
+}
+
+fn load_auto_reconnect(root: Option<&Path>) -> AutoReconnectState {
+    let Some(root) = root else {
+        return AutoReconnectState::default();
+    };
+    let path = auto_reconnect_path(root);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return AutoReconnectState::default();
+        }
+        Err(_) => {
+            return AutoReconnectState {
+                file: AutoReconnectFile::default(),
+                load_error: Some("could not read auto-reconnect settings".to_string()),
+            };
+        }
+    };
+    match serde_json::from_str::<AutoReconnectFile>(&raw) {
+        Ok(file) => AutoReconnectState {
+            file,
+            load_error: None,
+        },
+        Err(_) => AutoReconnectState {
+            file: AutoReconnectFile::default(),
+            load_error: Some("auto-reconnect settings file is invalid".to_string()),
+        },
+    }
+}
+
+fn save_auto_reconnect(root: Option<&Path>, file: &AutoReconnectFile) -> Result<(), PhoneError> {
+    let Some(root) = root else {
+        return Ok(());
+    };
+    write_json_private(&auto_reconnect_path(root), file).map_err(|_| PhoneError::Storage)
+}
+
 /// Process-local state for the phone panel, owned by [`crate::board::Resident`].
 pub struct PhoneState {
+    state_root: Option<PathBuf>,
     adb_override: Option<Option<PathBuf>>,
+    server_running_override: Option<bool>,
     pairing: Arc<Mutex<PairingInner>>,
+    /// Serializes connect, disconnect, and auto-reconnect rule mutations so a disconnect never
+    /// races against a background reconnect re-adding the rule.
+    op_lock: Mutex<()>,
     /// Cached phone-side transport names (`serial -> transport`) learned from `probe_reverse_owner`.
     transports: Mutex<HashMap<String, String>>,
+    /// Cached validated hardware serial numbers (`adb serial -> Option<ro.serialno>`).
+    serialno_cache: Mutex<HashMap<String, Option<String>>>,
+    /// Opted-in phones persisted in `phone-auto-reconnect.json` (no token stored).
+    auto: Mutex<AutoReconnectState>,
+    auto_cv: Condvar,
     pairing_ttl: Duration,
     poll_interval: Duration,
+    auto_poll_interval: Duration,
 }
 
 impl Default for PhoneState {
@@ -159,23 +255,84 @@ impl Default for PhoneState {
 impl PhoneState {
     pub fn new() -> Self {
         Self {
+            state_root: None,
             adb_override: None,
+            server_running_override: None,
             pairing: Arc::default(),
+            op_lock: Mutex::default(),
             transports: Mutex::default(),
+            serialno_cache: Mutex::default(),
+            auto: Mutex::default(),
+            auto_cv: Condvar::new(),
             pairing_ttl: PAIRING_TTL,
             poll_interval: PAIRING_POLL_INTERVAL,
+            auto_poll_interval: AUTO_RECONNECT_INTERVAL,
+        }
+    }
+
+    pub fn new_with_root(root: PathBuf) -> Self {
+        let auto = load_auto_reconnect(Some(&root));
+        Self {
+            state_root: Some(root),
+            adb_override: None,
+            server_running_override: None,
+            pairing: Arc::default(),
+            op_lock: Mutex::default(),
+            transports: Mutex::default(),
+            serialno_cache: Mutex::default(),
+            auto: Mutex::new(auto),
+            auto_cv: Condvar::new(),
+            pairing_ttl: PAIRING_TTL,
+            poll_interval: PAIRING_POLL_INTERVAL,
+            auto_poll_interval: AUTO_RECONNECT_INTERVAL,
         }
     }
 
     #[cfg(test)]
     pub fn with_adb(adb: Option<PathBuf>, pairing_ttl: Duration, poll_interval: Duration) -> Self {
         Self {
+            state_root: None,
             adb_override: Some(adb),
+            server_running_override: Some(true),
             pairing: Arc::default(),
+            op_lock: Mutex::default(),
             transports: Mutex::default(),
+            serialno_cache: Mutex::default(),
+            auto: Mutex::default(),
+            auto_cv: Condvar::new(),
             pairing_ttl,
             poll_interval,
+            auto_poll_interval: AUTO_RECONNECT_INTERVAL,
         }
+    }
+
+    #[cfg(test)]
+    fn with_adb_and_root(
+        adb: Option<PathBuf>,
+        root: PathBuf,
+        server_running: bool,
+        auto_poll_interval: Duration,
+    ) -> Self {
+        let auto = load_auto_reconnect(Some(&root));
+        Self {
+            state_root: Some(root),
+            adb_override: Some(adb),
+            server_running_override: Some(server_running),
+            pairing: Arc::default(),
+            op_lock: Mutex::default(),
+            transports: Mutex::default(),
+            serialno_cache: Mutex::default(),
+            auto: Mutex::new(auto),
+            auto_cv: Condvar::new(),
+            pairing_ttl: Duration::from_secs(5),
+            poll_interval: Duration::from_millis(20),
+            auto_poll_interval,
+        }
+    }
+
+    fn is_adb_server_running(&self) -> bool {
+        self.server_running_override
+            .unwrap_or_else(adb::is_server_running)
     }
 
     fn remember_transport(&self, serial: &str, transport: String) {
@@ -186,6 +343,56 @@ impl PhoneState {
 
     fn known_transport(&self, serial: &str) -> Option<String> {
         self.transports.lock().ok()?.get(serial).cloned()
+    }
+
+    fn remember_serialno(&self, serial: &str, serialno: Option<String>) {
+        if let Ok(mut map) = self.serialno_cache.lock() {
+            map.insert(serial.to_string(), serialno);
+        }
+    }
+
+    fn cached_serialno(&self, serial: &str) -> Option<Option<String>> {
+        self.serialno_cache.lock().ok()?.get(serial).cloned()
+    }
+
+    fn prune_caches(&self, devices: &[AdbDevice]) {
+        let ready: HashSet<&str> = devices
+            .iter()
+            .filter(|d| d.state == "device")
+            .map(|d| d.serial.as_str())
+            .collect();
+        if let Ok(mut map) = self.transports.lock() {
+            map.retain(|serial, _| ready.contains(serial.as_str()));
+        }
+        if let Ok(mut map) = self.serialno_cache.lock() {
+            map.retain(|serial, _| ready.contains(serial.as_str()));
+        }
+    }
+
+    fn auto_reconnect_snapshot(&self) -> (Vec<AutoReconnectView>, HashSet<String>, Option<String>) {
+        let guard = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+        let views = guard
+            .file
+            .devices
+            .iter()
+            .map(|d| AutoReconnectView {
+                serialno: d.serialno.clone(),
+                model: d.model.clone(),
+                enabled_at: d.enabled_at,
+            })
+            .collect();
+        let ids = guard
+            .file
+            .devices
+            .iter()
+            .map(|d| d.serialno.clone())
+            .collect();
+        (views, ids, guard.load_error.clone())
+    }
+
+    fn is_auto_reconnect_enabled(&self, serialno: &str) -> bool {
+        let guard = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+        guard.file.devices.iter().any(|d| d.serialno == serialno)
     }
 
     fn resolve_adb(&self) -> Option<PathBuf> {
@@ -205,17 +412,20 @@ impl PhoneState {
 /// Does not include the board token.
 pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
     let pairing = state.pairing_view();
+    let (auto_reconnect_devices, auto_ids, load_error) = state.auto_reconnect_snapshot();
     let Some(adb) = state.resolve_adb() else {
         return PhoneOverview {
             adb_available: false,
             port,
             devices: Vec::new(),
+            auto_reconnect_devices,
             pairing,
-            error: None,
+            error: load_error,
         };
     };
     match adb::list_devices(&adb) {
         Ok(list) => {
+            state.prune_caches(&list);
             let devices = list
                 .into_iter()
                 .map(|d| {
@@ -241,6 +451,14 @@ pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
                     } else {
                         (Some(false), ReverseState::None)
                     };
+                    let auto_reconnect_id = if d.state == "device" {
+                        state.cached_serialno(&d.serial).flatten()
+                    } else {
+                        None
+                    };
+                    let auto_reconnect = auto_reconnect_id
+                        .as_deref()
+                        .is_some_and(|id| auto_ids.contains(id));
                     DeviceEntry {
                         serial: d.serial,
                         state: d.state,
@@ -248,6 +466,8 @@ pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
                         wireless: d.wireless,
                         reversed,
                         reverse_state,
+                        auto_reconnect,
+                        auto_reconnect_id,
                     }
                 })
                 .collect();
@@ -255,14 +475,16 @@ pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
                 adb_available: true,
                 port,
                 devices,
+                auto_reconnect_devices,
                 pairing,
-                error: None,
+                error: load_error,
             }
         }
         Err(e) => PhoneOverview {
             adb_available: true,
             port,
             devices: Vec::new(),
+            auto_reconnect_devices,
             pairing,
             error: Some(e.as_message().to_string()),
         },
@@ -270,7 +492,7 @@ pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
 }
 
 /// Verify `serial` against a fresh `adb devices -l` listing and ensure it is ready.
-fn require_ready_device(adb: &Path, serial: &str) -> Result<(), PhoneError> {
+fn require_ready_device(adb: &Path, serial: &str) -> Result<AdbDevice, PhoneError> {
     if !adb::valid_serial(serial) {
         return Err(PhoneError::BadSerial);
     }
@@ -281,7 +503,141 @@ fn require_ready_device(adb: &Path, serial: &str) -> Result<(), PhoneError> {
     if dev.state != "device" {
         return Err(PhoneError::DeviceNotReady);
     }
+    Ok(dev)
+}
+
+/// Turn on auto-reconnect for the connected ready phone identified by `serial`.
+/// Reads and validates `ro.serialno` so the same physical phone is recognized after a reconnect
+/// even when its wireless address/port changes.
+pub fn enable_auto_reconnect(
+    state: &PhoneState,
+    serial: &str,
+) -> Result<AutoReconnectView, PhoneError> {
+    if state
+        .auto
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .load_error
+        .is_some()
+    {
+        return Err(PhoneError::Storage);
+    }
+    let adb = state.resolve_adb().ok_or(PhoneError::AdbMissing)?;
+    let dev = require_ready_device(&adb, serial)?;
+    let serialno = match adb::device_serialno(&adb, serial) {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(PhoneError::NoDeviceId),
+        Err(AdbError::BadSerial) => return Err(PhoneError::BadSerial),
+        Err(e) => return Err(PhoneError::Adb(e)),
+    };
+    state.remember_serialno(serial, Some(serialno.clone()));
+    let enabled_at = u64::try_from(now_secs()).unwrap_or(0);
+    let view = {
+        let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.load_error.is_some() {
+            return Err(PhoneError::Storage);
+        }
+        let mut next = guard.file.clone();
+        if let Some(existing) = next.devices.iter_mut().find(|d| d.serialno == serialno) {
+            existing.model = dev.model.clone();
+            let view = AutoReconnectView {
+                serialno: existing.serialno.clone(),
+                model: existing.model.clone(),
+                enabled_at: existing.enabled_at,
+            };
+            save_auto_reconnect(state.state_root.as_deref(), &next)?;
+            guard.file = next;
+            view
+        } else {
+            next.devices.push(AutoReconnectRecord {
+                serialno: serialno.clone(),
+                model: dev.model.clone(),
+                enabled_at,
+                extra: BTreeMap::new(),
+            });
+            save_auto_reconnect(state.state_root.as_deref(), &next)?;
+            guard.file = next;
+            AutoReconnectView {
+                serialno,
+                model: dev.model,
+                enabled_at,
+            }
+        }
+    };
+    state.auto_cv.notify_one();
+    Ok(view)
+}
+
+/// Turn off auto-reconnect for a saved `ro.serialno`, even if the phone is currently disconnected.
+pub fn disable_auto_reconnect_by_id(state: &PhoneState, serialno: &str) -> Result<(), PhoneError> {
+    if !adb::valid_device_id(serialno) {
+        return Err(PhoneError::BadSerial);
+    }
+    let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.load_error.is_some() {
+        return Err(PhoneError::Storage);
+    }
+    let mut next = guard.file.clone();
+    let before = next.devices.len();
+    next.devices.retain(|d| d.serialno != serialno);
+    if next.devices.len() != before {
+        save_auto_reconnect(state.state_root.as_deref(), &next)?;
+        guard.file = next;
+    }
+    state.auto_cv.notify_one();
     Ok(())
+}
+
+/// Turn off auto-reconnect for the device currently reachable at `serial`.
+pub fn disable_auto_reconnect_by_serial(
+    state: &PhoneState,
+    serial: &str,
+) -> Result<(), PhoneError> {
+    if !adb::valid_serial(serial) {
+        return Err(PhoneError::BadSerial);
+    }
+    let serialno = match state.cached_serialno(serial) {
+        Some(Some(id)) => id,
+        Some(None) => return Err(PhoneError::NoDeviceId),
+        None => {
+            let adb = state.resolve_adb().ok_or(PhoneError::AdbMissing)?;
+            match adb::device_serialno(&adb, serial) {
+                Ok(Some(id)) => {
+                    state.remember_serialno(serial, Some(id.clone()));
+                    id
+                }
+                Ok(None) => {
+                    state.remember_serialno(serial, None);
+                    return Err(PhoneError::NoDeviceId);
+                }
+                Err(AdbError::BadSerial) => return Err(PhoneError::BadSerial),
+                Err(e) => return Err(PhoneError::Adb(e)),
+            }
+        }
+    };
+    disable_auto_reconnect_by_id(state, &serialno)
+}
+
+/// Turn off auto-reconnect for `serial` best-effort when disconnecting.
+fn disable_auto_reconnect_for_disconnect(state: &PhoneState, adb: &Path, serial: &str) {
+    let serialno = match state.cached_serialno(serial) {
+        Some(Some(id)) => Some(id),
+        Some(None) => None,
+        None => match adb::device_serialno(adb, serial) {
+            Ok(Some(id)) => {
+                state.remember_serialno(serial, Some(id.clone()));
+                Some(id)
+            }
+            Ok(None) => {
+                state.remember_serialno(serial, None);
+                None
+            }
+            Err(_) => None,
+        },
+    };
+    if let Some(id) = serialno {
+        let _ = disable_auto_reconnect_by_id(state, &id);
+    }
 }
 
 /// Verify ownership via `adb::probe_reverse_owner`, bind `tcp:<port> tcp:<port>` with `--no-rebind`
@@ -290,10 +646,12 @@ fn require_ready_device(adb: &Path, serial: &str) -> Result<(), PhoneError> {
 /// AOSP's `adb reverse --list` includes listeners from all computers attached to the phone, so
 /// we compare the phone-side transport name (column 1) before deciding whether to reuse or refuse.
 pub fn connect(state: &PhoneState, port: u16, token: &str, serial: &str) -> Result<(), PhoneError> {
+    let _op = state.op_lock.lock().unwrap_or_else(|e| e.into_inner());
     let adb = state.resolve_adb().ok_or(PhoneError::AdbMissing)?;
     require_ready_device(&adb, serial)?;
+    let known = state.known_transport(serial);
     let (my_transport, owner) =
-        adb::probe_reverse_owner(&adb, serial, port).map_err(PhoneError::Adb)?;
+        adb::probe_reverse_owner(&adb, serial, port, known.as_deref()).map_err(PhoneError::Adb)?;
     state.remember_transport(serial, my_transport);
     match owner {
         ReverseOwner::Other => return Err(PhoneError::PortInUse(port)),
@@ -310,18 +668,120 @@ pub fn connect(state: &PhoneState, port: u16, token: &str, serial: &str) -> Resu
     Ok(())
 }
 
-/// Remove only `tcp:<port>` reverse on `serial` when verified to be owned by this computer.
-/// Never runs `--remove-all` and refuses to remove another computer's rule.
+/// Turn off auto-reconnect for `serial` and remove only `tcp:<port>` reverse on `serial` when
+/// verified to be owned by this computer. Never runs `--remove-all` and refuses to remove another
+/// computer's rule.
 pub fn disconnect(state: &PhoneState, port: u16, serial: &str) -> Result<(), PhoneError> {
+    let _op = state.op_lock.lock().unwrap_or_else(|e| e.into_inner());
     let adb = state.resolve_adb().ok_or(PhoneError::AdbMissing)?;
+    if !adb::valid_serial(serial) {
+        return Err(PhoneError::BadSerial);
+    }
+    disable_auto_reconnect_for_disconnect(state, &adb, serial);
     require_ready_device(&adb, serial)?;
+    let known = state.known_transport(serial);
     let (my_transport, owner) =
-        adb::probe_reverse_owner(&adb, serial, port).map_err(PhoneError::Adb)?;
+        adb::probe_reverse_owner(&adb, serial, port, known.as_deref()).map_err(PhoneError::Adb)?;
     state.remember_transport(serial, my_transport);
     match owner {
         ReverseOwner::Other => Err(PhoneError::PortInUse(port)),
         ReverseOwner::None => Ok(()),
         ReverseOwner::Ours => adb::reverse_remove(&adb, serial, port).map_err(PhoneError::Adb),
+    }
+}
+
+/// One pass of the auto-reconnect watcher.
+/// Returns `true` when at least one phone still has auto-reconnect enabled.
+pub fn auto_reconnect_tick(state: &PhoneState, port: u16) -> bool {
+    let (_, enabled_ids, _) = state.auto_reconnect_snapshot();
+    if enabled_ids.is_empty() {
+        return false;
+    }
+    if !state.is_adb_server_running() {
+        return true;
+    }
+    let Some(adb) = state.resolve_adb() else {
+        return true;
+    };
+    let Ok(devices) = adb::list_devices(&adb) else {
+        return true;
+    };
+    state.prune_caches(&devices);
+    for dev in devices {
+        if dev.state != "device" {
+            continue;
+        }
+        let serialno = match state.cached_serialno(&dev.serial) {
+            Some(Some(id)) => id,
+            Some(None) => continue,
+            None => match adb::device_serialno(&adb, &dev.serial) {
+                Ok(Some(id)) => {
+                    state.remember_serialno(&dev.serial, Some(id.clone()));
+                    id
+                }
+                Ok(None) => {
+                    // Definitive empty/placeholder ID: do not keep querying while connected.
+                    state.remember_serialno(&dev.serial, None);
+                    continue;
+                }
+                Err(_) => {
+                    // Transient adb failure: leave uncached so the next tick retries.
+                    continue;
+                }
+            },
+        };
+        if !enabled_ids.contains(&serialno) {
+            continue;
+        }
+        let Ok(list_out) = adb::reverse_list(&adb, &dev.serial) else {
+            continue;
+        };
+        let entry = adb::parse_reverse_entry(&list_out, port);
+        if entry.is_some() && state.known_transport(&dev.serial).is_some() {
+            // Rule already exists and ownership is known (ours or another computer's): do not probe.
+            continue;
+        }
+        let _op = state.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.is_auto_reconnect_enabled(&serialno) {
+            continue;
+        }
+        let known = state.known_transport(&dev.serial);
+        let Ok((my_transport, owner)) =
+            adb::probe_reverse_owner(&adb, &dev.serial, port, known.as_deref())
+        else {
+            continue;
+        };
+        state.remember_transport(&dev.serial, my_transport);
+        if entry.is_none()
+            && owner == ReverseOwner::None
+            && state.is_auto_reconnect_enabled(&serialno)
+        {
+            let _ = adb::reverse_add_no_rebind(&adb, &dev.serial, port);
+        }
+    }
+    true
+}
+
+/// Background loop that re-adds `adb reverse` for opted-in phones when they reconnect.
+/// Sleeps on a `Condvar` while no phone has auto-reconnect enabled.
+pub fn run_auto_reconnect(state: Arc<PhoneState>, port: u16) {
+    loop {
+        {
+            let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+            while guard.file.devices.is_empty() {
+                guard = state.auto_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        if !auto_reconnect_tick(&state, port) {
+            continue;
+        }
+        let guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.file.devices.is_empty() {
+            let _ = state
+                .auto_cv
+                .wait_timeout(guard, state.auto_poll_interval)
+                .unwrap_or_else(|e| e.into_inner());
+        }
     }
 }
 
@@ -729,5 +1189,193 @@ mod tests {
         };
         assert_eq!(final_view.status, PairingStatus::Expired);
         assert!(final_view.qr_payload.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_reconnect_persists_preserves_unknown_keys_and_skips_when_server_down() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let log = dir.path().join("args.log");
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      printf 'R5CT123ABC\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf '41111\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'host-45 tcp:41111 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
+                log = adb::shell_quote(&log.display().to_string()),
+            ),
+        );
+
+        // Seed file with an unknown future key to verify round-trip preservation.
+        let path = auto_reconnect_path(&root);
+        std::fs::write(&path, r#"{"devices":[],"futureRootFlag":true}"#).unwrap();
+
+        let state = PhoneState::with_adb_and_root(
+            Some(stub.clone()),
+            root.clone(),
+            false,
+            Duration::from_secs(10),
+        );
+        let view = enable_auto_reconnect(&state, "192.168.1.5:5555").unwrap();
+        assert_eq!(view.serialno, "R5CT123ABC");
+        assert_eq!(view.model.as_deref(), Some("Pixel 9"));
+
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("R5CT123ABC"));
+        assert!(saved.contains("futureRootFlag"));
+        assert!(!saved.contains("token"));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // When adb server is reported stopped, auto_reconnect_tick must not invoke adb.
+        let before = std::fs::read_to_string(&log).unwrap();
+        assert!(auto_reconnect_tick(&state, 4577));
+        let after = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(before, after);
+
+        // Reloading from disk preserves enabled state across restarts.
+        let reloaded =
+            PhoneState::with_adb_and_root(Some(stub), root, true, Duration::from_secs(10));
+        let ov = overview(&reloaded, 4577);
+        assert_eq!(ov.auto_reconnect_devices.len(), 1);
+        assert_eq!(ov.auto_reconnect_devices[0].serialno, "R5CT123ABC");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn corrupt_auto_reconnect_file_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = auto_reconnect_path(&root);
+        std::fs::write(&path, "{not valid json").unwrap();
+
+        let state = PhoneState::with_adb_and_root(None, root, true, Duration::from_secs(10));
+        let ov = overview(&state, 4577);
+        assert!(ov.error.is_some());
+        assert_eq!(
+            enable_auto_reconnect(&state, "192.168.1.5:5555"),
+            Err(PhoneError::Storage)
+        );
+        assert_eq!(
+            disable_auto_reconnect_by_id(&state, "R5CT123ABC"),
+            Err(PhoneError::Storage)
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not valid json");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transient_serialno_failure_is_retried_on_next_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let ok_flag = dir.path().join("getprop_ok");
+        let log = dir.path().join("args.log");
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      if [ -f {ok_flag} ]; then\n        printf 'R5CTRETRY1\\n'\n      else\n        touch {ok_flag}\n        exit 1\n      fi\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf '44444\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'host-45 tcp:44444 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
+                log = adb::shell_quote(&log.display().to_string()),
+                ok_flag = adb::shell_quote(&ok_flag.display().to_string()),
+            ),
+        );
+        // Seed state file with R5CTRETRY1 already opted in (e.g. after server restart).
+        std::fs::write(
+            auto_reconnect_path(&root),
+            r#"{"devices":[{"serialno":"R5CTRETRY1","model":"Pixel 9","enabledAt":1}]}"#,
+        )
+        .unwrap();
+        let state = PhoneState::with_adb_and_root(Some(stub), root, true, Duration::from_secs(10));
+
+        // First tick hits transient getprop failure -> must NOT cache None or add reverse.
+        assert!(auto_reconnect_tick(&state, 4577));
+        assert!(state.cached_serialno("192.168.1.5:5555").is_none());
+
+        // Second tick retries getprop, succeeds, and restores reverse.
+        assert!(auto_reconnect_tick(&state, 4577));
+        assert_eq!(
+            state.cached_serialno("192.168.1.5:5555"),
+            Some(Some("R5CTRETRY1".to_string()))
+        );
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert!(recorded.contains("-s 192.168.1.5:5555 reverse --no-rebind tcp:4577 tcp:4577"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_reconnect_matches_by_serialno_skips_other_devices_and_never_opens_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let log = dir.path().join("args.log");
+        let rule_present = dir.path().join("rule_present");
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.99:44444\\tdevice model:Pixel_9\\n192.168.1.77:33333\\tdevice model:Other_Phone\\n' ;;\n  -s)\n    DEV=\"$2\"\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      if [ \"$DEV\" = \"192.168.1.99:44444\" ]; then\n        printf 'R5CT123ABC\\n'\n      else\n        printf 'OTHER99999\\n'\n      fi\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf '42222\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      if [ -f {rule_present} ]; then\n        printf 'host-45 tcp:4577 tcp:4577\\nhost-45 tcp:42222 tcp:4577\\n'\n      else\n        printf 'host-45 tcp:42222 tcp:4577\\n'\n      fi\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--no-rebind\" ]; then\n      touch {rule_present}\n    fi\n    ;;\nesac\n",
+                log = adb::shell_quote(&log.display().to_string()),
+                rule_present = adb::shell_quote(&rule_present.display().to_string()),
+            ),
+        );
+
+        let state = PhoneState::with_adb_and_root(Some(stub), root, true, Duration::from_secs(10));
+        // Nothing enabled yet -> tick returns false and touches nothing.
+        assert!(!auto_reconnect_tick(&state, 4577));
+        assert!(!log.exists());
+
+        enable_auto_reconnect(&state, "192.168.1.99:44444").unwrap();
+        // Reset log to observe the reconnect tick cleanly.
+        std::fs::write(&log, "").unwrap();
+
+        // First tick adds reverse for R5CT123ABC, ignores OTHER99999, never calls am start.
+        assert!(auto_reconnect_tick(&state, 4577));
+        let first_log = std::fs::read_to_string(&log).unwrap();
+        assert!(first_log.contains("-s 192.168.1.99:44444 reverse --no-rebind tcp:4577 tcp:4577"));
+        assert!(!first_log.contains("192.168.1.77:33333 reverse"));
+        assert!(!first_log.contains("am start"));
+
+        // Second tick sees rule is already Ours -> must NOT probe (no reverse tcp:0).
+        std::fs::write(&log, "").unwrap();
+        assert!(auto_reconnect_tick(&state, 4577));
+        let second_log = std::fs::read_to_string(&log).unwrap();
+        assert!(!second_log.contains("reverse tcp:0"));
+        assert!(!second_log.contains("reverse --no-rebind"));
+
+        // Disconnect turns off auto-reconnect immediately and removes the rule.
+        disconnect(&state, 4577, "192.168.1.99:44444").unwrap();
+        let ov = overview(&state, 4577);
+        assert!(ov.auto_reconnect_devices.is_empty());
+        assert!(!ov.devices[0].auto_reconnect);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_reconnect_refuses_other_computer_rule_and_placeholder_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let log = dir.path().join("args.log");
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_8\\nbad:5555\\tdevice model:Bad\\n' ;;\n  -s)\n    DEV=\"$2\"\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      if [ \"$DEV\" = \"bad:5555\" ]; then\n        printf 'unknown\\n'\n      else\n        printf 'R5CT999ZZZ\\n'\n      fi\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf '43333\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'host-11 tcp:4577 tcp:4577\\nhost-45 tcp:43333 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
+                log = adb::shell_quote(&log.display().to_string()),
+            ),
+        );
+
+        let state = PhoneState::with_adb_and_root(Some(stub), root, true, Duration::from_secs(10));
+        assert_eq!(
+            enable_auto_reconnect(&state, "bad:5555"),
+            Err(PhoneError::NoDeviceId)
+        );
+        enable_auto_reconnect(&state, "192.168.1.5:5555").unwrap();
+        std::fs::write(&log, "").unwrap();
+        assert!(auto_reconnect_tick(&state, 4577));
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert!(!recorded.contains("reverse --no-rebind"));
+        assert!(!recorded.contains("reverse --remove tcp:4577"));
+        assert!(!recorded.contains("am start"));
     }
 }

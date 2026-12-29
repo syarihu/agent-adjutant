@@ -223,6 +223,7 @@ impl BoundResident {
         // runs programs (`gh auth status` can take 15 s), and neither the record (a starting
         // `adj server start` waits 5 s for it) nor the serving line should wait on that.
         let nwo = checkout_here().map(|repo| repo.nwo).unwrap_or_default();
+        let phone = Arc::new(super::phone::PhoneState::new_with_root(root.clone()));
         let resident = Arc::new(Resident {
             root,
             token,
@@ -241,8 +242,13 @@ impl BoundResident {
             emulators_dir: crate::infra::emulator::default_dir(),
             #[cfg(not(unix))]
             emulators_dir: None,
-            phone: Arc::default(),
+            phone: Arc::clone(&phone),
         });
+        {
+            let _ = std::thread::Builder::new()
+                .name("adj-phone-watch".to_string())
+                .spawn(move || super::phone::run_auto_reconnect(phone, bound));
+        }
         {
             let resident = Arc::clone(&resident);
             let poll = Arc::clone(&resident.pr_poll);
