@@ -178,22 +178,13 @@ const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watc
         closeRailMore({ refocus: false, pop: true });
       }
     });
-    const cleanupOrphanMenuHistory = () => {
-      setTimeout(() => {
-        if (!railMoreOpen() && history.state?.adjRailMore) history.back();
-      }, 0);
-    };
     document.addEventListener('pointerdown', e => {
       if (!railMoreOpen() || e.target.closest?.('#rail-more')) return;
       const action = e.target.closest?.('[data-action]')?.dataset?.action;
       // Avoid racing an async history.back() against a sibling rail button's go(), which replaces { adjRailMore: true }.
+      // Do not guess with a pointerup timer: on touch, setTimeout(0) can run before click and pop the new view.
       const willNavigate = !!action && RAIL_MORE_NAV_ACTIONS.has(action) && !railMoreIsSameView(action);
       closeRailMore({ refocus: false, pop: !willNavigate });
-      // If the press is cancelled (e.g. dragged off before click), pop the orphaned menu history entry.
-      if (willNavigate) {
-        document.addEventListener('pointerup', cleanupOrphanMenuHistory, { once: true });
-        document.addEventListener('pointercancel', cleanupOrphanMenuHistory, { once: true });
-      }
     });
     document.addEventListener('keydown', e => {
       if (!railMoreOpen() || e.key !== 'Escape') return;

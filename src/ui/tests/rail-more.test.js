@@ -310,3 +310,16 @@ test('choosing 見張り while a watch is selected and pressing a sibling nav bu
   assert.strictEqual(t.byId['nav-more-menu'].hidden, true);
   assert.strictEqual(t.getBackCalls(), 1);
 });
+
+test('touch order pointerdown -> pointerup -> timer -> click on a sibling nav button never calls history.back()', async () => {
+  const t = setupRailMore({ view: 'work', list: 'task', navView: 'work' });
+  t.ctx.openRailMore();
+  t.doc.dispatch('pointerdown', {
+    target: { closest: sel => (sel === '[data-action]' ? { dataset: { action: 'todo' } } : null) },
+  });
+  t.doc.dispatch('pointerup', {});
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(t.byId['nav-more-menu'].hidden, true);
+  assert.strictEqual(t.getBackCalls(), 0, 'timer after pointerup must not pop history before touch click');
+  assert.strictEqual(t.history.state?.adjRailMore, true, 'history marker stays for go() to replace on click');
+});
