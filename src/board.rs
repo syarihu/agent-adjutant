@@ -21,6 +21,7 @@ pub mod emulator;
 pub mod hub;
 pub mod jobs;
 pub mod personas;
+pub mod phone;
 pub mod review;
 pub mod session;
 pub mod view;

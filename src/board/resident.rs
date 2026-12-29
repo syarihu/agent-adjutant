@@ -70,6 +70,8 @@ pub struct Resident {
     /// running ones from. `None` where there is no such directory (not on unix, or no home), and
     /// in the tests, so that they never count the emulators of the machine they run on.
     pub emulators_dir: Option<std::path::PathBuf>,
+    /// In-memory state for pairing and managing Android phones over `adb`.
+    pub phone: Arc<super::phone::PhoneState>,
 }
 
 impl Resident {

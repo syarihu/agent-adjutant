@@ -37,6 +37,15 @@ The right-edge strip in 「いまの仕事」 is shown only in 「いまの仕�
   - Requires an emulator serving gRPC and the resident server on macOS or Linux.
   - Screen close errors: gone from the list (no reconnect offered), token refused, unreachable, or quit (reconnect offered for the last three).
 
+## Phone panel internals
+
+- Registered as `phone` at the end of `SIDE_ORDER` (desktop shortcut `Option+Cmd+6` on macOS). Hidden automatically at 720px and below by `side-tools`.
+- `src/infra/adb.rs` locates `adb` from `PATH`, `$ANDROID_HOME/platform-tools`, `$ANDROID_SDK_ROOT/platform-tools`, and the platform SDK default. Every argument is passed directly without a local shell, and URLs passed to `adb shell am start` are POSIX single-quoted for the phone's shell.
+- `src/board/phone.rs` keeps pairing sessions in memory only (`PhoneState` on `Resident`): each session generates a random service name and one-time password from `/dev/urandom`, polls `adb mdns services` for `_adb-tls-pairing._tcp`, runs `adb pair`, and clears the password and `qrPayload` immediately on success, failure, timeout (120 s), or cancel.
+- Disconnecting checks `adb -s <serial> reverse --list` and calls `reverse --remove tcp:<port>` only (never `--remove-all`).
+- `GET /api/phone` omits both the board token and the pairing password/`qrPayload` (`qrPayload` is returned once in `POST /api/phone/pair` and held in browser memory while `waiting`); the browser builds the board URL QR locally with `src/ui/qr.js` (zero-dependency Byte-mode EC-M SVG encoder, versions 1–10).
+- List polling: every 3 seconds while open, every 1 second while pairing is waiting; stops when hidden.
+
 ## Terminal `.md` link detection
 
 Only Cmd+click (Ctrl+click off macOS) opens links in the terminal. An http(s) URL opens in a new tab. A `.md` path opens in the Markdownビューア only in the middle terminal of 「いまの仕事」 (not in the task panel terminal or a review reader's terminal).

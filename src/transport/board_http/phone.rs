@@ -1,0 +1,89 @@
+//! Resident-only HTTP endpoints for connecting an Android phone over `adb`.
+//!
+//! - `GET /api/phone`: adb availability, server port, connected devices, and pairing view.
+//!   Never includes the board token.
+//! - `POST /api/phone/connect {serial}`: checks `serial` against `adb devices -l`, sets up
+//!   `adb -s <serial> reverse tcp:<port> tcp:<port>`, and opens the board URL on the phone.
+//! - `POST /api/phone/disconnect {serial}`: checks `serial` against `adb devices -l` and
+//!   removes only `tcp:<port>` reverse (never `--remove-all`).
+//! - `POST /api/phone/pair`: starts a random one-time QR pairing session.
+//! - `POST /api/phone/pair/cancel`: cancels any active pairing session and clears its secret.
+
+use crate::board::Resident;
+use crate::board::phone::{self, PhoneError};
+use crate::infra::http::{self, Request};
+use serde_json::{Value, json};
+use std::io::Write;
+
+fn error(status: u16, why: &str) -> (u16, Value) {
+    (status, json!({ "error": why }))
+}
+
+fn phone_error(err: PhoneError) -> (u16, Value) {
+    let status = match err {
+        PhoneError::BadSerial => 400,
+        PhoneError::DeviceNotFound => 404,
+        PhoneError::DeviceNotReady => 409,
+        PhoneError::AdbMissing => 503,
+        PhoneError::Entropy | PhoneError::Adb(_) => 502,
+    };
+    error(status, err.as_message())
+}
+
+fn serial_of(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("serial")?.as_str().map(str::to_string))
+        .filter(|s| !s.is_empty())
+}
+
+pub(super) fn list(resident: &Resident, out: &mut impl Write) -> std::io::Result<()> {
+    let overview = phone::overview(&resident.phone, resident.port);
+    let body = serde_json::to_value(overview).unwrap_or(Value::Null);
+    http::json(out, 200, &body.to_string())
+}
+
+pub(super) fn post(
+    resident: &Resident,
+    req: &Request,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    let (status, body) = match req.path.as_str() {
+        "/api/phone/connect" => {
+            let Some(serial) = serial_of(&req.body) else {
+                return http::json(
+                    out,
+                    400,
+                    &json!({ "error": "a device serial is required" }).to_string(),
+                );
+            };
+            match phone::connect(&resident.phone, resident.port, &resident.token, &serial) {
+                Ok(()) => (200, json!({ "ok": true, "serial": serial, "opened": true })),
+                Err(e) => phone_error(e),
+            }
+        }
+        "/api/phone/disconnect" => {
+            let Some(serial) = serial_of(&req.body) else {
+                return http::json(
+                    out,
+                    400,
+                    &json!({ "error": "a device serial is required" }).to_string(),
+                );
+            };
+            match phone::disconnect(&resident.phone, resident.port, &serial) {
+                Ok(()) => (200, json!({ "ok": true, "serial": serial })),
+                Err(e) => phone_error(e),
+            }
+        }
+        "/api/phone/pair" => match phone::start_pairing(&resident.phone) {
+            Ok(view) => (200, serde_json::to_value(view).unwrap_or(Value::Null)),
+            Err(e) => phone_error(e),
+        },
+        "/api/phone/pair/cancel" => {
+            phone::cancel_pairing(&resident.phone);
+            (200, json!({ "ok": true }))
+        }
+        _ => error(404, "no such route"),
+    };
+    http::json(out, status, &body.to_string())
+}

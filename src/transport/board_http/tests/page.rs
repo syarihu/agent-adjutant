@@ -175,9 +175,9 @@ fn the_page_has_one_tool_window_strip_beside_the_middle_terminal() {
     assert!(at(".wk-rp-list {") < at(".wk-mv-body {"));
     assert!(UI_HTML.contains("id: 'pins', icon: 'push_pin'"));
     assert!(at("const mvSide = ") < at("const pcPinsSide = "));
-    assert!(
-        UI_HTML.contains("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'pins'];")
-    );
+    assert!(UI_HTML.contains(
+        "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'pins', 'phone'];"
+    ));
     // 「エミュレータ」 is the second: it registers its object by name after the first's, with the tabs frame loaded before it.
     assert_eq!(
         UI_HTML

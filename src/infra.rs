@@ -7,6 +7,7 @@
 //! closing and waking tabs, and the settings types that drive it) and `agent` (the kind of
 //! agent).
 
+pub mod adb;
 pub mod agent;
 pub mod avd;
 pub mod clock;

@@ -9,6 +9,7 @@ mod handlers;
 mod page;
 mod page_words;
 mod personas;
+mod phone;
 mod report;
 mod resident;
 mod routes;

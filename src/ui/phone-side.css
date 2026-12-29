@@ -1,0 +1,41 @@
+/* ── The Android phone connection panel (phone-side.js, phone-side-view.js) ── */
+
+.ph-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.ph-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 16px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.ph-title { margin: 0; font-size: 15px; font-weight: 600; }
+.ph-status { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-x { width: 28px; height: 28px; flex: none; }
+.ph-x .material-symbols-outlined { font-size: 18px; }
+.ph-x:focus-visible, .ph-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
+
+.ph-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 16px; }
+.ph-warn { margin: 0; padding: 8px 10px; border-radius: var(--md-shape-corner-sm); background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); font-size: 12px; line-height: 1.45; }
+.ph-no-adb { padding: 12px; border-radius: var(--md-shape-corner-sm); background: var(--md-sys-color-surface-container); font-size: 13px; color: var(--md-sys-color-on-surface); }
+.ph-no-adb p { margin: 0; }
+
+.ph-sec { display: flex; flex-direction: column; gap: 8px; }
+.ph-sec-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); }
+
+.ph-btn { align-self: flex-start; padding: 6px 14px; border: 1px solid var(--md-sys-color-outline); border-radius: var(--md-shape-corner-full); background: transparent; color: var(--md-sys-color-primary); font: inherit; font-size: 13px; cursor: pointer; }
+.ph-btn:hover:not(:disabled) { background: var(--wk-hover); }
+.ph-btn:disabled { opacity: 0.5; cursor: default; }
+.ph-btn-primary { background: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+.ph-btn-primary:hover:not(:disabled) { opacity: 0.9; background: var(--md-sys-color-primary); }
+
+.ph-pair-active, .ph-url-qr { display: flex; flex-direction: column; gap: 8px; }
+.ph-pair-hint, .ph-pair-meta, .ph-empty-hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--md-sys-color-on-surface-variant); }
+.ph-pair-status { margin: 0; font-size: 12px; line-height: 1.45; color: var(--md-sys-color-on-surface-variant); }
+.ph-ok { color: var(--md-sys-color-primary); }
+.ph-err { margin: 0; font-size: 12px; color: var(--md-sys-color-error); }
+.ph-qr-box { width: 184px; height: 184px; padding: 4px; border-radius: var(--md-shape-corner-sm); background: #fff; border: 1px solid var(--md-sys-color-outline-variant); align-self: flex-start; }
+.ph-qr-box .qr-svg { display: block; width: 100%; height: 100%; }
+
+.ph-empty { margin: 0; font-size: 13px; color: var(--md-sys-color-on-surface); }
+.ph-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ph-device { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--md-shape-corner-sm); }
+.ph-device-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ph-device-name { font-size: 13px; font-weight: 600; color: var(--md-sys-color-on-surface); overflow-wrap: anywhere; }
+.ph-device-serial { font-size: 11px; color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
+.ph-device-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.ph-tag { padding: 1px 6px; border-radius: var(--md-shape-corner-full); background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); font-size: 11px; }
+.ph-device-actions { display: flex; flex-wrap: wrap; gap: 8px; }

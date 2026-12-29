@@ -65,7 +65,7 @@ test('the registrations are put in the strip\'s order, and a malformed or repeat
 test('the strip\'s order is that of the fixed list, whichever registered first', () => {
   const c = vm.createContext({});
   vm.runInContext(read('util.js'), c);
-  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'pins'];", "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'term', 'emu'];"), c);
+  vm.runInContext(read('side-tools.js').replace("const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'pins', 'phone'];", "const SIDE_ORDER = ['qa', 'emulator', 'reports', 'markdown', 'term', 'emu'];"), c);
   const regs = ['emu', 'qa', 'term'].map(id => ({ ...qa(), id, label: id }));
   assert.deepStrictEqual(plain(vm.runInContext('sideOrdered', c)(regs).map(r => r.id)), ['qa', 'term', 'emu']);
   // The digit is the place in the fixed order, not in the buttons there are: `term` is 5th and `emu` 6th, whichever are registered.

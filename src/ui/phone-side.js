@@ -1,0 +1,130 @@
+/* ── The Android phone connection panel: the pure half (phone-side-view.js draws and wires it) ──
+   Registered as the 「スマホ」 panel at the end of `SIDE_ORDER` (desktop width only; side-tools
+   already hides the strip at 720px and below). All server data is escaped here. */
+
+const PHONE_POLL_MS = 3000;
+const PHONE_FAST_POLL_MS = 1000;
+
+const PHONE_NO_ADB = 'adb が見つかりません。PATH または ANDROID_HOME/platform-tools に adb を入れてください。';
+const PHONE_SCOPE_WARN = '接続すると、このスマホからボード全体（ターミナル操作を含む）を操作できます。';
+const PHONE_EMPTY = '接続されているスマホがありません。';
+const PHONE_EMPTY_HINT = 'USB 接続するか、上の「QRコードでペアリング」からワイヤレスデバッグで接続してください。';
+const PHONE_LIST_FAILED = 'スマホの一覧を読めませんでした。';
+
+function phoneCleanOverview(body) {
+  if (!body || typeof body !== 'object' || typeof body.adbAvailable !== 'boolean') return null;
+  const port = Number.isInteger(body.port) && body.port > 0 && body.port <= 65535 ? body.port : 0;
+  const devices = Array.isArray(body.devices)
+    ? body.devices
+        .filter(d => d && typeof d.serial === 'string' && d.serial.length > 0 && typeof d.state === 'string')
+        .map(d => ({
+          serial: d.serial,
+          state: d.state,
+          model: typeof d.model === 'string' && d.model.trim() ? d.model.trim() : null,
+          wireless: d.wireless === true,
+          reversed: d.reversed === true ? true : d.reversed === false ? false : null,
+        }))
+    : [];
+  const p = body.pairing && typeof body.pairing === 'object' ? body.pairing : null;
+  const pairing = p && typeof p.status === 'string'
+    ? {
+        status: p.status,
+        name: typeof p.name === 'string' ? p.name : '',
+        qrPayload: p.status === 'waiting' && typeof p.qrPayload === 'string' ? p.qrPayload : null,
+        message: typeof p.message === 'string' && p.message ? p.message : null,
+        expiresAt: Number.isFinite(p.expiresAt) ? p.expiresAt : 0,
+      }
+    : null;
+  return {
+    adbAvailable: body.adbAvailable,
+    port,
+    devices,
+    pairing,
+    error: typeof body.error === 'string' && body.error ? body.error : null,
+  };
+}
+
+function phoneStateLabel(state) {
+  if (state === 'device') return '接続中';
+  if (state === 'unauthorized') return '未承認（スマホで確認してください）';
+  if (state === 'offline') return 'オフライン';
+  return state;
+}
+
+function phoneBoardUrl(port, token) {
+  if (!Number.isInteger(port) || port <= 0 || typeof token !== 'string' || !token) return '';
+  return `http://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`;
+}
+
+function phoneErrorText(status, body) {
+  if (status === 503) return PHONE_NO_ADB;
+  if (status === 404) return 'そのスマホは接続されていません。';
+  if (status === 409) return 'スマホ側で USB / ワイヤレスデバッグを許可してください。';
+  if (status === 400) return 'リクエストの内容が正しくありません。';
+  return (body && typeof body.error === 'string' && body.error) ? `失敗しました: ${body.error}` : '操作に失敗しました。';
+}
+
+function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
+  const qrPayload = pairing?.status === 'waiting' && pairingQr?.name === pairing.name ? pairingQr.qrPayload : (pairing?.status === 'waiting' ? pairing.qrPayload : null);
+  if (pairing && pairing.status === 'waiting' && qrPayload) {
+    const left = pairing.expiresAt > nowSec ? Math.max(0, Math.round(pairing.expiresAt - nowSec)) : 0;
+    const svg = typeof qrSvg === 'function' ? qrSvg(qrPayload, { label: 'ワイヤレスデバッグのペアリング用QRコード' }) : '';
+    return `<div class="ph-pair-active">`
+      + `<p class="ph-pair-hint">スマホの「開発者向けオプション」→「ワイヤレスデバッグ」→「QRコードでデバイスをペア設定」で読み取ってください。</p>`
+      + `<div class="ph-qr-box">${svg}</div>`
+      + `<p class="ph-pair-meta">待機中${left > 0 ? `（残り約 ${left} 秒）` : ''}・1回限りのランダムパスワード</p>`
+      + `<button type="button" class="ph-btn" data-ph-pair-cancel${busy ? ' disabled' : ''}>キャンセル</button>`
+      + `</div>`;
+  }
+  let note = '';
+  if (pairing?.status === 'paired') note = '<p class="ph-pair-status ph-ok" role="status">ペアリングが完了しました。下の一覧から開いてください。</p>';
+  else if (pairing?.status === 'expired') note = '<p class="ph-pair-status" role="status">ペアリングがタイムアウトしました。やり直してください。</p>';
+  else if (pairing?.status === 'failed') note = `<p class="ph-pair-status ph-err" role="alert">ペアリングに失敗しました${pairing.message ? `（${esc(pairing.message)}）` : ''}。</p>`;
+  return `${note}<button type="button" class="ph-btn ph-btn-primary" data-ph-pair-start${busy ? ' disabled' : ''}>QRコードでペアリング</button>`;
+}
+
+function phoneDevicesHtml(devices, busy) {
+  if (!devices.length) {
+    return `<p class="ph-empty">${esc(PHONE_EMPTY)}</p><p class="ph-empty-hint">${esc(PHONE_EMPTY_HINT)}</p>`;
+  }
+  return `<ul class="ph-devices">${devices.map(d => {
+    const title = d.model || d.serial;
+    const ready = d.state === 'device';
+    const tags = [d.wireless ? 'ワイヤレス' : 'USB', phoneStateLabel(d.state)];
+    if (d.reversed === true) tags.push('転送中');
+    else if (d.reversed === null) tags.push('転送状態不明');
+    return `<li class="ph-device">`
+      + `<div class="ph-device-info">`
+      + `<div class="ph-device-name">${esc(title)}</div>`
+      + (d.model ? `<div class="ph-device-serial">${esc(d.serial)}</div>` : '')
+      + `<div class="ph-device-tags">${tags.map(t => `<span class="ph-tag">${esc(t)}</span>`).join('')}</div>`
+      + `</div>`
+      + `<div class="ph-device-actions">`
+      + `<button type="button" class="ph-btn ph-btn-primary" data-ph-connect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>${d.reversed === true ? '開き直す' : 'このスマホで開く'}</button>`
+      + (d.reversed === true ? `<button type="button" class="ph-btn" data-ph-disconnect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>切断</button>` : '')
+      + `</div>`
+      + `</li>`;
+  }).join('')}</ul>`;
+}
+
+function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, nowSec = Math.floor(Date.now() / 1000), pairingQr = null } = {}) {
+  const warn = `<p class="ph-warn" role="note">${esc(PHONE_SCOPE_WARN)}</p>`;
+  if (!data) {
+    return `${warn}<p class="ph-empty">読み込み中…</p>`;
+  }
+  if (!data.adbAvailable) {
+    return `${warn}<div class="ph-no-adb" role="status"><p>${esc(PHONE_NO_ADB)}</p></div>`;
+  }
+  const urlQrSvg = showUrlQr && boardUrl && typeof qrSvg === 'function'
+    ? qrSvg(boardUrl, { label: 'ボードのアドレス用QRコード' })
+    : '';
+  return `${warn}`
+    + `<section class="ph-sec"><h3 class="ph-sec-title">ペアリング</h3>${phonePairingHtml(data.pairing, busy, nowSec, pairingQr)}</section>`
+    + `<section class="ph-sec"><h3 class="ph-sec-title">接続中のスマホ</h3>`
+    + (data.error ? `<p class="ph-err" role="alert">${esc(data.error)}</p>` : '')
+    + `${phoneDevicesHtml(data.devices, busy)}</section>`
+    + `<section class="ph-sec"><h3 class="ph-sec-title">ボードの URL（QRコード）</h3>`
+    + `<button type="button" class="ph-btn" data-ph-url-toggle aria-expanded="${showUrlQr ? 'true' : 'false'}">${showUrlQr ? 'QRコードを隠す' : 'QRコードを表示'}</button>`
+    + (showUrlQr ? `<div class="ph-url-qr"><div class="ph-qr-box">${urlQrSvg}</div><p class="ph-empty-hint">このコードにはトークンが含まれます。他の人に共有しないでください。スマホで開くには先に上のボタンでポート転送を有効にしてください。</p></div>` : '')
+    + `</section>`;
+}

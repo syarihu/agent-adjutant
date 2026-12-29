@@ -190,6 +190,15 @@ pub(super) fn route_resident(
         ("POST", "/api/emulators/launch" | "/api/emulators/stop" | "/api/emulators/dismiss") => {
             super::emulator_ctl::post(&resident.root, req, out)
         }
+        // Android phones connected over adb: the machine's, so not under a board.
+        ("GET", "/api/phone") => super::phone::list(resident, out),
+        (
+            "POST",
+            "/api/phone/connect"
+            | "/api/phone/disconnect"
+            | "/api/phone/pair"
+            | "/api/phone/pair/cancel",
+        ) => super::phone::post(resident, req, out),
         // Runs on this connection's own thread, as a sync does: `gh auth status` can take a
         // while. A run that finished a moment ago, or one in flight, is not repeated.
         ("POST", "/api/server/check") => {
