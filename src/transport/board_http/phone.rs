@@ -104,7 +104,15 @@ pub(super) fn post(
                 );
             };
             match phone::disconnect(&resident.phone, resident.port, &serial) {
-                Ok(()) => (200, json!({ "ok": true, "serial": serial })),
+                Ok(outcome) => (
+                    200,
+                    json!({
+                        "ok": true,
+                        "serial": serial,
+                        "persisted": outcome.persisted,
+                        "serialKnown": outcome.serial_known,
+                    }),
+                ),
                 Err(e) => phone_error(e),
             }
         }
@@ -147,17 +155,29 @@ pub(super) fn post(
                 }
             } else if let Some(serialno) = string_field(&req.body, "serialno") {
                 match phone::disable_auto_reconnect_by_id(&resident.phone, &serialno) {
-                    Ok(()) => (
+                    Ok(outcome) => (
                         200,
-                        json!({ "ok": true, "enabled": false, "serialno": serialno }),
+                        json!({
+                            "ok": true,
+                            "enabled": false,
+                            "serialno": serialno,
+                            "persisted": outcome.persisted,
+                            "serialKnown": outcome.serial_known,
+                        }),
                     ),
                     Err(e) => phone_error(e),
                 }
             } else if let Some(serial) = serial_of(&req.body) {
                 match phone::disable_auto_reconnect_by_serial(&resident.phone, &serial) {
-                    Ok(()) => (
+                    Ok(outcome) => (
                         200,
-                        json!({ "ok": true, "enabled": false, "serial": serial }),
+                        json!({
+                            "ok": true,
+                            "enabled": false,
+                            "serial": serial,
+                            "persisted": outcome.persisted,
+                            "serialKnown": outcome.serial_known,
+                        }),
                     ),
                     Err(e) => phone_error(e),
                 }

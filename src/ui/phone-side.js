@@ -85,6 +85,26 @@ function phoneErrorText(status, body) {
   return (body && typeof body.error === 'string' && body.error) ? `失敗しました: ${body.error}` : '操作に失敗しました。';
 }
 
+function phoneDisconnectStatus(body) {
+  if (body?.persisted === false) {
+    return '切断しましたが、設定を保存できませんでした。サーバーを再起動すると、自動つなぎ直しが戻ることがあります。';
+  }
+  if (body?.serialKnown === false) {
+    return '切断しました（識別番号を読めなかったため、この接続は自動でつなぎ直しません）。';
+  }
+  return '切断しました';
+}
+
+function phoneAutoOffStatus(body) {
+  if (body?.persisted === false) {
+    return '自動再接続をオフにしましたが、設定を保存できませんでした。サーバーを再起動すると、自動つなぎ直しが戻ることがあります。';
+  }
+  if (body?.serialKnown === false) {
+    return '識別番号を読めなかったため、この接続は自動でつなぎ直しません。';
+  }
+  return '自動でつなぎ直す設定をオフにしました';
+}
+
 function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
   const expired = pairing?.status === 'waiting' && pairing.expiresAt > 0 && pairing.expiresAt <= nowSec;
   const qrPayload = !expired && pairing?.status === 'waiting' && pairingQr?.name === pairing.name && (!(pairingQr.expiresAt > 0) || pairingQr.expiresAt > nowSec)

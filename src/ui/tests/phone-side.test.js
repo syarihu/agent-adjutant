@@ -9,7 +9,7 @@ const ctx = vm.createContext({ TextEncoder });
 vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
 vm.runInContext(read('qr.js'), ctx, { filename: 'qr.js' });
 vm.runInContext(read('phone-side.js'), ctx, { filename: 'phone-side.js' });
-const P = vm.runInContext('({ phoneCleanOverview, phoneStateLabel, phoneBoardUrl, phoneErrorText, phoneBodyHtml })', ctx);
+const P = vm.runInContext('({ phoneCleanOverview, phoneStateLabel, phoneBoardUrl, phoneErrorText, phoneDisconnectStatus, phoneAutoOffStatus, phoneBodyHtml })', ctx);
 
 test('cleans overview and drops qrPayload unless waiting', () => {
   const waiting = P.phoneCleanOverview({
@@ -128,4 +128,24 @@ test('renders auto-reconnect state and offline saved entries with escaping', () 
   assert.ok(html.includes('Gone &lt;b&gt;Phone&lt;/b&gt;'));
   assert.ok(html.includes('data-ph-auto-off-id="OFF&lt;1&gt;"'));
   assert.match(P.phoneErrorText(409, { why: 'no-device-id' }), /識別子/);
+});
+
+test('reports persistence warnings when disconnect or auto-off could not save', () => {
+  assert.strictEqual(P.phoneDisconnectStatus({ ok: true, persisted: true, serialKnown: true }), '切断しました');
+  assert.match(
+    P.phoneDisconnectStatus({ ok: true, persisted: false, serialKnown: true }),
+    /切断しましたが、設定を保存できませんでした/
+  );
+  assert.match(
+    P.phoneDisconnectStatus({ ok: true, persisted: true, serialKnown: false }),
+    /自動でつなぎ直しません/
+  );
+  assert.strictEqual(
+    P.phoneAutoOffStatus({ ok: true, persisted: true, serialKnown: true }),
+    '自動でつなぎ直す設定をオフにしました'
+  );
+  assert.match(
+    P.phoneAutoOffStatus({ ok: true, persisted: false, serialKnown: true }),
+    /自動再接続をオフにしましたが、設定を保存できませんでした/
+  );
 });

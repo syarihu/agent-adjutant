@@ -7,7 +7,6 @@
 //! pairing passwords can leak into logs, records, or HTTP responses.
 
 use serde::Serialize;
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -429,20 +428,6 @@ pub fn device_serialno(adb: &Path, serial: &str) -> Result<Option<String>, AdbEr
     Ok(Some(id.to_string()))
 }
 
-/// Parse all `(transport, remote_port, local)` lines from `adb reverse --list`.
-fn parse_reverse_entries(output: &str) -> Vec<(String, u16, String)> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let transport = parts.next()?;
-            let remote = parts.next()?.strip_prefix("tcp:")?.parse::<u16>().ok()?;
-            let local = parts.next()?;
-            Some((transport.to_string(), remote, local.to_string()))
-        })
-        .collect()
-}
-
 /// Find the `(transport, local)` columns of the first `reverse --list` line for remote `tcp:<port>`.
 pub fn parse_reverse_entry(output: &str, port: u16) -> Option<(String, String)> {
     let target = format!("tcp:{port}");
@@ -521,84 +506,32 @@ impl Drop for TempReverseGuard<'_> {
     }
 }
 
-fn cleanup_orphaned_probe(
-    adb: &Path,
-    serial: &str,
-    port: u16,
-    known_transport: Option<&str>,
-    before_remotes: Option<&HashSet<u16>>,
-) {
-    let (Some(my_transport), Some(before)) = (known_transport, before_remotes) else {
-        // Without both a pre-probe snapshot and our known phone-side transport name, we cannot
-        // prove a newly appeared rule belongs to this computer, so never remove it.
-        return;
-    };
-    let Ok(after_out) = reverse_list(adb, serial) else {
-        return;
-    };
-    let target_local = format!("tcp:{port}");
-    for (transport, remote_port, local) in parse_reverse_entries(&after_out) {
-        if transport == my_transport
-            && remote_port != 0
-            && remote_port != port
-            && local == target_local
-            && !before.contains(&remote_port)
-        {
-            let _ = reverse_remove(adb, serial, remote_port);
-        }
-    }
-}
-
 /// Identify this computer's phone-side transport name by temporarily binding `tcp:0 tcp:<port>`,
 /// reading its row in `reverse --list`, and always removing the temporary binding afterwards.
 ///
 /// AOSP's `adb reverse --list` returns listeners from all computers attached to the phone, and
 /// `reverse --remove` deletes by port name alone, so callers must verify ownership here before
 /// opening, rebinding, or removing `tcp:<port>`.
-///
-/// When `known_transport` is provided and `reverse tcp:0` times out or returns unparseable
-/// output, any newly appeared `tcp:<ephemeral> tcp:<port>` owned by that transport is removed
-/// best-effort. When `known_transport` is `None`, orphan removal is skipped so another
-/// computer's rule is never deleted.
 pub fn probe_reverse_owner(
     adb: &Path,
     serial: &str,
     port: u16,
-    known_transport: Option<&str>,
 ) -> Result<(String, ReverseOwner), AdbError> {
     if !valid_serial(serial) {
         return Err(AdbError::BadSerial);
     }
     let local_spec = format!("tcp:{port}");
-    // Snapshot existing remote ports only when we know our transport name, so a timed-out or
-    // unparseable `reverse tcp:0` can clean up our own orphaned rule without touching others.
-    let before_remotes: Option<HashSet<u16>> = if known_transport.is_some() {
-        reverse_list(adb, serial).ok().map(|out| {
-            parse_reverse_entries(&out)
-                .into_iter()
-                .map(|(_, p, _)| p)
-                .collect()
-        })
-    } else {
-        None
-    };
-    let temp_out = match run_adb(
+    let temp_out = run_adb(
         adb,
         &["-s", serial, "reverse", "tcp:0", &local_spec],
         CMD_TIMEOUT,
-    ) {
-        Ok(out) => out,
-        Err(e) => {
-            if e == AdbError::Timeout {
-                cleanup_orphaned_probe(adb, serial, port, known_transport, before_remotes.as_ref());
-            }
-            return Err(e);
-        }
-    };
-    let Some(temp_port) = temp_out.trim().parse::<u16>().ok().filter(|&p| p != 0) else {
-        cleanup_orphaned_probe(adb, serial, port, known_transport, before_remotes.as_ref());
-        return Err(AdbError::Failed);
-    };
+    )?;
+    let temp_port: u16 = temp_out
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&p| p != 0)
+        .ok_or(AdbError::Failed)?;
     let _guard = TempReverseGuard {
         adb,
         serial,
@@ -899,16 +832,14 @@ UsbFfs tcp:8080 tcp:3000
 
     #[cfg(unix)]
     #[test]
-    fn reads_device_serialno_and_cleans_orphaned_probe_rule() {
+    fn reads_device_serialno_and_never_blindly_removes_on_failed_probe() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("args.log");
-        let list_count = dir.path().join("list_count");
         let stub = dir.path().join("adb");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      printf 'R5CT999XYZ\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      if [ -f {list_count} ]; then\n        printf 'host-11 tcp:4577 tcp:4577\\nhost-11 tcp:48888 tcp:4577\\nhost-45 tcp:49999 tcp:4577\\n'\n      else\n        touch {list_count}\n        printf 'host-11 tcp:4577 tcp:4577\\n'\n      fi\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf 'not-a-port\\n'\n    fi\n    ;;\nesac\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      printf 'R5CT999XYZ\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf 'not-a-port\\n'\n    fi\n    ;;\nesac\n",
             log = shell_quote(&log.display().to_string()),
-            list_count = shell_quote(&list_count.display().to_string()),
         );
         std::fs::write(&stub, script).unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -917,25 +848,11 @@ UsbFfs tcp:8080 tcp:3000
             device_serialno(&stub, "192.168.1.5:5555"),
             Ok(Some("R5CT999XYZ".to_string()))
         );
-        // Without known_transport, orphan cleanup must NOT delete newly appeared rules.
         assert_eq!(
-            probe_reverse_owner(&stub, "192.168.1.5:5555", 4577, None),
-            Err(AdbError::Failed)
-        );
-        let log_unknown = std::fs::read_to_string(&log).unwrap();
-        assert!(!log_unknown.contains("reverse --remove"));
-
-        // With known_transport = "host-45", only host-45's orphaned rule (49999) is removed,
-        // never host-11's (48888) or 4577.
-        let _ = std::fs::remove_file(&list_count);
-        std::fs::write(&log, "").unwrap();
-        assert_eq!(
-            probe_reverse_owner(&stub, "192.168.1.5:5555", 4577, Some("host-45")),
+            probe_reverse_owner(&stub, "192.168.1.5:5555", 4577),
             Err(AdbError::Failed)
         );
         let recorded = std::fs::read_to_string(&log).unwrap();
-        assert!(recorded.contains("-s 192.168.1.5:5555 reverse --remove tcp:49999"));
-        assert!(!recorded.contains("reverse --remove tcp:48888"));
-        assert!(!recorded.contains("reverse --remove tcp:4577"));
+        assert!(!recorded.contains("reverse --remove"));
     }
 }

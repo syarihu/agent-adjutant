@@ -205,7 +205,7 @@ function phoneMount(host) {
         try {
           const { status, body } = await phonePost('/api/phone/auto-reconnect', payload);
           if (status !== 200) phoneStatus(phoneErrorText(status, body));
-          else phoneStatus('自動でつなぎ直す設定をオフにしました');
+          else phoneStatus(phoneAutoOffStatus(body));
         } catch {
           phoneStatus('自動再接続をオフにできませんでした。');
         }
@@ -218,7 +218,7 @@ function phoneMount(host) {
         try {
           const { status, body } = await phonePost('/api/phone/auto-reconnect', { serialno, enabled: false });
           if (status !== 200) phoneStatus(phoneErrorText(status, body));
-          else phoneStatus('自動でつなぎ直す設定をオフにしました');
+          else phoneStatus(phoneAutoOffStatus(body));
         } catch {
           phoneStatus('自動再接続をオフにできませんでした。');
         }
@@ -231,7 +231,7 @@ function phoneMount(host) {
         try {
           const { status, body } = await phonePost('/api/phone/disconnect', { serial });
           if (status !== 200) phoneStatus(phoneErrorText(status, body));
-          else phoneStatus('切断しました');
+          else phoneStatus(phoneDisconnectStatus(body));
         } catch {
           phoneStatus('切断できませんでした。');
         }
