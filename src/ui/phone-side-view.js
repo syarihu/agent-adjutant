@@ -5,7 +5,7 @@ const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, 
 let phoneStrip = null;
 
 const phoneReg = {
-  id: 'phone', icon: 'phone_android', label: 'スマホ',
+  id: 'phone', icon: 'phonelink', label: 'スマホ',
   width: { min: 300, def: 380, max: 520 },
 };
 

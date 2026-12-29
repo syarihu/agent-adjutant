@@ -19,7 +19,7 @@ const evil = '<img src=x onerror=alert(1)>';
 const fn = () => {};
 const qa = (over = {}) => ({ id: 'qa', icon: 'forum', label: '質問と回答', width: { min: 320, def: 420, max: 900 }, mount: fn, show: fn, hide: fn, resize: fn, select: fn, ...over });
 const emu = (over = {}) => ({
-  id: 'emulator', icon: 'smartphone', label: 'エミュレータ', multi: true, widths: { tabs: { min: 280, def: 360, max: 600 }, split: { min: 560, def: 700, max: 1000 } },
+  id: 'emulator', icon: 'android', label: 'エミュレータ', multi: true, widths: { tabs: { min: 280, def: 360, max: 600 }, split: { min: 560, def: 700, max: 1000 } },
   mount: fn, show: fn, hide: fn, resize: fn, select: fn, ...over,
 });
 
