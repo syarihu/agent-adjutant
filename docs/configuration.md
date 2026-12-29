@@ -263,7 +263,7 @@ Name a custom review skill or agent per repository or under `defaults` (taken wh
 
 - Overrides `roles.selfReview` and `reviewEngine` (which become the fallback if the named skill/agent is unavailable).
 - Runs in a fresh sub-agent each round with the diff, base ref, acceptance criteria, `reviewEffort`, false-positive list, latest fixes, and `docs/review-checklist.md` (if present).
-- Not sandboxed by adjutant: give custom agents read-only tools and avoid `args` that post or edit.
+- Not sandboxed by adjutant: give custom agents read-only tools and avoid `args` that edit files, commit, or push. Whether, where, and when the skill or agent posts is up to the skill or agent itself.
 - Registered repositories only; read each round.
 
 ---

@@ -1410,7 +1410,7 @@ yourself; it counts as not there.
   wished for, if the skill can choose one: `engine` with its `model` and `reasoningEffort`, leaving out
   what is `null`. With a `refusal`, wish for none.
   `args` win over the wish, and over nothing in "What the reviewer is given" or the rules below. Tell
-  the sub-agent to leave out an argument that makes the skill post or fix.
+  the sub-agent to leave out an argument that makes the skill fix files, commit or push.
 
 <!-- agent: claude -->
 Start it with the `Agent` tool: for `agent`, with its name as `subagent_type`, and `model` and `effort`
@@ -1432,10 +1432,11 @@ contents go in the prompt, or in a temporary file outside the repository named b
 the checklist goes in as its contents.
 Say that these rules win over the skill's or agent's own instructions:
 
-- Report only. Change no files, and commit and push nothing.
-- Post nothing anywhere: no PR or issue comment, no review.
+- Change no files, and commit and push nothing.
 - Return findings as must / want / scope, translating its own severity words. Paste the definitions
   from "Severity vocabulary" above.
+
+Whether, where and when to post is up to the skill or agent itself.
 
 Commands that only read are allowed (`git diff`, or a reviewer started read-only, such as
 `codex exec --sandbox read-only`), since a skill may need them.

@@ -537,7 +537,27 @@ fn every_dialect_runs_a_named_reviewer_first_in_its_own_way() {
         let section = &text[text.find("#### Running the named skill or agent").unwrap()
             ..text.find("#### Running a codex review").unwrap()];
         assert!(section.contains(start), "{agent:?}: {section}");
-        assert!(section.contains("Post nothing anywhere"), "{agent:?}");
+        assert!(
+            section.contains("Change no files, and commit and push nothing."),
+            "{agent:?}: {section}"
+        );
+        assert!(
+            section
+                .contains("leave out an argument that makes the skill fix files, commit or push."),
+            "{agent:?}: {section}"
+        );
+        assert!(
+            section.contains(
+                "`args` win over the wish, and over nothing in \"What the reviewer is given\" or the rules below."
+            ),
+            "{agent:?}: {section}"
+        );
+        assert!(
+            !section.contains("Post nothing anywhere"),
+            "{agent:?}: {section}"
+        );
+        assert!(!section.contains("Report only"), "{agent:?}: {section}");
+        assert!(!section.contains("post or fix"), "{agent:?}: {section}");
         for (other, theirs) in [
             (Agent::Claude, "`subagent_type`"),
             (Agent::Agy, "`invoke_subagent`"),
