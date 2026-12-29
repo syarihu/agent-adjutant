@@ -40,7 +40,7 @@ adj server restart [--port <port>] [--open]
 - **ポート**: 既定では `127.0.0.1:4577` を使います。4577 が使用中のときは空いているポートを選びます。
 - **リポジトリの切り替え**: 常駐サーバーでは `/` が「いまの仕事」を開きます。左レールの「工程」には現在の組織のリポジトリと親タスク hub が並び、「すべて」（`/?view=agent`）で組織内の全ボードを表示できます。
 - **自動再接続**: `adj server restart` の前後でポートが変わらなければ、開いているブラウザタブは自動で再接続します。
-- **セキュリティ**: `127.0.0.1` にだけバインドします。リクエストには `~/.local/state/adjutant/dashboard-token` のトークンが必要です（状態を変更するリクエストと `/api/sessions/<id>/markdown` は `X-Adjutant-Token` ヘッダーで渡します）。状態変更とターミナル WebSocket では、ボード自身のオリジンと一致する `Origin` ヘッダーも必要です。
+- **セキュリティ**: `127.0.0.1` にだけバインドします。ボードの URL はトークンを `#token=...` で渡し（従来の `?token=...` も読み込み時に受理）、ページが検証後に `localStorage`（`adj.token`、オリジン・ポート単位）へ保存してアドレスバーから消します。HTML シェル本体はトークンなしで返し、リポジトリ名・パス・状態を含まず、`Content-Security-Policy: frame-ancestors 'none'` と `X-Frame-Options: DENY` を付けて別ポートからの埋め込みを防ぎます。すべての API・アセット・アイコン・WebSocket には引き続き `~/.local/state/adjutant/dashboard-token` のトークンが必要です（API 呼び出し、状態変更リクエスト、`/api/gates/<id>/report`、`/api/sessions/<id>/markdown` は `X-Adjutant-Token` ヘッダーで渡します）。状態変更と WebSocket では、ボード自身のオリジンと一致する `Origin` ヘッダーも必要です。有効なトークンが保存されていない場合は、ボードの開き方を画面に表示します。
 - **セッションログと Markdown ルート**: `GET /api/sessions/<id>/markdown`、`/talk`、`/exchange` の契約は [session logs](internals/session-logs.md) を参照してください。
 
 ### launchd による常駐化（macOS）

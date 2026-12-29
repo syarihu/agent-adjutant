@@ -7,12 +7,12 @@ use super::stored_token;
 use crate::registry::{Served, live_resident, note_board, served};
 
 pub fn board_url(port: u16, token: &str) -> String {
-    format!("http://127.0.0.1:{port}/?token={token}")
+    format!("http://127.0.0.1:{port}/#token={token}")
 }
 
 /// The same board as the resident server serves it: under a path of its own.
 pub fn resident_board_url(port: u16, slug: &str, token: &str) -> String {
-    format!("http://127.0.0.1:{port}/b/{slug}/?token={token}")
+    format!("http://127.0.0.1:{port}/b/{slug}/#token={token}")
 }
 
 /// A running board as `adj config` and `adjutant_config` report it: where it is, and whether

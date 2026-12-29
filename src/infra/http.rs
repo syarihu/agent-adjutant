@@ -221,10 +221,6 @@ pub fn json(out: &mut impl Write, status: u16, body: &str) -> io::Result<()> {
     )
 }
 
-pub fn html(out: &mut impl Write, body: &str) -> io::Result<()> {
-    respond(out, 200, "text/html; charset=utf-8", body.as_bytes())
-}
-
 /// An answer larger than this is refused: `get` reads to the end of the connection, and the one
 /// it is written for answers with a document a page draws, not a download.
 const MAX_RESPONSE: usize = 32 << 20;

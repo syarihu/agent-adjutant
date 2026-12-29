@@ -451,8 +451,8 @@ test('the address of 見張り names the watch and its board, and round-trips', 
   assert.deepStrictEqual(w.parse('/?token=t&view=watch'), { board: 'all', view: 'watch', list: 'task', task: null, pane: 'detail', watch: null });
   const at = w.parse('/b/acme-widget-1/?token=t&view=watch&watch=Acme/Widget');
   assert.deepStrictEqual(at, { board: 'acme-widget-1', view: 'watch', list: 'task', task: null, pane: 'detail', watch: 'acme/widget' });
-  assert.strictEqual(w.urlOf(at), '/b/acme-widget-1/?token=t&view=watch&watch=acme/widget');
-  assert.strictEqual(w.urlOf({ board: 'all', view: 'watch', list: 'task', task: null, pane: 'detail', watch: null }), '/?token=t&view=watch');
+  assert.strictEqual(w.urlOf(at), '/b/acme-widget-1/?view=watch&watch=acme/widget');
+  assert.strictEqual(w.urlOf({ board: 'all', view: 'watch', list: 'task', task: null, pane: 'detail', watch: null }), '/?view=watch');
   assert.deepStrictEqual(w.parse(w.urlOf(at)), at);
   // The encoded form of the slash reads the same.
   assert.strictEqual(w.parse('/b/acme-widget-1/?token=t&view=watch&watch=acme%2Fwidget').watch, 'acme/widget');
@@ -462,7 +462,7 @@ test('a card of the watch\'s board keeps its task and pane in the address, and o
   const w = world();
   const at = w.parse('/b/acme-widget-1/?token=t&view=watch&watch=acme/widget&task=adj-4&pane=term');
   assert.deepStrictEqual([at.view, at.watch, at.task, at.pane], ['watch', 'acme/widget', 'adj-4', 'term']);
-  assert.strictEqual(w.urlOf(at), '/b/acme-widget-1/?token=t&view=watch&watch=acme/widget&task=adj-4&pane=term');
+  assert.strictEqual(w.urlOf(at), '/b/acme-widget-1/?view=watch&watch=acme/widget&task=adj-4&pane=term');
   assert.strictEqual('watch' in w.parse('/b/acme-widget-1/?token=t&watch=acme/widget'), false);
   assert.strictEqual('watch' in w.parse('/?token=t&view=work'), false);
   // 「すべて」 has no watch and no task: a watch is on its own board.

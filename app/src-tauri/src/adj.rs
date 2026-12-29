@@ -253,11 +253,11 @@ mod tests {
     fn a_failed_start_is_forgiven_only_when_a_server_is_running() {
         let up = || ServerStatus {
             running: true,
-            url: Some("http://127.0.0.1:1/?token=t".to_owned()),
+            url: Some("http://127.0.0.1:1/#token=t".to_owned()),
         };
         assert_eq!(
             url_after_failed_start(Some(up()), "boom").unwrap(),
-            "http://127.0.0.1:1/?token=t"
+            "http://127.0.0.1:1/#token=t"
         );
         for status in [
             None,
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn json_is_read_between_the_markers_whatever_the_shell_printed() {
         let out = format!(
-            "motd {{ not json }}\n{BEGIN}\n{{\"running\": true, \"url\": \"http://127.0.0.1:1/?token=t\"}}\n{END}\n"
+            "motd {{ not json }}\n{BEGIN}\n{{\"running\": true, \"url\": \"http://127.0.0.1:1/#token=t\"}}\n{END}\n"
         );
         let v = json_between_markers(&out).unwrap();
         assert_eq!(v["running"], true);

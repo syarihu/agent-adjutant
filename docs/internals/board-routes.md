@@ -2,6 +2,12 @@
 
 A selection of the routes of the board's HTTP server, those of persona mode and the emulators included: who serves them and what they answer. For the complete list, `Route` in `src/transport/board_http/routes.rs` and `resident.rs` beside it. How the handler reaches `board` is in [architecture](../architecture.md#how-the-board-gets-its-handler). The routes of [PR review](pr-review.md) and [the watch](watch.md) are on their own pages.
 
+## Static HTML shell and framing
+
+`GET /`, `GET /index.html` and `GET /review` (and, on the resident server, the same paths under any syntactically valid `/b/<slug>/`, checked before `resident.board(slug)` so slug existence cannot be probed) serve `UI_HTML` without requiring a token (`assets::serve_page`). `UI_HTML` is compiled in and holds no repository name, path, token or state. Every response serving `UI_HTML` carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY` so another port on `127.0.0.1` (same-site to browsers) cannot frame the page and drive it using the token in `localStorage`. Every other route and WebSocket upgrade still goes through `auth::refuse`.
+
+Generated board URLs (`board_url`, `resident_board_url`, `phoneBoardUrl`) carry the token in the fragment (`#token=...`). On load, `src/ui/core.js` extracts `#token=` (falling back to `?token=` for compatibility), immediately removes it from the URL via `history.replaceState`, probes the server, and stores a valid token in `localStorage['adj.token']` without overwriting an existing valid token when given a bad link. `nav.js` `urlOf` omits the token. Subresources that cannot set custom headers (`/vendor/xterm.{js,css}`, `/api/personas/icon/<key>`, and the three WebSocket endpoints) still pass `?token=`. Gate reports continue to render inside a `sandbox="allow-scripts"` iframe loaded from a `blob:` URL with their own CSP unchanged.
+
 ## Routes every board answers
 
 `GET /api/gates/answered?days=N` (1 to 30 days, 7 when absent) is one every board answers: the gates on its answered shelf that are not quick and were answered in that time, newest first, at most 50 (`board::view::answered_gates`, for the TODO's 回答済み).

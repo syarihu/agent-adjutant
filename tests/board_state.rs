@@ -1190,7 +1190,7 @@ fn expected_boards() -> Value {
         "queued": 1,
         "slug": "acme-widget-898449509108182c",
         "title": null,
-        "url": "http://127.0.0.1:<port>/b/acme-widget-898449509108182c/?token=<token>",
+        "url": "http://127.0.0.1:<port>/b/acme-widget-898449509108182c/#token=<token>",
         "waiting": 1,
         "working": 0
       },
@@ -1208,7 +1208,7 @@ fn expected_boards() -> Value {
         "queued": 0,
         "slug": "acme-widget-wid-957-5283c95d4f4cc314",
         "title": "Ship the feature",
-        "url": "http://127.0.0.1:<port>/b/acme-widget-wid-957-5283c95d4f4cc314/?token=<token>",
+        "url": "http://127.0.0.1:<port>/b/acme-widget-wid-957-5283c95d4f4cc314/#token=<token>",
         "waiting": 0,
         "working": 1
       }
@@ -1348,7 +1348,7 @@ fn server_status_lists_the_boards_as_the_board_list_does() {
     assert_same(
         &status,
         &json!({"running": true, "pid": "<server-pid>", "port": "<port>",
-                "url": "http://127.0.0.1:<port>/?token=<token>",
+                "url": "http://127.0.0.1:<port>/#token=<token>",
                 "boards": expected_boards()}),
     );
     let boards = read(&fixture, &resident, "/api/boards", "");

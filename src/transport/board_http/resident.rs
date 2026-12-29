@@ -8,10 +8,10 @@ use crate::infra::clock::{now_secs, utc_stamp};
 use crate::infra::http::{self, Request};
 use crate::infra::ws;
 
-use super::assets::{UI_HTML, vendor_asset};
+use super::assets::{serve_page, vendor_asset};
 use super::auth::{page_rings, refuse};
 use super::notify_poll::{json_with, own_notifier, poll_headers};
-use super::routes::{Route, decode_segment, no_such_route, route};
+use super::routes::{Route, decode_segment, is_page_request, no_such_route, route};
 use crate::board::Resident;
 use crate::board::review::{CloseRefused, MoveRefused, RequestRefused};
 use crate::board::view::{boards_cached, others, work};
@@ -67,6 +67,20 @@ fn watchable_json(resident: &Resident) -> String {
     json!({ "boards": boards, "errors": errors }).to_string()
 }
 
+/// Whether `req` asks for the static HTML shell at the root or under any valid `/b/<slug>/` path.
+/// Checked before `resident.board(slug)` so an unauthenticated caller cannot probe which slugs exist.
+pub(super) fn is_resident_page_request(req: &Request) -> bool {
+    if is_page_request(req) {
+        return true;
+    }
+    if let Some((_slug, rest)) = split_board_path(&req.path) {
+        return req.method == "GET"
+            && !ws::is_upgrade(&req.headers)
+            && matches!(rest, "/" | "/index.html" | "/review");
+    }
+    false
+}
+
 pub fn handle_resident(resident: &Resident, mut stream: TcpStream) -> std::io::Result<()> {
     // A connection that opens and says nothing must not hold a thread for ever: this process
     // is meant to run for days, and a browser opens speculative connections all the time.
@@ -75,6 +89,9 @@ pub fn handle_resident(resident: &Resident, mut stream: TcpStream) -> std::io::R
     let Some(req) = http::read_request(&mut reader)? else {
         return Ok(());
     };
+    if is_resident_page_request(&req) {
+        return serve_page(&mut stream);
+    }
     if let Some((status, why)) = refuse(&resident.token, resident.port, &req) {
         return http::json(&mut stream, status, &json!({ "error": why }).to_string());
     }
@@ -144,7 +161,7 @@ pub(super) fn route_resident(
         return route(&server, &inner, out);
     }
     if matches!(Route::named(req), Ok(Some(Route::Page))) {
-        return http::html(out, UI_HTML);
+        return serve_page(out);
     }
     // A PR's reader has no board behind it, so its terminal loads xterm from the root, not from `/b/<slug>`.
     if req.method == "GET"

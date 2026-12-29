@@ -1,6 +1,74 @@
-/* The token arrives in the URL (that is how this page was opened) and travels back in a
-   header — which is also the half of the CSRF defence a cross-site form cannot reproduce. */
-const TOKEN = new URLSearchParams(location.search).get('token') || '';
+/* The token arrives in the URL fragment (`#token=`, or `?token=` for compatibility with older
+   links) on first open, is kept in localStorage (scoped per origin and port), and is stripped from
+   the address bar right away. Every API call sends it back in the `X-Adjutant-Token` header. */
+const TOKEN_STORAGE_KEY = 'adj.token';
+
+function readStoredToken() {
+  try { return localStorage.getItem(TOKEN_STORAGE_KEY) || ''; } catch { return ''; }
+}
+
+function writeStoredToken(tok) {
+  try {
+    if (tok) localStorage.setItem(TOKEN_STORAGE_KEY, tok);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {}
+}
+
+function extractUrlToken(loc = location) {
+  const hash = loc.hash || '';
+  const search = loc.search || '';
+  let cleanSearch = search;
+  let queryToken = '';
+  let hasQueryToken = false;
+  if (search) {
+    const sp = new URLSearchParams(search);
+    if (sp.has('token')) {
+      hasQueryToken = true;
+      queryToken = sp.get('token') || '';
+      sp.delete('token');
+      const rest = sp.toString();
+      cleanSearch = rest ? `?${rest}` : '';
+    }
+  }
+  if (hash.startsWith('#') && /(^#|[&#])token=/.test(hash)) {
+    const hp = new URLSearchParams(hash.slice(1));
+    const tok = hp.get('token') || '';
+    hp.delete('token');
+    const rest = hp.toString();
+    return { token: tok, source: 'hash', remainingHash: rest ? `#${rest}` : '', cleanSearch };
+  }
+  if (hasQueryToken) {
+    return { token: queryToken, source: 'query', remainingHash: hash, cleanSearch };
+  }
+  return { token: '', source: '', remainingHash: hash, cleanSearch: search };
+}
+
+const initialUrlAuth = extractUrlToken(location);
+if (initialUrlAuth.source) {
+  try {
+    history.replaceState(null, '', location.pathname + initialUrlAuth.cleanSearch + initialUrlAuth.remainingHash);
+  } catch {}
+}
+const URL_TOKEN = initialUrlAuth.token;
+let TOKEN = URL_TOKEN || readStoredToken() || '';
+let authBlocked = false;
+
+function showAuthGate(reason = 'missing') {
+  authBlocked = true;
+  document.body.classList.add('auth-locked');
+  const gate = document.getElementById('auth-gate');
+  if (!gate) return;
+  const title = document.getElementById('auth-gate-title');
+  const desc = document.getElementById('auth-gate-desc');
+  if (reason === 'invalid') {
+    if (title) title.textContent = 'トークンを確認できませんでした';
+    if (desc) desc.textContent = 'リンクまたはブラウザに保存されているトークンが無効です。サーバーから最新の URL を取得して開き直してください。';
+  } else {
+    if (title) title.textContent = 'ボードを開くにはトークンが必要です';
+    if (desc) desc.textContent = 'このブラウザにはまだこのポート用のトークンが保存されていません。次のコマンドで出力される URL（#token=... 付き）から開いてください。';
+  }
+  gate.hidden = false;
+}
 
 /* Where the selected board lives: the root for a board served on its own, and `/b/<slug>` when
    the resident server serves it. Every call the page makes is relative to it, so it follows the

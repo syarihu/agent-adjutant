@@ -650,6 +650,7 @@ fn hub_mcp_as(fixture: &Fixture, hub: Option<&str>, slug: &str) -> (Reaped, serd
 fn fetch(url: &str) -> String {
     let rest = url.strip_prefix("http://").unwrap();
     let (host, path) = rest.split_once('/').unwrap();
+    let path = path.split('#').next().unwrap_or(path);
     let mut stream = std::net::TcpStream::connect(host).unwrap();
     write!(
         stream,
@@ -899,7 +900,7 @@ fn a_hub_s_mcp_server_serves_its_board_for_as_long_as_it_runs() {
         .expect("no board")
         .to_string();
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
-    assert!(url.contains("?token="), "{url}");
+    assert!(url.contains("#token="), "{url}");
     assert!(fetch(&url).contains(" 200 "), "{url}");
 
     // The session ends: the pipe closes, the server exits, and the board goes with it.

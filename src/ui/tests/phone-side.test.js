@@ -79,7 +79,7 @@ test('renders pairing QR SVG and board URL QR SVG when requested', () => {
   assert.match(html, /残り約 60 秒/);
   assert.match(html, /キャンセル/);
   assert.match(html, /トークンが含まれます/);
-  assert.strictEqual(P.phoneBoardUrl(4577, 'a b'), 'http://127.0.0.1:4577/?token=a%20b');
+  assert.strictEqual(P.phoneBoardUrl(4577, 'a b'), 'http://127.0.0.1:4577/#token=a%20b');
 });
 
 test('formats HTTP errors cleanly', () => {
