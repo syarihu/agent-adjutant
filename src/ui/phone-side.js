@@ -24,6 +24,17 @@ function phoneCleanOverview(body) {
           wireless: d.wireless === true,
           reversed: d.reversed === true ? true : d.reversed === false ? false : null,
           reverseState: typeof d.reverseState === 'string' ? d.reverseState : (d.reversed === true ? 'ours' : d.reversed === false ? 'none' : 'unknown'),
+          autoReconnect: d.autoReconnect === true,
+          autoReconnectId: typeof d.autoReconnectId === 'string' && d.autoReconnectId ? d.autoReconnectId : null,
+        }))
+    : [];
+  const autoReconnectDevices = Array.isArray(body.autoReconnectDevices)
+    ? body.autoReconnectDevices
+        .filter(a => a && typeof a.serialno === 'string' && a.serialno.length > 0)
+        .map(a => ({
+          serialno: a.serialno,
+          model: typeof a.model === 'string' && a.model.trim() ? a.model.trim() : null,
+          enabledAt: Number.isFinite(a.enabledAt) ? a.enabledAt : 0,
         }))
     : [];
   const p = body.pairing && typeof body.pairing === 'object' ? body.pairing : null;
@@ -40,6 +51,7 @@ function phoneCleanOverview(body) {
     adbAvailable: body.adbAvailable,
     port,
     devices,
+    autoReconnectDevices,
     pairing,
     error: typeof body.error === 'string' && body.error ? body.error : null,
   };
@@ -65,9 +77,32 @@ function phoneErrorText(status, body) {
     const suggested = Number.isInteger(body.suggestedPort) ? body.suggestedPort : port + 1;
     return `スマホ側のポート ${port} は別の PC が使っているため上書きしませんでした。この PC のサーバーを別のポートで起動し直してください（例: adj server restart --port ${suggested}）。`;
   }
+  if (status === 409 && body?.why === 'no-device-id') {
+    return 'このスマホの識別子を取得できなかったため、自動でつなぎ直す設定を有効にできませんでした。';
+  }
   if (status === 409) return 'スマホ側で USB / ワイヤレスデバッグを許可してください。';
   if (status === 400) return 'リクエストの内容が正しくありません。';
   return (body && typeof body.error === 'string' && body.error) ? `失敗しました: ${body.error}` : '操作に失敗しました。';
+}
+
+function phoneDisconnectStatus(body) {
+  if (body?.persisted === false) {
+    return '切断しましたが、設定を保存できませんでした。サーバーを再起動すると、自動つなぎ直しが戻ることがあります。';
+  }
+  if (body?.serialKnown === false) {
+    return '切断しました（識別番号を読めなかったため、この接続は自動でつなぎ直しません）。';
+  }
+  return '切断しました';
+}
+
+function phoneAutoOffStatus(body) {
+  if (body?.persisted === false) {
+    return '自動再接続をオフにしましたが、設定を保存できませんでした。サーバーを再起動すると、自動つなぎ直しが戻ることがあります。';
+  }
+  if (body?.serialKnown === false) {
+    return '識別番号を読めなかったため、この接続は自動でつなぎ直しません。';
+  }
+  return '自動でつなぎ直す設定をオフにしました';
 }
 
 function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
@@ -92,33 +127,58 @@ function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
   return `${note}<button type="button" class="ph-btn ph-btn-primary" data-ph-pair-start${busy ? ' disabled' : ''}>QRコードでペアリング</button>`;
 }
 
-function phoneDevicesHtml(devices, busy) {
-  if (!devices.length) {
+function phoneDevicesHtml(devices, busy, autoReconnectDevices = []) {
+  const connectedIds = new Set(devices.map(d => d.autoReconnectId).filter(Boolean));
+  const offlineAuto = autoReconnectDevices.filter(a => !connectedIds.has(a.serialno));
+  if (!devices.length && !offlineAuto.length) {
     return `<p class="ph-empty">${esc(PHONE_EMPTY)}</p><p class="ph-empty-hint">${esc(PHONE_EMPTY_HINT)}</p>`;
   }
-  return `<ul class="ph-devices">${devices.map(d => {
+  const connectedHtml = devices.map(d => {
     const title = d.model || d.serial;
     const ready = d.state === 'device';
     const rs = d.reverseState || (d.reversed === true ? 'ours' : d.reversed === false ? 'none' : 'unknown');
-    const tags = [d.wireless ? 'ワイヤレス' : 'USB', phoneStateLabel(d.state)];
-    if (rs === 'ours') tags.push('転送中');
-    else if (rs === 'other') tags.push('別の PC が使用中');
-    else if (rs === 'unverified') tags.push('ポート使用中（未確認）');
-    else if (rs === 'unknown') tags.push('転送状態不明');
+    const autoOn = d.autoReconnect === true;
+    const tags = [
+      { label: d.wireless ? 'ワイヤレス' : 'USB', on: false },
+      { label: phoneStateLabel(d.state), on: false },
+    ];
+    if (rs === 'ours') tags.push({ label: '転送中', on: false });
+    else if (rs === 'other') tags.push({ label: '別の PC が使用中', on: false });
+    else if (rs === 'unverified') tags.push({ label: 'ポート使用中（未確認）', on: false });
+    else if (rs === 'unknown') tags.push({ label: '転送状態不明', on: false });
+    if (autoOn) tags.push({ label: '自動でつなぎ直す中', on: true });
     const connectLabel = rs === 'ours' ? '開き直す' : 'このスマホで開く';
-    const showDisconnect = rs === 'ours' || rs === 'unverified';
+    const showDisconnect = rs === 'ours' || rs === 'unverified' || autoOn;
+    const autoBtn = autoOn
+      ? `<button type="button" class="ph-btn ph-btn-on" data-ph-auto-off="${esc(d.serial)}"${d.autoReconnectId ? ` data-ph-auto-id="${esc(d.autoReconnectId)}"` : ''} aria-pressed="true"${busy ? ' disabled' : ''}>自動再接続をオフ</button>`
+      : `<button type="button" class="ph-btn" data-ph-auto-on="${esc(d.serial)}" aria-pressed="false"${!ready || busy ? ' disabled' : ''}>自動でつなぎ直す</button>`;
     return `<li class="ph-device">`
       + `<div class="ph-device-info">`
       + `<div class="ph-device-name">${esc(title)}</div>`
       + (d.model ? `<div class="ph-device-serial">${esc(d.serial)}</div>` : '')
-      + `<div class="ph-device-tags">${tags.map(t => `<span class="ph-tag">${esc(t)}</span>`).join('')}</div>`
+      + `<div class="ph-device-tags">${tags.map(t => `<span class="ph-tag${t.on ? ' ph-tag-on' : ''}">${esc(t.label)}</span>`).join('')}</div>`
       + `</div>`
       + `<div class="ph-device-actions">`
       + `<button type="button" class="ph-btn ph-btn-primary" data-ph-connect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>${connectLabel}</button>`
+      + autoBtn
       + (showDisconnect ? `<button type="button" class="ph-btn" data-ph-disconnect="${esc(d.serial)}"${!ready || busy ? ' disabled' : ''}>切断</button>` : '')
       + `</div>`
       + `</li>`;
-  }).join('')}</ul>`;
+  }).join('');
+  const offlineHtml = offlineAuto.map(a => {
+    const title = a.model || a.serialno;
+    return `<li class="ph-device ph-device-saved">`
+      + `<div class="ph-device-info">`
+      + `<div class="ph-device-name">${esc(title)}</div>`
+      + (a.model ? `<div class="ph-device-serial">${esc(a.serialno)}</div>` : '')
+      + `<div class="ph-device-tags"><span class="ph-tag">未接続</span><span class="ph-tag ph-tag-on">自動でつなぎ直す中</span></div>`
+      + `</div>`
+      + `<div class="ph-device-actions">`
+      + `<button type="button" class="ph-btn" data-ph-auto-off-id="${esc(a.serialno)}"${busy ? ' disabled' : ''}>切断</button>`
+      + `</div>`
+      + `</li>`;
+  }).join('');
+  return `<ul class="ph-devices">${connectedHtml}${offlineHtml}</ul>`;
 }
 
 function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, nowSec = Math.floor(Date.now() / 1000), pairingQr = null } = {}) {
@@ -136,7 +196,7 @@ function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, n
     + `<section class="ph-sec"><h3 class="ph-sec-title">ペアリング</h3>${phonePairingHtml(data.pairing, busy, nowSec, pairingQr)}</section>`
     + `<section class="ph-sec"><h3 class="ph-sec-title">接続中のスマホ</h3>`
     + (data.error ? `<p class="ph-err" role="alert">${esc(data.error)}</p>` : '')
-    + `${phoneDevicesHtml(data.devices, busy)}</section>`
+    + `${phoneDevicesHtml(data.devices, busy, data.autoReconnectDevices || [])}</section>`
     + `<section class="ph-sec"><h3 class="ph-sec-title">ボードの URL（QRコード）</h3>`
     + `<button type="button" class="ph-btn" data-ph-url-toggle aria-expanded="${showUrlQr ? 'true' : 'false'}">${showUrlQr ? 'QRコードを隠す' : 'QRコードを表示'}</button>`
     + (showUrlQr ? `<div class="ph-url-qr"><div class="ph-qr-box">${urlQrSvg}</div><p class="ph-empty-hint">このコードにはトークンが含まれます。他の人に共有しないでください。スマホで開くには先に上のボタンでポート転送を有効にしてください。</p></div>` : '')

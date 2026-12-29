@@ -19,7 +19,7 @@ function phoneStatus(text) {
 function phoneFocusKeyOf(body) {
   const focused = document.activeElement;
   if (!body || !focused || !body.contains(focused)) return null;
-  return ['data-ph-connect', 'data-ph-disconnect', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle']
+  return ['data-ph-connect', 'data-ph-disconnect', 'data-ph-auto-on', 'data-ph-auto-off', 'data-ph-auto-off-id', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle']
     .map(attr => (focused.hasAttribute(attr) ? [attr, focused.getAttribute(attr)] : null))
     .find(Boolean) || null;
 }
@@ -183,6 +183,47 @@ function phoneMount(host) {
         }
       });
     }
+    const autoOn = t.closest('[data-ph-auto-on]');
+    if (autoOn) {
+      const serial = autoOn.dataset.phAutoOn;
+      return phoneAct('自動再接続を有効にしています…', async () => {
+        try {
+          const { status, body } = await phonePost('/api/phone/auto-reconnect', { serial, enabled: true });
+          if (status !== 200) phoneStatus(phoneErrorText(status, body));
+          else phoneStatus('自動でつなぎ直す設定をオンにしました');
+        } catch {
+          phoneStatus('自動再接続を有効にできませんでした。');
+        }
+      });
+    }
+    const autoOff = t.closest('[data-ph-auto-off]');
+    if (autoOff) {
+      const serial = autoOff.dataset.phAutoOff;
+      const serialno = autoOff.dataset.phAutoId;
+      const payload = serialno ? { serialno, enabled: false } : { serial, enabled: false };
+      return phoneAct('自動再接続をオフにしています…', async () => {
+        try {
+          const { status, body } = await phonePost('/api/phone/auto-reconnect', payload);
+          if (status !== 200) phoneStatus(phoneErrorText(status, body));
+          else phoneStatus(phoneAutoOffStatus(body));
+        } catch {
+          phoneStatus('自動再接続をオフにできませんでした。');
+        }
+      });
+    }
+    const autoOffId = t.closest('[data-ph-auto-off-id]');
+    if (autoOffId) {
+      const serialno = autoOffId.dataset.phAutoOffId;
+      return phoneAct('自動再接続をオフにしています…', async () => {
+        try {
+          const { status, body } = await phonePost('/api/phone/auto-reconnect', { serialno, enabled: false });
+          if (status !== 200) phoneStatus(phoneErrorText(status, body));
+          else phoneStatus(phoneAutoOffStatus(body));
+        } catch {
+          phoneStatus('自動再接続をオフにできませんでした。');
+        }
+      });
+    }
     const disc = t.closest('[data-ph-disconnect]');
     if (disc) {
       const serial = disc.dataset.phDisconnect;
@@ -190,7 +231,7 @@ function phoneMount(host) {
         try {
           const { status, body } = await phonePost('/api/phone/disconnect', { serial });
           if (status !== 200) phoneStatus(phoneErrorText(status, body));
-          else phoneStatus('切断しました');
+          else phoneStatus(phoneDisconnectStatus(body));
         } catch {
           phoneStatus('切断できませんでした。');
         }

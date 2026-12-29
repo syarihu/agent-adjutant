@@ -195,3 +195,73 @@ fn post_connect_disconnect_pair_cancel_work_with_stub_adb() {
     assert!(recorded.contains("-s 192.168.1.5:5555 reverse --remove tcp:4577"));
     assert!(!recorded.contains("--remove-all"));
 }
+
+#[cfg(unix)]
+#[test]
+fn post_auto_reconnect_validates_enables_and_disables() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = make_stub(
+        dir.path(),
+        "#!/bin/sh\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      printf 'R5CT123ABC\\n'\n    fi\n    ;;\nesac\n",
+    );
+    let r = resident(
+        dir.path(),
+        PhoneState::with_adb(
+            Some(stub),
+            Duration::from_secs(5),
+            Duration::from_millis(200),
+        ),
+    );
+
+    // Missing enabled -> 400
+    let resp = exchange(
+        &r,
+        "POST /api/phone/auto-reconnect HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert_eq!(status_of(&resp), 400);
+
+    // Enable
+    let payload = r#"{"serial":"192.168.1.5:5555","enabled":true}"#;
+    let resp = exchange(
+        &r,
+        &format!(
+            "POST /api/phone/auto-reconnect HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            payload
+        ),
+    );
+    assert_eq!(status_of(&resp), 200);
+    let body = body_of(&resp);
+    assert!(!body.contains("secret-board-token-xyz"));
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(v["enabled"], true);
+    assert_eq!(v["serialno"], "R5CT123ABC");
+
+    // GET reflects enabled device
+    let resp = exchange(
+        &r,
+        "GET /api/phone HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\n\r\n",
+    );
+    assert_eq!(status_of(&resp), 200);
+    let ov: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
+    assert_eq!(ov["devices"][0]["autoReconnect"], true);
+    assert_eq!(ov["autoReconnectDevices"][0]["serialno"], "R5CT123ABC");
+
+    // Disable by serialno (works even without adb)
+    let off = r#"{"serialno":"R5CT123ABC","enabled":false}"#;
+    let resp = exchange(
+        &r,
+        &format!(
+            "POST /api/phone/auto-reconnect HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            off.len(),
+            off
+        ),
+    );
+    assert_eq!(status_of(&resp), 200);
+    let resp = exchange(
+        &r,
+        "GET /api/phone HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\n\r\n",
+    );
+    let ov: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
+    assert_eq!(ov["autoReconnectDevices"], serde_json::json!([]));
+}

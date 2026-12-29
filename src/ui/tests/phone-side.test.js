@@ -9,7 +9,7 @@ const ctx = vm.createContext({ TextEncoder });
 vm.runInContext(read('util.js'), ctx, { filename: 'util.js' });
 vm.runInContext(read('qr.js'), ctx, { filename: 'qr.js' });
 vm.runInContext(read('phone-side.js'), ctx, { filename: 'phone-side.js' });
-const P = vm.runInContext('({ phoneCleanOverview, phoneStateLabel, phoneBoardUrl, phoneErrorText, phoneBodyHtml })', ctx);
+const P = vm.runInContext('({ phoneCleanOverview, phoneStateLabel, phoneBoardUrl, phoneErrorText, phoneDisconnectStatus, phoneAutoOffStatus, phoneBodyHtml })', ctx);
 
 test('cleans overview and drops qrPayload unless waiting', () => {
   const waiting = P.phoneCleanOverview({
@@ -104,4 +104,48 @@ test('expires waiting pairing QR independently of overview reads', () => {
   assert.doesNotMatch(html, /<svg class="qr-svg"/);
   assert.match(html, /タイムアウトしました/);
   assert.match(html, /QRコードでペアリング/);
+});
+
+test('renders auto-reconnect state and offline saved entries with escaping', () => {
+  const cleaned = P.phoneCleanOverview({
+    adbAvailable: true,
+    port: 4577,
+    devices: [
+      { serial: '192.168.1.5:5555', state: 'device', model: 'Pixel 9', wireless: true, reversed: true, reverseState: 'ours', autoReconnect: true, autoReconnectId: 'R5CT1' },
+      { serial: '192.168.1.6:5555', state: 'device', model: 'Pixel 8', wireless: true, reversed: false, reverseState: 'none', autoReconnect: false },
+    ],
+    autoReconnectDevices: [
+      { serialno: 'R5CT1', model: 'Pixel 9', enabledAt: 1000 },
+      { serialno: 'OFF<1>', model: 'Gone <b>Phone</b>', enabledAt: 1001 },
+    ],
+    pairing: null,
+  });
+  const html = P.phoneBodyHtml(cleaned);
+  assert.ok(html.includes('自動でつなぎ直す中'));
+  assert.ok(html.includes('data-ph-auto-off="192.168.1.5:5555"'));
+  assert.ok(html.includes('data-ph-auto-id="R5CT1"'));
+  assert.ok(html.includes('data-ph-auto-on="192.168.1.6:5555"'));
+  assert.ok(html.includes('Gone &lt;b&gt;Phone&lt;/b&gt;'));
+  assert.ok(html.includes('data-ph-auto-off-id="OFF&lt;1&gt;"'));
+  assert.match(P.phoneErrorText(409, { why: 'no-device-id' }), /識別子/);
+});
+
+test('reports persistence warnings when disconnect or auto-off could not save', () => {
+  assert.strictEqual(P.phoneDisconnectStatus({ ok: true, persisted: true, serialKnown: true }), '切断しました');
+  assert.match(
+    P.phoneDisconnectStatus({ ok: true, persisted: false, serialKnown: true }),
+    /切断しましたが、設定を保存できませんでした/
+  );
+  assert.match(
+    P.phoneDisconnectStatus({ ok: true, persisted: true, serialKnown: false }),
+    /自動でつなぎ直しません/
+  );
+  assert.strictEqual(
+    P.phoneAutoOffStatus({ ok: true, persisted: true, serialKnown: true }),
+    '自動でつなぎ直す設定をオフにしました'
+  );
+  assert.match(
+    P.phoneAutoOffStatus({ ok: true, persisted: false, serialKnown: true }),
+    /自動再接続をオフにしましたが、設定を保存できませんでした/
+  );
 });

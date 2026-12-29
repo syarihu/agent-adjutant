@@ -9,6 +9,7 @@
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +19,10 @@ use std::time::{Duration, Instant};
 pub const CMD_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default timeout for `adb pair`, which performs a TLS handshake with the phone.
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
+/// Default TCP port where the local `adb` server listens.
+pub const DEFAULT_SERVER_PORT: u16 = 5037;
+/// Short timeout for checking whether the `adb` server is already listening.
+const SERVER_CHECK_TIMEOUT: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AdbDevice {
@@ -342,6 +347,85 @@ pub enum ReverseOwner {
     None,
     Ours,
     Other,
+}
+
+/// Whether `serialno` is usable as a stable, non-placeholder hardware identifier.
+/// Rejects empty/short strings, unsafe characters, and well-known generic defaults.
+pub fn valid_device_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    if trimmed.len() < 4 || trimmed.len() > 128 || !valid_serial(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "unknown" | "0123456789abcdef" | "000000000000" | "0000000000000000"
+    )
+}
+
+/// Resolve the local TCP address of the `adb` server from environment variables.
+/// Returns `None` for non-TCP `ADB_SERVER_SOCKET` values (such as `localfilesystem:`)
+/// or unparseable settings so callers can stay conservative and avoid starting `adb`.
+pub fn adb_server_addr(
+    server_socket: Option<&str>,
+    server_port: Option<&str>,
+) -> Option<SocketAddr> {
+    if let Some(socket) = server_socket.map(str::trim).filter(|s| !s.is_empty()) {
+        let rest = socket.strip_prefix("tcp:")?;
+        if let Ok(port) = rest.parse::<u16>() {
+            return (port != 0).then(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
+        }
+        let (host, port_str) = rest.rsplit_once(':')?;
+        let port: u16 = port_str.parse().ok().filter(|&p| p != 0)?;
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if host.eq_ignore_ascii_case("localhost") {
+            return Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
+        }
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            return Some(SocketAddr::new(ip, port));
+        }
+        return (host, port).to_socket_addrs().ok()?.next();
+    }
+    let port = match server_port.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => p.parse::<u16>().ok().filter(|&n| n != 0)?,
+        None => DEFAULT_SERVER_PORT,
+    };
+    Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
+}
+
+/// Check whether the `adb` server is already listening on `addr` without starting it.
+pub fn is_server_running_at(addr: SocketAddr) -> bool {
+    TcpStream::connect_timeout(&addr, SERVER_CHECK_TIMEOUT).is_ok()
+}
+
+/// Check whether the `adb` server configured by the environment is already running.
+/// Returns `false` if the socket is non-TCP or unreachable, so background polling never starts `adb`.
+pub fn is_server_running() -> bool {
+    let socket = std::env::var("ADB_SERVER_SOCKET").ok();
+    let port = std::env::var("ANDROID_ADB_SERVER_PORT").ok();
+    let Some(addr) = adb_server_addr(socket.as_deref(), port.as_deref()) else {
+        return false;
+    };
+    is_server_running_at(addr)
+}
+
+/// Read the device's `ro.serialno` hardware serial number.
+/// Returns `Ok(None)` when the command succeeded but produced an empty, invalid, or placeholder
+/// value (safe to cache as unsupported), and `Err(_)` for transient `adb` command failures.
+pub fn device_serialno(adb: &Path, serial: &str) -> Result<Option<String>, AdbError> {
+    if !valid_serial(serial) {
+        return Err(AdbError::BadSerial);
+    }
+    let out = run_adb(
+        adb,
+        &["-s", serial, "shell", "getprop", "ro.serialno"],
+        CMD_TIMEOUT,
+    )?;
+    let id = out.trim();
+    if !valid_device_id(id) {
+        return Ok(None);
+    }
+    Ok(Some(id.to_string()))
 }
 
 /// Find the `(transport, local)` columns of the first `reverse --list` line for remote `tcp:<port>`.
@@ -709,5 +793,66 @@ UsbFfs tcp:8080 tcp:3000
             run_adb(&stub, &["devices"], Duration::from_millis(100)),
             Err(AdbError::Timeout)
         );
+    }
+
+    #[test]
+    fn validates_device_id_and_server_addr() {
+        assert!(valid_device_id("R5CT123ABC"));
+        assert!(valid_device_id("  1234567890ABCDEF  "));
+        assert!(!valid_device_id(""));
+        assert!(!valid_device_id("abc"));
+        assert!(!valid_device_id("unknown"));
+        assert!(!valid_device_id("0123456789abcdef"));
+        assert!(!valid_device_id("0000000000000000"));
+        assert!(!valid_device_id("bad;id"));
+
+        assert_eq!(
+            adb_server_addr(None, None),
+            Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5037))
+        );
+        assert_eq!(
+            adb_server_addr(None, Some("5038")),
+            Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5038))
+        );
+        assert_eq!(adb_server_addr(None, Some("0")), None);
+        assert_eq!(adb_server_addr(None, Some("nope")), None);
+        assert_eq!(
+            adb_server_addr(Some("tcp:localhost:5040"), None),
+            Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5040))
+        );
+        assert_eq!(
+            adb_server_addr(Some("tcp:5041"), None),
+            Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5041))
+        );
+        assert_eq!(
+            adb_server_addr(Some("localfilesystem:/tmp/adb.sock"), None),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_device_serialno_and_never_blindly_removes_on_failed_probe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("args.log");
+        let stub = dir.path().join("adb");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      printf 'R5CT999XYZ\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf 'not-a-port\\n'\n    fi\n    ;;\nesac\n",
+            log = shell_quote(&log.display().to_string()),
+        );
+        std::fs::write(&stub, script).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(
+            device_serialno(&stub, "192.168.1.5:5555"),
+            Ok(Some("R5CT999XYZ".to_string()))
+        );
+        assert_eq!(
+            probe_reverse_owner(&stub, "192.168.1.5:5555", 4577),
+            Err(AdbError::Failed)
+        );
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert!(!recorded.contains("reverse --remove"));
     }
 }
