@@ -199,6 +199,7 @@ function markRail() {
   // 「依頼する」 tops the list column of every place but 「レビュー」, whose list is of other people's work.
   const ask = document.getElementById('list-ask');
   if (ask) ask.hidden = on === 'nav-review';
+  if (typeof syncRailMore === 'function') syncRailMore();
 }
 
 /* Whether the window is phone-width (≤ 720px), where work and TODO show one pane at a time and the rail sits at the bottom. */
@@ -209,7 +210,18 @@ function syncNarrowPane() {
   const detail = view === 'work' ? !!nav.task : inTodo ? (typeof todo !== 'undefined' && !!todo.narrowOpen && !!todo.sel) : false;
   document.body.classList.toggle('narrow-detail', isNarrowViewport() && detail);
 }
-if (narrowMedia?.addEventListener) narrowMedia.addEventListener('change', () => syncNarrowPane());
+if (narrowMedia?.addEventListener) narrowMedia.addEventListener('change', () => {
+  syncNarrowPane();
+  if (!isNarrowViewport() && typeof closeRailMore === 'function') {
+    const menu = document.getElementById('nav-more-menu');
+    const focused = menu?.contains(document.activeElement) ? document.activeElement.dataset?.moreFor : null;
+    closeRailMore({ refocus: false, pop: true });
+    if (focused) {
+      const target = document.getElementById(focused) || document.querySelector('#nav-rail > .rail-btn[aria-current="page"]');
+      target?.focus?.();
+    }
+  }
+});
 
 function applyLayout() {
   const boards = document.getElementById('boards');

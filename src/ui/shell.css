@@ -48,7 +48,9 @@
 .rail-btn .rail-badge { position: absolute; top: 2px; right: 6px; margin: 0; font-size: 9.5px; padding: 0 5px; }
 /* At the pill's other corner, so it does not sit under the count. */
 .rail-btn .ov-stale-dot { position: absolute; top: 2px; left: 10px; }
-#review-count { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+#review-count, #nav-more-count, #nav-more-review-count { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+/* Overflow menu behind 「その他」 is shown only on phone-width windows (≤ 720px). */
+.rail-more { display: none; }
 .rail-fab {
   width: 48px;
   height: 48px;
@@ -381,6 +383,33 @@ body.panel-pop #task-panel {
     gap: 2px; justify-content: space-around; align-items: stretch;
   }
   .rail-fab, .rail-grow { display: none; }
+  #nav-review, #nav-boards, #nav-watch, #btn-settings { display: none; }
+  .rail-more { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
+  .rail-more[hidden] { display: none; }
+  .rail-more > .rail-btn { width: 100%; }
+  .rail-more-menu {
+    position: absolute; bottom: calc(100% + 10px); right: 0; z-index: 60;
+    min-width: 180px; max-height: 60vh; overflow-y: auto; padding: 4px;
+    display: flex; flex-direction: column; gap: 2px;
+    background: var(--md-sys-color-surface-container-high);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-shape-corner-sm);
+    box-shadow: var(--md-elevation-3);
+  }
+  .rail-more-menu[hidden] { display: none; }
+  .rail-more-item {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; border: 0;
+    background: transparent; color: var(--md-sys-color-on-surface);
+    font: inherit; font-size: 13px; font-weight: 600; text-align: left;
+    padding: 10px 12px; border-radius: var(--md-shape-corner-xs); cursor: pointer;
+  }
+  .rail-more-item[hidden] { display: none; }
+  .rail-more-item:hover { background: var(--md-sys-color-surface-container-highest, var(--wk-hover)); }
+  .rail-more-item:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -2px; }
+  .rail-more-item[aria-current="page"] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+  .rail-more-item .material-symbols-outlined { flex: none; font-size: 20px; }
+  .rail-more-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail-more-item .rail-badge { flex: none; margin: 0; }
   .rail-btn { width: auto; flex: 1 1 0; min-width: 0; padding: 4px 0; font-size: 9px; letter-spacing: -.02em; }
   .rail-btn .rail-pill { width: 34px; height: 24px; font-size: 20px; }
   .rail-btn .rail-badge { top: 0; right: 2px; font-size: 9px; padding: 0 4px; }

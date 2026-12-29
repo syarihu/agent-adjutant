@@ -72,6 +72,7 @@ function renderOthersStaleDot() {
   const org = currentOrg();
   const ls = others.doc?.lastSync;
   dot.hidden = !othersOn(prefs, org) || !(others.doc && (othersStale(ls, othersNowEst()) || othersSkipped(ls, org)));
+  if (typeof syncRailMore === 'function') syncRailMore();
 }
 
 /* The rail entry, and the settings' checkboxes if open, after the selected organisation or the list of them changed. */
@@ -84,6 +85,7 @@ function syncReviewRail() {
     if (typeof drawReviewsSetting === 'function') drawReviewsSetting();
     if (typeof drawNotifyDialog === 'function') drawNotifyDialog();
   }
+  if (typeof syncRailMore === 'function') syncRailMore();
 }
 
 /* Apply the review prefs without a reload: hide or show the rail entry, redraw the marks, the settings' notification section if open, and the
@@ -151,6 +153,7 @@ function renderOthersCount() {
     badge.textContent = '0';
     badge.classList.add('zero');
     motionForget('rail-review');
+    if (typeof syncRailMore === 'function') syncRailMore();
     return;
   }
   const n = othersWaiting(othersInOrg()).length;
@@ -159,6 +162,7 @@ function renderOthersCount() {
   // Going up bumps it; not the first count read, nor another organisation's.
   if (!others.doc) motionForget('rail-review');
   else if (motionCountedUp('rail-review', String(currentOrg()), n)) replayClass(badge, 'mo-bump', 300);
+  if (typeof syncRailMore === 'function') syncRailMore();
 }
 // Another organisation was selected: the rail entry, the list, the middle and the panel are of that one.
 onOrgChange(() => {

@@ -163,6 +163,7 @@ async function boot() {
   await probeBoards();
   document.body.classList.toggle('single-board', !multiBoard);
   settingsBoardsKnown();
+  if (typeof syncRailMore === 'function') syncRailMore();
   // And #task/<id>/<tab>, from before the panel had the tabs: the task's panel on that tab.
   const deepTask = location.hash.match(/^#task\/([^/]+)(?:\/(\w+))?$/);
   // A malformed escape in a hand-edited link would throw here, before the polling below starts,

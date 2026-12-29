@@ -445,7 +445,7 @@ function todoFollow(force = false) {
   if (!todoAnsweredHas(todo.sel)) todo.sel = todoPickSelection(todo.sel, todo.keys, keys);
   if (inView && !todo.sel && todo.narrowOpen) {
     todo.narrowOpen = false;
-    if (history.state?.adjTodoDetail) history.replaceState(null, '', urlOf());
+    if (history.state?.adjTodoDetail) history.replaceState(history.state.adjRailMore ? { adjRailMore: true } : null, '', urlOf());
     syncNarrowPane();
   }
   todo.keys = keys;

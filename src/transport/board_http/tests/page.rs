@@ -1120,7 +1120,6 @@ fn the_page_shows_a_report_in_a_sandbox_that_cannot_reach_it() {
 fn the_page_has_the_watch_entry_list_and_scripts_before_main() {
     for piece in [
         "id=\"nav-watch\"",
-        "data-action=\"watch\"",
         "data-action=\"watch-add\"",
         "id=\"watch-list\"",
         "id=\"watch-rows\"",
@@ -1129,6 +1128,8 @@ fn the_page_has_the_watch_entry_list_and_scripts_before_main() {
     ] {
         assert_eq!(UI_HTML.matches(piece).count(), 1, "{piece}");
     }
+    // One in the desktop rail, one in the phone overflow menu behind その他.
+    assert_eq!(UI_HTML.matches("data-action=\"watch\"").count(), 2);
     // The model comes before what draws from it, and the dialog after the layer stack it pushes to.
     let at = |piece: &str| {
         assert_eq!(UI_HTML.matches(piece).count(), 1, "{piece}");
