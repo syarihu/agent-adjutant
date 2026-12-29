@@ -1,7 +1,7 @@
 //! The person's draft review comments on a PR: what the page saves, checked, and what is kept.
 //!
 //! The JSON of these types is a contract with the board page and with the issue that posts the
-//! drafts to GitHub: see "Draft comments" in `docs/internals/pr-review.md`. The input types refuse unknown
+//! drafts to GitHub: see `docs/internals/pr-review-drafts.md`. The input types refuse unknown
 //! keys, so a page's typo is an error and not a field that is silently dropped. The stored form
 //! keeps unknown keys (rule 10), so a newer binary may add keys beside these.
 

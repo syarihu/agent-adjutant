@@ -1,5 +1,5 @@
 /* ── 「AI 下読み」 of a task: its document, and the dialog the terminal's heading opens ───────────────────────────────────────────
-   A task whose PR has a read-through (docs/internals/pr-review.md, "A task's PR") has 「下読みを見る」 (or 「下読みする」) in the heading of its
+   A task whose PR has a read-through (docs/internals/pr-review-page.md, "A task's PR") has 「下読みを見る」 (or 「下読みする」) in the heading of its
    terminal. It opens the read-through in the card dialog (`#card-dialog`, mode 'own-read'): the read-through in one scroll laid out as
    「拡大」 lays out a review request's, with no index and no reader's terminal, the person's comments on the lines of its diff, and 「worker に渡す」 in its heading, which opens the dialog that
    hands them over (pr-send.js). What

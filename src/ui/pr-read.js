@@ -1,6 +1,6 @@
 /* ── A PR waiting on your review, in the middle and in 「拡大」: what the read-through says, as markup ─────────
    Pure, like my-work-others.js: a record of `GET /api/others`, the read-through of `GET /api/others/read` and the drafts
-   of `GET /api/others/drafts` (docs/internals/pr-review.md, "The read-through" and "Draft comments") go in, strings and plain values
+   of `GET /api/others/drafts` (docs/internals/pr-review-read-through.md and docs/internals/pr-review-drafts.md) go in, strings and plain values
    come out, with no page and no storage, so `src/ui/tests/pr-read.test.js` runs them under `node --test`. The task's
    renderers cannot be used for a PR: they read the board's tasks and gates, and a PR has no board. Loaded after
    my-work-others.js, whose `othersAiView` and friends it calls; pr-panel.js and pr-dialog.js draw what it returns.

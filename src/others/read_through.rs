@@ -3,8 +3,8 @@
 //! or a change is a `concern` there, with the one draft review comment that goes with it.
 //!
 //! The JSON of these types is a contract with the board page and with the issues built on it
-//! (the panel, the annotated diff, the pending review): see "The read-through" in
-//! `docs/internals/pr-review.md`. The input types refuse unknown keys, so a reader's typo is an error it
+//! (the panel, the annotated diff, the pending review): see
+//! `docs/internals/pr-review-read-through.md`. The input types refuse unknown keys, so a reader's typo is an error it
 //! can fix and not a field that is silently empty. The stored form keeps unknown keys (rule 10).
 
 use serde::{Deserialize, Serialize};

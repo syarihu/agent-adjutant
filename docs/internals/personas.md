@@ -8,6 +8,14 @@ Names and icons for sessions: the pool and its record, keeping them across board
 
 The record is the machine's and not a hub's, so these take a state root, as `others` does. A record that cannot be read is an error and is never rewritten, and a pool that cannot be read assigns nothing and drops nothing.
 
+Pool validation rules (`personaDir`):
+- Top-level config key only; must be absolute or start with `~/` (relative paths are an error and show no names).
+- Images: `png`, `jpeg`, `webp` only (magic bytes must match extension), regular files (no symlinks), max 1 MiB each, max 200 images, no SVG. Filenames limited to ASCII letters, digits, `.`, `_`, `-` (others skipped with `personas.warnings`).
+- Optional `personas.json` in that folder: `file` must be a plain filename; `name` 1–32 chars; optional `id` 1–64 ASCII letters/digits/`.`/`_`/`-` (duplicate `id`: first entry wins, warned; unusable values dropped with warning); optional `character` 1–400 chars with no control chars except newlines and tabs (`null` treated as absent with no warning; unusable values dropped with warning).
+- Unreadable folder or invalid JSON: no names shown, error reported in `personas.error`, `adj personas` and `adjutant_personas`, while existing assignments are preserved until the folder is readable again.
+- Icons are served at `GET /api/personas/icon/<key>` only for files in the current pool, with token in the query string.
+- Ownership lifecycle: assigned on start/resume, mode toggle, and the minute round; freed when task is done/cancelled, worktree removed, hub closed, or owner gone. Only owners with a session (or the code-review hub while its record exists) hold a name.
+
 ## Across every board
 
 `board::personas` is persona mode across every board, one file for each: `live_personas` (who is kept and who has a session to be named), `assign_live_personas`, `record_task_personas` (recording each assigned custom persona's record key onto its task record), `sweep_personas` (it notes who holds a name before it reads the boards, so a name given meanwhile is not freed) and `switch_personas`; the page's toggle and the resident's minute round, `jobs::personas` — which records before sweeping and again after assigning — call it.
