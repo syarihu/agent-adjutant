@@ -9,6 +9,8 @@ const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const ctx = vm.createContext({ TextEncoder, TextDecoder });
 for (const file of ['util.js', 'persona.js', 'persona-chat.js']) vm.runInContext(read(file), ctx, { filename: file });
 const api = vm.runInContext(`({
+  personaChatCoarsePointer,
+  personaChatEnterKeyHint,
   personaChatPlaceholder,
   personaChatLabel,
   personaChatAsking,
@@ -38,6 +40,8 @@ const api = vm.runInContext(`({
   personaChatPopPlace,
 })`, ctx);
 const {
+  personaChatCoarsePointer,
+  personaChatEnterKeyHint,
   personaChatPlaceholder,
   personaChatLabel,
   personaChatAsking,
@@ -1864,4 +1868,108 @@ test('the text of a tinted line keeps its contrast, in a browser and over the tr
       }
     }
   }
+});
+
+test('composer placeholder, enterkeyhint, and Enter key follow pointer: coarse dynamically', async () => {
+  assert.equal(personaChatEnterKeyHint(false), 'send');
+  assert.equal(personaChatEnterKeyHint(true), 'enter');
+  assert.equal(personaChatPlaceholder('きつね', false), 'きつね にメッセージを送る… (Enter で送信 / Shift+Enter で改行)');
+  assert.equal(personaChatPlaceholder('きつね', true), 'きつね にメッセージを送る… (Enter で改行 / 送信ボタンで送信)');
+
+  // Shell HTML uses the current matchMedia('(pointer: coarse)') value.
+  for (const coarse of [false, true]) {
+    const c = vm.createContext({
+      TextEncoder, TextDecoder,
+      matchMedia: query => ({ matches: coarse && query === '(pointer: coarse)' }),
+    });
+    for (const file of ['util.js', 'persona.js', 'persona-chat.js']) vm.runInContext(read(file), c, { filename: file });
+    const html = vm.runInContext("personaChatShellHtml({ persona: { name: 'きつね', icon: {} }, key: 'b/s', id: 'pc' })", c);
+    assert.ok(html.includes(`enterkeyhint="${coarse ? 'enter' : 'send'}"`), `coarse=${coarse}: ${html}`);
+    assert.ok(html.includes(`placeholder="${coarse ? 'きつね にメッセージを送る… (Enter で改行 / 送信ボタンで送信)' : 'きつね にメッセージを送る… (Enter で送信 / Shift+Enter で改行)'}"`), `coarse=${coarse}`);
+  }
+
+  // View wiring: keydown reads pointer: coarse on each press, IME guards still hold, and media changes update the textarea.
+  let coarse = false;
+  let onMediaChange = null;
+  let sends = 0;
+  const media = {
+    get matches() { return coarse; },
+    addEventListener(type, fn) { if (type === 'change') onMediaChange = fn; },
+  };
+  const attrs = {};
+  const box = {
+    value: 'hello',
+    disabled: false,
+    placeholder: '',
+    isConnected: true,
+    matches: sel => sel === '.pc-input',
+    getAttribute: k => (k in attrs ? attrs[k] : null),
+    setAttribute: (k, v) => { attrs[k] = v; },
+  };
+  const sendBtn = { disabled: false, title: '送る' };
+  const listeners = {};
+  const root = {
+    querySelector: sel => (sel === '.pc-input' ? box : sel === '[data-pc-send]' ? sendBtn : null),
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+  };
+  const view = vm.createContext({
+    TextEncoder, TextDecoder, setTimeout, clearTimeout,
+    matchMedia: query => (query === '(pointer: coarse)' ? media : { matches: false, addEventListener() {} }),
+    prefs: {}, wk: id => (id === 'wk-term-chat' ? root : null),
+    document: { addEventListener() {} },
+    workSending: false,
+    workSendBody: v => v,
+    workSendCore: async () => { sends++; return { went: true, entered: true }; },
+    workSendDrafts: new Map(),
+    note() {},
+  });
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'persona-chat-view.js']) vm.runInContext(read(file), view, { filename: file });
+  vm.runInContext("pcShell = { key: 'b/s', board: 'b', sessionId: 's', draftKey: 'b/s', name: 'きつね' }; pcSyncComposerHint(); pcSyncSend = () => {}; pcRenderList = () => {};", view);
+
+  assert.equal(box.placeholder, 'きつね にメッセージを送る… (Enter で送信 / Shift+Enter で改行)');
+  assert.equal(box.getAttribute('enterkeyhint'), 'send');
+
+  const press = (over = {}) => {
+    const e = {
+      key: 'Enter', shiftKey: false, altKey: false, isComposing: false, keyCode: 13,
+      target: box, prevented: false,
+      preventDefault() { this.prevented = true; },
+      stopPropagation() {},
+      ...over,
+    };
+    listeners.keydown(e);
+    return e;
+  };
+
+  // Fine pointer: plain Enter prevents default and sends; Shift+Enter, Alt+Enter, and IME Enter do not.
+  assert.equal(press().prevented, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sends, 1);
+
+  assert.equal(press({ shiftKey: true }).prevented, false);
+  assert.equal(press({ altKey: true }).prevented, false);
+  assert.equal(press({ isComposing: true }).prevented, false);
+  assert.equal(press({ keyCode: 229 }).prevented, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sends, 1);
+
+  // Switch to coarse pointer live: Enter is no longer prevented or sent, and the change listener updates hints.
+  coarse = true;
+  assert.equal(press().prevented, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sends, 1);
+
+  assert.equal(typeof onMediaChange, 'function');
+  onMediaChange();
+  assert.equal(box.placeholder, 'きつね にメッセージを送る… (Enter で改行 / 送信ボタンで送信)');
+  assert.equal(box.getAttribute('enterkeyhint'), 'enter');
+
+  // Switch back to fine pointer: Enter sends again and hints revert.
+  coarse = false;
+  onMediaChange();
+  assert.equal(box.placeholder, 'きつね にメッセージを送る… (Enter で送信 / Shift+Enter で改行)');
+  assert.equal(box.getAttribute('enterkeyhint'), 'send');
+  assert.equal(press().prevented, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sends, 2);
 });

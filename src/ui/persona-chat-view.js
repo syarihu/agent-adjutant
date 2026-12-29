@@ -706,6 +706,16 @@ function pcSyncSend() {
   }
 }
 
+/* Keeps the composer's placeholder and `enterkeyhint` in step with the current main pointer. */
+function pcSyncComposerHint(box = pcEl()?.querySelector('.pc-input'), name = pcShell?.name) {
+  if (!box || !name) return;
+  const coarse = personaChatCoarsePointer();
+  const hint = personaChatPlaceholder(name, coarse);
+  const enterHint = personaChatEnterKeyHint(coarse);
+  if (box.placeholder !== hint) box.placeholder = hint;
+  if (box.getAttribute('enterkeyhint') !== enterHint) box.setAttribute('enterkeyhint', enterHint);
+}
+
 /* Mounts the chat shell once per session (starting polling and moving focus when appropriate), or updates only the changed parts. */
 function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) {
   const el = pcEl();
@@ -766,9 +776,8 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
   pcShell.name = name;
 
   const box = pc.querySelector('.pc-input');
-  const hint = personaChatPlaceholder(name);
   if (box) {
-    if (box.placeholder !== hint) box.placeholder = hint;
+    pcSyncComposerHint(box, name);
     const draft = workSendDrafts.get(pcShell.draftKey) || '';
     if (!workSending && document.activeElement !== box && box.value !== draft) box.value = draft;
   }
@@ -914,6 +923,8 @@ const personaChatSendSafely = () => personaChatSend()
       return void personaChatClose();
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && e.target.matches?.('.pc-input')) {
+      // Where the main pointer is coarse (such as a phone), Enter stays a newline and only the button sends.
+      if (personaChatCoarsePointer()) return;
       e.preventDefault();
       // Enter in an empty box sends nothing, quietly. While sending is stopped, `personaChatSend` returns and the notice says why.
       if (!e.target.value.trim()) return;
@@ -955,5 +966,9 @@ const personaChatSendSafely = () => personaChatSend()
   if (typeof ResizeObserver === 'function') {
     const ask = workAskEl();
     if (ask) new ResizeObserver(() => { if (pcShell) pcSyncTopPad(); }).observe(ask);
+  }
+
+  if (typeof matchMedia === 'function') {
+    matchMedia('(pointer: coarse)').addEventListener?.('change', () => { if (pcShell) pcSyncComposerHint(); });
   }
 })();
