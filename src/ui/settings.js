@@ -127,7 +127,8 @@ function settingsTakesFocus(el) {
 
 function returnSettingsFocus() {
   const beneath = settingsUi.beneath?.open ? settingsUi.beneath : [...document.querySelectorAll('dialog[open]')].pop() || null;
-  const target = settingsReturnTarget(settingsUi.opener, beneath, settingsEl('btn-settings'), settingsTakesFocus);
+  const fallback = (typeof isNarrowViewport === 'function' && isNarrowViewport() && settingsEl('nav-more')) || settingsEl('btn-settings');
+  const target = settingsReturnTarget(settingsUi.opener, beneath, fallback, settingsTakesFocus);
   settingsUi.opener = settingsUi.beneath = null;
   if (target !== beneath) return target?.focus();
   // The browser may have put the focus back inside it already.

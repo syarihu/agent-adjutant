@@ -80,7 +80,7 @@ function syncRailMore() {
   if (wrap.hidden && railMoreOpen()) closeRailMore({ refocus: false, pop: true });
 }
 
-function openRailMore({ focus = true, fromEnd = false } = {}) {
+function openRailMore({ focus = true, fromEnd = false, pushHistory = true } = {}) {
   syncRailMore();
   const wrap = railMoreEl('rail-more');
   const btn = railMoreEl('nav-more');
@@ -88,7 +88,7 @@ function openRailMore({ focus = true, fromEnd = false } = {}) {
   if (!wrap || wrap.hidden || !btn || !menu || !menu.hidden) return;
   menu.hidden = false;
   btn.setAttribute('aria-expanded', 'true');
-  if (typeof isNarrowViewport === 'function' && isNarrowViewport() && !history.state?.adjRailMore) {
+  if (pushHistory && typeof isNarrowViewport === 'function' && isNarrowViewport() && !history.state?.adjRailMore) {
     history.pushState({ ...(history.state || {}), adjRailMore: true }, '', location.href);
   }
   if (focus) {
@@ -135,6 +135,8 @@ const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watc
       else openRailMore({ focus: true });
     });
     btn.addEventListener('keydown', e => {
+      // Option+↑/↓ belong to the board's session shortcuts (shortcuts.js) where active.
+      if (e.altKey && typeof boardMoveKeysOn === 'function' && boardMoveKeysOn()) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         openRailMore({ focus: true, fromEnd: false });
@@ -151,10 +153,12 @@ const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watc
       if (action === 'settings') {
         closeRailMore({ refocus: true, pop: true });
       } else {
-        closeRailMore({ refocus: false, pop: railMoreIsSameView(action) });
+        const same = railMoreIsSameView(action);
+        closeRailMore({ refocus: same, pop: same });
       }
     }, true);
     menu.addEventListener('keydown', e => {
+      if (e.altKey && typeof boardMoveKeysOn === 'function' && boardMoveKeysOn()) return;
       const items = railMoreItems();
       if (!items.length) return;
       const idx = items.indexOf(document.activeElement);
@@ -174,12 +178,22 @@ const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watc
         closeRailMore({ refocus: false, pop: true });
       }
     });
+    const cleanupOrphanMenuHistory = () => {
+      setTimeout(() => {
+        if (!railMoreOpen() && history.state?.adjRailMore) history.back();
+      }, 0);
+    };
     document.addEventListener('pointerdown', e => {
       if (!railMoreOpen() || e.target.closest?.('#rail-more')) return;
       const action = e.target.closest?.('[data-action]')?.dataset?.action;
       // Avoid racing an async history.back() against a sibling rail button's go(), which replaces { adjRailMore: true }.
-      const pop = !action || !RAIL_MORE_NAV_ACTIONS.has(action) || railMoreIsSameView(action);
-      closeRailMore({ refocus: false, pop });
+      const willNavigate = !!action && RAIL_MORE_NAV_ACTIONS.has(action) && !railMoreIsSameView(action);
+      closeRailMore({ refocus: false, pop: !willNavigate });
+      // If the press is cancelled (e.g. dragged off before click), pop the orphaned menu history entry.
+      if (willNavigate) {
+        document.addEventListener('pointerup', cleanupOrphanMenuHistory, { once: true });
+        document.addEventListener('pointercancel', cleanupOrphanMenuHistory, { once: true });
+      }
     });
     document.addEventListener('keydown', e => {
       if (!railMoreOpen() || e.key !== 'Escape') return;

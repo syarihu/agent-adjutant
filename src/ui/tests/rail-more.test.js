@@ -175,8 +175,11 @@ test('markup keeps desktop rail buttons and adds the hidden-on-desktop その他
   }
   const css = readUi('shell.css');
   assert.match(css, /\.rail-more \{ display: none; \}/);
-  assert.match(css, /@media \(max-width: 720px\)[\s\S]*?#nav-review, #nav-boards, #nav-watch, #btn-settings \{ display: none; \}/);
-  assert.match(css, /bottom: calc\(100% \+ 10px\);/);
+  const phoneBlock = css.match(/@media \(max-width: 720px\) \{\n([\s\S]*?)\n\}/);
+  assert.ok(phoneBlock, 'phone media block');
+  assert.match(phoneBlock[1], /#nav-review, #nav-boards, #nav-watch, #btn-settings \{ display: none; \}/);
+  assert.match(phoneBlock[1], /\.rail-more-item \{[\s\S]*?min-height: 44px;/);
+  assert.match(phoneBlock[1], /bottom: calc\(100% \+ 10px\);/);
 });
 
 test('syncRailMore mirrors review badge, stale dot, and active aria-current onto その他', () => {

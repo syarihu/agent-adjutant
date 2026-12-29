@@ -430,13 +430,23 @@ function runBoardJob() {
 }
 
 window.addEventListener('popstate', e => {
+  const next = parseUrl(location);
+  if (sameNav(next, nav) && typeof railMoreOpen === 'function') {
+    if (railMoreOpen() && !e.state?.adjRailMore) {
+      closeRailMore({ refocus: false, pop: false });
+      return;
+    }
+    if (!railMoreOpen() && e.state?.adjRailMore && typeof openRailMore === 'function') {
+      openRailMore({ focus: false, pushHistory: false });
+      return;
+    }
+  }
   if (typeof railMoreOpen === 'function' && railMoreOpen() && !e.state?.adjRailMore) {
     closeRailMore({ refocus: false, pop: false });
   }
   pendingGate = null;
   // An older link's dialog is armed again only if the address now shown carries it.
   pendingOwnRead = null;
-  const next = parseUrl(location);
   boardJob = null;
   if (sameNav(next, nav)) {
     if (view === 'todo' && typeof todo !== 'undefined') {
