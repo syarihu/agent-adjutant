@@ -65,6 +65,136 @@ impl AdbError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdbFailure {
+    pub kind: AdbError,
+    pub detail: Option<&'static str>,
+}
+
+impl AdbFailure {
+    pub const fn new(kind: AdbError, detail: Option<&'static str>) -> Self {
+        Self { kind, detail }
+    }
+
+    pub const fn from_kind(kind: AdbError) -> Self {
+        Self { kind, detail: None }
+    }
+}
+
+/// Map `adb` output onto a fixed allowlist of safe diagnostic phrases.
+/// Returning `&'static str` guarantees that pairing passwords, board tokens, and arbitrary
+/// untrusted output from `adb` can never be copied into messages, logs, or UI responses.
+pub fn classify_adb_detail(stdout: &str, stderr: &str) -> Option<&'static str> {
+    let lower = format!("{stdout}\n{stderr}").to_ascii_lowercase();
+    if lower.contains("no route to host") {
+        Some("No route to host")
+    } else if lower.contains("connection refused") {
+        Some("Connection refused")
+    } else if lower.contains("network is unreachable") {
+        Some("Network is unreachable")
+    } else if lower.contains("host is down") {
+        Some("Host is down")
+    } else if lower.contains("connection timed out")
+        || lower.contains("operation timed out")
+        || lower.contains("timed out")
+    {
+        Some("Connection timed out")
+    } else if lower.contains("wrong password")
+        || lower.contains("incorrect password")
+        || lower.contains("authentication failed")
+        || lower.contains("auth failed")
+    {
+        Some("authentication failed")
+    } else if lower.contains("protocol fault") {
+        Some("protocol fault")
+    } else if lower.contains("failed to start daemon") {
+        Some("failed to start adb server")
+    } else if lower.contains("cannot connect to daemon")
+        || lower.contains("daemon not running")
+        || lower.contains("connection reset by peer")
+    {
+        Some("cannot connect to adb server")
+    } else if lower.contains("unknown host service")
+        || (lower.contains("mdns")
+            && (lower.contains("disabled")
+                || lower.contains("not available")
+                || lower.contains("not supported")
+                || lower.contains("not running")
+                || lower.contains("failed to")))
+    {
+        Some("mDNS unavailable")
+    } else if lower.contains("device offline") {
+        Some("device offline")
+    } else if lower.contains("permission denied") {
+        Some("Permission denied")
+    } else if lower.contains("failed to resolve")
+        || lower.contains("unknown host")
+        || lower.contains("name or service not known")
+    {
+        Some("could not resolve host")
+    } else {
+        None
+    }
+}
+
+/// Whether a classified `adb mdns services` error means retrying immediately is pointless.
+pub fn is_fatal_mdns_detail(detail: Option<&str>) -> bool {
+    matches!(
+        detail,
+        Some(
+            "No route to host"
+                | "Network is unreachable"
+                | "cannot connect to adb server"
+                | "failed to start adb server"
+                | "mDNS unavailable"
+                | "Permission denied"
+        )
+    )
+}
+
+/// Extract the host part (without IPv6 brackets) from a validated `host:port` address.
+pub fn address_host(address: &str) -> Option<&str> {
+    if !valid_pair_address(address) {
+        return None;
+    }
+    let (host, _) = address.rsplit_once(':')?;
+    let host = if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        inner
+    } else {
+        host
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// Compare the host parts of two `host:port` addresses case-insensitively.
+pub fn same_host(a: &str, b: &str) -> bool {
+    match (address_host(a), address_host(b)) {
+        (Some(ha), Some(hb)) => ha.eq_ignore_ascii_case(hb),
+        _ => false,
+    }
+}
+
+/// Extract and validate `[guid=<value>]` from `adb pair` stdout when present.
+pub fn parse_pair_guid(output: &str) -> Option<String> {
+    let lower = output.to_ascii_lowercase();
+    let idx = lower.find("guid=")?;
+    let rest = &output[idx + 5..];
+    let end = rest
+        .find(|c: char| c.is_ascii_whitespace() || c == ']')
+        .unwrap_or(rest.len());
+    let guid = &rest[..end];
+    if guid.is_empty()
+        || guid.len() > 128
+        || !guid.as_bytes()[0].is_ascii_alphanumeric()
+        || !guid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    Some(guid.to_string())
+}
+
 /// Whether `serial` has a safe shape for passing to `adb -s`.
 /// Allows ASCII alphanumerics plus `.`, `_`, `-`, `:`, `[`, `]`, and rejects leading `-`.
 pub fn valid_serial(serial: &str) -> bool {
@@ -471,31 +601,104 @@ pub fn list_devices(adb: &Path) -> Result<Vec<AdbDevice>, AdbError> {
     Ok(parse_devices(&out))
 }
 
-pub fn list_mdns_services_cancellable(
+pub fn list_devices_cancellable(
     adb: &Path,
     timeout: Duration,
     cancel: &AtomicBool,
-) -> Result<Vec<MdnsService>, AdbError> {
-    let out = run_adb_cancellable(adb, &["mdns", "services"], timeout, Some(cancel))?;
-    Ok(parse_mdns_services(&out))
+) -> Result<Vec<AdbDevice>, AdbFailure> {
+    let out = run_adb_raw(adb, &["devices", "-l"], timeout, Some(cancel))
+        .map_err(AdbFailure::from_kind)?;
+    if !out.status.success() {
+        return Err(AdbFailure::new(
+            AdbError::Failed,
+            classify_adb_detail(&out.stdout, &out.stderr),
+        ));
+    }
+    Ok(parse_devices(&out.stdout))
 }
 
-pub fn pair_cancellable(
+pub fn list_mdns_services_detailed_cancellable(
+    adb: &Path,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<MdnsService>, AdbFailure> {
+    let out = run_adb_raw(adb, &["mdns", "services"], timeout, Some(cancel))
+        .map_err(AdbFailure::from_kind)?;
+    if !out.status.success() {
+        return Err(AdbFailure::new(
+            AdbError::Failed,
+            classify_adb_detail(&out.stdout, &out.stderr),
+        ));
+    }
+    let services = parse_mdns_services(&out.stdout);
+    if services.is_empty() {
+        let detail = classify_adb_detail(&out.stdout, &out.stderr);
+        if is_fatal_mdns_detail(detail) {
+            return Err(AdbFailure::new(AdbError::Failed, detail));
+        }
+    }
+    Ok(services)
+}
+
+pub fn pair_detailed_cancellable(
     adb: &Path,
     address: &str,
     password: &str,
     timeout: Duration,
     cancel: &AtomicBool,
-) -> Result<(), AdbError> {
+) -> Result<Option<String>, AdbFailure> {
     if !valid_pair_address(address) || password.is_empty() {
-        return Err(AdbError::Failed);
+        return Err(AdbFailure::from_kind(AdbError::Failed));
     }
-    let out = run_adb_cancellable(adb, &["pair", address, password], timeout, Some(cancel))?;
+    let out = run_adb_raw(adb, &["pair", address, password], timeout, Some(cancel))
+        .map_err(AdbFailure::from_kind)?;
+    if !out.status.success() {
+        return Err(AdbFailure::new(
+            AdbError::Failed,
+            classify_adb_detail(&out.stdout, &out.stderr),
+        ));
+    }
     // `adb pair` can exit 0 on some versions while printing a failure message, so reject
     // outputs that mention failure or error.
-    let lower = out.to_ascii_lowercase();
+    let lower = out.stdout.to_ascii_lowercase();
     if lower.contains("failed") || lower.contains("error") {
-        return Err(AdbError::Failed);
+        return Err(AdbFailure::new(
+            AdbError::Failed,
+            classify_adb_detail(&out.stdout, &out.stderr),
+        ));
+    }
+    Ok(parse_pair_guid(&out.stdout))
+}
+
+/// Run `adb connect <address>` for a validated wireless debugging connect service.
+/// Rejects both non-zero exits and adb's exit-0 failure messages.
+pub fn connect_cancellable(
+    adb: &Path,
+    address: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), AdbFailure> {
+    if !valid_pair_address(address) {
+        return Err(AdbFailure::from_kind(AdbError::BadSerial));
+    }
+    let out = run_adb_raw(adb, &["connect", address], timeout, Some(cancel))
+        .map_err(AdbFailure::from_kind)?;
+    if !out.status.success() {
+        return Err(AdbFailure::new(
+            AdbError::Failed,
+            classify_adb_detail(&out.stdout, &out.stderr),
+        ));
+    }
+    let lower = out.stdout.to_ascii_lowercase();
+    if lower.contains("failed to connect")
+        || lower.contains("cannot connect")
+        || lower.contains("unable to connect")
+        || lower.contains("error:")
+    {
+        return Err(AdbFailure::new(
+            AdbError::Failed,
+            classify_adb_detail(&out.stdout, &out.stderr),
+        ));
     }
     Ok(())
 }
@@ -774,12 +977,13 @@ UsbFfs tcp:8080 tcp:3000
         reverse_remove(&stub, "192.168.1.5:5555", 4577).unwrap();
         let cancel = AtomicBool::new(false);
         assert_eq!(
-            list_mdns_services_cancellable(&stub, CMD_TIMEOUT, &cancel)
+            list_mdns_services_detailed_cancellable(&stub, CMD_TIMEOUT, &cancel)
                 .unwrap()
                 .len(),
             1
         );
-        pair_cancellable(&stub, "192.168.1.5:40000", "pw123", PAIR_TIMEOUT, &cancel).unwrap();
+        pair_detailed_cancellable(&stub, "192.168.1.5:40000", "pw123", PAIR_TIMEOUT, &cancel)
+            .unwrap();
 
         let recorded = std::fs::read_to_string(&log).unwrap();
         assert!(recorded.contains("-s 192.168.1.5:5555 reverse --no-rebind tcp:4577 tcp:4577"));
@@ -924,5 +1128,78 @@ UsbFfs tcp:8080 tcp:3000
         });
         assert_eq!(err, Err(AdbError::Spawn));
         assert_eq!(calls, crate::infra::process::BUSY_TRIES);
+    }
+
+    #[test]
+    fn classifies_adb_detail_with_allowlist_and_never_leaks_secrets() {
+        assert_eq!(
+            classify_adb_detail("", "error: No route to host (password=secret123)"),
+            Some("No route to host")
+        );
+        assert_eq!(
+            classify_adb_detail("failed to connect: Connection refused", ""),
+            Some("Connection refused")
+        );
+        assert_eq!(
+            classify_adb_detail("", "error: unknown host service 'mdns:services'"),
+            Some("mDNS unavailable")
+        );
+        assert_eq!(
+            classify_adb_detail("", "* daemon not running; cannot connect to daemon"),
+            Some("cannot connect to adb server")
+        );
+        assert_eq!(
+            classify_adb_detail("", "Failed: Wrong password or pairing code"),
+            Some("authentication failed")
+        );
+        assert_eq!(
+            classify_adb_detail("", "unrecognized token=supersecret999"),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_pair_guid_and_compares_hosts() {
+        assert_eq!(
+            parse_pair_guid("Successfully paired to 192.168.1.9:41111 [guid=adb-R5CT123-abCD]\n"),
+            Some("adb-R5CT123-abCD".to_string())
+        );
+        assert_eq!(
+            parse_pair_guid("Successfully paired to 192.168.1.9:41111\n"),
+            None
+        );
+        assert_eq!(parse_pair_guid("[guid=bad;rm -rf /]"), None);
+        assert_eq!(parse_pair_guid("[guid=-leading]"), None);
+
+        assert_eq!(address_host("192.168.1.9:41111"), Some("192.168.1.9"));
+        assert_eq!(address_host("[FE80::1%en0]:37001"), Some("FE80::1%en0"));
+        assert_eq!(address_host("192.168.1.9"), None);
+        assert!(same_host("192.168.1.9:41111", "192.168.1.9:38941"));
+        assert!(same_host("[FE80::1%en0]:41111", "[fe80::1%en0]:38941"));
+        assert!(!same_host("192.168.1.9:41111", "192.168.1.10:41111"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connect_cancellable_rejects_exit_zero_failures_and_classifies_detail() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("adb");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nif [ \"$1\" = \"connect\" ]; then\n  printf 'failed to connect to %s: No route to host\\n' \"$2\"\nfi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            connect_cancellable(&stub, "192.168.1.9:38941", CMD_TIMEOUT, &cancel),
+            Err(AdbFailure::new(AdbError::Failed, Some("No route to host")))
+        );
+        assert_eq!(
+            connect_cancellable(&stub, "-bad", CMD_TIMEOUT, &cancel),
+            Err(AdbFailure::from_kind(AdbError::BadSerial))
+        );
     }
 }

@@ -265,3 +265,19 @@ fn post_auto_reconnect_validates_enables_and_disables() {
     let ov: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
     assert_eq!(ov["autoReconnectDevices"], serde_json::json!([]));
 }
+
+#[cfg(unix)]
+#[test]
+fn post_pair_returns_503_when_adb_server_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = make_stub(dir.path(), "#!/bin/sh\nexit 0\n");
+    let state = PhoneState::with_adb_server_running(Some(stub), false);
+    let r = resident(dir.path(), state);
+    let resp = exchange(
+        &r,
+        "POST /api/phone/pair HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert_eq!(status_of(&resp), 503);
+    let v: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
+    assert_eq!(v["why"], "adb-server-stopped");
+}
