@@ -113,3 +113,170 @@ test('pcKeepBottomOnResize keeps the end in view only when reading at the end wi
   ctx.pcKeepBottomOnResize();
   assert.strictEqual(list.scrollTop, 200, 'holds still while a mention popover is open');
 });
+
+test('isCoarsePointer reads matchMedia("(pointer: coarse)") and personaChatCoarsePointer reuses it', () => {
+  const utilSrc = readUi('util.js');
+  const chatSrc = readUi('persona-chat.js');
+  assert.match(chatSrc, /const personaChatCoarsePointer = isCoarsePointer;/);
+  const helper = utilSrc.match(/^const isCoarsePointer = [^\n]+;/m);
+  assert.ok(helper, 'isCoarsePointer not found in util.js');
+
+  for (const coarse of [false, true]) {
+    const ctx = vm.createContext({
+      matchMedia: q => ({ matches: coarse && q === '(pointer: coarse)' }),
+    });
+    vm.runInContext(`${helper[0]}\nthis.isCoarsePointer = isCoarsePointer;`, ctx);
+    assert.strictEqual(ctx.isCoarsePointer(), coarse);
+  }
+  const noMedia = vm.createContext({});
+  vm.runInContext(`${helper[0]}\nthis.isCoarsePointer = isCoarsePointer;`, noMedia);
+  assert.strictEqual(noMedia.isCoarsePointer(), false);
+});
+
+test('terminal host elements have tabindex="-1" so coarse-pointer focus can land without opening a keyboard', () => {
+  const body = readUi('page-body.html');
+  assert.match(body, /<div class="tp-term-host" id="tp-term-host" tabindex="-1"><\/div>/);
+  assert.match(body, /<div class="tp-term-host" id="wk-term-host" tabindex="-1"><\/div>/);
+  assert.match(body, /<div class="tp-term-ph" id="tp-term-ph" tabindex="-1" hidden><\/div>/);
+  assert.match(body, /<div class="tp-term-ph" id="wk-term-ph" tabindex="-1"><\/div>/);
+});
+
+test('pcMountOrUpdate focuses .pc-list instead of .pc-input on coarse pointers', () => {
+  const src = readUi('persona-chat-view.js');
+  const match = src.match(/function pcMountOrUpdate\([\s\S]*?\n\}/);
+  assert.ok(match, 'pcMountOrUpdate not found in persona-chat-view.js');
+
+  const run = coarse => {
+    const focused = [];
+    const box = { disabled: false, value: '', focus: opts => focused.push(['input', opts]), getAttribute: () => null, setAttribute() {}, classList: { toggle() {} } };
+    const list = { focus: opts => focused.push(['list', opts]) };
+    const pc = {
+      dataset: { key: 'b/s1' },
+      getAttribute: () => '',
+      setAttribute() {},
+      querySelector: sel => (sel === '.pc-input' ? box : sel === '.pc-list' ? list : null),
+    };
+    const root = {
+      innerHTML: '',
+      querySelector: sel => (sel === '.pc' ? pc : sel === '.pc-input' ? box : sel === '.pc-body' ? null : null),
+    };
+    const ctx = vm.createContext({
+      PC_ID: 'pc',
+      pcAvail: { key: 'b/s1', board: 'b', sessionId: 's1', s: { present: true }, persona: { name: 'きつね' }, name: 'きつね' },
+      pcShell: null,
+      pcPollGen: 0,
+      document: { activeElement: { tagName: 'BODY' } },
+      pcEl: () => root,
+      wk: id => (id === 'wk-term-chat' ? root : null),
+      isCoarsePointer: () => coarse,
+      pcStopPoll() {},
+      personaChatShellHtml: () => '',
+      workSendDrafts: new Map(),
+      pcSetInert() {},
+      stateNow: () => ({}),
+      STATE_LABEL: {},
+      sessionState: () => 'done',
+      restingState: () => 'done',
+      personaChatLabel: n => n,
+      pcSyncComposerHint() {},
+      workSending: false,
+      pcSyncSend() {},
+      personaChatSuggestionEligible: () => false,
+      pcCurrentWhy: () => '',
+      pcInvalidateSuggestion() {},
+      pcSetSuggestion() {},
+      pcSyncTopPad() {},
+      pcRenderList() {},
+      pcPollNow() {},
+    });
+    vm.runInContext(match[0], ctx);
+    ctx.pcMountOrUpdate({ fromSelection: true, focusComposer: true });
+    return focused;
+  };
+
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(run(false))), [['input', { preventScroll: true }]]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(run(true))), [['list', { preventScroll: true }]]);
+});
+
+test('personaChatClose focuses #wk-term-host instead of calling terminal.focus() on coarse pointers', () => {
+  const src = readUi('persona-chat-view.js');
+  const match = src.match(/function personaChatClose\(\) \{[\s\S]*?\n\}/);
+  assert.ok(match, 'personaChatClose not found in persona-chat-view.js');
+
+  const run = coarse => {
+    const focused = [];
+    const ctx = vm.createContext({
+      pcShell: { key: 'b/s1' },
+      pcClosedKey: null,
+      pcUnmountShell() {},
+      pcRedrawHead() {},
+      pcSwitchMotion() {},
+      workTerm: { ended: null, term: { focus: () => focused.push('term') } },
+      wk: id => (id === 'wk-term-host' ? { focus: opts => focused.push(['host', opts]) } : null),
+      isCoarsePointer: () => coarse,
+    });
+    vm.runInContext(match[0], ctx);
+    ctx.personaChatClose();
+    return focused;
+  };
+
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(run(false))), ['term']);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(run(true))), [['host', { preventScroll: true }]]);
+});
+
+test('workTermMayTakeFocus and workChooseRow do not focus or queue late focus on coarse pointers', () => {
+  const may = readUi('work-term-draw.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
+  const choose = readUi('my-work.js').match(/^function workChooseRow[\s\S]*?^}/m)[0];
+  const body = { tag: 'BODY' };
+
+  const cMay = vm.createContext({
+    document: { body, activeElement: body },
+    dialogStack: { isOpen: () => false },
+    isCoarsePointer: () => true,
+  });
+  vm.runInContext(may, cMay);
+  assert.strictEqual(cMay.workTermMayTakeFocus(body, false), false);
+  assert.strictEqual(cMay.workTermMayTakeFocus(body, false, false), true);
+
+  for (const chatOpen of [false, true]) {
+    const focused = [];
+    const workTerm = { taskId: 'b/s1', term: { focus: () => { focused.push('term'); return true; } }, ended: null, focusFor: 'b/s1' };
+    const cChoose = vm.createContext({
+      workTerm,
+      selectWorkRow() {},
+      isCoarsePointer: () => true,
+      document: { querySelector: sel => (chatOpen && sel === '#wk-term-chat .pc' ? {} : null) },
+      wk: id => (id === 'wk-term-host' ? { focus: opts => focused.push(['host', opts]) } : id === 'wk-term-ph' ? { hidden: true } : null),
+    });
+    vm.runInContext(choose, cChoose);
+    cChoose.workChooseRow({ board: 'b', s: { id: 's1' } });
+    assert.strictEqual(workTerm.focusFor, null);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(focused)), chatOpen ? [] : [['host', { preventScroll: true }]]);
+  }
+
+  // When the placeholder covers the terminal host, focus lands on a visible placeholder control (or the placeholder itself).
+  for (const hasBtn of [true, false]) {
+    const focused = [];
+    const btn = { focus: opts => focused.push(['ph-btn', opts]) };
+    const ph = { hidden: false, querySelector: sel => (hasBtn && sel === 'button:not(:disabled)' ? btn : null), focus: opts => focused.push(['ph', opts]) };
+    const workTerm = { taskId: null, term: null, ended: null, focusFor: 'b/s1' };
+    const cChoose = vm.createContext({
+      workTerm,
+      selectWorkRow() {},
+      isCoarsePointer: () => true,
+      document: { querySelector: () => null },
+      wk: id => (id === 'wk-term-ph' ? ph : id === 'wk-term-host' ? { focus: opts => focused.push(['host', opts]) } : null),
+    });
+    vm.runInContext(choose, cChoose);
+    cChoose.workChooseRow({ board: 'b', s: { id: 's1' } });
+    assert.strictEqual(workTerm.focusFor, null);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(focused)), [[hasBtn ? 'ph-btn' : 'ph', { preventScroll: true }]]);
+  }
+});
+
+test('drawTaskPanelNow reveal branch and workTermAskClick check action avoid focusing the terminal on coarse pointers', () => {
+  const panelSrc = readUi('task-panel.js');
+  assert.match(panelSrc, /if \(reveal && panelTerm\.term\) \{[\s\S]*?if \(isCoarsePointer\(\)\) tp\('tp-term-host'\)\?\.focus\(\{ preventScroll: true \}\);\s*else panelTerm\.term\.focus\(\);/);
+  const viewSrc = readUi('work-term-view.js');
+  assert.match(viewSrc, /if \(b\.dataset\.wkAskAct === 'check'\) \{[\s\S]*?if \(!isCoarsePointer\(\)\) return workTerm\.term\?\.focus\(\);[\s\S]*?wk\('wk-term-ph'\)/);
+});

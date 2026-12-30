@@ -393,7 +393,8 @@ function drawTaskPanelNow() {
   if (reveal && panelTerm.term) {
     // It was sized while hidden, which it skips; asked again now that it has a size.
     panelTerm.term.fit();
-    panelTerm.term.focus();
+    if (isCoarsePointer()) tp('tp-term-host')?.focus({ preventScroll: true });
+    else panelTerm.term.focus();
   }
 
   // The terminal is all that is shown, so the other tabs are left as they were: what is typed in
@@ -1006,7 +1007,7 @@ function syncTermSlot(slot, subject, s, pane) {
   // moment, a click may ask for it after the mount (my-work.js sets it once the selection is drawn), and a focus the person put
   // elsewhere meanwhile (which clears `focusFor`, shortcuts.js) must not be taken back. `mayFocus` is the slot's own last word: a
   // dialog or a text field that holds the keyboard keeps it.
-  const focus = slot.focus !== false ? true : () => {
+  const focus = slot.focus !== false ? () => !isCoarsePointer() : () => {
     const still = slot.focusFor === subject && (slot.mayFocus?.() ?? true);
     if (slot.focusFor === subject) slot.focusFor = null;
     return still;

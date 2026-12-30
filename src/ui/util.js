@@ -20,6 +20,8 @@ const updatedMs = t => { const s = stampSecs(t?.updatedAt); return s != null ? s
 
 const pad2 = n => String(n).padStart(2, '0');
 const baseName = path => (path || '').split('/').filter(Boolean).pop() || '';
+/* True when the main pointer is coarse (e.g. a phone or tablet). Read on demand so a change is picked up at once. */
+const isCoarsePointer = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 const minutesLabel = mins => mins < 1 ? '1分未満' : mins < 60 ? `${mins}分` : mins < 1440 ? `${Math.floor(mins / 60)}時間` : `${Math.floor(mins / 1440)}日`;
 /* Minutes since something → 「たった今」「4分前」「2時間前」「3日前」. Floors, like minutesLabel. */

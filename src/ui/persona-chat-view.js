@@ -413,7 +413,10 @@ function personaChatClose() {
   pcUnmountShell();
   pcRedrawHead();
   pcSwitchMotion(false);
-  if (workTerm.ended == null) workTerm.term?.focus();
+  if (workTerm.ended == null) {
+    if (isCoarsePointer()) wk('wk-term-host')?.focus({ preventScroll: true });
+    else workTerm.term?.focus();
+  }
   return true;
 }
 
@@ -948,7 +951,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
   if (mountedNow) {
     pcPollNow();
     if (moveFocus) {
-      const target = box && !box.disabled ? box : pc.querySelector('.pc-list');
+      const target = !isCoarsePointer() && box && !box.disabled ? box : pc.querySelector('.pc-list');
       target?.focus({ preventScroll: true });
     }
   }

@@ -123,7 +123,10 @@ function workTermAskClick(b) {
   if (b.disabled) return;
   if (b.dataset.wkAskAct === 'check') {
     if (typeof personaChatClose === 'function') personaChatClose();
-    return workTerm.term?.focus();
+    if (!isCoarsePointer()) return workTerm.term?.focus();
+    const ph = wk('wk-term-ph');
+    const target = ph && !ph.hidden ? (ph.querySelector?.('button:not(:disabled)') || ph) : wk('wk-term-host');
+    return target?.focus?.({ preventScroll: true });
   }
   b.disabled = true;
   workAskPress(b.dataset.wkAskAct, b.dataset.wkAskBoard, b.dataset.wkAskSid)

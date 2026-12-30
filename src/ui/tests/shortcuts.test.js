@@ -260,8 +260,10 @@ test('a slot that has a Markdown path handler gives its terminal one bound to th
 test('the keyboard move asks for the terminal focus when xterm is ready, and a focus moved elsewhere meanwhile cancels it', () => {
   const fn = read('task-panel.js').match(/^function syncTermSlot[\s\S]*?^}/m)[0];
   const mounts = [];
+  let coarse = false;
   const c = vm.createContext({
     boardTerminalReady: () => true,
+    isCoarsePointer: () => coarse,
     mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
     disposeTermSlot: () => {},
   });
@@ -295,10 +297,13 @@ test('the keyboard move asks for the terminal focus when xterm is ready, and a f
   c.syncTermSlot(f, 'b/s1', { id: 's1' }, 'term');
   assert.strictEqual(mounts[4].focus(), false);
   assert.strictEqual(f.focusFor, null);
-  // A slot that always focuses (the task panel's) is unchanged.
+  // A slot that always focuses (the task panel's) focuses on fine pointers and skips on coarse ones.
   const g = { ...slot(), focus: true, focusFor: null };
   c.syncTermSlot(g, 'b/s1', { id: 's1' }, 'term');
-  assert.strictEqual(mounts[5].focus, true);
+  assert.strictEqual(typeof mounts[5].focus, 'function');
+  assert.strictEqual(mounts[5].focus(), true);
+  coarse = true;
+  assert.strictEqual(mounts[5].focus(), false);
 });
 
 test('a terminal handle says whether it could focus, so a click on a row whose terminal is still loading leaves it to the mount', () => {
