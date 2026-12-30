@@ -284,8 +284,14 @@ function applyTheme() {
   const root = document.documentElement;
   if (prefs.theme) root.dataset.theme = prefs.theme; else delete root.dataset.theme;
 }
-if (cleanAppName(prefs.appName) === undefined) delete prefs.appName;
-else prefs.appName = cleanAppName(prefs.appName);
+const cleanAppNameSource = v => v === 'url' ? 'url' : undefined;
+if (cleanAppName(prefs.appName) === undefined) {
+  delete prefs.appName;
+  delete prefs.appNameSource;
+} else {
+  prefs.appName = cleanAppName(prefs.appName);
+  if (cleanAppNameSource(prefs.appNameSource) === undefined) delete prefs.appNameSource;
+}
 function applyAppName() {
   const manifest = document.getElementById('app-manifest');
   if (!manifest) return;
@@ -294,8 +300,12 @@ function applyAppName() {
 }
 function adoptUrlAppName(name) {
   const cleaned = cleanAppName(name);
-  if (!cleaned || cleanAppName(prefs.appName)) return false;
+  if (!cleaned) return false;
+  const current = cleanAppName(prefs.appName);
+  if (current && prefs.appNameSource !== 'url') return false;
+  if (current === cleaned && prefs.appNameSource === 'url') return false;
   prefs.appName = cleaned;
+  prefs.appNameSource = 'url';
   savePrefs();
   applyAppName();
   const appNameInput = document.getElementById('settings-app-name');

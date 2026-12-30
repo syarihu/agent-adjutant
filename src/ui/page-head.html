@@ -21,11 +21,13 @@ try {
   const theme = saved?.theme;
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
   let appName = cleanName(saved?.appName);
-  if (!appName) {
+  const fromUrl = saved?.appNameSource === 'url';
+  if (!appName || fromUrl) {
     const hash = location.hash || '';
     const fromHash = hash.startsWith('#') && /(^#|[&#])name=/.test(hash) ? new URLSearchParams(hash.slice(1)).get('name') : '';
     const fromQuery = location.search ? new URLSearchParams(location.search).get('name') : '';
-    appName = cleanName(fromHash || fromQuery);
+    const urlName = cleanName(fromHash || fromQuery);
+    if (urlName) appName = urlName;
   }
   const manifest = document.getElementById('app-manifest');
   if (manifest && appName && appName !== 'adj') {

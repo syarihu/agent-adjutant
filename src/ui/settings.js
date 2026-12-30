@@ -205,8 +205,15 @@ function returnSettingsFocus() {
   const appNameInput = settingsEl('settings-app-name');
   if (appNameInput) {
     const saveAppName = (syncInput = false) => {
+      const prev = cleanAppName(prefs.appName);
       const name = cleanAppName(appNameInput.value);
-      if (name) prefs.appName = name; else delete prefs.appName;
+      if (name) {
+        prefs.appName = name;
+        if (name !== prev) delete prefs.appNameSource;
+      } else {
+        delete prefs.appName;
+        delete prefs.appNameSource;
+      }
       if (syncInput && appNameInput.value !== (name || '')) appNameInput.value = name || '';
       savePrefs();
       applyAppName();

@@ -76,7 +76,7 @@ test('extractUrlAppName strips #name= and ?name= and sanitizes the value', () =>
   );
 });
 
-test('adoptUrlAppName sets an unset name and never overwrites a name set on the phone', () => {
+test('adoptUrlAppName marks URL names, replaces them on PC change, keeps phone/legacy names, and keeps PC name when URL omits name', () => {
   const fnMatch = coreSrc.match(/^const cleanAppName = [\s\S]*?^};/m);
   assert.ok(fnMatch, 'missing cleanAppName');
   const prefs = {};
@@ -91,13 +91,47 @@ test('adoptUrlAppName sets an unset name and never overwrites a name set on the 
   vm.createContext(ctx2);
   vm.runInContext(`const MAX_APP_NAME_CHARS = 64;\n${fnMatch[0]}\n${extractFn(coreSrc, 'adoptUrlAppName')}`, ctx2);
 
+  // 1. Receive from PC -> sets appName and appNameSource = 'url'
   assert.strictEqual(ctx2.adoptUrlAppName('  adj Home\n  '), true);
   assert.strictEqual(prefs.appName, 'adj Home');
+  assert.strictEqual(prefs.appNameSource, 'url');
   assert.strictEqual(savedCount, 1);
   assert.strictEqual(appliedCount, 1);
 
-  assert.strictEqual(ctx2.adoptUrlAppName('adj Other'), false);
-  assert.strictEqual(prefs.appName, 'adj Home');
-  assert.strictEqual(savedCount, 1);
-  assert.strictEqual(appliedCount, 1);
+  // 2. PC changes name -> replaces URL-received name
+  assert.strictEqual(ctx2.adoptUrlAppName('adj Office'), true);
+  assert.strictEqual(prefs.appName, 'adj Office');
+  assert.strictEqual(prefs.appNameSource, 'url');
+  assert.strictEqual(savedCount, 2);
+  assert.strictEqual(appliedCount, 2);
+
+  // 3. Same URL name -> no-op
+  assert.strictEqual(ctx2.adoptUrlAppName('adj Office'), false);
+  assert.strictEqual(savedCount, 2);
+
+  // 4. PC clears name (URL has no &name=) -> previously received name is kept
+  assert.strictEqual(ctx2.adoptUrlAppName(''), false);
+  assert.strictEqual(prefs.appName, 'adj Office');
+  assert.strictEqual(prefs.appNameSource, 'url');
+  assert.strictEqual(savedCount, 2);
+
+  // 5. Phone-typed name (no appNameSource) -> protected
+  prefs.appName = 'My Phone';
+  delete prefs.appNameSource;
+  assert.strictEqual(ctx2.adoptUrlAppName('adj Work'), false);
+  assert.strictEqual(prefs.appName, 'My Phone');
+  assert.strictEqual(prefs.appNameSource, undefined);
+
+  // 6. Legacy saved name without marker -> protected
+  prefs.appName = 'Legacy Mac';
+  delete prefs.appNameSource;
+  assert.strictEqual(ctx2.adoptUrlAppName('adj New'), false);
+  assert.strictEqual(prefs.appName, 'Legacy Mac');
+
+  // 7. Cleared on phone -> accepts PC name again
+  delete prefs.appName;
+  delete prefs.appNameSource;
+  assert.strictEqual(ctx2.adoptUrlAppName('adj Fresh'), true);
+  assert.strictEqual(prefs.appName, 'adj Fresh');
+  assert.strictEqual(prefs.appNameSource, 'url');
 });
