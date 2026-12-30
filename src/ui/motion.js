@@ -467,6 +467,24 @@ function narrowSwipeNow() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
 }
 
+function narrowSwipePushSample(samples, offset, now = narrowSwipeNow()) {
+  samples.push({ x: offset, t: now });
+  while (samples.length > 2 && now - samples[0].t > NARROW_SWIPE_SAMPLE_WINDOW_MS) {
+    samples.shift();
+  }
+}
+
+function narrowSwipeShouldDismiss(samples, extent, now = narrowSwipeNow()) {
+  if (!samples || !samples.length) return false;
+  const last = samples[samples.length - 1];
+  const first = samples[0];
+  const dt = Math.max(1, last.t - first.t);
+  const stale = now - last.t > NARROW_SWIPE_SAMPLE_WINDOW_MS;
+  const velocity = stale ? 0 : (last.x - first.x) / dt;
+  const ratio = last.x / Math.max(1, extent);
+  return ratio >= NARROW_SWIPE_THRESHOLD || (velocity >= NARROW_SWIPE_VELOCITY && last.x > NARROW_SWIPE_MIN_FLICK_PX);
+}
+
 function narrowSwipeHasHorizontalScroll(el, stopEl) {
   let cur = el;
   while (cur && cur !== stopEl) {
@@ -573,11 +591,7 @@ function narrowSwipeAttach() {
     e.preventDefault();
     const clamped = Math.max(0, dx);
     const p = Math.max(0, Math.min(1, 1 - clamped / drag.width));
-    const now = narrowSwipeNow();
-    drag.samples.push({ x: clamped, t: now });
-    while (drag.samples.length > 2 && now - drag.samples[0].t > NARROW_SWIPE_SAMPLE_WINDOW_MS) {
-      drag.samples.shift();
-    }
+    narrowSwipePushSample(drag.samples, clamped);
     narrowSlideSetProgress(p);
   }, { passive: false });
 
@@ -587,13 +601,7 @@ function narrowSwipeAttach() {
     drag = null;
     if (!d.locked) return;
     if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== d.key) return;
-    const last = d.samples[d.samples.length - 1];
-    const first = d.samples[0];
-    const dt = Math.max(1, last.t - first.t);
-    const stale = narrowSwipeNow() - last.t > NARROW_SWIPE_SAMPLE_WINDOW_MS;
-    const velocity = stale ? 0 : (last.x - first.x) / dt;
-    const ratio = last.x / d.width;
-    const shouldBack = ratio >= NARROW_SWIPE_THRESHOLD || (velocity >= NARROW_SWIPE_VELOCITY && last.x > NARROW_SWIPE_MIN_FLICK_PX);
+    const shouldBack = narrowSwipeShouldDismiss(d.samples, d.width);
     if (shouldBack) {
       narrowSwipeBlurInput(appMain);
       narrowSlideFinish(false);

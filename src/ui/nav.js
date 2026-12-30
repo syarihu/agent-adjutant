@@ -437,9 +437,11 @@ function runBoardJob() {
 
 window.addEventListener('popstate', e => {
   const next = parseUrl(location);
-  if (sameNav(next, nav) && typeof railMoreOpen === 'function') {
+  const same = sameNav(next, nav);
+  if (typeof railMoreConsumePopstate === 'function' && railMoreConsumePopstate(e.state, same)) return;
+  if (same && typeof railMoreOpen === 'function') {
     if (railMoreOpen() && !e.state?.adjRailMore) {
-      closeRailMore({ refocus: false, pop: false });
+      closeRailMore({ refocus: !!document.getElementById('nav-more-menu')?.contains?.(document.activeElement), pop: false });
       return;
     }
     if (!railMoreOpen() && e.state?.adjRailMore && typeof openRailMore === 'function') {
