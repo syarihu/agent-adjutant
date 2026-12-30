@@ -22,6 +22,83 @@
 //!   including renames via `prctl(PR_SET_NAME)`), so reading `/proc/<pid>/stat` matches it
 //!   directly.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+pub(crate) const BUSY_TRIES: usize = 5;
+const BUSY_WAIT: Duration = Duration::from_millis(50);
+const BUSY_CANCEL_POLL: Duration = Duration::from_millis(10);
+
+/// Why [`retry_busy_until`] stopped before the attempt succeeded.
+#[derive(Debug)]
+pub(crate) enum BusyOutcome {
+    /// The attempt failed with an I/O error (either non-busy, or still busy after retrying).
+    Io(std::io::Error),
+    /// `cancel` became `true` before starting a retry or while waiting between attempts.
+    Cancelled,
+    /// `deadline` expired while retrying a busy executable.
+    Timeout,
+}
+
+/// Retry a launch briefly when the executable is busy (`ETXTBSY`). The tests write a script and
+/// start it at once, and another thread of the same process may fork while the script is still
+/// open for writing: the forked child holds the write descriptor until it execs. A real binary
+/// is not written by this process, but one an update is replacing fails the same way.
+pub(crate) fn retry_busy<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_busy_until(None, None, &mut attempt).map_err(|err| match err {
+        BusyOutcome::Io(e) => e,
+        BusyOutcome::Cancelled => std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"),
+        BusyOutcome::Timeout => std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"),
+    })
+}
+
+/// Like [`retry_busy`], but stops retrying when `cancel` becomes `true` or `deadline` is
+/// reached, and never sleeps past `deadline`.
+pub(crate) fn retry_busy_until<T>(
+    deadline: Option<Instant>,
+    cancel: Option<&AtomicBool>,
+    mut attempt: impl FnMut() -> std::io::Result<T>,
+) -> Result<T, BusyOutcome> {
+    let mut tries = 0;
+    loop {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Err(BusyOutcome::Cancelled);
+        }
+        tries += 1;
+        match attempt() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < BUSY_TRIES => {
+                let wait = match deadline {
+                    Some(dl) => {
+                        let remaining = dl.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            return Err(BusyOutcome::Timeout);
+                        }
+                        BUSY_WAIT.min(remaining)
+                    }
+                    None => BUSY_WAIT,
+                };
+                if let Some(cancel) = cancel {
+                    let slice_end = Instant::now() + wait;
+                    loop {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Err(BusyOutcome::Cancelled);
+                        }
+                        let left = slice_end.saturating_duration_since(Instant::now());
+                        if left.is_zero() {
+                            break;
+                        }
+                        std::thread::sleep(left.min(BUSY_CANCEL_POLL));
+                    }
+                } else {
+                    std::thread::sleep(wait);
+                }
+            }
+            Ok(v) => return Ok(v),
+            Err(e) => return Err(BusyOutcome::Io(e)),
+        }
+    }
+}
+
 /// Result of querying a single process's start time from the OS.
 #[cfg_attr(
     not(all(target_os = "macos", target_pointer_width = "64")),
@@ -1113,5 +1190,65 @@ mod tests {
                 Some(pid)
             );
         }
+    }
+
+    #[test]
+    fn a_retry_on_a_busy_executable_succeeds_once_the_file_is_free() {
+        let mut calls = 0;
+        let outcome = retry_busy(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(outcome.unwrap(), 42);
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn a_retry_on_a_busy_executable_stops_at_once_for_any_other_error() {
+        let mut calls = 0;
+        let err = retry_busy::<()>(|| {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_retry_on_a_busy_executable_gives_up_after_the_limit() {
+        let mut calls = 0;
+        let err = retry_busy::<()>(|| {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy);
+        assert_eq!(calls, BUSY_TRIES);
+    }
+
+    #[test]
+    fn retry_busy_until_stops_when_cancelled_or_deadline_expires() {
+        let cancel = AtomicBool::new(true);
+        let mut calls = 0;
+        let outcome = retry_busy_until::<()>(None, Some(&cancel), || {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        });
+        assert!(matches!(outcome, Err(BusyOutcome::Cancelled)));
+        assert_eq!(calls, 0);
+
+        let expired = Instant::now();
+        let mut calls = 0;
+        let outcome = retry_busy_until::<()>(Some(expired), None, || {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        });
+        assert!(matches!(outcome, Err(BusyOutcome::Timeout)));
+        assert_eq!(calls, 1);
     }
 }

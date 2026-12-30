@@ -147,7 +147,7 @@ pub(crate) fn run_resolved<T>(
     let path = resolve_program(program);
     let mut cmd = Command::new(&path);
     configure(&mut cmd);
-    match exec(&mut cmd) {
+    match crate::infra::process::retry_busy(|| exec(&mut cmd)) {
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
                 && path != Path::new(program)
@@ -157,7 +157,7 @@ pub(crate) fn run_resolved<T>(
             let retry_path = resolve_program(program);
             let mut retry_cmd = Command::new(&retry_path);
             configure(&mut retry_cmd);
-            exec(&mut retry_cmd)
+            crate::infra::process::retry_busy(|| exec(&mut retry_cmd))
         }
         other => other,
     }
