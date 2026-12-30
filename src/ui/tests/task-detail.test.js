@@ -39,7 +39,7 @@ run([
 run(read('question-card.js'), 'question-card.js');
 run(read('task-detail.js'), 'task-detail.js');
 const T = vm.runInContext(`({ tocDialogHtml, tocActiveKey, taskDetailSub, taskDetailNowText, taskOverviewHtml, taskChangesHtml, taskHistoryHtml,
-  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf })`, ctx);
+  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf, visibleDiffText, renderLiveDiff, taskLiveDiffMetaText, taskLiveDiffHtml, tdDiffMessageText })`, ctx);
 
 const count = (h, needle) => h.split(needle).length - 1;
 const task = {
@@ -261,4 +261,128 @@ test('the agents that worked on a task are said when there was more than one, a 
   assert.ok(!kv(runs('claude', 'claude')).includes('担当したエージェント'));
   assert.ok(kv(runs('claude', 'claude', 'codex', 'claude')).includes('claude → codex → claude'));
   assert.ok(!kv(runs('claude', '<img>')).includes('<img>'));
+});
+
+test('visibleDiffText and renderLiveDiff escape HTML, expose control and BiDi marks, and clip long lines', () => {
+  const evil = 'a\x07b\u202ec<script>alert(1)</script>';
+  assert.equal(T.visibleDiffText(evil), 'a⟨U+0007⟩b⟨U+202E⟩c<script>alert(1)</script>');
+  const h = T.renderLiveDiff(`@@ -1 +1 @@\n+${evil}\n-${'x'.repeat(2500)}\n\\ No newline at end of file\n`);
+  assert.ok(h.includes('⟨U+0007⟩'));
+  assert.ok(h.includes('⟨U+202E⟩'));
+  assert.ok(h.includes('&lt;script&gt;'));
+  assert.ok(!h.includes('<script>'));
+  assert.ok(h.includes('行が長いため省略'));
+  assert.ok(h.includes('class="m"'));
+});
+
+test('taskLiveDiffHtml renders metadata, file statuses, open diff patches, and scope tabs for both', () => {
+  const summary = {
+    source: 'worktree',
+    base: 'main',
+    baseRef: 'origin/main',
+    head: 'abc1234',
+    readAt: '20261230T180000Z',
+    totalFiles: 2,
+    totalAdd: 5,
+    totalDel: 2,
+    conflict: true,
+    notice: 'truncated notice',
+    files: [
+      { path: 'src/a.rs', status: 'modified', scope: 'both', add: 4, del: 2, staged: false, unstaged: true, binary: false, modeChange: true, submodule: false, conflicted: false },
+      { path: 'Cargo.lock', status: 'modified', scope: 'committed', add: 1, del: 0, staged: false, unstaged: false, binary: false, modeChange: false, submodule: false, conflicted: false },
+    ],
+  };
+  const open = new Set(['src/a.rs']);
+  const files = new Map([['src/a.rs\u0000all', { status: 'ok', data: { patch: '@@ -1 +1 @@\n+hello\n', binary: false, notice: null } }]]);
+  const scopes = new Map([['src/a.rs', 'all']]);
+  const h = T.taskLiveDiffHtml({ status: 'ok', summary, open, files, scopes });
+  for (const m of ['worktree', 'origin/main から', 'HEAD abc1234', '変更ファイル 2件', '競合が未解決', 'truncated notice', 'src/a.rs', '権限変更', '生成物', 'data-td-diff-scope-tab="committed"', '+hello', 'data-td-diff-reload']) {
+    assert.ok(h.includes(m), `missing: ${m}`);
+  }
+});
+
+test('taskChangesHtml folds the worker diff when a live diff is present, and falls back when source is none', () => {
+  const review = { id: 'd', kind: 'diff', facts: ['1 file'], diff: 'worker-diff', reviewRounds: [{}], findings: [{}] };
+  const liveOk = { status: 'ok', summary: { source: 'worktree', baseRef: 'origin/main', totalFiles: 1, totalAdd: 1, totalDel: 0, files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
+  const hLive = T.taskChangesHtml(task, [review], { review, liveDiff: liveOk });
+  assert.ok(hLive.includes('td-worker-diff'));
+  assert.ok(hLive.includes('ワーカーが記録した差分'));
+  assert.ok(hLive.includes('ROUNDS') && hLive.includes('FINDINGS'));
+
+  const liveNone = { status: 'ok', summary: { source: 'none', files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
+  const hNone = T.taskChangesHtml(task, [review], { review, liveDiff: liveNone });
+  assert.ok(!hNone.includes('td-worker-diff'));
+  assert.ok(hNone.includes('DIFF'));
+
+  const liveReason = { status: 'ok', summary: { source: 'none', reason: 'could not read pull request diff: auth failed', files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
+  const hReason = T.taskChangesHtml(task, [review], { review, liveDiff: liveReason });
+  assert.ok(hReason.includes('PR の差分を取得できませんでした: auth failed'));
+  assert.ok(hReason.includes('data-td-diff-reload'));
+  assert.equal(T.tdDiffMessageText('the base branch is not in this repository'), 'ベースブランチがこのリポジトリにありません');
+  assert.equal(T.tdDiffMessageText('showing the first 200 of 250 changed files'), '変更ファイル 250件のうち先頭 200件を表示しています');
+  assert.equal(T.tdDiffMessageText('diff truncated at 256 KiB'), 'サイズ上限（256 KiB）を超えたため省略しました');
+});
+
+test('renderLiveDiff treats +++ and --- inside hunks as add/del rather than headers', () => {
+  const h = T.renderLiveDiff('diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1,1 +1,1 @@\n---old comment\n+++new comment\n');
+  assert.ok(h.includes('<div class="h">--- a/a.sql</div>'));
+  assert.ok(h.includes('<div class="h">+++ b/a.sql</div>'));
+  assert.ok(h.includes('<div class="d">---old comment</div>'));
+  assert.ok(h.includes('<div class="a">+++new comment</div>'));
+});
+
+test('stale file diff arriving after reload does not overwrite the newer diff', async () => {
+  const viewSrc = read('task-detail-view.js');
+  const pending = [];
+  const rctx = vm.createContext({
+    Map, Set, Date, Math, Object, Array, String, Number, Boolean, Promise, JSON, encodeURIComponent,
+    CSS: { escape: s => s },
+    document: { activeElement: null },
+    dialogStack: { isOpen: () => true },
+    taskDetailLayer: () => null,
+    tocRedraw: () => {},
+    taskDetailParts: () => ({ head: '', body: '' }),
+    taskLiveDiffHtml: () => '',
+    baseOf: () => '',
+    tdDiffIsGenerated: () => false,
+    TD_DIFF_AUTO_OPEN_MAX_FILES: 8,
+    TD_DIFF_AUTO_OPEN_MAX_LINES: 400,
+    boardApi: (_base, url) => new Promise(resolve => pending.push({ url, resolve })),
+  });
+  vm.runInContext([
+    'let taskDetail = { key: "detail:b/t1", id: "t1", task: { id: "t1" }, pick: {} };',
+    'let taskDetailDiff = null;',
+    cut(viewSrc, /^function ensureTaskDetailDiff\(key\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^function taskDetailDiffCacheKey\(path, scope\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^function taskDetailDiffDefaultScope\(file, activeScope = ''\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^function rerenderTaskDetailLiveDiff\(originKey\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^async function loadTaskDetailFileDiff\(info, path, scope\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^async function loadTaskDetailDiff\(info, \{ force = false \} = \{\}\) \{[\s\S]*?\n\}/m),
+    'globalThis._run = { loadTaskDetailDiff, loadTaskDetailFileDiff, getDiff: () => taskDetailDiff, getInfo: () => taskDetail };',
+  ].join('\n'), rctx, { filename: 'task-detail-view.js' });
+
+  const info = rctx._run.getInfo();
+  // Start initial file fetch (generation 1, in flight).
+  const oldFetch = rctx._run.loadTaskDetailFileDiff(info, 'a.txt', 'uncommitted');
+  // User clicks reload (generation 2).
+  const reloadPromise = rctx._run.loadTaskDetailDiff(info, { force: true });
+  const summaryReq = pending.find(p => p.url === '/api/tasks/t1/diff');
+  summaryReq.resolve({
+    source: 'worktree',
+    totalAdd: 1,
+    totalDel: 0,
+    files: [{ path: 'a.txt', status: 'modified', scope: 'uncommitted', binary: false, conflicted: false }],
+  });
+  await reloadPromise;
+  const fileReqs = pending.filter(p => p.url.includes('?path=a.txt'));
+  assert.equal(fileReqs.length, 2);
+  // Newer response arrives first.
+  fileReqs[1].resolve({ patch: '+NEW' });
+  await Promise.resolve();
+  // Older response arrives afterwards and must be ignored.
+  fileReqs[0].resolve({ patch: '+OLD' });
+  await oldFetch;
+
+  const got = rctx._run.getDiff().files.get('a.txt\u0000uncommitted');
+  assert.equal(got.data.patch, '+NEW');
 });

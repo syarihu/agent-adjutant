@@ -15,6 +15,7 @@ use crate::board::hub::{
 };
 use crate::board::jobs::ReadNow;
 use crate::board::review::HandRefused;
+use crate::board::view::{TaskDiffError, task_diff_summary, task_file_diff};
 use crate::board::{Server, settings_now};
 use crate::infra::http;
 use crate::jules::{findings as jules_findings, relay as jules_relay};
@@ -65,6 +66,46 @@ pub(super) fn update_task(server: &Server, id: &str, body: &[u8]) -> Result<Valu
         "handed": updated.handed.as_ref().map(crate::mail::Handed::from),
         "warnings": warnings,
     }))
+}
+
+/// `GET /api/tasks/<id>/diff` (optional `?path=<rel>&scope=<all|committed|uncommitted|untracked>`).
+pub(super) fn serve_task_diff(
+    server: &Server,
+    id: &str,
+    req: &http::Request,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    let reply_err = |out: &mut _, err: TaskDiffError| {
+        let (status, msg) = match err {
+            TaskDiffError::NotFound(m) => (404, m),
+            TaskDiffError::BadRequest(m) => (400, m),
+            TaskDiffError::Failed(m) => (500, m),
+        };
+        http::json(out, status, &json!({ "error": msg }).to_string())
+    };
+    if let Some(path) = req.param("path") {
+        let scope = req.param("scope").unwrap_or("all");
+        let scope = match scope {
+            "all" | "committed" | "uncommitted" | "untracked" => scope,
+            _ => {
+                return http::json(out, 400, &json!({ "error": "invalid scope" }).to_string());
+            }
+        };
+        return match task_file_diff(server, id, path, scope) {
+            Ok(diff) => match serde_json::to_string(&diff) {
+                Ok(body) => http::json(out, 200, &body),
+                Err(e) => http::json(out, 500, &json!({ "error": e.to_string() }).to_string()),
+            },
+            Err(e) => reply_err(out, e),
+        };
+    }
+    match task_diff_summary(server, id) {
+        Ok(summary) => match serde_json::to_string(&summary) {
+            Ok(body) => http::json(out, 200, &body),
+            Err(e) => http::json(out, 500, &json!({ "error": e.to_string() }).to_string()),
+        },
+        Err(e) => reply_err(out, e),
+    }
 }
 
 /// `POST /api/tasks/<id>/ai`: queue a read-through of the task's PR (or, with `mode` split, a split

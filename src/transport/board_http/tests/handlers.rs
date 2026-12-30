@@ -86,6 +86,19 @@ fn a_task_route_names_a_task_id() {
         parsed("GET", "/api/tasks/t1/history"),
         Ok(Some(Route::TaskHistory("t1".into())))
     );
+    assert_eq!(
+        parsed("GET", "/api/tasks/t1/diff"),
+        Ok(Some(Route::TaskDiff("t1".into())))
+    );
+    assert_eq!(
+        parsed("GET", "/api/tasks/a%2Fb/diff"),
+        Ok(Some(Route::TaskDiff("a%2Fb".into())))
+    );
+    assert_eq!(
+        parsed("GET", "/api/tasks//diff"),
+        Err("no such task".to_string())
+    );
+    assert_eq!(parsed("GET", "/api/tasks/a/b/diff"), Ok(None));
     for bad in ["/api/tasks//history", "/api/tasks/a/b/history"] {
         assert_eq!(parsed("GET", bad), Err("no such task".to_string()), "{bad}");
     }

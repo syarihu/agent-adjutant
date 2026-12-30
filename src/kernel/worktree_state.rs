@@ -81,7 +81,7 @@ const NO_FSMONITOR: &[&str] = &["-c", "core.fsmonitor=false"];
 /// frozen from. They are bookkeeping, not work,
 /// and in a repository that does not ignore `.claude/` they would make every worker's
 /// worktree look dirty.
-const WORKTREE_ONLY: &[&str] = &[
+pub(super) const WORKTREE_ONLY: &[&str] = &[
     "--",
     ".",
     ":(exclude).claude/adjutant-*",

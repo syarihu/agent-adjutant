@@ -271,6 +271,7 @@ function dialogContext(extra = {}) {
     },
     tocWire: () => {},
     personaMoreWire: () => {},
+    loadTaskDetailDiff: () => {},
     tocRedraw: (l, info, parts) => ctx.redrawn.push(parts),
     redrawn: [],
     taskDetailParts: (t, pick) => ({ head: 'h', body: JSON.stringify(pick) }),
