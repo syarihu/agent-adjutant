@@ -251,6 +251,7 @@ const TD_DIFF_MSG_MAP = {
   'file list or stats were truncated because the output exceeded the size limit': '出力がサイズ上限を超えたため、ファイル一覧または集計を省略しました',
   'pull request diff exceeded the size limit and was truncated': 'PR の差分がサイズ上限を超えたため省略しました',
   'untracked file preview is not supported on this platform': 'この環境では新規ファイルのプレビューに対応していません',
+  'some untracked files were not line-counted': '一部の新規ファイルは上限により行数を数えていません',
 };
 
 /* Translate known server diff reason/notice strings into Japanese; unknown text is returned as-is. */

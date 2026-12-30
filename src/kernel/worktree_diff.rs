@@ -578,6 +578,7 @@ pub fn worktree_diff_summary(
     let mut files = Vec::new();
     let mut total_add = 0usize;
     let mut total_del = 0usize;
+    let mut skipped_untracked_counts = false;
     let total_files = all_paths.len();
 
     for path in all_paths {
@@ -614,8 +615,18 @@ pub fn worktree_diff_summary(
             .and_then(|st| st.old_path.clone())
             .or_else(|| stat.and_then(|x| x.old_path.clone()))
             .or_else(|| c.and_then(|x| x.old_path.clone()));
+        let within_list = files.len() < MAX_DIFF_FILES;
         let (mut add, del, mut binary) = match scope {
-            DiffScope::Untracked => count_untracked_lines(worktree, &path),
+            DiffScope::Untracked => {
+                if let Some(counted) =
+                    count_untracked_lines_if_allowed(worktree, &path, within_list, deadline)
+                {
+                    counted
+                } else {
+                    skipped_untracked_counts = true;
+                    (0, 0, false)
+                }
+            }
             _ => (
                 stat.map_or(0, |x| x.add),
                 stat.map_or(0, |x| x.del),
@@ -628,7 +639,7 @@ pub fn worktree_diff_summary(
         }
         total_add += add;
         total_del += del;
-        if files.len() < MAX_DIFF_FILES {
+        if within_list {
             files.push(WorktreeDiffFile {
                 path,
                 old_path,
@@ -653,6 +664,9 @@ pub fn worktree_diff_summary(
         notices.push(format!(
             "showing the first {MAX_DIFF_FILES} of {total_files} changed files"
         ));
+    }
+    if skipped_untracked_counts {
+        notices.push("some untracked files were not line-counted".to_string());
     }
     if status_out.truncated || stats_truncated {
         notices.push(
@@ -708,6 +722,19 @@ fn is_listed_untracked(worktree: &Path, path: &str, deadline: Instant) -> Result
         .split(|&b| b == 0)
         .filter(|p| !p.is_empty())
         .any(|p| p == path.as_bytes()))
+}
+
+/// Count lines of an untracked file only while it fits in the displayed list and before `deadline`.
+fn count_untracked_lines_if_allowed(
+    worktree: &Path,
+    path: &str,
+    within_list: bool,
+    deadline: Instant,
+) -> Option<(usize, usize, bool)> {
+    if !within_list || Instant::now() >= deadline {
+        return None;
+    }
+    Some(count_untracked_lines(worktree, path))
 }
 
 /// Safely count lines of an untracked file without following symlinks.

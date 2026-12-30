@@ -540,7 +540,7 @@ pub(crate) fn git_until_capped(
         cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .current_dir(cwd)
             .env("GIT_OPTIONAL_LOCKS", "0");
         for name in REPOSITORY_LOCATION_ENV {
@@ -594,15 +594,10 @@ pub(crate) fn git_until_capped(
         let _ = child.wait();
         Err(msg)
     };
-    let (Some(out_pipe), Some(err_pipe)) = (child.stdout.take(), child.stderr.take()) else {
+    let Some(out_pipe) = child.stdout.take() else {
         return abandon(&mut child, "cannot read git's output".to_string());
     };
     let out_reader = match drain_capped(out_pipe, max_bytes) {
-        Ok(reader) => reader,
-        Err(e) => return abandon(&mut child, format!("cannot read git's output: {e}")),
-    };
-    // Keep stderr discarded so a noisy repo cannot stall git on a full pipe.
-    let err_reader = match drain_capped(err_pipe, 4096) {
         Ok(reader) => reader,
         Err(e) => return abandon(&mut child, format!("cannot read git's output: {e}")),
     };
@@ -612,7 +607,6 @@ pub(crate) fn git_until_capped(
             if truncated {
                 let _ = child.kill();
                 let _ = child.wait();
-                drop(err_reader);
                 return Ok(GitBytes {
                     code: None,
                     stdout,
@@ -628,13 +622,11 @@ pub(crate) fn git_until_capped(
                     Ok(None) => {
                         let _ = child.kill();
                         let _ = child.wait();
-                        drop(err_reader);
                         return Err("git did not answer in time".to_string());
                     }
                     Err(e) => return Err(format!("cannot wait for git: {e}")),
                 }
             };
-            drop(err_reader);
             return Ok(GitBytes {
                 code: status.code(),
                 stdout,
@@ -650,14 +642,12 @@ pub(crate) fn git_until_capped(
                 let _ = child.kill();
                 let _ = child.wait();
                 drop(out_reader);
-                drop(err_reader);
                 return Err("git did not answer in time".to_string());
             }
             Err(e) => return Err(format!("cannot wait for git: {e}")),
         }
     };
     let (stdout, truncated) = out_reader.join().unwrap_or_default();
-    drop(err_reader);
     Ok(GitBytes {
         code: status.code(),
         stdout,

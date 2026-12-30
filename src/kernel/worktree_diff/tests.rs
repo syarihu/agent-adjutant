@@ -603,3 +603,60 @@ fn literal_pathspecs_and_ignored_untracked_refusal_and_untracked_line_counts() {
     assert_eq!(new_file.add, 3);
     assert_eq!(new_file.del, 0);
 }
+
+#[test]
+fn large_stderr_warnings_do_not_kill_git() {
+    let dir = init_repo();
+    git_run(dir.path(), &["config", "core.autocrlf", "true"]);
+    for i in 0..80 {
+        write_file(dir.path(), &format!("f_{i:02}.txt"), b"initial\n");
+    }
+    git_run(dir.path(), &["add", "."]);
+    git_run(dir.path(), &["commit", "-m", "add 80 files"]);
+
+    for i in 0..80 {
+        write_file(dir.path(), &format!("f_{i:02}.txt"), b"initial\nchanged\n");
+    }
+
+    let sum = worktree_diff_summary(dir.path(), Some("main"), deadline())
+        .unwrap()
+        .unwrap();
+    assert_eq!(sum.total_files, 80);
+
+    let patch = worktree_file_diff(
+        dir.path(),
+        Some("main"),
+        "f_00.txt",
+        "uncommitted",
+        deadline(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(patch.patch.contains("+changed"));
+}
+
+#[test]
+fn untracked_line_counting_stops_at_max_files_and_deadline() {
+    let dir = init_repo();
+    let total = MAX_DIFF_FILES + 5;
+    for i in 0..total {
+        write_file(dir.path(), &format!("u_{i:03}.txt"), b"line1\nline2\n");
+    }
+
+    let sum = worktree_diff_summary(dir.path(), Some("main"), deadline())
+        .unwrap()
+        .unwrap();
+    assert_eq!(sum.total_files, total);
+    assert_eq!(sum.files.len(), MAX_DIFF_FILES);
+    assert_eq!(sum.total_add, MAX_DIFF_FILES * 2);
+    assert!(
+        sum.notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("some untracked files were not line-counted")
+    );
+
+    let expired = Instant::now() - Duration::from_secs(1);
+    assert!(count_untracked_lines_if_allowed(dir.path(), "u_000.txt", true, expired).is_none());
+    assert!(count_untracked_lines_if_allowed(dir.path(), "u_000.txt", false, deadline()).is_none());
+}
