@@ -281,3 +281,86 @@ fn post_pair_returns_503_when_adb_server_is_stopped() {
     let v: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
     assert_eq!(v["why"], "adb-server-stopped");
 }
+
+#[test]
+fn app_name_route_validates_persists_and_keeps_manifest_stateless() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = resident(
+        dir.path(),
+        PhoneState::new_with_root(dir.path().to_path_buf()),
+    );
+
+    // Missing token -> 403
+    let body = r#"{"appName":"adj Home"}"#;
+    let resp = exchange(
+        &r,
+        &format!(
+            "POST /api/phone/app-name HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        ),
+    );
+    assert_eq!(status_of(&resp), 403);
+
+    // Wrong type -> 400
+    let bad = r#"{"appName":123}"#;
+    let resp = exchange(
+        &r,
+        &format!(
+            "POST /api/phone/app-name HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            bad.len(),
+            bad
+        ),
+    );
+    assert_eq!(status_of(&resp), 400);
+
+    // Save valid name
+    let resp = exchange(
+        &r,
+        &format!(
+            "POST /api/phone/app-name HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        ),
+    );
+    assert_eq!(status_of(&resp), 200);
+    let saved: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
+    assert_eq!(saved["ok"], true);
+    assert_eq!(saved["appName"], "adj Home");
+
+    // GET /api/phone returns saved appName without leaking token
+    let resp = exchange(
+        &r,
+        "GET /api/phone HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\n\r\n",
+    );
+    assert_eq!(status_of(&resp), 200);
+    let ov_raw = body_of(&resp);
+    assert!(!ov_raw.contains("secret-board-token-xyz"));
+    let ov: serde_json::Value = serde_json::from_str(ov_raw).unwrap();
+    assert_eq!(ov["appName"], "adj Home");
+
+    // GET /manifest.webmanifest stays stateless (must NOT return saved appName)
+    let resp = exchange(
+        &r,
+        "GET /manifest.webmanifest HTTP/1.1\r\nHost: 127.0.0.1:4577\r\n\r\n",
+    );
+    assert_eq!(status_of(&resp), 200);
+    let manifest: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
+    assert_eq!(manifest["name"], "adj");
+    assert_eq!(manifest["short_name"], "adj");
+    assert!(!body_of(&resp).contains("adj Home"));
+
+    // Clear with null
+    let clear = r#"{"appName":null}"#;
+    let resp = exchange(
+        &r,
+        &format!(
+            "POST /api/phone/app-name HTTP/1.1\r\nHost: 127.0.0.1:4577\r\nX-Adjutant-Token: secret-board-token-xyz\r\nOrigin: http://127.0.0.1:4577\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            clear.len(),
+            clear
+        ),
+    );
+    assert_eq!(status_of(&resp), 200);
+    let cleared: serde_json::Value = serde_json::from_str(body_of(&resp)).unwrap();
+    assert_eq!(cleared["appName"], serde_json::Value::Null);
+}

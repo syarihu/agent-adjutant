@@ -288,7 +288,8 @@ impl<'a> Route<&'a str> {
                 | "/api/phone/disconnect"
                 | "/api/phone/pair"
                 | "/api/phone/pair/cancel"
-                | "/api/phone/auto-reconnect",
+                | "/api/phone/auto-reconnect"
+                | "/api/phone/app-name",
             ) => Route::Phone,
             ("GET", _) => match vendor_asset(path) {
                 Some((kind, body)) => Route::Asset(kind, body),

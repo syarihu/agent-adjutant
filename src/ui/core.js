@@ -46,13 +46,54 @@ function extractUrlToken(loc = location) {
   return { token: '', source: '', remainingHash: hash, cleanSearch: search };
 }
 
+const MAX_APP_NAME_CHARS = 64;
+const cleanAppName = v => {
+  if (typeof v !== 'string') return undefined;
+  const cleaned = [...v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, MAX_APP_NAME_CHARS).join('').trim();
+  return cleaned || undefined;
+};
+
+function extractUrlAppName(loc = location) {
+  const hash = loc.hash || '';
+  const search = loc.search || '';
+  let cleanSearch = search;
+  let queryName = '';
+  let hasQueryName = false;
+  if (search) {
+    const sp = new URLSearchParams(search);
+    if (sp.has('name')) {
+      hasQueryName = true;
+      queryName = sp.get('name') || '';
+      sp.delete('name');
+      const rest = sp.toString();
+      cleanSearch = rest ? `?${rest}` : '';
+    }
+  }
+  if (hash.startsWith('#') && /(^#|[&#])name=/.test(hash)) {
+    const hp = new URLSearchParams(hash.slice(1));
+    const raw = hp.get('name') || '';
+    hp.delete('name');
+    const rest = hp.toString();
+    return { name: cleanAppName(raw) || '', source: 'hash', remainingHash: rest ? `#${rest}` : '', cleanSearch };
+  }
+  if (hasQueryName) {
+    return { name: cleanAppName(queryName) || '', source: 'query', remainingHash: hash, cleanSearch };
+  }
+  return { name: '', source: '', remainingHash: hash, cleanSearch: search };
+}
+
 const initialUrlAuth = extractUrlToken(location);
-if (initialUrlAuth.source) {
+const initialUrlAppName = extractUrlAppName({
+  search: initialUrlAuth.cleanSearch,
+  hash: initialUrlAuth.remainingHash,
+});
+if (initialUrlAuth.source || initialUrlAppName.source) {
   try {
-    history.replaceState(null, '', location.pathname + initialUrlAuth.cleanSearch + initialUrlAuth.remainingHash);
+    history.replaceState(null, '', location.pathname + initialUrlAppName.cleanSearch + initialUrlAppName.remainingHash);
   } catch {}
 }
 const URL_TOKEN = initialUrlAuth.token;
+const URL_APP_NAME = initialUrlAppName.name;
 let TOKEN = URL_TOKEN || readStoredToken() || '';
 let authBlocked = false;
 
@@ -243,12 +284,6 @@ function applyTheme() {
   const root = document.documentElement;
   if (prefs.theme) root.dataset.theme = prefs.theme; else delete root.dataset.theme;
 }
-const MAX_APP_NAME_CHARS = 64;
-const cleanAppName = v => {
-  if (typeof v !== 'string') return undefined;
-  const cleaned = [...v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, MAX_APP_NAME_CHARS).join('').trim();
-  return cleaned || undefined;
-};
 if (cleanAppName(prefs.appName) === undefined) delete prefs.appName;
 else prefs.appName = cleanAppName(prefs.appName);
 function applyAppName() {
@@ -256,6 +291,16 @@ function applyAppName() {
   if (!manifest) return;
   const name = cleanAppName(prefs.appName);
   manifest.setAttribute('href', name && name !== 'adj' ? `/manifest.webmanifest?name=${encodeURIComponent(name)}` : '/manifest.webmanifest');
+}
+function adoptUrlAppName(name) {
+  const cleaned = cleanAppName(name);
+  if (!cleaned || cleanAppName(prefs.appName)) return false;
+  prefs.appName = cleaned;
+  savePrefs();
+  applyAppName();
+  const appNameInput = document.getElementById('settings-app-name');
+  if (appNameInput && document.activeElement !== appNameInput) appNameInput.value = cleaned;
+  return true;
 }
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch {} };
 

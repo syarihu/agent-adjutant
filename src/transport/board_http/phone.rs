@@ -10,6 +10,8 @@
 //! - `POST /api/phone/pair/cancel`: cancels any active pairing session and clears its secret.
 //! - `POST /api/phone/auto-reconnect {enabled, serial?, serialno?}`: turns auto-reconnect on for
 //!   a connected ready device (by `serial`) or off (by `serialno` or `serial`).
+//! - `POST /api/phone/app-name {appName}`: saves or clears the computer's default app name for
+//!   phones opening the board through this panel.
 
 use crate::board::Resident;
 use crate::board::phone::{self, PhoneError};
@@ -196,6 +198,33 @@ pub(super) fn post(
                     400,
                     &json!({ "error": "a device serial or serialno is required" }).to_string(),
                 );
+            }
+        }
+        "/api/phone/app-name" => {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
+                Ok(v) if v.is_object() => v,
+                _ => {
+                    return http::json(
+                        out,
+                        400,
+                        &json!({ "error": "request body must be a JSON object" }).to_string(),
+                    );
+                }
+            };
+            let raw = match parsed.get("appName") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(_) => {
+                    return http::json(
+                        out,
+                        400,
+                        &json!({ "error": "appName must be a string or null" }).to_string(),
+                    );
+                }
+            };
+            match phone::set_app_name(&resident.phone, raw) {
+                Ok(app_name) => (200, json!({ "ok": true, "appName": app_name })),
+                Err(e) => phone_error(e),
             }
         }
         _ => error(404, "no such route"),

@@ -13,12 +13,20 @@
 <!-- Before the first paint, so a chosen theme does not flash the system's, and so Chrome sees a custom app name on the manifest link early. The key is core.js's PREF_KEY. -->
 <script>
 try {
-  const saved = JSON.parse(localStorage.getItem('adj-board-split'));
+  const cleanName = v => typeof v === 'string'
+    ? [...v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, 64).join('').trim()
+    : '';
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('adj-board-split')); } catch {}
   const theme = saved?.theme;
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
-  const appName = typeof saved?.appName === 'string'
-    ? [...saved.appName.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, 64).join('').trim()
-    : '';
+  let appName = cleanName(saved?.appName);
+  if (!appName) {
+    const hash = location.hash || '';
+    const fromHash = hash.startsWith('#') && /(^#|[&#])name=/.test(hash) ? new URLSearchParams(hash.slice(1)).get('name') : '';
+    const fromQuery = location.search ? new URLSearchParams(location.search).get('name') : '';
+    appName = cleanName(fromHash || fromQuery);
+  }
   const manifest = document.getElementById('app-manifest');
   if (manifest && appName && appName !== 'adj') {
     manifest.setAttribute('href', `/manifest.webmanifest?name=${encodeURIComponent(appName)}`);

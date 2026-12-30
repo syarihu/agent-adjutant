@@ -53,3 +53,51 @@ test('leaves URLs without token untouched', () => {
     { token: '', source: '', remainingHash: '#gate/g1', cleanSearch: '?view=todo' }
   );
 });
+
+test('extractUrlAppName strips #name= and ?name= and sanitizes the value', () => {
+  const cleanCtx = { URLSearchParams };
+  vm.createContext(cleanCtx);
+  const cleanMatch = coreSrc.match(/^const cleanAppName = [\s\S]*?^};/m);
+  assert.ok(cleanMatch, 'missing cleanAppName');
+  vm.runInContext(`const MAX_APP_NAME_CHARS = 64;\n${cleanMatch[0]}\n${extractFn(coreSrc, 'extractUrlAppName')}`, cleanCtx);
+  const extractUrlAppName = loc => ({ ...cleanCtx.extractUrlAppName(loc) });
+
+  assert.deepStrictEqual(
+    extractUrlAppName({ search: '?view=work', hash: '#name=adj%20Home%0A' }),
+    { name: 'adj Home', source: 'hash', remainingHash: '', cleanSearch: '?view=work' }
+  );
+  assert.deepStrictEqual(
+    extractUrlAppName({ search: '?name=adj%20Office&view=work', hash: '#task/t1' }),
+    { name: 'adj Office', source: 'query', remainingHash: '#task/t1', cleanSearch: '?view=work' }
+  );
+  assert.deepStrictEqual(
+    extractUrlAppName({ search: '?view=work', hash: '#task/t1' }),
+    { name: '', source: '', remainingHash: '#task/t1', cleanSearch: '?view=work' }
+  );
+});
+
+test('adoptUrlAppName sets an unset name and never overwrites a name set on the phone', () => {
+  const fnMatch = coreSrc.match(/^const cleanAppName = [\s\S]*?^};/m);
+  assert.ok(fnMatch, 'missing cleanAppName');
+  const prefs = {};
+  let savedCount = 0;
+  let appliedCount = 0;
+  const ctx2 = {
+    prefs,
+    document: { getElementById: () => null, activeElement: null },
+    savePrefs: () => { savedCount++; },
+    applyAppName: () => { appliedCount++; },
+  };
+  vm.createContext(ctx2);
+  vm.runInContext(`const MAX_APP_NAME_CHARS = 64;\n${fnMatch[0]}\n${extractFn(coreSrc, 'adoptUrlAppName')}`, ctx2);
+
+  assert.strictEqual(ctx2.adoptUrlAppName('  adj Home\n  '), true);
+  assert.strictEqual(prefs.appName, 'adj Home');
+  assert.strictEqual(savedCount, 1);
+  assert.strictEqual(appliedCount, 1);
+
+  assert.strictEqual(ctx2.adoptUrlAppName('adj Other'), false);
+  assert.strictEqual(prefs.appName, 'adj Home');
+  assert.strictEqual(savedCount, 1);
+  assert.strictEqual(appliedCount, 1);
+});

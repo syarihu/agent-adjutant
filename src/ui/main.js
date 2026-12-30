@@ -208,6 +208,7 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
     if (res === 'ok' || res === 'single') {
       TOKEN = urlToken;
       writeStoredToken(urlToken);
+      adoptUrlAppName(URL_APP_NAME);
       return true;
     }
     if (res === 'unauthorized') {
@@ -327,9 +328,13 @@ async function boot(urlToken = URL_TOKEN) {
 // already showing the auth gate) only fires `hashchange` instead of reloading the page.
 window.addEventListener('hashchange', async () => {
   const incoming = extractUrlToken(location);
-  if (incoming.source !== 'hash') return;
+  const incomingName = extractUrlAppName({
+    search: incoming.cleanSearch,
+    hash: incoming.remainingHash,
+  });
+  if (incoming.source !== 'hash' && incomingName.source !== 'hash') return;
   try {
-    history.replaceState(null, '', location.pathname + incoming.cleanSearch + incoming.remainingHash);
+    history.replaceState(null, '', location.pathname + incomingName.cleanSearch + incomingName.remainingHash);
   } catch {}
   if (!incoming.token) return;
   const epoch = ++authEpoch;
@@ -339,6 +344,7 @@ window.addEventListener('hashchange', async () => {
     if (epoch !== authEpoch) return;
     if (res === 'ok' || res === 'single') {
       TOKEN = incoming.token;
+      adoptUrlAppName(incomingName.name);
       if (writeStoredToken(incoming.token)) {
         location.reload();
       } else {
@@ -356,6 +362,7 @@ window.addEventListener('hashchange', async () => {
   if (res === 'ok' || res === 'single') {
     TOKEN = incoming.token;
     writeStoredToken(incoming.token);
+    adoptUrlAppName(incomingName.name);
   }
 });
 if ('serviceWorker' in navigator && !isAppShell()) {

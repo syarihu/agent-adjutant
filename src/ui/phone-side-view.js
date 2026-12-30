@@ -1,7 +1,7 @@
 /* ── The Android phone connection panel: the page's half (phone-side.js has the pure half) ──
    Registers as the 「スマホ」 panel in the tool window strip (`side-tools-view.js`). */
 
-const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, timer: 0, busy: false, showUrlQr: false, pairingQr: null, manualOpen: null, lastHtml: '', lastHtmlKey: '' };
+const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, timer: 0, busy: false, showUrlQr: false, pairingQr: null, manualOpen: null, lastHtml: '', lastHtmlKey: '', appNameDraft: null, appNameComposing: false };
 let phoneStrip = null;
 
 const phoneReg = {
@@ -19,7 +19,7 @@ function phoneStatus(text) {
 function phoneFocusKeyOf(body) {
   const focused = document.activeElement;
   if (!body || !focused || !body.contains(focused)) return null;
-  return ['data-ph-connect', 'data-ph-disconnect', 'data-ph-auto-on', 'data-ph-auto-off', 'data-ph-auto-off-id', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle', 'data-ph-manual-summary']
+  return ['data-ph-app-name-save', 'data-ph-app-name-suggest', 'data-ph-connect', 'data-ph-disconnect', 'data-ph-auto-on', 'data-ph-auto-off', 'data-ph-auto-off-id', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle', 'data-ph-manual-summary']
     .map(attr => (focused.hasAttribute(attr) ? [attr, focused.getAttribute(attr)] : null))
     .find(Boolean) || null;
 }
@@ -31,15 +31,63 @@ function phoneRestoreFocus(body, focusKey) {
   if (match && !match.disabled) match.focus({ preventScroll: true });
 }
 
+function phoneSyncAppName() {
+  const host = phoneEl();
+  if (!host) return;
+  const sec = host.querySelector('.ph-app-name-sec');
+  if (!sec) return;
+  const show = Boolean(phoneSide.data && phoneSide.data.adbAvailable);
+  sec.hidden = !show;
+  if (!show) return;
+  const input = host.querySelector('#ph-app-name');
+  if (input && phoneSide.appNameDraft === null && document.activeElement !== input && !phoneSide.appNameComposing) {
+    input.value = phoneSide.data.appName || '';
+  }
+  const saveBtn = host.querySelector('[data-ph-app-name-save]');
+  if (saveBtn) saveBtn.disabled = phoneSide.busy;
+  const suggestWrap = host.querySelector('.ph-app-name-suggest');
+  const suggestBtn = host.querySelector('[data-ph-app-name-suggest]');
+  const suggested = phoneSide.data.suggestedAppName || '';
+  if (suggestWrap && suggestBtn) {
+    suggestWrap.hidden = !suggested;
+    if (suggested) {
+      suggestBtn.textContent = `「${suggested}」を使う`;
+      suggestBtn.disabled = phoneSide.busy;
+    }
+  }
+}
+
+function phoneSaveAppName(rawValue) {
+  return phoneAct('アプリ名を保存中…', async () => {
+    try {
+      const { status, body } = await phonePost('/api/phone/app-name', { appName: rawValue });
+      if (status !== 200) {
+        phoneStatus(phoneErrorText(status, body));
+      } else {
+        const saved = phoneCleanAppName(body?.appName);
+        if (phoneSide.data) phoneSide.data.appName = saved;
+        phoneSide.appNameDraft = null;
+        const input = phoneEl()?.querySelector('#ph-app-name');
+        if (input) input.value = saved || '';
+        phoneStatus(saved ? 'アプリ名を保存しました' : 'アプリ名を既定（adj）に戻しました');
+      }
+    } catch {
+      phoneStatus('アプリ名を保存できませんでした。');
+    }
+  });
+}
+
 function phoneRender(focusOverride = null) {
-  const body = phoneEl()?.querySelector('.ph-body');
+  phoneSyncAppName();
+  const body = phoneEl()?.querySelector('.ph-dynamic');
+  const focusScope = phoneEl()?.querySelector('.ph-body');
   if (!body) return;
   const nowSec = Math.floor(Date.now() / 1000);
   if (phoneSide.pairingQr && phoneSide.pairingQr.expiresAt > 0 && phoneSide.pairingQr.expiresAt <= nowSec) {
     phoneSide.pairingQr = null;
   }
   const port = phoneSide.data?.port || Number(location.port) || 0;
-  const url = phoneSide.showUrlQr ? phoneBoardUrl(port, TOKEN) : '';
+  const url = phoneSide.showUrlQr ? phoneBoardUrl(port, TOKEN, phoneSide.data?.appName || '') : '';
   const html = phoneBodyHtml(phoneSide.data, {
     showUrlQr: phoneSide.showUrlQr,
     boardUrl: url,
@@ -49,7 +97,7 @@ function phoneRender(focusOverride = null) {
     manualOpen: phoneSide.manualOpen,
   });
   if (html === phoneSide.lastHtml) {
-    if (focusOverride) phoneRestoreFocus(body, focusOverride);
+    if (focusOverride) phoneRestoreFocus(focusScope, focusOverride);
     return;
   }
   const htmlKey = html.replace(/(<p class="ph-pair-meta">)[^<]*(<\/p>)/, '$1$2');
@@ -58,14 +106,14 @@ function phoneRender(focusOverride = null) {
   if (metaEl && metaMatch && htmlKey === phoneSide.lastHtmlKey) {
     phoneSide.lastHtml = html;
     metaEl.textContent = metaMatch[1];
-    if (focusOverride) phoneRestoreFocus(body, focusOverride);
+    if (focusOverride) phoneRestoreFocus(focusScope, focusOverride);
     return;
   }
-  const focusKey = focusOverride || phoneFocusKeyOf(body);
+  const focusKey = focusOverride || phoneFocusKeyOf(focusScope);
   phoneSide.lastHtml = html;
   phoneSide.lastHtmlKey = htmlKey;
   body.innerHTML = html;
-  phoneRestoreFocus(body, focusKey);
+  phoneRestoreFocus(focusScope, focusKey);
 }
 
 function phoneSchedule() {
@@ -138,7 +186,37 @@ function phoneMount(host) {
   host.classList.add('ph-panel');
   host.innerHTML = '<header class="ph-head"><h2 class="ph-title">スマホ</h2><span class="ph-status" role="status"></span>'
     + '<button type="button" class="m3-icon-button ph-x" data-ph-close aria-label="隠す" title="隠す（右端の列に戻ります）"><span class="material-symbols-outlined" aria-hidden="true">remove</span></button></header>'
-    + '<div class="ph-body"></div>';
+    + '<div class="ph-body">'
+    + '<section class="ph-sec ph-app-name-sec" hidden>'
+    + '<h3 class="ph-sec-title">アプリ名</h3>'
+    + '<div class="ph-app-name-row">'
+    + '<input type="text" id="ph-app-name" class="ph-input" placeholder="adj" autocomplete="off" aria-label="アプリ名" aria-describedby="ph-app-name-help">'
+    + '<button type="button" class="ph-btn" data-ph-app-name-save>保存</button>'
+    + '</div>'
+    + '<div class="ph-app-name-suggest" hidden>'
+    + '<button type="button" class="ph-btn" data-ph-app-name-suggest></button>'
+    + '</div>'
+    + '<p class="ph-empty-hint" id="ph-app-name-help">スマホでアプリとしてインストールするときの名前です（既定は adj、PC 名は自動で入りません）。Chrome がアプリを作るとき、この名前を含む manifest が Google のサーバーに送られます。PC 名には個人名が含まれることがあるため、確認してから使ってください。</p>'
+    + '<p class="ph-empty-hint">1 台のスマホで 2 台の PC を使うときは、PC ごとに別の serverPort が必要です（ポートごとに別アプリ扱い）。スマホ側で直接入力した名前がある場合はそちらが優先され、インストール済みのアプリ名は入れ直したときに反映されます。</p>'
+    + '</section>'
+    + '<div class="ph-dynamic"></div>'
+    + '</div>';
+  const appNameInput = host.querySelector('#ph-app-name');
+  if (appNameInput) {
+    appNameInput.addEventListener('compositionstart', () => { phoneSide.appNameComposing = true; });
+    appNameInput.addEventListener('compositionend', () => {
+      phoneSide.appNameComposing = false;
+      phoneSide.appNameDraft = appNameInput.value;
+    });
+    appNameInput.addEventListener('input', () => {
+      phoneSide.appNameDraft = appNameInput.value;
+    });
+    appNameInput.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || phoneSide.appNameComposing) return;
+      e.preventDefault();
+      phoneSaveAppName(appNameInput.value);
+    });
+  }
   host.addEventListener('toggle', e => {
     if (e.target instanceof HTMLDetailsElement && e.target.classList.contains('ph-manual')) {
       phoneSide.manualOpen = e.target.open;
@@ -147,6 +225,18 @@ function phoneMount(host) {
   host.addEventListener('click', e => {
     const t = e.target;
     if (t.closest('[data-ph-close]')) return phoneStrip?.close({ focus: true });
+    if (t.closest('[data-ph-app-name-save]')) {
+      const input = phoneEl()?.querySelector('#ph-app-name');
+      return phoneSaveAppName(input ? input.value : '');
+    }
+    if (t.closest('[data-ph-app-name-suggest]')) {
+      const suggested = phoneSide.data?.suggestedAppName || '';
+      if (phoneSide.busy || !suggested) return;
+      const input = phoneEl()?.querySelector('#ph-app-name');
+      phoneSide.appNameDraft = suggested;
+      if (input) input.value = suggested;
+      return phoneSaveAppName(suggested);
+    }
     if (t.closest('[data-ph-url-toggle]')) {
       phoneSide.showUrlQr = !phoneSide.showUrlQr;
       phoneRender();

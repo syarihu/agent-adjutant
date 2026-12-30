@@ -177,8 +177,6 @@ const XTERM_CSS: &str = concat!(
 const ICON_192_PNG: &[u8] = include_bytes!("../../ui/icons/icon-192.png");
 const ICON_512_PNG: &[u8] = include_bytes!("../../ui/icons/icon-512.png");
 const SW_JS: &str = include_str!("../../ui/pwa/sw.js");
-const DEFAULT_APP_NAME: &str = "adj";
-const MAX_APP_NAME_CHARS: usize = 64;
 
 fn manifest_json(name: &str) -> String {
     serde_json::json!({
@@ -227,20 +225,7 @@ pub(super) fn serve_page(out: &mut impl std::io::Write) -> std::io::Result<()> {
     )
 }
 
-/// Sanitize a user-supplied app name from the manifest query string.
-/// Never falls back to any machine name, repo name or path.
-pub(super) fn sanitize_app_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(MAX_APP_NAME_CHARS)
-        .collect();
-    let trimmed = cleaned.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
+pub(super) use crate::board::sanitize_app_name;
 
 /// Serve one of the public, exact-path PWA assets (`manifest.webmanifest`, icons, `sw.js`).
 /// Returns `Ok(false)` when `path` is not one of the exact allowed paths.
@@ -253,7 +238,7 @@ pub(super) fn serve_pwa_asset(
             let name = req
                 .param("name")
                 .and_then(sanitize_app_name)
-                .unwrap_or_else(|| DEFAULT_APP_NAME.to_string());
+                .unwrap_or_else(|| crate::board::DEFAULT_APP_NAME.to_string());
             let body = manifest_json(&name);
             crate::infra::http::respond(
                 out,

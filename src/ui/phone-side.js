@@ -11,6 +11,13 @@ const PHONE_EMPTY = '接続されているスマホがありません。';
 const PHONE_EMPTY_HINT = 'USB 接続するか、上の「QRコードでペアリング」からワイヤレスデバッグで接続してください。';
 const PHONE_LIST_FAILED = 'スマホの一覧を読めませんでした。';
 
+function phoneCleanAppName(v) {
+  if (typeof cleanAppName === 'function') return cleanAppName(v) || null;
+  if (typeof v !== 'string') return null;
+  const cleaned = [...v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()].slice(0, 64).join('').trim();
+  return cleaned || null;
+}
+
 function phoneCleanOverview(body) {
   if (!body || typeof body !== 'object' || typeof body.adbAvailable !== 'boolean') return null;
   const port = Number.isInteger(body.port) && body.port > 0 && body.port <= 65535 ? body.port : 0;
@@ -52,6 +59,8 @@ function phoneCleanOverview(body) {
   return {
     adbAvailable: body.adbAvailable,
     port,
+    appName: phoneCleanAppName(body.appName),
+    suggestedAppName: phoneCleanAppName(body.suggestedAppName),
     devices,
     autoReconnectDevices,
     pairing,
@@ -66,9 +75,11 @@ function phoneStateLabel(state) {
   return state;
 }
 
-function phoneBoardUrl(port, token) {
+function phoneBoardUrl(port, token, appName = '') {
   if (!Number.isInteger(port) || port <= 0 || typeof token !== 'string' || !token) return '';
-  return `http://127.0.0.1:${port}/#token=${encodeURIComponent(token)}`;
+  const base = `http://127.0.0.1:${port}/#token=${encodeURIComponent(token)}`;
+  const clean = phoneCleanAppName(appName);
+  return clean && clean !== 'adj' ? `${base}&name=${encodeURIComponent(clean)}` : base;
 }
 
 function phoneErrorText(status, body) {
