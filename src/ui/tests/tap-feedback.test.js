@@ -77,7 +77,9 @@ test('press feedback covers major phone controls and skips disabled ones', () =>
     '.rail-btn',
     '.rail-more-item',
     '.todo-row',
+    '.todo-row[aria-current="true"]',
     '.board-row',
+    '.board-row[aria-current="page"]',
     '.wk-row[aria-current="true"]',
     '.wk-hd-top .btn-m3-text',
     '.wk-hd-acts .wk-more-btn',
@@ -92,6 +94,7 @@ test('press feedback covers major phone controls and skips disabled ones', () =>
   ]) {
     assert.ok(phoneCss.includes(sel), `expected press rule for ${sel}`);
   }
+  assert.doesNotMatch(phoneCss, /\.pc-pin-jump,\s*\.pc-open-term/, '.pc-open-term must keep its tonal press rule');
   assert.match(phoneCss, /:not\(:disabled\):not\(\[aria-disabled="true"\]\):active/);
 });
 

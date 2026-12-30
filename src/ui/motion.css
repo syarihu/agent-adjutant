@@ -84,7 +84,7 @@
   :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.todo-row, .board-row):not(:disabled):not([aria-disabled="true"]):active {
     background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
   }
-  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.todo-row, .board-row)[aria-current="true"]:not(:disabled):not([aria-disabled="true"]):active {
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.todo-row[aria-current="true"], .board-row[aria-current="page"]):not(:disabled):not([aria-disabled="true"]):active {
     background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
   }
   :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .wk-head:has(> button.wk-head-main:not(:disabled):not([aria-disabled="true"]):active) {
@@ -109,7 +109,7 @@
     .ov-sync-btn.lite, .ov-chip, .ov-act,
     .todo-back, .todo-ans-head,
     .btn-m3-text, .qc-btn-outline,
-    .pc-pin-jump, .pc-open-term
+    .pc-pin-jump
   ):not(:disabled):not([aria-disabled="true"]):active {
     background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
   }
