@@ -320,7 +320,7 @@ test('a row chosen with a click or Enter asks for its terminal focus; the arrow 
   const fn = myWork.match(/^function workChooseRow[\s\S]*?^}/m)[0];
   const may = read('work-term-draw.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
   const run = (workTerm, mayFocus = true) => {
-    const c = vm.createContext({ workTerm, selected: [], document: {}, dialogStack: { isOpen: () => !mayFocus } });
+    const c = vm.createContext({ work: { autoSeenKey: null }, workCheckVisibleSeen() {}, queueMicrotask() {}, workTerm, selected: [], document: {}, dialogStack: { isOpen: () => !mayFocus } });
     c.selectWorkRow = r => c.selected.push(r);
     vm.runInContext(`${may}\n${fn}`, c);
     c.workTermMayTakeFocus = () => mayFocus;

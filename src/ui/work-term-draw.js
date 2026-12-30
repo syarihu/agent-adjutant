@@ -206,6 +206,7 @@ function drawWorkTerm() {
   if (revealed) workTerm.term?.fit();
   ownReadDialogFollow();
   workTermDialogsFollow();
+  if (typeof workCheckVisibleSeen === 'function') workCheckVisibleSeen();
 }
 
 /* The buttons over the middle terminal's placeholder: 再接続, 再開, and a stopped hub's own. Heard on the pane. */

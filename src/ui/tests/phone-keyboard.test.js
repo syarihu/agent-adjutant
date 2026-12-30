@@ -242,6 +242,9 @@ test('workTermMayTakeFocus and workChooseRow do not focus or queue late focus on
     const focused = [];
     const workTerm = { taskId: 'b/s1', term: { focus: () => { focused.push('term'); return true; } }, ended: null, focusFor: 'b/s1' };
     const cChoose = vm.createContext({
+      work: { autoSeenKey: null },
+      workCheckVisibleSeen() {},
+      queueMicrotask() {},
       workTerm,
       selectWorkRow() {},
       isCoarsePointer: () => true,
@@ -261,6 +264,9 @@ test('workTermMayTakeFocus and workChooseRow do not focus or queue late focus on
     const ph = { hidden: false, querySelector: sel => (hasBtn && sel === 'button:not(:disabled)' ? btn : null), focus: opts => focused.push(['ph', opts]) };
     const workTerm = { taskId: null, term: null, ended: null, focusFor: 'b/s1' };
     const cChoose = vm.createContext({
+      work: { autoSeenKey: null },
+      workCheckVisibleSeen() {},
+      queueMicrotask() {},
       workTerm,
       selectWorkRow() {},
       isCoarsePointer: () => true,

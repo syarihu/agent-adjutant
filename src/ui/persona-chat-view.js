@@ -413,6 +413,8 @@ function personaChatClose() {
   pcUnmountShell();
   pcRedrawHead();
   pcSwitchMotion(false);
+  if (typeof work !== 'undefined') work.autoSeenKey = null;
+  if (typeof workMaybeMarkNonChatSeen === 'function') workMaybeMarkNonChatSeen();
   if (workTerm.ended == null) {
     if (isCoarsePointer()) wk('wk-term-host')?.focus({ preventScroll: true });
     else workTerm.term?.focus();
@@ -638,6 +640,13 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     { acked, onAck: (seq, placeAt) => { acked.add(seq); if (Number.isFinite(placeAt)) sentAt.set(seq, placeAt); } });
   if (activePending.length) pcPending.set(key, activePending); else pcPending.delete(key);
 
+  const exchange = pcExchange.get(key) || null;
+  if (!pcShell.unreadResolved && held.loaded && !pcExInFlight.has(key)) {
+    pcShell.unreadResolved = true;
+    const combined = personaChatMergeTimeline(personaChatPlaceSent(held.entries, activePending, sentAt), exchange?.entries);
+    pcShell.unreadLine = personaChatFirstUnreadKey(combined, pcShell.visitBaseCursor, held.sessionId);
+  }
+
   const st = stateNow();
   const s = pcAvail.s;
   const thinking = !!s && restingState(s, st) === 'working' && sessionState(s, st) !== 'waiting';
@@ -653,13 +662,35 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     error: held.error,
     thinking,
     openTools: pcOpenTools.get(key) || new Set(),
-    exchange: pcExchange.get(key) || null,
+    exchange,
     sentAt,
+    unreadLine: pcShell.unreadLine,
   });
+
+  const scrollToUnreadOrBottom = () => {
+    const marker = pcShell.unreadLine ? list.querySelector('[data-pc-unread]') : null;
+    if (marker) {
+      const listRect = list.getBoundingClientRect();
+      const markRect = marker.getBoundingClientRect();
+      const offset = markRect.top - listRect.top + list.scrollTop - 24;
+      list.scrollTop = Math.max(0, offset);
+      pcShell.stickBottom = pcAtBottom(list);
+      pcShell.hasNew = !pcShell.stickBottom;
+    } else {
+      list.scrollTop = list.scrollHeight;
+      pcShell.stickBottom = true;
+      pcShell.hasNew = false;
+    }
+    const jump = el.querySelector('[data-pc-jump]');
+    if (jump) jump.hidden = pcShell.stickBottom || !pcShell.hasNew;
+  };
 
   pcPinsSync();
   if (pcShell.listHtml === html) {
-    if (forceScroll) {
+    if (pcShell.unreadResolved && !pcShell.unreadScrolled) {
+      pcShell.unreadScrolled = true;
+      scrollToUnreadOrBottom();
+    } else if (forceScroll) {
       list.scrollTop = list.scrollHeight;
       pcShell.stickBottom = true;
       pcShell.hasNew = false;
@@ -667,12 +698,14 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
       if (jump) jump.hidden = true;
     }
     pcPopSync();
+    pcRecordVisibleSeen();
     return;
   }
 
   const atBottom = pcAtBottom(list);
+  const initialScroll = pcShell.unreadResolved && !pcShell.unreadScrolled;
   // While a popover is open the list holds still, so the message it belongs to stays where it is being read.
-  const shouldStick = !preserveScroll && (forceScroll || (!pcShell.pop && (pcShell.stickBottom || atBottom)));
+  const shouldStick = !preserveScroll && !initialScroll && (forceScroll || (!pcShell.pop && (pcShell.stickBottom || atBottom)));
   const prevTop = list.scrollTop;
   const active = list.contains(document.activeElement) ? document.activeElement : null;
   const focusSel = active?.dataset?.pcPin != null ? `[data-pc-pin="${CSS.escape(active.dataset.pcPin)}"]`
@@ -683,7 +716,10 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   pcShell.listHtml = html;
   pcWatchMeAvatars(list);
 
-  if (shouldStick) {
+  if (initialScroll) {
+    pcShell.unreadScrolled = true;
+    scrollToUnreadOrBottom();
+  } else if (shouldStick) {
     list.scrollTop = list.scrollHeight;
     pcShell.stickBottom = true;
     pcShell.hasNew = false;
@@ -700,6 +736,55 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     list.querySelector(focusSel)?.focus({ preventScroll: true });
   }
   pcPopSync();
+  pcRecordVisibleSeen();
+}
+
+/* Record what the person can actually see in the open chat right now:
+   - At the bottom (and visible on screen): advance the chat-seen cursor to the end of the loaded log and mark the row read.
+   - Scrolled above the bottom: advance only the chat-seen cursor to the entries visible inside `.pc-list`; keep the row unread.
+   - Never changes `pcShell.unreadLine` during the visit. */
+function pcRecordVisibleSeen() {
+  if (!pcShell || !pcShell.unreadResolved) return;
+  if (typeof workSurfaceVisible !== 'function' || !workSurfaceVisible(pcEl())) return;
+  if (!work.open) return;
+  const list = pcEl()?.querySelector('.pc-list');
+  if (!list) return;
+  const held = pcCacheGet(pcShell.key);
+  if (!held.loaded) return;
+  const exchangeEntries = pcExchange.get(pcShell.key)?.entries || [];
+  if (pcAtBottom(list)) {
+    const hasTalkAt = held.entries.some(e => e && e.pending !== true && Number.isFinite(e.orderAt ?? e.at));
+    const fallbackAt = hasTalkAt ? null : workServerNow();
+    const patch = workChatCursorOf(held.entries, exchangeEntries, held.sessionId, fallbackAt);
+    if (Object.keys(patch).length && typeof workWriteChatSeen === 'function') {
+      workWriteChatSeen(work.open.nwo, [[work.open.id, patch]]);
+    }
+    if (typeof workMarkOpenRead === 'function') workMarkOpenRead();
+    return;
+  }
+  const listRect = list.getBoundingClientRect();
+  if (!listRect || listRect.height <= 0) return;
+  const visibleTalk = [];
+  const visibleEx = [];
+  for (const row of list.querySelectorAll('[data-pc-seen-talk], [data-pc-seen-ex]')) {
+    const r = row.getBoundingClientRect();
+    if (r.top >= listRect.bottom) break;
+    if (r.bottom <= listRect.top) continue;
+    const at = Number(row.dataset.pcSeenAt);
+    const hasAt = Number.isFinite(at);
+    if (row.dataset.pcSeenTalk != null) {
+      const seq = Number(row.dataset.pcSeenTalk);
+      if (Number.isFinite(seq)) visibleTalk.push({ seq, ...(hasAt ? { at } : {}) });
+    } else if (row.dataset.pcSeenEx != null) {
+      const seq = Number(row.dataset.pcSeenEx);
+      if (Number.isFinite(seq)) visibleEx.push({ seq, ...(hasAt ? { at } : {}) });
+    }
+  }
+  if (!visibleTalk.length && !visibleEx.length) return;
+  const patch = workChatCursorOf(visibleTalk, visibleEx, held.sessionId, null);
+  if (Object.keys(patch).length && typeof workWriteChatSeen === 'function') {
+    workWriteChatSeen(work.open.nwo, [[work.open.id, patch]]);
+  }
 }
 
 /* Synchronises the composer's disabled state and notice banner. Left untouched while a send is in flight (`workSending`).
@@ -902,6 +987,10 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       suggestion: '',
       suggestionReq: 0,
       suggestionInFlight: false,
+      visitBaseCursor: typeof workChatSeenOfOpen === 'function' ? workChatSeenOfOpen() : null,
+      unreadResolved: false,
+      unreadLine: null,
+      unreadScrolled: false,
     };
     const body = el.querySelector('.pc-body');
     if (body && typeof ResizeObserver === 'function') {
@@ -1062,6 +1151,7 @@ const personaChatSendSafely = () => personaChatSend()
       pcShell.stickBottom = true;
       pcShell.hasNew = false;
       jump.hidden = true;
+      pcRecordVisibleSeen();
       return;
     }
     const pin = e.target.closest('[data-pc-pin]');
@@ -1129,6 +1219,7 @@ const personaChatSendSafely = () => personaChatSend()
       const jump = root.querySelector('[data-pc-jump]');
       if (jump) jump.hidden = true;
     }
+    pcRecordVisibleSeen();
   }, { capture: true, passive: true });
 
   document.addEventListener('visibilitychange', () => {

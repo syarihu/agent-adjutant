@@ -689,3 +689,27 @@ button.pc-x-pop-task:focus-visible,
 
 .pc-pins-manage { margin: 8px 16px; }
 .pc-pins-select { min-width: 0; max-width: 100%; width: 100%; margin: 8px 0; }
+
+/* ── Unread divider line ── */
+.pc-unread {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--md-sys-color-error);
+}
+.pc-unread::before, .pc-unread::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--md-sys-color-error);
+}
+.pc-unread span {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--md-shape-corner-full);
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}

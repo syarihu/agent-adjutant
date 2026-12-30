@@ -1877,7 +1877,7 @@ test('an exchange of another hub is taken off the screen before it is read from 
 });
 
 /* The class list of each folded line in `html`, in order. */
-const toolRowClasses = html => [...html.matchAll(/<div class="(pc-row pc-tools[^"]*)">/g)].map(m => m[1].split(' '));
+const toolRowClasses = html => [...html.matchAll(/<div class="(pc-row pc-tools[^"]*)"[^>]*>/g)].map(m => m[1].split(' '));
 const toneClasses = classes => classes.filter(c => c.startsWith('pc-tone-'));
 
 test('each kind of folded line carries its tone class, other notices none, and a failure only the failed mark', () => {
@@ -2200,4 +2200,39 @@ test('in-flight suggestion response is dropped after pcInvalidateSuggestion and 
   assert.equal(vm.runInContext('pcShell.suggestion', view), '');
   // With no suggestion left, Tab is not intercepted.
   assert.equal(pressTab().prevented, false);
+});
+
+test('unread divider renders once before the first unseen message and tags rows with seen attributes', () => {
+  const entries = [
+    { seq: 1, at: 1000, kind: 'prompt', text: 'old prompt' },
+    { seq: 2, at: 1010, kind: 'reply', text: 'old reply' },
+    { seq: 3, at: 1020, kind: 'tool', text: 'Bash: test' },
+    { seq: 4, at: 1025, kind: 'reply', text: 'new reply' },
+  ];
+  const html = personaChatListHtml({ entries, persona, unreadLine: { kind: 'talk', seq: 3 } });
+  const dividerAt = html.indexOf('data-pc-unread');
+  assert.ok(dividerAt > -1, 'unread divider should be rendered');
+  assert.ok(html.indexOf('old reply') < dividerAt, 'old reply precedes divider');
+  assert.ok(dividerAt < html.indexOf('Bash: test'), 'divider precedes first unseen tool');
+  assert.equal((html.match(/data-pc-unread/g) || []).length, 1, 'divider appears only once');
+  assert.ok(html.includes('data-pc-seen-talk="1"'), 'talk rows carry data-pc-seen-talk');
+  assert.ok(html.includes('data-pc-seen-talk="3"'), 'tool row carries data-pc-seen-talk');
+  assert.ok(html.includes('data-pc-seen-talk="4"'), 'reply row carries data-pc-seen-talk');
+});
+
+test('personaChatFirstUnreadKey ignores everything when no cursor exists and finds talk or exchange entries otherwise', () => {
+  const c = vm.createContext({});
+  for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'my-work-seen.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), c, { filename: file });
+  }
+  const combined = [
+    { seq: 1, at: 100, kind: 'prompt', text: 'a' },
+    { kind: 'exchange', at: 105, x: { seq: 7, at: 105 } },
+    { seq: 2, at: 110, kind: 'reply', text: 'b' },
+  ];
+  assert.equal(c.personaChatFirstUnreadKey(combined, null, 't1'), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.personaChatFirstUnreadKey(combined, { at: 100, talkId: 't1', seq: 1, exAt: 100 }, 't1'))),
+    { kind: 'exchange', seq: 7 });
+  assert.deepEqual(JSON.parse(JSON.stringify(c.personaChatFirstUnreadKey(combined, { at: 100, talkId: 't1', seq: 1, exAt: 105, exSeq: 7 }, 't1'))),
+    { kind: 'talk', seq: 2 });
 });

@@ -26,6 +26,7 @@ const work = {
   firstTask: null,    // the first session with a task in the list as shown (workFirstTaskRow)
   restore: false,     // set when 「いまの仕事」 is opened with nothing selected: the selection last made is brought back once (workRestoreSelection)
   autoSel: null,      // `board/ref` of a row the page selected by itself, which workRemember does not keep
+  autoSeenKey: null,  // `board/ref` of a row selected automatically (workRestoreSelection / workSelectFirst); not marked read until the person interacts with it
 };
 
 /* ── what the document says ── */
@@ -61,6 +62,71 @@ function workSig(doc) {
 }
 
 /* ── what is new and what was read ── */
+
+/* The chat's seen cursor per repository (`adj.chatSeen.<nwo>`): row id to `{ at, talkId, seq, exAt, exSeq }`. Kept separately from
+   `adj.seenWork.<nwo>` so the existing read marks stay backward-compatible and future cross-device sync (#1349) stays clean. */
+const WORK_CHAT_SEEN_PREFIX = 'adj.chatSeen.';
+function workChatSeen(nwo) {
+  try { return workParseChatSeen(localStorage.getItem(WORK_CHAT_SEEN_PREFIX + nwo) || ''); } catch { return {}; }
+}
+
+function workChatSeenOfOpen() {
+  if (!work.open) return null;
+  return workChatSeen(work.open.nwo)[work.open.id] || null;
+}
+
+function workWriteChatSeen(nwo, patches) {
+  if (!nwo || !patches?.length) return;
+  let map = workChatSeen(nwo);
+  for (const [id, patch] of patches) map = workChatSeenMerge(map, id, patch);
+  const repo = workRepos().find(r => r.nwo === nwo);
+  if (work.doc && !work.error && repo && !repo.error) {
+    const live = new Set(workEntries(work.doc).filter(e => e.nwo === nwo).map(e => e.id));
+    map = workPruneChatSeen(map, live, workServerNow());
+  }
+  try { localStorage.setItem(WORK_CHAT_SEEN_PREFIX + nwo, JSON.stringify(map)); } catch {}
+}
+
+/* Whether a surface element belonging to the currently open work row is truly visible to the person right now:
+   foreground tab, no dialog covering the page, not inside an `inert` pane (phone list covering detail, or terminal
+   behind chat), and not merely auto-selected without user interaction. */
+function workSurfaceVisible(el) {
+  if (view !== 'work' || !work.open || !work.doc) return false;
+  if (document.visibilityState !== 'visible') return false;
+  if (typeof dialogStack !== 'undefined' && dialogStack.isOpen()) return false;
+  if (typeof document.querySelector === 'function' && document.querySelector('dialog[open]')) return false;
+  if (work.autoSeenKey && work.autoSeenKey === `${nav.board}/${nav.task}`) return false;
+  if (!el || el.hasAttribute?.('inert') || el.closest?.('[inert]')) return false;
+  return true;
+}
+
+/* Mark the currently open row as read if it is still new (never overwrites `left`, so 離れていた間に stays intact). */
+function workMarkOpenRead() {
+  if (!work.open || !work.doc) return;
+  const j = workJudge().get(work.open.id);
+  if (!j || j.cls !== 'new') return;
+  workWriteMarks(work.open.nwo, [[work.open.id, { read: workServerNow() }]]);
+}
+
+/* Mark a non-chat view (terminal, or a row with no session) as read while its surface is actually visible on screen. */
+function workMaybeMarkNonChatSeen() {
+  if (!work.open || !work.doc) return;
+  if (typeof personaChatHeadMode === 'function' && personaChatHeadMode() === 'chat') return;
+  const host = wk('wk-term-host');
+  const target = (host && !host.hasAttribute('inert')) ? host : (wk('wk-term') || wk('app-main'));
+  if (!workSurfaceVisible(target)) return;
+  workMarkOpenRead();
+}
+
+/* Re-evaluate whether whatever is currently on screen counts as seen (chat bottom/visible slice, or terminal/panel). */
+function workCheckVisibleSeen() {
+  if (!work.open || !work.doc) return;
+  if (typeof pcRecordVisibleSeen === 'function' && typeof personaChatHeadMode === 'function' && personaChatHeadMode() === 'chat') {
+    pcRecordVisibleSeen();
+    return;
+  }
+  workMaybeMarkNonChatSeen();
+}
 
 /* The marks of one repository, kept in this browser (`adj.seenWork.<nwo>`): row id to { left, read, back, cleared, parked }, in seconds on
    the server's clock (my-work-seen.js says what each means). Read from storage every time, never cached, so that what another
@@ -210,6 +276,31 @@ function workTrack() {
 }
 
 window.addEventListener('pagehide', workLeave);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') workCheckVisibleSeen();
+});
+document.addEventListener('close', () => {
+  queueMicrotask(workCheckVisibleSeen);
+}, true);
+(() => {
+  const clearAutoAndCheck = () => {
+    if (work.autoSeenKey && work.autoSeenKey === `${nav.board}/${nav.task}` && document.visibilityState === 'visible') {
+      work.autoSeenKey = null;
+      workCheckVisibleSeen();
+    }
+  };
+  for (const id of ['wk-term', 'task-panel']) {
+    const el = wk(id);
+    if (!el) continue;
+    for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) el.addEventListener(ev, clearAutoAndCheck, { passive: true });
+  }
+  const main = wk('app-main');
+  if (main && typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      if (!main.hasAttribute('inert')) workCheckVisibleSeen();
+    }).observe(main, { attributes: true, attributeFilter: ['inert'] });
+  }
+})();
 // Another tab of this browser marked something: the list and the count follow.
 window.addEventListener('storage', e => {
   if (e.key != null && !e.key.startsWith(WORK_SEEN_PREFIX) && e.key !== OTHERS_SEEN_KEY) return;
@@ -308,7 +399,6 @@ async function refreshWork(force = false) {
 
 /* How to find again what has the keyboard focus in the list: a row, a fold button or a parent's header. */
 const workHeldSel = el => el?.dataset?.wk != null ? `[data-wk="${CSS.escape(el.dataset.wk)}"]`
-  : el?.dataset?.wkRead != null ? `[data-wk-read="${CSS.escape(el.dataset.wkRead)}"]`
   : el?.dataset?.wkReadAll != null ? '[data-wk-read-all]'
   : el?.dataset?.wkAdvance != null ? '[data-wk-advance]'
   : el?.dataset?.wkFold != null ? `[data-wk-fold="${CSS.escape(el.dataset.wkFold)}"]`
@@ -364,6 +454,7 @@ function workLastRead(login) {
 /* Keep the row the address selects as the one of its organisation: only a row of 「いまの仕事」, not a PR or a bare gate. */
 function workRemember() {
   // A row the page picked by itself (the fallback, an organisation switch) is not what the person selected, until the address leaves it.
+  if (work.autoSeenKey && work.autoSeenKey !== `${nav.board}/${nav.task}`) work.autoSeenKey = null;
   if (work.autoSel && work.autoSel !== `${nav.board}/${nav.task}`) work.autoSel = null;
   if (view !== 'work' || nav.list === 'review' || !nav.task || !nav.board || nav.board === 'all' || isPrRef(nav.task) || isGateRef(nav.task)) return;
   const sel = workSelected();
@@ -401,9 +492,13 @@ function workRestoreSelection() {
   if (typeof isNarrowViewport === 'function' && isNarrowViewport()) return;
   if (nav.task || nav.list === 'review' || pendingGate || pendingTask) return;
   const last = workResolveLast(workLastRead(currentOrg()));
-  if (last?.parent) return selectWorkParent(last.parent, { replace: true });
+  if (last?.parent) {
+    work.autoSeenKey = `${workParentBoard(workParentOf(last.parent))}/${PARENT_REF}${last.parent}`;
+    return selectWorkParent(last.parent, { replace: true });
+  }
   const row = last || work.firstTask;
   if (!row) return;
+  work.autoSeenKey = `${row.board}/${row.ref}`;
   if (!last) work.autoSel = `${row.board}/${row.ref}`;
   selectWorkRow(row, { replace: true });
 }
@@ -412,6 +507,7 @@ function workRestoreSelection() {
 function workSelectFirst({ focusTerm = false } = {}) {
   if (work.firstTask) {
     work.autoSel = `${work.firstTask.board}/${work.firstTask.ref}`;
+    work.autoSeenKey = `${work.firstTask.board}/${work.firstTask.ref}`;
     if (focusTerm && work.firstTask.s?.id) workTerm.focusFor = `${work.firstTask.board}/${work.firstTask.s.id}`;
     selectWorkRow(work.firstTask);
   } else go({ board: 'all', view: 'work', task: null, pane: 'detail' });
@@ -643,20 +739,16 @@ function selectWorkParent(key, { replace = false } = {}) {
 function workReadAll() {
   const now = workServerNow();
   const byRepo = new Map();
+  const chatByRepo = new Map();
   const scope = orgScope(), choice = workRepoChoice();
   for (const j of workJudge().values()) {
     // Only what the list shows: the rows of another organisation were not seen to be read.
     if (j.cls !== 'new' || !workInShown(j.entry.nwo, scope, choice)) continue;
     byRepo.set(j.entry.nwo, [...(byRepo.get(j.entry.nwo) || []), [j.entry.id, { left: now, read: now }]]);
+    chatByRepo.set(j.entry.nwo, [...(chatByRepo.get(j.entry.nwo) || []), [j.entry.id, { at: now, exAt: now }]]);
   }
   for (const [nwo, patches] of byRepo) workWriteMarks(nwo, patches);
-}
-
-/* The button beside a row: 既読にする (`left` too, as mark-all-read writes it, so 離れていた間に starts there). */
-function workMarkRow(id, patch) {
-  const e = work.entries.get(id);
-  if (!e) return;
-  workWriteMarks(e.nwo, [[id, patch]]);
+  for (const [nwo, patches] of chatByRepo) workWriteChatSeen(nwo, patches);
 }
 
 /* The parks and un-parks this document shows that the marks have not seen (`workParkPatches`), written once per repository. */
@@ -742,7 +834,6 @@ function toggleWorkFold(key) {
 wk('wk-list').addEventListener('click', e => {
   let b;
   if (e.target.closest('[data-wk-read-all]')) return workReadAll();
-  if ((b = e.target.closest('[data-wk-read]'))) return workMarkRow(b.dataset.wkRead, { read: workServerNow(), left: workServerNow() });
   if ((b = e.target.closest('[data-wk-fold]'))) {
     return toggleWorkFold(b.dataset.wkFold);
   }
@@ -780,7 +871,10 @@ wk('wk-list').addEventListener('click', e => {
    person can type at once. A terminal of this session already up is focused now; one still to be mounted or loaded asks `focusFor`
    when xterm is ready (syncTermSlot). Set after selecting, as drawing the selection may refocus the row, which clears it (shortcuts.js). */
 function workChooseRow(r) {
+  // Choosing a row explicitly counts as the person opening it (even if it was auto-selected before).
+  work.autoSeenKey = null;
   selectWorkRow(r);
+  queueMicrotask(workCheckVisibleSeen);
   if (!r.s?.id) return;
   if (typeof isCoarsePointer === 'function' && isCoarsePointer()) {
     workTerm.focusFor = null;

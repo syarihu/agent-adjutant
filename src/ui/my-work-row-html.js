@@ -240,9 +240,9 @@ function workTurnRowHtml(r, cell = '', band = false, of = null) {
     </span></button>`;
 }
 
-/* A row as the list draws it in `place`: a new row has its 既読 button beside it, wherever it sits, and the row itself stays one
-   button, so selecting is the same everywhere. A hub's row has its wake button there too, and its start button in the box of unread requests under it, siblings of the row (they are
-   buttons, and one button is not put inside another). */
+/* A row as the list draws it in `place`: the row itself stays one button, so selecting is the same everywhere. A hub's row has its
+   wake button beside it, and its start button in the box of unread requests under it, siblings of the row (they are buttons, and one
+   button is not put inside another). Rows are marked read automatically when seen; only the list's mark-all-read button remains. */
 function workItemHtml(r, place, named = false, parent = null, of = null) {
   const band = r.cls === 'new';
   const cellKey = `${place}/${r.key}`;
@@ -251,8 +251,7 @@ function workItemHtml(r, place, named = false, parent = null, of = null) {
   // A merged row has the line of 「片付ける」 under it, with its button: a sibling of the row button, so the row is wrapped.
   const clean = workCleanable(r);
   if (!band && !hub && !clean) return r.turn ? workTurnRowHtml(r, cell, false, of) : workRowHtml(r, cell, false, false, null, of);
-  const act = (attr, icon, label) => `<button type="button" class="wk-act" ${attr}="${esc(r.id)}" title="${esc(label)}" aria-label="${esc(label)}"><span class="material-symbols-outlined" aria-hidden="true">${icon}</span></button>`;
-  const acts = (band ? act('data-wk-read', 'done', '既読にする') : '') + (hub ? workHubWakeButtonHtml(r) + hubTitleReadButtonHtml(r.hub, r.wakeBase) : '');
+  const acts = hub ? workHubWakeButtonHtml(r) + hubTitleReadButtonHtml(r.hub, r.wakeBase) : '';
   const row = r.turn ? workTurnRowHtml(r, '', true, of) : workRowHtml(r, '', band, named, parent, of);
   return `<div class="wk-band-row${hub ? ' wk-hub-row' : ''}${clean ? ' wk-clean-row' : ''}"${cell}>${row}${acts ? `<span class="wk-acts">${acts}</span>` : ''}${clean ? workCleanRowHtml(r) : ''}${hub ? workHandOverHtml(r) + workRequestsHtml(r) + workHubWhyHtml(r) + hubTitleWhyHtml(r.hub, 'wk-hub-why') : ''}</div>`;
 }

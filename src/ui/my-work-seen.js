@@ -5,18 +5,22 @@
 
    A row holds items, one for each thing it waits on the person for, and each item has a `since`: when it
    began, on the server's clock. 新着 is a row with an item that began after the person last read it, which is
-   when they pressed 既読 on it (or "mark all read"), or acted on it (answered a gate, typed into its session).
-   Opening a row and leaving it reads nothing: a row stays new until its state changes or it is read by hand.
+   when they saw the end of its chat, saw its terminal (or opened a session-less row while it was on screen),
+   pressed "mark all read", or acted on it (answered a gate, typed into its session). Merely drawing a row in a
+   background tab, behind a dialog, in a hidden/inert pane on a phone, or via automatic selection reads nothing.
    Each time is a number of seconds, as a mark keeps it:
      left     the person left the row after opening it, or pressed "mark all read". Only 離れていた間に (#556)
               reads it; it no longer decides what is new
-     read     the person pressed 既読 on the row, or "mark all read"
+     read     the person saw the row's chat end / terminal / opened panel on screen, or pressed "mark all read"
      back     the person took the park off the task: the row is new again from then
      cleared  the legacy ✓ of an earlier version, read as `read`
      parked   the start of the newest park of the task this browser saw (#555). A parked task is never new and
               is listed where its state puts it; when the park is gone and this was seen, `workParkPatches`
               writes `back`, so a row with something still open returns to 新着. Park and un-park both while no
-              tab is open are not seen. */
+              tab is open are not seen.
+
+   The chat's own seen cursor is kept separately per repository (`adj.chatSeen.<nwo>`, helpers below) so
+   `adj.seenWork.<nwo>` stays backward-compatible and future cross-device sync (#1349) can handle each cleanly. */
 
 const WORK_HUB_REF = 'hub:';
 const WORK_SESS_REF = 'session:';
@@ -252,4 +256,145 @@ function workPruneMarks(marks, liveIds, now) {
     if (liveIds.has(id) || newest >= now - WORK_MARK_KEPT_SECS) out[id] = m;
   }
   return out;
+}
+
+/* ── the chat's seen cursor (`adj.chatSeen.<nwo>`) ──
+   Each row id maps to `{ at, talkId, seq, exAt, exSeq }`:
+     at      newest server-clock second seen in the chat (or when "mark all read" was pressed)
+     talkId  conversation id from `/talk` that `seq` belongs to
+     seq     newest `/talk` entry `seq` seen in `talkId`
+     exAt    newest hub-worker exchange timestamp (server seconds) seen
+     exSeq   newest exchange `seq` seen at `exAt`
+   A session with no cursor yet returns unseen = false for every message, so opening a long log
+   for the first time lands at the bottom instead of marking the entire history as unseen. */
+
+function workParseChatSeen(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch { return {}; }
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [id, m] of Object.entries(raw)) {
+    if (id === '__proto__' || !m || typeof m !== 'object' || Array.isArray(m)) continue;
+    const c = {};
+    if (typeof m.at === 'number' && Number.isFinite(m.at)) c.at = m.at;
+    if (typeof m.talkId === 'string' && m.talkId) c.talkId = m.talkId;
+    if (typeof m.seq === 'number' && Number.isFinite(m.seq) && m.seq >= 0) c.seq = m.seq;
+    if (typeof m.exAt === 'number' && Number.isFinite(m.exAt)) c.exAt = m.exAt;
+    if (typeof m.exSeq === 'number' && Number.isFinite(m.exSeq) && m.exSeq >= 0) c.exSeq = m.exSeq;
+    if (Object.keys(c).length) out[id] = c;
+  }
+  return out;
+}
+
+/* Merge `patch` into `map[id]` monotonically: an older write from another tab never moves a cursor back. */
+function workChatSeenMerge(map, id, patch) {
+  if (!patch || typeof patch !== 'object') return map;
+  const cur = map[id] || {};
+  const next = { ...cur };
+  const pAt = typeof patch.at === 'number' && Number.isFinite(patch.at) ? patch.at : null;
+  const cAt = typeof cur.at === 'number' && Number.isFinite(cur.at) ? cur.at : -Infinity;
+  const pTalk = typeof patch.talkId === 'string' && patch.talkId ? patch.talkId : null;
+  const pSeq = typeof patch.seq === 'number' && Number.isFinite(patch.seq) && patch.seq >= 0 ? patch.seq : null;
+  if (pAt != null) {
+    next.at = Math.max(cAt, pAt);
+    // An at-only advance (such as "mark all read") supersedes an older (talkId, seq) cursor so pre-read messages stay read.
+    if (pAt > cAt && !(pTalk && pSeq != null)) {
+      delete next.talkId;
+      delete next.seq;
+    }
+  }
+
+  if (pTalk && pSeq != null) {
+    if (!cur.talkId) {
+      next.talkId = pTalk;
+      next.seq = pSeq;
+    } else if (cur.talkId === pTalk) {
+      next.seq = Math.max(Number.isFinite(cur.seq) ? cur.seq : 0, pSeq);
+    } else if ((pAt ?? -Infinity) > cAt) {
+      // A newer conversation started (seq reset to 1): replace only when its timestamp is newer.
+      next.talkId = pTalk;
+      next.seq = pSeq;
+    }
+  }
+
+  const pExAt = typeof patch.exAt === 'number' && Number.isFinite(patch.exAt) ? patch.exAt : null;
+  const pExSeq = typeof patch.exSeq === 'number' && Number.isFinite(patch.exSeq) && patch.exSeq >= 0 ? patch.exSeq : null;
+  if (pExAt != null) {
+    const cExAt = typeof cur.exAt === 'number' && Number.isFinite(cur.exAt) ? cur.exAt : -Infinity;
+    const cExSeq = typeof cur.exSeq === 'number' && Number.isFinite(cur.exSeq) ? cur.exSeq : -Infinity;
+    if (pExAt > cExAt) {
+      next.exAt = pExAt;
+      if (pExSeq != null) next.exSeq = pExSeq;
+      else delete next.exSeq;
+    } else if (pExAt === cExAt && pExSeq != null && pExSeq > cExSeq) {
+      next.exSeq = pExSeq;
+    }
+  }
+
+  return { ...map, [id]: next };
+}
+
+function workPruneChatSeen(map, liveIds, now) {
+  const out = {};
+  for (const [id, c] of Object.entries(map)) {
+    const newest = Math.max(-Infinity, ...[c.at, c.exAt].filter(Number.isFinite));
+    if (liveIds.has(id) || newest >= now - WORK_MARK_KEPT_SECS) out[id] = c;
+  }
+  return out;
+}
+
+/* Whether one combined-timeline chat entry is unseen given `cursor` and the current `talkId`.
+   Returns false when `cursor` is null/empty (first visit on a session must not treat the whole log as unseen)
+   or when `entry` is an optimistic pending send. */
+function workChatEntryUnseen(entry, cursor, talkId) {
+  if (!cursor || typeof cursor !== 'object' || !entry || typeof entry !== 'object') return false;
+  if (entry.pending === true) return false;
+  if (entry.kind === 'exchange' && entry.x) {
+    const x = entry.x;
+    if (!Number.isFinite(x.at)) return false;
+    if (Number.isFinite(cursor.exAt)) {
+      if (x.at !== cursor.exAt) return x.at > cursor.exAt;
+      return Number.isFinite(cursor.exSeq) && Number.isFinite(x.seq) && x.seq > cursor.exSeq;
+    }
+    return Number.isFinite(cursor.at) && x.at > cursor.at;
+  }
+  const at = entry.orderAt ?? entry.at;
+  if (cursor.talkId && talkId && cursor.talkId === talkId && Number.isFinite(cursor.seq)) {
+    return Number.isFinite(entry.seq) && entry.seq > cursor.seq;
+  }
+  return Number.isFinite(cursor.at) && Number.isFinite(at) && at > cursor.at;
+}
+
+/* Build a cursor patch that covers the given conversation entries and exchange entries. */
+function workChatCursorOf(entries, exchangeEntries, talkId, fallbackAt = null) {
+  let at = Number.isFinite(fallbackAt) ? fallbackAt : -Infinity;
+  let seq = null;
+  for (const e of entries || []) {
+    if (!e || e.pending === true) continue;
+    const eAt = e.orderAt ?? e.at;
+    if (Number.isFinite(eAt) && eAt > at) at = eAt;
+    if (Number.isFinite(e.seq) && (seq == null || e.seq > seq)) seq = e.seq;
+  }
+  let exAt = -Infinity;
+  let exSeq = null;
+  for (const x of exchangeEntries || []) {
+    if (!x || !Number.isFinite(x.at)) continue;
+    if (x.at > exAt) {
+      exAt = x.at;
+      exSeq = Number.isFinite(x.seq) ? x.seq : null;
+    } else if (x.at === exAt && Number.isFinite(x.seq) && (exSeq == null || x.seq > exSeq)) {
+      exSeq = x.seq;
+    }
+  }
+  const patch = {};
+  if (Number.isFinite(at)) patch.at = at;
+  if (typeof talkId === 'string' && talkId && seq != null) {
+    patch.talkId = talkId;
+    patch.seq = seq;
+  }
+  if (Number.isFinite(exAt)) {
+    patch.exAt = exAt;
+    if (exSeq != null) patch.exSeq = exSeq;
+  }
+  return patch;
 }
