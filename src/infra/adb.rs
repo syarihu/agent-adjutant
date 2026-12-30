@@ -110,7 +110,7 @@ pub fn classify_adb_detail(stdout: &str, stderr: &str) -> Option<&'static str> {
     } else if lower.contains("failed to start daemon") {
         Some("failed to start adb server")
     } else if lower.contains("cannot connect to daemon")
-        || lower.contains("daemon not running")
+        || (lower.contains("daemon not running") && !lower.contains("daemon started successfully"))
         || lower.contains("connection reset by peer")
     {
         Some("cannot connect to adb server")
@@ -1147,6 +1147,13 @@ UsbFfs tcp:8080 tcp:3000
         assert_eq!(
             classify_adb_detail("", "* daemon not running; cannot connect to daemon"),
             Some("cannot connect to adb server")
+        );
+        assert_eq!(
+            classify_adb_detail(
+                "",
+                "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n"
+            ),
+            None
         );
         assert_eq!(
             classify_adb_detail("", "Failed: Wrong password or pairing code"),

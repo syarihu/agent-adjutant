@@ -19,6 +19,10 @@ use std::time::{Duration, Instant};
 
 const PAIRING_TTL: Duration = Duration::from_secs(120);
 const PAIRING_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// How long to wait for `adb` to auto-connect after `adb pair` succeeds before running `adb connect`.
+const AUTO_CONNECT_GRACE: Duration = Duration::from_secs(5);
+/// How long to keep polling `adb devices -l` after `adb connect` fails, in case auto-connect succeeds.
+const CONNECT_FAILURE_WAIT: Duration = Duration::from_secs(15);
 const MAX_CONSECUTIVE_MDNS_FAILURES: u32 = 3;
 const AUTO_RECONNECT_INTERVAL: Duration = Duration::from_secs(10);
 const AUTO_RECONNECT_FILE: &str = "phone-auto-reconnect.json";
@@ -298,6 +302,7 @@ pub struct PhoneState {
     auto_cv: Condvar,
     pairing_ttl: Duration,
     poll_interval: Duration,
+    auto_connect_grace: Duration,
     auto_poll_interval: Duration,
 }
 
@@ -322,6 +327,7 @@ impl PhoneState {
             auto_cv: Condvar::new(),
             pairing_ttl: PAIRING_TTL,
             poll_interval: PAIRING_POLL_INTERVAL,
+            auto_connect_grace: AUTO_CONNECT_GRACE,
             auto_poll_interval: AUTO_RECONNECT_INTERVAL,
         }
     }
@@ -341,6 +347,7 @@ impl PhoneState {
             auto_cv: Condvar::new(),
             pairing_ttl: PAIRING_TTL,
             poll_interval: PAIRING_POLL_INTERVAL,
+            auto_connect_grace: AUTO_CONNECT_GRACE,
             auto_poll_interval: AUTO_RECONNECT_INTERVAL,
         }
     }
@@ -360,6 +367,32 @@ impl PhoneState {
             auto_cv: Condvar::new(),
             pairing_ttl: Duration::from_secs(5),
             poll_interval: Duration::from_millis(20),
+            auto_connect_grace: Duration::from_millis(100),
+            auto_poll_interval: AUTO_RECONNECT_INTERVAL,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_adb_grace(
+        adb: Option<PathBuf>,
+        pairing_ttl: Duration,
+        poll_interval: Duration,
+        auto_connect_grace: Duration,
+    ) -> Self {
+        Self {
+            state_root: None,
+            adb_override: Some(adb),
+            server_running_override: Some(true),
+            pairing: Arc::default(),
+            op_lock: Mutex::default(),
+            transports: Mutex::default(),
+            serialno_cache: Mutex::default(),
+            suppressed_serials: Mutex::default(),
+            auto: Mutex::default(),
+            auto_cv: Condvar::new(),
+            pairing_ttl,
+            poll_interval,
+            auto_connect_grace,
             auto_poll_interval: AUTO_RECONNECT_INTERVAL,
         }
     }
@@ -379,6 +412,7 @@ impl PhoneState {
             auto_cv: Condvar::new(),
             pairing_ttl,
             poll_interval,
+            auto_connect_grace: Duration::from_millis(100),
             auto_poll_interval: AUTO_RECONNECT_INTERVAL,
         }
     }
@@ -404,6 +438,7 @@ impl PhoneState {
             auto_cv: Condvar::new(),
             pairing_ttl: Duration::from_secs(5),
             poll_interval: Duration::from_millis(20),
+            auto_connect_grace: Duration::from_millis(100),
             auto_poll_interval,
         }
     }
@@ -1041,6 +1076,7 @@ pub fn start_pairing(state: &PhoneState) -> Result<PairingView, PhoneError> {
     let pairing = Arc::clone(&state.pairing);
     let ttl = state.pairing_ttl;
     let poll_interval = state.poll_interval;
+    let auto_connect_grace = state.auto_connect_grace;
     let spawned = std::thread::Builder::new()
         .name("adj-phone-pair".to_string())
         .spawn(move || {
@@ -1053,6 +1089,7 @@ pub fn start_pairing(state: &PhoneState) -> Result<PairingView, PhoneError> {
                 password,
                 ttl,
                 poll_interval,
+                auto_connect_grace,
             );
         });
     if spawned.is_err() {
@@ -1167,17 +1204,21 @@ fn connect_after_pairing(
     guid: Option<String>,
     deadline: Instant,
     poll_interval: Duration,
+    auto_connect_grace: Duration,
 ) {
+    let auto_connect_deadline = (Instant::now() + auto_connect_grace).min(deadline);
+    let mut wait_deadline = deadline;
     let mut connect_attempted = false;
+    let mut connect_failure_msg: Option<&'static str> = None;
     let mut connect_addr: Option<String> = None;
     let mut connect_name: Option<String> = None;
     let mut last_detail: Option<&'static str> = None;
 
-    while Instant::now() < deadline {
+    while Instant::now() < wait_deadline {
         if cancel.load(Ordering::SeqCst) || !is_active(pairing, generation) {
             return;
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = wait_deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
         }
@@ -1224,7 +1265,7 @@ fn connect_after_pairing(
             };
 
         if !connect_attempted {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = wait_deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
@@ -1279,7 +1320,9 @@ fn connect_after_pairing(
                     };
 
                     if let Some(svc) = candidate {
-                        // If adb already connected to this exact service on its own, finish now.
+                        // Remember the unique service so we recognize it if adb auto-connects during the grace window.
+                        connect_addr = Some(svc.address.clone());
+                        connect_name = Some(svc.name.clone());
                         if devices.iter().any(|d| {
                             device_matches_paired(
                                 d,
@@ -1298,42 +1341,68 @@ fn connect_after_pairing(
                             );
                             return;
                         }
-                        let remaining = deadline.saturating_duration_since(Instant::now());
-                        if remaining.is_zero() {
-                            break;
-                        }
-                        connect_attempted = true;
-                        connect_addr = Some(svc.address.clone());
-                        connect_name = Some(svc.name.clone());
-                        match adb::connect_cancellable(
-                            adb,
-                            &svc.address,
-                            remaining.min(adb::CMD_TIMEOUT),
-                            cancel,
-                        ) {
-                            Ok(()) => continue,
-                            Err(f) if f.kind == AdbError::Cancelled => return,
-                            Err(f) if f.kind == AdbError::Timeout => {
-                                finish_pairing(
-                                    pairing,
-                                    generation,
-                                    PairingStatus::Paired,
-                                    Some(PairingReason::PairedNotConnected),
-                                    Some("adb connect timed out"),
-                                    f.detail,
-                                );
-                                return;
+                        // Give adb time to auto-connect on its own before calling `adb connect`,
+                        // avoiding duplicate transports for the same phone.
+                        if Instant::now() >= auto_connect_deadline {
+                            let remaining = wait_deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() {
+                                break;
                             }
-                            Err(f) => {
-                                finish_pairing(
-                                    pairing,
-                                    generation,
-                                    PairingStatus::Paired,
-                                    Some(PairingReason::PairedNotConnected),
-                                    Some("adb connect failed"),
-                                    f.detail,
-                                );
-                                return;
+                            // Re-check `adb devices -l` immediately before calling `adb connect`.
+                            match adb::list_devices_cancellable(
+                                adb,
+                                remaining.min(adb::CMD_TIMEOUT),
+                                cancel,
+                            ) {
+                                Ok(fresh)
+                                    if fresh.iter().any(|d| {
+                                        device_matches_paired(
+                                            d,
+                                            guid.as_deref(),
+                                            Some(&svc.address),
+                                            Some(&svc.name),
+                                        )
+                                    }) =>
+                                {
+                                    finish_pairing(
+                                        pairing,
+                                        generation,
+                                        PairingStatus::Paired,
+                                        Some(PairingReason::Connected),
+                                        None,
+                                        None,
+                                    );
+                                    return;
+                                }
+                                Err(f) if f.kind == AdbError::Cancelled => return,
+                                Err(f) => {
+                                    last_detail = f.detail.or(last_detail);
+                                }
+                                Ok(_) => {}
+                            }
+                            let remaining = wait_deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() {
+                                break;
+                            }
+                            connect_attempted = true;
+                            match adb::connect_cancellable(
+                                adb,
+                                &svc.address,
+                                remaining.min(adb::CMD_TIMEOUT),
+                                cancel,
+                            ) {
+                                Ok(()) => continue,
+                                Err(f) if f.kind == AdbError::Cancelled => return,
+                                Err(f) => {
+                                    last_detail = f.detail.or(last_detail);
+                                    connect_failure_msg = Some(if f.kind == AdbError::Timeout {
+                                        "adb connect timed out"
+                                    } else {
+                                        "adb connect failed"
+                                    });
+                                    wait_deadline =
+                                        wait_deadline.min(Instant::now() + CONNECT_FAILURE_WAIT);
+                                }
                             }
                         }
                     }
@@ -1356,7 +1425,7 @@ fn connect_after_pairing(
             }
         }
 
-        let sleep_for = deadline
+        let sleep_for = wait_deadline
             .saturating_duration_since(Instant::now())
             .min(poll_interval);
         if sleep_for.is_zero() {
@@ -1365,11 +1434,11 @@ fn connect_after_pairing(
         std::thread::sleep(sleep_for);
     }
 
-    let msg = if connect_attempted {
+    let msg = connect_failure_msg.unwrap_or(if connect_attempted {
         "paired device did not appear in adb devices"
     } else {
         "connect service not found before timeout"
-    };
+    });
     finish_pairing(
         pairing,
         generation,
@@ -1390,6 +1459,7 @@ fn watch_pairing(
     password: String,
     ttl: Duration,
     poll_interval: Duration,
+    auto_connect_grace: Duration,
 ) {
     let deadline = Instant::now() + ttl;
     let mut consecutive_mdns_failures: u32 = 0;
@@ -1451,6 +1521,7 @@ fn watch_pairing(
                                 guid,
                                 deadline,
                                 poll_interval,
+                                auto_connect_grace,
                             );
                         }
                         Err(f) if f.kind == AdbError::Cancelled => return,
@@ -1992,12 +2063,12 @@ mod tests {
         );
         let state3 = PhoneState::with_adb(
             Some(stub3),
-            Duration::from_secs(10),
+            Duration::from_secs(4),
             Duration::from_millis(50),
         );
         let view3 = start_pairing(&state3).unwrap();
         std::fs::write(&name_file3, &view3.name).unwrap();
-        let deadline3 = Instant::now() + Duration::from_secs(8);
+        let deadline3 = Instant::now() + Duration::from_secs(12);
         let conn_fail = loop {
             std::thread::sleep(Duration::from_millis(20));
             if let Some(v) = state3.pairing_view()
@@ -2011,6 +2082,134 @@ mod tests {
         };
         assert_eq!(conn_fail.reason, Some(PairingReason::PairedNotConnected));
         assert_eq!(conn_fail.detail.as_deref(), Some("No route to host"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pairing_waits_for_auto_connect_before_calling_connect() {
+        // Delayed auto-connect appears within grace window -> `adb connect` must NOT be called.
+        let dir = tempfile::tempdir().unwrap();
+        let name_file = dir.path().join("name");
+        let count_file = dir.path().join("devices.count");
+        let log_file = dir.path().join("adb.log");
+        let quoted_name = adb::shell_quote(&name_file.display().to_string());
+        let quoted_count = adb::shell_quote(&count_file.display().to_string());
+        let quoted_log = adb::shell_quote(&log_file.display().to_string());
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {quoted_log}\ncase \"$1\" in\n  mdns)\n    if [ -f {quoted_name} ]; then\n      read -r NAME < {quoted_name}\n      printf 'List of discovered mdns services\\n%s\\t_adb-tls-pairing._tcp.\\t192.168.1.9:41111\\nadb-DELAY1\\t_adb-tls-connect._tcp.\\t192.168.1.9:38941\\n' \"$NAME\"\n    fi\n    ;;\n  pair) printf 'Successfully paired to %s [guid=adb-DELAY1]\\n' \"$2\" ;;\n  devices)\n    N=0\n    if [ -f {quoted_count} ]; then read -r N < {quoted_count}; fi\n    N=$((N + 1))\n    printf '%s\\n' \"$N\" > {quoted_count}\n    printf 'List of devices attached\\n'\n    if [ \"$N\" -ge 3 ]; then\n      printf 'adb-DELAY1._adb-tls-connect._tcp\\tdevice model:Pixel_9\\n'\n    fi\n    ;;\nesac\n"
+            ),
+        );
+        let state = PhoneState::with_adb_grace(
+            Some(stub),
+            Duration::from_secs(15),
+            Duration::from_millis(50),
+            Duration::from_secs(2),
+        );
+        let view = start_pairing(&state).unwrap();
+        std::fs::write(&name_file, &view.name).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let final_view = loop {
+            std::thread::sleep(Duration::from_millis(20));
+            if let Some(v) = state.pairing_view()
+                && v.status == PairingStatus::Paired
+            {
+                break v;
+            }
+            if Instant::now() >= deadline {
+                panic!("did not auto-connect: {:?}", state.pairing_view());
+            }
+        };
+        assert_eq!(final_view.reason, Some(PairingReason::Connected));
+        let recorded = std::fs::read_to_string(&log_file).unwrap();
+        assert!(!recorded.contains("connect "), "{recorded}");
+
+        // Does not auto-connect -> waits for grace window, then calls `adb connect` exactly once.
+        let dir2 = tempfile::tempdir().unwrap();
+        let name_file2 = dir2.path().join("name");
+        let connected2 = dir2.path().join("connected");
+        let log_file2 = dir2.path().join("adb.log");
+        let quoted_name2 = adb::shell_quote(&name_file2.display().to_string());
+        let quoted_connected2 = adb::shell_quote(&connected2.display().to_string());
+        let quoted_log2 = adb::shell_quote(&log_file2.display().to_string());
+        let stub2 = make_stub(
+            dir2.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {quoted_log2}\ncase \"$1\" in\n  mdns)\n    if [ -f {quoted_name2} ]; then\n      read -r NAME < {quoted_name2}\n      printf 'List of discovered mdns services\\n%s\\t_adb-tls-pairing._tcp.\\t192.168.1.9:41111\\nadb-WAIT1\\t_adb-tls-connect._tcp.\\t192.168.1.9:38941\\n' \"$NAME\"\n    fi\n    ;;\n  pair) printf 'Successfully paired to %s [guid=adb-WAIT1]\\n' \"$2\" ;;\n  connect)\n    printf 'connected to %s\\n' \"$2\"\n    touch {quoted_connected2}\n    ;;\n  devices)\n    printf 'List of devices attached\\n'\n    if [ -f {quoted_connected2} ]; then\n      printf '192.168.1.9:38941\\tdevice model:Pixel_9\\n'\n    fi\n    ;;\nesac\n"
+            ),
+        );
+        let state2 = PhoneState::with_adb_grace(
+            Some(stub2),
+            Duration::from_secs(15),
+            Duration::from_millis(50),
+            Duration::from_millis(400),
+        );
+        let started = Instant::now();
+        let view2 = start_pairing(&state2).unwrap();
+        std::fs::write(&name_file2, &view2.name).unwrap();
+        let deadline2 = Instant::now() + Duration::from_secs(12);
+        let final_view2 = loop {
+            std::thread::sleep(Duration::from_millis(20));
+            if let Some(v) = state2.pairing_view()
+                && v.status == PairingStatus::Paired
+            {
+                break v;
+            }
+            if Instant::now() >= deadline2 {
+                panic!("did not connect after grace: {:?}", state2.pairing_view());
+            }
+        };
+        assert_eq!(final_view2.reason, Some(PairingReason::Connected));
+        assert!(started.elapsed() >= Duration::from_millis(350));
+        let recorded2 = std::fs::read_to_string(&log_file2).unwrap();
+        let connect_calls = recorded2
+            .lines()
+            .filter(|l| l.starts_with("connect "))
+            .count();
+        assert_eq!(connect_calls, 1, "{recorded2}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pairing_keeps_polling_after_connect_failure_and_succeeds_if_auto_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let name_file = dir.path().join("name");
+        let failed_once = dir.path().join("failed_once");
+        let count_file = dir.path().join("devices.count");
+        let quoted_name = adb::shell_quote(&name_file.display().to_string());
+        let quoted_failed = adb::shell_quote(&failed_once.display().to_string());
+        let quoted_count = adb::shell_quote(&count_file.display().to_string());
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in\n  mdns)\n    if [ -f {quoted_name} ]; then\n      read -r NAME < {quoted_name}\n      printf 'List of discovered mdns services\\n%s\\t_adb-tls-pairing._tcp.\\t192.168.1.9:41111\\nadb-RETRY1\\t_adb-tls-connect._tcp.\\t192.168.1.9:38941\\n' \"$NAME\"\n    fi\n    ;;\n  pair) printf 'Successfully paired to %s [guid=adb-RETRY1]\\n' \"$2\" ;;\n  connect)\n    touch {quoted_failed}\n    printf 'failed to connect to %s: No route to host\\n' \"$2\"\n    ;;\n  devices)\n    printf 'List of devices attached\\n'\n    if [ -f {quoted_failed} ]; then\n      N=0\n      if [ -f {quoted_count} ]; then read -r N < {quoted_count}; fi\n      N=$((N + 1))\n      printf '%s\\n' \"$N\" > {quoted_count}\n      if [ \"$N\" -ge 2 ]; then\n        printf 'adb-RETRY1._adb-tls-connect._tcp\\tdevice model:Pixel_9\\n'\n      fi\n    fi\n    ;;\nesac\n"
+            ),
+        );
+        let state = PhoneState::with_adb_grace(
+            Some(stub),
+            Duration::from_secs(15),
+            Duration::from_millis(50),
+            Duration::from_millis(50),
+        );
+        let view = start_pairing(&state).unwrap();
+        std::fs::write(&name_file, &view.name).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let final_view = loop {
+            std::thread::sleep(Duration::from_millis(20));
+            if let Some(v) = state.pairing_view()
+                && v.status == PairingStatus::Paired
+            {
+                break v;
+            }
+            if Instant::now() >= deadline {
+                panic!(
+                    "did not recover after connect failure: {:?}",
+                    state.pairing_view()
+                );
+            }
+        };
+        assert_eq!(final_view.reason, Some(PairingReason::Connected));
     }
 
     #[cfg(unix)]
