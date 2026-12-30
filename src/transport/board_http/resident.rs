@@ -171,7 +171,7 @@ pub(super) fn route_resident(
     }
     // A PR's reader has no board behind it, so its terminal loads xterm from the root, not from `/b/<slug>`.
     if req.method == "GET"
-        && let Some((kind, body)) = vendor_asset(&req.path)
+        && let Some((kind, body, _)) = vendor_asset(&req.path)
     {
         return http::respond(out, 200, kind, body.as_bytes());
     }

@@ -1,0 +1,56 @@
+/* ── Syntax highlighting token styles for diffs (shared by task-detail and pr-diff) ──
+   Colors come from --hl-* tokens in tokens.css, verified for >= 4.5:1 contrast on plain,
+   added and removed backgrounds in both light and dark themes. */
+
+.diff .a.is-hl { color: var(--md-sys-color-on-surface); }
+.diff .d.is-hl { color: var(--md-sys-color-on-surface); }
+.diff .a.is-hl .hl-sign { color: var(--md-sys-color-success); }
+.diff .d.is-hl .hl-sign { color: var(--md-sys-color-error); }
+
+.hljs-comment,
+.hljs-quote { color: var(--hl-comment); font-style: italic; }
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst,
+.hljs-meta .hljs-keyword { color: var(--hl-keyword); }
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-variable,
+.hljs-meta .hljs-string { color: var(--hl-string); }
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable.constant_,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link { color: var(--hl-number); }
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name { color: var(--hl-title); }
+
+.hljs-type,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-built_in,
+.hljs-class .hljs-title { color: var(--hl-type); }
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-params,
+.hljs-property,
+.hljs-meta,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-selector-attr,
+.hljs-selector-pseudo { color: var(--hl-attr); }
+
+.hljs-deletion { color: var(--hl-deletion); }
+.hljs-addition { color: var(--hl-addition); }
+.hljs-strong { font-weight: 700; }
+.hljs-emphasis { font-style: italic; }

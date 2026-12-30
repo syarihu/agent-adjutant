@@ -176,30 +176,43 @@ const TD_DIFF_MAX_LINE_CHARS = 2000;
 const TD_DIFF_AUTO_OPEN_MAX_FILES = 8;
 const TD_DIFF_AUTO_OPEN_MAX_LINES = 400;
 
-/* Replace control characters and Unicode BiDi formatting marks with visible tokens before escaping. */
-function visibleDiffText(text) {
-  return String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ch => {
-    const hex = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
-    return `⟨U+${hex}⟩`;
-  });
+/* Render a unified diff patch line as plain escaped HTML with visible control/BiDi chars and long-line clipping. */
+function renderPlainDiffLine(raw, cls, maxLineChars) {
+  let text = raw.replace(/\r$/, '');
+  let clipped = false;
+  if (text.length > maxLineChars) {
+    text = text.slice(0, maxLineChars);
+    clipped = true;
+  }
+  const vis = esc(visibleDiffText(text));
+  return `<div class="${cls}">${vis || ' '}${clipped ? '<span class="td-diff-clip"> … (行が長いため省略)</span>' : ''}</div>`;
 }
 
-/* Render a unified diff patch with escaping, visible control/BiDi chars, and long-line truncation. */
-function renderLiveDiff(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS) {
+/* Render a unified diff patch with optional hunk-by-hunk syntax highlighting.
+   Returns `{ html, highlighted }`; falls back to plain escaped text if highlighting is unavailable, over limits, or fails. */
+function renderLiveDiffWithMeta(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS, opts = null) {
   const src = String(patch ?? '');
-  if (!src) return '<div class="tp-muted">差分テキストはありません</div>';
+  if (!src) return { html: '<div class="tp-muted">差分テキストはありません</div>', highlighted: false };
   const lines = src.split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
+
+  const lang = opts?.lang ?? (opts?.path && typeof diffHighlightLang === 'function' ? diffHighlightLang(opts.path) : null);
+  const engine = opts?.hljs ?? null;
+  const canHighlight = !!(
+    lang
+    && engine
+    && typeof diffHighlightHunk === 'function'
+    && typeof diffHighlightWithinLimits === 'function'
+    && diffHighlightWithinLimits(lines, { maxLineChars })
+  );
+
   let inHunk = false;
-  return lines.map(raw => {
-    let text = raw.replace(/\r$/, '');
-    let clipped = false;
-    if (text.length > maxLineChars) {
-      text = text.slice(0, maxLineChars);
-      clipped = true;
-    }
-    const vis = esc(visibleDiffText(text));
+  const entries = lines.map(raw => {
+    const clean = raw.replace(/\r$/, '');
     let cls = '';
+    let kind = 'header';
+    let sign = '';
+    let text = clean;
     if (raw.startsWith('diff --git ')) {
       inHunk = false;
       cls = 'h';
@@ -210,13 +223,65 @@ function renderLiveDiff(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS) {
       cls = 'h';
     } else if (inHunk && raw.startsWith('+')) {
       cls = 'a';
+      kind = 'add';
+      sign = '+';
+      text = clean.slice(1);
     } else if (inHunk && raw.startsWith('-')) {
       cls = 'd';
+      kind = 'del';
+      sign = '-';
+      text = clean.slice(1);
     } else if (raw.startsWith('\\')) {
       cls = 'm';
+      kind = 'meta';
+    } else if (inHunk) {
+      kind = 'ctx';
+      if (clean.startsWith(' ')) {
+        sign = ' ';
+        text = clean.slice(1);
+      }
     }
-    return `<div class="${cls}">${vis || ' '}${clipped ? '<span class="td-diff-clip"> … (行が長いため省略)</span>' : ''}</div>`;
+    return { raw, cls, kind, sign, text };
+  });
+
+  let hlByIdx = null;
+  let highlighted = false;
+  if (canHighlight) {
+    hlByIdx = new Array(entries.length).fill(null);
+    let i = 0;
+    while (i < entries.length) {
+      if (entries[i].kind === 'header') { i++; continue; }
+      const start = i;
+      const hunkLines = [];
+      while (i < entries.length && entries[i].kind !== 'header') {
+        hunkLines.push({ kind: entries[i].kind, text: entries[i].text });
+        i++;
+      }
+      const res = diffHighlightHunk(hunkLines, lang, engine, { maxLineChars });
+      if (res) {
+        highlighted = true;
+        for (let j = 0; j < res.length; j++) hlByIdx[start + j] = res[j];
+      }
+    }
+  }
+
+  const html = entries.map((e, i) => {
+    const hl = hlByIdx ? hlByIdx[i] : null;
+    if (hl != null && (e.kind === 'add' || e.kind === 'del' || e.kind === 'ctx')) {
+      const signHtml = e.sign === '+' || e.sign === '-'
+        ? `<span class="hl-sign">${e.sign}</span>`
+        : e.sign;
+      const body = `${signHtml}${hl}`;
+      return `<div class="${e.cls ? `${e.cls} is-hl` : 'is-hl'}">${body || ' '}</div>`;
+    }
+    return renderPlainDiffLine(e.raw, e.cls, maxLineChars);
   }).join('');
+  return { html, highlighted };
+}
+
+/* Render a unified diff patch with escaping, visible control/BiDi chars, long-line truncation, and optional syntax highlighting. */
+function renderLiveDiff(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS, opts = null) {
+  return renderLiveDiffWithMeta(patch, maxLineChars, opts).html;
 }
 
 const TD_DIFF_STATUS_LABEL = {
@@ -295,7 +360,7 @@ function taskLiveDiffMetaText(summary) {
   return parts.join(' · ');
 }
 
-function tdDiffFileRowHtml(f, { open = false, state = null, activeScope = '' } = {}) {
+function tdDiffFileRowHtml(f, { open = false, state = null, activeScope = '', hljs = null } = {}) {
   const pathText = visibleDiffText(f.path);
   const oldText = f.oldPath && f.oldPath !== f.path ? visibleDiffText(f.oldPath) : '';
   const statusLabel = TD_DIFF_STATUS_LABEL[f.status] || f.status;
@@ -334,7 +399,11 @@ function tdDiffFileRowHtml(f, { open = false, state = null, activeScope = '' } =
       if (state.data.binary) {
         content = `${notice}<div class="tp-muted td-diff-pad">バイナリファイルのため差分は表示しません</div>`;
       } else {
-        content = `${notice}<div class="diff td-diff-patch">${renderLiveDiff(state.data.patch)}</div>`;
+        const lang = typeof diffHighlightLang === 'function' ? diffHighlightLang(f.path) : null;
+        const rendered = renderLiveDiffWithMeta(state.data.patch, TD_DIFF_MAX_LINE_CHARS, { lang, hljs });
+        const cls = rendered.highlighted ? 'diff td-diff-patch is-hl' : 'diff td-diff-patch';
+        const langAttr = lang ? ` data-td-diff-lang="${esc(lang)}"` : '';
+        content = `${notice}<div class="${cls}"${langAttr}>${rendered.html}</div>`;
       }
     }
     body = `<div class="td-diff-file-body">${tabs}${content}</div>`;
@@ -394,11 +463,12 @@ function taskLiveDiffHtml(live) {
     const hasOpen = p => typeof live.open?.has === 'function' ? live.open.has(p) : false;
     const getFile = k => typeof live.files?.get === 'function' ? live.files.get(k) : null;
     const getScope = p => typeof live.scopes?.get === 'function' ? live.scopes.get(p) : '';
+    const hljs = live.hljs ?? (typeof globalThis.hljs !== 'undefined' ? globalThis.hljs : null);
     h += '<div class="td-diff-list">' + files.map(f => {
       const open = hasOpen(f.path);
       const activeScope = getScope(f.path) || '';
       const key = `${f.path}\u0000${f.scope === 'untracked' ? 'untracked' : (activeScope || (f.scope === 'committed' || f.scope === 'uncommitted' ? f.scope : 'all'))}`;
-      return tdDiffFileRowHtml(f, { open, state: getFile(key) || null, activeScope });
+      return tdDiffFileRowHtml(f, { open, state: getFile(key) || null, activeScope, hljs });
     }).join('') + '</div>';
   }
   return h + '</div>';

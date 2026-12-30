@@ -12,6 +12,97 @@ const TASK_DETAIL_DROP = '[data-expand-open], [data-pick], [data-unpick], [data-
 let taskDetail = null;
 /* On-demand diff state for the open task detail dialog. Never fetched on the regular poll. */
 let taskDetailDiff = null;
+/* On-demand highlight.js loader. Silent on failure so plain diffs stay without errors. */
+let highlightLoading = null;
+let highlightRetryAfter = 0;
+
+function loadHighlightJs(base = BASE) {
+  if (typeof window !== 'undefined' && window.hljs) return Promise.resolve(window.hljs);
+  if (highlightLoading) return highlightLoading;
+  if (Date.now() < highlightRetryAfter) return Promise.resolve(null);
+  highlightLoading = new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = `${base}/vendor/highlight.js?token=${encodeURIComponent(TOKEN)}`;
+    script.onload = () => {
+      highlightRetryAfter = 0;
+      resolve(window.hljs || null);
+    };
+    script.onerror = () => {
+      script.remove();
+      highlightLoading = null;
+      highlightRetryAfter = Date.now() + 60_000;
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+  return highlightLoading;
+}
+
+function selectionIntersectsNode(node) {
+  const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !node) return false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    if (sel.getRangeAt(i).intersectsNode(node)) return true;
+  }
+  return false;
+}
+
+/* Upgrade open plain diff patches in place after highlight.js finishes loading.
+   Preserves open files, scroll positions, focus and any active text selection. */
+function upgradeLiveDiffHighlighting(originKey) {
+  if (!taskDetail || taskDetail.key !== originKey || taskDetailDiff?.key !== originKey) return;
+  if (!dialogStack.isOpen() || !window.hljs) return;
+  const layer = taskDetailLayer();
+  if (!layer || layer.hidden) return;
+  const slot = layer.querySelector('[data-td-live-diff]');
+  if (!slot) return;
+  const diff = taskDetailDiff;
+  const summaryFiles = Array.isArray(diff.summary?.files) ? diff.summary.files : [];
+  const fileMetaByPath = new Map(summaryFiles.map(f => [f.path, f]));
+  for (const patch of slot.querySelectorAll('.td-diff-patch[data-td-diff-lang]:not(.is-hl)')) {
+    if (selectionIntersectsNode(patch)) continue;
+    const path = patch.closest('.td-diff-file')?.querySelector('[data-td-diff-file]')?.dataset?.tdDiffFile;
+    if (!path) continue;
+    const f = fileMetaByPath.get(path);
+    const activeScope = diff.scopes.get(path) || '';
+    const scope = f ? taskDetailDiffDefaultScope(f, activeScope) : (activeScope || 'all');
+    const cached = diff.files.get(taskDetailDiffCacheKey(path, scope));
+    if (!cached || cached.status !== 'ok' || !cached.data || cached.data.binary) continue;
+    const lang = patch.dataset.tdDiffLang;
+    const rendered = renderLiveDiffWithMeta(cached.data.patch, TD_DIFF_MAX_LINE_CHARS, { lang, hljs: window.hljs });
+    if (!rendered.highlighted) continue;
+    const prevLeft = patch.scrollLeft;
+    patch.innerHTML = rendered.html;
+    patch.classList.add('is-hl');
+    patch.scrollLeft = prevLeft;
+  }
+}
+
+function maybeLoadHighlightForDiff(originKey, base) {
+  if (typeof window !== 'undefined' && window.hljs) return;
+  const diff = taskDetailDiff;
+  if (!diff || diff.key !== originKey || !diff.open.size) return;
+  const summaryFiles = Array.isArray(diff.summary?.files) ? diff.summary.files : [];
+  let needed = false;
+  for (const f of summaryFiles) {
+    if (!diff.open.has(f.path) || f.binary) continue;
+    if (typeof diffHighlightLang !== 'function' || !diffHighlightLang(f.path)) continue;
+    const scope = taskDetailDiffDefaultScope(f, diff.scopes.get(f.path) || '');
+    const cached = diff.files.get(taskDetailDiffCacheKey(f.path, scope));
+    if (cached?.status === 'ok' && typeof cached.data?.patch === 'string' && !cached.data.binary) {
+      const lines = cached.data.patch.split('\n');
+      if (lines[lines.length - 1] === '') lines.pop();
+      if (diffHighlightWithinLimits(lines, { maxLineChars: TD_DIFF_MAX_LINE_CHARS })) {
+        needed = true;
+        break;
+      }
+    }
+  }
+  if (!needed) return;
+  void loadHighlightJs(base).then(engine => {
+    if (engine) upgradeLiveDiffHighlighting(originKey);
+  });
+}
 
 function resetTaskDetailDiff() {
   taskDetailDiff = null;
@@ -88,10 +179,12 @@ function rerenderTaskDetailLiveDiff(originKey) {
       restoreLiveDiffScroll(next, patchScrolls);
       if (body) body.scrollTop = prevTop;
       if (focusSel) next.querySelector(focusSel)?.focus({ preventScroll: true });
+      maybeLoadHighlightForDiff(originKey, baseOf(taskDetail.task));
       return;
     }
   }
   tocRedraw(layer, taskDetail, taskDetailParts(taskDetail.task, taskDetail.pick));
+  maybeLoadHighlightForDiff(originKey, baseOf(taskDetail.task));
 }
 
 async function loadTaskDetailFileDiff(info, path, scope) {

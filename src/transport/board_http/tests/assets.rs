@@ -188,7 +188,8 @@ fn the_terminal_assets_are_only_served_by_the_resident_server() {
         parsed("GET", "/vendor/xterm.css"),
         Ok(Some(r @ Route::Asset(..))) if r.resident_only()
     ));
-    let (kind, js) = vendor_asset("/vendor/xterm.js").unwrap();
+    let (kind, js, resident_only) = vendor_asset("/vendor/xterm.js").unwrap();
+    assert!(resident_only);
     assert!(kind.starts_with("text/javascript"));
     assert!(js.starts_with("/*! xterm.js - MIT License"));
     assert!(js.contains("Permission is hereby granted"));
@@ -197,10 +198,28 @@ fn the_terminal_assets_are_only_served_by_the_resident_server() {
         assert!(js.contains(global), "{global}");
     }
     assert!(!js.contains("sourceMappingURL"));
-    let (kind, css) = vendor_asset("/vendor/xterm.css").unwrap();
+    let (kind, css, resident_only) = vendor_asset("/vendor/xterm.css").unwrap();
+    assert!(resident_only);
     assert!(kind.starts_with("text/css"));
     assert!(css.starts_with("/*! xterm.js - MIT License"));
     assert!(css.contains(".xterm"));
     assert!(vendor_asset("/vendor/other.js").is_none());
     assert_eq!(parsed("GET", "/vendor/other.js"), Ok(None));
+}
+
+#[test]
+fn the_highlight_asset_is_served_by_every_board() {
+    assert!(matches!(
+        parsed("GET", "/vendor/highlight.js"),
+        Ok(Some(r @ Route::Asset(..))) if !r.resident_only()
+    ));
+    let (kind, js, resident_only) = vendor_asset("/vendor/highlight.js").unwrap();
+    assert!(!resident_only);
+    assert!(kind.starts_with("text/javascript"));
+    assert!(js.starts_with("/*! highlight.js (@highlightjs/cdn-assets) - BSD 3-Clause License"));
+    assert!(js.contains("BSD 3-Clause License"));
+    assert!(js.contains("Copyright (c) 2006, Ivan Sagalaev."));
+    assert!(js.contains("Redistribution and use in source and binary forms"));
+    assert!(js.contains("THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS"));
+    assert!(!js.contains("sourceMappingURL"));
 }

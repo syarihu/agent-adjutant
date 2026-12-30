@@ -37,9 +37,10 @@ run([
   'const manualCardHtml = g => (g.manual || []).length ? "<i>MANUAL</i>" : "";',
 ].join('\n'), 'stubs');
 run(read('question-card.js'), 'question-card.js');
+run(read('diff-highlight.js'), 'diff-highlight.js');
 run(read('task-detail.js'), 'task-detail.js');
 const T = vm.runInContext(`({ tocDialogHtml, tocActiveKey, taskDetailSub, taskDetailNowText, taskOverviewHtml, taskChangesHtml, taskHistoryHtml,
-  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf, visibleDiffText, renderLiveDiff, taskLiveDiffMetaText, taskLiveDiffHtml, tdDiffMessageText })`, ctx);
+  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf, visibleDiffText, renderLiveDiff, renderLiveDiffWithMeta, taskLiveDiffMetaText, taskLiveDiffHtml, tdDiffMessageText })`, ctx);
 
 const count = (h, needle) => h.split(needle).length - 1;
 const task = {
@@ -385,4 +386,25 @@ test('stale file diff arriving after reload does not overwrite the newer diff', 
 
   const got = rctx._run.getDiff().files.get('a.txt\u0000uncommitted');
   assert.equal(got.data.patch, '+NEW');
+});
+
+test('renderLiveDiffWithMeta highlights known languages with hljs and keeps plain fallback on unknown or oversized diffs', () => {
+  const hljs = require(path.join(__dirname, '..', 'vendor', 'highlight', 'highlight.min.js'));
+  const patch = '@@ -1,2 +1,2 @@\n-fn old() {}\n+fn new() { let s = "hi"; }\n \\ No newline at end of file\n'.replace(' \\', '\\');
+  const hl = T.renderLiveDiffWithMeta(patch, 2000, { lang: 'rust', hljs });
+  assert.equal(hl.highlighted, true);
+  assert.ok(hl.html.includes('hljs-keyword'));
+  assert.ok(hl.html.includes('hljs-string'));
+  assert.ok(hl.html.includes('<span class="hl-sign">-</span>'));
+  assert.ok(hl.html.includes('<span class="hl-sign">+</span>'));
+  assert.ok(hl.html.includes('class="m"'));
+
+  const plain = T.renderLiveDiffWithMeta(patch, 2000, { lang: null, hljs });
+  assert.equal(plain.highlighted, false);
+  assert.ok(!plain.html.includes('hljs-'));
+
+  const longPatch = `@@ -1 +1 @@\n+${'x'.repeat(2005)}\n`;
+  const clipped = T.renderLiveDiffWithMeta(longPatch, 2000, { lang: 'rust', hljs });
+  assert.equal(clipped.highlighted, false);
+  assert.ok(clipped.html.includes('行が長いため省略'));
 });

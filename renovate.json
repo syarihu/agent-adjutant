@@ -23,6 +23,16 @@
         "\\| `(?<depName>@xterm/[^`]+)` \\| (?<currentValue>[^ ]+) \\|"
       ],
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^src\\/ui\\/vendor\\/highlight\\/README\\.md$/"
+      ],
+      "matchStrings": [
+        "\\| `(?<depName>@highlightjs/[^`]+)` \\| (?<currentValue>[^ ]+) \\|"
+      ],
+      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [

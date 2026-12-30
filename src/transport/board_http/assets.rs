@@ -45,6 +45,7 @@ pub(super) const UI_HTML: &str = concat!(
     include_str!("../../ui/motion.css"),
     include_str!("../../ui/pr-panel.css"),
     include_str!("../../ui/pr-diff.css"),
+    include_str!("../../ui/diff-highlight.css"),
     include_str!("../../ui/task-read.css"),
     include_str!("../../ui/palette.css"),
     include_str!("../../ui/settings.css"),
@@ -89,6 +90,7 @@ pub(super) const UI_HTML: &str = concat!(
     include_str!("../../ui/my-work-away.js"),
     include_str!("../../ui/gate-evidence.js"),
     include_str!("../../ui/question-card.js"),
+    include_str!("../../ui/diff-highlight.js"),
     include_str!("../../ui/task-detail.js"),
     include_str!("../../ui/work-term.js"),
     include_str!("../../ui/work-term-head.js"),
@@ -172,6 +174,16 @@ const XTERM_CSS: &str = concat!(
     include_str!("../../ui/vendor/xterm/LICENSE"),
     "*/\n",
     include_str!("../../ui/vendor/xterm/xterm.css"),
+);
+
+/// highlight.js browser build with common languages, served on demand by every board (both
+/// resident and standalone) when a diff is opened. The full BSD 3-Clause license notice comes
+/// first, as required for redistribution (see `src/ui/vendor/highlight/README.md`).
+const HIGHLIGHT_JS: &str = concat!(
+    "/*! highlight.js (@highlightjs/cdn-assets) - BSD 3-Clause License\n",
+    include_str!("../../ui/vendor/highlight/LICENSE"),
+    "*/\n",
+    include_str!("../../ui/vendor/highlight/highlight.min.js"),
 );
 
 const ICON_192_PNG: &[u8] = include_bytes!("../../ui/icons/icon-192.png");
@@ -282,12 +294,13 @@ pub(super) fn serve_pwa_asset(
     }
 }
 
-/// The scripts and styles the board terminal loads, as `(content type, body)`. A page fetches
-/// them only when it opens a terminal.
-pub(super) fn vendor_asset(path: &str) -> Option<(&'static str, &'static str)> {
+/// The vendored scripts and styles a page loads on demand, as `(content type, body, resident_only)`.
+/// Terminal assets are resident-only; diff highlighting assets are served by every board.
+pub(super) fn vendor_asset(path: &str) -> Option<(&'static str, &'static str, bool)> {
     match path {
-        "/vendor/xterm.js" => Some(("text/javascript; charset=utf-8", XTERM_JS)),
-        "/vendor/xterm.css" => Some(("text/css; charset=utf-8", XTERM_CSS)),
+        "/vendor/xterm.js" => Some(("text/javascript; charset=utf-8", XTERM_JS, true)),
+        "/vendor/xterm.css" => Some(("text/css; charset=utf-8", XTERM_CSS, true)),
+        "/vendor/highlight.js" => Some(("text/javascript; charset=utf-8", HIGHLIGHT_JS, false)),
         _ => None,
     }
 }

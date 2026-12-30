@@ -27,11 +27,12 @@ Argument: $ARGUMENTS
 
 ## What Renovate updates in this repository
 
-Renovate (`renovate.json`) opens three kinds of PRs here. Identify which kind each updated dependency is, because Steps 1–3 differ per kind:
+Renovate (`renovate.json`) opens four kinds of PRs here. Identify which kind each updated dependency is, because Steps 1–3 differ per kind:
 
 1. **Rust crates** (`Cargo.toml` / `Cargo.lock`). Branches ending in `-lockfile` (e.g. `renovate/clap-4.x-lockfile`) change only `Cargo.lock`: the requirement in `Cargo.toml` (such as `clap = "4"`) already allows the new version. One update often moves several packages at once — a crate and its sub-crates released together (`clap`, `clap_builder`, `clap_derive`), and transitive dependencies pulled along with it.
 2. **GitHub Actions** in `.github/workflows/`. Actions are pinned to a commit SHA with the version in a trailing comment (`uses: owner/action@<sha> # v2.9.2`). Renovate updates the SHA and the comment together, or only the SHA (a "digest" update) for actions that track a moving tag such as `# v1`.
 3. **Vendored xterm.js packages** (`@xterm/*`, the group "xterm vendored packages"). A regex custom manager reads the versions from the table in `src/ui/vendor/xterm/README.md`. The actual files (`src/ui/vendor/xterm/*.js`, `xterm.css`, `LICENSE*`) are embedded in the binary with `include_str!` (`src/transport/board_http/assets.rs`), and **Renovate does not touch them**: it only edits the version column of the README table.
+4. **Vendored highlight.js package** (`@highlightjs/cdn-assets`). A regex custom manager reads the version from the table in `src/ui/vendor/highlight/README.md`. The actual files (`src/ui/vendor/highlight/highlight.min.js`, `LICENSE`) are embedded in the binary with `include_str!` (`src/transport/board_http/assets.rs`), and **Renovate does not touch them**: it only edits the version column of the README table.
 
 ## Step 0: Find or clean up previous review comments
 
@@ -50,7 +51,7 @@ To avoid duplicates, find any existing auto-generated comment to edit in place, 
     - For every package that is **not** a direct dependency in `Cargo.toml`, find which direct dependency pulls it in with `cargo tree -i <package> --edges normal,build,dev` (add `--target all` so platform-specific dependencies such as `libc` under `[target.'cfg(unix)'.dependencies]` are included; when the lockfile holds two versions of the package, name one as `<package>@<version>`). `cargo tree` reads the `Cargo.lock` of the local checkout, not the PR's, so pass the **old** version (or the bare name) — the new version is not in the local lockfile. Do not check out the PR branch for this. Packages added to or removed from `Cargo.lock` are changes too; list them. An added package is not in the local lockfile at all: find what pulls it in from the PR's own `Cargo.lock` (`gh api -H 'Accept: application/vnd.github.raw' 'repos/<owner>/<repo>/contents/Cargo.lock?ref=<head SHA>'`, then the `[[package]]` entries whose `dependencies` list it).
     - Note whether each direct dependency is a normal, build, or dev dependency (`[dev-dependencies]` only affect tests).
 - **GitHub Actions**: list each changed `uses:` line with the old and new SHA and version comment, and the workflow file(s) it is in.
-- **xterm packages**: list each changed row of the README table (package, old -> new version).
+- **xterm / highlight.js packages**: list each changed row of the README table (package, old -> new version).
 - List all updated dependencies together with their old and new versions.
 
 ## Step 1.5: Check CI failures and fetch failure logs
@@ -96,6 +97,7 @@ For each updated dependency:
 > - **Rust crate**: the `repository` field from crates.io (`https://crates.io/api/v1/crates/<crate>`, via WebFetch), e.g. `clap` -> `clap-rs/clap`, `serde_json` -> `serde-rs/json`, `libc` -> `rust-lang/libc`. Several crates often share one repository (a workspace).
 > - **GitHub Action**: the `owner/action` in the `uses:` line itself.
 > - **xterm package**: `xtermjs/xterm.js` (the addons are released from the same repository).
+> - **highlight.js package**: `highlightjs/highlight.js` (`@highlightjs/cdn-assets` is published from the same project).
 
 1. Choose how to fetch the release-note body:
     - **When the dependency is hosted on GitHub, fetch the body directly as a primary source with `gh api`**.
@@ -113,6 +115,7 @@ For each updated dependency:
     - that the new SHA is the commit the version comment names: `gh api repos/<libOwner>/<libRepo>/commits/<tag> --jq .sha` should equal the SHA in the diff. For a digest-only update of a moving tag (`# v1`), say which commit the tag moved to and summarize the commits in between (`compare/<old sha>...<new sha>`).
     - changes to the action's inputs, outputs, default values, and the Node.js runtime it runs on (`runs.using` in `action.yml`), compared with the `with:` inputs this repository passes.
 5. **For xterm packages**, read the releases of `xtermjs/xterm.js` for every version in range and check breaking changes in the APIs the board uses (search `src/ui` for `Terminal`, `FitAddon`, `Unicode11Addon` and the options and methods called on them). Check that the addon versions in the PR still go with the `@xterm/xterm` version (step 1 of "Updating" in `src/ui/vendor/xterm/README.md`).
+   **For `@highlightjs/cdn-assets`**, read the releases/changelog of `highlightjs/highlight.js` for every version in range, check that `LICENSE` is still BSD 3-Clause, and confirm the APIs the board uses (`hljs.highlight`, `hljs.getLanguage`, and the languages mapped in `src/ui/diff-highlight.js`).
 6. **When the update spans multiple minor/major versions, cover the whole range, not just the two endpoints.** For a jump like `1.2.0 -> 1.5.1`, breaking changes may have been introduced in an intermediate release (`1.3.0`, `1.4.0`). Enumerate the intermediate versions and read each one's notes so nothing in between is skipped. For a `0.x` crate, a minor bump (`0.2` -> `0.3`) is a breaking release under Cargo's semver rules; treat it like a major one.
 7. Based on all the sources gathered above, summarize the important changes. Pay particular attention to:
     - Breaking changes
@@ -134,8 +137,9 @@ For each updated dependency:
     - **Rust crate**: `use <crate>::` and `<crate>::` paths, derive and attribute macros (`#[derive(Parser)]`, `#[command(...)]`, `#[arg(...)]` for `clap`; `#[derive(Serialize, Deserialize)]` and `#[serde(...)]` for `serde`), and `extern crate` if any. Crate names with `-` are written with `_` in code. A transitive dependency is not used directly; assess it through the direct dependency found in Step 1.
     - **GitHub Action**: every workflow that uses it, and the `with:` inputs passed. `.github/workflows/release.yml` runs only on a `v*` tag push, so an action used only there (or a change in how it is used there) is **not exercised by the PR's CI**; say so in the review.
     - **xterm package**: `src/ui` (the board terminal) and `src/transport/board_http/assets.rs`.
+    - **highlight.js package**: `src/ui/diff-highlight.js`, `src/ui/task-detail.js`, `src/ui/task-detail-view.js`, and `src/transport/board_http/assets.rs`.
 2. Check whether the breaking changes / deprecated APIs identified in Step 2 are used in the project.
-3. **For xterm packages, the PR is incomplete by construction.** Renovate only changes the version in the README table, so the vendored files are still the old version and the table no longer matches them (nor the tarball hashes in the same row). Check the diff: if `src/ui/vendor/xterm/*.js` / `xterm.css` / `LICENSE*` and the sha256 column did not change, the impact is **High** and the required action is to vendor the new files by the "Updating" steps in `src/ui/vendor/xterm/README.md` (download and check each tarball, copy the files without the `sourceMappingURL` line, update the hashes, run `cargo test`, open a terminal from a board) on the PR branch before merging. Merging the PR as it is would leave the README claiming versions that are not shipped.
+3. **For xterm / highlight.js packages, the PR is incomplete by construction.** Renovate only changes the version in the README table, so the vendored files are still the old version and the table no longer matches them (nor the tarball hashes in the same row). Check the diff: if the vendored files (`src/ui/vendor/xterm/*.js` / `xterm.css` / `LICENSE*` for xterm; `src/ui/vendor/highlight/highlight.min.js` / `LICENSE` for highlight.js) and the sha256 column did not change, the impact is **High** and the required action is to vendor the new files by the "Updating" steps in the corresponding README (`src/ui/vendor/xterm/README.md` or `src/ui/vendor/highlight/README.md`) on the PR branch before merging. Merging the PR as it is would leave the README claiming versions that are not shipped.
 4. **Causal analysis of CI failures** (only if you fetched failure logs in Step 1.5). Cross-reference the extracted error content with the updated dependencies / breaking changes from Step 1/2 and the usage sites from Step 3-1, and determine whether it is caused by the update. **To avoid misattribution, always follow these rules**:
     - Assert "caused by the update" **only when** the file paths, symbols, crate names, and lint names in the error log **actually correspond** to an updated dependency or breaking change. If they do not correspond, do not assert it.
     - **Do not infer the failure type from the job name or the step name** (the single `check` job runs everything in `make check`, so read which command in the log actually failed).
@@ -175,7 +179,7 @@ Create a single PR comment with the structure below. Write the review body to a 
 
 #### [dependency-name] (old-version -> new-version)
 
-- **Kind**: [Rust crate (direct / transitive via <crate>, normal / dev) / GitHub Action / vendored xterm package]
+- **Kind**: [Rust crate (direct / transitive via <crate>, normal / dev) / GitHub Action / vendored xterm package / vendored highlight.js package]
 - **Impact**: [Low / Medium / High]
 - **Key changes**:
     - [summary of important changes]
