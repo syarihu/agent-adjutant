@@ -221,7 +221,8 @@ pub(super) fn route_resident(
             | "/api/phone/disconnect"
             | "/api/phone/pair"
             | "/api/phone/pair/cancel"
-            | "/api/phone/auto-reconnect",
+            | "/api/phone/auto-reconnect"
+            | "/api/phone/app-name",
         ) => super::phone::post(resident, req, out),
         // Runs on this connection's own thread, as a sync does: `gh auth status` can take a
         // while. A run that finished a moment ago, or one in flight, is not repeated.

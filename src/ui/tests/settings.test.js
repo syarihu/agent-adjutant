@@ -197,11 +197,13 @@ test('cleanAppName trims, removes control chars, caps at 64 chars, and rejects b
 test('the head script applies the saved theme and app name from the same key core.js writes', () => {
   const storageKey = cut(core, /^const PREF_KEY = .*$/m).match(/'([^']+)'/)[1];
   const script = read('page-head.html').match(/<script>([\s\S]*?)<\/script>/)[1];
-  const apply = stored => {
+  const apply = (stored, location = { hash: '', search: '' }) => {
     const dataset = {};
     let manifestHref = '/manifest.webmanifest';
     const manifest = { setAttribute(k, v) { if (k === 'href') manifestHref = v; } };
     vm.runInContext(script, vm.createContext({
+      location,
+      URLSearchParams,
       localStorage: { getItem: k => (k === storageKey ? stored : null) },
       document: { documentElement: { dataset }, getElementById: id => (id === 'app-manifest' ? manifest : null) },
     }));
@@ -215,7 +217,74 @@ test('the head script applies the saved theme and app name from the same key cor
     theme: 'light',
     manifestHref: '/manifest.webmanifest',
   });
+  // URL-received name (with appNameSource: 'url') is replaced by a new URL name before first paint.
+  assert.deepStrictEqual(
+    apply('{"appName":"adj Home","appNameSource":"url"}', { hash: '#token=t&name=adj%20Office', search: '' }),
+    { theme: undefined, manifestHref: '/manifest.webmanifest?name=adj%20Office' }
+  );
+  // URL-received name is kept when the URL omits &name= (e.g. PC cleared name or plain link).
+  assert.deepStrictEqual(
+    apply('{"appName":"adj Home","appNameSource":"url"}', { hash: '#token=t', search: '' }),
+    { theme: undefined, manifestHref: '/manifest.webmanifest?name=adj%20Home' }
+  );
+  // Legacy / phone-typed name (no appNameSource) wins over a new URL name before first paint.
+  assert.deepStrictEqual(
+    apply('{"appName":"My Phone"}', { hash: '#token=t&name=adj%20Office', search: '' }),
+    { theme: undefined, manifestHref: '/manifest.webmanifest?name=My%20Phone' }
+  );
+  // Corrupt localStorage still falls back to URL #name= before first paint.
+  assert.deepStrictEqual(
+    apply('not json', { hash: '#token=t&name=adj%20Fallback', search: '' }),
+    { theme: undefined, manifestHref: '/manifest.webmanifest?name=adj%20Fallback' }
+  );
   for (const stored of [null, '{}', '{"theme":"blue"}', '{"appName":"   "}', 'not json', 'null']) {
     assert.deepStrictEqual(apply(stored), { theme: undefined, manifestHref: '/manifest.webmanifest' });
   }
+});
+
+test('editing or clearing the app name in settings clears appNameSource; opening settings without editing keeps it', () => {
+  const settingsSrc = read('settings.js');
+  const blockMatch = settingsSrc.match(/const appNameInput = settingsEl\('settings-app-name'\);\n  if \(appNameInput\) \{[\s\S]*?appNameInput\.addEventListener\('compositionend',[^\n]*\n  \}/);
+  assert.ok(blockMatch, 'missing appNameInput wiring in settings.js');
+  const listeners = {};
+  const input = {
+    value: 'adj Home',
+    addEventListener(type, fn) { listeners[type] = fn; },
+  };
+  const prefs = { appName: 'adj Home', appNameSource: 'url' };
+  let applied = 0;
+  let saved = 0;
+  const ctx = {
+    prefs,
+    settingsUi: { composing: null },
+    settingsEl: id => (id === 'settings-app-name' ? input : null),
+    savePrefs: () => { saved++; },
+    applyAppName: () => { applied++; },
+    MAX_APP_NAME_CHARS: 64,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`${cut(core, /^const cleanAppName = [\s\S]*?^};/m)}\n${blockMatch[0]}`, ctx);
+
+  // Opening settings without editing does not fire input/change/compositionend -> marker stays.
+  assert.strictEqual(prefs.appNameSource, 'url');
+  assert.strictEqual(saved, 0);
+
+  // No-op compositionend with unchanged value keeps the marker.
+  listeners.compositionend();
+  assert.strictEqual(prefs.appNameSource, 'url');
+
+  // Editing the name clears appNameSource so the phone's name wins over future PC names.
+  input.value = 'My Phone';
+  listeners.input();
+  assert.strictEqual(prefs.appName, 'My Phone');
+  assert.strictEqual(prefs.appNameSource, undefined);
+  assert.ok(applied >= 1);
+
+  // Clearing the input removes both appName and appNameSource so a future PC name is accepted.
+  prefs.appName = 'adj Home';
+  prefs.appNameSource = 'url';
+  input.value = '   ';
+  listeners.change();
+  assert.strictEqual(prefs.appName, undefined);
+  assert.strictEqual(prefs.appNameSource, undefined);
 });

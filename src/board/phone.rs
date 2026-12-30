@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PAIRING_TTL: Duration = Duration::from_secs(120);
@@ -69,6 +69,8 @@ struct AutoReconnectRecord {
 struct AutoReconnectFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     port: Option<u16>,
+    #[serde(rename = "appName", default, skip_serializing_if = "Option::is_none")]
+    app_name: Option<String>,
     #[serde(default)]
     devices: Vec<AutoReconnectRecord>,
     #[serde(flatten)]
@@ -137,6 +139,10 @@ pub struct PairingView {
 pub struct PhoneOverview {
     pub adb_available: bool,
     pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_app_name: Option<String>,
     pub devices: Vec<DeviceEntry>,
     pub auto_reconnect_devices: Vec<AutoReconnectView>,
     pub pairing: Option<PairingView>,
@@ -300,6 +306,7 @@ pub struct PhoneState {
     /// Opted-in phones persisted in `phone-auto-reconnect.json` (no token stored).
     auto: Mutex<AutoReconnectState>,
     auto_cv: Condvar,
+    suggested_app_name: OnceLock<Option<String>>,
     pairing_ttl: Duration,
     poll_interval: Duration,
     auto_connect_grace: Duration,
@@ -325,6 +332,7 @@ impl PhoneState {
             suppressed_serials: Mutex::default(),
             auto: Mutex::default(),
             auto_cv: Condvar::new(),
+            suggested_app_name: OnceLock::new(),
             pairing_ttl: PAIRING_TTL,
             poll_interval: PAIRING_POLL_INTERVAL,
             auto_connect_grace: AUTO_CONNECT_GRACE,
@@ -345,6 +353,7 @@ impl PhoneState {
             suppressed_serials: Mutex::default(),
             auto: Mutex::new(auto),
             auto_cv: Condvar::new(),
+            suggested_app_name: OnceLock::new(),
             pairing_ttl: PAIRING_TTL,
             poll_interval: PAIRING_POLL_INTERVAL,
             auto_connect_grace: AUTO_CONNECT_GRACE,
@@ -365,6 +374,7 @@ impl PhoneState {
             suppressed_serials: Mutex::default(),
             auto: Mutex::default(),
             auto_cv: Condvar::new(),
+            suggested_app_name: OnceLock::new(),
             pairing_ttl: Duration::from_secs(5),
             poll_interval: Duration::from_millis(20),
             auto_connect_grace: Duration::from_millis(100),
@@ -390,6 +400,7 @@ impl PhoneState {
             suppressed_serials: Mutex::default(),
             auto: Mutex::default(),
             auto_cv: Condvar::new(),
+            suggested_app_name: OnceLock::new(),
             pairing_ttl,
             poll_interval,
             auto_connect_grace,
@@ -410,6 +421,7 @@ impl PhoneState {
             suppressed_serials: Mutex::default(),
             auto: Mutex::default(),
             auto_cv: Condvar::new(),
+            suggested_app_name: OnceLock::new(),
             pairing_ttl,
             poll_interval,
             auto_connect_grace: Duration::from_millis(100),
@@ -436,11 +448,29 @@ impl PhoneState {
             suppressed_serials: Mutex::default(),
             auto: Mutex::new(auto),
             auto_cv: Condvar::new(),
+            suggested_app_name: OnceLock::new(),
             pairing_ttl: Duration::from_secs(5),
             poll_interval: Duration::from_millis(20),
             auto_connect_grace: Duration::from_millis(100),
             auto_poll_interval,
         }
+    }
+
+    fn saved_app_name(&self) -> Option<String> {
+        let auto = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+        auto.file
+            .app_name
+            .as_deref()
+            .and_then(crate::board::sanitize_app_name)
+    }
+
+    fn suggested_app_name(&self) -> Option<String> {
+        self.suggested_app_name
+            .get_or_init(|| {
+                computer_name_with(run_computer_name_command)
+                    .and_then(|name| format_suggested_app_name(&name))
+            })
+            .clone()
     }
 
     fn is_adb_server_running(&self) -> bool {
@@ -542,13 +572,58 @@ impl PhoneState {
 
 /// Build the overview returned by `GET /api/phone`.
 /// Does not include the board token.
+fn run_computer_name_command(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+fn computer_name_with(mut run: impl FnMut(&str, &[&str]) -> Option<String>) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let raw = run("scutil", &["--get", "ComputerName"]).or_else(|| run("hostname", &["-s"]));
+    #[cfg(not(target_os = "macos"))]
+    let raw = run("hostname", &["-s"]);
+    raw.and_then(|s| crate::board::sanitize_app_name(&s))
+}
+
+fn format_suggested_app_name(computer_name: &str) -> Option<String> {
+    let clean = crate::board::sanitize_app_name(computer_name)?;
+    crate::board::sanitize_app_name(&format!("{} {clean}", crate::board::DEFAULT_APP_NAME))
+}
+
+/// Save (or clear when `None` / blank) the computer's default app name for the phone panel.
+/// Fails closed if the existing settings file was unreadable or invalid, and leaves in-memory
+/// state unchanged if saving to disk fails.
+pub fn set_app_name(state: &PhoneState, raw: Option<&str>) -> Result<Option<String>, PhoneError> {
+    let _op = state.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let cleaned = raw.and_then(crate::board::sanitize_app_name);
+    let mut auto = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+    if auto.load_error.is_some() {
+        return Err(PhoneError::Storage);
+    }
+    let mut next = auto.file.clone();
+    next.app_name = cleaned.clone();
+    save_auto_reconnect(state.state_root.as_deref(), &next)?;
+    auto.file.app_name = cleaned.clone();
+    Ok(cleaned)
+}
+
 pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
     let pairing = state.pairing_view();
+    let app_name = state.saved_app_name();
+    let suggested_app_name = state.suggested_app_name();
     let (auto_reconnect_devices, auto_ids, load_error) = state.auto_reconnect_snapshot();
     let Some(adb) = state.resolve_adb() else {
         return PhoneOverview {
             adb_available: false,
             port,
+            app_name,
+            suggested_app_name,
             devices: Vec::new(),
             auto_reconnect_devices,
             pairing,
@@ -607,6 +682,8 @@ pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
             PhoneOverview {
                 adb_available: true,
                 port,
+                app_name,
+                suggested_app_name,
                 devices,
                 auto_reconnect_devices,
                 pairing,
@@ -616,6 +693,8 @@ pub fn overview(state: &PhoneState, port: u16) -> PhoneOverview {
         Err(e) => PhoneOverview {
             adb_available: true,
             port,
+            app_name,
+            suggested_app_name,
             devices: Vec::new(),
             auto_reconnect_devices,
             pairing,
@@ -834,7 +913,8 @@ pub fn connect(state: &PhoneState, port: u16, token: &str, serial: &str) -> Resu
     }
     state.unsuppress_serial(serial);
     record_port(state, port);
-    let url = crate::board::board_url(port, token);
+    let app_name = state.saved_app_name();
+    let url = crate::board::board_url_with_name(port, token, app_name.as_deref());
     adb::open_url(&adb, serial, &url).map_err(PhoneError::Adb)?;
     Ok(())
 }
@@ -2556,6 +2636,116 @@ mod tests {
         assert!(
             !recorded.contains("-s dev-other reverse --remove tcp:4577"),
             "{recorded}"
+        );
+    }
+
+    #[test]
+    fn computer_name_helper_sanitizes_and_formats_suggestion() {
+        let name = computer_name_with(|prog, args| {
+            if cfg!(target_os = "macos") {
+                assert_eq!(prog, "scutil");
+                assert_eq!(args, ["--get", "ComputerName"]);
+            } else {
+                assert_eq!(prog, "hostname");
+                assert_eq!(args, ["-s"]);
+            }
+            Some("  Mac\nmini  ".to_string())
+        });
+        assert_eq!(name.as_deref(), Some("Macmini"));
+        assert_eq!(
+            format_suggested_app_name("Mac mini").as_deref(),
+            Some("adj Mac mini")
+        );
+        assert_eq!(format_suggested_app_name("   \n\t  "), None);
+        assert_eq!(
+            format_suggested_app_name(&"a".repeat(100))
+                .unwrap()
+                .chars()
+                .count(),
+            64
+        );
+    }
+
+    #[test]
+    fn set_app_name_persists_preserves_unknown_keys_and_fails_closed_on_corrupt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            auto_reconnect_path(&root),
+            r#"{"port":4577,"futureKey":"keep","devices":[{"serialno":"R5CTOLD1","enabledAt":1}]}"#,
+        )
+        .unwrap();
+
+        let state =
+            PhoneState::with_adb_and_root(None, root.clone(), true, Duration::from_secs(10));
+        assert_eq!(
+            set_app_name(&state, Some("  adj Home\nMac  ")).unwrap(),
+            Some("adj HomeMac".to_string())
+        );
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(auto_reconnect_path(&root)).unwrap())
+                .unwrap();
+        assert_eq!(saved["appName"], "adj HomeMac");
+        assert_eq!(saved["futureKey"], "keep");
+        assert_eq!(saved["port"], 4577);
+        assert_eq!(saved["devices"][0]["serialno"], "R5CTOLD1");
+
+        // Blank clears appName.
+        assert_eq!(set_app_name(&state, Some("   ")).unwrap(), None);
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(auto_reconnect_path(&root)).unwrap())
+                .unwrap();
+        assert!(saved.get("appName").is_none());
+
+        // Corrupt file fails closed without overwriting.
+        let bad_root = dir.path().join("bad");
+        std::fs::create_dir_all(&bad_root).unwrap();
+        std::fs::write(auto_reconnect_path(&bad_root), "{not json").unwrap();
+        let bad_state =
+            PhoneState::with_adb_and_root(None, bad_root.clone(), true, Duration::from_secs(10));
+        assert_eq!(
+            set_app_name(&bad_state, Some("adj Work")),
+            Err(PhoneError::Storage)
+        );
+        assert_eq!(
+            std::fs::read_to_string(auto_reconnect_path(&bad_root)).unwrap(),
+            "{not json"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connect_appends_saved_app_name_to_url_fragment() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let log = dir.path().join("adb.log");
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\ndev-1\\tdevice model:Pixel\\n' ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf '47777\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'host-45 tcp:47777 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
+                log = adb::shell_quote(&log.display().to_string()),
+            ),
+        );
+        let state =
+            PhoneState::with_adb_and_root(Some(stub), root.clone(), true, Duration::from_secs(10));
+        set_app_name(&state, Some("adj Home Mac")).unwrap();
+        connect(&state, 4577, "tok123", "dev-1").unwrap();
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            recorded.contains("http://127.0.0.1:4577/#token=tok123&name=adj%20Home%20Mac"),
+            "{recorded}"
+        );
+
+        // Default "adj" is omitted from the fragment.
+        set_app_name(&state, Some("adj")).unwrap();
+        connect(&state, 4577, "tok123", "dev-1").unwrap();
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        let last = recorded.lines().last().unwrap();
+        assert!(
+            last.contains("http://127.0.0.1:4577/#token=tok123") && !last.contains("&name="),
+            "{last}"
         );
     }
 }

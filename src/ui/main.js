@@ -166,7 +166,7 @@ function clearAuthGate() {
   if (gate) gate.hidden = true;
 }
 
-function scheduleUrlTokenRetry(candidate, attempt = 0) {
+function scheduleUrlTokenRetry(candidate, candidateName = '', attempt = 0) {
   clearTimeout(urlTokenRetryTimer);
   if (attempt >= 5) return;
   const epoch = authEpoch;
@@ -177,9 +177,10 @@ function scheduleUrlTokenRetry(candidate, attempt = 0) {
     if (res === 'ok' || res === 'single') {
       TOKEN = candidate;
       writeStoredToken(candidate);
+      adoptUrlAppName(candidateName);
       return;
     }
-    if (res === 'error') scheduleUrlTokenRetry(candidate, attempt + 1);
+    if (res === 'error') scheduleUrlTokenRetry(candidate, candidateName, attempt + 1);
   }, 2000 * (attempt + 1));
 }
 
@@ -208,9 +209,11 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
     if (res === 'ok' || res === 'single') {
       TOKEN = urlToken;
       writeStoredToken(urlToken);
+      adoptUrlAppName(URL_APP_NAME);
       return true;
     }
     if (res === 'unauthorized') {
+      applyAppName();
       if (stored && stored !== urlToken) {
         const fallback = await probeBoardsWith(stored);
         if (epoch !== authEpoch) return false;
@@ -233,7 +236,7 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
     }
     // Transient/network error: keep candidate in memory and retry verification without overwriting stored token.
     TOKEN = urlToken;
-    scheduleUrlTokenRetry(urlToken);
+    scheduleUrlTokenRetry(urlToken, URL_APP_NAME);
     return true;
   }
   if (stored) {
@@ -242,12 +245,14 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
     if (res === 'unauthorized') {
       writeStoredToken('');
       TOKEN = '';
+      applyAppName();
       showAuthGate('invalid');
       return false;
     }
     TOKEN = stored;
     return true;
   }
+  applyAppName();
   TOKEN = '';
   showAuthGate('missing');
   return false;
@@ -327,9 +332,13 @@ async function boot(urlToken = URL_TOKEN) {
 // already showing the auth gate) only fires `hashchange` instead of reloading the page.
 window.addEventListener('hashchange', async () => {
   const incoming = extractUrlToken(location);
-  if (incoming.source !== 'hash') return;
+  const incomingName = extractUrlAppName({
+    search: incoming.cleanSearch,
+    hash: incoming.remainingHash,
+  });
+  if (incoming.source !== 'hash' && incomingName.source !== 'hash') return;
   try {
-    history.replaceState(null, '', location.pathname + incoming.cleanSearch + incoming.remainingHash);
+    history.replaceState(null, '', location.pathname + incomingName.cleanSearch + incomingName.remainingHash);
   } catch {}
   if (!incoming.token) return;
   const epoch = ++authEpoch;
@@ -339,6 +348,7 @@ window.addEventListener('hashchange', async () => {
     if (epoch !== authEpoch) return;
     if (res === 'ok' || res === 'single') {
       TOKEN = incoming.token;
+      adoptUrlAppName(incomingName.name);
       if (writeStoredToken(incoming.token)) {
         location.reload();
       } else {
@@ -356,6 +366,7 @@ window.addEventListener('hashchange', async () => {
   if (res === 'ok' || res === 'single') {
     TOKEN = incoming.token;
     writeStoredToken(incoming.token);
+    adoptUrlAppName(incomingName.name);
   }
 });
 if ('serviceWorker' in navigator && !isAppShell()) {

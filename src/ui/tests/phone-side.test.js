@@ -224,3 +224,57 @@ test('renders distinct pairing outcomes, troubleshooting checks, manual commands
   assert.match(waitingOpen, /<details class="ph-manual" open>/);
   assert.match(waitingOpen, /data-ph-manual-summary=""/);
 });
+
+test('phoneCleanOverview sanitizes appName and suggestedAppName', () => {
+  const cleaned = P.phoneCleanOverview({
+    adbAvailable: true,
+    port: 4577,
+    appName: '  adj Home\nMac  ',
+    suggestedAppName: '  adj Laptop\t  ',
+    devices: [],
+    pairing: null,
+  });
+  assert.strictEqual(cleaned.appName, 'adj HomeMac');
+  assert.strictEqual(cleaned.suggestedAppName, 'adj Laptop');
+
+  const blank = P.phoneCleanOverview({
+    adbAvailable: true,
+    port: 4577,
+    appName: '   ',
+    suggestedAppName: 42,
+    devices: [],
+    pairing: null,
+  });
+  assert.strictEqual(blank.appName, null);
+  assert.strictEqual(blank.suggestedAppName, null);
+});
+
+test('phoneBoardUrl appends sanitized name only when non-empty and not adj', () => {
+  assert.strictEqual(
+    P.phoneBoardUrl(4577, 'tok123', 'adj Home Mac'),
+    'http://127.0.0.1:4577/#token=tok123&name=adj%20Home%20Mac'
+  );
+  assert.strictEqual(
+    P.phoneBoardUrl(4577, 'tok123', 'adj'),
+    'http://127.0.0.1:4577/#token=tok123'
+  );
+  assert.strictEqual(
+    P.phoneBoardUrl(4577, 'tok123', '   '),
+    'http://127.0.0.1:4577/#token=tok123'
+  );
+});
+
+test('phoneBodyHtml falls back to token-only QR when named URL exceeds QR encoder capacity', () => {
+  const token = 'a'.repeat(48);
+  const longName = 'あ'.repeat(20);
+  const html = P.phoneBodyHtml(
+    { adbAvailable: true, port: 4577, devices: [], pairing: null },
+    {
+      showUrlQr: true,
+      boardUrl: P.phoneBoardUrl(4577, token, longName),
+      fallbackBoardUrl: P.phoneBoardUrl(4577, token),
+    }
+  );
+  assert.match(html, /<svg class="qr-svg"/);
+  assert.match(html, /アプリ名が長いため、QR コードからは名前を省略しました/);
+});
