@@ -368,3 +368,370 @@ test('persona-chat-view handles IME, navigation, Tab accept, Escape dismiss, ses
   assert.equal(vm.runInContext('pcShell.skills', view), null);
   assert.equal(pop.hidden, true);
 });
+
+test('personaChatSkillMatchKind and personaChatSkillEnterTakes share the filter rule', () => {
+  const c = loadPure();
+  const review = { name: 'review', description: 'Review code changes' };
+  const tidy = { name: 'tidy', description: 'Run compact cleanup' };
+  const jp = { name: 'proofread', description: 'ドキュメントを校正する' };
+  const ns = { name: 'plugin:skill', description: 'Namespaced helper' };
+
+  assert.equal(c.personaChatSkillMatchKind(review, 'REV'), 'prefix');
+  assert.equal(c.personaChatSkillMatchKind(review, 'view'), 'substring');
+  assert.equal(c.personaChatSkillMatchKind(tidy, 'COMPACT'), 'description');
+  assert.equal(c.personaChatSkillMatchKind(tidy, 'missing'), '');
+  assert.equal(c.personaChatSkillMatchKind(review, ''), '');
+  assert.equal(c.personaChatSkillMatchKind(ns, 'plugin:sk'), 'prefix');
+
+  // Empty query takes the top entry
+  assert.equal(c.personaChatSkillEnterTakes({ query: '', items: [review], activeIndex: 0, moved: false }), true);
+  // Partial prefix takes the top entry
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'rev', items: [review], activeIndex: 0, moved: false }), true);
+  // Exact full name (case-insensitive, namespaced) sends in one press when unmoved
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'review', items: [review], activeIndex: 0, moved: false }), false);
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'REVIEW', items: [review], activeIndex: 0, moved: false }), false);
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'plugin:skill', items: [ns], activeIndex: 0, moved: false }), false);
+  // Moved highlight always takes the skill, even on full name or ASCII description match
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'review', items: [review], activeIndex: 0, moved: true }), true);
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'compact', items: [tidy], activeIndex: 0, moved: true }), true);
+  // ASCII query matching only description sends in one press when unmoved
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'compact', items: [tidy], activeIndex: 0, moved: false }), false);
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'COMPACT', items: [tidy], activeIndex: 0, moved: false }), false);
+  // Non-ASCII (Japanese) description match takes the highlighted skill
+  assert.equal(c.personaChatSkillEnterTakes({ query: '校正', items: [jp], activeIndex: 0, moved: false }), true);
+  // Empty list never takes
+  assert.equal(c.personaChatSkillEnterTakes({ query: 'rev', items: [], activeIndex: 0, moved: false }), false);
+});
+
+test('persona-chat-view Enter handling with skill list open', async () => {
+  const makeHarness = ({ coarse = false } = {}) => {
+    const listeners = {};
+    const attrs = new Map([['aria-expanded', 'false']]);
+    let sends = [];
+    let apiQueue = [];
+    const box = {
+      value: '',
+      disabled: false,
+      selectionStart: 0,
+      selectionEnd: 0,
+      isConnected: true,
+      classList: { toggle() {} },
+      getAttribute: k => attrs.get(k) ?? null,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: k => attrs.delete(k),
+      matches: sel => sel === '.pc-input',
+      focus() {},
+      setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+    };
+    const pop = {
+      hidden: true,
+      innerHTML: '',
+      scrollTop: 0,
+      style: {},
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 400, bottom: 500 }),
+    };
+    const foot = { getBoundingClientRect: () => ({ top: 420, bottom: 500 }) };
+    const sendBtn = { disabled: false, title: '' };
+    const el = {
+      innerHTML: '',
+      style: { paddingTop: '' },
+      getBoundingClientRect: () => ({ top: 60, bottom: 500 }),
+      querySelector: sel => {
+        if (sel === '.pc-input') return box;
+        if (sel === '.pc-skills') return pop;
+        if (sel === '.pc-foot') return foot;
+        if (sel === '[data-pc-send]') return sendBtn;
+        if (sel === '.pc-status') return { isConnected: true, textContent: '' };
+        if (sel === '.pc') return { dataset: { key: 'b/s1' }, getAttribute: () => '', setAttribute() {}, querySelector: q => (q === '.pc-input' ? box : null) };
+        return null;
+      },
+      addEventListener(type, fn) { listeners[type] = fn; },
+      querySelectorAll: () => [],
+    };
+    const store = new Map();
+    const view = vm.createContext({
+      CSS: { escape: s => s },
+      enc: encodeURIComponent,
+      document: { activeElement: null, hidden: false, addEventListener() {}, querySelector: () => null },
+      window: {},
+      matchMedia: q => ({ matches: coarse && q === '(pointer: coarse)', addEventListener() {} }),
+      localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+      isCoarsePointer: () => coarse,
+      md: s => s,
+      mdAutoLinks: s => s,
+      pad2: n => String(n).padStart(2, '0'),
+      personaName: p => p?.name || '',
+      personaIconHtml: () => '',
+      STATE_LABEL: {},
+      TOKEN: '',
+      prefs: { personaChat: true },
+      work: { doc: null, open: null },
+      workTerm: { term: {}, board: 'b', sessionId: 's1', ended: null },
+      workSending: false,
+      workSendDrafts: new Map(),
+      workSendBody: v => String(v ?? '').trim(),
+      workAskEl: () => null,
+      workSendWhy: () => '',
+      restingState: () => 'done',
+      sessionState: () => 'done',
+      stateNow: () => ({}),
+      wk: id => (id === 'wk-term-chat' ? el : null),
+      api(url) {
+        return new Promise(resolve => apiQueue.push({ url, resolve }));
+      },
+      workSendCore: async ({ box: b }) => { sends.push(b.value); return { went: true, entered: true }; },
+      setTimeout,
+      clearTimeout,
+      note() {},
+    });
+    for (const file of ['util.js', 'persona.js', 'persona-chat.js', 'persona-chat-view.js']) {
+      vm.runInContext(read(file), view, { filename: file });
+    }
+    const skills = [
+      { name: 'review', description: 'Review the diff' },
+      { name: 'review-all', description: 'Review everything' },
+      { name: 'tidy', description: 'Run compact cleanup' },
+      { name: 'proofread', description: 'ドキュメントを校正する' },
+      { name: 'plugin:skill', description: 'Namespaced helper' },
+    ];
+    view.__skills = skills;
+    vm.runInContext(`
+      pcAvail = { key: 'b/s1', board: 'b', sessionId: 's1', s: { agent: 'claude', present: true }, name: 'きつね' };
+      pcShell = {
+        key: 'b/s1', board: 'b', sessionId: 's1', draftKey: 'b/s1', name: 'きつね',
+        suggestion: '', suggestionReq: 0, suggestionInFlight: false,
+        skills: __skills, skillsInFlight: false, skillsReq: 0, skillsFetchedAt: Date.now(), skillsTalkLast: 0,
+        skillOpen: false, skillItems: [], skillIndex: 0, skillMoved: false, skillQuery: '', skillHtml: null, skillDismissedFor: null,
+      };
+    `, view);
+    const type = v => { box.value = v; listeners.input({ target: box }); };
+    const press = (key, extra = {}) => {
+      let prevented = false;
+      let stopped = false;
+      listeners.keydown({
+        key,
+        isComposing: false,
+        keyCode: key === 'Enter' ? 13 : key === 'ArrowDown' ? 40 : key === 'ArrowUp' ? 38 : key === 'Escape' ? 27 : 0,
+        shiftKey: false,
+        ctrlKey: false,
+        altKey: false,
+        metaKey: false,
+        repeat: false,
+        target: box,
+        preventDefault() { prevented = true; },
+        stopPropagation() { stopped = true; },
+        ...extra,
+      });
+      return { prevented, stopped };
+    };
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    return { view, box, pop, sends, apiQueue, type, press, flush };
+  };
+
+  // 1. Taken from top entry, then second Enter sends it
+  {
+    const h = makeHarness();
+    h.type('/rev');
+    assert.equal(h.pop.hidden, false);
+    const r1 = h.press('Enter');
+    assert.equal(r1.prevented, true);
+    assert.equal(h.box.value, '/review ');
+    assert.equal(h.pop.hidden, true);
+    assert.deepEqual(h.sends, []);
+    // Holding Enter down must not send right after accepting
+    const rep = h.press('Enter', { repeat: true });
+    assert.equal(rep.prevented, true);
+    assert.deepEqual(h.sends, []);
+    // Second deliberate Enter sends
+    const r2 = h.press('Enter');
+    assert.equal(r2.prevented, true);
+    await h.flush();
+    assert.deepEqual(h.sends, ['/review ']);
+  }
+
+  // 2. Taken after moving
+  {
+    const h = makeHarness();
+    h.type('/rev');
+    h.press('ArrowDown');
+    const r = h.press('Enter');
+    assert.equal(r.prevented, true);
+    assert.equal(h.box.value, '/review-all ');
+    assert.deepEqual(h.sends, []);
+  }
+
+  // 3. Full name sent in one press (unmoved), including namespaced skill
+  {
+    const h = makeHarness();
+    h.type('/review');
+    assert.equal(h.pop.hidden, false);
+    const r = h.press('Enter');
+    assert.equal(r.prevented, true);
+    await h.flush();
+    assert.deepEqual(h.sends, ['/review']);
+    h.type('/plugin:skill');
+    h.press('Enter');
+    await h.flush();
+    assert.deepEqual(h.sends, ['/review', '/plugin:skill']);
+  }
+
+  // 4. Full name typed, then moved -> takes the moved skill instead of sending
+  {
+    const h = makeHarness();
+    h.type('/review');
+    h.press('ArrowDown');
+    const r = h.press('Enter');
+    assert.equal(r.prevented, true);
+    assert.equal(h.box.value, '/review-all ');
+    assert.deepEqual(h.sends, []);
+  }
+
+  // 5. /compact with only a description match sends in one press when unmoved, takes when moved
+  {
+    const h = makeHarness();
+    h.type('/compact');
+    assert.equal(h.pop.hidden, false);
+    const r = h.press('Enter');
+    assert.equal(r.prevented, true);
+    await h.flush();
+    assert.deepEqual(h.sends, ['/compact']);
+
+    h.type('/compact');
+    h.press('ArrowDown');
+    const r2 = h.press('Enter');
+    assert.equal(r2.prevented, true);
+    assert.equal(h.box.value, '/tidy ');
+    assert.deepEqual(h.sends, ['/compact']);
+  }
+
+  // 6. Japanese search (description match) takes the highlighted skill
+  {
+    const h = makeHarness();
+    h.type('/校正');
+    assert.equal(h.pop.hidden, false);
+    const r = h.press('Enter');
+    assert.equal(r.prevented, true);
+    assert.equal(h.box.value, '/proofread ');
+    assert.deepEqual(h.sends, []);
+  }
+
+  // 7. IME composing Enter is ignored
+  {
+    const h = makeHarness();
+    h.type('/rev');
+    const r1 = h.press('Enter', { isComposing: true });
+    assert.equal(r1.prevented, false);
+    assert.equal(h.box.value, '/rev');
+    assert.deepEqual(h.sends, []);
+    const r2 = h.press('Enter', { keyCode: 229 });
+    assert.equal(r2.prevented, false);
+    assert.equal(h.box.value, '/rev');
+    assert.deepEqual(h.sends, []);
+  }
+
+  // 8. Touch device (coarse pointer): Enter stays a newline even while the list is open
+  {
+    const h = makeHarness({ coarse: true });
+    h.type('/rev');
+    assert.equal(h.pop.hidden, false);
+    const r = h.press('Enter');
+    assert.equal(r.prevented, false);
+    assert.equal(h.box.value, '/rev');
+    assert.deepEqual(h.sends, []);
+  }
+
+  // 9. Shift+Enter and Alt+Enter stay as newlines
+  {
+    const h = makeHarness();
+    h.type('/rev');
+    const rShift = h.press('Enter', { shiftKey: true });
+    assert.equal(rShift.prevented, false);
+    const rAlt = h.press('Enter', { altKey: true });
+    assert.equal(rAlt.prevented, false);
+    assert.equal(h.box.value, '/rev');
+    assert.deepEqual(h.sends, []);
+  }
+
+  // 10. List closed with Escape: Enter sends what was typed
+  {
+    const h = makeHarness();
+    h.type('/rev');
+    h.press('Escape');
+    assert.equal(h.pop.hidden, true);
+    const r = h.press('Enter');
+    assert.equal(r.prevented, true);
+    await h.flush();
+    assert.deepEqual(h.sends, ['/rev']);
+  }
+
+  // 11. Text change forgets skillMoved; re-read keeps selection and skillMoved while the chosen skill remains
+  {
+    const h = makeHarness();
+    h.type('/review');
+    h.press('ArrowDown');
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    h.type('/review'); // unchanged text keeps skillMoved
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    h.type('/revie'); // changed text resets skillMoved
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+
+    // Moved -> re-read with an added item and different order keeps the selected skill and accepts it on Enter
+    h.type('/review');
+    h.press('ArrowDown'); // selects 'review-all'
+    assert.equal(vm.runInContext('pcShell.skillItems[pcShell.skillIndex].name', h.view), 'review-all');
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    vm.runInContext('pcSkillsFetch(true);', h.view);
+    h.apiQueue.shift().resolve({
+      skills: [
+        { name: 'review-new', description: 'Added skill' },
+        { name: 'review-all', description: 'Review everything' },
+        { name: 'review', description: 'Review the diff' },
+      ],
+    });
+    await h.flush();
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 1);
+    assert.equal(vm.runInContext('pcShell.skillItems[pcShell.skillIndex].name', h.view), 'review-all');
+    const rKeep = h.press('Enter');
+    assert.equal(rKeep.prevented, true);
+    assert.equal(h.box.value, '/review-all ');
+    assert.deepEqual(h.sends, []);
+
+    // Moved -> re-read where the selected skill disappears resets to index 0 and clears skillMoved
+    h.type('/review');
+    h.press('ArrowDown'); // selects 'review-all'
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    vm.runInContext('pcSkillsFetch(true);', h.view);
+    h.apiQueue.shift().resolve({
+      skills: [
+        { name: 'review', description: 'Review the diff' },
+        { name: 'review-other', description: 'Other review' },
+      ],
+    });
+    await h.flush();
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 0);
+    h.press('Enter');
+    await h.flush();
+    assert.deepEqual(h.sends, ['/review']);
+  }
+
+  // 12. Unmoved -> re-read stays at index 0 with skillMoved false
+  {
+    const h = makeHarness();
+    h.type('/review');
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 0);
+    vm.runInContext('pcSkillsFetch(true);', h.view);
+    h.apiQueue.shift().resolve({
+      skills: [
+        { name: 'review-new', description: 'Added skill' },
+        { name: 'review', description: 'Review the diff' },
+      ],
+    });
+    await h.flush();
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 0);
+  }
+});
