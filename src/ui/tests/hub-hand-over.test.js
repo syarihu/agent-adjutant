@@ -227,10 +227,23 @@ test('the hub heading offers 「引き継いでリセット」 at >=70% only whe
   // Board that says nothing about handOver.
   assert.strictEqual(draw(85, { id: 'hub', slug: 'own', state: { present: true } }), '');
 
+  // Row tooltip uses hubOnly so it stays available when no board is selected (state lacks hubStart.available).
+  const prevHubStart = ctx.state.hubStart;
+  ctx.state.hubStart = undefined;
+  try {
+    ctx.s = { present: true, agentSession: { contextPercent: 80 } };
+    assert.ok(of('hubHandOverSuggestOf(h, s, { onlyReady: true, hubOnly: true })', hub()));
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true, hubOnly: true })', hub({ canRequest: false })), null);
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true, hubOnly: true })', hub({ pending: true })), null);
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true })', hub()), null);
+  } finally {
+    ctx.state.hubStart = prevHubStart;
+  }
+
   // Shared helper is used by all three surfaces, and both callers in work-term-head.js pass the hub session.
   const headSrc = read('work-term-head.js');
   assert.strictEqual((headSrc.match(/workHubHandOverHtml\(hub, hs\)/g) || []).length, 2);
-  assert.ok(read('my-work-row-html.js').includes('hubHandOverSuggestOf(r.hub, s, { onlyReady: true })'));
+  assert.ok(read('my-work-row-html.js').includes('hubHandOverSuggestOf(r.hub, s, { onlyReady: true, hubOnly: true })'));
   assert.ok(read('task-panel.js').includes('hubHandOverSuggestOf(h, s)'));
 });
 

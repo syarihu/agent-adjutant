@@ -85,15 +85,20 @@ let workHeadFor = null;
 /* Hold a heading redraw while a pointer is pressed on a hand-over button so a poll cannot replace it between pointerdown and click. */
 let workHeadHeld = false;
 let workHeadDirty = false;
+/* The `${panelSlug()}/${nav.task}` key active when the pointer went down on a hand-over button, so a held press cannot act on another hub. */
+let workHeadPressFor = null;
 wk('wk-term-head')?.addEventListener('pointerdown', e => {
-  if (e.target.closest?.('[data-wk-term-act="hand-over"], [data-wk-term-act="hand-over-cancel"]')) workHeadHeld = true;
+  if (e.target.closest?.('[data-wk-term-act="hand-over"], [data-wk-term-act="hand-over-cancel"]')) {
+    workHeadHeld = true;
+    workHeadPressFor = `${panelSlug()}/${nav.task}`;
+  }
 });
 const releaseWorkHeadPress = () => {
   if (!workHeadHeld) return;
   workHeadHeld = false;
-  if (!workHeadDirty) return;
-  // Let the browser dispatch `click` on the intact button before flushing the deferred redraw.
+  // Let the browser dispatch `click` on the intact button before clearing the recorded key or flushing any deferred redraw.
   setTimeout(() => {
+    if (!workHeadHeld) workHeadPressFor = null;
     if (!workHeadHeld && workHeadDirty) {
       workHeadDirty = false;
       renderWorkTerm();
@@ -188,7 +193,7 @@ function drawWorkTerm() {
     : held.dataset.ownRead != null ? ['[data-own-read]'] : held.dataset.wkMore != null ? ['[data-wk-more]'] : held.dataset.pcView != null ? ['[data-pc-view]'] : held.dataset.wkBack != null ? ['[data-wk-back]'] : null;
   const drawHead = () => {
     const html = workTermHeadHtml(sel, free, own, hub, task);
-    if (workHeadHeld) {
+    if (workHeadHeld && workHeadPressFor === headFor) {
       if (workTermPart.head !== html) workHeadDirty = true;
       return;
     }

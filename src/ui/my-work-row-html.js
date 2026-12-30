@@ -80,8 +80,8 @@ function workRowHtml(r, cell = '', band = false, named = false, parent = null, o
   const a = s.present ? s.agentSession || {} : {};
   const ctx = a.contextPercent != null ? workPercent(a.contextPercent) : null;
   // The context figure is inside the row's button, so a hub whose context is nearly full is suggested the hand-over in the tooltips
-  // only: the action is in its heading, its 詳細 and its menu.
-  const suggest = r.isHub && hubHandOverSuggestOf(r.hub, s, { onlyReady: true }) ? `\nコンテキストが ${CONTEXT_WARN_PERCENT}% 以上です。「引き継いでリセット」がおすすめです` : '';
+  // only: the action is in its heading, its 詳細 and its menu. Read from the hub's own record so list tooltips work with no board selected.
+  const suggest = r.isHub && hubHandOverSuggestOf(r.hub, s, { onlyReady: true, hubOnly: true }) ? `\nコンテキストが ${CONTEXT_WARN_PERCENT}% 以上です。「引き継いでリセット」がおすすめです` : '';
   const who = sessionAgentLabel(s);
   const whoTip = sessionAgentTip(s);
   const ctxHtml = ctx == null ? '' : `<span class="wk-ctx${ctx >= 90 ? ' crit' : ctx >= CONTEXT_WARN_PERCENT ? ' warn' : ''}" title="コンテキスト ${ctx}%${suggest}">Context: ${ctx}%<span class="wk-ctx-bar"><i style="width:${ctx}%"></i></span></span>`;

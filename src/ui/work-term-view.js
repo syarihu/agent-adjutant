@@ -224,6 +224,10 @@ function onWorkTermHeadClick(e) {
     return hub ? openWorkHubInfo(hub, openerOf(b)) : undefined;
   }
   if (act === 'hand-over' || act === 'hand-over-cancel') {
+    const pressedFor = workHeadPressFor;
+    workHeadPressFor = null;
+    // Ignore a held pointer press if the selection moved to another hub before release.
+    if (pressedFor != null && pressedFor !== `${panelSlug()}/${nav.task}`) return;
     // Use aria-disabled instead of disabled so the button keeps keyboard focus until it turns into the pill (and back).
     // Remove it before redrawing because setWorkTermPart skips innerHTML when a failed/no-op request leaves the HTML unchanged.
     b.setAttribute('aria-disabled', 'true');
