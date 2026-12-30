@@ -14,7 +14,8 @@ for (const file of ['util.js', 'my-work-seen.js']) {
 const plain = x => JSON.parse(JSON.stringify(x));
 const { workEntries, workItems, workActedAt, workSeenClass, workClassOf, workParkedText, workLiveItems,
   workParseMarks, workMarkMerge, workPruneMarks, workParkPatches, workNextNew,
-  workParseChatSeen, workChatSeenMerge, workPruneChatSeen, workChatEntryUnseen, workChatCursorOf } = ctx;
+  workParseChatSeen, workChatSeenMerge, workPruneChatSeen, workChatEntryUnseen, workChatCursorOf,
+  workNonChatReady } = ctx;
 
 const stamp = secs => {
   const d = new Date(secs * 1000);
@@ -443,4 +444,27 @@ test('workChatCursorOf builds the highest seen cursor from talk and exchange ent
     exAt: T0 + 15,
     exSeq: 5,
   });
+});
+
+test('workNonChatReady waits for board state and chat mount on live sessions, but allows session-less, stopped, or terminal views', () => {
+  const base = {
+    workDoc: true, stateLoaded: true, hasRow: true, hasSession: true, sessionPresent: true,
+    hasOwn: true, termMounted: true, chatPossible: false, chatMode: '', narrowDragging: false,
+  };
+  // Waiting on another board's state or while dragging in detail: never ready.
+  assert.equal(workNonChatReady({ ...base, stateLoaded: false }), false);
+  assert.equal(workNonChatReady({ ...base, narrowDragging: true }), false);
+  assert.equal(workNonChatReady({ ...base, chatMode: 'chat' }), false);
+  assert.equal(workNonChatReady({ ...base, hasRow: false }), false);
+  // Session-less row or stopped/ended session: ready immediately (does not stay unread forever).
+  assert.equal(workNonChatReady({ ...base, stateLoaded: false, hasSession: false, sessionPresent: false, hasOwn: false, termMounted: false }), true);
+  assert.equal(workNonChatReady({ ...base, stateLoaded: false, sessionPresent: false, hasOwn: false, termMounted: false }), true);
+  // Live session on another board where chat could open: waits for chat mount or explicit terminal switch.
+  assert.equal(workNonChatReady({ ...base, chatPossible: true, termMounted: false }), false);
+  assert.equal(workNonChatReady({ ...base, chatPossible: true, termMounted: true, chatMode: '' }), false);
+  assert.equal(workNonChatReady({ ...base, chatPossible: true, termMounted: true, chatMode: 'term' }), true);
+  // Live non-chat session: waits until terminal is mounted (or board cannot see own session).
+  assert.equal(workNonChatReady({ ...base, chatPossible: false, termMounted: false }), false);
+  assert.equal(workNonChatReady({ ...base, chatPossible: false, termMounted: true }), true);
+  assert.equal(workNonChatReady({ ...base, hasOwn: false, termMounted: false }), true);
 });

@@ -27,6 +27,7 @@ const work = {
   restore: false,     // set when 「いまの仕事」 is opened with nothing selected: the selection last made is brought back once (workRestoreSelection)
   autoSel: null,      // `board/ref` of a row the page selected by itself, which workRemember does not keep
   autoSeenKey: null,  // `board/ref` of a row selected automatically (workRestoreSelection / workSelectFirst); not marked read until the person interacts with it
+  termMeta: null,     // latest drawWorkTerm readiness snapshot for `nav.board/nav.task`
 };
 
 /* ── what the document says ── */
@@ -93,6 +94,7 @@ function workWriteChatSeen(nwo, patches) {
 function workSurfaceVisible(el) {
   if (view !== 'work' || !work.open || !work.doc) return false;
   if (document.visibilityState !== 'visible') return false;
+  if (typeof document !== 'undefined' && document.body?.classList?.contains('narrow-dragging')) return false;
   if (typeof dialogStack !== 'undefined' && dialogStack.isOpen()) return false;
   if (typeof document.querySelector === 'function' && document.querySelector('dialog[open]')) return false;
   if (work.autoSeenKey && work.autoSeenKey === `${nav.board}/${nav.task}`) return false;
@@ -108,10 +110,27 @@ function workMarkOpenRead() {
   workWriteMarks(work.open.nwo, [[work.open.id, { read: workServerNow() }]]);
 }
 
-/* Mark a non-chat view (terminal, or a row with no session) as read while its surface is actually visible on screen. */
+/* Mark a non-chat view (terminal, or a row with no session) as read while its surface is actually visible on screen
+   and the middle pane has finished deciding whether it opens in chat or terminal mode. */
 function workMaybeMarkNonChatSeen() {
   if (!work.open || !work.doc) return;
-  if (typeof personaChatHeadMode === 'function' && personaChatHeadMode() === 'chat') return;
+  const chatMode = typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '';
+  const meta = work.termMeta;
+  const navKey = `${nav.board}/${nav.task}`;
+  if (!meta || meta.navKey !== navKey) return;
+  const ready = workNonChatReady({
+    workDoc: Boolean(work.doc),
+    stateLoaded: meta.stateLoaded,
+    hasRow: meta.hasRow,
+    hasSession: meta.hasSession,
+    sessionPresent: meta.sessionPresent,
+    hasOwn: meta.hasOwn,
+    termMounted: meta.termMounted,
+    chatPossible: meta.chatPossible,
+    chatMode,
+    narrowDragging: typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('narrow-dragging')),
+  });
+  if (!ready) return;
   const host = wk('wk-term-host');
   const target = (host && !host.hasAttribute('inert')) ? host : (wk('wk-term') || wk('app-main'));
   if (!workSurfaceVisible(target)) return;
@@ -249,6 +268,7 @@ function workLeave() {
   if (typeof clearPersonaChat === 'function') clearPersonaChat();
   const open = work.open;
   work.open = null;
+  work.termMeta = null;
   if (open && work.doc) workWriteMarks(open.nwo, [[open.id, { left: workServerNow() }]]);
 }
 

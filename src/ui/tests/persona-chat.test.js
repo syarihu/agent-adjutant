@@ -2236,3 +2236,133 @@ test('personaChatFirstUnreadKey ignores everything when no cursor exists and fin
   assert.deepEqual(JSON.parse(JSON.stringify(c.personaChatFirstUnreadKey(combined, { at: 100, talkId: 't1', seq: 1, exAt: 105, exSeq: 7 }, 't1'))),
     { kind: 'talk', seq: 2 });
 });
+
+test('reopening a cached chat waits for fresh /talk and /exchange before resolving unreadLine or marking read, and never marks read on failure', async () => {
+  const flush = () => new Promise(r => setImmediate(r));
+  let markReads = 0;
+  let savedCursor = null;
+  let talkHandlers = [];
+  let exHandlers = [];
+  const makeEl = (tag = 'div') => ({
+    tagName: tag.toUpperCase(),
+    dataset: {},
+    style: {},
+    hidden: false,
+    disabled: false,
+    value: '',
+    innerHTML: '',
+    scrollTop: 0,
+    scrollHeight: 400,
+    clientHeight: 400,
+    attributes: new Map(),
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    setAttribute(k, v) { this.attributes.set(k, v); },
+    getAttribute(k) { return this.attributes.get(k) ?? null; },
+    removeAttribute(k) { this.attributes.delete(k); },
+    toggleAttribute() {},
+    hasAttribute: () => false,
+    closest: () => null,
+    contains: () => false,
+    focus() {},
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, right: 400, height: 400, width: 400 }),
+  });
+  const listEl = makeEl('div');
+  const pcNode = makeEl('section');
+  pcNode.dataset.key = 'b/s1';
+  const root = makeEl('div');
+  root.querySelector = sel => {
+    if (sel === '.pc') return pcNode;
+    if (sel === '.pc-list') return listEl;
+    if (sel === '.pc-input') return makeEl('textarea');
+    if (sel === '[data-pc-send]') return makeEl('button');
+    if (sel === '[data-pc-unread]') return makeEl('div');
+    return null;
+  };
+  const ctx = vm.createContext({
+    console, setTimeout, clearTimeout, URL, Map, Set, Date, Math, JSON, Number, String, Boolean, Array, Object,
+    Promise, Error,
+    TOKEN: '',
+    prefs: { personaChat: true, personaChatGithub: false },
+    work: { doc: { now: 200, personaCharacters: { k: 'char' } }, open: { nwo: 'acme/r', id: 'b/t1', nav: 'b/t1', at: 200 } },
+    workTerm: { board: 'b', sessionId: 's1', term: { fit() {}, focus() {} }, ended: null },
+    workSendDrafts: new Map(),
+    workSending: false,
+    workSendWhy: () => '',
+    workAskEl: () => null,
+    workServerNow: () => 200,
+    workSurfaceVisible: () => true,
+    workChatSeenOfOpen: () => savedCursor,
+    workWriteChatSeen: (_nwo, patches) => {
+      for (const [, p] of patches) {
+        savedCursor = ctx.workChatSeenMerge(savedCursor ? { 'b/t1': savedCursor } : {}, 'b/t1', p)['b/t1'];
+      }
+    },
+    workMarkOpenRead: () => { markReads++; },
+    state: { now: 200 },
+    stateNow: () => ({ now: 200 }),
+    restingState: () => 'done',
+    sessionState: () => 'done',
+    STATE_LABEL: { done: '待機中' },
+    isCoarsePointer: () => false,
+    personaChatCoarsePointer: () => false,
+    pcReadPins: () => new Map(),
+    pcPinsSync: () => {},
+    enc: encodeURIComponent,
+    wk: id => (id === 'wk-term-chat' ? root : null),
+    document: { hidden: false, visibilityState: 'visible', activeElement: null, addEventListener() {}, querySelector: () => null },
+    CSS: { escape: s => s },
+    api: url => new Promise((resolve, reject) => {
+      if (url.includes('/talk')) talkHandlers.push({ resolve, reject });
+      else if (url.includes('/exchange')) exHandlers.push({ resolve, reject });
+      else resolve({});
+    }),
+  });
+  for (const file of ['util.js', 'persona.js', 'my-work-seen.js', 'persona-chat.js', 'persona-chat-view.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
+  }
+  const openChat = () => ctx.drawPersonaChat({
+    sel: { row: { persona: { key: 'k', name: 'きつね' } } },
+    s: { id: 's1', present: true, agentSession: { status: 'done', updatedAt: 190 } },
+  });
+
+  // 1. First visit: resolves only once BOTH /talk and /exchange finish.
+  openChat();
+  assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), false);
+  assert.equal(markReads, 0);
+  talkHandlers.shift().resolve({ sessionId: 'talk-1', last: 1, entries: [{ seq: 1, at: 100, kind: 'reply', text: 'first' }], now: 100 });
+  await flush();
+  assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), false);
+  assert.equal(markReads, 0);
+  exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
+  await flush();
+  assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), true);
+  assert.equal(markReads, 1);
+
+  // 2. Leave, a new message arrives on the server, reopen: cached message stays visible,
+  //    must NOT resolve unreadLine or mark read before fresh /talk + /exchange land!
+  vm.runInContext('pcUnmountShell()', ctx);
+  openChat();
+  assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), false);
+  assert.equal(vm.runInContext('pcShell.unreadLine', ctx), null);
+  assert.equal(markReads, 1, 'cached render must not mark read before fresh fetch');
+  talkHandlers.shift().resolve({ sessionId: 'talk-1', last: 2, entries: [{ seq: 2, at: 150, kind: 'reply', text: 'second' }], now: 150 });
+  exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
+  await flush();
+  assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('pcShell.unreadLine', ctx))), { kind: 'talk', seq: 2 });
+
+  // 3. Reopen when fetch fails: must NOT mark read or resolve unreadLine.
+  vm.runInContext('pcUnmountShell()', ctx);
+  const readsBeforeFail = markReads;
+  openChat();
+  talkHandlers.shift().reject(new Error('network error'));
+  exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
+  await flush();
+  assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), false);
+  assert.equal(vm.runInContext('pcShell.visitFetchFailed', ctx), true);
+  assert.equal(markReads, readsBeforeFail, 'failed fetch must not mark read');
+  vm.runInContext('pcUnmountShell()', ctx);
+});

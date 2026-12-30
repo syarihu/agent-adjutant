@@ -398,3 +398,26 @@ function workChatCursorOf(entries, exchangeEntries, talkId, fallbackAt = null) {
   }
   return patch;
 }
+
+/* Whether a non-chat view (terminal, stopped session, or session-less row) has settled enough to be marked read.
+   Prevents marking a row read while another board's state or terminal is still loading (before chat can mount). */
+function workNonChatReady({
+  workDoc = false,
+  stateLoaded = false,
+  hasRow = false,
+  hasSession = false,
+  sessionPresent = false,
+  hasOwn = false,
+  termMounted = false,
+  chatPossible = false,
+  chatMode = '',
+  narrowDragging = false,
+} = {}) {
+  if (!workDoc || narrowDragging || chatMode === 'chat' || !hasRow) return false;
+  if (!hasSession || !sessionPresent) return true;
+  if (!stateLoaded) return false;
+  if (!hasOwn) return true;
+  if (chatMode === 'term') return termMounted;
+  if (chatPossible) return false;
+  return termMounted;
+}
