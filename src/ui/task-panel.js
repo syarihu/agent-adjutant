@@ -827,8 +827,7 @@ const handOverPanelButtonHtml = (b, cls) => `<button type="button" class="${cls}
 
 /* What the コンテキスト line of a running hub carries once its context is nearly full: the suggestion and the button. */
 function handOverSuggestionHtml(h, s) {
-  const percent = s.present ? s.agentSession?.contextPercent : null;
-  const button = percent >= CONTEXT_WARN_PERCENT && !h.handOver?.pending ? hubHandOverButtonOf(h) : null;
+  const button = hubHandOverSuggestOf(h, s);
   return button ? ` <span class="tp-muted">新しい会話に移るのがおすすめです</span> ${handOverPanelButtonHtml(button, 'btn-m3-tonal')}` : '';
 }
 

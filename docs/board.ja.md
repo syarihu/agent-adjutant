@@ -319,7 +319,7 @@ macOS 以外では `Option` を `Alt` に読み替えてください。
 
 - **再開**（`POST /api/sessions/<id>/resume`）: 停止した worker を既存 worktree で開き直します。
 - **再起動**（`POST /api/sessions/<id>/restart`）: セッション文脈を保ってウィンドウを作り直します。
-- **引き継いでリセット**（`POST /api/hubs/<id>/hand-over`）: tmux 上の hub に引き継ぎメモ（`adj hub-note write --request <id>`）を書かせてから新しい会話で起動し直します（コンテキスト 70% 以上で提案、タイムアウト 30 分、`POST /api/hubs/<id>/hand-over-cancel` で取り消し）。
+- **引き継いでリセット**（`POST /api/hubs/<id>/hand-over`）: tmux 上の hub に引き継ぎメモ（`adj hub-note write --request <id>`）を書かせてから新しい会話で起動し直します（コンテキスト 70% 以上で依頼できる状態のとき hub 見出しのステータス行・hub の詳細・一覧行のツールチップに提案、タイムアウト 30 分、`POST /api/hubs/<id>/hand-over-cancel` で取り消し）。
 - **hub を別のエージェントへ引き継ぐ**（`POST /api/hubs/<id>/move-agent`、body `{"agent", "save", "stopped"}`）: メモ付き（`save: true`、既定）または即時（`save: false`）で別エージェントへ移します。コードレビュー hub はメモなしで移動します（`POST /api/others/hub/move-agent`、body `{"agent"}`）。
 - **状態を保存して閉じる**（`POST /api/sessions/<id>/checkpoint-close`）: 実行中で保存済みセッションのある worker に `adj task checkpoint` を書かせてからタブを閉じます（タイムアウト 30 分）。
 - **チェックポイントから再開**（`POST /api/sessions/<id>/start-from-checkpoint`）: `.claude/adjutant-checkpoint.md` から新しい会話を始めます（CLI は `adj work --worktree <wt> --from-checkpoint`）。

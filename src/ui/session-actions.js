@@ -133,6 +133,18 @@ function hubHandOverButtonOf(h) {
   return { act: 'hub-hand-over', icon: 'move_up', label: HAND_OVER_LABEL, title: why || HAND_OVER_TITLE, disabled: !!why || sessBusy.has(handOverBusyKey(h)) };
 }
 
+/* The hub's 「引き継いでリセット」 button when its context is at CONTEXT_WARN_PERCENT or more and no request is waiting, or null.
+   `onlyReady` drops a disabled button (the heading and the row tooltip only suggest what can be run now).
+   `keepBusy` keeps an otherwise-ready button while its request is in flight so a poll does not make it vanish before turning into the pill. */
+function hubHandOverSuggestOf(h, s, { onlyReady = false, keepBusy = false } = {}) {
+  const percent = s?.present ? s.agentSession?.contextPercent : null;
+  if (percent == null || !(percent >= CONTEXT_WARN_PERCENT) || h?.handOver?.pending) return null;
+  const button = hubHandOverButtonOf(h);
+  if (!button) return null;
+  if (onlyReady && button.disabled && !(keepBusy && !hubHandOverWhy(h))) return null;
+  return button;
+}
+
 /* The same for a hub's session, shared by the actions menu and the bar above its terminal. */
 function hubHandOverButton(s) {
   return hubHandOverButtonOf(s.kind === 'hub' && (state.hubs || []).find(x => x.id === s.id));
