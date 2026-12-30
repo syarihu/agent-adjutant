@@ -97,6 +97,7 @@ function rerenderTaskDetailLiveDiff(originKey) {
 async function loadTaskDetailFileDiff(info, path, scope) {
   const originKey = info.key;
   const diff = ensureTaskDetailDiff(originKey);
+  const reloadSeq = diff.reqSeq;
   const ck = taskDetailDiffCacheKey(path, scope);
   const seq = (diff.fileSeqs.get(ck) || 0) + 1;
   diff.fileSeqs.set(ck, seq);
@@ -106,11 +107,11 @@ async function loadTaskDetailFileDiff(info, path, scope) {
   try {
     const data = await boardApi(baseOf(info.task), `/api/tasks/${encodeURIComponent(info.id)}/diff${query}`);
     if (!dialogStack.isOpen() || taskDetail?.key !== originKey || taskDetailDiff !== diff) return;
-    if (diff.fileSeqs.get(ck) !== seq) return;
+    if (diff.reqSeq !== reloadSeq || diff.fileSeqs.get(ck) !== seq) return;
     diff.files.set(ck, { status: 'ok', data, error: null });
   } catch (err) {
     if (!dialogStack.isOpen() || taskDetail?.key !== originKey || taskDetailDiff !== diff) return;
-    if (diff.fileSeqs.get(ck) !== seq) return;
+    if (diff.reqSeq !== reloadSeq || diff.fileSeqs.get(ck) !== seq) return;
     diff.files.set(ck, { status: 'error', data: null, error: err?.message || String(err) });
   }
   rerenderTaskDetailLiveDiff(originKey);
@@ -128,7 +129,6 @@ async function loadTaskDetailDiff(info, { force = false } = {}) {
     diff.open.clear();
     diff.files.clear();
     diff.scopes.clear();
-    diff.fileSeqs.clear();
   }
   rerenderTaskDetailLiveDiff(originKey);
   try {

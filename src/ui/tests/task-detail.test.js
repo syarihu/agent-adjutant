@@ -330,3 +330,59 @@ test('renderLiveDiff treats +++ and --- inside hunks as add/del rather than head
   assert.ok(h.includes('<div class="d">---old comment</div>'));
   assert.ok(h.includes('<div class="a">+++new comment</div>'));
 });
+
+test('stale file diff arriving after reload does not overwrite the newer diff', async () => {
+  const viewSrc = read('task-detail-view.js');
+  const pending = [];
+  const rctx = vm.createContext({
+    Map, Set, Date, Math, Object, Array, String, Number, Boolean, Promise, JSON, encodeURIComponent,
+    CSS: { escape: s => s },
+    document: { activeElement: null },
+    dialogStack: { isOpen: () => true },
+    taskDetailLayer: () => null,
+    tocRedraw: () => {},
+    taskDetailParts: () => ({ head: '', body: '' }),
+    taskLiveDiffHtml: () => '',
+    baseOf: () => '',
+    tdDiffIsGenerated: () => false,
+    TD_DIFF_AUTO_OPEN_MAX_FILES: 8,
+    TD_DIFF_AUTO_OPEN_MAX_LINES: 400,
+    boardApi: (_base, url) => new Promise(resolve => pending.push({ url, resolve })),
+  });
+  vm.runInContext([
+    'let taskDetail = { key: "detail:b/t1", id: "t1", task: { id: "t1" }, pick: {} };',
+    'let taskDetailDiff = null;',
+    cut(viewSrc, /^function ensureTaskDetailDiff\(key\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^function taskDetailDiffCacheKey\(path, scope\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^function taskDetailDiffDefaultScope\(file, activeScope = ''\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^function rerenderTaskDetailLiveDiff\(originKey\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^async function loadTaskDetailFileDiff\(info, path, scope\) \{[\s\S]*?\n\}/m),
+    cut(viewSrc, /^async function loadTaskDetailDiff\(info, \{ force = false \} = \{\}\) \{[\s\S]*?\n\}/m),
+    'globalThis._run = { loadTaskDetailDiff, loadTaskDetailFileDiff, getDiff: () => taskDetailDiff, getInfo: () => taskDetail };',
+  ].join('\n'), rctx, { filename: 'task-detail-view.js' });
+
+  const info = rctx._run.getInfo();
+  // Start initial file fetch (generation 1, in flight).
+  const oldFetch = rctx._run.loadTaskDetailFileDiff(info, 'a.txt', 'uncommitted');
+  // User clicks reload (generation 2).
+  const reloadPromise = rctx._run.loadTaskDetailDiff(info, { force: true });
+  const summaryReq = pending.find(p => p.url === '/api/tasks/t1/diff');
+  summaryReq.resolve({
+    source: 'worktree',
+    totalAdd: 1,
+    totalDel: 0,
+    files: [{ path: 'a.txt', status: 'modified', scope: 'uncommitted', binary: false, conflicted: false }],
+  });
+  await reloadPromise;
+  const fileReqs = pending.filter(p => p.url.includes('?path=a.txt'));
+  assert.equal(fileReqs.length, 2);
+  // Newer response arrives first.
+  fileReqs[1].resolve({ patch: '+NEW' });
+  await Promise.resolve();
+  // Older response arrives afterwards and must be ignored.
+  fileReqs[0].resolve({ patch: '+OLD' });
+  await oldFetch;
+
+  const got = rctx._run.getDiff().files.get('a.txt\u0000uncommitted');
+  assert.equal(got.data.patch, '+NEW');
+});
