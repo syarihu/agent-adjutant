@@ -187,11 +187,67 @@ fn rejects_bad_id_and_returns_empty_for_other_agents_or_missing_logs() {
     assert_eq!(session_skills(&root, "missing").unwrap(), vec![]);
 }
 
+fn write_large_transcript(path: &Path, head: &serde_json::Value, tail: &serde_json::Value) {
+    let mut file = fs::File::create(path).unwrap();
+    writeln!(file, "{}", serde_json::to_string(head).unwrap()).unwrap();
+    let filler = format!(
+        "{{\"type\":\"progress\",\"text\":\"{}\"}}\n",
+        "x".repeat(1024)
+    );
+    for _ in 0..17_000 {
+        file.write_all(filler.as_bytes()).unwrap();
+    }
+    writeln!(file, "{}", serde_json::to_string(tail).unwrap()).unwrap();
+}
+
 #[test]
 fn scans_head_and_tail_of_large_transcript() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("large.jsonl");
-    let mut file = fs::File::create(&path).unwrap();
+    let initial = json!({
+        "type": "attachment",
+        "attachment": {
+            "type": "skill_listing",
+            "isInitial": true,
+            "names": ["head-skill", "shared-skill"],
+            "content": "- head-skill: Found in the head slice.\n- shared-skill: Head version."
+        }
+    });
+    let tail = json!({
+        "type": "attachment",
+        "attachment": {
+            "type": "skill_listing",
+            "isInitial": false,
+            "names": ["shared-skill", "tail-skill"],
+            "content": "- shared-skill: Tail version.\n- tail-skill: Found in the tail slice."
+        }
+    });
+    write_large_transcript(&path, &initial, &tail);
+
+    let skills = read_skills_from_transcript_until(&path, None);
+    assert_eq!(
+        skills,
+        vec![
+            SkillEntry {
+                name: "head-skill".to_string(),
+                description: "Found in the head slice.".to_string(),
+            },
+            SkillEntry {
+                name: "shared-skill".to_string(),
+                description: "Tail version.".to_string(),
+            },
+            SkillEntry {
+                name: "tail-skill".to_string(),
+                description: "Found in the tail slice.".to_string(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn tail_initial_listing_replaces_head_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("large-reset.jsonl");
     let initial = json!({
         "type": "attachment",
         "attachment": {
@@ -201,38 +257,57 @@ fn scans_head_and_tail_of_large_transcript() {
             "content": "- head-skill: Found in the head slice."
         }
     });
-    writeln!(file, "{}", serde_json::to_string(&initial).unwrap()).unwrap();
-    let filler = format!(
-        "{{\"type\":\"progress\",\"text\":\"{}\"}}\n",
-        "x".repeat(1024)
-    );
-    for _ in 0..17_000 {
-        file.write_all(filler.as_bytes()).unwrap();
-    }
     let tail = json!({
         "type": "attachment",
         "attachment": {
             "type": "skill_listing",
-            "isInitial": false,
+            "isInitial": true,
             "names": ["tail-skill"],
-            "content": "- tail-skill: Found in the tail slice."
+            "content": "- tail-skill: Fresh listing in the tail slice."
         }
     });
-    writeln!(file, "{}", serde_json::to_string(&tail).unwrap()).unwrap();
-    drop(file);
+    write_large_transcript(&path, &initial, &tail);
 
-    let skills = read_skills_from_transcript(&path);
+    let skills = read_skills_from_transcript_until(&path, None);
     assert_eq!(
         skills,
-        vec![
-            SkillEntry {
-                name: "head-skill".to_string(),
-                description: "Found in the head slice.".to_string(),
-            },
-            SkillEntry {
-                name: "tail-skill".to_string(),
-                description: "Found in the tail slice.".to_string(),
-            },
-        ]
+        vec![SkillEntry {
+            name: "tail-skill".to_string(),
+            description: "Fresh listing in the tail slice.".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn stops_immediately_when_deadline_has_passed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let small_path = tmp.path().join("small.jsonl");
+    let listing = json!({
+        "type": "attachment",
+        "attachment": {
+            "type": "skill_listing",
+            "isInitial": true,
+            "names": ["alpha"],
+            "content": "- alpha: Should not be scanned."
+        }
+    });
+    fs::write(
+        &small_path,
+        format!("{}\n", serde_json::to_string(&listing).unwrap()),
+    )
+    .unwrap();
+    let expired = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+    assert_eq!(
+        read_skills_from_transcript_until(&small_path, Some(expired)),
+        vec![]
+    );
+
+    let large_path = tmp.path().join("large-expired.jsonl");
+    write_large_transcript(&large_path, &listing, &listing);
+    assert_eq!(
+        read_skills_from_transcript_until(&large_path, Some(expired)),
+        vec![]
     );
 }
