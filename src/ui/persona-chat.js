@@ -502,6 +502,53 @@ function personaChatUserAvatarHtml(me = null) {
 /* Collapses whitespace in a tool summary so it fits cleanly on one line. */
 const personaChatToolSummary = text => String(text ?? '').replace(/\s+/g, ' ').trim() || 'ツール実行';
 
+/* Data attributes on a rendered chat row so the view can measure which entries were actually visible in the viewport. */
+function personaChatSeenAttrs(item) {
+  if (!item) return '';
+  if (item.type === 'exchange' && item.x && Number.isFinite(item.x.seq)) {
+    const at = Number.isFinite(item.x.at) ? ` data-pc-seen-at="${item.x.at}"` : '';
+    return ` data-pc-seen-ex="${item.x.seq}"${at}`;
+  }
+  if (item.type === 'tools' && Array.isArray(item.entries) && item.entries.length) {
+    const last = item.entries[item.entries.length - 1];
+    if (last && !last.pending && Number.isFinite(last.seq)) {
+      const atVal = last.orderAt ?? last.at;
+      const at = Number.isFinite(atVal) ? ` data-pc-seen-at="${atVal}"` : '';
+      return ` data-pc-seen-talk="${last.seq}"${at}`;
+    }
+    return '';
+  }
+  const e = item.entry;
+  if (e && !item.pending && !e.pending && Number.isFinite(e.seq)) {
+    const atVal = e.orderAt ?? e.at;
+    const at = Number.isFinite(atVal) ? ` data-pc-seen-at="${atVal}"` : '';
+    return ` data-pc-seen-talk="${e.seq}"${at}`;
+  }
+  return '';
+}
+
+/* First unseen entry key `{ kind: 'talk' | 'exchange', seq }` in a merged timeline, or null when nothing is unseen or no cursor exists. */
+function personaChatFirstUnreadKey(combined, cursor, talkId) {
+  if (!cursor || typeof cursor !== 'object' || typeof workChatEntryUnseen !== 'function') return null;
+  for (const e of combined || []) {
+    if (!workChatEntryUnseen(e, cursor, talkId)) continue;
+    if (e.kind === 'exchange' && e.x && Number.isFinite(e.x.seq)) return { kind: 'exchange', seq: e.x.seq };
+    if (Number.isFinite(e.seq)) return { kind: 'talk', seq: e.seq };
+  }
+  return null;
+}
+
+/* Whether a display item contains the target `unreadLine` marker. */
+function personaChatUnreadMatch(item, unreadLine) {
+  if (!unreadLine || !item) return false;
+  if (unreadLine.kind === 'exchange') return item.type === 'exchange' && item.x?.seq === unreadLine.seq;
+  if (item.type === 'tools') return Array.isArray(item.entries) && item.entries.some(e => e && !e.pending && e.seq === unreadLine.seq);
+  if (item.type === 'message' || item.type === 'notice') return !item.pending && item.entry?.seq === unreadLine.seq;
+  return false;
+}
+
+const personaChatUnreadLineHtml = () => '<div class="pc-unread" role="separator" data-pc-unread><span>ここから未読</span></div>';
+
 /* Markup for a folded tool run (compact system line indented to the text column, without avatar or speaker name).
    A single tool renders as one line; two or more render as a button with `aria-expanded` and a list of every summary. */
 function personaChatToolsHtml(item, { open = false } = {}) {
@@ -511,12 +558,13 @@ function personaChatToolsHtml(item, { open = false } = {}) {
   const failedBadge = hasFailed
     ? `<span class="pc-failed">${item.failedCount > 1 ? `失敗 ${item.failedCount} 件` : '失敗'}</span>`
     : '';
+  const seenAttrs = personaChatSeenAttrs(item);
 
   // A failed run takes the failure's colour alone.
   const stateCls = hasFailed ? ' pc-tools-failed' : ' pc-tone-tool';
 
   if (count === 1) {
-    return `<div class="pc-row pc-tools${stateCls}">`
+    return `<div class="pc-row pc-tools${stateCls}"${seenAttrs}>`
       + `<div class="pc-tools-line" title="${esc(latest)}">`
       + '<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">build</span>'
       + `${failedBadge}<span class="pc-tool-text">${esc(latest)}</span>`
@@ -530,7 +578,7 @@ function personaChatToolsHtml(item, { open = false } = {}) {
       + `${failed ? '<span class="pc-failed">失敗</span>' : ''}<span class="pc-tool-item-text">${esc(line)}</span></li>`;
   }).join('');
 
-  return `<div class="pc-row pc-tools${stateCls}">`
+  return `<div class="pc-row pc-tools${stateCls}"${seenAttrs}>`
     + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(latest)}">`
     + '<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">build</span>'
     + `<span class="pc-tool-count">ツール ${count} 件</span>${failedBadge}`
@@ -551,7 +599,7 @@ function personaChatNoticeLineHtml(item, { open = false } = {}) {
   const detail = item.detail || '';
   const tip = detail || label;
   const toneCls = item.tone === 'task' ? ' pc-tone-task' : item.tone === 'agent' ? ' pc-tone-agent' : '';
-  return `<div class="pc-row pc-tools pc-notice-row${failed ? ' pc-tools-failed' : toneCls}">`
+  return `<div class="pc-row pc-tools pc-notice-row${failed ? ' pc-tools-failed' : toneCls}"${personaChatSeenAttrs(item)}>`
     + `<button type="button" class="pc-tools-btn" data-pc-tools="${esc(item.key)}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(tip)}">`
     + `<span class="material-symbols-outlined pc-tool-ico" aria-hidden="true">${esc(icon)}</span>`
     + `<span class="pc-tool-count">${esc(label)}</span>`
@@ -596,9 +644,10 @@ function personaChatMessageHtml(item, { persona, token = '', me = null, pins = n
   const rowCls = `pc-row pc-msg ${item.grouped ? 'pc-msg-cont' : 'pc-msg-head'} ${isUser ? 'pc-user' : 'pc-agent'}`
     + `${item.pending ? ' pc-pending' : ''}${failed ? ' pc-failed-row' : ''}`;
 
+  const seenAttrs = personaChatSeenAttrs(item);
   if (!item.grouped) {
     const avatar = isUser ? personaChatUserAvatarHtml(me) : personaChatAgentAvatarHtml(persona, token, 32);
-    return `<div class="${rowCls}">`
+    return `<div class="${rowCls}"${seenAttrs}>`
       + `<div class="pc-ava${isUser ? ' pc-ava-user' : ''}">${avatar}</div>`
       + '<div class="pc-col">'
       + `<div class="pc-meta"><span class="pc-author">${esc(name)}</span>`
@@ -608,7 +657,7 @@ function personaChatMessageHtml(item, { persona, token = '', me = null, pins = n
       + '</div>';
   }
 
-  return `<div class="${rowCls}">`
+  return `<div class="${rowCls}"${seenAttrs}>`
     + `<div class="pc-gutter">${item.time ? `<time class="pc-time pc-time-hover">${esc(item.time)}</time>` : ''}</div>`
     + '<div class="pc-col">'
     + `${failed ? '<div class="pc-failed-head"><span class="pc-failed">失敗</span></div>' : ''}`
@@ -704,7 +753,7 @@ function personaChatExchangeHtml(item, { exchange = null, token = '' } = {}) {
   const x = item.x;
   const { from, to } = personaChatExchangeSides(x, exchange);
   const line = String(x.line ?? '').trim();
-  return `<div class="pc-row pc-msg pc-msg-head pc-exchange ${x.dir === 'toWorker' ? 'pc-x-to-worker' : 'pc-x-to-hub'}">`
+  return `<div class="pc-row pc-msg pc-msg-head pc-exchange ${x.dir === 'toWorker' ? 'pc-x-to-worker' : 'pc-x-to-hub'}"${personaChatSeenAttrs(item)}>`
     + `<div class="pc-ava">${personaChatAgentAvatarHtml(from.card, token, 32)}</div>`
     + '<div class="pc-col">'
     + `<div class="pc-meta"><span class="pc-author">${esc(from.name)}</span>`
@@ -774,10 +823,12 @@ function personaChatListHtml({
   gapSec = PC_GAP_SEC,
   exchange = null,
   sentAt = new Map(),
+  unreadLine = null,
 } = {}) {
   const combined = personaChatMergeTimeline(personaChatPlaceSent(entries, pending, sentAt), exchange?.entries);
   const items = personaChatItems(combined, { gapSec });
   const parts = [];
+  let unreadDrawn = false;
 
   if (!items.length) {
     if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
@@ -785,6 +836,10 @@ function personaChatListHtml({
     else parts.push('<p class="pc-state-note">まだ会話がありません</p>');
   } else {
     for (const item of items) {
+      if (!unreadDrawn && unreadLine && personaChatUnreadMatch(item, unreadLine)) {
+        parts.push(personaChatUnreadLineHtml());
+        unreadDrawn = true;
+      }
       if (item.type === 'day') {
         parts.push(`<div class="pc-day" role="separator"><span>${esc(item.label)}</span></div>`);
       } else if (item.type === 'head') {

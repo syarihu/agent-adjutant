@@ -680,16 +680,16 @@ test('a parent heading draws the title state of the hub that gave it its title, 
   ctx.boards = [];
 });
 
-test('a hub row in 新着 has 既読 as well as the wake button, both beside the row', () => {
+test('a hub row in 新着 has only the wake button beside the row (no per-row 既読 button)', () => {
   const rest = outsideRow(itemHtml(hubItem({ unseen: 1 }, { cls: 'new' }), 'tree'));
-  assert.ok(rest.includes('data-wk-read="b-own/hub:own"') && rest.includes('data-wk-wake="b-own/hub:own"'));
-  assert.ok(!outsideRow(itemHtml(hubItem({ unseen: 1 }), 'tree')).includes('data-wk-read'));
+  assert.ok(!rest.includes('data-wk-read') && rest.includes('data-wk-wake="b-own/hub:own"'));
 });
 
-test('a task row is a bare row button unless it is new, and then has 既読 beside it, wherever it sits', () => {
+test('a task row has no per-row 既読 button even when it is new', () => {
   const task = { key: 'b/t1', id: 'b/t1', st: 'working', s: { present: true }, data: { now: 1 }, task: { id: 't1' } };
   assert.ok(itemHtml(task, 'tree').startsWith('<button type="button" class="wk-row'));
-  assert.ok(itemHtml({ ...task, cls: 'new' }, 'tree').startsWith('<div class="wk-band-row" '));
+  const fresh = itemHtml({ ...task, cls: 'new' }, 'tree');
+  assert.ok(fresh.startsWith('<div class="wk-band-row" ') && !fresh.includes('data-wk-read'));
 });
 
 test('a new row has the unread dot inside its row button, and a row that is not new has none', () => {
@@ -960,7 +960,9 @@ test('what the list as shown counts and reads is the selected organisation\'s (a
   const entry = (id, nwo) => [id, { cls: 'new', entry: { id, nwo } }];
   const judged = new Map([entry('a1', 'acme/x'), entry('a2', 'acme/y'), entry('b1', 'beta/z'), ['d', { cls: null, entry: { id: 'd', nwo: 'acme/x' } }]]);
   const writes = [];
-  const vars = { work: { doc: {} }, workJudge: () => judged, workServerNow: () => 5, workWriteMarks: (nwo, patches) => writes.push([nwo, patches.map(p => p[0])]),
+  const vars = { work: { doc: {} }, workJudge: () => judged, workServerNow: () => 5,
+    workWriteMarks: (nwo, patches) => writes.push([nwo, patches.map(p => p[0])]),
+    workWriteChatSeen: () => {},
     orgScope: () => ({ current: 'acme', known: new Set(['acme', 'beta']) }), orgInScope: (sc, nwo) => nwo.split('/')[0] === sc.current, workRepoChoice: () => '' };
   Object.assign(ctx, vars);
   assert.strictEqual(run('workNewShown()'), 2);
@@ -1204,7 +1206,7 @@ function lastWorld(over = {}) {
   const c = vm.createContext({
     ORG_NONE_KEY: '-', localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, v); } },
     view: 'work', nav: { board: 'b-1', task: '41' }, pendingGate: null, pendingTask: null,
-    isPrRef: x => String(x).startsWith('pr:'), isGateRef: x => String(x).startsWith('gate:'), isParentRef: x => String(x).startsWith('parent:'), parentKeyOfRef: x => x.slice(7),
+    isPrRef: x => String(x).startsWith('pr:'), isGateRef: x => String(x).startsWith('gate:'), isParentRef: x => String(x).startsWith('parent:'), parentKeyOfRef: x => x.slice(7), PARENT_REF: 'parent:',
     orgOf: nwo => (String(nwo).includes('/') ? String(nwo).split('/')[0].toLowerCase() : ''), currentOrg: () => 'acme', orgScope: () => ({}), workRepoChoice: () => '',
     workInShown: () => true, workParentOf: key => (key === '#2' ? { key, repo: { nwo: 'acme/a' } } : null), workParentBoard: () => 'b-p',
     workSelected: () => ({ repo: { nwo: 'Acme/a' } }),

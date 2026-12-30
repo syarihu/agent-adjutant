@@ -13,7 +13,9 @@ for (const file of ['util.js', 'my-work-seen.js']) {
 // Objects made inside the context have another Object.prototype: compare them as data.
 const plain = x => JSON.parse(JSON.stringify(x));
 const { workEntries, workItems, workActedAt, workSeenClass, workClassOf, workParkedText, workLiveItems,
-  workParseMarks, workMarkMerge, workPruneMarks, workParkPatches, workNextNew } = ctx;
+  workParseMarks, workMarkMerge, workPruneMarks, workParkPatches, workNextNew,
+  workParseChatSeen, workChatSeenMerge, workPruneChatSeen, workChatEntryUnseen, workChatCursorOf,
+  workNonChatReady } = ctx;
 
 const stamp = secs => {
   const d = new Date(secs * 1000);
@@ -359,4 +361,110 @@ test('a gate whose task the board does not list gets no row keyed by that task, 
   // A turn that has its task is still keyed by it.
   const listed = one({ turns: [{ board: SLUG, task: task('1'), gates: [{ ...g, task: '1' }] }] });
   assert.ok(listed.some(x => x.id === `${SLUG}/1`));
+});
+
+test('chat seen cursors parse only valid finite fields and ignore __proto__', () => {
+  assert.deepEqual(plain(workParseChatSeen('nope')), {});
+  assert.deepEqual(plain(workParseChatSeen('[]')), {});
+  const parsed = workParseChatSeen(JSON.stringify({
+    __proto__: { at: 1 },
+    a: { at: T0, talkId: 't1', seq: 5, exAt: T0 + 1, exSeq: 2, junk: true },
+    b: { at: 'bad', talkId: '', seq: -1, exAt: NaN, exSeq: 'x' },
+  }));
+  assert.deepEqual(plain(parsed), { a: { at: T0, talkId: 't1', seq: 5, exAt: T0 + 1, exSeq: 2 } });
+  assert.equal(({}).at, undefined);
+});
+
+test('chat seen cursor merges monotonically and handles talkId changes by timestamp', () => {
+  let m = {};
+  m = workChatSeenMerge(m, 'a', { at: T0 + 10, talkId: 't1', seq: 5, exAt: T0 + 10, exSeq: 2 });
+  // Older write from another tab does not roll back seq or exchange.
+  m = workChatSeenMerge(m, 'a', { at: T0 + 5, talkId: 't1', seq: 2, exAt: T0 + 9, exSeq: 99 });
+  assert.deepEqual(plain(m.a), { at: T0 + 10, talkId: 't1', seq: 5, exAt: T0 + 10, exSeq: 2 });
+  // Same-second exchange advances when exSeq is higher.
+  m = workChatSeenMerge(m, 'a', { exAt: T0 + 10, exSeq: 4 });
+  assert.equal(m.a.exSeq, 4);
+  // Newer conversation (seq reset) replaces talkId/seq only when timestamp is newer.
+  m = workChatSeenMerge(m, 'a', { at: T0 + 8, talkId: 't2', seq: 1 });
+  assert.equal(m.a.talkId, 't1');
+  m = workChatSeenMerge(m, 'a', { at: T0 + 20, talkId: 't2', seq: 1 });
+  assert.deepEqual(plain(m.a), { at: T0 + 20, talkId: 't2', seq: 1, exAt: T0 + 10, exSeq: 4 });
+  // An at-only advance (e.g. mark all read) clears stale talkId/seq so pre-read messages stay read.
+  m = workChatSeenMerge(m, 'a', { at: T0 + 50, exAt: T0 + 50 });
+  assert.deepEqual(plain(m.a), { at: T0 + 50, exAt: T0 + 50 });
+  assert.equal(workChatEntryUnseen({ seq: 2, at: T0 + 40, kind: 'reply', text: 'old' }, m.a, 't2'), false);
+  assert.equal(workChatEntryUnseen({ seq: 3, at: T0 + 60, kind: 'reply', text: 'new' }, m.a, 't2'), true);
+});
+
+test('chat seen cursor pruning keeps live and recent entries and drops stale ones', () => {
+  const now = T0 + 100 * 86400;
+  const map = {
+    live: { at: 1 },
+    recent: { exAt: now - 86400 },
+    old: { at: now - 10 * 86400 },
+  };
+  assert.deepEqual(Object.keys(plain(workPruneChatSeen(map, new Set(['live']), now))).sort(), ['live', 'recent']);
+});
+
+test('workChatEntryUnseen returns false with no cursor, checks seq within same talkId, falls back to time across resets and exchange', () => {
+  const talk = { seq: 5, at: T0 + 10, kind: 'reply', text: 'hi' };
+  const pending = { seq: 9, at: T0 + 99, kind: 'prompt', text: 'send', pending: true };
+  // First visit: no cursor saved -> nothing counts as unseen.
+  assert.equal(workChatEntryUnseen(talk, null, 't1'), false);
+  assert.equal(workChatEntryUnseen(pending, { at: T0, talkId: 't1', seq: 1 }, 't1'), false);
+  // Same talkId compares seq even when timestamps are equal.
+  assert.equal(workChatEntryUnseen(talk, { at: T0 + 10, talkId: 't1', seq: 4 }, 't1'), true);
+  assert.equal(workChatEntryUnseen(talk, { at: T0 + 10, talkId: 't1', seq: 5 }, 't1'), false);
+  // Different talkId falls back to timestamp.
+  assert.equal(workChatEntryUnseen(talk, { at: T0 + 9, talkId: 'old', seq: 99 }, 't1'), true);
+  assert.equal(workChatEntryUnseen(talk, { at: T0 + 10, talkId: 'old', seq: 1 }, 't1'), false);
+  // Exchange uses (exAt, exSeq) when present, else falls back to at.
+  const ex = { kind: 'exchange', at: T0 + 10, x: { seq: 3, at: T0 + 10 } };
+  assert.equal(workChatEntryUnseen(ex, { exAt: T0 + 10, exSeq: 2 }, 't1'), true);
+  assert.equal(workChatEntryUnseen(ex, { exAt: T0 + 10, exSeq: 3 }, 't1'), false);
+  assert.equal(workChatEntryUnseen(ex, { at: T0 + 9 }, 't1'), true);
+  assert.equal(workChatEntryUnseen(ex, { at: T0 + 10 }, 't1'), false);
+});
+
+test('workChatCursorOf builds the highest seen cursor from talk and exchange entries', () => {
+  const entries = [
+    { seq: 1, at: T0 + 5, kind: 'prompt', text: 'a' },
+    { seq: 4, at: T0 + 12, kind: 'reply', text: 'b' },
+    { seq: 99, at: T0 + 99, kind: 'prompt', text: 'pending', pending: true },
+  ];
+  const ex = [
+    { seq: 2, at: T0 + 15 },
+    { seq: 5, at: T0 + 15 },
+    { seq: 1, at: T0 + 8 },
+  ];
+  assert.deepEqual(plain(workChatCursorOf(entries, ex, 't1', T0 + 1)), {
+    at: T0 + 12,
+    talkId: 't1',
+    seq: 4,
+    exAt: T0 + 15,
+    exSeq: 5,
+  });
+});
+
+test('workNonChatReady waits for board state and chat mount on live sessions, but allows session-less, stopped, or terminal views', () => {
+  const base = {
+    workDoc: true, stateLoaded: true, hasRow: true, hasSession: true, sessionPresent: true,
+    hasOwn: true, termMounted: true, chatPossible: false, chatMode: '', narrowDragging: false,
+  };
+  // Waiting on another board's state or while dragging in detail: never ready.
+  assert.equal(workNonChatReady({ ...base, stateLoaded: false }), false);
+  assert.equal(workNonChatReady({ ...base, narrowDragging: true }), false);
+  assert.equal(workNonChatReady({ ...base, chatMode: 'chat' }), false);
+  assert.equal(workNonChatReady({ ...base, hasRow: false }), false);
+  // Session-less row or stopped/ended session: ready immediately (does not stay unread forever).
+  assert.equal(workNonChatReady({ ...base, stateLoaded: false, hasSession: false, sessionPresent: false, hasOwn: false, termMounted: false }), true);
+  assert.equal(workNonChatReady({ ...base, stateLoaded: false, sessionPresent: false, hasOwn: false, termMounted: false }), true);
+  // Live session on another board where chat could open: waits for chat mount or explicit terminal switch.
+  assert.equal(workNonChatReady({ ...base, chatPossible: true, termMounted: false }), false);
+  assert.equal(workNonChatReady({ ...base, chatPossible: true, termMounted: true, chatMode: '' }), false);
+  assert.equal(workNonChatReady({ ...base, chatPossible: true, termMounted: true, chatMode: 'term' }), true);
+  // Live non-chat session: waits until terminal is mounted (or board cannot see own session).
+  assert.equal(workNonChatReady({ ...base, chatPossible: false, termMounted: false }), false);
+  assert.equal(workNonChatReady({ ...base, chatPossible: false, termMounted: true }), true);
+  assert.equal(workNonChatReady({ ...base, hasOwn: false, termMounted: false }), true);
 });

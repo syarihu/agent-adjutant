@@ -63,15 +63,22 @@ function pcEl() {
   return el;
 }
 
+/* Whether the selected row could open in chat mode once state and terminal attach (pref on, persona has name and character). */
+function personaChatCouldOpen(sel) {
+  if (!prefs.personaChat) return false;
+  const persona = sel?.row?.persona || sel?.persona || null;
+  if (!personaName(persona)) return false;
+  return Boolean(personaCharacterOf(persona, work.doc?.personaCharacters));
+}
+
 /* Whether the chat view is available for `(sel, s)` right now: pref on, persona has name and character, terminal mounted and session present. */
 function pcAvailability(sel, s) {
-  if (!prefs.personaChat) return null;
+  if (!personaChatCouldOpen(sel)) return null;
   const persona = sel?.row?.persona || sel?.persona || null;
   const name = personaName(persona);
-  if (!name || !workTerm.term || !workTerm.sessionId || !s?.present) return null;
+  if (!workTerm.term || !workTerm.sessionId || !s?.present) return null;
   // Only the work document's map, the one the selection's persona came from (persona.js: another document's copy can be stale).
   const character = personaCharacterOf(persona, work.doc?.personaCharacters);
-  if (!character) return null;
   return { persona, name, character };
 }
 
@@ -88,7 +95,10 @@ function pcSetInert(on) {
 function pcKeepBottomOnResize() {
   if (!pcShell?.stickBottom || pcShell.pop) return;
   const list = pcEl()?.querySelector('.pc-list');
-  if (list) list.scrollTop = list.scrollHeight;
+  if (list) {
+    list.scrollTop = list.scrollHeight;
+    pcShell.autoTop = list.scrollTop;
+  }
 }
 
 /* Keeps the chat header clear of `#wk-term-ask` when questions slide down over the stage. Never resizes `#wk-term-host`. */
@@ -216,6 +226,7 @@ function pcFetch(key, sessionId, after) {
         const latestHeld = pcCacheGet(key);
         pcCachePut(key, personaChatMergeError(latestHeld, '時間内に応答がありませんでした'));
         if (pcShell && pcShell.key === key) {
+          pcShell.visitFetchFailed = true;
           pcRenderList();
           pcSchedulePoll(pcPollGen);
         }
@@ -264,6 +275,8 @@ function pcFetch(key, sessionId, after) {
       pcFetch(key, sessionId, 0);
       return;
     }
+    pcShell.visitTalkFresh = true;
+    pcShell.visitFetchFailed = false;
     const grew = merged.state.last > prevLast || merged.state.entries.length > prevLen;
     const hasNewReply = wasLoaded && !merged.reset && !sessionReset
       && merged.state.entries.some(e => e.seq > prevLast && e.kind === 'reply');
@@ -281,6 +294,7 @@ function pcFetch(key, sessionId, after) {
       : (err?.message || String(err));
     pcCachePut(key, personaChatMergeError(latestHeld, msg));
     if (!pcShell || pcShell.key !== key) return;
+    pcShell.visitFetchFailed = true;
     pcRenderList();
     pcSchedulePoll(pcPollGen);
   });
@@ -297,14 +311,18 @@ function pcExchangeFetch(key, sessionId, fromStart = false) {
   const after = held.loaded && !fromStart ? held.last : 0;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timeoutId = setTimeout(() => controller?.abort(), PC_FETCH_TIMEOUT_MS);
-  const settle = state => {
+  const settle = (state, failed = false) => {
     clearTimeout(timeoutId);
     pcExInFlight.delete(key);
     // A key evicted while the request was out keeps nothing.
     if (!pcCache.has(key)) return;
     const before = pcExchange.get(key) || personaExchangeEmptyHeld();
     pcExchange.set(key, state);
-    if (pcShell?.key === key) pcRenderList({ grew: state.last > before.last });
+    if (pcShell?.key === key) {
+      if (failed) pcShell.visitFetchFailed = true;
+      else pcShell.visitExFresh = true;
+      pcRenderList({ grew: state.last > before.last });
+    }
   };
   api(`/api/sessions/${enc(sessionId)}/exchange?after=${after}`, controller ? { signal: controller.signal } : {}).then(answer => {
     const merged = personaExchangeMerge(pcExchange.get(key), answer, after);
@@ -317,7 +335,7 @@ function pcExchangeFetch(key, sessionId, fromStart = false) {
     pcExchangeFetch(key, sessionId, true);
   }).catch(err => {
     const msg = err?.name === 'AbortError' ? '時間内に応答がありませんでした' : (err?.message || String(err));
-    settle({ ...((!fromStart && pcExchange.get(key)) || personaExchangeEmptyHeld()), error: msg });
+    settle({ ...((!fromStart && pcExchange.get(key)) || personaExchangeEmptyHeld()), error: msg }, true);
   });
 }
 
@@ -413,6 +431,8 @@ function personaChatClose() {
   pcUnmountShell();
   pcRedrawHead();
   pcSwitchMotion(false);
+  if (typeof work !== 'undefined') work.autoSeenKey = null;
+  if (typeof workMaybeMarkNonChatSeen === 'function') workMaybeMarkNonChatSeen();
   if (workTerm.ended == null) {
     if (isCoarsePointer()) wk('wk-term-host')?.focus({ preventScroll: true });
     else workTerm.term?.focus();
@@ -638,6 +658,14 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     { acked, onAck: (seq, placeAt) => { acked.add(seq); if (Number.isFinite(placeAt)) sentAt.set(seq, placeAt); } });
   if (activePending.length) pcPending.set(key, activePending); else pcPending.delete(key);
 
+  const exchange = pcExchange.get(key) || null;
+  const visitReady = pcShell.visitTalkFresh && pcShell.visitExFresh && !pcShell.visitFetchFailed;
+  if (!pcShell.unreadResolved && held.loaded && visitReady) {
+    pcShell.unreadResolved = true;
+    const combined = personaChatMergeTimeline(personaChatPlaceSent(held.entries, activePending, sentAt), exchange?.entries);
+    pcShell.unreadLine = personaChatFirstUnreadKey(combined, pcShell.visitBaseCursor, held.sessionId);
+  }
+
   const st = stateNow();
   const s = pcAvail.s;
   const thinking = !!s && restingState(s, st) === 'working' && sessionState(s, st) !== 'waiting';
@@ -653,26 +681,59 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     error: held.error,
     thinking,
     openTools: pcOpenTools.get(key) || new Set(),
-    exchange: pcExchange.get(key) || null,
+    exchange,
     sentAt,
+    unreadLine: pcShell.unreadLine,
   });
+
+  const scrollToUnreadOrBottom = () => {
+    const marker = pcShell.unreadLine ? list.querySelector('[data-pc-unread]') : null;
+    if (marker) {
+      const listRect = list.getBoundingClientRect();
+      const markRect = marker.getBoundingClientRect();
+      const offset = markRect.top - listRect.top + list.scrollTop - 24;
+      list.scrollTop = Math.max(0, offset);
+      pcShell.stickBottom = pcAtBottom(list);
+      pcShell.hasNew = !pcShell.stickBottom;
+    } else {
+      list.scrollTop = list.scrollHeight;
+      pcShell.stickBottom = true;
+      pcShell.hasNew = false;
+    }
+    pcShell.autoTop = list.scrollTop;
+    const jump = el.querySelector('[data-pc-jump]');
+    if (jump) jump.hidden = pcShell.stickBottom || !pcShell.hasNew;
+  };
 
   pcPinsSync();
   if (pcShell.listHtml === html) {
-    if (forceScroll) {
+    if (pcShell.unreadResolved && !pcShell.unreadScrolled) {
+      pcShell.unreadScrolled = true;
+      const userScrolled = pcShell.userScrolledWhileWaiting;
+      pcShell.userScrolledWhileWaiting = false;
+      if (userScrolled) {
+        pcShell.stickBottom = pcAtBottom(list);
+      } else {
+        scrollToUnreadOrBottom();
+      }
+    } else if (forceScroll) {
       list.scrollTop = list.scrollHeight;
+      pcShell.autoTop = list.scrollTop;
+      pcShell.userScrolledWhileWaiting = false;
       pcShell.stickBottom = true;
       pcShell.hasNew = false;
       const jump = el.querySelector('[data-pc-jump]');
       if (jump) jump.hidden = true;
     }
     pcPopSync();
+    pcRecordVisibleSeen();
     return;
   }
 
   const atBottom = pcAtBottom(list);
+  const initialScroll = pcShell.unreadResolved && !pcShell.unreadScrolled;
   // While a popover is open the list holds still, so the message it belongs to stays where it is being read.
-  const shouldStick = !preserveScroll && (forceScroll || (!pcShell.pop && (pcShell.stickBottom || atBottom)));
+  const shouldStick = !preserveScroll && !initialScroll && (forceScroll || (!pcShell.pop && (pcShell.stickBottom || atBottom)));
   const prevTop = list.scrollTop;
   const active = list.contains(document.activeElement) ? document.activeElement : null;
   const focusSel = active?.dataset?.pcPin != null ? `[data-pc-pin="${CSS.escape(active.dataset.pcPin)}"]`
@@ -683,8 +744,20 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   pcShell.listHtml = html;
   pcWatchMeAvatars(list);
 
-  if (shouldStick) {
+  if (initialScroll) {
+    pcShell.unreadScrolled = true;
+    const userScrolled = pcShell.userScrolledWhileWaiting;
+    pcShell.userScrolledWhileWaiting = false;
+    if (userScrolled) {
+      list.scrollTop = prevTop;
+      pcShell.stickBottom = pcAtBottom(list);
+    } else {
+      scrollToUnreadOrBottom();
+    }
+  } else if (shouldStick) {
     list.scrollTop = list.scrollHeight;
+    pcShell.autoTop = list.scrollTop;
+    if (forceScroll) pcShell.userScrolledWhileWaiting = false;
     pcShell.stickBottom = true;
     pcShell.hasNew = false;
   } else {
@@ -700,6 +773,55 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     list.querySelector(focusSel)?.focus({ preventScroll: true });
   }
   pcPopSync();
+  pcRecordVisibleSeen();
+}
+
+/* Record what the person can actually see in the open chat right now:
+   - At the bottom (and visible on screen): advance the chat-seen cursor to the end of the loaded log and mark the row read.
+   - Scrolled above the bottom: advance only the chat-seen cursor to the entries visible inside `.pc-list`; keep the row unread.
+   - Never changes `pcShell.unreadLine` during the visit. */
+function pcRecordVisibleSeen() {
+  if (!pcShell || !pcShell.unreadResolved || pcShell.visitFetchFailed) return;
+  if (typeof workSurfaceVisible !== 'function' || !workSurfaceVisible(pcEl())) return;
+  if (!work.open) return;
+  const list = pcEl()?.querySelector('.pc-list');
+  if (!list) return;
+  const held = pcCacheGet(pcShell.key);
+  if (!held.loaded) return;
+  const exchangeEntries = pcExchange.get(pcShell.key)?.entries || [];
+  if (pcAtBottom(list)) {
+    const hasTalkAt = held.entries.some(e => e && e.pending !== true && Number.isFinite(e.orderAt ?? e.at));
+    const fallbackAt = hasTalkAt ? null : workServerNow();
+    const patch = workChatCursorOf(held.entries, exchangeEntries, held.sessionId, fallbackAt);
+    if (Object.keys(patch).length && typeof workWriteChatSeen === 'function') {
+      workWriteChatSeen(work.open.nwo, [[work.open.id, patch]]);
+    }
+    if (typeof workMarkOpenRead === 'function') workMarkOpenRead();
+    return;
+  }
+  const listRect = list.getBoundingClientRect();
+  if (!listRect || listRect.height <= 0) return;
+  const visibleTalk = [];
+  const visibleEx = [];
+  for (const row of list.querySelectorAll('[data-pc-seen-talk], [data-pc-seen-ex]')) {
+    const r = row.getBoundingClientRect();
+    if (r.top >= listRect.bottom) break;
+    if (r.bottom <= listRect.top) continue;
+    const at = Number(row.dataset.pcSeenAt);
+    const hasAt = Number.isFinite(at);
+    if (row.dataset.pcSeenTalk != null) {
+      const seq = Number(row.dataset.pcSeenTalk);
+      if (Number.isFinite(seq)) visibleTalk.push({ seq, ...(hasAt ? { at } : {}) });
+    } else if (row.dataset.pcSeenEx != null) {
+      const seq = Number(row.dataset.pcSeenEx);
+      if (Number.isFinite(seq)) visibleEx.push({ seq, ...(hasAt ? { at } : {}) });
+    }
+  }
+  if (!visibleTalk.length && !visibleEx.length) return;
+  const patch = workChatCursorOf(visibleTalk, visibleEx, held.sessionId, null);
+  if (Object.keys(patch).length && typeof workWriteChatSeen === 'function') {
+    workWriteChatSeen(work.open.nwo, [[work.open.id, patch]]);
+  }
 }
 
 /* Synchronises the composer's disabled state and notice banner. Left untouched while a send is in flight (`workSending`).
@@ -902,6 +1024,15 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       suggestion: '',
       suggestionReq: 0,
       suggestionInFlight: false,
+      visitBaseCursor: typeof workChatSeenOfOpen === 'function' ? workChatSeenOfOpen() : null,
+      visitTalkFresh: false,
+      visitExFresh: false,
+      visitFetchFailed: false,
+      unreadResolved: false,
+      unreadLine: null,
+      unreadScrolled: false,
+      autoTop: null,
+      userScrolledWhileWaiting: false,
     };
     const body = el.querySelector('.pc-body');
     if (body && typeof ResizeObserver === 'function') {
@@ -1062,6 +1193,7 @@ const personaChatSendSafely = () => personaChatSend()
       pcShell.stickBottom = true;
       pcShell.hasNew = false;
       jump.hidden = true;
+      pcRecordVisibleSeen();
       return;
     }
     const pin = e.target.closest('[data-pc-pin]');
@@ -1123,12 +1255,17 @@ const personaChatSendSafely = () => personaChatSend()
     // A scroll never closes the popover: it follows its mention.
     pcPopPlace();
     const atBottom = pcAtBottom(e.target);
+    if (!pcShell.unreadResolved) {
+      if (atBottom) pcShell.userScrolledWhileWaiting = false;
+      else if (pcShell.autoTop != null && Math.abs(e.target.scrollTop - pcShell.autoTop) > 2) pcShell.userScrolledWhileWaiting = true;
+    }
     pcShell.stickBottom = atBottom;
     if (atBottom) {
       pcShell.hasNew = false;
       const jump = root.querySelector('[data-pc-jump]');
       if (jump) jump.hidden = true;
     }
+    pcRecordVisibleSeen();
   }, { capture: true, passive: true });
 
   document.addEventListener('visibilitychange', () => {

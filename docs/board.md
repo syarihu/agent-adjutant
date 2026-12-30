@@ -143,7 +143,7 @@ A 3-column operational view for active sessions, hubs, gates, and review request
 - 「依頼する」 sends a task to a hub (`Ctrl/⌘+Enter`) or saves it to Backlog, keeping unsent drafts.
 
 #### 新着 (New / Attention Required)
-Items appear in 新着 for newly opened gates, terminal permission prompts/questions, completed turns without an open gate, failed sessions, and PRs waiting on your attention. They clear when answered, typed into, or marked `done` / `done_all`.
+Items appear in 新着 (red dot, rail badge, and `Option+Shift+↑/↓`) for newly opened gates, terminal permission prompts/questions, completed turns without an open gate, failed sessions, and PRs waiting on your attention. Opening a session in chat draws a red unread line before the first unseen message and opens there (or at the bottom when nothing is unseen or on the first visit); seeing the end of the chat marks the row as read, while leaving halfway keeps it unread and advances the line for next time. Showing the terminal (or opening a session-less row) marks it as read while it is on screen. Drawing in a background tab, behind a dialog, in a hidden pane on a phone, or via automatic selection does not count as seen. Unanswered questions lose their red dot once seen, but stay as waiting in the list and in TODO. Rows have no per-row 既読 button; the 「新着をすべて既読にする」 (`done_all`) button remains.
 
 #### 離れていた間に (While You Were Away)
 Summarises phase transitions, opened gates, terminal questions, permission waits, and turn completions since you last viewed or interacted with a task.

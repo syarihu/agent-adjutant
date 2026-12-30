@@ -206,6 +206,17 @@ function drawWorkTerm() {
   if (revealed) workTerm.term?.fit();
   ownReadDialogFollow();
   workTermDialogsFollow();
+  work.termMeta = {
+    navKey: `${nav.board}/${nav.task}`,
+    stateLoaded: loaded,
+    hasRow: Boolean(sel),
+    hasSession: Boolean(ds),
+    sessionPresent: Boolean(s?.present),
+    hasOwn: Boolean(own),
+    termMounted: Boolean(workTerm.term && !closed),
+    chatPossible: typeof personaChatCouldOpen === 'function' ? personaChatCouldOpen(sel) : false,
+  };
+  if (typeof workCheckVisibleSeen === 'function') workCheckVisibleSeen();
 }
 
 /* The buttons over the middle terminal's placeholder: 再接続, 再開, and a stopped hub's own. Heard on the pane. */
