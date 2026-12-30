@@ -245,6 +245,45 @@ const NARROW_SWIPE_LOCK_PX = 8;
 const NARROW_SWIPE_AXIS_RATIO = 0.9;
 const NARROW_SWIPE_SAMPLE_WINDOW_MS = 120;
 const narrowSlideState = { key: null, detail: false, active: false, holdEmpty: false, timer: 0, onEnd: null, resizePending: false, cancelDrag: null };
+const narrowLast = new Map();
+
+function narrowLastRemember(listKey, item) {
+  if (!listKey || !item) return;
+  narrowLast.set(listKey, item);
+}
+
+function narrowLastGet(listKey) {
+  return listKey ? (narrowLast.get(listKey) || null) : null;
+}
+
+function narrowLastForget(listKey) {
+  if (listKey) narrowLast.delete(listKey);
+}
+
+function narrowLastClear() {
+  narrowLast.clear();
+}
+
+function narrowPreviewClear() {
+  if (typeof document === 'undefined') return;
+  document.getElementById('narrow-preview')?.remove?.();
+}
+
+function narrowPreviewShow(html) {
+  if (typeof document === 'undefined' || !html) return;
+  const appMain = document.getElementById('app-main');
+  if (!appMain) return;
+  let el = document.getElementById('narrow-preview');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'narrow-preview';
+    el.className = 'narrow-preview';
+    el.setAttribute('inert', '');
+    el.setAttribute('aria-hidden', 'true');
+    appMain.appendChild(el);
+  }
+  el.innerHTML = html;
+}
 
 function narrowSlideOnCancelDrag(fn) {
   narrowSlideState.cancelDrag = typeof fn === 'function' ? fn : null;
@@ -334,6 +373,7 @@ function narrowSlideFlushEmpty() {
 function narrowSlideClear() {
   const { sideList, appMain } = narrowSlideElements();
   narrowSlideNotifyCancelDrag();
+  narrowPreviewClear();
   narrowSlideCancelTimer(appMain);
   if (typeof document !== 'undefined' && document.body) {
     document.body.classList.remove('narrow-sliding', 'narrow-dragging');
@@ -397,6 +437,7 @@ function narrowSlideAnimate(detail, { fromDrag = false } = {}) {
     narrowSlideCancelTimer(appMain);
     body.classList.remove('narrow-sliding', 'narrow-dragging');
     narrowSlideClearInline(sideList, appMain);
+    narrowPreviewClear();
     narrowSlideFlushEmpty();
     narrowSlideFlushResize(narrowSlideState.detail);
   };
@@ -458,10 +499,12 @@ function narrowSlideSync(key, detail, { narrow = false, enabled = narrowSlideEna
   }
 }
 
-/* ── Phone-width swipe-right-to-back gesture (#app-main) ─────────────────────────────────────────────────────────────────────────
-   Follows the finger horizontally across いまの仕事, TODO, and レビュー detail panes, driving `narrowSlideSetProgress(p)` and
-   handing back via `narrowSlideFinish()` + `mobileBackToList()`. Nothing touches the DOM until `narrowSwipeAttach()` is called. */
+/* ── Phone-width swipe gestures (#app-main right-to-back, #side-list left-to-forward) ─────────────────────────────────────────────
+   Follows the finger horizontally across いまの仕事, TODO, and レビュー panes, driving `narrowSlideSetProgress(p)` and handing back
+   via `narrowSlideFinish()` + `mobileBackToList()` (back) or `narrowForwardTarget()` (forward).
+   Nothing touches the DOM until `narrowSwipeAttach()` is called. */
 let narrowSwipeBoundEl = null;
+let narrowSwipeBoundListEl = null;
 
 function narrowSwipeNow() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
@@ -523,93 +566,212 @@ function narrowSwipeBlurInput(appMain) {
 function narrowSwipeAttach() {
   if (typeof document === 'undefined') return;
   const appMain = document.getElementById('app-main');
-  if (!appMain || narrowSwipeBoundEl === appMain) return;
-  narrowSwipeBoundEl = appMain;
+  const sideList = document.getElementById('side-list');
   let drag = null;
+  let fwdDrag = null;
+  let suppressListClickUntil = 0;
 
-  narrowSlideOnCancelDrag(() => { drag = null; });
-
-  const cancelAndSpringBack = () => {
-    if (!drag) return;
-    const d = drag;
+  const cancelAll = () => {
     drag = null;
-    if (d.locked && narrowSlideState.active && narrowSlideState.key === d.key) {
-      narrowSlideFinish(true);
-    }
+    fwdDrag = null;
+    narrowPreviewClear();
   };
 
-  appMain.addEventListener('touchstart', e => {
-    if (!e.touches || e.touches.length !== 1) {
-      cancelAndSpringBack();
-      return;
-    }
-    if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideCalm()) return;
-    if (document.body?.classList?.contains('narrow-sliding')) return;
-    if (typeof dialogStack !== 'undefined' && dialogStack.isOpen?.()) return;
-    if (typeof railMoreOpen === 'function' && railMoreOpen()) return;
-    const t = e.touches[0];
-    if (t.clientX < NARROW_SWIPE_EDGE_GUARD_PX) return;
-    if (narrowSwipeBlockedTarget(e.target)) return;
-    if (narrowSwipeHasHorizontalScroll(e.target, appMain)) return;
-    if (narrowSwipeHasSelection()) return;
-    const width = appMain.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 0) || 1;
-    drag = {
-      startX: t.clientX,
-      startY: t.clientY,
-      locked: false,
-      width,
-      key: narrowSlideState.key,
-      samples: [{ x: 0, t: narrowSwipeNow() }],
-    };
-  }, { passive: true });
+  if (appMain && narrowSwipeBoundEl !== appMain) {
+    narrowSwipeBoundEl = appMain;
+    narrowSlideOnCancelDrag(cancelAll);
 
-  appMain.addEventListener('touchmove', e => {
-    if (!drag) return;
-    if (!e.touches || e.touches.length !== 1) {
-      cancelAndSpringBack();
-      return;
-    }
-    if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== drag.key) {
+    const cancelAndSpringBack = () => {
+      if (!drag) return;
+      const d = drag;
       drag = null;
-      return;
-    }
-    const t = e.touches[0];
-    const dx = t.clientX - drag.startX;
-    const dy = t.clientY - drag.startY;
-    if (!drag.locked) {
-      if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
-      if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx <= 0) {
+      if (d.locked && narrowSlideState.active && narrowSlideState.key === d.key) {
+        narrowSlideFinish(true);
+      }
+    };
+
+    appMain.addEventListener('touchstart', e => {
+      if (!e.touches || e.touches.length !== 1) {
+        cancelAndSpringBack();
+        return;
+      }
+      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideCalm()) return;
+      if (document.body?.classList?.contains('narrow-sliding')) return;
+      if (typeof dialogStack !== 'undefined' && dialogStack.isOpen?.()) return;
+      if (typeof railMoreOpen === 'function' && railMoreOpen()) return;
+      const t = e.touches[0];
+      if (t.clientX < NARROW_SWIPE_EDGE_GUARD_PX) return;
+      if (narrowSwipeBlockedTarget(e.target)) return;
+      if (narrowSwipeHasHorizontalScroll(e.target, appMain)) return;
+      if (narrowSwipeHasSelection()) return;
+      const width = appMain.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 0) || 1;
+      drag = {
+        startX: t.clientX,
+        startY: t.clientY,
+        locked: false,
+        width,
+        key: narrowSlideState.key,
+        samples: [{ x: 0, t: narrowSwipeNow() }],
+      };
+    }, { passive: true });
+
+    appMain.addEventListener('touchmove', e => {
+      if (!drag) return;
+      if (!e.touches || e.touches.length !== 1) {
+        cancelAndSpringBack();
+        return;
+      }
+      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== drag.key) {
         drag = null;
         return;
       }
-      if (narrowSwipeHasSelection()) {
-        drag = null;
+      const t = e.touches[0];
+      const dx = t.clientX - drag.startX;
+      const dy = t.clientY - drag.startY;
+      if (!drag.locked) {
+        if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
+        if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx <= 0) {
+          drag = null;
+          return;
+        }
+        if (narrowSwipeHasSelection()) {
+          drag = null;
+          return;
+        }
+        drag.locked = true;
+      }
+      e.preventDefault();
+      const clamped = Math.max(0, dx);
+      const p = Math.max(0, Math.min(1, 1 - clamped / drag.width));
+      narrowSwipePushSample(drag.samples, clamped);
+      narrowSlideSetProgress(p);
+    }, { passive: false });
+
+    appMain.addEventListener('touchend', () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      if (!d.locked) return;
+      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== d.key) return;
+      const shouldBack = narrowSwipeShouldDismiss(d.samples, d.width);
+      if (shouldBack) {
+        narrowSwipeBlurInput(appMain);
+        narrowSlideFinish(false);
+        if (typeof mobileBackToList === 'function') mobileBackToList();
+      } else {
+        narrowSlideFinish(true);
+      }
+    }, { passive: true });
+
+    appMain.addEventListener('touchcancel', cancelAndSpringBack, { passive: true });
+  }
+
+  if (sideList && narrowSwipeBoundListEl !== sideList) {
+    narrowSwipeBoundListEl = sideList;
+    if (!appMain) narrowSlideOnCancelDrag(cancelAll);
+
+    const cancelForwardAndSpringBack = () => {
+      if (!fwdDrag) return;
+      const d = fwdDrag;
+      fwdDrag = null;
+      if (d.locked && narrowSlideState.active && !narrowSlideState.detail && narrowSlideState.key === d.key) {
+        narrowSlideFinish(false);
+      } else {
+        narrowPreviewClear();
+      }
+    };
+
+    sideList.addEventListener('click', e => {
+      if (narrowSwipeNow() <= suppressListClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    sideList.addEventListener('touchstart', e => {
+      if (!e.touches || e.touches.length !== 1) {
+        cancelForwardAndSpringBack();
         return;
       }
-      drag.locked = true;
-    }
-    e.preventDefault();
-    const clamped = Math.max(0, dx);
-    const p = Math.max(0, Math.min(1, 1 - clamped / drag.width));
-    narrowSwipePushSample(drag.samples, clamped);
-    narrowSlideSetProgress(p);
-  }, { passive: false });
+      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideCalm()) return;
+      if (document.body?.classList?.contains('narrow-sliding')) return;
+      if (typeof dialogStack !== 'undefined' && dialogStack.isOpen?.()) return;
+      if (typeof railMoreOpen === 'function' && railMoreOpen()) return;
+      const t = e.touches[0];
+      const rect = typeof sideList.getBoundingClientRect === 'function' ? sideList.getBoundingClientRect() : null;
+      const width = sideList.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 0) || 1;
+      const rightEdge = rect && rect.right > 0 ? rect.right : (typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : width);
+      if (t.clientX > rightEdge - NARROW_SWIPE_EDGE_GUARD_PX) return;
+      if (narrowSwipeBlockedTarget(e.target)) return;
+      if (narrowSwipeHasHorizontalScroll(e.target, sideList)) return;
+      if (narrowSwipeHasSelection()) return;
+      const target = typeof narrowForwardTarget === 'function' ? narrowForwardTarget(narrowSlideState.key) : null;
+      if (!target) return;
+      fwdDrag = {
+        startX: t.clientX,
+        startY: t.clientY,
+        locked: false,
+        width,
+        key: narrowSlideState.key,
+        target,
+        samples: [{ x: 0, t: narrowSwipeNow() }],
+      };
+    }, { passive: true });
 
-  appMain.addEventListener('touchend', () => {
-    if (!drag) return;
-    const d = drag;
-    drag = null;
-    if (!d.locked) return;
-    if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== d.key) return;
-    const shouldBack = narrowSwipeShouldDismiss(d.samples, d.width);
-    if (shouldBack) {
-      narrowSwipeBlurInput(appMain);
-      narrowSlideFinish(false);
-      if (typeof mobileBackToList === 'function') mobileBackToList();
-    } else {
-      narrowSlideFinish(true);
-    }
-  }, { passive: true });
+    sideList.addEventListener('touchmove', e => {
+      if (!fwdDrag) return;
+      if (!e.touches || e.touches.length !== 1) {
+        cancelForwardAndSpringBack();
+        return;
+      }
+      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideState.key !== fwdDrag.key) {
+        cancelForwardAndSpringBack();
+        return;
+      }
+      const t = e.touches[0];
+      const dx = t.clientX - fwdDrag.startX;
+      const dy = t.clientY - fwdDrag.startY;
+      if (!fwdDrag.locked) {
+        if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
+        if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx >= 0) {
+          fwdDrag = null;
+          return;
+        }
+        if (narrowSwipeHasSelection() || !fwdDrag.target.isCurrent()) {
+          fwdDrag = null;
+          return;
+        }
+        fwdDrag.locked = true;
+        narrowPreviewShow(fwdDrag.target.preview());
+      }
+      e.preventDefault();
+      const clamped = Math.max(0, -dx);
+      const p = Math.max(0, Math.min(1, clamped / fwdDrag.width));
+      narrowSwipePushSample(fwdDrag.samples, clamped);
+      narrowSlideSetProgress(p);
+    }, { passive: false });
 
-  appMain.addEventListener('touchcancel', cancelAndSpringBack, { passive: true });
+    sideList.addEventListener('touchend', () => {
+      if (!fwdDrag) return;
+      const d = fwdDrag;
+      fwdDrag = null;
+      if (!d.locked) return;
+      suppressListClickUntil = narrowSwipeNow() + 400;
+      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideState.key !== d.key) {
+        narrowPreviewClear();
+        return;
+      }
+      const shouldOpen = narrowSwipeShouldDismiss(d.samples, d.width) && d.target.isCurrent();
+      if (shouldOpen) {
+        narrowSwipeBlurInput(sideList);
+        narrowSlideFinish(true);
+        d.target.open();
+        narrowPreviewClear();
+      } else {
+        narrowSlideFinish(false);
+      }
+    }, { passive: true });
+
+    sideList.addEventListener('touchcancel', cancelForwardAndSpringBack, { passive: true });
+  }
 }

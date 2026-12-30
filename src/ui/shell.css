@@ -550,6 +550,44 @@ body.panel-pop #task-panel {
   :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list::after {
     transition: opacity var(--narrow-slide-dur) var(--narrow-slide-ease);
   }
+  .narrow-preview {
+    position: absolute; inset: 0; z-index: 40;
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface);
+    pointer-events: none;
+  }
+  .narrow-preview-head {
+    flex: none; display: flex; align-items: center; gap: 10px;
+    min-height: 52px; padding: 10px 14px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container-low);
+  }
+  .narrow-preview-back {
+    flex: none; font-size: 20px; color: var(--md-sys-color-on-surface-variant);
+  }
+  .narrow-preview-head-main { flex: 1; min-width: 0; }
+  .narrow-preview-title {
+    font-size: 14px; font-weight: 700; line-height: 1.3;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .narrow-preview-meta {
+    font-size: 11.5px; color: var(--md-sys-color-on-surface-variant);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .narrow-preview-body {
+    flex: 1; min-height: 0; padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .narrow-preview-card {
+    padding: 14px 16px; border-radius: var(--md-shape-corner-md);
+    background: var(--md-sys-color-surface-container-low);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .narrow-preview-hint {
+    font-size: 12.5px; color: var(--md-sys-color-on-surface-variant);
+  }
   body.empty-guide-on #app-main { display: flex !important; grid-column: 1; grid-row: 1; min-height: 0; }
   /* Other views (工程 / 見張り) keep the list above the main view, over the bottom rail. */
   body:not(.view-work):not(.view-todo) { grid-template-rows: auto minmax(0, 1fr) auto; }
