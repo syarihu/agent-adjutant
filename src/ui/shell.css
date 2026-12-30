@@ -581,6 +581,9 @@ body.panel-pop #task-panel {
   .narrow-preview > .wk-term {
     flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
   }
+  .narrow-preview .wk-term:not(.wk-mid-empty-on) > .wk-term-head .wk-hd-top {
+    padding-left: 6px;
+  }
   body.empty-guide-on #app-main { display: flex !important; grid-column: 1; grid-row: 1; min-height: 0; }
   /* Other views (工程 / 見張り) keep the list above the main view, over the bottom rail. */
   body:not(.view-work):not(.view-todo) { grid-template-rows: auto minmax(0, 1fr) auto; }

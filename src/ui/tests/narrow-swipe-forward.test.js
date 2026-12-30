@@ -791,3 +791,90 @@ test('work snapshot is captured on narrowSlideFlushEmpty, cleared on item change
   w.triggerOrgChange();
   assert.strictEqual(w.api.narrowSnapshotGet('work:task', 'b1/t-1'), null);
 });
+
+test('workLeave defers clearPersonaChat until exit slide finishes, captures .pc-list scrollTop, and strips display:none nodes', () => {
+  const w = makeWorld({ width: 400 });
+  let clearChatCalls = 0;
+  let renderTermCalls = 0;
+  let marks = [];
+  const wkTerm = makeElement('wk-term', { width: 400 });
+  wkTerm.className = 'wk-term';
+  const hiddenRow = makeElement('wk-mid-row', { width: 400 });
+  hiddenRow.removed = false;
+  hiddenRow.remove = () => { hiddenRow.removed = true; };
+  const visibleChat = makeElement('pc-list', { width: 400 });
+  visibleChat.className = 'pc-list';
+  visibleChat.scrollTop = 240;
+  const srcAll = [hiddenRow, visibleChat];
+  const dstHidden = makeElement('wk-mid-row', { width: 400 });
+  dstHidden.removed = false;
+  dstHidden.remove = () => { dstHidden.removed = true; };
+  const dstChat = makeElement('pc-list', { width: 400 });
+  dstChat.className = 'pc-list';
+  dstChat.scrollTop = 0;
+  wkTerm.querySelectorAll = sel => {
+    if (sel === '*') return srcAll;
+    if (sel.includes('.pc-list')) return [visibleChat];
+    return [];
+  };
+  wkTerm.cloneNode = () => {
+    const c = makeElement('wk-term', { width: 400 });
+    c.className = 'wk-term';
+    c.querySelectorAll = sel => {
+      if (sel === '*') return [dstHidden, dstChat];
+      if (sel.includes('.pc-list')) return [dstChat];
+      return [];
+    };
+    return c;
+  };
+  w.appMain.appendChild(wkTerm);
+
+  const prevGetComputedStyle = w.ctx.getComputedStyle;
+  w.ctx.getComputedStyle = el => (el === hiddenRow ? { display: 'none', overflowX: 'visible' } : prevGetComputedStyle(el));
+  w.ctx.clearPersonaChat = () => { clearChatCalls++; };
+  w.ctx.renderWorkTerm = () => { renderTermCalls++; };
+  w.ctx.closeOwnReadDialog = () => {};
+  w.ctx.work.open = { nwo: 'o/r', id: 'b1/t-1', nav: 'b1/t-1', at: 100 };
+  w.ctx.workServerNow = () => 120;
+  w.ctx.workWriteMarks = (nwo, patches) => marks.push([nwo, patches]);
+
+  const workLeaveSrc = readUi('my-work.js').match(/^function workLeave\(\) \{[\s\S]*?\n\}/m)[0];
+  vm.runInContext(workLeaveSrc, w.ctx, { filename: 'my-work.js' });
+
+  // Open detail and begin sliding back to list
+  w.ctx.nav.task = 't-1';
+  w.ctx.nav.board = 'b1';
+  w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+  w.syncNarrowPane();
+  w.appMain.dispatchTransitionEnd('transform');
+
+  assert.strictEqual(w.api.narrowSlideBeginClosing('work:task'), true);
+  w.ctx.nav.task = null;
+  w.ctx.workLeave();
+
+  // work.open and left mark updated immediately; chat stays mounted while sliding out
+  assert.strictEqual(w.ctx.work.open, null);
+  assert.strictEqual(JSON.stringify(marks), JSON.stringify([['o/r', [['b1/t-1', { left: 120 }]]]]));
+  assert.strictEqual(clearChatCalls, 0, 'clearPersonaChat deferred during exit slide');
+
+  // Slide finishes -> snapshot captured with scrollTop and hidden row removed, THEN clearPersonaChat runs
+  w.api.narrowSlideFinish(false);
+  w.appMain.dispatchTransitionEnd('transform');
+  assert.strictEqual(clearChatCalls, 1, 'clearPersonaChat flushed after exit slide');
+  assert.strictEqual(renderTermCalls, 1, 'renderWorkTerm flushed after exit slide');
+  const snap = w.api.narrowSnapshotGet('work:task', 'b1/t-1');
+  assert.ok(snap);
+  assert.strictEqual(dstHidden.removed, true, 'display:none element (#wk-mid-row) removed from clone');
+  assert.deepStrictEqual([...snap.scrolls], [240]);
+
+  // Opening another item while holdEmpty is true cancels deferred empty flush
+  w.ctx.nav.task = 't-1';
+  w.syncNarrowPane();
+  w.appMain.dispatchTransitionEnd('transform');
+  assert.strictEqual(w.api.narrowSlideBeginClosing('work:task'), true);
+  w.ctx.nav.task = 't-2';
+  w.syncNarrowPane();
+  assert.strictEqual(w.api.narrowSlideHoldingEmpty(), false);
+  w.appMain.dispatchTransitionEnd('transform');
+  assert.strictEqual(renderTermCalls, 1, 'no stale empty renderWorkTerm when another item opens');
+});

@@ -311,7 +311,17 @@ function narrowSnapshotCapture(listKey) {
   }
   const srcScrolls = el.querySelectorAll ? [...el.querySelectorAll(NARROW_PREVIEW_SCROLL_SEL)] : [];
   const scrolls = srcScrolls.map(n => n.scrollTop || 0);
+  const srcAll = el.querySelectorAll ? [...el.querySelectorAll('*')] : [];
   const clone = el.cloneNode(true);
+  const dstAll = clone.querySelectorAll ? [...clone.querySelectorAll('*')] : [];
+  // Remove elements that were hidden in the live DOM (including via #id-based CSS rules such as #wk-mid-row / #wk-mid-back).
+  if (typeof getComputedStyle === 'function' && srcAll.length === dstAll.length) {
+    const toRemove = [];
+    for (let i = 0; i < srcAll.length; i++) {
+      if (getComputedStyle(srcAll[i]).display === 'none') toRemove.push(dstAll[i]);
+    }
+    for (const node of toRemove) node.remove?.();
+  }
   clone.removeAttribute?.('id');
   for (const x of clone.querySelectorAll?.('[id]') || []) x.removeAttribute?.('id');
   for (const x of clone.querySelectorAll?.('canvas, script') || []) x.remove?.();
@@ -435,9 +445,13 @@ function narrowSlideBeginClosing(key) {
 
 function narrowSlideFlushEmpty() {
   if (!narrowSlideState.holdEmpty) return;
-  if (typeof nav !== 'undefined' && !nav.task) narrowSnapshotCapture(narrowSlideState.key);
+  const sameEmpty = typeof nav !== 'undefined' && !nav.task;
+  if (sameEmpty) narrowSnapshotCapture(narrowSlideState.key);
   narrowSlideState.holdEmpty = false;
-  if (typeof nav !== 'undefined' && !nav.task && typeof renderWorkTerm === 'function') {
+  if (sameEmpty || (typeof view !== 'undefined' && view !== 'work')) {
+    if (typeof clearPersonaChat === 'function') clearPersonaChat();
+  }
+  if (sameEmpty && typeof renderWorkTerm === 'function') {
     renderWorkTerm();
   }
 }

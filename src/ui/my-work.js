@@ -265,7 +265,8 @@ function renderWorkBadge() {
    page goes. */
 function workLeave() {
   closeOwnReadDialog();
-  if (typeof clearPersonaChat === 'function') clearPersonaChat();
+  const holdChat = !nav.task && view === 'work' && typeof narrowSlideHoldingEmpty === 'function' && narrowSlideHoldingEmpty();
+  if (!holdChat && typeof clearPersonaChat === 'function') clearPersonaChat();
   const open = work.open;
   work.open = null;
   work.termMeta = null;
