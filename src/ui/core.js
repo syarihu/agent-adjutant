@@ -347,9 +347,22 @@ const narrowMedia = typeof matchMedia === 'function' ? matchMedia('(max-width: 7
 const isNarrowViewport = () => !!narrowMedia?.matches;
 function syncNarrowPane() {
   const inTodo = view === 'todo';
-  const detail = view === 'work' ? !!nav.task : inTodo ? (typeof todo !== 'undefined' && !!todo.narrowOpen && !!todo.sel) : false;
-  document.body.classList.toggle('narrow-detail', isNarrowViewport() && detail);
+  const inWork = view === 'work';
+  const detail = inWork ? !!nav.task : inTodo ? (typeof todo !== 'undefined' && !!todo.narrowOpen && !!todo.sel) : false;
+  const emptyGuide = document.body.classList.contains('empty-guide-on');
+  const singleBoard = document.body.classList.contains('single-board');
+  const key = (inWork || inTodo) && !emptyGuide && !singleBoard ? `${view}:${inWork ? nav.list : ''}` : null;
+  if (typeof narrowSlideSync === 'function') {
+    narrowSlideSync(key, detail, { narrow: isNarrowViewport() });
+  } else {
+    document.body.classList.toggle('narrow-detail', isNarrowViewport() && detail);
+  }
 }
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => {
+  if (isNarrowViewport() && !document.body.classList.contains('narrow-detail') && typeof narrowSlideMarkResize === 'function') {
+    narrowSlideMarkResize();
+  }
+});
 if (narrowMedia?.addEventListener) narrowMedia.addEventListener('change', () => {
   syncNarrowPane();
   if (!isNarrowViewport() && typeof closeRailMore === 'function') {
