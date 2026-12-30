@@ -773,7 +773,6 @@ test('work snapshot is captured on narrowSlideFlushEmpty, cleared on item change
   assert.strictEqual(snap.node.hasAttribute('id'), false, 'id stripped from clone root');
   assert.strictEqual(snap.node.hasAttribute('inert'), true);
   assert.strictEqual(snap.node.getAttribute('aria-hidden'), 'true');
-  assert.deepStrictEqual([...snap.scrolls], [120]);
 
   // Changing remembered item clears previous snapshot
   w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-2', pane: 'detail' });
@@ -802,7 +801,7 @@ test('workLeave defers clearPersonaChat until exit slide finishes, captures .pc-
   const hiddenRow = makeElement('wk-mid-row', { width: 400 });
   hiddenRow.removed = false;
   hiddenRow.remove = () => { hiddenRow.removed = true; };
-  const visibleChat = makeElement('pc-list', { width: 400 });
+  const visibleChat = makeElement('pc-list', { width: 400, match: s => s.includes('.pc-list') });
   visibleChat.className = 'pc-list';
   visibleChat.scrollTop = 240;
   const srcAll = [hiddenRow, visibleChat];
@@ -865,7 +864,7 @@ test('workLeave defers clearPersonaChat until exit slide finishes, captures .pc-
   const snap = w.api.narrowSnapshotGet('work:task', 'b1/t-1');
   assert.ok(snap);
   assert.strictEqual(dstHidden.removed, true, 'display:none element (#wk-mid-row) removed from clone');
-  assert.deepStrictEqual([...snap.scrolls], [240]);
+  assert.strictEqual(dstChat.getAttribute('data-narrow-scroll-top'), '240');
 
   // Opening another item while holdEmpty is true cancels deferred empty flush
   w.ctx.nav.task = 't-1';
@@ -877,4 +876,55 @@ test('workLeave defers clearPersonaChat until exit slide finishes, captures .pc-
   assert.strictEqual(w.api.narrowSlideHoldingEmpty(), false);
   w.appMain.dispatchTransitionEnd('transform');
   assert.strictEqual(renderTermCalls, 1, 'no stale empty renderWorkTerm when another item opens');
+});
+
+test('hidden empty .wk-term-ask before .pc-list does not shift .pc-list scrollTop in preview snapshot', () => {
+  const w = makeWorld({ width: 400 });
+  const wkTerm = makeElement('wk-term', { width: 400 });
+  wkTerm.className = 'wk-term';
+
+  const ask = makeElement('wk-term-ask', { width: 400, match: s => s.includes('.wk-term-ask') });
+  ask.className = 'wk-term-ask';
+  ask.scrollTop = 0;
+
+  const chat = makeElement('pc-list', { width: 400, match: s => s.includes('.pc-list') });
+  chat.className = 'pc-list';
+  chat.scrollTop = 320;
+
+  const dstAsk = makeElement('wk-term-ask', { width: 400, match: s => s.includes('.wk-term-ask') });
+  dstAsk.className = 'wk-term-ask';
+  dstAsk.removed = false;
+  dstAsk.remove = () => { dstAsk.removed = true; };
+
+  const dstChat = makeElement('pc-list', { width: 400, match: s => s.includes('.pc-list') });
+  dstChat.className = 'pc-list';
+  dstChat.scrollTop = 0;
+
+  wkTerm.querySelectorAll = sel => (sel === '*' ? [ask, chat] : []);
+  wkTerm.cloneNode = () => {
+    const c = makeElement('wk-term', { width: 400 });
+    c.className = 'wk-term';
+    c.querySelectorAll = sel => {
+      if (sel === '*') return [dstAsk, dstChat];
+      if (sel === '[data-narrow-scroll-top]') return [dstChat].filter(n => n.hasAttribute('data-narrow-scroll-top'));
+      return [];
+    };
+    c.cloneNode = () => c;
+    return c;
+  };
+  w.appMain.appendChild(wkTerm);
+
+  const prevGetComputedStyle = w.ctx.getComputedStyle;
+  w.ctx.getComputedStyle = el => (el === ask ? { display: 'none', overflowX: 'visible' } : prevGetComputedStyle(el));
+
+  w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+  w.api.narrowSnapshotCapture('work:task');
+  assert.strictEqual(dstAsk.removed, true, 'empty .wk-term-ask removed');
+  assert.strictEqual(dstChat.getAttribute('data-narrow-scroll-top'), '320');
+
+  w.syncNarrowPane();
+  w.touchList('touchstart', w.sideList, [[300, 300]]);
+  w.touchList('touchmove', w.sideList, [[200, 300]], { dt: 100 });
+  assert.strictEqual(dstChat.scrollTop, 320, '.pc-list keeps its exact scrollTop even when .wk-term-ask is hidden');
+  assert.strictEqual(dstChat.hasAttribute('data-narrow-scroll-top'), false, 'temporary scroll attribute cleaned up');
 });

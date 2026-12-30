@@ -309,16 +309,19 @@ function narrowSnapshotCapture(listKey) {
     narrowDetailSnapshots.delete(listKey);
     return;
   }
-  const srcScrolls = el.querySelectorAll ? [...el.querySelectorAll(NARROW_PREVIEW_SCROLL_SEL)] : [];
-  const scrolls = srcScrolls.map(n => n.scrollTop || 0);
   const srcAll = el.querySelectorAll ? [...el.querySelectorAll('*')] : [];
   const clone = el.cloneNode(true);
   const dstAll = clone.querySelectorAll ? [...clone.querySelectorAll('*')] : [];
-  // Remove elements that were hidden in the live DOM (including via #id-based CSS rules such as #wk-mid-row / #wk-mid-back).
-  if (typeof getComputedStyle === 'function' && srcAll.length === dstAll.length) {
+  // Bind scrollTop directly onto each cloned element before removing hidden nodes, so index shifts (e.g. empty .wk-term-ask) never misalign scrollTop.
+  if (srcAll.length === dstAll.length) {
     const toRemove = [];
     for (let i = 0; i < srcAll.length; i++) {
-      if (getComputedStyle(srcAll[i]).display === 'none') toRemove.push(dstAll[i]);
+      const hidden = typeof getComputedStyle === 'function' && getComputedStyle(srcAll[i]).display === 'none';
+      if (hidden) {
+        toRemove.push(dstAll[i]);
+      } else if (srcAll[i].matches?.(NARROW_PREVIEW_SCROLL_SEL) && (srcAll[i].scrollTop || 0) > 0) {
+        dstAll[i].setAttribute?.('data-narrow-scroll-top', String(srcAll[i].scrollTop));
+      }
     }
     for (const node of toRemove) node.remove?.();
   }
@@ -327,7 +330,7 @@ function narrowSnapshotCapture(listKey) {
   for (const x of clone.querySelectorAll?.('canvas, script') || []) x.remove?.();
   clone.setAttribute?.('inert', '');
   clone.setAttribute?.('aria-hidden', 'true');
-  narrowDetailSnapshots.set(listKey, { itemKey, node: clone, scrolls });
+  narrowDetailSnapshots.set(listKey, { itemKey, node: clone });
 }
 
 function narrowPreviewClear() {
@@ -356,10 +359,10 @@ function narrowPreviewShow(content) {
     el.innerHTML = '';
     const clone = content.node.cloneNode(true);
     el.appendChild(clone);
-    const dstScrolls = clone.querySelectorAll ? [...clone.querySelectorAll(NARROW_PREVIEW_SCROLL_SEL)] : [];
-    const scrolls = content.scrolls || [];
-    for (let i = 0; i < Math.min(dstScrolls.length, scrolls.length); i++) {
-      if (scrolls[i]) dstScrolls[i].scrollTop = scrolls[i];
+    for (const dst of clone.querySelectorAll ? [...clone.querySelectorAll('[data-narrow-scroll-top]')] : []) {
+      const top = Number(dst.getAttribute?.('data-narrow-scroll-top'));
+      if (top > 0) dst.scrollTop = top;
+      dst.removeAttribute?.('data-narrow-scroll-top');
     }
   } else {
     el.innerHTML = String(content);
