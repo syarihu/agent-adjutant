@@ -2357,18 +2357,50 @@ test('reopening a cached chat waits for fresh /talk and /exchange before resolvi
   assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), true);
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('pcShell.unreadLine', ctx))), { kind: 'talk', seq: 2 });
 
-  // 3. Reopen and user scrolls while waiting: scroll position is preserved when fetch resolves.
+  // 3. Reopen and user scrolls while waiting: scroll position is preserved when fetch resolves,
+  //    flag resets afterward so scrolling back to bottom sticks on new messages and forceScroll works.
   vm.runInContext('pcUnmountShell()', ctx);
   openChat();
-  assert.equal(listEl.scrollTop, listEl.scrollHeight);
+  listEl.scrollHeight = 800;
+  listEl.scrollTop = 800;
+  vm.runInContext('pcShell.autoTop = 800;', ctx);
   listEl.scrollTop = 120;
   listEl.matches = sel => sel === '.pc-list';
   listeners.scroll?.({ target: listEl });
+  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), true);
   talkHandlers.shift().resolve({ sessionId: 'talk-1', last: 3, entries: [{ seq: 3, at: 180, kind: 'reply', text: 'third' }], now: 180 });
   exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
   await flush();
-  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), true);
+  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), false, 'flag resets after initial settle');
   assert.equal(listEl.scrollTop, 120, 'user scroll while waiting is preserved after fetch settles');
+  // Scroll back to bottom: next new message sticks to bottom.
+  listEl.scrollTop = listEl.scrollHeight - listEl.clientHeight;
+  listeners.scroll?.({ target: listEl });
+  listEl.scrollHeight = 950;
+  vm.runInContext("pcCacheGet('b/s1').entries.push({ seq: 31, at: 185, kind: 'reply', text: 'three-one' }); pcRenderList({ forceScroll: false, grew: true });", ctx);
+  assert.equal(listEl.scrollTop, 950, 'new message sticks to bottom after returning to bottom');
+  // Force scroll (user send) while waiting still scrolls to bottom and clears flag.
+  vm.runInContext('pcUnmountShell()', ctx);
+  openChat();
+  listEl.scrollHeight = 800;
+  listEl.scrollTop = 100;
+  vm.runInContext('pcShell.autoTop = 800; pcShell.userScrolledWhileWaiting = true;', ctx);
+  vm.runInContext('pcRenderList({ forceScroll: true })', ctx);
+  assert.equal(listEl.scrollTop, 800, 'forceScroll still scrolls to bottom even while waiting');
+  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), false);
+  // pcKeepBottomOnResize updates autoTop so height changes are not mistaken for user scroll.
+  vm.runInContext('pcUnmountShell()', ctx);
+  openChat();
+  listEl.scrollHeight = 600;
+  vm.runInContext('pcKeepBottomOnResize()', ctx);
+  assert.equal(vm.runInContext('pcShell.autoTop', ctx), 600);
+  listeners.scroll?.({ target: listEl });
+  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), false, 'resize scroll is not treated as user scroll');
+  talkHandlers.shift().resolve({ sessionId: 'talk-1', last: 4, entries: [{ seq: 4, at: 190, kind: 'reply', text: 'fourth' }], now: 190 });
+  exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
+  await flush();
+  assert.equal(vm.runInContext('pcShell.unreadScrolled', ctx), true);
+  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), false);
 
   // 4. Reopen when fetch fails: stays at bottom, must NOT mark read or resolve unreadLine.
   vm.runInContext('pcUnmountShell()', ctx);

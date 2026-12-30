@@ -95,7 +95,10 @@ function pcSetInert(on) {
 function pcKeepBottomOnResize() {
   if (!pcShell?.stickBottom || pcShell.pop) return;
   const list = pcEl()?.querySelector('.pc-list');
-  if (list) list.scrollTop = list.scrollHeight;
+  if (list) {
+    list.scrollTop = list.scrollHeight;
+    pcShell.autoTop = list.scrollTop;
+  }
 }
 
 /* Keeps the chat header clear of `#wk-term-ask` when questions slide down over the stage. Never resizes `#wk-term-host`. */
@@ -706,14 +709,17 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   if (pcShell.listHtml === html) {
     if (pcShell.unreadResolved && !pcShell.unreadScrolled) {
       pcShell.unreadScrolled = true;
-      if (pcShell.userScrolledWhileWaiting) {
+      const userScrolled = pcShell.userScrolledWhileWaiting;
+      pcShell.userScrolledWhileWaiting = false;
+      if (userScrolled) {
         pcShell.stickBottom = pcAtBottom(list);
       } else {
         scrollToUnreadOrBottom();
       }
-    } else if (forceScroll && !pcShell.userScrolledWhileWaiting) {
+    } else if (forceScroll) {
       list.scrollTop = list.scrollHeight;
       pcShell.autoTop = list.scrollTop;
+      pcShell.userScrolledWhileWaiting = false;
       pcShell.stickBottom = true;
       pcShell.hasNew = false;
       const jump = el.querySelector('[data-pc-jump]');
@@ -726,8 +732,8 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
 
   const atBottom = pcAtBottom(list);
   const initialScroll = pcShell.unreadResolved && !pcShell.unreadScrolled;
-  // While waiting for the first fresh read, keep the initial bottom position unless the person scrolled up.
-  const shouldStick = !preserveScroll && !initialScroll && (forceScroll && !pcShell.userScrolledWhileWaiting || (!pcShell.pop && !pcShell.userScrolledWhileWaiting && (pcShell.stickBottom || atBottom)));
+  // While a popover is open the list holds still, so the message it belongs to stays where it is being read.
+  const shouldStick = !preserveScroll && !initialScroll && (forceScroll || (!pcShell.pop && (pcShell.stickBottom || atBottom)));
   const prevTop = list.scrollTop;
   const active = list.contains(document.activeElement) ? document.activeElement : null;
   const focusSel = active?.dataset?.pcPin != null ? `[data-pc-pin="${CSS.escape(active.dataset.pcPin)}"]`
@@ -740,7 +746,9 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
 
   if (initialScroll) {
     pcShell.unreadScrolled = true;
-    if (pcShell.userScrolledWhileWaiting) {
+    const userScrolled = pcShell.userScrolledWhileWaiting;
+    pcShell.userScrolledWhileWaiting = false;
+    if (userScrolled) {
       list.scrollTop = prevTop;
       pcShell.stickBottom = pcAtBottom(list);
     } else {
@@ -749,6 +757,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
   } else if (shouldStick) {
     list.scrollTop = list.scrollHeight;
     pcShell.autoTop = list.scrollTop;
+    if (forceScroll) pcShell.userScrolledWhileWaiting = false;
     pcShell.stickBottom = true;
     pcShell.hasNew = false;
   } else {
@@ -1245,10 +1254,11 @@ const personaChatSendSafely = () => personaChatSend()
     if (!pcShell || !e.target?.matches?.('.pc-list')) return;
     // A scroll never closes the popover: it follows its mention.
     pcPopPlace();
-    if (!pcShell.unreadResolved && pcShell.autoTop != null && Math.abs(e.target.scrollTop - pcShell.autoTop) > 2) {
-      pcShell.userScrolledWhileWaiting = true;
-    }
     const atBottom = pcAtBottom(e.target);
+    if (!pcShell.unreadResolved) {
+      if (atBottom) pcShell.userScrolledWhileWaiting = false;
+      else if (pcShell.autoTop != null && Math.abs(e.target.scrollTop - pcShell.autoTop) > 2) pcShell.userScrolledWhileWaiting = true;
+    }
     pcShell.stickBottom = atBottom;
     if (atBottom) {
       pcShell.hasNew = false;
