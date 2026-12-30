@@ -75,7 +75,10 @@ pub fn session_skills(root: &Path, session_id: &str) -> Result<Vec<SkillEntry>, 
     else {
         return Ok(Vec::new());
     };
-    Ok(read_skills_from_transcript_until(&transcript, deadline))
+    Ok(read_skills_from_transcript_until(
+        &transcript,
+        Some(deadline),
+    ))
 }
 
 /// Locate `<config_dir>/projects/<project>/<session_id>.jsonl` without assuming how Claude Code
@@ -105,14 +108,13 @@ fn find_claude_transcript(
 }
 
 /// Read `skill_listing` attachments from a JSONL transcript with bounded memory, byte, and time
-/// limits. When the file exceeds `MAX_SCAN_BYTES`, scans the head (for the initial listing) and
-/// the tail (for recent incremental listings).
-#[cfg(test)]
-pub(crate) fn read_skills_from_transcript(path: &Path) -> Vec<SkillEntry> {
-    read_skills_from_transcript_until(path, Instant::now() + MAX_SCAN_DURATION)
-}
-
-fn read_skills_from_transcript_until(path: &Path, deadline: Instant) -> Vec<SkillEntry> {
+/// limits. When the file exceeds `MAX_SCAN_BYTES`, scans the tail first (for the newest listings)
+/// and then the head (for the initial listing) if the tail did not already contain an `isInitial`
+/// listing and time remains.
+pub(crate) fn read_skills_from_transcript_until(
+    path: &Path,
+    deadline: Option<Instant>,
+) -> Vec<SkillEntry> {
     let Ok(meta) = std::fs::metadata(path) else {
         return Vec::new();
     };
@@ -143,22 +145,45 @@ fn read_skills_from_transcript_until(path: &Path, deadline: Instant) -> Vec<Skil
             &mut descriptions,
         );
     } else {
-        scan_reader(
-            BufReader::new((&file).take(HEAD_SCAN_BYTES)),
-            false,
-            deadline,
-            &mut order,
-            &mut descriptions,
-        );
         let tail_start = len.saturating_sub(TAIL_SCAN_BYTES).max(HEAD_SCAN_BYTES);
-        if Instant::now() < deadline && file.seek(SeekFrom::Start(tail_start)).is_ok() {
-            scan_reader(
-                BufReader::new(file.take(len - tail_start)),
-                tail_start > 0,
-                deadline,
-                &mut order,
-                &mut descriptions,
-            );
+        let mut tail_order: Vec<String> = Vec::new();
+        let mut tail_descriptions: BTreeMap<String, String> = BTreeMap::new();
+        let tail_outcome =
+            if !deadline_reached(deadline) && file.seek(SeekFrom::Start(tail_start)).is_ok() {
+                scan_reader(
+                    BufReader::new((&file).take(len - tail_start)),
+                    tail_start > 0,
+                    deadline,
+                    &mut tail_order,
+                    &mut tail_descriptions,
+                )
+            } else {
+                ScanOutcome {
+                    saw_initial: false,
+                    timed_out: true,
+                }
+            };
+
+        if tail_outcome.saw_initial {
+            order = tail_order;
+            descriptions = tail_descriptions;
+        } else {
+            if !tail_outcome.timed_out
+                && !deadline_reached(deadline)
+                && file.seek(SeekFrom::Start(0)).is_ok()
+            {
+                scan_reader(
+                    BufReader::new(file.take(HEAD_SCAN_BYTES)),
+                    false,
+                    deadline,
+                    &mut order,
+                    &mut descriptions,
+                );
+            }
+            for name in tail_order {
+                let desc = tail_descriptions.remove(&name).unwrap_or_default();
+                merge_skill_entry(&mut order, &mut descriptions, name, desc);
+            }
         }
     }
 
@@ -172,20 +197,34 @@ fn read_skills_from_transcript_until(path: &Path, deadline: Instant) -> Vec<Skil
         .collect()
 }
 
+struct ScanOutcome {
+    saw_initial: bool,
+    timed_out: bool,
+}
+
+fn deadline_reached(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|d| Instant::now() >= d)
+}
+
 /// Stream lines from `reader`, skipping any line that does not mention `"skill_listing"` before
 /// attempting JSON parsing. When `skip_first` is true (tail slice mid-line), discards the first
 /// partial line.
 fn scan_reader<R: BufRead>(
     mut reader: R,
     skip_first: bool,
-    deadline: Instant,
+    deadline: Option<Instant>,
     order: &mut Vec<String>,
     descriptions: &mut BTreeMap<String, String>,
-) {
+) -> ScanOutcome {
     let mut buf = Vec::new();
     let mut first = true;
+    let mut outcome = ScanOutcome {
+        saw_initial: false,
+        timed_out: false,
+    };
     loop {
-        if Instant::now() >= deadline {
+        if deadline_reached(deadline) {
+            outcome.timed_out = true;
             break;
         }
         buf.clear();
@@ -203,17 +242,20 @@ fn scan_reader<R: BufRead>(
         if buf.len() > MAX_LINE_BYTES {
             continue;
         }
-        if !contains_bytes(&buf, b"skill_listing") {
-            continue;
-        }
         let Ok(line) = std::str::from_utf8(&buf) else {
             continue;
         };
+        if !line.contains("skill_listing") {
+            continue;
+        }
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        apply_skill_listing(&value, order, descriptions);
+        if apply_skill_listing(&value, order, descriptions) {
+            outcome.saw_initial = true;
+        }
     }
+    outcome
 }
 
 /// Read up to `limit + 1` bytes through the next `\n`. If a line exceeds `limit`, drains until
@@ -251,29 +293,24 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
-fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
 /// Parse one JSONL record and merge its `skill_listing` attachment into `(order, descriptions)`.
 ///
 /// Records with `isInitial == true` replace the previous list (e.g. a fresh session listing),
 /// while `isInitial == false` (or omitted) merges incremental additions/updates by skill name.
+/// Returns `true` when an `isInitial == true` listing replaced the previous list.
 pub(crate) fn apply_skill_listing(
     value: &Value,
     order: &mut Vec<String>,
     descriptions: &mut BTreeMap<String, String>,
-) {
+) -> bool {
     if value.get("type").and_then(Value::as_str) != Some("attachment") {
-        return;
+        return false;
     }
     let Some(attachment) = value.get("attachment").and_then(Value::as_object) else {
-        return;
+        return false;
     };
     if attachment.get("type").and_then(Value::as_str) != Some("skill_listing") {
-        return;
+        return false;
     }
 
     let names: Vec<String> = attachment
@@ -320,7 +357,7 @@ pub(crate) fn apply_skill_listing(
     }
 
     if next_entries.is_empty() {
-        return;
+        return false;
     }
 
     let is_initial = attachment.get("isInitial").and_then(Value::as_bool) == Some(true);
@@ -329,14 +366,24 @@ pub(crate) fn apply_skill_listing(
         descriptions.clear();
     }
     for (name, desc) in next_entries {
-        if !descriptions.contains_key(&name) {
-            if order.len() >= MAX_SKILLS {
-                continue;
-            }
-            order.push(name.clone());
-        }
-        descriptions.insert(name, desc);
+        merge_skill_entry(order, descriptions, name, desc);
     }
+    is_initial
+}
+
+fn merge_skill_entry(
+    order: &mut Vec<String>,
+    descriptions: &mut BTreeMap<String, String>,
+    name: String,
+    desc: String,
+) {
+    if !descriptions.contains_key(&name) {
+        if order.len() >= MAX_SKILLS {
+            return;
+        }
+        order.push(name.clone());
+    }
+    descriptions.insert(name, desc);
 }
 
 /// Validate and normalize a skill name: non-empty, no whitespace or control characters, bounded.
