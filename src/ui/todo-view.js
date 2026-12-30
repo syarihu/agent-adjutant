@@ -495,6 +495,7 @@ function todoOpen(sel = null) {
   if (view !== 'todo') go({ board: 'all', view: 'todo', task: null, pane: 'detail' });
   if (sel && isNarrowViewport() && !todo.narrowOpen) {
     todo.narrowOpen = true;
+    if (typeof narrowLastRemember === 'function') narrowLastRemember('todo:', { kind: 'todo', key: sel });
     history.pushState({ adjTodoDetail: true }, '', urlOf());
     syncNarrowPane();
   }
@@ -505,7 +506,10 @@ function todoSelect(key) {
   todo.sel = key;
   if (isNarrowViewport() && !todo.narrowOpen) {
     todo.narrowOpen = true;
+    if (typeof narrowLastRemember === 'function') narrowLastRemember('todo:', { kind: 'todo', key });
     history.pushState({ adjTodoDetail: true }, '', urlOf());
+  } else if (isNarrowViewport() && todo.narrowOpen && key && typeof narrowLastRemember === 'function') {
+    narrowLastRemember('todo:', { kind: 'todo', key });
   }
   syncNarrowPane();
   // Choosing an answered card again tries a board whose state could not be read once more.

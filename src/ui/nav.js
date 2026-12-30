@@ -285,6 +285,7 @@ function backToWorkList(prev) {
 
 /* Returns from a selected session, PR or TODO card to its list on phone-width windows, reusing the history entry when we pushed one. */
 function mobileBackToList() {
+  if (typeof recordNarrowLast === 'function') recordNarrowLast();
   if (view === 'todo') {
     if (history.state?.adjTodoDetail) return void history.back();
     if (typeof todo !== 'undefined') todo.narrowOpen = false;
@@ -342,6 +343,7 @@ function go(patch = {}, { replace = false } = {}) {
   else history.pushState(fromList ? { adjFromList: true } : null, '', url);
   if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
   applyNav(boardChanged, onlyPanelMoved(prev));
+  recordNarrowLast();
   syncNarrowPane();
   askWorkOnMove(prev.view, boardChanged);
 }
@@ -463,6 +465,7 @@ window.addEventListener('popstate', e => {
         syncNarrowPane();
       } else if (!todo.narrowOpen && e.state?.adjTodoDetail && todo.sel) {
         todo.narrowOpen = true;
+        if (typeof narrowLastRemember === 'function') narrowLastRemember('todo:', { kind: 'todo', key: todo.sel });
         syncNarrowPane();
       }
     }
@@ -479,8 +482,170 @@ window.addEventListener('popstate', e => {
   }
   if (boardChanged) switchBoard(); else leaveWork(prev);
   applyNav(boardChanged, onlyPanelMoved(prev));
+  recordNarrowLast();
   syncNarrowPane();
   askWorkOnMove(prev.view, boardChanged);
 });
+
+function recordNarrowLast() {
+  if (typeof narrowLastRemember !== 'function') return;
+  if (nav.view === 'work' && nav.task) {
+    if (nav.list === 'review' && typeof isPrRef === 'function' && isPrRef(nav.task)) {
+      narrowLastRemember('work:review', { kind: 'pr', id: prIdOfRef(nav.task), task: nav.task });
+    } else if (nav.list === 'task' && nav.board && nav.board !== 'all' && !(typeof isPrRef === 'function' && isPrRef(nav.task)) && !(typeof isGateRef === 'function' && isGateRef(nav.task))) {
+      narrowLastRemember('work:task', { kind: typeof isParentRef === 'function' && isParentRef(nav.task) ? 'parent' : 'row', board: nav.board, task: nav.task, pane: nav.pane || 'detail' });
+    }
+  } else if (nav.view === 'todo' && typeof todo !== 'undefined' && todo.narrowOpen && todo.sel) {
+    narrowLastRemember('todo:', { kind: 'todo', key: todo.sel });
+  }
+}
+
+function narrowPreviewHtml(title, meta) {
+  const safe = typeof esc === 'function' ? esc : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  return `<header class="narrow-preview-head">`
+    + `<span class="material-symbols-outlined narrow-preview-back" aria-hidden="true">arrow_back</span>`
+    + `<div class="narrow-preview-head-main"><div class="narrow-preview-title">${safe(title || '')}</div>`
+    + (meta ? `<div class="narrow-preview-meta">${safe(meta)}</div>` : '')
+    + `</div></header>`
+    + `<div class="narrow-preview-body"></div>`;
+}
+
+function narrowForwardTarget(listKey) {
+  if (typeof narrowLastGet !== 'function') return null;
+  const entry = narrowLastGet(listKey);
+  if (!entry) return null;
+
+  if (listKey === 'work:task') {
+    if (typeof work === 'undefined' || !work?.doc) return null;
+    const resolve = () => {
+      if (entry.kind === 'parent') {
+        if (typeof workParentOf !== 'function' || typeof parentKeyOfRef !== 'function') return null;
+        const p = workParentOf(parentKeyOfRef(entry.task));
+        if (!p || (typeof workParentBoard === 'function' && workParentBoard(p) !== entry.board)) return null;
+        if (typeof workInShown === 'function' && !workInShown(p.repo?.nwo, orgScope(), workRepoChoice())) return null;
+        return { kind: 'parent', p };
+      }
+      const key = `${entry.board}/${entry.task}`;
+      const row = work.listedByKey?.get(key) || work.hubsByKey?.get(key) || null;
+      return row ? { kind: 'row', row } : null;
+    };
+    const found = resolve();
+    if (!found) {
+      if (typeof narrowLastForget === 'function') narrowLastForget(listKey);
+      return null;
+    }
+    return {
+      isCurrent: () => {
+        const cur = resolve();
+        if (!cur && typeof narrowLastForget === 'function') narrowLastForget(listKey);
+        return !!cur;
+      },
+      preview: () => {
+        const cur = resolve();
+        if (!cur) return '';
+        const snap = typeof narrowSnapshotGet === 'function' ? narrowSnapshotGet(listKey, `${entry.board}/${entry.task}`) : null;
+        if (snap) return snap;
+        if (cur.kind === 'parent') {
+          const p = cur.p;
+          return narrowPreviewHtml(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`, p.repo?.nwo || entry.board);
+        }
+        const r = cur.row;
+        const title = r.task?.title || (r.isHub ? 'hub' : r.s?.branch || r.s?.worktree || r.s?.id) || r.ref || entry.task;
+        const meta = [r.repo?.nwo || r.nwo || entry.board, r.task?.id || r.s?.id || ''].filter(Boolean).join(' · ');
+        return narrowPreviewHtml(title, meta);
+      },
+      open: () => {
+        const cur = resolve();
+        if (!cur) return;
+        if (cur.kind === 'parent' && typeof selectWorkParent === 'function') {
+          selectWorkParent(cur.p.key);
+        } else if (cur.kind === 'row' && typeof selectWorkRow === 'function') {
+          selectWorkRow(cur.row);
+        } else if (typeof go === 'function') {
+          go({ board: entry.board, view: 'work', task: entry.task, pane: entry.pane || 'detail' });
+        }
+      },
+    };
+  }
+
+  if (listKey === 'work:review') {
+    if (typeof others === 'undefined' || !others?.doc) return null;
+    const resolve = () => {
+      if (typeof othersHiddenBy === 'function' && othersHiddenBy(entry.id) !== undefined) return null;
+      const rec = typeof othersById === 'function' ? othersById(entry.id) : null;
+      if (!rec) return null;
+      if (typeof othersInOrg === 'function' && !othersInOrg().some(r => r.id === entry.id)) return null;
+      return rec;
+    };
+    if (!resolve()) {
+      if (typeof narrowLastForget === 'function') narrowLastForget(listKey);
+      return null;
+    }
+    return {
+      isCurrent: () => {
+        const cur = resolve();
+        if (!cur && typeof narrowLastForget === 'function') narrowLastForget(listKey);
+        return !!cur;
+      },
+      preview: () => {
+        const rec = resolve();
+        if (!rec) return '';
+        const snap = typeof narrowSnapshotGet === 'function' ? narrowSnapshotGet(listKey, `pr:${entry.id}`) : null;
+        if (snap) return snap;
+        const title = `${rec.number ? `#${rec.number} ` : ''}${rec.title || rec.id}`;
+        const meta = [rec.repo || '', rec.author || ''].filter(Boolean).join(' · ');
+        return narrowPreviewHtml(title, meta);
+      },
+      open: () => {
+        const rec = resolve();
+        if (!rec) return;
+        if (typeof othersSelect === 'function') othersSelect(rec);
+        else if (typeof prOpen === 'function') prOpen(rec);
+      },
+    };
+  }
+
+  if (listKey === 'todo:') {
+    if (typeof todo === 'undefined') return null;
+    const resolve = () => {
+      const inKeys = Array.isArray(todo.keys) && todo.keys.includes(entry.key);
+      const inAns = typeof todoAnsweredHas === 'function' && todoAnsweredHas(entry.key);
+      return inKeys || inAns;
+    };
+    if (!resolve()) {
+      if (typeof narrowLastForget === 'function') narrowLastForget(listKey);
+      return null;
+    }
+    return {
+      isCurrent: () => {
+        const ok = resolve();
+        if (!ok && typeof narrowLastForget === 'function') narrowLastForget(listKey);
+        return ok;
+      },
+      preview: () => {
+        // Keep the live #todo-card visible when it already holds the last-viewed item.
+        if (todo.card?.key === entry.key) return null;
+        const g = (typeof todoGateOf === 'function' && todoGateOf(entry.key))
+          || (typeof todoAnsweredFind === 'function' && todoAnsweredFind(entry.key))
+          || null;
+        const title = g?.title || g?.summary || entry.key;
+        const meta = g?._slug || '';
+        return narrowPreviewHtml(title, meta);
+      },
+      open: () => {
+        if (!resolve()) return;
+        if (typeof todoSelect === 'function') todoSelect(entry.key);
+      },
+    };
+  }
+
+  return null;
+}
+
+if (typeof onOrgChange === 'function') {
+  onOrgChange(() => {
+    if (typeof narrowLastClear === 'function') narrowLastClear();
+  });
+}
 
 if (typeof narrowSwipeAttach === 'function') narrowSwipeAttach();
