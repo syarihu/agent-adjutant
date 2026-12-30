@@ -1053,7 +1053,6 @@ function pcSkillsFetch(force = false) {
     shell.skills = personaChatNormalizeSkills(answer?.skills);
     shell.skillsFetchedAt = Date.now();
     shell.skillsTalkLast = pcCacheGet(shell.key).last || 0;
-    shell.skillMoved = false;
     pcSkillSync({ fetch: false });
   }).catch(() => {
     if (pcShell !== shell || shell.skillsReq !== token) return;
@@ -1108,6 +1107,7 @@ function pcSkillSync({ fetch = true } = {}) {
   if (prevName) {
     const found = items.findIndex(item => item.name === prevName);
     if (found >= 0) nextIndex = found;
+    else shell.skillMoved = false;
   }
   if (!sameQuery) shell.skillMoved = false;
   shell.skillOpen = true;

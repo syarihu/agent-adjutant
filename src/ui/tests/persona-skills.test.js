@@ -665,7 +665,7 @@ test('persona-chat-view Enter handling with skill list open', async () => {
     assert.deepEqual(h.sends, ['/rev']);
   }
 
-  // 11. Text change and skill list re-read both forget skillMoved
+  // 11. Text change forgets skillMoved; re-read keeps selection and skillMoved while the chosen skill remains
   {
     const h = makeHarness();
     h.type('/review');
@@ -675,16 +675,63 @@ test('persona-chat-view Enter handling with skill list open', async () => {
     assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
     h.type('/revie'); // changed text resets skillMoved
     assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+
+    // Moved -> re-read with an added item and different order keeps the selected skill and accepts it on Enter
     h.type('/review');
-    h.press('ArrowDown');
+    h.press('ArrowDown'); // selects 'review-all'
+    assert.equal(vm.runInContext('pcShell.skillItems[pcShell.skillIndex].name', h.view), 'review-all');
     assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
     vm.runInContext('pcSkillsFetch(true);', h.view);
-    h.apiQueue.shift().resolve({ skills: h.view.__skills });
+    h.apiQueue.shift().resolve({
+      skills: [
+        { name: 'review-new', description: 'Added skill' },
+        { name: 'review-all', description: 'Review everything' },
+        { name: 'review', description: 'Review the diff' },
+      ],
+    });
+    await h.flush();
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 1);
+    assert.equal(vm.runInContext('pcShell.skillItems[pcShell.skillIndex].name', h.view), 'review-all');
+    const rKeep = h.press('Enter');
+    assert.equal(rKeep.prevented, true);
+    assert.equal(h.box.value, '/review-all ');
+    assert.deepEqual(h.sends, []);
+
+    // Moved -> re-read where the selected skill disappears resets to index 0 and clears skillMoved
+    h.type('/review');
+    h.press('ArrowDown'); // selects 'review-all'
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), true);
+    vm.runInContext('pcSkillsFetch(true);', h.view);
+    h.apiQueue.shift().resolve({
+      skills: [
+        { name: 'review', description: 'Review the diff' },
+        { name: 'review-other', description: 'Other review' },
+      ],
+    });
     await h.flush();
     assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
     assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 0);
     h.press('Enter');
     await h.flush();
     assert.deepEqual(h.sends, ['/review']);
+  }
+
+  // 12. Unmoved -> re-read stays at index 0 with skillMoved false
+  {
+    const h = makeHarness();
+    h.type('/review');
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 0);
+    vm.runInContext('pcSkillsFetch(true);', h.view);
+    h.apiQueue.shift().resolve({
+      skills: [
+        { name: 'review-new', description: 'Added skill' },
+        { name: 'review', description: 'Review the diff' },
+      ],
+    });
+    await h.flush();
+    assert.equal(vm.runInContext('pcShell.skillMoved', h.view), false);
+    assert.equal(vm.runInContext('pcShell.skillIndex', h.view), 0);
   }
 });
