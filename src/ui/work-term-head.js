@@ -121,7 +121,7 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
   if (hub) {
     const hs = hubSessionOf(hub);
     const [text, cls] = hubStatusOf(hub, hs);
-    main += workHubStatusLineHtml(text, cls, hubCountsOf(hub), workHubHandOverHtml(hub));
+    main += workHubStatusLineHtml(text, cls, hubCountsOf(hub), workHubHandOverHtml(hub, hs));
   }
   const linked = !!own && linkedWorktree(own);
   // The panel's AI 下読み: whether the heading offers to ask for it or to see it.
@@ -138,7 +138,7 @@ function workTermHeadHtml(sel, free = null, own = null, hub = null, task = null)
   const hubStatusHtml = hub ? (() => {
     const hs = hubSessionOf(hub);
     const [text, cls] = hubStatusOf(hub, hs);
-    return workHubStatusLineHtml(text, cls, hubCountsOf(hub), workHubHandOverHtml(hub));
+    return workHubStatusLineHtml(text, cls, hubCountsOf(hub), workHubHandOverHtml(hub, hs));
   })() : '';
   const mobileMeta = lineHtml || parts.meta || hubStatusHtml
     ? `<div class="wk-more-meta" role="group" aria-label="詳細">${lineHtml ? `<div class="wk-hd-line">${lineHtml}</div>` : ''}${hubStatusHtml}${parts.meta ? `<div class="wk-term-sub">${parts.meta}</div>` : ''}</div>`

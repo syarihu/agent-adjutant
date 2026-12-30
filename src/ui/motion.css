@@ -147,7 +147,7 @@
     --tap-fallback-opacity: 1;
     background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
   }
-  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.ov-chip[aria-pressed="true"], .wk-hub[aria-current="true"], .wk-hub-start, .wk-clean-btn):not(:disabled):not([aria-disabled="true"]):active {
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.ov-chip[aria-pressed="true"], .wk-hub[aria-current="true"], .wk-hub-start, .wk-clean-btn, .wk-hub-line .wk-hand-over-suggest):not(:disabled):not([aria-disabled="true"]):active {
     --tap-fallback-opacity: 1;
     background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
   }

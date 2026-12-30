@@ -82,6 +82,44 @@ function setWorkTermPart(name, el, html) {
 
 /* The selection the heading was last drawn for. */
 let workHeadFor = null;
+/* Hold a heading redraw while a pointer is pressed on a hand-over button so a poll cannot replace it between pointerdown and click. */
+let workHeadHeld = false;
+let workHeadDirty = false;
+/* The `${panelSlug()}/${nav.task}` key active when the pointer went down on a hand-over button, so a held press cannot act on another hub. */
+let workHeadPressFor = null;
+wk('wk-term-head')?.addEventListener('pointerdown', e => {
+  if (e.target.closest?.('[data-wk-term-act="hand-over"], [data-wk-term-act="hand-over-cancel"]')) {
+    workHeadHeld = true;
+    workHeadPressFor = `${panelSlug()}/${nav.task}`;
+  }
+});
+const releaseWorkHeadPress = () => {
+  if (!workHeadHeld) return;
+  workHeadHeld = false;
+  // Let the browser dispatch `click` on the intact button before clearing the recorded key or flushing any deferred redraw.
+  setTimeout(() => {
+    if (!workHeadHeld) workHeadPressFor = null;
+    if (!workHeadHeld && workHeadDirty) {
+      workHeadDirty = false;
+      renderWorkTerm();
+    }
+  }, 0);
+};
+document.addEventListener('pointerup', releaseWorkHeadPress);
+document.addEventListener('pointercancel', releaseWorkHeadPress);
+window.addEventListener('blur', releaseWorkHeadPress);
+
+const HAND_OVER_FOCUS_CHAIN = {
+  'hand-over': ['[data-wk-term-act="hand-over"]', '[data-wk-term-act="hand-over-cancel"]', '[data-wk-term-act="hubinfo"]'],
+  'hand-over-cancel': ['[data-wk-term-act="hand-over-cancel"]', '[data-wk-term-act="hand-over"]', '[data-wk-term-act="hubinfo"]'],
+};
+function focusFirstEnabled(root, selectors) {
+  for (const sel of selectors) {
+    const el = root?.querySelector(`${sel}:not(:disabled)`);
+    if (el) { el.focus({ preventScroll: true }); return true; }
+  }
+  return false;
+}
 
 /* The terminal of what is selected, in the middle. A session of the board that was selected is the page's
    own (its actions and its socket are that board's); one that board does not list is shown without them. */
@@ -141,23 +179,34 @@ function drawWorkTerm() {
   workHeadFor = headFor;
   const moreFocusEl = moreOpen ? document.activeElement?.closest?.('#wk-term-head .wk-more-menu button') : null;
   const moreFocus = moreFocusEl?.dataset.wkMoreAct || null;
-  const moreFocusSel = !moreFocusEl || moreFocus ? null
-    : moreFocusEl.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(moreFocusEl.dataset.wkTermAct)}"]`
-    : moreFocusEl.dataset.ownRead != null ? '[data-own-read]' : null;
+  const moreFocusAct = moreFocusEl?.dataset.wkTermAct || null;
+  const moreFocusSels = !moreFocusEl || moreFocus ? null
+    : moreFocusAct ? (HAND_OVER_FOCUS_CHAIN[moreFocusAct] || [`[data-wk-term-act="${CSS.escape(moreFocusAct)}"]`])
+    : moreFocusEl.dataset.ownRead != null ? ['[data-own-read]'] : null;
   // Drawing the heading again replaces its buttons: the keyboard on one of them (an act, 「下読み」, the ⋯ button, 「ターミナル」 / 「チャット」) is put back on the
   // same button of the new heading, if it has one. (A choice in the ⋯ menu is put back below.)
   const held = document.activeElement?.closest?.('#wk-term-head button');
   const heldInMore = !!held?.closest?.('.wk-more-menu');
-  const heldAt = !held || heldInMore ? null : held.dataset.wkTermAct ? `[data-wk-term-act="${CSS.escape(held.dataset.wkTermAct)}"]`
-    : held.dataset.ownRead != null ? '[data-own-read]' : held.dataset.wkMore != null ? '[data-wk-more]' : held.dataset.pcView != null ? '[data-pc-view]' : held.dataset.wkBack != null ? '[data-wk-back]' : null;
-  const drawHead = () => setWorkTermPart('head', wk('wk-term-head'), workTermHeadHtml(sel, free, own, hub, task));
+  const heldAct = !held || heldInMore ? null : held.dataset.wkTermAct || null;
+  const heldSels = !held || heldInMore ? null
+    : heldAct ? (HAND_OVER_FOCUS_CHAIN[heldAct] || [`[data-wk-term-act="${CSS.escape(heldAct)}"]`])
+    : held.dataset.ownRead != null ? ['[data-own-read]'] : held.dataset.wkMore != null ? ['[data-wk-more]'] : held.dataset.pcView != null ? ['[data-pc-view]'] : held.dataset.wkBack != null ? ['[data-wk-back]'] : null;
+  const drawHead = () => {
+    const html = workTermHeadHtml(sel, free, own, hub, task);
+    if (workHeadHeld && workHeadPressFor === headFor) {
+      if (workTermPart.head !== html) workHeadDirty = true;
+      return;
+    }
+    workHeadDirty = false;
+    setWorkTermPart('head', wk('wk-term-head'), html);
+  };
   const chatMode = () => (typeof personaChatHeadMode === 'function' ? personaChatHeadMode() : '');
   const chatAtHead = chatMode();
   const restoreHeld = () => {
-    if (heldAt && !held.isConnected && !wk('wk-term-head').contains(document.activeElement)) {
+    if (heldSels && !held.isConnected && !wk('wk-term-head').contains(document.activeElement)) {
       const menu = isNarrowViewport() ? wk('wk-term-head').querySelector('.wk-more-menu') : null;
       const root = menu && !menu.hidden ? menu : wk('wk-term-head');
-      (root?.querySelector(`${heldAt}:not(:disabled)`) || wk('wk-term-head').querySelector(`${heldAt}:not(:disabled)`))?.focus({ preventScroll: true });
+      if (!focusFirstEnabled(root, heldSels) && root !== wk('wk-term-head')) focusFirstEnabled(wk('wk-term-head'), heldSels);
     }
   };
   drawHead();
@@ -167,7 +216,7 @@ function drawWorkTerm() {
   if (moreOpen && typeof openWorkMore === 'function' && wk('wk-term-head').querySelector('.wk-more-menu')?.hidden) {
     openWorkMore({ focus: false });
     if (moreFocus) wk('wk-term-head').querySelector(`[data-wk-more-act="${CSS.escape(moreFocus)}"]:not(:disabled)`)?.focus();
-    else if (moreFocusSel) wk('wk-term-head').querySelector(`.wk-more-menu ${moreFocusSel}:not(:disabled)`)?.focus();
+    else if (moreFocusSels) focusFirstEnabled(wk('wk-term-head').querySelector('.wk-more-menu'), moreFocusSels);
   }
   // Session ids are the board's own (every repository has a `hub`): a socket is not carried to another board.
   if (workTerm.board !== nav.board) disposeTermSlot(workTerm);

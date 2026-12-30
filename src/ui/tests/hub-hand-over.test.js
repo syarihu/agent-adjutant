@@ -50,6 +50,8 @@ vm.runInContext([
   cut('task-panel.js', /^function handOverSuggestionHtml[\s\S]*?^}/m),
   cut('task-panel.js', /^const HAND_OVER_FAILURES = [\s\S]*?^};/m),
   cut('task-panel.js', /^function handOverFailureHtml[\s\S]*?^}/m),
+  cut('question-card.js', /^const qcIcon = [^\n]*;/m),
+  cut('work-term.js', /^function workHubHandOverHtml[\s\S]*?^}/m),
   cut('sessions-start.js', /^function clearHubStarting[\s\S]*?^}/m),
   cut('core.js', /^function takeNewHubs[\s\S]*?^}/m),
 ].join('\n'), ctx);
@@ -176,4 +178,102 @@ test('a request that came to nothing is said in the hub\'s 詳細, with what to 
   const none = failed(null);
   assert.ok(none.includes('「hub を起動」') && !none.includes('adj hub'), none);
   assert.ok(read('task-panel.js').includes('${handOverFailureHtml(h)}'));
+});
+
+test('the hub heading offers 「引き継いでリセット」 at >=70% only when ready, and shares the rule with detail and row tooltip', () => {
+  const draw = (percent, h = hub(), present = true) => {
+    ctx.s = { present, agentSession: { contextPercent: percent } };
+    return of('workHubHandOverHtml(h, s)', h);
+  };
+  // Threshold: 69% vs 70%, missing figure, stopped hub.
+  assert.strictEqual(draw(69), '');
+  assert.strictEqual(draw(null), '');
+  assert.strictEqual(draw(undefined), '');
+  assert.strictEqual(draw(90, hub(), false), '');
+
+  // Ready at 70%: renders the heading button.
+  const ready = draw(70);
+  assert.ok(ready.includes('data-wk-term-act="hand-over"') && ready.includes('wk-hand-over-suggest') && ready.includes('引き継いでリセット'), ready);
+
+  // Refused (canRequest false): hidden in heading (still shown disabled in detail).
+  assert.strictEqual(draw(80, hub({ canRequest: false, why: 'no session' })), '');
+  assert.ok(of('hubHandOverSuggestOf(h, s)', hub({ canRequest: false, why: 'no session' })).disabled);
+  assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true })', hub({ canRequest: false, why: 'no session' })), null);
+
+  // Busy (in-flight request): hidden by the shared rule, and kept aria-disabled in the heading so polls do not drop focus or jump.
+  ctx.sessBusy.add('hub-hand-over-own-hub');
+  try {
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true })', hub()), null);
+    const busyHtml = draw(80);
+    assert.ok(busyHtml.includes('data-wk-term-act="hand-over"') && busyHtml.includes('aria-disabled="true"') && !busyHtml.includes(' disabled'), busyHtml);
+    const busyCancel = draw(80, hub({ pending: true }));
+    assert.ok(busyCancel.includes('data-wk-term-act="hand-over-cancel"') && busyCancel.includes('aria-disabled="true"') && !busyCancel.includes(' disabled'), busyCancel);
+  } finally {
+    ctx.sessBusy.delete('hub-hand-over-own-hub');
+  }
+
+  // Request waiting: pill + cancel, never the suggest button.
+  const waiting = draw(85, hub({ pending: true }));
+  assert.ok(waiting.includes('引き継ぎ待ち') && waiting.includes('data-wk-term-act="hand-over-cancel"') && !waiting.includes('data-wk-term-act="hand-over"'), waiting);
+
+  // Hub being stopped: pill only, no cancel and no suggest button.
+  const stopping = draw(85, hub({ pending: true, written: true, stopping: true }));
+  assert.ok(stopping.includes('まもなくリセット') && !stopping.includes('<button'), stopping);
+
+  // Move to another agent waiting: agent-named pill + cancel, no suggest button.
+  const moving = draw(85, hub({ pending: true, nextAgent: 'codex' }));
+  assert.ok(moving.includes('codex に引き継ぎ待ち') && moving.includes('data-wk-term-act="hand-over-cancel"') && !moving.includes('data-wk-term-act="hand-over"'), moving);
+
+  // Board that says nothing about handOver.
+  assert.strictEqual(draw(85, { id: 'hub', slug: 'own', state: { present: true } }), '');
+
+  // Row tooltip uses hubOnly so it stays available when no board is selected (state lacks hubStart.available).
+  const prevHubStart = ctx.state.hubStart;
+  ctx.state.hubStart = undefined;
+  try {
+    ctx.s = { present: true, agentSession: { contextPercent: 80 } };
+    assert.ok(of('hubHandOverSuggestOf(h, s, { onlyReady: true, hubOnly: true })', hub()));
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true, hubOnly: true })', hub({ canRequest: false })), null);
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true, hubOnly: true })', hub({ pending: true })), null);
+    assert.strictEqual(of('hubHandOverSuggestOf(h, s, { onlyReady: true })', hub()), null);
+  } finally {
+    ctx.state.hubStart = prevHubStart;
+  }
+
+  // Shared helper is used by all three surfaces, and both callers in work-term-head.js pass the hub session.
+  const headSrc = read('work-term-head.js');
+  assert.strictEqual((headSrc.match(/workHubHandOverHtml\(hub, hs\)/g) || []).length, 2);
+  assert.ok(read('my-work-row-html.js').includes('hubHandOverSuggestOf(r.hub, s, { onlyReady: true, hubOnly: true })'));
+  assert.ok(read('task-panel.js').includes('hubHandOverSuggestOf(h, s)'));
+});
+
+test('focus chain falls back from hand-over to cancel to hubinfo (and back) without dropping focus', () => {
+  const drawSrc = read('work-term-draw.js');
+  const focusCtx = vm.createContext({});
+  vm.runInContext([
+    cut('work-term-draw.js', /^const HAND_OVER_FOCUS_CHAIN = [\s\S]*?^};/m),
+    cut('work-term-draw.js', /^function focusFirstEnabled[\s\S]*?^}/m),
+  ].join('\n'), focusCtx);
+  const pickFocus = (from, available) => {
+    const focused = [];
+    focusCtx.root = {
+      querySelector(sel) {
+        const hit = available.find(a => sel.startsWith(`[data-wk-term-act="${a}"]`));
+        return hit ? { focus: () => focused.push(hit) } : null;
+      },
+    };
+    focusCtx.from = from;
+    vm.runInContext('focusFirstEnabled(root, HAND_OVER_FOCUS_CHAIN[from])', focusCtx);
+    return focused[0] || null;
+  };
+  assert.strictEqual(pickFocus('hand-over', ['hand-over', 'hubinfo']), 'hand-over');
+  assert.strictEqual(pickFocus('hand-over', ['hand-over-cancel', 'hubinfo']), 'hand-over-cancel');
+  assert.strictEqual(pickFocus('hand-over-cancel', ['hand-over', 'hubinfo']), 'hand-over');
+  assert.strictEqual(pickFocus('hand-over-cancel', ['hubinfo']), 'hubinfo');
+  assert.ok(drawSrc.includes("window.addEventListener('blur', releaseWorkHeadPress);"));
+  const viewSrc = read('work-term-view.js');
+  assert.ok(viewSrc.includes("if (inMore && act !== 'hand-over' && act !== 'hand-over-cancel') closeWorkMore(false);"));
+  assert.ok(viewSrc.includes("b.setAttribute('aria-disabled', 'true');"));
+  assert.ok(viewSrc.includes("b.removeAttribute('aria-disabled');"));
+  assert.ok(viewSrc.includes("b.getAttribute('aria-disabled') === 'true'"));
 });

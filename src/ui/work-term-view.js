@@ -205,9 +205,10 @@ function onWorkTermHeadClick(e) {
     return openOwnReadDialog(openerOf(own), { ask: own.dataset.ownRead === 'ask' });
   }
   const b = e.target.closest('[data-wk-term-act]');
-  if (!b || b.disabled) return;
-  if (inMore) closeWorkMore(false);
+  if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return;
   const act = b.dataset.wkTermAct;
+  // Keep the phone's ⋯ menu open while 「引き継いでリセット」 turns into the pill and 「取りやめる」 (and back).
+  if (inMore && act !== 'hand-over' && act !== 'hand-over-cancel') closeWorkMore(false);
   const s = workTermSession();
   if (act === 'detail') {
     const task = isTaskRef(nav.task) ? taskById(nav.task) : null;
@@ -222,7 +223,20 @@ function onWorkTermHeadClick(e) {
     const hub = (stateNow().hubs || []).find(h => h.id === s.id);
     return hub ? openWorkHubInfo(hub, openerOf(b)) : undefined;
   }
-  if (act === 'hand-over-cancel') return runSessionAction('hub-hand-over-cancel', s);
+  if (act === 'hand-over' || act === 'hand-over-cancel') {
+    const pressedFor = workHeadPressFor;
+    workHeadPressFor = null;
+    // Ignore a held pointer press if the selection moved to another hub before release.
+    if (pressedFor != null && pressedFor !== `${panelSlug()}/${nav.task}`) return;
+    // Use aria-disabled instead of disabled so the button keeps keyboard focus until it turns into the pill (and back).
+    // Remove it before redrawing because setWorkTermPart skips innerHTML when a failed/no-op request leaves the HTML unchanged.
+    b.setAttribute('aria-disabled', 'true');
+    return Promise.resolve(runSessionAction(act === 'hand-over' ? 'hub-hand-over' : 'hub-hand-over-cancel', s))
+      .finally(() => {
+        b.removeAttribute('aria-disabled');
+        renderWorkTerm();
+      });
+  }
   // The same two the session's buttons have, with the same checks.
   if (act === 'ide' && linkedWorktree(s)) return runSessionAction('ide', s);
   if (act === 'close' && s.kind === 'worker' && linkedWorktree(s)) return runSessionAction('close', s);

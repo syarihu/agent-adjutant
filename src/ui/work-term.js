@@ -108,11 +108,19 @@ function workTermAskHtml(gates, { ctxOf, keyOf, hub = false, folded = new Set(),
    is (`a` is `workMergedAsk`'s answer, in my-work-clean.js). The terminal names the session already, so the question does not. */
 const workTermMergedHtml = (a, { board, sid, busy = false } = {}) => workMergedAskHtml(a, { board, sid, busy });
 
-/* A hub's request for its hub note while it waits, in the status line: the pill and 「取りやめる」. */
-function workHubHandOverHtml(hub) {
-  const cancel = hubHandOverCancelOf(hub);
-  return hubHandOverPillHtml(hub)
-    + (cancel ? `<button type="button" class="btn-m3-text" data-wk-term-act="hand-over-cancel" title="${esc(cancel.title)}"${cancel.disabled ? ' disabled' : ''}>${qcIcon(cancel.icon)}<span>${esc(cancel.label)}</span></button>` : '');
+/* A hub's hand-over in the heading's status line: the pill and 「取りやめる」 while a request waits, or 「引き継いでリセット」 when its
+   context is at CONTEXT_WARN_PERCENT or more and it can be asked for now. Busy buttons use `aria-disabled` so focus stays on them. */
+function workHubHandOverHtml(hub, s = null) {
+  const pill = hubHandOverPillHtml(hub);
+  if (pill) {
+    const cancel = hubHandOverCancelOf(hub);
+    return pill
+      + (cancel ? `<button type="button" class="btn-m3-text" data-wk-term-act="hand-over-cancel" title="${esc(cancel.title)}"${cancel.disabled ? ' aria-disabled="true"' : ''}>${qcIcon(cancel.icon)}<span>${esc(cancel.label)}</span></button>` : '');
+  }
+  const suggest = hubHandOverSuggestOf(hub, s, { onlyReady: true, keepBusy: true });
+  return suggest
+    ? `<button type="button" class="btn-m3-text wk-hand-over-suggest" data-wk-term-act="hand-over" title="${esc(suggest.title)}"${suggest.disabled ? ' aria-disabled="true"' : ''}>${qcIcon(suggest.icon)}<span>${esc(suggest.label)}</span></button>`
+    : '';
 }
 
 /* The buttons in the heading's row under the title. 「下読みを見る」 / 「下読みする」 (`ownRead` 'see' / 'ask', task-read.js `taskReadHeadMode`) opens a task's

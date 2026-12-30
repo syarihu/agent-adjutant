@@ -273,7 +273,7 @@ For internal mechanics, see [session handover](internals/session-handover.md).
 
 - **Resume** (`POST /api/sessions/<id>/resume`): reopen a stopped worker in its existing worktree.
 - **Restart** (`POST /api/sessions/<id>/restart`): recycle the worker window while keeping session context.
-- **Hand Over and Reset** (`POST /api/hubs/<id>/hand-over`): 「引き継いでリセット」 asks a tmux hub to write a hub note (`adj hub-note write --request <id>`) and resets it onto a new conversation (suggested at ≥70% context; 30-minute timeout; cancel with `POST /api/hubs/<id>/hand-over-cancel`).
+- **Hand Over and Reset** (`POST /api/hubs/<id>/hand-over`): 「引き継いでリセット」 asks a tmux hub to write a hub note (`adj hub-note write --request <id>`) and resets it onto a new conversation (suggested at ≥70% context in the hub heading's status line, the hub detail, and the row's tooltip when it can be requested; 30-minute timeout; cancel with `POST /api/hubs/<id>/hand-over-cancel`).
 - **Move a Hub to Another Agent** (`POST /api/hubs/<id>/move-agent`, body `{"agent", "save", "stopped"}`): 「別のエージェントに引き継ぐ…」 moves a hub with a note (`save: true`, default) or immediately (`save: false`). Code-review hub moves without a note via `POST /api/others/hub/move-agent` (body `{"agent"}`).
 - **Save State and Close** (`POST /api/sessions/<id>/checkpoint-close`): 「状態を保存して閉じる」 asks a running worker with a saved session to run `adj task checkpoint`, then closes its tab (30-minute timeout).
 - **Start from Checkpoint** (`POST /api/sessions/<id>/start-from-checkpoint`): 「チェックポイントから再開」 (or `adj work --worktree <wt> --from-checkpoint`) starts a new conversation from `.claude/adjutant-checkpoint.md`.
