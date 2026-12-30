@@ -1,7 +1,7 @@
 /* ── The Android phone connection panel: the page's half (phone-side.js has the pure half) ──
    Registers as the 「スマホ」 panel in the tool window strip (`side-tools-view.js`). */
 
-const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, timer: 0, busy: false, showUrlQr: false, pairingQr: null, lastHtml: '' };
+const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, timer: 0, busy: false, showUrlQr: false, pairingQr: null, manualOpen: null, lastHtml: '', lastHtmlKey: '' };
 let phoneStrip = null;
 
 const phoneReg = {
@@ -19,7 +19,7 @@ function phoneStatus(text) {
 function phoneFocusKeyOf(body) {
   const focused = document.activeElement;
   if (!body || !focused || !body.contains(focused)) return null;
-  return ['data-ph-connect', 'data-ph-disconnect', 'data-ph-auto-on', 'data-ph-auto-off', 'data-ph-auto-off-id', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle']
+  return ['data-ph-connect', 'data-ph-disconnect', 'data-ph-auto-on', 'data-ph-auto-off', 'data-ph-auto-off-id', 'data-ph-pair-start', 'data-ph-pair-cancel', 'data-ph-url-toggle', 'data-ph-manual-summary']
     .map(attr => (focused.hasAttribute(attr) ? [attr, focused.getAttribute(attr)] : null))
     .find(Boolean) || null;
 }
@@ -46,13 +46,24 @@ function phoneRender(focusOverride = null) {
     busy: phoneSide.busy,
     nowSec,
     pairingQr: phoneSide.pairingQr,
+    manualOpen: phoneSide.manualOpen,
   });
   if (html === phoneSide.lastHtml) {
     if (focusOverride) phoneRestoreFocus(body, focusOverride);
     return;
   }
+  const htmlKey = html.replace(/(<p class="ph-pair-meta">)[^<]*(<\/p>)/, '$1$2');
+  const metaMatch = html.match(/<p class="ph-pair-meta">([^<]*)<\/p>/);
+  const metaEl = body.querySelector('.ph-pair-meta');
+  if (metaEl && metaMatch && htmlKey === phoneSide.lastHtmlKey) {
+    phoneSide.lastHtml = html;
+    metaEl.textContent = metaMatch[1];
+    if (focusOverride) phoneRestoreFocus(body, focusOverride);
+    return;
+  }
   const focusKey = focusOverride || phoneFocusKeyOf(body);
   phoneSide.lastHtml = html;
+  phoneSide.lastHtmlKey = htmlKey;
   body.innerHTML = html;
   phoneRestoreFocus(body, focusKey);
 }
@@ -106,7 +117,7 @@ async function phoneRead({ keepStatus = false } = {}) {
     if (!parsed) throw new Error('invalid');
     if (gen === phoneSide.gen && phoneSide.shown) {
       phoneSide.data = parsed;
-      if (!parsed.pairing || parsed.pairing.status !== 'waiting' || (phoneSide.pairingQr && phoneSide.pairingQr.name !== parsed.pairing.name)) {
+      if (!parsed.pairing || parsed.pairing.status !== 'waiting' || parsed.pairing.reason === 'connecting' || (phoneSide.pairingQr && phoneSide.pairingQr.name !== parsed.pairing.name)) {
         phoneSide.pairingQr = null;
       }
       if (!phoneSide.busy && !keepStatus) phoneStatus('');
@@ -128,6 +139,11 @@ function phoneMount(host) {
   host.innerHTML = '<header class="ph-head"><h2 class="ph-title">スマホ</h2><span class="ph-status" role="status"></span>'
     + '<button type="button" class="m3-icon-button ph-x" data-ph-close aria-label="隠す" title="隠す（右端の列に戻ります）"><span class="material-symbols-outlined" aria-hidden="true">remove</span></button></header>'
     + '<div class="ph-body"></div>';
+  host.addEventListener('toggle', e => {
+    if (e.target instanceof HTMLDetailsElement && e.target.classList.contains('ph-manual')) {
+      phoneSide.manualOpen = e.target.open;
+    }
+  }, true);
   host.addEventListener('click', e => {
     const t = e.target;
     if (t.closest('[data-ph-close]')) return phoneStrip?.close({ focus: true });
@@ -250,6 +266,7 @@ function phoneShow(_sel, { focus = false } = {}) {
   phoneSide.shown = true;
   const openGen = ++phoneSide.gen;
   phoneSide.lastHtml = '';
+  phoneSide.lastHtmlKey = '';
   phoneRender();
   phoneStatus('読み込み中…');
   phoneRead().then(() => {

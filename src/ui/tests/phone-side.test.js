@@ -103,7 +103,7 @@ test('expires waiting pairing QR independently of overview reads', () => {
     { pairingQr: { name: 'adjutant-1234', qrPayload: 'WIFI:T:ADB;S:adjutant-1234;P:0123456789abcdef;;', expiresAt: 1000 }, nowSec: 1000 }
   );
   assert.doesNotMatch(html, /<svg class="qr-svg"/);
-  assert.match(html, /タイムアウトしました/);
+  assert.match(html, /スマホが見つかりませんでした（タイムアウト）/);
   assert.match(html, /QRコードでペアリング/);
 });
 
@@ -149,4 +149,78 @@ test('reports persistence warnings when disconnect or auto-off could not save', 
     P.phoneAutoOffStatus({ ok: true, persisted: false, serialKnown: true }),
     /自動再接続をオフにしましたが、設定を保存できませんでした/
   );
+});
+
+test('renders distinct pairing outcomes, troubleshooting checks, manual commands, and escapes detail', () => {
+  const connecting = P.phoneBodyHtml(
+    {
+      adbAvailable: true,
+      port: 4577,
+      devices: [],
+      pairing: { status: 'waiting', name: 'adjutant-1234', reason: 'connecting', qrPayload: 'should-hide', expiresAt: 1060 },
+    },
+    { pairingQr: { name: 'adjutant-1234', qrPayload: 'should-hide', expiresAt: 1060 }, nowSec: 1000 }
+  );
+  assert.doesNotMatch(connecting, /<svg class="qr-svg"/);
+  assert.match(connecting, /接続を確認しています/);
+  assert.match(connecting, /キャンセル/);
+
+  const discoveryFailed = P.phoneBodyHtml({
+    adbAvailable: true,
+    port: 4577,
+    devices: [],
+    pairing: { status: 'failed', name: 'adjutant-1234', reason: 'discovery-failed', detail: 'No route to host <x>', expiresAt: 1000 },
+  });
+  assert.match(discoveryFailed, /adb でスマホを探せませんでした/);
+  assert.ok(discoveryFailed.includes('No route to host &lt;x&gt;'));
+  assert.match(discoveryFailed, /同じ Wi-Fi/);
+  assert.match(discoveryFailed, /VPN やファイアウォール/);
+  assert.match(discoveryFailed, /ローカルネットワーク/);
+  assert.match(discoveryFailed, /adb pair/);
+  assert.match(discoveryFailed, /adb connect/);
+
+  const pairTimeout = P.phoneBodyHtml({
+    adbAvailable: true,
+    port: 4577,
+    devices: [],
+    pairing: { status: 'expired', name: 'adjutant-1234', reason: 'pair-timeout', expiresAt: 1000 },
+  });
+  assert.match(pairTimeout, /スマホは見つかりましたが、ペアリングがタイムアウトしました/);
+
+  const pairedNotConn = P.phoneBodyHtml({
+    adbAvailable: true,
+    port: 4577,
+    devices: [],
+    pairing: {
+      status: 'paired',
+      name: 'adjutant-1234',
+      reason: 'paired-not-connected',
+      message: 'could not identify the paired device uniquely',
+      expiresAt: 1000,
+    },
+  });
+  assert.match(pairedNotConn, /ペアリングは完了しましたが、スマホに接続できませんでした/);
+  assert.match(pairedNotConn, /一意に特定できなかった/);
+
+  const connected = P.phoneBodyHtml({
+    adbAvailable: true,
+    port: 4577,
+    devices: [],
+    pairing: { status: 'paired', name: 'adjutant-1234', reason: 'connected', expiresAt: 1000 },
+  });
+  assert.match(connected, /ペアリングと接続が完了しました/);
+
+  assert.match(P.phoneErrorText(503, { why: 'adb-server-stopped' }), /adb start-server/);
+
+  const waitingOpen = P.phoneBodyHtml(
+    {
+      adbAvailable: true,
+      port: 4577,
+      devices: [],
+      pairing: { status: 'waiting', name: 'adjutant-1234', qrPayload: 'WIFI:T:ADB;S:adjutant-1234;P:pw;;', expiresAt: 1060 },
+    },
+    { nowSec: 1000, manualOpen: true }
+  );
+  assert.match(waitingOpen, /<details class="ph-manual" open>/);
+  assert.match(waitingOpen, /data-ph-manual-summary=""/);
 });

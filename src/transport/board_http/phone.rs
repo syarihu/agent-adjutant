@@ -43,11 +43,20 @@ fn phone_error(err: PhoneError) -> (u16, Value) {
             }),
         );
     }
+    if err == PhoneError::AdbServerStopped {
+        return (
+            503,
+            json!({
+                "error": err.as_message(),
+                "why": "adb-server-stopped",
+            }),
+        );
+    }
     let status = match err {
         PhoneError::BadSerial => 400,
         PhoneError::DeviceNotFound => 404,
         PhoneError::DeviceNotReady | PhoneError::PortInUse(_) | PhoneError::NoDeviceId => 409,
-        PhoneError::AdbMissing => 503,
+        PhoneError::AdbMissing | PhoneError::AdbServerStopped => 503,
         PhoneError::Entropy | PhoneError::Storage | PhoneError::Adb(_) => 502,
     };
     error(status, err.as_message())

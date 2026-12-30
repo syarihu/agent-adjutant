@@ -42,7 +42,9 @@ function phoneCleanOverview(body) {
     ? {
         status: p.status,
         name: typeof p.name === 'string' ? p.name : '',
-        qrPayload: p.status === 'waiting' && typeof p.qrPayload === 'string' ? p.qrPayload : null,
+        qrPayload: p.status === 'waiting' && p.reason !== 'connecting' && typeof p.qrPayload === 'string' ? p.qrPayload : null,
+        reason: typeof p.reason === 'string' && p.reason ? p.reason : null,
+        detail: typeof p.detail === 'string' && p.detail ? p.detail : null,
         message: typeof p.message === 'string' && p.message ? p.message : null,
         expiresAt: Number.isFinite(p.expiresAt) ? p.expiresAt : 0,
       }
@@ -70,6 +72,9 @@ function phoneBoardUrl(port, token) {
 }
 
 function phoneErrorText(status, body) {
+  if (status === 503 && body?.why === 'adb-server-stopped') {
+    return 'adb サーバーが起動していません。このパネルからは起動しないため、ターミナルで adb start-server を実行してからやり直してください。';
+  }
   if (status === 503) return PHONE_NO_ADB;
   if (status === 404) return 'そのスマホは接続されていません。';
   if (status === 409 && body?.why === 'port-in-use') {
@@ -105,8 +110,62 @@ function phoneAutoOffStatus(body) {
   return '自動でつなぎ直す設定をオフにしました';
 }
 
-function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
+function phonePairingChecksHtml() {
+  return `<div class="ph-troubleshoot">`
+    + `<p class="ph-troubleshoot-title">確認すること</p>`
+    + `<ul class="ph-check-list">`
+    + `<li>PC とスマホが同じ Wi-Fi に接続されているか</li>`
+    + `<li>VPN やファイアウォールが通信を遮断していないか</li>`
+    + `<li>macOS の場合、システム設定 → プライバシーとセキュリティ → ローカルネットワーク で、adb を起動したアプリの許可を確認する（変更後は adb サーバーの手動再起動が必要）</li>`
+    + `<li>このパネルからは adb サーバーを起動・再起動しないため、必要ならターミナルで <code>adb kill-server</code> と <code>adb start-server</code> を実行する</li>`
+    + `</ul>`
+    + `</div>`;
+}
+
+function phoneManualPairingHtml(open = false) {
+  return `<details class="ph-manual"${open ? ' open' : ''}>`
+    + `<summary data-ph-manual-summary="">コードで手動ペアリング</summary>`
+    + `<p class="ph-empty-hint">スマホの「ワイヤレスデバッグ」→「ペア設定コードによるデバイスのペア設定」で IP・ポート・コードを確認し、ターミナルで実行してください。</p>`
+    + `<pre class="ph-cmd"><code>adb pair &lt;IP&gt;:&lt;ペア設定ポート&gt; &lt;コード&gt;\nadb connect &lt;IP&gt;:&lt;接続ポート&gt;</code></pre>`
+    + `<p class="ph-empty-hint">接続ポートは「ワイヤレスデバッグ」画面の「IP アドレスとポート」に表示されます。接続できたら下の一覧に現れます。</p>`
+    + `</details>`;
+}
+
+function phonePairedNotConnectedHint(message) {
+  if (message === 'could not identify the paired device uniquely') {
+    return 'ペアリングしたスマホを一意に特定できなかったため、安全のため自動接続しませんでした。';
+  }
+  if (message === 'connect service not found before timeout') {
+    return 'スマホの接続サービスが見つかりませんでした。';
+  }
+  if (message === 'adb connect timed out') {
+    return 'adb connect がタイムアウトしました。';
+  }
+  if (message === 'adb connect failed') {
+    return 'adb connect に失敗しました。';
+  }
+  if (message === 'paired device did not appear in adb devices') {
+    return '接続後にスマホが一覧に表示されませんでした。';
+  }
+  if (message === 'could not check mdns services') {
+    return '接続サービスを検索できませんでした。';
+  }
+  if (message === 'could not query adb devices') {
+    return 'スマホの一覧を確認できませんでした。';
+  }
+  return '';
+}
+
+function phonePairingHtml(pairing, busy, nowSec, pairingQr = null, manualOpen = null) {
   const expired = pairing?.status === 'waiting' && pairing.expiresAt > 0 && pairing.expiresAt <= nowSec;
+  if (pairing && pairing.status === 'waiting' && pairing.reason === 'connecting' && !expired) {
+    const left = pairing.expiresAt > nowSec ? Math.max(0, Math.round(pairing.expiresAt - nowSec)) : 0;
+    return `<div class="ph-pair-active">`
+      + `<p class="ph-pair-status ph-ok" role="status">ペアリングできました。スマホへの接続を確認しています…</p>`
+      + `<p class="ph-pair-meta">接続待機中${left > 0 ? `（残り約 ${left} 秒）` : ''}</p>`
+      + `<button type="button" class="ph-btn" data-ph-pair-cancel${busy ? ' disabled' : ''}>キャンセル</button>`
+      + `</div>`;
+  }
   const qrPayload = !expired && pairing?.status === 'waiting' && pairingQr?.name === pairing.name && (!(pairingQr.expiresAt > 0) || pairingQr.expiresAt > nowSec)
     ? pairingQr.qrPayload
     : (!expired && pairing?.status === 'waiting' ? pairing.qrPayload : null);
@@ -118,13 +177,41 @@ function phonePairingHtml(pairing, busy, nowSec, pairingQr = null) {
       + `<div class="ph-qr-box">${svg}</div>`
       + `<p class="ph-pair-meta">待機中${left > 0 ? `（残り約 ${left} 秒）` : ''}・1回限りのランダムパスワード</p>`
       + `<button type="button" class="ph-btn" data-ph-pair-cancel${busy ? ' disabled' : ''}>キャンセル</button>`
-      + `</div>`;
+      + `</div>`
+      + phoneManualPairingHtml(manualOpen === true);
   }
+  const detailSuffix = pairing?.detail ? `（${esc(pairing.detail)}）` : '';
   let note = '';
-  if (pairing?.status === 'paired') note = '<p class="ph-pair-status ph-ok" role="status">ペアリングが完了しました。下の一覧から開いてください。</p>';
-  else if (pairing?.status === 'expired' || expired) note = '<p class="ph-pair-status" role="status">ペアリングがタイムアウトしました。やり直してください。</p>';
-  else if (pairing?.status === 'failed') note = `<p class="ph-pair-status ph-err" role="alert">ペアリングに失敗しました${pairing.message ? `（${esc(pairing.message)}）` : ''}。</p>`;
-  return `${note}<button type="button" class="ph-btn ph-btn-primary" data-ph-pair-start${busy ? ' disabled' : ''}>QRコードでペアリング</button>`;
+  let showHelp = false;
+  if (pairing?.status === 'paired' && pairing.reason === 'paired-not-connected') {
+    const hint = phonePairedNotConnectedHint(pairing.message);
+    note = `<p class="ph-pair-status ph-err" role="alert">ペアリングは完了しましたが、スマホに接続できませんでした${detailSuffix}。${hint ? ` ${esc(hint)}` : ''}</p>`;
+    showHelp = true;
+  } else if (pairing?.status === 'paired' && pairing.reason === 'connected') {
+    note = '<p class="ph-pair-status ph-ok" role="status">ペアリングと接続が完了しました。下の一覧から開いてください。</p>';
+  } else if (pairing?.status === 'paired') {
+    note = '<p class="ph-pair-status ph-ok" role="status">ペアリングが完了しました。下の一覧から開いてください。</p>';
+  } else if (pairing?.status === 'expired' && pairing.reason === 'pair-timeout') {
+    note = `<p class="ph-pair-status ph-err" role="alert">スマホは見つかりましたが、ペアリングがタイムアウトしました${detailSuffix}。</p>`;
+    showHelp = true;
+  } else if (pairing?.status === 'expired' || expired) {
+    note = '<p class="ph-pair-status" role="status">スマホが見つかりませんでした（タイムアウト）。やり直してください。</p>';
+    showHelp = true;
+  } else if (pairing?.status === 'failed' && pairing.reason === 'discovery-failed') {
+    note = `<p class="ph-pair-status ph-err" role="alert">adb でスマホを探せませんでした${detailSuffix}。</p>`;
+    showHelp = true;
+  } else if (pairing?.status === 'failed' && pairing.reason === 'pair-failed') {
+    note = `<p class="ph-pair-status ph-err" role="alert">スマホは見つかりましたが、ペアリングに失敗しました${detailSuffix}。</p>`;
+    showHelp = true;
+  } else if (pairing?.status === 'failed') {
+    const fallback = pairing.detail || pairing.message;
+    note = `<p class="ph-pair-status ph-err" role="alert">ペアリングに失敗しました${fallback ? `（${esc(fallback)}）` : ''}。</p>`;
+    showHelp = true;
+  }
+  return `${note}`
+    + `<button type="button" class="ph-btn ph-btn-primary" data-ph-pair-start${busy ? ' disabled' : ''}>QRコードでペアリング</button>`
+    + (showHelp ? phonePairingChecksHtml() : '')
+    + phoneManualPairingHtml(manualOpen === null ? showHelp : manualOpen);
 }
 
 function phoneDevicesHtml(devices, busy, autoReconnectDevices = []) {
@@ -181,7 +268,7 @@ function phoneDevicesHtml(devices, busy, autoReconnectDevices = []) {
   return `<ul class="ph-devices">${connectedHtml}${offlineHtml}</ul>`;
 }
 
-function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, nowSec = Math.floor(Date.now() / 1000), pairingQr = null } = {}) {
+function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, nowSec = Math.floor(Date.now() / 1000), pairingQr = null, manualOpen = null } = {}) {
   const warn = `<p class="ph-warn" role="note">${esc(PHONE_SCOPE_WARN)}</p>`;
   if (!data) {
     return `${warn}<p class="ph-empty">読み込み中…</p>`;
@@ -193,7 +280,7 @@ function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, n
     ? qrSvg(boardUrl, { label: 'ボードのアドレス用QRコード' })
     : '';
   return `${warn}`
-    + `<section class="ph-sec"><h3 class="ph-sec-title">ペアリング</h3>${phonePairingHtml(data.pairing, busy, nowSec, pairingQr)}</section>`
+    + `<section class="ph-sec"><h3 class="ph-sec-title">ペアリング</h3>${phonePairingHtml(data.pairing, busy, nowSec, pairingQr, manualOpen)}</section>`
     + `<section class="ph-sec"><h3 class="ph-sec-title">接続中のスマホ</h3>`
     + (data.error ? `<p class="ph-err" role="alert">${esc(data.error)}</p>` : '')
     + `${phoneDevicesHtml(data.devices, busy, data.autoReconnectDevices || [])}</section>`
