@@ -122,11 +122,17 @@ function openReviewList() {
   go({ board: 'all', view: 'work', list: 'review', task: last ? PR_REF + last : null, pane: 'detail' });
 }
 
+/* 「いまの仕事」 in the rail: from elsewhere or 「レビュー」, open the list; on a phone with a session open, return to the list like the back button. */
+function openWorkList() {
+  if (view !== 'work' || nav.list !== 'task') go({ board: 'all', view: 'work', list: 'task', task: null, pane: 'detail' });
+  else if (isNarrowViewport() && nav.task) mobileBackToList();
+}
+
 // Each entry is an arrow so a later optional first parameter never receives the element. One
 // entry per line: the_page_wires_no_inline_handlers reads the keys line by line.
 const ACTIONS = {
   'new-task': () => openForm(),
-  work: () => { if (view !== 'work' || nav.list !== 'task') go({ board: 'all', view: 'work', list: 'task', task: null, pane: 'detail' }); },
+  work: () => openWorkList(),
   review: () => openReviewList(),
   todo: () => todoOpen(),
   boards: () => { if (view === 'work' || view === 'todo' || nav.view === 'watch') go({ board: 'all', view: 'agent', task: null, pane: 'detail' }); },
