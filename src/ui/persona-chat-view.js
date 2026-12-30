@@ -1141,6 +1141,8 @@ function pcSkillMove(delta) {
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
       if (on) btn.scrollIntoView?.({ block: 'nearest' });
     });
+    // Cached HTML still reflects the previous active option; clear it so the next sync reconciles the DOM.
+    shell.skillHtml = null;
   }
   if (box) box.setAttribute('aria-activedescendant', `${PC_ID}-skill-${next}`);
   return true;

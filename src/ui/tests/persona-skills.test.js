@@ -273,6 +273,67 @@ test('persona-chat-view handles IME, navigation, Tab accept, Escape dismiss, ses
   vm.runInContext('pcShell.skills = []; pcSkillSync({ fetch: false });', view);
   assert.equal(pop.hidden, true);
 
+  // Regression: typing /a, pressing ArrowDown (index 1), then typing l (same filtered order, query changed -> index 0)
+  // must update the DOM active state so highlighted item, aria-activedescendant, and Tab result all agree.
+  const makeBtn = (name, i) => {
+    const classes = new Set();
+    const bAttrs = new Map();
+    return {
+      name,
+      index: i,
+      classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: c => classes.has(c) },
+      setAttribute: (k, v) => bAttrs.set(k, String(v)),
+      getAttribute: k => bAttrs.get(k) ?? null,
+      scrollIntoView() {},
+    };
+  };
+  let renderedButtons = [];
+  Object.defineProperty(pop, 'innerHTML', {
+    get() { return this._html || ''; },
+    set(val) {
+      this._html = val;
+      renderedButtons = [...val.matchAll(/data-pc-skill="([^"]+)"/g)].map((m, i) => {
+        const b = makeBtn(m[1], i);
+        const tag = val.slice(Math.max(0, m.index - 120), m.index + 80);
+        if (tag.includes('is-active')) b.classList.toggle('is-active', true);
+        b.setAttribute('aria-selected', tag.includes('aria-selected="true"') ? 'true' : 'false');
+        return b;
+      });
+    },
+    configurable: true,
+  });
+  pop.querySelectorAll = () => renderedButtons;
+
+  vm.runInContext(`
+    pcShell.skills = [
+      { name: 'alpha', description: 'First' },
+      { name: 'alpha-two', description: 'Second' },
+    ];
+    pcShell.skillHtml = null;
+    pcShell.skillOpen = false;
+  `, view);
+  box.value = '/a';
+  listeners.input({ target: box });
+  assert.equal(attrs.get('aria-activedescendant'), 'pc-skill-0');
+  assert.equal(renderedButtons[0].classList.contains('is-active'), true);
+  assert.equal(renderedButtons[1].classList.contains('is-active'), false);
+
+  listeners.keydown({ key: 'ArrowDown', isComposing: false, keyCode: 40, target: box, preventDefault() {} });
+  assert.equal(attrs.get('aria-activedescendant'), 'pc-skill-1');
+  assert.equal(renderedButtons[0].classList.contains('is-active'), false);
+  assert.equal(renderedButtons[1].classList.contains('is-active'), true);
+
+  box.value = '/al';
+  listeners.input({ target: box });
+  assert.equal(attrs.get('aria-activedescendant'), 'pc-skill-0');
+  assert.equal(renderedButtons[0].classList.contains('is-active'), true);
+  assert.equal(renderedButtons[0].getAttribute('aria-selected'), 'true');
+  assert.equal(renderedButtons[1].classList.contains('is-active'), false);
+  assert.equal(renderedButtons[1].getAttribute('aria-selected'), 'false');
+
+  listeners.keydown({ key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, keyCode: 9, target: box, preventDefault() {} });
+  assert.equal(box.value, '/alpha ');
+
   // Non-claude agent never fetches /skills
   apiCalls = [];
   vm.runInContext(`

@@ -504,6 +504,7 @@ button.pc-x-pop-task {
   right: 14px;
   bottom: calc(100% + 6px);
   z-index: 4;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   max-height: min(45vh, 280px);
