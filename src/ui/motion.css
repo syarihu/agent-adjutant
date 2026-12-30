@@ -40,3 +40,218 @@
      stays instant. */
   .org-menu, .wk-repo-menu, .todo-pop, .pc-x-pop { transform-origin: top center; animation: mo-drop 320ms cubic-bezier(.05, .7, .1, 1) backwards; }
 }
+
+/* ── Phone-width tap highlight suppression and immediate press feedback (browsers only, ≤ 720px) ─────────────────────────────
+   Desktop (> 720px) and the macOS app (data-shell="app") keep their existing behaviour. `-webkit-tap-highlight-color: transparent`
+   removes Chrome's rectangular tap overlay without touching `:focus-visible` outlines. `touch-action: manipulation` removes the
+   double-tap delay while preserving vertical scrolling, swipes, horizontal code scrolling and pinch zoom; controls that own their
+   own `touch-action` (the bottom sheet, resize handles, emulator canvas) are left alone. */
+@media (max-width: 720px) {
+  :root:not([data-shell="app"]) :is(
+    button, a, summary, [role="button"], [role="menuitem"], [role="tab"],
+    .board-row, label:has(> input[type="checkbox"], > input[type="radio"])
+  ) {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :root:not([data-shell="app"]) :is(
+    button, a, summary, [role="button"], [role="menuitem"], [role="tab"],
+    .board-row, label:has(> input[type="checkbox"], > input[type="radio"])
+  ):not(.rail-more-menu, .rail-more-backdrop, .emu-canvas, .list-resize, .tp-resize, .board-side-resize, .col-resize, .list-col-resize, .side-resize) {
+    touch-action: manipulation;
+  }
+
+  /* Low-specificity fallback so every control whose default tap highlight is suppressed still shows press feedback
+     (including inline links in chat/Markdown and buttons without a dedicated rule). Controls with their own press rule
+     set `--tap-fallback-opacity: 1` so the two effects never stack. */
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :where(
+    button, a, summary, [role="button"], [role="menuitem"], [role="tab"],
+    .board-row, label:has(> input[type="checkbox"], > input[type="radio"])
+  ):not(:disabled):not([aria-disabled="true"]):active {
+    opacity: var(--tap-fallback-opacity, .72);
+  }
+  :root:not([data-shell="app"]) .rail-more-menu:is(.is-dragging, .is-closing) :where(
+    button, a, summary, [role="button"], [role="menuitem"], [role="tab"],
+    .board-row, label:has(> input[type="checkbox"], > input[type="radio"])
+  ):active {
+    --tap-fallback-opacity: 1;
+  }
+
+  /* Non-motion press feedback (background tint / filter / opacity) for both normal and reduced-motion modes. */
+  /* Bottom rail */
+  :root:not([data-shell="app"]) .rail-btn:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+  }
+  :root:not([data-shell="app"]) .rail-btn:not(:disabled):not([aria-disabled="true"]):active .rail-pill {
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
+  }
+  :root:not([data-shell="app"]) .rail-btn[aria-current="page"]:not(:disabled):not([aria-disabled="true"]):active .rail-pill {
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+
+  /* Bottom sheet entries: suppress while dragging or closing so a sheet swipe never looks pressed. */
+  :root:not([data-shell="app"]) .rail-more-menu:not(.is-dragging):not(.is-closing) .rail-more-item:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
+  }
+  :root:not([data-shell="app"]) .rail-more-menu:not(.is-dragging):not(.is-closing) .rail-more-item[aria-current="page"]:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+
+  /* List rows (selected `.wk-row` in my-work-row-html.css otherwise loses `:active` to `[aria-current="true"]` specificity).
+     Disable the fallback opacity on `.wk-row` / `.wk-head-main` whose own tint rules live in my-work-row-html.css. */
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .wk-row:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .wk-row[aria-current="true"]:not(.wk-hubhead .wk-row):not(.wk-band-row:not(.ov-row-wrap) .wk-row):not(:disabled):not([aria-disabled="true"]):active {
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.todo-row, .board-row):not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .board-row.stopped:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: .6;
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.todo-row[aria-current="true"], .board-row[aria-current="page"]):not(:disabled):not([aria-disabled="true"]):active {
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .wk-head > button.wk-head-main:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .wk-head:has(> button.wk-head-main:not(:disabled):not([aria-disabled="true"]):active) {
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), var(--md-sys-color-surface));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .wk-head:has(> .wk-head-main[aria-current="true"]:not(:disabled):not([aria-disabled="true"]):active) {
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) #wk-groups .wk-head.parent:has(> button.wk-head-main:not(:disabled):not([aria-disabled="true"]):active) {
+    background: color-mix(in srgb, var(--wk-g-ink) calc(var(--wk-g-hover) * 2), var(--wk-g-hub));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) #wk-groups .wk-head.parent:has(> .wk-head-main[aria-current="true"]:not(:disabled):not([aria-disabled="true"]):active) {
+    background: color-mix(in srgb, var(--wk-g-ink) calc(var(--wk-g-hover) * 2), var(--wk-g-sel));
+  }
+
+  /* Header (including back buttons), overflow menu, filter, review, TODO and dialog-card buttons. */
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(
+    .wk-hd-top .btn-m3-text, .wk-hd-acts .wk-more-btn,
+    .wk-hd-back, .wk-mid-back, .tool-btn,
+    .wk-more-item, .wk-more-acts .btn-m3-text,
+    .wk-repo-btn, .wk-repo-item,
+    .wk-fold, .wk-act, .wk-hub, .wk-hub-wake,
+    .ov-sync-btn.lite, .ov-chip, .ov-act,
+    .todo-back, .todo-ans-head,
+    .btn-m3-text, .qc-btn-outline,
+    .pc-pin-jump
+  ):not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), transparent);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.ov-chip[aria-pressed="true"], .wk-hub[aria-current="true"], .wk-hub-start, .wk-clean-btn):not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.ov-sync-btn:not(.lite), .wk-fab:not(.primary), .pc-suggest):not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed), var(--md-sys-color-surface-container-high));
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(
+    .wk-req-btn, .btn-m3-primary, .wk-fab.primary, .m3-btn-pick, .choice .pick, .pc-send, .pc-jump
+  ):not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    filter: brightness(.92);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .btn-m3-danger:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    filter: brightness(.90);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .btn-m3-tonal:not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+
+  /* Chat controls: tone folded tool rows and pin buttons without stacking fallback opacity. */
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.pc-tools-btn, .pc-msg .pc-pin, .pc-pin-head > [data-pin-remove]):not(:disabled):not([aria-disabled="true"]):active {
+    --tap-fallback-opacity: 1;
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .pc-tools-btn:not(:disabled):not([aria-disabled="true"]):active {
+    background: linear-gradient(var(--pc-tint) 0 0), var(--pc-line-fill-hover);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.pc-x-mention, button.pc-x-pop-task):not(:disabled):not([aria-disabled="true"]):active {
+    opacity: .68;
+  }
+
+  /* While a pane is sliding or being swiped, clear `:active` scale/tint from rules defined in my-work-row-html.css and persona-chat.css. */
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) .wk-row:active,
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) :is(.wk-band-row:not(.ov-row-wrap), .wk-hubhead):has(.wk-row:active) {
+    transform: none;
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) .wk-row:not([aria-current="true"]):active,
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) .wk-band-row:not(.ov-row-wrap):not(.wk-hubhead > .wk-band-row):not(:has(.wk-row[aria-current="true"])):has(.wk-row:active) {
+    background: transparent;
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) .wk-row[aria-current="true"]:not(.wk-hubhead .wk-row):not(.wk-band-row:not(.ov-row-wrap) .wk-row):active,
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) .wk-band-row:not(.ov-row-wrap):not(.wk-hubhead > .wk-band-row):has(.wk-row[aria-current="true"]):has(.wk-row:active) {
+    background: var(--md-sys-color-secondary-container);
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) #wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])):has(.wk-row:active) {
+    background: var(--wk-g-hub);
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) #wk-groups .wk-hubhead:has(.wk-row[aria-current="true"]):has(.wk-row:active) {
+    background: var(--wk-g-sel);
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) #wk-groups .wk-kids > :is(.wk-row:active, .wk-band-row:has(.wk-row:active)):not([aria-current="true"]):not(:has(.wk-row[aria-current="true"])) {
+    background: var(--wk-g-kid);
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) :is(#side-list, #app-main) #wk-groups .wk-kids > :is(.wk-row[aria-current="true"]:active, .wk-band-row:has(.wk-row[aria-current="true"]):has(.wk-row:active)) {
+    background: var(--wk-g-sel);
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) #app-main .pc-msg .pc-pin[aria-pressed="false"]:active,
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) #app-main .pc-pin-head > [data-pin-remove]:active {
+    background: var(--wk-g-kid);
+  }
+  :root:not([data-shell="app"]) body:is(.narrow-dragging, .narrow-sliding) #app-main .pc-msg .pc-pin[aria-pressed="true"]:active {
+    background: var(--wk-g-sel);
+  }
+}
+
+@media (max-width: 720px) and (prefers-reduced-motion: no-preference) {
+  /* Crisp press response for controls that already declare a transition; hub and kid cards keep `transform: none` in my-work-row-html.css so tree lines stay attached. */
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(
+    .wk-row, .wk-band-row:not(.ov-row-wrap), .wk-hubhead,
+    .wk-fold, .wk-act,
+    .btn-m3-primary, .btn-m3-danger,
+    .m3-btn-pick, .choice .pick
+  ):active,
+  :root:not([data-shell="app"]) .rail-btn:active .rail-pill {
+    transition-duration: 60ms;
+    transition-timing-function: ease-out;
+  }
+  :root:not([data-shell="app"]) .rail-btn:not(:disabled):not([aria-disabled="true"]):active .rail-pill {
+    transform: scale(.92);
+  }
+  :root:not([data-shell="app"]) .rail-more-menu:not(.is-dragging):not(.is-closing) .rail-more-item:not(:disabled):not([aria-disabled="true"]):active {
+    transform: scale(.985);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(.todo-row, .board-row):not(:disabled):not([aria-disabled="true"]):active {
+    transform: scale(.985);
+  }
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) :is(
+    .wk-hd-top .btn-m3-text, .wk-hd-acts .wk-more-btn,
+    .wk-hd-back, .wk-mid-back, .tool-btn,
+    .wk-more-item, .wk-more-acts .btn-m3-text,
+    .wk-req-btn, .wk-repo-btn, .wk-repo-item,
+    .wk-fold, .wk-act, .wk-hub, .wk-hub-wake, .wk-hub-start, .wk-clean-btn,
+    .ov-sync-btn, .ov-chip, .ov-act,
+    .todo-back, .todo-ans-head,
+    .btn-m3-primary, .btn-m3-danger, .btn-m3-tonal, .btn-m3-text,
+    .qc-btn-outline, .m3-btn-pick, .choice .pick, .wk-fab,
+    .pc-send, .pc-suggest, .pc-open-term, .pc-pin-jump
+  ):not(:disabled):not([aria-disabled="true"]):active {
+    transform: scale(.96);
+  }
+  /* Preserve horizontal centering on `.pc-jump`. */
+  :root:not([data-shell="app"]) body:not(.narrow-dragging):not(.narrow-sliding) .pc-jump:not(:disabled):not([aria-disabled="true"]):active {
+    transform: translateX(-50%) scale(.96);
+  }
+}
