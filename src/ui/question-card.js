@@ -143,7 +143,7 @@ function qcDiffHtml(g, ctx) {
   if ((g.reviewRounds || []).length) chips.push(`セルフレビュー ${g.reviewRounds.length} 巡`);
   if (fixed) chips.push(`修正済み ${fixed}`);
   h += qcChips([...chips, ...(g.facts || [])]);
-  const evidence = gateEvidenceParts(g.diff, g.findings, ctx.read || null);
+  const evidence = gateEvidenceParts(g.diff, g.findings, ctx.read || null, 12, { hljs: ctx.hljs || null });
   if (evidence.html) {
     const note = evidence.annotated ? `<div class="qc-note">AI 下読みの注釈（${esc(prSha7(ctx.read.sha))} 時点）</div>` : '';
     h += qcSub('visibility', '見てほしいところ') + `${note}<div class="qc-excerpt">${evidence.html}</div>`;

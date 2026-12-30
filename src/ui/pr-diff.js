@@ -446,8 +446,46 @@ function prdPrevHtml(c) {
   return `<div class="prd-ann prd-ann-prev"><span class="prd-ann-k">前回のあなたのコメント <span class="pr-chip pr-since-${esc(status)}">${esc(PR_SINCE_STATUS[status] || status)}</span></span><div class="prd-ann-text">${esc(c?.note)}</div></div>`;
 }
 
-/* A file's hunks, every line of them, with the annotations, then the comments of your last review, under their lines. `readerOpen` false turns the annotations' 「聞く」 off. */
-function prDiffBodyHtml(e, res, read, readerOpen = true) {
+const prdPlainText = text => esc(typeof visibleDiffText === 'function' ? visibleDiffText(text) : text);
+
+/* Highlight the given hunk indices of `file` using the shared diff highlighter.
+   Each hunk is passed whole so multi-line strings/comments stay colored accurately in excerpts.
+   Returns a Map of line index `k` -> safe HTML string, or null when skipped or unavailable. */
+function prdHighlightHunks(file, hunkIndices, engine) {
+  if (!engine || !file || typeof diffHighlightLang !== 'function' || typeof diffHighlightHunk !== 'function' || typeof diffHighlightWithinLimits !== 'function') return null;
+  const lang = diffHighlightLang(file.path);
+  if (!lang) return null;
+  const hunks = file.hunks || [];
+  const byLine = new Map();
+  for (const hIdx of hunkIndices) {
+    const h = hunks[hIdx];
+    if (!h?.lines?.length || !diffHighlightWithinLimits(h.lines)) continue;
+    const res = diffHighlightHunk(h.lines, lang, engine);
+    if (!res) continue;
+    for (let j = 0; j < h.lines.length; j++) {
+      const l = h.lines[j];
+      if (res[j] != null && l.kind !== 'meta') byLine.set(l.k, res[j]);
+    }
+  }
+  return byLine.size ? byLine : null;
+}
+
+/* Whether `file` is eligible for syntax highlighting under the shared language and size limits. */
+function prdCanHighlightFile(file) {
+  if (!file || file.status === 'binary' || !file.hunks?.length) return false;
+  if (typeof diffHighlightLang !== 'function' || typeof diffHighlightWithinLimits !== 'function') return false;
+  return !!diffHighlightLang(file.path) && diffHighlightWithinLimits(file.all);
+}
+
+/* Highlight all hunks of `file` when it is eligible under the shared limits. */
+function prdHighlightFile(file, engine) {
+  if (!engine || !prdCanHighlightFile(file)) return null;
+  return prdHighlightHunks(file, file.hunks.map((_, i) => i), engine);
+}
+
+/* A file's hunks, every line of them, with the annotations, then the comments of your last review, under their lines. `readerOpen` false turns the annotations' 「聞く」 off.
+   `opts.hljs` supplies a loaded highlight.js engine for syntax highlighting; plain escaped text is used otherwise or when limits are exceeded. */
+function prDiffBodyHtml(e, res, read, readerOpen = true, opts = {}) {
   const anns = read?.annotations || [];
   const prevs = read?.sinceReview?.comments || [];
   const f = e.file;
@@ -455,14 +493,17 @@ function prDiffBodyHtml(e, res, read, readerOpen = true) {
     + `<div class="prd-ann-text">${esc(anns[idx].text)}</div></div>`).join('');
   if (f.status === 'binary') return `${lost}<div class="tp-muted prd-note">バイナリファイルです</div>`;
   if (!f.hunks.length) return `${lost}<div class="tp-muted prd-note">内容の変更はありません</div>`;
+  const hl = opts?.hlMap !== undefined ? opts.hlMap : (opts?.hljs ? prdHighlightFile(f, opts.hljs) : null);
   const cls = { add: 'prd-a', del: 'prd-d', ctx: 'prd-c' };
   const rows = f.hunks.map(h => `<div class="prd-h">${esc(h.header)}</div>` + h.lines.map(l => {
-    if (l.kind === 'meta') return `<div class="prd-l prd-m"><span class="prd-no"></span><span class="prd-sign"></span><span class="prd-code">${esc(l.text)}</span></div>`;
+    if (l.kind === 'meta') return `<div class="prd-l prd-m"><span class="prd-no"></span><span class="prd-sign"></span><span class="prd-code">${prdPlainText(l.text)}</span></div>`;
     const no = prDiffShownNo(l);
     const side = prDiffSideOf(l);
     const label = `${e.path}:${no}${side === 'left' ? '（削除された側）' : ''} にコメント`;
-    const line = `<div class="prd-l ${cls[l.kind]}${res?.tint.has(l.k) ? ' prd-tint' : ''}" data-prd-i="${l.k}"><span class="prd-no">${no}</span>`
-      + `<span class="prd-sign">${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span><span class="prd-code">${esc(l.text)}</span>`
+    const hlLine = hl?.get(l.k);
+    const code = hlLine != null ? hlLine : prdPlainText(l.text);
+    const line = `<div class="prd-l ${cls[l.kind]}${res?.tint.has(l.k) ? ' prd-tint' : ''}${hlLine != null ? ' is-hl' : ''}" data-prd-i="${l.k}"><span class="prd-no">${no}</span>`
+      + `<span class="prd-sign">${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span><span class="prd-code">${code}</span>`
       + `<button type="button" class="prd-plus" data-prd-plus="${e.i}:${side}:${no}" aria-label="${esc(label)}" title="この行にコメント">＋</button></div>`;
     return line + (res?.byLine.get(l.k) || []).map(idx => prdAnnHtml(idx, anns[idx], res.at.get(idx), readerOpen)).join('')
       + (res?.since?.get(l.k) || []).map(i => prdPrevHtml(prevs[i])).join('');
@@ -596,9 +637,16 @@ function prDiffExcerpt(file, { from, to, side = 'right' }) {
 }
 
 /* The lines `ks` of `file` as the diff draws them, without the buttons: a hunk's header again wherever the lines pass into another
-   hunk, the annotations of `res` (the file's part of `prDiffResolve`, with `read`) under their lines. */
-function prDiffExcerptHtml(file, ks, res, read) {
+   hunk, the annotations of `res` (the file's part of `prDiffResolve`, with `read`) under their lines.
+   When `opts.hljs` is supplied, each line is highlighted from its whole hunk (not only the excerpt lines shown). */
+function prDiffExcerptHtml(file, ks, res, read, opts = {}) {
   const anns = read?.annotations || [];
+  const hunks = new Set();
+  for (const k of ks) {
+    const l = file.all[k];
+    if (l && l.kind !== 'meta') hunks.add(l.h);
+  }
+  const hl = opts?.hljs && hunks.size ? prdHighlightHunks(file, hunks, opts.hljs) : null;
   const cls = { add: 'prd-a', del: 'prd-d', ctx: 'prd-c' };
   let hunk = null;
   let prev = null;
@@ -610,9 +658,11 @@ function prDiffExcerptHtml(file, ks, res, read) {
     prev = k;
     const head = l.h !== hunk ? `<div class="prd-h">${esc(file.hunks[l.h]?.header || '')}</div>` : '';
     hunk = l.h;
-    if (l.kind === 'meta') return `${gap}${head}<div class="prd-l prd-m"><span class="prd-no"></span><span class="prd-sign"></span><span class="prd-code">${esc(l.text)}</span></div>`;
-    const line = `<div class="prd-l ${cls[l.kind]}${res?.tint.has(l.k) ? ' prd-tint' : ''}" data-prd-i="${l.k}"><span class="prd-no">${prDiffShownNo(l)}</span>`
-      + `<span class="prd-sign">${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span><span class="prd-code">${esc(l.text)}</span></div>`;
+    if (l.kind === 'meta') return `${gap}${head}<div class="prd-l prd-m"><span class="prd-no"></span><span class="prd-sign"></span><span class="prd-code">${prdPlainText(l.text)}</span></div>`;
+    const hlLine = hl?.get(l.k);
+    const code = hlLine != null ? hlLine : prdPlainText(l.text);
+    const line = `<div class="prd-l ${cls[l.kind]}${res?.tint.has(l.k) ? ' prd-tint' : ''}${hlLine != null ? ' is-hl' : ''}" data-prd-i="${l.k}"><span class="prd-no">${prDiffShownNo(l)}</span>`
+      + `<span class="prd-sign">${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span><span class="prd-code">${code}</span></div>`;
     const under = (res?.byLine.get(l.k) || []).map(idx => prdAnnHtml(idx, anns[idx], res.at.get(idx), false, { plain: true })).join('');
     return gap + head + line + under;
   }).join('');

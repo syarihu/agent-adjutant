@@ -11,9 +11,10 @@ const ctx = vm.createContext({
   secTitle: text => `<div class="tp-sec-title">${text}</div>`,
   panelBtnsHtml: jump => `<div class="tp-head-btns">${jump}<button data-tp-close></button></div>`,
 });
-for (const file of ['util.js', 'my-work-seen.js', 'my-work-others.js', 'pr-read.js', 'pr-diff.js']) {
+for (const file of ['util.js', 'diff-highlight.js', 'my-work-seen.js', 'my-work-others.js', 'pr-read.js', 'pr-diff.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
 }
+const hljs = require(path.join(__dirname, '..', 'vendor', 'highlight', 'highlight.min.js'));
 const plain = x => JSON.parse(JSON.stringify(x));
 const prdBoxKey = vm.runInContext('prdBoxKey', ctx);
 const { prParseDiff, prDiffCategory, prDiffIsGenerated, prDiffLayout, prDiffAnchor, prDiffCommentBlock, prDiffResolve, prDiffDraft, prDiffSideOf,
@@ -596,4 +597,82 @@ test('the comments of your last review are placed on their lines, without being 
   // After the line\'s own annotation.
   assert.ok(html.indexOf('data-prd-ann="0"') < html.indexOf('prd-ann-prev'));
   assert.ok(html.indexOf('new();') < html.indexOf('prd-ann-prev'));
+});
+
+test('prDiffBodyHtml highlights known languages while keeping data-prd-i, signs, annotations, tints, buttons and exact text', () => {
+  const files = prParseDiff(SAMPLE);
+  const read = readOf({ annotations: [{ path: 'src/a.rs', anchor: 'new();', kind: 'ex', text: 'Explains' }] });
+  const res = prDiffResolve(files, read);
+  const layout = prDiffLayout(files, read, null);
+  const rs = layout.files.find(f => f.path === 'src/a.rs');
+  const html = prDiffBodyHtml(rs, res.files.get('src/a.rs'), read, true, { hljs });
+  assert.ok(html.includes('prd-l prd-c is-hl'));
+  assert.ok(html.includes('prd-l prd-d is-hl'));
+  assert.ok(html.includes('prd-l prd-a prd-tint is-hl'));
+  assert.ok(html.includes('hljs-keyword') || html.includes('hljs-title'));
+  assert.ok(html.includes('data-prd-i="3"') && html.includes('data-prd-plus="') && html.includes('data-prd-ann="0"'));
+  // Every `.prd-code` content stripped of hljs spans equals the escaped source line.
+  const codes = [...html.matchAll(/data-prd-i="(\d+)"[^>]*>.*?<span class="prd-code">(.*?)<\/span><button/g)];
+  assert.ok(codes.length > 0);
+  for (const [, kStr, inner] of codes) {
+    const plainText = inner.replace(/<\/?span(?: class="[A-Za-z0-9_ -]+")?>/g, '');
+    assert.equal(plainText, vm.runInContext('esc', ctx)(ctx.visibleDiffText(rs.file.all[Number(kStr)].text)));
+  }
+  // Without hljs, stays plain.
+  const plainHtml = prDiffBodyHtml(rs, res.files.get('src/a.rs'), read, true);
+  assert.ok(!plainHtml.includes('is-hl') && !plainHtml.includes('hljs-'));
+  // Unknown language stays plain even when hljs is passed.
+  const unknownDiff = ['diff --git a/notes.txt b/notes.txt', '--- a/notes.txt', '+++ b/notes.txt', '@@ -1 +1 @@', '-fn old() {}', '+fn new() {}', ''].join('\n');
+  const uFiles = prParseDiff(unknownDiff);
+  const uEntry = prDiffLayout(uFiles, readOf(), null).files[0];
+  const uHtml = prDiffBodyHtml(uEntry, null, null, true, { hljs });
+  assert.ok(!uHtml.includes('is-hl') && !uHtml.includes('hljs-'));
+});
+
+test('prDiffBodyHtml and prDiffExcerptHtml escape XSS, closing spans, entities, quotes and BiDi chars in both modes', () => {
+  const evil = 'const s = "<script>alert(1)</script></span>&amp;lt;\x07\u202e\u2066"; // <img src=x onerror=1>';
+  const diff = ['diff --git a/src/evil.js b/src/evil.js', '--- a/src/evil.js', '+++ b/src/evil.js', '@@ -1 +1 @@', '-old();', `+${evil}`, ''].join('\n');
+  const files = prParseDiff(diff);
+  const entry = prDiffLayout(files, readOf(), null).files[0];
+  for (const opts of [{}, { hljs }]) {
+    const body = prDiffBodyHtml(entry, null, null, true, opts);
+    const excerpt = prDiffExcerptHtml(files[0], [1], null, null, opts);
+    for (const out of [body, excerpt]) {
+      assert.ok(!out.includes('<script>'));
+      assert.ok(!out.includes('<img'));
+      assert.ok(out.includes('&lt;script&gt;'));
+      assert.ok(out.includes('&lt;/span&gt;'));
+      assert.ok(out.includes('&amp;amp;lt;'));
+      assert.ok(out.includes('⟨U+0007⟩') && out.includes('⟨U+202E⟩') && out.includes('⟨U+2066⟩'));
+    }
+  }
+});
+
+test('prDiffExcerptHtml highlights shown lines from their whole hunk so multi-line comments keep their color', () => {
+  const diff = [
+    'diff --git a/src/c.js b/src/c.js',
+    '--- a/src/c.js',
+    '+++ b/src/c.js',
+    '@@ -1,4 +1,4 @@',
+    ' /* multi-line comment',
+    '    middle line',
+    '    end of comment */',
+    ' const after = 1;',
+    '',
+  ].join('\n');
+  const [f] = prParseDiff(diff);
+  // Excerpt shows only line k=1 (`   middle line`), which alone does not look like a comment.
+  const html = prDiffExcerptHtml(f, [1], null, null, { hljs });
+  assert.ok(html.includes('is-hl'), html);
+  assert.ok(html.includes('hljs-comment'), `expected hljs-comment from whole hunk: ${html}`);
+  assert.ok(html.includes('middle line'));
+});
+
+test('prDiffBodyHtml skips highlighting when a file exceeds DIFF_HL_MAX_LINES', () => {
+  const lines = Array.from({ length: 1501 }, (_, i) => ` const x${i} = ${i};`);
+  const diff = ['diff --git a/src/big.js b/src/big.js', '--- a/src/big.js', '+++ b/src/big.js', `@@ -1,${lines.length} +1,${lines.length} @@`, ...lines, ''].join('\n');
+  const [f] = prParseDiff(diff);
+  const entry = prDiffLayout([f], readOf(), null).files[0];
+  const html = prDiffBodyHtml(entry, null, null, true, { hljs });
+  assert.ok(!html.includes('is-hl') && !html.includes('hljs-'));
 });

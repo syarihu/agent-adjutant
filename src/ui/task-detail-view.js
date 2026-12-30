@@ -12,40 +12,6 @@ const TASK_DETAIL_DROP = '[data-expand-open], [data-pick], [data-unpick], [data-
 let taskDetail = null;
 /* On-demand diff state for the open task detail dialog. Never fetched on the regular poll. */
 let taskDetailDiff = null;
-/* On-demand highlight.js loader. Silent on failure so plain diffs stay without errors. */
-let highlightLoading = null;
-let highlightRetryAfter = 0;
-
-function loadHighlightJs(base = BASE) {
-  if (typeof window !== 'undefined' && window.hljs) return Promise.resolve(window.hljs);
-  if (highlightLoading) return highlightLoading;
-  if (Date.now() < highlightRetryAfter) return Promise.resolve(null);
-  highlightLoading = new Promise(resolve => {
-    const script = document.createElement('script');
-    script.src = `${base}/vendor/highlight.js?token=${encodeURIComponent(TOKEN)}`;
-    script.onload = () => {
-      highlightRetryAfter = 0;
-      resolve(window.hljs || null);
-    };
-    script.onerror = () => {
-      script.remove();
-      highlightLoading = null;
-      highlightRetryAfter = Date.now() + 60_000;
-      resolve(null);
-    };
-    document.head.appendChild(script);
-  });
-  return highlightLoading;
-}
-
-function selectionIntersectsNode(node) {
-  const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
-  if (!sel || sel.isCollapsed || !sel.rangeCount || !node) return false;
-  for (let i = 0; i < sel.rangeCount; i++) {
-    if (sel.getRangeAt(i).intersectsNode(node)) return true;
-  }
-  return false;
-}
 
 /* Upgrade open plain diff patches in place after highlight.js finishes loading.
    Preserves open files, scroll positions, focus and any active text selection. */

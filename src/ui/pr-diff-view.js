@@ -34,7 +34,7 @@ function prdNew() {
 function prdReset(e) {
   Object.assign(e, {
     gen: e.gen + 1, key: null, retryAt: 0, state: 'loading', error: null, bytes: 0, read: null, layout: null, resolved: null, labels: new Map(),
-    bodies: new Map(), filled: { dialog: new Set(), read: new Set() },
+    bodies: new Map(), bodyHl: new Set(), filled: { dialog: new Set(), read: new Set() },
   });
 }
 
@@ -88,6 +88,7 @@ function prdTrim() {
   rest.slice(0, PRD_KEEP).forEach(([, e]) => {
     if (!e.bodies.size) return;
     e.bodies = new Map();
+    e.bodyHl = new Set();
     e.filled = { dialog: new Set(), read: new Set() };
     e.gen++;
   });
@@ -220,16 +221,102 @@ function prdAskState(root, open) {
   });
 }
 
-/* A file's body, from the cache: its lines are made once for a diff, however often the middle or the dialog is drawn again. */
+const prdHlEngine = () => (typeof window !== 'undefined' && window.hljs ? window.hljs : null);
+let prdHlSelectionWatch = false;
+
+/* Upgrade one drawn plain file body in place with syntax highlighting.
+   Only replaces each line's `.prd-code` innerHTML and adds `.is-hl` on `.prd-l`, so annotations,
+   comments, open editors (text, focus, caret), open/closed state, and scroll positions are untouched. */
+function prdUpgradeBody(e, i, el, engine) {
+  const f = e.layout.files[i];
+  if (!f || !engine || el.dataset.prdFilled !== String(e.gen) || el.dataset.prdHl === String(e.gen)) return null;
+  if (!prdCanHighlightFile(f.file)) return null;
+  if (typeof selectionIntersectsNode === 'function' && selectionIntersectsNode(el)) return null;
+  const hlMap = prdHighlightFile(f.file, engine);
+  if (!hlMap) return null;
+  const prevLeft = el.scrollLeft;
+  for (const row of el.querySelectorAll('.prd-l[data-prd-i]')) {
+    const k = Number(row.dataset.prdI);
+    if (!hlMap.has(k)) continue;
+    const code = row.querySelector('.prd-code');
+    if (!code) continue;
+    code.innerHTML = hlMap.get(k);
+    row.classList.add('is-hl');
+  }
+  el.scrollLeft = prevLeft;
+  el.dataset.prdHl = String(e.gen);
+  return hlMap;
+}
+
+function prdUpgradeCache(e, i, f, hlMap) {
+  if (!hlMap || e.bodyHl.has(i) || !prdCanHighlightFile(f.file)) return;
+  e.bodies.set(i, prDiffBodyHtml(f, e.resolved.files.get(f.path), e.read, prdReaderOpen(), { hlMap }));
+  e.bodyHl.add(i);
+}
+
+/* Upgrade every drawn plain file body across both views (`dialog` and `read`) once highlight.js arrives.
+   Defers bodies that intersect an active text selection until `selectionchange`. Returns true if any remain deferred. */
+function prdUpgradeAll(engine = prdHlEngine()) {
+  const cur = prdCurrent();
+  if (!cur || !engine) return false;
+  const { e } = cur;
+  let deferred = false;
+  for (const place of ['dialog', 'read']) {
+    const p = prdPlace(place);
+    if (!p) continue;
+    for (const el of p.root.querySelectorAll('[data-prd-body]')) {
+      if (el.hidden || el.dataset.prdFilled !== String(e.gen) || el.dataset.prdHl === String(e.gen)) continue;
+      const i = Number(el.dataset.prdBody);
+      const f = e.layout.files[i];
+      if (!f || !prdCanHighlightFile(f.file)) continue;
+      if (typeof selectionIntersectsNode === 'function' && selectionIntersectsNode(el)) {
+        deferred = true;
+        continue;
+      }
+      const hlMap = prdUpgradeBody(e, i, el, engine);
+      if (hlMap) prdUpgradeCache(e, i, f, hlMap);
+    }
+  }
+  if (deferred && !prdHlSelectionWatch && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    prdHlSelectionWatch = true;
+    document.addEventListener('selectionchange', prdFlushDeferredUpgrade);
+  }
+  return deferred;
+}
+
+function prdFlushDeferredUpgrade() {
+  if (!prdUpgradeAll() && prdHlSelectionWatch && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('selectionchange', prdFlushDeferredUpgrade);
+    prdHlSelectionWatch = false;
+  }
+}
+
+/* A file's body, from the cache: its lines are made once for a diff, however often the middle or the dialog is drawn again.
+   Highlights only when the file is drawn, and loads highlight.js on demand when an eligible file is first drawn plain. */
 function prdFillBody(e, place, el) {
   const i = Number(el.dataset.prdBody);
   const f = e.layout.files[i];
   if (!f) return;
   const open = prdReaderOpen();
-  if (!e.bodies.has(i)) e.bodies.set(i, prDiffBodyHtml(f, e.resolved.files.get(f.path), e.read, open));
+  const engine = prdHlEngine();
+  const canHl = prdCanHighlightFile(f.file);
+  const wantHl = !!(engine && canHl);
+  if (!e.bodies.has(i) || (wantHl && !e.bodyHl.has(i))) {
+    e.bodies.set(i, prDiffBodyHtml(f, e.resolved.files.get(f.path), e.read, open, wantHl ? { hljs: engine } : {}));
+    if (wantHl) e.bodyHl.add(i);
+  }
   if (el.dataset.prdFilled !== String(e.gen)) {
     el.innerHTML = e.bodies.get(i);
     el.dataset.prdFilled = String(e.gen);
+    if (e.bodyHl.has(i)) el.dataset.prdHl = String(e.gen);
+    else delete el.dataset.prdHl;
+  } else if (wantHl && el.dataset.prdHl !== String(e.gen)) {
+    prdUpgradeBody(e, i, el, engine);
+  }
+  if (!engine && canHl && typeof loadHighlightJs === 'function') {
+    void loadHighlightJs(typeof BASE !== 'undefined' ? BASE : '').then(loaded => {
+      if (loaded) prdUpgradeAll(loaded);
+    });
   }
   prdAskState(el, open);
   e.filled[place].add(i);

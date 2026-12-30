@@ -138,7 +138,7 @@ function questionReadRedraw(key) {
   const layer = dialogStack.layerEl(`card:${base.key}`);
   if (!layer) return;
   const read = questionReads.get(key)?.read ?? null;
-  const ctx = { ...base.ctx, read };
+  const ctx = { ...base.ctx, read, hljs: typeof window !== 'undefined' ? window.hljs || null : null };
   questionBodyReplace(layer, base, questionCardHtml(base.g, ctx), base.g, ctx);
 }
 
@@ -156,6 +156,7 @@ function questionCtxOf(g) {
     planIsRecord: g.kind !== 'plan' && !task?.approvedPlan && !!planOfTask(task),
     // The AI 下読み of the task's PR (a diff gate only): null until it has been read, and when there is none that backs the diff.
     read: questionReadOf(g, task),
+    hljs: typeof window !== 'undefined' ? window.hljs || null : null,
     nwo: board?.nwo || '',
     key: gateKey(g),
     issue: { number: url ? issueNumberOf(url) : '', url, hasBody: !!snap?.body },
@@ -179,6 +180,7 @@ function questionCtxHistorical(g, data) {
     planIsRecord: false,
     historical: true,
     read: null,
+    hljs: typeof window !== 'undefined' ? window.hljs || null : null,
     nwo: board?.nwo || '',
     key: gateKey(g),
     issue: { number: url ? issueNumberOf(url) : '', url, hasBody: !!snap?.body },
@@ -209,6 +211,25 @@ function openQuestionDialog(g, opts = {}) {
   const c = questionCardHtml(pinned, { ...ctx, key, draft: questionDrafts.get(key) || '' });
   questionBase = { key, g: pinned, ctx: { ...ctx, key }, body: c.body, gone: false, opts };
   questionReadEnsure(pinned, ctx.task);
+  if (pinned.kind === 'diff' && pinned.diff && !ctx.hljs && typeof loadHighlightJs === 'function'
+    && gateParsedDiff(pinned.diff).some(f => diffHighlightLang(f.path) && f.hunks.some(h => diffHighlightWithinLimits(h.lines)))) {
+    void loadHighlightJs(BASE).then(engine => {
+      if (!engine) return;
+      const apply = () => {
+        if (!questionBase || questionBase.key !== key) return true;
+        const layer = dialogStack.layerEl(`card:${key}`);
+        if (!layer || layer.hidden) return true;
+        if (typeof selectionIntersectsNode === 'function' && selectionIntersectsNode(layer.querySelector('.qc-excerpt'))) return false;
+        const nextCtx = { ...questionBase.ctx, hljs: engine };
+        questionBodyReplace(layer, questionBase, questionCardHtml(questionBase.g, nextCtx), questionBase.g, nextCtx);
+        return true;
+      };
+      if (!apply() && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        const onSel = () => { if (apply()) document.removeEventListener('selectionchange', onSel); };
+        document.addEventListener('selectionchange', onSel);
+      }
+    });
+  }
   dialogStack.push({
     key: `card:${key}`, head: c.head, body: c.body, foot: c.foot, gate: key, opener: opts.opener,
     onClose: layer => {

@@ -7,6 +7,10 @@
 .diff .a.is-hl .hl-sign { color: var(--md-sys-color-success); }
 .diff .d.is-hl .hl-sign { color: var(--md-sys-color-error); }
 
+.prd-l.is-hl .prd-code { color: var(--md-sys-color-on-surface); }
+.prd-a.is-hl .prd-sign { color: var(--md-sys-color-success); }
+.prd-d.is-hl .prd-sign { color: var(--md-sys-color-error); }
+
 .hljs-comment,
 .hljs-quote { color: var(--hl-comment); font-style: italic; }
 
