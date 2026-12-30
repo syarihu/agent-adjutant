@@ -39,7 +39,7 @@ run([
 run(read('question-card.js'), 'question-card.js');
 run(read('task-detail.js'), 'task-detail.js');
 const T = vm.runInContext(`({ tocDialogHtml, tocActiveKey, taskDetailSub, taskDetailNowText, taskOverviewHtml, taskChangesHtml, taskHistoryHtml,
-  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf })`, ctx);
+  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf, visibleDiffText, renderLiveDiff, taskLiveDiffMetaText, taskLiveDiffHtml })`, ctx);
 
 const count = (h, needle) => h.split(needle).length - 1;
 const task = {
@@ -261,4 +261,69 @@ test('the agents that worked on a task are said when there was more than one, a 
   assert.ok(!kv(runs('claude', 'claude')).includes('担当したエージェント'));
   assert.ok(kv(runs('claude', 'claude', 'codex', 'claude')).includes('claude → codex → claude'));
   assert.ok(!kv(runs('claude', '<img>')).includes('<img>'));
+});
+
+test('visibleDiffText and renderLiveDiff escape HTML, expose control and BiDi marks, and clip long lines', () => {
+  const evil = 'a\x07b\u202ec<script>alert(1)</script>';
+  assert.equal(T.visibleDiffText(evil), 'a⟨U+0007⟩b⟨U+202E⟩c<script>alert(1)</script>');
+  const h = T.renderLiveDiff(`@@ -1 +1 @@\n+${evil}\n-${'x'.repeat(2500)}\n\\ No newline at end of file\n`);
+  assert.ok(h.includes('⟨U+0007⟩'));
+  assert.ok(h.includes('⟨U+202E⟩'));
+  assert.ok(h.includes('&lt;script&gt;'));
+  assert.ok(!h.includes('<script>'));
+  assert.ok(h.includes('行が長いため省略'));
+  assert.ok(h.includes('class="m"'));
+});
+
+test('taskLiveDiffHtml renders metadata, file statuses, open diff patches, and scope tabs for both', () => {
+  const summary = {
+    source: 'worktree',
+    base: 'main',
+    baseRef: 'origin/main',
+    head: 'abc1234',
+    readAt: '20261230T180000Z',
+    totalFiles: 2,
+    totalAdd: 5,
+    totalDel: 2,
+    conflict: true,
+    notice: 'truncated notice',
+    files: [
+      { path: 'src/a.rs', status: 'modified', scope: 'both', add: 4, del: 2, staged: false, unstaged: true, binary: false, modeChange: true, submodule: false, conflicted: false },
+      { path: 'Cargo.lock', status: 'modified', scope: 'committed', add: 1, del: 0, staged: false, unstaged: false, binary: false, modeChange: false, submodule: false, conflicted: false },
+    ],
+  };
+  const open = new Set(['src/a.rs']);
+  const files = new Map([['src/a.rs\u0000all', { status: 'ok', data: { patch: '@@ -1 +1 @@\n+hello\n', binary: false, notice: null } }]]);
+  const scopes = new Map([['src/a.rs', 'all']]);
+  const h = T.taskLiveDiffHtml({ status: 'ok', summary, open, files, scopes });
+  for (const m of ['worktree', 'origin/main から', 'HEAD abc1234', '変更ファイル 2件', '競合が未解決', 'truncated notice', 'src/a.rs', '権限変更', '生成物', 'data-td-diff-scope-tab="committed"', '+hello', 'data-td-diff-reload']) {
+    assert.ok(h.includes(m), `missing: ${m}`);
+  }
+});
+
+test('taskChangesHtml folds the worker diff when a live diff is present, and falls back when source is none', () => {
+  const review = { id: 'd', kind: 'diff', facts: ['1 file'], diff: 'worker-diff', reviewRounds: [{}], findings: [{}] };
+  const liveOk = { status: 'ok', summary: { source: 'worktree', baseRef: 'origin/main', totalFiles: 1, totalAdd: 1, totalDel: 0, files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
+  const hLive = T.taskChangesHtml(task, [review], { review, liveDiff: liveOk });
+  assert.ok(hLive.includes('td-worker-diff'));
+  assert.ok(hLive.includes('ワーカーが記録した差分'));
+  assert.ok(hLive.includes('ROUNDS') && hLive.includes('FINDINGS'));
+
+  const liveNone = { status: 'ok', summary: { source: 'none', files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
+  const hNone = T.taskChangesHtml(task, [review], { review, liveDiff: liveNone });
+  assert.ok(!hNone.includes('td-worker-diff'));
+  assert.ok(hNone.includes('DIFF'));
+
+  const liveReason = { status: 'ok', summary: { source: 'none', reason: 'could not read pull request diff: auth failed', files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
+  const hReason = T.taskChangesHtml(task, [review], { review, liveDiff: liveReason });
+  assert.ok(hReason.includes('auth failed'));
+  assert.ok(hReason.includes('data-td-diff-reload'));
+});
+
+test('renderLiveDiff treats +++ and --- inside hunks as add/del rather than headers', () => {
+  const h = T.renderLiveDiff('diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1,1 +1,1 @@\n---old comment\n+++new comment\n');
+  assert.ok(h.includes('<div class="h">--- a/a.sql</div>'));
+  assert.ok(h.includes('<div class="h">+++ b/a.sql</div>'));
+  assert.ok(h.includes('<div class="d">---old comment</div>'));
+  assert.ok(h.includes('<div class="a">+++new comment</div>'));
 });

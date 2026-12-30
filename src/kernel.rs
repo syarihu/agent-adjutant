@@ -10,5 +10,6 @@ pub mod identity;
 pub mod prompts;
 pub mod runner;
 pub mod taken_over;
+pub mod worktree_diff;
 pub mod worktree_hooks;
 pub mod worktree_state;

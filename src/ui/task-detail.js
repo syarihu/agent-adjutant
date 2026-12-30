@@ -172,15 +172,225 @@ function taskOverviewHtml(task, all, ctx = {}) {
 
 /* ── 変更（差分・動作確認） ── */
 
+const TD_DIFF_MAX_LINE_CHARS = 2000;
+const TD_DIFF_AUTO_OPEN_MAX_FILES = 8;
+const TD_DIFF_AUTO_OPEN_MAX_LINES = 400;
+
+/* Replace control characters and Unicode BiDi formatting marks with visible tokens before escaping. */
+function visibleDiffText(text) {
+  return String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ch => {
+    const hex = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+    return `⟨U+${hex}⟩`;
+  });
+}
+
+/* Render a unified diff patch with escaping, visible control/BiDi chars, and long-line truncation. */
+function renderLiveDiff(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS) {
+  const src = String(patch ?? '');
+  if (!src) return '<div class="tp-muted">差分テキストはありません</div>';
+  const lines = src.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  let inHunk = false;
+  return lines.map(raw => {
+    let text = raw.replace(/\r$/, '');
+    let clipped = false;
+    if (text.length > maxLineChars) {
+      text = text.slice(0, maxLineChars);
+      clipped = true;
+    }
+    const vis = esc(visibleDiffText(text));
+    let cls = '';
+    if (raw.startsWith('diff --git ')) {
+      inHunk = false;
+      cls = 'h';
+    } else if (raw.startsWith('@@ ')) {
+      inHunk = true;
+      cls = 'h';
+    } else if (!inHunk && (raw.startsWith('+++') || raw.startsWith('---'))) {
+      cls = 'h';
+    } else if (inHunk && raw.startsWith('+')) {
+      cls = 'a';
+    } else if (inHunk && raw.startsWith('-')) {
+      cls = 'd';
+    } else if (raw.startsWith('\\')) {
+      cls = 'm';
+    }
+    return `<div class="${cls}">${vis || ' '}${clipped ? '<span class="td-diff-clip"> … (行が長いため省略)</span>' : ''}</div>`;
+  }).join('');
+}
+
+const TD_DIFF_STATUS_LABEL = {
+  added: '追加',
+  deleted: '削除',
+  modified: '変更',
+  renamed: '名前変更',
+  copied: 'コピー',
+  typechange: '種別変更',
+  unmerged: '競合',
+  untracked: '新規',
+};
+
+const TD_DIFF_SCOPE_LABEL = {
+  committed: 'コミット済み',
+  uncommitted: '未コミット',
+  both: '両方',
+  untracked: '新規',
+  pr: 'PR',
+};
+
+function tdDiffIsGenerated(path) {
+  return typeof prDiffIsGenerated === 'function' ? prDiffIsGenerated(path) : false;
+}
+
+/* One line saying where the live diff came from, against what base, and when it was read. */
+function taskLiveDiffMetaText(summary) {
+  if (!summary) return '';
+  const parts = [];
+  if (summary.source === 'worktree') {
+    parts.push('worktree');
+    if (summary.baseRef) parts.push(`${summary.baseRef} から`);
+    else if (summary.base) parts.push(`${summary.base} から`);
+    if (summary.head) parts.push(`HEAD ${summary.head}`);
+    if (summary.detached) parts.push('detached HEAD');
+  } else if (summary.source === 'pr') {
+    const num = summary.pr ? prRefNumber(summary.pr) : '';
+    parts.push(num ? `PR #${num}` : 'PR');
+    if (summary.prSha) parts.push(summary.prSha.slice(0, 7));
+  }
+  if (summary.readAt) parts.push(`${when(summary.readAt)} 取得`);
+  return parts.join(' · ');
+}
+
+function tdDiffFileRowHtml(f, { open = false, state = null, activeScope = '' } = {}) {
+  const pathText = visibleDiffText(f.path);
+  const oldText = f.oldPath ? visibleDiffText(f.oldPath) : '';
+  const statusLabel = TD_DIFF_STATUS_LABEL[f.status] || f.status;
+  const scopeLabel = TD_DIFF_SCOPE_LABEL[f.scope] || '';
+  const generated = tdDiffIsGenerated(f.path);
+  const defaultScope = f.scope === 'untracked' ? 'untracked' : (f.scope === 'both' ? (activeScope || 'all') : (f.scope === 'committed' ? 'committed' : (f.scope === 'uncommitted' ? 'uncommitted' : 'all')));
+  const chips = [
+    `<span class="td-diff-chip td-st-${esc(f.status)}">${esc(statusLabel)}</span>`,
+    scopeLabel && f.scope !== 'untracked' ? `<span class="td-diff-chip td-sc-${esc(f.scope)}">${esc(scopeLabel)}</span>` : '',
+    f.staged ? '<span class="td-diff-chip">staged</span>' : '',
+    f.unstaged ? '<span class="td-diff-chip">unstaged</span>' : '',
+    f.conflicted ? '<span class="td-diff-chip td-warn">競合</span>' : '',
+    f.binary ? '<span class="td-diff-chip">バイナリ</span>' : '',
+    f.modeChange ? '<span class="td-diff-chip">権限変更</span>' : '',
+    f.submodule ? '<span class="td-diff-chip">サブモジュール</span>' : '',
+    generated ? '<span class="td-diff-chip">生成物</span>' : '',
+  ].filter(Boolean).join('');
+
+  let body = '';
+  if (open) {
+    let tabs = '';
+    if (f.scope === 'both') {
+      const cur = activeScope || 'all';
+      tabs = '<div class="td-diff-scope-tabs" role="tablist" aria-label="表示範囲">'
+        + [['all', '全体'], ['committed', 'コミット済み'], ['uncommitted', '未コミット']].map(([k, label]) =>
+          `<button type="button" role="tab" aria-selected="${cur === k}" class="chip${cur === k ? ' good' : ''}" data-td-diff-scope-tab="${esc(k)}" data-td-diff-path="${esc(f.path)}">${label}</button>`).join('')
+        + '</div>';
+    }
+    let content = '';
+    if (!state || state.status === 'loading') {
+      content = '<div class="tp-muted td-diff-pad">差分を読み込み中…</div>';
+    } else if (state.status === 'error') {
+      content = `<div class="tp-muted td-diff-pad td-diff-err">${esc(state.error || '差分を取得できませんでした')}</div>`;
+    } else if (state.data) {
+      const notice = state.data.notice ? `<div class="td-diff-note">${esc(visibleDiffText(state.data.notice))}</div>` : '';
+      if (state.data.binary) {
+        content = `${notice}<div class="tp-muted td-diff-pad">バイナリファイルのため差分は表示しません</div>`;
+      } else {
+        content = `${notice}<div class="diff td-diff-patch">${renderLiveDiff(state.data.patch)}</div>`;
+      }
+    }
+    body = `<div class="td-diff-file-body">${tabs}${content}</div>`;
+  }
+
+  return `<div class="td-diff-file${open ? ' is-open' : ''}">`
+    + `<button type="button" class="td-diff-file-head" aria-expanded="${open}" data-td-diff-file="${esc(f.path)}" data-td-diff-scope="${esc(defaultScope)}">`
+    + `${TD_ICON(open ? 'expand_more' : 'chevron_right')}`
+    + `<span class="td-diff-path">${oldText ? `${esc(oldText)} → ` : ''}${esc(pathText)}</span>`
+    + `<span class="td-diff-chips">${chips}</span>`
+    + `<span class="td-diff-stat"><span class="a">+${f.add || 0}</span><span class="d">−${f.del || 0}</span></span>`
+    + `</button>${body}</div>`;
+}
+
+/* The live diff container drawn inside 変更. `live` is { status, summary, error, open, files, scopes }. */
+function taskLiveDiffHtml(live) {
+  if (!live || live.status === 'idle') {
+    return '<div class="td-live-diff" data-td-live-diff>'
+      + '<div class="td-diff-bar"><button type="button" class="btn-m3-text" data-td-diff-reload>'
+      + `${TD_ICON('refresh')}<span>差分を読み込む</span></button></div></div>`;
+  }
+  if (live.status === 'loading' && !live.summary) {
+    return '<div class="td-live-diff" data-td-live-diff><div class="panel"><div class="empty-state">差分を読み込み中…</div></div></div>';
+  }
+  if (live.status === 'error' && !live.summary) {
+    return '<div class="td-live-diff" data-td-live-diff><div class="panel">'
+      + `<div class="td-diff-bar"><span class="td-diff-err">${esc(live.error || '差分を読み込めませんでした')}</span>`
+      + `<button type="button" class="btn-m3-text" data-td-diff-reload>${TD_ICON('refresh')}<span>再読み込み</span></button></div>`
+      + '</div></div>';
+  }
+  const s = live.summary;
+  if (!s || s.source === 'none') {
+    if (s?.reason) {
+      return '<div class="td-live-diff" data-td-live-diff><div class="panel">'
+        + `<div class="td-diff-bar"><span class="tp-muted">${esc(visibleDiffText(s.reason))}</span>`
+        + `<button type="button" class="btn-m3-text" data-td-diff-reload>${TD_ICON('refresh')}<span>再読み込み</span></button></div>`
+        + '</div></div>';
+    }
+    return '';
+  }
+  const meta = taskLiveDiffMetaText(s);
+  const files = s.files || [];
+  let h = '<div class="panel td-live-diff" data-td-live-diff>';
+  h += '<div class="td-diff-bar">'
+    + `<div class="td-diff-meta"><b>${TD_ICON('difference')}<span>変更ファイル ${s.totalFiles ?? files.length}件</span></b>`
+    + `<span class="td-diff-stat"><span class="a">+${s.totalAdd || 0}</span><span class="d">−${s.totalDel || 0}</span></span>`
+    + (meta ? `<span class="tp-muted">${esc(meta)}</span>` : '')
+    + '</div>'
+    + `<button type="button" class="btn-m3-text" data-td-diff-reload${live.status === 'loading' ? ' disabled' : ''}>${TD_ICON('refresh')}<span>${live.status === 'loading' ? '読み込み中…' : '再読み込み'}</span></button>`
+    + '</div>';
+  if (s.conflict) h += '<div class="td-diff-note td-warn">マージまたは rebase の競合が未解決です</div>';
+  if (s.reason) h += `<div class="td-diff-note">${esc(visibleDiffText(s.reason))}</div>`;
+  if (s.notice) h += `<div class="td-diff-note">${esc(visibleDiffText(s.notice))}</div>`;
+  if (!files.length) {
+    h += '<div class="tp-muted td-diff-pad">差分はありません</div>';
+  } else {
+    const hasOpen = p => typeof live.open?.has === 'function' ? live.open.has(p) : false;
+    const getFile = k => typeof live.files?.get === 'function' ? live.files.get(k) : null;
+    const getScope = p => typeof live.scopes?.get === 'function' ? live.scopes.get(p) : '';
+    h += '<div class="td-diff-list">' + files.map(f => {
+      const open = hasOpen(f.path);
+      const activeScope = getScope(f.path) || '';
+      const key = `${f.path}\u0000${f.scope === 'untracked' ? 'untracked' : (activeScope || (f.scope === 'committed' || f.scope === 'uncommitted' ? f.scope : 'all'))}`;
+      return tdDiffFileRowHtml(f, { open, state: getFile(key) || null, activeScope });
+    }).join('') + '</div>';
+  }
+  return h + '</div>';
+}
+
 /* The panel's own cards for the review gate (`ctx.review`) and the check gate (`ctx.check`), under a line of facts. The cards carry the
    panel's 拡大 buttons and the like; the view half takes those out. */
 function taskChangesHtml(task, all, ctx = {}) {
   const review = ctx.review || null;
   const check = ctx.check || null;
+  const live = ctx.liveDiff || null;
   const pr = task.pr ? prRefNumber(task.pr) : '';
   const facts = [...(review?.facts || []), ...(pr ? [`PR #${pr}`] : [])];
   let h = facts.length ? `<div class="qc-chips">${facts.map(f => `<span class="qc-chip">${esc(f)}</span>`).join('')}</div>` : '';
-  if (review) h += roundsCardHtml(review) + findingsCardHtml(review) + filesTableHtml(review) + diffCardHtml(review);
+  const hasLive = live && live.summary && live.summary.source !== 'none';
+  if (live) h += taskLiveDiffHtml(live);
+  if (review) {
+    h += roundsCardHtml(review) + findingsCardHtml(review);
+    if (hasLive) {
+      if (review.diff) {
+        h += `<details class="panel td-worker-diff"><summary>ワーカーが記録した差分</summary>${filesTableHtml(review) + diffCardHtml(review)}</details>`;
+      }
+    } else {
+      h += filesTableHtml(review) + diffCardHtml(review);
+    }
+  }
   if (check) {
     h += commandsCardHtml(check) + manualCardHtml(check);
     if (check.run) h += `<div class="panel"><h3>動かし方</h3><div class="diff"><div>${esc(check.run).split('\n').join('</div><div>')}</div></div></div>`;

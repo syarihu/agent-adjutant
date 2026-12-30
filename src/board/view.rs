@@ -21,6 +21,7 @@ mod session_suggestion;
 mod session_talk;
 mod sessions;
 mod state;
+mod task_diff;
 mod waiting;
 mod watches;
 mod work;
@@ -44,6 +45,7 @@ pub use session_suggestion::*;
 pub use session_talk::*;
 pub use sessions::*;
 pub use state::*;
+pub use task_diff::*;
 #[cfg(test)]
 pub use waiting::cut_chars;
 pub use watches::*;

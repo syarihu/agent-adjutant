@@ -10,6 +10,130 @@ const TASK_DETAIL_DROP = '[data-expand-open], [data-pick], [data-unpick], [data-
 
 /* The detail that is open: { key, board, slug, id, task (as last drawn), head, body (as drawn), gone }. */
 let taskDetail = null;
+/* On-demand diff state for the open task detail dialog. Never fetched on the regular poll. */
+let taskDetailDiff = null;
+
+function resetTaskDetailDiff() {
+  taskDetailDiff = null;
+}
+
+function ensureTaskDetailDiff(key) {
+  if (!taskDetailDiff || taskDetailDiff.key !== key) {
+    taskDetailDiff = {
+      key,
+      reqSeq: 0,
+      status: 'idle',
+      summary: null,
+      error: null,
+      open: new Set(),
+      files: new Map(),
+      scopes: new Map(),
+      fileSeqs: new Map(),
+    };
+  }
+  return taskDetailDiff;
+}
+
+function taskDetailDiffCacheKey(path, scope) {
+  return `${path}\u0000${scope}`;
+}
+
+function taskDetailDiffDefaultScope(file, activeScope = '') {
+  if (file.scope === 'untracked') return 'untracked';
+  if (file.scope === 'both') return activeScope || 'all';
+  if (file.scope === 'committed' || file.scope === 'uncommitted') return file.scope;
+  return 'all';
+}
+
+function rerenderTaskDetailLiveDiff(originKey) {
+  if (!taskDetail || taskDetail.key !== originKey || !dialogStack.isOpen()) return;
+  const layer = taskDetailLayer();
+  if (!layer || layer.hidden) return;
+  const slot = layer.querySelector('[data-td-live-diff]');
+  const active = document.activeElement;
+  let focusSel = null;
+  if (slot && active && slot.contains(active)) {
+    if (active.matches('[data-td-diff-reload]')) focusSel = '[data-td-diff-reload]';
+    else if (active.matches('[data-td-diff-file]')) focusSel = `[data-td-diff-file="${CSS.escape(active.dataset.tdDiffFile || '')}"]`;
+    else if (active.matches('[data-td-diff-scope-tab]')) focusSel = `[data-td-diff-scope-tab="${CSS.escape(active.dataset.tdDiffScopeTab || '')}"][data-td-diff-path="${CSS.escape(active.dataset.tdDiffPath || '')}"]`;
+  }
+  const html = taskLiveDiffHtml(taskDetailDiff?.key === originKey ? taskDetailDiff : null);
+  if (slot && html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const next = tpl.content.firstElementChild;
+    if (next) {
+      slot.replaceWith(next);
+      if (focusSel) next.querySelector(focusSel)?.focus({ preventScroll: true });
+      return;
+    }
+  }
+  tocRedraw(layer, taskDetail, taskDetailParts(taskDetail.task, taskDetail.pick));
+}
+
+async function loadTaskDetailFileDiff(info, path, scope) {
+  const originKey = info.key;
+  const diff = ensureTaskDetailDiff(originKey);
+  const ck = taskDetailDiffCacheKey(path, scope);
+  const seq = (diff.fileSeqs.get(ck) || 0) + 1;
+  diff.fileSeqs.set(ck, seq);
+  diff.files.set(ck, { status: 'loading', data: null, error: null });
+  rerenderTaskDetailLiveDiff(originKey);
+  const query = `?path=${encodeURIComponent(path)}&scope=${encodeURIComponent(scope)}`;
+  try {
+    const data = await boardApi(baseOf(info.task), `/api/tasks/${encodeURIComponent(info.id)}/diff${query}`);
+    if (!dialogStack.isOpen() || taskDetail?.key !== originKey || taskDetailDiff !== diff) return;
+    if (diff.fileSeqs.get(ck) !== seq) return;
+    diff.files.set(ck, { status: 'ok', data, error: null });
+  } catch (err) {
+    if (!dialogStack.isOpen() || taskDetail?.key !== originKey || taskDetailDiff !== diff) return;
+    if (diff.fileSeqs.get(ck) !== seq) return;
+    diff.files.set(ck, { status: 'error', data: null, error: err?.message || String(err) });
+  }
+  rerenderTaskDetailLiveDiff(originKey);
+}
+
+async function loadTaskDetailDiff(info, { force = false } = {}) {
+  if (!info || !dialogStack.isOpen()) return;
+  const originKey = info.key;
+  const diff = ensureTaskDetailDiff(originKey);
+  if (!force && (diff.status === 'loading' || diff.status === 'ok')) return;
+  const seq = ++diff.reqSeq;
+  diff.status = 'loading';
+  diff.error = null;
+  if (force) {
+    diff.open.clear();
+    diff.files.clear();
+    diff.scopes.clear();
+    diff.fileSeqs.clear();
+  }
+  rerenderTaskDetailLiveDiff(originKey);
+  try {
+    const summary = await boardApi(baseOf(info.task), `/api/tasks/${encodeURIComponent(info.id)}/diff`);
+    if (!dialogStack.isOpen() || taskDetail?.key !== originKey || taskDetailDiff !== diff) return;
+    if (diff.reqSeq !== seq) return;
+    diff.summary = summary;
+    diff.status = 'ok';
+    diff.error = null;
+    // Small diffs auto-open non-generated, non-binary files for convenience.
+    const files = Array.isArray(summary?.files) ? summary.files : [];
+    const totalLines = (summary?.totalAdd || 0) + (summary?.totalDel || 0);
+    if (files.length > 0 && files.length <= TD_DIFF_AUTO_OPEN_MAX_FILES && totalLines <= TD_DIFF_AUTO_OPEN_MAX_LINES) {
+      for (const f of files) {
+        if (f.binary || f.conflicted || tdDiffIsGenerated(f.path)) continue;
+        const scope = taskDetailDiffDefaultScope(f);
+        diff.open.add(f.path);
+        void loadTaskDetailFileDiff(info, f.path, scope);
+      }
+    }
+  } catch (err) {
+    if (!dialogStack.isOpen() || taskDetail?.key !== originKey || taskDetailDiff !== diff) return;
+    if (diff.reqSeq !== seq) return;
+    diff.status = 'error';
+    diff.error = err?.message || String(err);
+  }
+  rerenderTaskDetailLiveDiff(originKey);
+}
 /* The entry of the table of contents the person chose, by layer key, until they scroll by hand. Any `.td-layer` (the task detail,
    a parent's detail in work-term-view.js) keeps its own. */
 const tocPinned = new Map();
@@ -74,6 +198,7 @@ function taskDetailParts(task, pick = {}) {
     waiting,
     review: gateForTab(task, 'review', all, pick),
     check: gateForTab(task, 'check', all, pick),
+    liveDiff: taskDetailDiff?.key === `detail:${nav.board}/${task.id}` ? taskDetailDiff : { status: 'idle' },
     // What the record asks for says it until a session does.
     agent: sessionAgentLabel(own) || task.agent || '',
     agentTip: sessionAgentTip(own),
@@ -233,7 +358,7 @@ function openTaskDetail(task, opener, section = null, recordId = null) {
     taskDetail = { key, board: nav.board, slug: task._slug || '', id: task.id, task, head, body, pick, gone: false };
     dialogStack.push({
       key, cls: 'td-layer', head, body, opener,
-      onClose: layer => { tocPinned.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) taskDetail = null; },
+      onClose: layer => { tocPinned.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) { taskDetail = null; resetTaskDetailDiff(); } },
     });
     tocWire(dialogStack.layerEl(key));
     personaMoreWire(dialogStack.layerEl(key));
@@ -245,6 +370,7 @@ function openTaskDetail(task, opener, section = null, recordId = null) {
     if (layer && !layer.hidden) tocRedraw(layer, taskDetail, taskDetailParts(task, taskDetail.pick));
   }
   if (section && layer && !layer.hidden) tocGoTo(layer, section, !fresh);
+  if (section === 'change' && taskDetail?.key === key) void loadTaskDetailDiff(taskDetail);
   taskDetailSeen(task, section || 'over');
 }
 
@@ -323,13 +449,56 @@ function openTaskDetailCard(info, ref, opener) {
 }
 
 function onTaskDetailQuestionClick(e) {
+  const diffReload = e.target.closest?.('[data-td-diff-reload]');
+  if (diffReload && taskDetail && diffReload.closest('.td-layer')) {
+    void loadTaskDetailDiff(taskDetail, { force: true });
+    return;
+  }
+  const scopeTab = e.target.closest?.('[data-td-diff-scope-tab]');
+  if (scopeTab && taskDetail && scopeTab.closest('.td-layer')) {
+    const path = scopeTab.dataset.tdDiffPath;
+    const scope = scopeTab.dataset.tdDiffScopeTab;
+    if (!path || !scope) return;
+    const diff = ensureTaskDetailDiff(taskDetail.key);
+    diff.scopes.set(path, scope);
+    diff.open.add(path);
+    const ck = taskDetailDiffCacheKey(path, scope);
+    if (!diff.files.has(ck) || diff.files.get(ck)?.status === 'error') {
+      void loadTaskDetailFileDiff(taskDetail, path, scope);
+    } else {
+      rerenderTaskDetailLiveDiff(taskDetail.key);
+    }
+    return;
+  }
+  const diffFile = e.target.closest?.('[data-td-diff-file]');
+  if (diffFile && taskDetail && diffFile.closest('.td-layer')) {
+    const path = diffFile.dataset.tdDiffFile;
+    const scope = diffFile.dataset.tdDiffScope || 'all';
+    const diff = ensureTaskDetailDiff(taskDetail.key);
+    if (diff.open.has(path)) {
+      diff.open.delete(path);
+      rerenderTaskDetailLiveDiff(taskDetail.key);
+    } else {
+      diff.open.add(path);
+      const ck = taskDetailDiffCacheKey(path, scope);
+      if (!diff.files.has(ck) || diff.files.get(ck)?.status === 'error') {
+        void loadTaskDetailFileDiff(taskDetail, path, scope);
+      } else {
+        rerenderTaskDetailLiveDiff(taskDetail.key);
+      }
+    }
+    return;
+  }
   const go = e.target.closest?.('[data-td-go]');
   const info = taskDetail;
   if (go && go.closest('.td-layer')) {
     const layer = go.closest('.td-layer');
     tocGoTo(layer, go.dataset.tdGo);
     // Reading a group reads its records; the layer of a parent's detail has none.
-    if (info && layer.dataset.qdKey === info.key) taskDetailSeen(info.task, go.dataset.tdGo);
+    if (info && layer.dataset.qdKey === info.key) {
+      taskDetailSeen(info.task, go.dataset.tdGo);
+      if (go.dataset.tdGo === 'change') void loadTaskDetailDiff(info);
+    }
     return;
   }
   const issue = e.target.closest?.('[data-td-issue]');

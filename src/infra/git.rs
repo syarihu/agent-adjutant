@@ -79,6 +79,36 @@ fn drain<R: std::io::Read + Send + 'static>(
     })
 }
 
+/// One pipe of git's output, read up to `max_bytes` bytes (stopping early and returning
+/// `(bytes, true)` when more arrives).
+fn drain_capped<R: std::io::Read + Send + 'static>(
+    mut pipe: R,
+    max_bytes: usize,
+) -> std::io::Result<std::thread::JoinHandle<(Vec<u8>, bool)>> {
+    std::thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        let mut buf = [0u8; 8192];
+        let mut truncated = false;
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let remaining = max_bytes.saturating_sub(bytes.len());
+                    if n > remaining {
+                        bytes.extend_from_slice(&buf[..remaining]);
+                        truncated = true;
+                        break;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        (bytes, truncated)
+    })
+}
+
 /// On macOS `/usr/bin/git` is a shim that looks up the developer directory, sets `CPATH`,
 /// `LIBRARY_PATH`, `MANPATH`, and `SDKROOT`, and then runs the real git. Read-only calls bypass
 /// the shim by resolving it once with `xcrun -f git`.
@@ -479,6 +509,159 @@ pub(crate) fn git_until(
     Ok(GitOut {
         code: out.status.code(),
         stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+    })
+}
+
+pub(crate) struct GitBytes {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) truncated: bool,
+}
+
+impl GitBytes {
+    pub(crate) fn ok(&self) -> bool {
+        self.code == Some(0)
+    }
+}
+
+/// Git in `cwd`, read-only (`looking = true`), killed when `deadline` passes, keeping at most
+/// `max_bytes` bytes of stdout. When stdout exceeds `max_bytes`, reading stops, the child is
+/// killed if still running, and `truncated` is `true` with `code` set to `None` if killed early.
+pub(crate) fn git_until_capped(
+    args: &[&str],
+    cwd: &Path,
+    deadline: std::time::Instant,
+    max_bytes: usize,
+) -> Result<GitBytes, String> {
+    use std::process::Stdio;
+    let _counts = changes_worktrees(args).then(CountsWorktreeChange::begin);
+    let build_cmd = |program: &Path| {
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .current_dir(cwd)
+            .env("GIT_OPTIONAL_LOCKS", "0");
+        for name in REPOSITORY_LOCATION_ENV {
+            cmd.env_remove(name);
+        }
+        for name in [
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_NAMESPACE",
+        ] {
+            cmd.env_remove(name);
+        }
+        cmd
+    };
+    let spawn_git = |bin: &Path| {
+        crate::infra::process::retry_busy_until(Some(deadline), None, || build_cmd(bin).spawn())
+    };
+    let (git_bin, from_shim) = resolve_git_binary(args, true, Some(deadline));
+    let mut child = match spawn_git(&git_bin) {
+        Ok(child) => child,
+        Err(crate::infra::process::BusyOutcome::Io(e))
+            if e.kind() == std::io::ErrorKind::NotFound
+                && git_bin != Path::new("git")
+                && !crate::infra::shell::is_executable_file(&git_bin) =>
+        {
+            invalidate_git_binary(&git_bin, from_shim);
+            let (retry_bin, _) = resolve_git_binary(args, true, Some(deadline));
+            spawn_git(&retry_bin).map_err(|err| match err {
+                crate::infra::process::BusyOutcome::Io(e) => format!("cannot run git: {e}"),
+                crate::infra::process::BusyOutcome::Timeout => {
+                    "git did not answer in time".to_string()
+                }
+                crate::infra::process::BusyOutcome::Cancelled => {
+                    "cannot run git: cancelled".to_string()
+                }
+            })?
+        }
+        Err(crate::infra::process::BusyOutcome::Io(e)) => {
+            return Err(format!("cannot run git: {e}"));
+        }
+        Err(crate::infra::process::BusyOutcome::Timeout) => {
+            return Err("git did not answer in time".to_string());
+        }
+        Err(crate::infra::process::BusyOutcome::Cancelled) => {
+            return Err("cannot run git: cancelled".to_string());
+        }
+    };
+    let abandon = |child: &mut std::process::Child, msg: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(msg)
+    };
+    let (Some(out_pipe), Some(err_pipe)) = (child.stdout.take(), child.stderr.take()) else {
+        return abandon(&mut child, "cannot read git's output".to_string());
+    };
+    let out_reader = match drain_capped(out_pipe, max_bytes) {
+        Ok(reader) => reader,
+        Err(e) => return abandon(&mut child, format!("cannot read git's output: {e}")),
+    };
+    // Keep stderr discarded so a noisy repo cannot stall git on a full pipe.
+    let err_reader = match drain_capped(err_pipe, 4096) {
+        Ok(reader) => reader,
+        Err(e) => return abandon(&mut child, format!("cannot read git's output: {e}")),
+    };
+    let status = loop {
+        if out_reader.is_finished() {
+            let (stdout, truncated) = out_reader.join().unwrap_or_default();
+            if truncated {
+                let _ = child.kill();
+                let _ = child.wait();
+                drop(err_reader);
+                return Ok(GitBytes {
+                    code: None,
+                    stdout,
+                    truncated: true,
+                });
+            }
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(s)) => break s,
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Ok(None) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        drop(err_reader);
+                        return Err("git did not answer in time".to_string());
+                    }
+                    Err(e) => return Err(format!("cannot wait for git: {e}")),
+                }
+            };
+            drop(err_reader);
+            return Ok(GitBytes {
+                code: status.code(),
+                stdout,
+                truncated: false,
+            });
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                drop(out_reader);
+                drop(err_reader);
+                return Err("git did not answer in time".to_string());
+            }
+            Err(e) => return Err(format!("cannot wait for git: {e}")),
+        }
+    };
+    let (stdout, truncated) = out_reader.join().unwrap_or_default();
+    drop(err_reader);
+    Ok(GitBytes {
+        code: status.code(),
+        stdout,
+        truncated,
     })
 }
 

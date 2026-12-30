@@ -14,7 +14,7 @@ use super::auth::{page_rings, refuse};
 use super::handlers::{
     act_on_hub, act_on_worktree, answer_gate, ask_for_task_read, create_task, fetch_issue,
     focus_hub, hand_to_worker, nudge_hub, read_hub_title, refresh_tasks, relay_findings,
-    review_findings, start_parent_hub, update_task, wake_hub,
+    review_findings, serve_task_diff, start_parent_hub, update_task, wake_hub,
 };
 use super::notify_poll::{
     BOARD_SLUG_HEADER, NOW_HEADER, json_with, not_modified_with, poll_headers,
@@ -88,6 +88,8 @@ pub(super) enum Route<Id = String> {
     Asset(&'static str, &'static str),
     // Task ids, worktree actions and gate ids are the raw segment, never decoded.
     TaskHistory(String),
+    /// `GET <id>/diff`: the task's diff, read on demand from its worktree or pull request.
+    TaskDiff(String),
     TaskFindings(String),
     RelayFindings(String),
     FetchIssue(String),
@@ -326,6 +328,7 @@ impl<'a> Route<&'a str> {
         };
         Ok(Some(match (method, last) {
             ("GET", "history") => Route::TaskHistory(id()?),
+            ("GET", "diff") if segments.len() == 2 => Route::TaskDiff(id()?),
             ("GET", "findings") => Route::TaskFindings(id()?),
             ("POST", "relay") => Route::RelayFindings(id()?),
             ("POST", "issue") => Route::FetchIssue(id()?),
@@ -428,6 +431,7 @@ impl<'a> Route<&'a str> {
             Route::State { sessions, lines } => Route::State { sessions, lines },
             Route::Asset(kind, body) => Route::Asset(kind, body),
             Route::TaskHistory(id) => Route::TaskHistory(id),
+            Route::TaskDiff(id) => Route::TaskDiff(id),
             Route::TaskFindings(id) => Route::TaskFindings(id),
             Route::RelayFindings(id) => Route::RelayFindings(id),
             Route::FetchIssue(id) => Route::FetchIssue(id),
@@ -531,6 +535,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         }
         Route::Asset(kind, body) => http::respond(out, 200, kind, body.as_bytes()),
         Route::TaskHistory(id) => reply(out, task_history(server, &id)),
+        Route::TaskDiff(id) => serve_task_diff(server, &id, req, out),
         Route::AnsweredGates { days } => reply(out, answered_gates(server, days)),
         Route::TaskFindings(id) => reply(out, review_findings(server, &id)),
         Route::RelayFindings(id) => reply(out, relay_findings(server, &id, &req.body)),
