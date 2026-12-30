@@ -263,3 +263,18 @@ test('phoneBoardUrl appends sanitized name only when non-empty and not adj', () 
     'http://127.0.0.1:4577/#token=tok123'
   );
 });
+
+test('phoneBodyHtml falls back to token-only QR when named URL exceeds QR encoder capacity', () => {
+  const token = 'a'.repeat(48);
+  const longName = 'あ'.repeat(20);
+  const html = P.phoneBodyHtml(
+    { adbAvailable: true, port: 4577, devices: [], pairing: null },
+    {
+      showUrlQr: true,
+      boardUrl: P.phoneBoardUrl(4577, token, longName),
+      fallbackBoardUrl: P.phoneBoardUrl(4577, token),
+    }
+  );
+  assert.match(html, /<svg class="qr-svg"/);
+  assert.match(html, /アプリ名が長いため、QR コードからは名前を省略しました/);
+});

@@ -166,7 +166,7 @@ function clearAuthGate() {
   if (gate) gate.hidden = true;
 }
 
-function scheduleUrlTokenRetry(candidate, attempt = 0) {
+function scheduleUrlTokenRetry(candidate, candidateName = '', attempt = 0) {
   clearTimeout(urlTokenRetryTimer);
   if (attempt >= 5) return;
   const epoch = authEpoch;
@@ -177,9 +177,10 @@ function scheduleUrlTokenRetry(candidate, attempt = 0) {
     if (res === 'ok' || res === 'single') {
       TOKEN = candidate;
       writeStoredToken(candidate);
+      adoptUrlAppName(candidateName);
       return;
     }
-    if (res === 'error') scheduleUrlTokenRetry(candidate, attempt + 1);
+    if (res === 'error') scheduleUrlTokenRetry(candidate, candidateName, attempt + 1);
   }, 2000 * (attempt + 1));
 }
 
@@ -212,6 +213,7 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
       return true;
     }
     if (res === 'unauthorized') {
+      applyAppName();
       if (stored && stored !== urlToken) {
         const fallback = await probeBoardsWith(stored);
         if (epoch !== authEpoch) return false;
@@ -234,7 +236,7 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
     }
     // Transient/network error: keep candidate in memory and retry verification without overwriting stored token.
     TOKEN = urlToken;
-    scheduleUrlTokenRetry(urlToken);
+    scheduleUrlTokenRetry(urlToken, URL_APP_NAME);
     return true;
   }
   if (stored) {
@@ -243,12 +245,14 @@ async function resolveAuthAndBoards(urlToken = URL_TOKEN) {
     if (res === 'unauthorized') {
       writeStoredToken('');
       TOKEN = '';
+      applyAppName();
       showAuthGate('invalid');
       return false;
     }
     TOKEN = stored;
     return true;
   }
+  applyAppName();
   TOKEN = '';
   showAuthGate('missing');
   return false;

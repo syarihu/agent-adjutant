@@ -279,7 +279,7 @@ function phoneDevicesHtml(devices, busy, autoReconnectDevices = []) {
   return `<ul class="ph-devices">${connectedHtml}${offlineHtml}</ul>`;
 }
 
-function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, nowSec = Math.floor(Date.now() / 1000), pairingQr = null, manualOpen = null } = {}) {
+function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', fallbackBoardUrl = '', busy = false, nowSec = Math.floor(Date.now() / 1000), pairingQr = null, manualOpen = null } = {}) {
   const warn = `<p class="ph-warn" role="note">${esc(PHONE_SCOPE_WARN)}</p>`;
   if (!data) {
     return `${warn}<p class="ph-empty">読み込み中…</p>`;
@@ -287,9 +287,15 @@ function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, n
   if (!data.adbAvailable) {
     return `${warn}<div class="ph-no-adb" role="status"><p>${esc(PHONE_NO_ADB)}</p></div>`;
   }
-  const urlQrSvg = showUrlQr && boardUrl && typeof qrSvg === 'function'
-    ? qrSvg(boardUrl, { label: 'ボードのアドレス用QRコード' })
-    : '';
+  let urlQrSvg = '';
+  let nameOmittedFromQr = false;
+  if (showUrlQr && boardUrl && typeof qrSvg === 'function') {
+    urlQrSvg = qrSvg(boardUrl, { label: 'ボードのアドレス用QRコード' });
+    if (!urlQrSvg && fallbackBoardUrl && fallbackBoardUrl !== boardUrl) {
+      urlQrSvg = qrSvg(fallbackBoardUrl, { label: 'ボードのアドレス用QRコード' });
+      if (urlQrSvg) nameOmittedFromQr = true;
+    }
+  }
   return `${warn}`
     + `<section class="ph-sec"><h3 class="ph-sec-title">ペアリング</h3>${phonePairingHtml(data.pairing, busy, nowSec, pairingQr, manualOpen)}</section>`
     + `<section class="ph-sec"><h3 class="ph-sec-title">接続中のスマホ</h3>`
@@ -297,6 +303,6 @@ function phoneBodyHtml(data, { showUrlQr = false, boardUrl = '', busy = false, n
     + `${phoneDevicesHtml(data.devices, busy, data.autoReconnectDevices || [])}</section>`
     + `<section class="ph-sec"><h3 class="ph-sec-title">ボードの URL（QRコード）</h3>`
     + `<button type="button" class="ph-btn" data-ph-url-toggle aria-expanded="${showUrlQr ? 'true' : 'false'}">${showUrlQr ? 'QRコードを隠す' : 'QRコードを表示'}</button>`
-    + (showUrlQr ? `<div class="ph-url-qr"><div class="ph-qr-box">${urlQrSvg}</div><p class="ph-empty-hint">このコードにはトークンが含まれます。他の人に共有しないでください。スマホで開くには先に上のボタンでポート転送を有効にしてください。</p></div>` : '')
+    + (showUrlQr ? `<div class="ph-url-qr"><div class="ph-qr-box">${urlQrSvg}</div>${nameOmittedFromQr ? '<p class="ph-empty-hint">アプリ名が長いため、QR コードからは名前を省略しました。</p>' : ''}<p class="ph-empty-hint">このコードにはトークンが含まれます。他の人に共有しないでください。スマホで開くには先に上のボタンでポート転送を有効にしてください。</p></div>` : '')
     + `</section>`;
 }

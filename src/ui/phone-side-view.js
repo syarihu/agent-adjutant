@@ -1,7 +1,7 @@
 /* ── The Android phone connection panel: the page's half (phone-side.js has the pure half) ──
    Registers as the 「スマホ」 panel in the tool window strip (`side-tools-view.js`). */
 
-const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, timer: 0, busy: false, showUrlQr: false, pairingQr: null, manualOpen: null, lastHtml: '', lastHtmlKey: '', appNameDraft: null, appNameComposing: false };
+const phoneSide = { host: null, data: null, shown: false, gen: 0, fetching: -1, timer: 0, busy: false, showUrlQr: false, pairingQr: null, manualOpen: null, lastHtml: '', lastHtmlKey: '', appNameDraft: null, appNameComposing: false, appNameDraftRev: 0 };
 let phoneStrip = null;
 
 const phoneReg = {
@@ -58,6 +58,7 @@ function phoneSyncAppName() {
 }
 
 function phoneSaveAppName(rawValue) {
+  const submitRev = phoneSide.appNameDraftRev;
   return phoneAct('アプリ名を保存中…', async () => {
     try {
       const { status, body } = await phonePost('/api/phone/app-name', { appName: rawValue });
@@ -66,9 +67,11 @@ function phoneSaveAppName(rawValue) {
       } else {
         const saved = phoneCleanAppName(body?.appName);
         if (phoneSide.data) phoneSide.data.appName = saved;
-        phoneSide.appNameDraft = null;
-        const input = phoneEl()?.querySelector('#ph-app-name');
-        if (input) input.value = saved || '';
+        if (phoneSide.appNameDraftRev === submitRev && !phoneSide.appNameComposing) {
+          phoneSide.appNameDraft = null;
+          const input = phoneEl()?.querySelector('#ph-app-name');
+          if (input) input.value = saved || '';
+        }
         phoneStatus(saved ? 'アプリ名を保存しました' : 'アプリ名を既定（adj）に戻しました');
       }
     } catch {
@@ -87,10 +90,12 @@ function phoneRender(focusOverride = null) {
     phoneSide.pairingQr = null;
   }
   const port = phoneSide.data?.port || Number(location.port) || 0;
+  const fallbackUrl = phoneSide.showUrlQr ? phoneBoardUrl(port, TOKEN) : '';
   const url = phoneSide.showUrlQr ? phoneBoardUrl(port, TOKEN, phoneSide.data?.appName || '') : '';
   const html = phoneBodyHtml(phoneSide.data, {
     showUrlQr: phoneSide.showUrlQr,
     boardUrl: url,
+    fallbackBoardUrl: fallbackUrl,
     busy: phoneSide.busy,
     nowSec,
     pairingQr: phoneSide.pairingQr,
@@ -203,13 +208,18 @@ function phoneMount(host) {
     + '</div>';
   const appNameInput = host.querySelector('#ph-app-name');
   if (appNameInput) {
-    appNameInput.addEventListener('compositionstart', () => { phoneSide.appNameComposing = true; });
+    appNameInput.addEventListener('compositionstart', () => {
+      phoneSide.appNameComposing = true;
+      phoneSide.appNameDraftRev++;
+    });
     appNameInput.addEventListener('compositionend', () => {
       phoneSide.appNameComposing = false;
       phoneSide.appNameDraft = appNameInput.value;
+      phoneSide.appNameDraftRev++;
     });
     appNameInput.addEventListener('input', () => {
       phoneSide.appNameDraft = appNameInput.value;
+      phoneSide.appNameDraftRev++;
     });
     appNameInput.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || phoneSide.appNameComposing) return;
@@ -234,6 +244,7 @@ function phoneMount(host) {
       if (phoneSide.busy || !suggested) return;
       const input = phoneEl()?.querySelector('#ph-app-name');
       phoneSide.appNameDraft = suggested;
+      phoneSide.appNameDraftRev++;
       if (input) input.value = suggested;
       return phoneSaveAppName(suggested);
     }
