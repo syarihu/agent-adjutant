@@ -75,17 +75,14 @@ test('the avatar holds the icon, the badge and the name, escapes what the server
   for (const p of [null, {}, { name: '' }]) assert.equal(personaAvatarHtml(p, '<i></i>'), '');
 });
 
-test('the avatar draws the crown and the 担当 tag only when asked', () => {
+test('the avatar draws the 担当 tag only when asked and never draws a crown', () => {
   const p = { name: 'x', icon: { shape: 'circle', color: 'red' } };
   const plain = personaAvatarHtml(p, '<i></i>', 't', 'idle');
   assert.ok(!plain.includes('wk-ava-crown') && !plain.includes('wk-ava-tag'));
-  const crown = personaAvatarHtml(p, '<i></i>', 't', 'idle', true);
-  assert.ok(crown.includes('wk-ava-crown') && !crown.includes('wk-ava-tag'));
-  assert.ok(crown.indexOf('wk-ava-crown') < crown.indexOf('wk-ava-name'), 'the crown is in the ring, before the name');
-  const tag = personaAvatarHtml(p, '<i></i>', 't', 'idle', false, true);
+  const tag = personaAvatarHtml(p, '<i></i>', 't', 'idle', true);
   assert.ok(tag.includes('<span class="wk-ava-tag">担当</span>') && !tag.includes('wk-ava-crown'));
   assert.ok(tag.indexOf('wk-ava-name') < tag.indexOf('wk-ava-tag'), 'the tag is under the name');
-  assert.equal(personaAvatarHtml(null, '<i></i>', 't', 'idle', true, true), '');
+  assert.equal(personaAvatarHtml(null, '<i></i>', 't', 'idle', true), '');
 });
 
 test('the assignee block is the large icon, the name, the owner and the repository, and nothing for a session with no persona', () => {

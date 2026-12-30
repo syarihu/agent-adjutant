@@ -193,7 +193,6 @@ test('the red dot of an unread row sits at its card\'s corner, takes no room fro
 test('a working or restarting hub keeps its mark still and turns a ring round it, still drawn with reduced motion', () => {
   const rings = [
     ['row mark', st => `.wk-row > .wk-glyph.hubicon.${st}::after`],
-    ['persona badge', st => `.wk-ava .wk-glyph.hubicon.${st}::after`],
     ['hub chip', () => '.wk-hub.working .wk-hub-mark::after'],
   ];
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => [m[1].split(',').map(x => x.trim()), m[2]]);
@@ -207,11 +206,14 @@ test('a working or restarting hub keeps its mark still and turns a ring round it
     }
   }
   assert.match(ruleOf('.wk-glyph.hubicon') || '', /animation:\s*none/, 'the hub mark itself stays still');
-  assert.match(ruleOf('.wk-ava .wk-glyph.hubicon .wk-glyph-in') || '', /animation:\s*none/, 'the hub badge glyph stays still');
   assert.match(ruleOf('.wk-hub.working .wk-hub-mark') || '', /position:\s*relative/, 'the chip mark anchors its ring');
   const rowMark = ruleOf('.wk-row > .wk-glyph.hubicon.working, .wk-row > .wk-glyph.hubicon.restarting') || '';
   assert.match(rowMark, /position:\s*relative/, 'the row mark anchors its ring');
   // `.wk-glyph.working` turns every glyph and comes later than `.wk-glyph.hubicon`, so the working hub's mark must be stilled by a more specific rule.
   assert.match(rowMark, /animation:\s*none/, 'a working hub\'s row mark stays still');
   assert.doesNotMatch(css, /\.wk-row \.wk-glyph\.hubicon[^{]*::after/, 'the row ring does not reach the badge');
+  assert.doesNotMatch(css, /\.wk-ava \.wk-glyph\.hubicon/, 'persona badge no longer uses hubicon ring rules');
+  const personaCss = fs.readFileSync(path.join(__dirname, '..', 'persona.css'), 'utf8');
+  assert.doesNotMatch(personaCss, /\.wk-ava-crown/, 'crown styles are removed');
+  assert.doesNotMatch(personaCss, /\.wk-ava \.wk-glyph\.hubicon/, 'hubicon persona badge overrides are removed');
 });

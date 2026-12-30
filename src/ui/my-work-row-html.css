@@ -305,7 +305,7 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 /* On the selected head's tone the quiet outline colour would not read: the count takes the tone's text colour, as the row's text does. */
 .wk-hubhead:has(.wk-row[aria-current="true"]) .wk-count { color: inherit; }
 /* The hub that heads a group is a glass card (the glass colours, set on :root above), a step denser than the cards under it, so it reads
-   as the head of what is under it; its crown, its label and a 2px gold line on its left edge (an inset shadow, so nothing moves) say it is a hub.
+   as the head of what is under it; its label and a 2px gold line on its left edge (an inset shadow, so nothing moves) say it is a hub.
    Hover and press mix the glass's ink into the base, the press twice as much. Selected, it is blue like a selected task card, a stronger tone
    than the unselected hub, and its gold line fades back. The ID outweighs the container rules above, which tone the head with a bare overlay. */
 #wk-groups .wk-hubhead:not(:has(.wk-row[aria-current="true"])) { background: var(--wk-g-hub); box-shadow: inset 2px 0 0 var(--wk-g-gold); }
@@ -432,7 +432,6 @@ button.wk-head-main:hover { background: var(--wk-hover); }
 /* `.wk-glyph.working` comes after `.wk-glyph.hubicon` at the same specificity, so the mark is stilled again here. */
 .wk-row > .wk-glyph.hubicon.working, .wk-row > .wk-glyph.hubicon.restarting { position: relative; animation: none; }
 .wk-row > .wk-glyph.hubicon.working::after, .wk-row > .wk-glyph.hubicon.restarting::after,
-.wk-ava .wk-glyph.hubicon.working::after, .wk-ava .wk-glyph.hubicon.restarting::after,
 .wk-hub.working .wk-hub-mark::after {
   content: ''; position: absolute; box-sizing: border-box; pointer-events: none; border: 2px solid var(--md-sys-color-primary); border-right-color: transparent;
   border-radius: 50%; animation: wk-spin 1.1s linear infinite;
