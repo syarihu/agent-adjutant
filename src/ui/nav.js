@@ -480,3 +480,5 @@ window.addEventListener('popstate', e => {
   syncNarrowPane();
   askWorkOnMove(prev.view, boardChanged);
 });
+
+if (typeof narrowSwipeAttach === 'function') narrowSwipeAttach();
