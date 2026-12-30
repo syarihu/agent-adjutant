@@ -1020,6 +1020,7 @@ function pcSkillClose({ dismiss = false } = {}) {
   shell.skillOpen = false;
   shell.skillItems = [];
   shell.skillIndex = 0;
+  shell.skillMoved = false;
   shell.skillHtml = null;
   const pop = el?.querySelector('.pc-skills');
   if (pop) {
@@ -1052,6 +1053,7 @@ function pcSkillsFetch(force = false) {
     shell.skills = personaChatNormalizeSkills(answer?.skills);
     shell.skillsFetchedAt = Date.now();
     shell.skillsTalkLast = pcCacheGet(shell.key).last || 0;
+    shell.skillMoved = false;
     pcSkillSync({ fetch: false });
   }).catch(() => {
     if (pcShell !== shell || shell.skillsReq !== token) return;
@@ -1093,7 +1095,8 @@ function pcSkillSync({ fetch = true } = {}) {
     pcSkillClose();
     return;
   }
-  const prevName = shell.skillOpen && shell.skillItems[shell.skillIndex]
+  const sameQuery = shell.skillOpen && query === shell.skillQuery;
+  const prevName = sameQuery && shell.skillMoved && shell.skillItems[shell.skillIndex]
     ? shell.skillItems[shell.skillIndex].name
     : null;
   const items = personaChatFilterSkills(skills, query, pcReadSkillRecents());
@@ -1102,10 +1105,11 @@ function pcSkillSync({ fetch = true } = {}) {
     return;
   }
   let nextIndex = 0;
-  if (prevName && query === shell.skillQuery) {
+  if (prevName) {
     const found = items.findIndex(item => item.name === prevName);
     if (found >= 0) nextIndex = found;
   }
+  if (!sameQuery) shell.skillMoved = false;
   shell.skillOpen = true;
   shell.skillQuery = query;
   shell.skillItems = items;
@@ -1131,6 +1135,7 @@ function pcSkillMove(delta) {
   const n = shell.skillItems.length;
   const next = (shell.skillIndex + delta + n) % n;
   shell.skillIndex = next;
+  shell.skillMoved = true;
   const pop = el.querySelector('.pc-skills');
   const box = el.querySelector('.pc-input');
   if (pop) {
@@ -1229,6 +1234,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       skillOpen: false,
       skillItems: [],
       skillIndex: 0,
+      skillMoved: false,
       skillQuery: '',
       skillHtml: null,
       skillDismissedFor: null,
@@ -1468,6 +1474,19 @@ const personaChatSendSafely = () => personaChatSend()
       // Where the main pointer is coarse (such as a phone), Enter stays a newline and only the button sends.
       if (personaChatCoarsePointer()) return;
       e.preventDefault();
+      // Holding Enter down must not take a skill and immediately send it (or double-send).
+      if (e.repeat) return;
+      if (pcShell?.skillOpen && !e.ctrlKey && !e.metaKey) {
+        const picked = pcShell.skillItems[pcShell.skillIndex];
+        if (picked && personaChatSkillEnterTakes({
+          query: pcShell.skillQuery,
+          items: pcShell.skillItems,
+          activeIndex: pcShell.skillIndex,
+          moved: pcShell.skillMoved,
+        })) {
+          return void pcSkillAccept(picked.name);
+        }
+      }
       // Enter in an empty box sends nothing, quietly. While sending is stopped, `personaChatSend` returns and the notice says why.
       if (!e.target.value.trim()) return;
       return void personaChatSendSafely();

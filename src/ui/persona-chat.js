@@ -139,6 +139,19 @@ function personaChatNormalizeSkills(raw) {
   return out;
 }
 
+/* Classifies how `item` matches a query using the filter's case-insensitive rule:
+   'prefix', 'substring', 'description', or ''. */
+function personaChatSkillMatchKind(item, query) {
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return '';
+  const nameLow = String(item?.name ?? '').toLowerCase();
+  const descLow = String(item?.description ?? '').toLowerCase();
+  if (nameLow.startsWith(q)) return 'prefix';
+  if (nameLow.includes(q)) return 'substring';
+  if (descLow.includes(q)) return 'description';
+  return '';
+}
+
 /* Filters and orders skills for `query`:
    - Empty query: most recently used skills first (in `recents` order), then the rest in session order.
    - Non-empty query: name matches first (prefix before substring), then description matches, case-insensitive (Japanese included). */
@@ -164,13 +177,28 @@ function personaChatFilterSkills(skills, query, recents = []) {
   const nameSub = [];
   const descSub = [];
   for (const item of list) {
-    const nameLow = item.name.toLowerCase();
-    const descLow = (item.description || '').toLowerCase();
-    if (nameLow.startsWith(q)) namePrefix.push(item);
-    else if (nameLow.includes(q)) nameSub.push(item);
-    else if (descLow.includes(q)) descSub.push(item);
+    const kind = personaChatSkillMatchKind(item, q);
+    if (kind === 'prefix') namePrefix.push(item);
+    else if (kind === 'substring') nameSub.push(item);
+    else if (kind === 'description') descSub.push(item);
   }
   return namePrefix.sort(byRecent).concat(nameSub.sort(byRecent), descSub.sort(byRecent));
+}
+
+/* Whether pressing Enter while the skill list is open should take the highlighted skill instead of sending the text as typed.
+   Once the highlight was moved, Enter always takes it. Otherwise it sends in one press when the query is the full name of a skill
+   in the list (case-insensitive, matching the filter), or when it is an ASCII command whose highlighted entry matched only by
+   description (so built-in commands like `/compact` are not turned into an unrelated skill). */
+function personaChatSkillEnterTakes({ query = '', items = [], activeIndex = 0, moved = false } = {}) {
+  if (!Array.isArray(items) || !items.length) return false;
+  if (moved) return true;
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return true;
+  if (items.some(item => String(item?.name ?? '').toLowerCase() === q)) return false;
+  const picked = items[activeIndex];
+  const isAsciiCommand = /^[\x21-\x7e]+$/.test(q);
+  if (isAsciiCommand && personaChatSkillMatchKind(picked, q) === 'description') return false;
+  return true;
 }
 
 /* Moves `name` to the front of the recent-skills list, deduplicated and capped to `max`. */
