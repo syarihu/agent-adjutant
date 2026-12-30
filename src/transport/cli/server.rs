@@ -11,9 +11,9 @@ use serde_json::json;
 use super::args::{ServerRestartArgs, ServerStartArgs, ServerStatusArgs};
 use crate::board::view::boards;
 use crate::board::{
-    self, MachineChecks, PortPolicy, RestartFailed, Restarted, Started, Status, ask_resident,
-    bind_resident, board_url, check_machine, checkout_here, resident_board_url, resident_root,
-    token,
+    self, BindError, MachineChecks, PORT_IN_USE_EXIT_CODE, PortPolicy, RestartFailed, Restarted,
+    Started, Status, ask_resident, bind_resident, board_url, check_machine, checkout_here,
+    resident_board_url, resident_root, token,
 };
 use crate::kernel::identity::RepoInfo;
 use crate::transport::board_http::handle_resident;
@@ -184,7 +184,14 @@ fn serve_resident(
     open: bool,
     first: Option<MachineChecks>,
 ) -> Result<i32, String> {
-    let bound = bind_resident(root, port, policy)?;
+    let bound = match bind_resident(root, port, policy) {
+        Ok(bound) => bound,
+        Err(BindError::PortInUse(msg)) => {
+            eprintln!("adj server: {msg}");
+            return Ok(PORT_IN_USE_EXIT_CODE);
+        }
+        Err(BindError::Other(msg)) => return Err(msg),
+    };
     let (asked, on) = (bound.asked, bound.bound);
     if asked != 0 && on != asked {
         eprintln!("adj server: 127.0.0.1:{asked} is taken; serving on {on} instead");

@@ -884,8 +884,9 @@ fn remove_owned_reverse_on_all(state: &PhoneState, old_port: u16) {
 }
 
 /// When the resident server starts on a different port than the one recorded in
-/// `phone-auto-reconnect.json`, clear the old auto-reconnect entries (which belonged to the old
-/// port) and remove any `adb reverse` rule for the old port owned by this computer.
+/// `phone-auto-reconnect.json`, update the recorded port (keeping opted-in devices intact so a
+/// temporary `--port` or fallback port never erases the user's choice) and remove any `adb reverse`
+/// rule for the old port owned by this computer.
 pub fn reconcile_port(state: &PhoneState, port: u16) {
     let old_port = {
         let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
@@ -903,7 +904,6 @@ pub fn reconcile_port(state: &PhoneState, port: u16) {
             return;
         };
         guard.file.port = Some(port);
-        guard.file.devices.clear();
         if let Err(e) = save_auto_reconnect(state.state_root.as_deref(), &guard.file) {
             eprintln!(
                 "adj server: warning: could not update {AUTO_RECONNECT_FILE} after port change ({old} -> {port}): {}",
@@ -1615,7 +1615,7 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_port_clears_old_entries_and_removes_only_our_old_reverse_rule() {
+    fn reconcile_port_keeps_entries_and_removes_only_our_old_reverse_rule() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("state");
         std::fs::create_dir_all(&root).unwrap();
@@ -1639,12 +1639,13 @@ mod tests {
         reconcile_port(&state, 4578);
 
         let ov = overview(&state, 4578);
-        assert!(ov.auto_reconnect_devices.is_empty());
+        assert_eq!(ov.auto_reconnect_devices.len(), 1);
+        assert_eq!(ov.auto_reconnect_devices[0].serialno, "R5CTOLD1");
         let saved: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(auto_reconnect_path(&root)).unwrap())
                 .unwrap();
         assert_eq!(saved["port"], 4578);
-        assert_eq!(saved["devices"], serde_json::json!([]));
+        assert_eq!(saved["devices"][0]["serialno"], "R5CTOLD1");
 
         let recorded = std::fs::read_to_string(&log).unwrap();
         assert!(

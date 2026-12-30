@@ -55,6 +55,12 @@ pub fn restart(
     here: Option<&RepoInfo>,
 ) -> Result<Restarted, RestartFailed> {
     let old_version = recorded_version(root);
+    // Check before stopping: moving to an exact port that is already taken must leave the
+    // running resident untouched instead of leaving no board at all.
+    if let Some((_, old_port)) = live_resident(root) {
+        let (wanted, policy) = choose_restart_port(port, configured_port, Some(old_port));
+        preflight_exact_port(wanted, policy, Some(old_port)).map_err(RestartFailed::Stop)?;
+    }
     let Some((stopped, old_port)) =
         crate::board::stop_resident(root, true).map_err(RestartFailed::Stop)?
     else {
@@ -89,6 +95,26 @@ pub fn restart(
     })
 }
 
+fn preflight_exact_port(
+    wanted: u16,
+    policy: crate::board::PortPolicy,
+    old_port: Option<u16>,
+) -> Result<(), String> {
+    if policy != crate::board::PortPolicy::Exact || old_port == Some(wanted) {
+        return Ok(());
+    }
+    match std::net::TcpListener::bind(("127.0.0.1", wanted)) {
+        Ok(probe) => {
+            drop(probe);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            Err(crate::board::port_in_use_message(wanted))
+        }
+        Err(e) => Err(format!("cannot listen on 127.0.0.1:{wanted}: {e}")),
+    }
+}
+
 fn choose_restart_port(
     cli_port: Option<u16>,
     configured_port: Option<u16>,
@@ -109,4 +135,29 @@ fn choose_restart_port(
         old_port.unwrap_or(crate::board::DEFAULT_PORT),
         crate::board::PortPolicy::Prefer,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preflight_refuses_a_taken_exact_port_different_from_old_port() {
+        let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let taken_port = taken.local_addr().unwrap().port();
+        let err = preflight_exact_port(taken_port, crate::board::PortPolicy::Exact, Some(4577))
+            .unwrap_err();
+        assert!(err.contains(&taken_port.to_string()), "{err}");
+        assert!(
+            preflight_exact_port(
+                taken_port,
+                crate::board::PortPolicy::Exact,
+                Some(taken_port)
+            )
+            .is_ok()
+        );
+        assert!(
+            preflight_exact_port(taken_port, crate::board::PortPolicy::Prefer, Some(4577)).is_ok()
+        );
+    }
 }

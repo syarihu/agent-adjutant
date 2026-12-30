@@ -214,8 +214,11 @@ fn binding_the_resident_records_this_process_and_refuses_a_second_while_the_lock
     let Err(refused) = bind_resident(&root, 0, PortPolicy::Prefer) else {
         panic!("a second resident bound while the first held the lock")
     };
+    assert!(matches!(refused, BindError::Other(_)), "{refused:?}");
     assert!(
-        refused.starts_with("another adj server is running"),
+        refused
+            .to_string()
+            .starts_with("another adj server is running"),
         "{refused}"
     );
 }
@@ -229,11 +232,47 @@ fn binding_the_resident_with_exact_policy_refuses_a_taken_port() {
     let Err(err) = bind_resident(&root, taken_port, PortPolicy::Exact) else {
         panic!("exact policy must not silently fall back to another port")
     };
-    assert!(err.contains(&taken_port.to_string()), "{err}");
-    assert!(err.contains("serverPort"), "{err}");
+    assert!(matches!(err, BindError::PortInUse(_)), "{err:?}");
+    let text = err.to_string();
+    assert!(text.contains(&taken_port.to_string()), "{text}");
+    assert!(text.contains("serverPort"), "{text}");
 
     let prefer = bind_resident(&root, taken_port, PortPolicy::Prefer).unwrap();
     assert_ne!(prefer.bound, taken_port);
+}
+
+#[test]
+fn wait_for_resident_fails_fast_on_port_in_use_and_keeps_waiting_on_lock_race() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let root = sandbox.state();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("server.log"),
+        "adj server: 127.0.0.1:4578 is already in use\n",
+    )
+    .unwrap();
+
+    let port_in_use_child = std::process::Command::new("sh")
+        .args(["-c", &format!("exit {PORT_IN_USE_EXIT_CODE}")])
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let err = daemon::wait_for_resident(&root, port_in_use_child).unwrap_err();
+    assert!(err.contains("already in use"), "{err}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+
+    // When a child exits with code 1 (lost the server.lock race), wait until the winner writes
+    // server.json.
+    let race_child = std::process::Command::new("sh")
+        .args(["-c", "exit 1"])
+        .spawn()
+        .unwrap();
+    let root_writer = root.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let _ = crate::registry::record_server(&root_writer, 4699);
+    });
+    assert_eq!(daemon::wait_for_resident(&root, race_child).unwrap(), 4699);
 }
 
 /// The resident is detached and stands elsewhere, so it is handed the root it was given, not

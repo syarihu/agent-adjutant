@@ -54,21 +54,23 @@ pub fn serve_for_hub(
             None
         }
     };
-    let preferred = configured.unwrap_or(DEFAULT_PORT);
+    // When `serverPort` is saved in config, leave that port free for the resident server (which
+    // owns the phone panel and `adb reverse`); hub boards take any free port instead.
+    let preferred = hub_board_port(configured);
     let listener =
         bind_preferring(preferred).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
-    let bound = listener.local_addr().map(|a| a.port()).unwrap_or(preferred);
-    if let Some(saved) = configured
-        && bound != saved
-    {
-        eprintln!(
-            "adj serve: warning: configured serverPort {saved} is already in use; serving this hub's board on {bound} instead"
-        );
-    }
     let board = Board::bind(ctx, listener)?;
     let url = board.url();
     std::thread::spawn(move || board.run(handle));
     Ok(HubBoard::Serving(url))
+}
+
+fn hub_board_port(configured: Option<u16>) -> u16 {
+    if configured.is_some() {
+        0
+    } else {
+        DEFAULT_PORT
+    }
 }
 
 /// A board with its socket bound and its record written, not yet answering.
@@ -148,5 +150,16 @@ impl Board {
                 Err(e) => eprintln!("adj serve: accept error: {e}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_board_leaves_a_configured_server_port_free() {
+        assert_eq!(hub_board_port(Some(4578)), 0);
+        assert_eq!(hub_board_port(None), DEFAULT_PORT);
     }
 }
