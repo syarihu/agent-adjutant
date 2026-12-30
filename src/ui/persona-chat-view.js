@@ -973,6 +973,201 @@ function pcAcceptSuggestion({ composing = false } = {}) {
   return true;
 }
 
+/* ── Slash-skill suggestions (combobox over `.pc-input`) ── */
+const PC_SKILLS_REFRESH_MS = 30000;
+
+function pcReadSkillRecents() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PC_SKILL_RECENTS_KEY) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string' && x) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pcSaveSkillRecent(name) {
+  const next = personaChatRecordRecentSkill(pcReadSkillRecents(), name);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(PC_SKILL_RECENTS_KEY, JSON.stringify(next));
+  } catch { /* ignore storage errors */ }
+  return next;
+}
+
+/* Caps the skill listbox height so it fits between the chat top (heading / `#wk-term-ask`) and the composer (above the keyboard). */
+function pcSkillMaxHeight() {
+  const shell = pcShell;
+  const el = pcEl();
+  if (!shell?.skillOpen || !el) return;
+  const pop = el.querySelector('.pc-skills');
+  const foot = el.querySelector('.pc-foot');
+  if (!pop || !foot) return;
+  const elRect = el.getBoundingClientRect();
+  const footRect = foot.getBoundingClientRect();
+  const padTop = parseFloat(el.style.paddingTop) || 0;
+  const room = Math.floor(footRect.top - (elRect.top + padTop) - 12);
+  pop.style.maxHeight = `${Math.max(0, Math.min(280, room))}px`;
+}
+
+/* Closes the skill listbox without moving focus or scrolling the conversation. */
+function pcSkillClose({ dismiss = false } = {}) {
+  const shell = pcShell;
+  const el = pcEl();
+  if (!shell) return;
+  const box = el?.querySelector('.pc-input');
+  if (dismiss && box) shell.skillDismissedFor = box.value;
+  shell.skillOpen = false;
+  shell.skillItems = [];
+  shell.skillIndex = 0;
+  shell.skillHtml = null;
+  const pop = el?.querySelector('.pc-skills');
+  if (pop) {
+    pop.hidden = true;
+    pop.innerHTML = '';
+    pop.style.maxHeight = '';
+  }
+  if (box && box.getAttribute?.('aria-expanded') === 'true') {
+    box.setAttribute('aria-expanded', 'false');
+    box.removeAttribute?.('aria-activedescendant');
+  }
+}
+
+/* Reads `/api/sessions/<id>/skills` on demand when the composer asks for `/` completions. Never called by the 3s poll. */
+function pcSkillsFetch(force = false) {
+  const shell = pcShell;
+  if (!shell || !pcAvail || pcAvail.s?.agent !== 'claude') return;
+  if (shell.skillsInFlight) return;
+  const talkLast = pcCacheGet(shell.key).last || 0;
+  const stale = shell.skills === null
+    || force
+    || (Date.now() - shell.skillsFetchedAt) > PC_SKILLS_REFRESH_MS
+    || talkLast !== shell.skillsTalkLast;
+  if (!stale) return;
+  shell.skillsInFlight = true;
+  const token = ++shell.skillsReq;
+  api(`/api/sessions/${enc(shell.sessionId)}/skills`).then(answer => {
+    if (pcShell !== shell || shell.skillsReq !== token) return;
+    shell.skillsInFlight = false;
+    shell.skills = personaChatNormalizeSkills(answer?.skills);
+    shell.skillsFetchedAt = Date.now();
+    shell.skillsTalkLast = pcCacheGet(shell.key).last || 0;
+    pcSkillSync({ fetch: false });
+  }).catch(() => {
+    if (pcShell !== shell || shell.skillsReq !== token) return;
+    shell.skillsInFlight = false;
+    if (shell.skills === null) {
+      shell.skills = [];
+      shell.skillsFetchedAt = Date.now();
+      shell.skillsTalkLast = pcCacheGet(shell.key).last || 0;
+    }
+    pcSkillSync({ fetch: false });
+  });
+}
+
+/* Syncs the skill listbox with the current composer value. Never scrolls `.pc-list`, marks messages read, or opens the keyboard. */
+function pcSkillSync({ fetch = true } = {}) {
+  const shell = pcShell;
+  const el = pcEl();
+  if (!shell || !el || !pcAvail) return;
+  const box = el.querySelector('.pc-input');
+  const pop = el.querySelector('.pc-skills');
+  if (!box || !pop || box.disabled || pcAvail.s?.agent !== 'claude') {
+    pcSkillClose();
+    return;
+  }
+  const value = box.value;
+  const query = personaChatSkillQuery(value);
+  if (query === null) {
+    shell.skillDismissedFor = null;
+    pcSkillClose();
+    return;
+  }
+  if (shell.skillDismissedFor !== null && shell.skillDismissedFor === value) {
+    pcSkillClose();
+    return;
+  }
+  if (fetch) pcSkillsFetch(false);
+  const skills = shell.skills;
+  if (!skills || !skills.length) {
+    pcSkillClose();
+    return;
+  }
+  const prevName = shell.skillOpen && shell.skillItems[shell.skillIndex]
+    ? shell.skillItems[shell.skillIndex].name
+    : null;
+  const items = personaChatFilterSkills(skills, query, pcReadSkillRecents());
+  if (!items.length) {
+    pcSkillClose();
+    return;
+  }
+  let nextIndex = 0;
+  if (prevName && query === shell.skillQuery) {
+    const found = items.findIndex(item => item.name === prevName);
+    if (found >= 0) nextIndex = found;
+  }
+  shell.skillOpen = true;
+  shell.skillQuery = query;
+  shell.skillItems = items;
+  shell.skillIndex = nextIndex;
+  const html = personaChatSkillListHtml(items, nextIndex, { id: PC_ID });
+  if (shell.skillHtml !== html) {
+    const prevScroll = pop.scrollTop;
+    pop.innerHTML = html;
+    shell.skillHtml = html;
+    pop.scrollTop = prevScroll;
+  }
+  pop.hidden = false;
+  box.setAttribute('aria-expanded', 'true');
+  box.setAttribute('aria-activedescendant', `${PC_ID}-skill-${nextIndex}`);
+  pcSkillMaxHeight();
+}
+
+/* Moves the active option inside the open skill listbox by `delta`, wrapping around. */
+function pcSkillMove(delta) {
+  const shell = pcShell;
+  const el = pcEl();
+  if (!shell?.skillOpen || !el || !shell.skillItems.length) return false;
+  const n = shell.skillItems.length;
+  const next = (shell.skillIndex + delta + n) % n;
+  shell.skillIndex = next;
+  const pop = el.querySelector('.pc-skills');
+  const box = el.querySelector('.pc-input');
+  if (pop) {
+    const buttons = pop.querySelectorAll('.pc-skill-item');
+    buttons.forEach((btn, i) => {
+      const on = i === next;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) btn.scrollIntoView?.({ block: 'nearest' });
+    });
+  }
+  if (box) box.setAttribute('aria-activedescendant', `${PC_ID}-skill-${next}`);
+  return true;
+}
+
+/* Fills the composer with `/<name> ` without sending it, keeping focus in the text box. */
+function pcSkillAccept(name) {
+  const shell = pcShell;
+  const box = pcEl()?.querySelector('.pc-input');
+  if (!shell || !box || box.disabled) return false;
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean) return false;
+  const text = `/${clean} `;
+  box.value = text;
+  workSendDrafts.set(shell.draftKey, text);
+  shell.skillDismissedFor = null;
+  pcSkillClose();
+  pcInvalidateSuggestion(shell);
+  box.focus({ preventScroll: true });
+  try {
+    const end = text.length;
+    box.setSelectionRange(end, end);
+  } catch { /* ignore */ }
+  pcAnnounce(`/${clean} を入力欄に入れました`);
+  return true;
+}
+
 /* Keeps the composer's placeholder and `enterkeyhint` in step with the current main pointer and active suggestion. */
 function pcSyncComposerHint(box = pcEl()?.querySelector('.pc-input'), name = pcShell?.name) {
   if (!box || !name) return;
@@ -1024,6 +1219,17 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       suggestion: '',
       suggestionReq: 0,
       suggestionInFlight: false,
+      skills: null,
+      skillsInFlight: false,
+      skillsReq: 0,
+      skillsFetchedAt: 0,
+      skillsTalkLast: 0,
+      skillOpen: false,
+      skillItems: [],
+      skillIndex: 0,
+      skillQuery: '',
+      skillHtml: null,
+      skillDismissedFor: null,
       visitBaseCursor: typeof workChatSeenOfOpen === 'function' ? workChatSeenOfOpen() : null,
       visitTalkFresh: false,
       visitExFresh: false,
@@ -1039,6 +1245,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
       pcShell.paneWatch = new ResizeObserver(() => {
         pcKeepBottomOnResize();
         pcPopPlace();
+        pcSkillMaxHeight();
       });
       pcShell.paneWatch.observe(body);
     }
@@ -1077,6 +1284,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
   if (!canSuggest) pcInvalidateSuggestion(pcShell);
   else if (pcShell.suggestion) pcSetSuggestion(pcShell.suggestion);
   pcSyncTopPad(el);
+  pcSkillSync({ fetch: mountedNow || pcShell.skillOpen });
   pcRenderList({ forceScroll: mountedNow });
 
   if (mountedNow) {
@@ -1132,6 +1340,8 @@ async function personaChatSend() {
   if (!shell || !box || !sendBtn || box.disabled || sendBtn.disabled || workSending) return;
 
   const text = workSendBody(box.value);
+  const usedSkill = personaChatSentSkill(text, shell.skills);
+  pcSkillClose();
   pcInvalidateSuggestion(shell);
   const sentAt = Math.floor(Date.now() / 1000);
   const held = pcCacheGet(shell.key);
@@ -1143,6 +1353,7 @@ async function personaChatSend() {
     return;
   }
   if (target.sent && entered) {
+    if (usedSkill) pcSaveSkillRecent(usedSkill);
     if (box.isConnected) box.value = '';
     const serverAt = pcClockOffsetSec !== null ? sentAt + pcClockOffsetSec : null;
     const list = pcPending.get(shell.key) || [];
@@ -1174,7 +1385,13 @@ const personaChatSendSafely = () => personaChatSend()
     if (!done) pcRedrawHead();
   });
 
+  root.addEventListener('mousedown', e => {
+    if (e.target.closest?.('.pc-skills')) e.preventDefault();
+  });
+
   root.addEventListener('click', e => {
+    const skillBtn = e.target.closest('[data-pc-skill]');
+    if (skillBtn && pcShell) return void pcSkillAccept(skillBtn.dataset.pcSkill);
     const mention = e.target.closest('[data-pc-mention]');
     if (mention && pcShell) {
       const mKey = mention.dataset.pcMention;
@@ -1217,9 +1434,27 @@ const personaChatSendSafely = () => personaChatSend()
     if (e.key === 'Escape' && pcShell) {
       e.preventDefault();
       e.stopPropagation();
-      // An open popover is what Escape closes first; the chat stays.
+      // Skill list closes first, then an open popover; the chat stays.
+      if (pcShell.skillOpen) return void pcSkillClose({ dismiss: true });
       if (pcShell.pop) return void pcPopClose('mention');
       return void personaChatClose();
+    }
+    if (pcShell?.skillOpen && e.target.matches?.('.pc-input')) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        return void pcSkillMove(1);
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        return void pcSkillMove(-1);
+      }
+      if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const picked = pcShell.skillItems[pcShell.skillIndex];
+        if (picked) {
+          e.preventDefault();
+          return void pcSkillAccept(picked.name);
+        }
+      }
     }
     if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.matches?.('.pc-input')) {
       if (pcAcceptSuggestion({ composing: e.isComposing || e.keyCode === 229 })) {
@@ -1242,6 +1477,8 @@ const personaChatSendSafely = () => personaChatSend()
     if (e.target.value) workSendDrafts.set(pcShell.draftKey, e.target.value);
     else workSendDrafts.delete(pcShell.draftKey);
     if (e.target.value) pcInvalidateSuggestion(pcShell);
+    pcShell.skillDismissedFor = null;
+    pcSkillSync({ fetch: true });
   });
 
   // Outside presses are seen on the whole page, and so is a release, which can land anywhere.
@@ -1276,7 +1513,11 @@ const personaChatSendSafely = () => personaChatSend()
 
   if (typeof ResizeObserver === 'function') {
     const ask = workAskEl();
-    if (ask) new ResizeObserver(() => { if (pcShell) pcSyncTopPad(); }).observe(ask);
+    if (ask) new ResizeObserver(() => {
+      if (!pcShell) return;
+      pcSyncTopPad();
+      pcSkillMaxHeight();
+    }).observe(ask);
   }
 
   if (typeof matchMedia === 'function') {
