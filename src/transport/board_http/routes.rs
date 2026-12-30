@@ -84,8 +84,8 @@ pub(super) enum Route<Id = String> {
         sessions: bool,
         lines: Lines,
     },
-    /// A script or style the board terminal loads: its content type and body.
-    Asset(&'static str, &'static str),
+    /// A vendored script or style loaded on demand: `(content type, body, resident_only)`.
+    Asset(&'static str, &'static str, bool),
     // Task ids, worktree actions and gate ids are the raw segment, never decoded.
     TaskHistory(String),
     /// `GET <id>/diff`: the task's diff, read on demand from its worktree or pull request.
@@ -196,22 +196,22 @@ impl<Id> Route<Id> {
     /// which only the resident server reaches. The terminal assets are only for the
     /// resident's terminal.
     pub(super) fn resident_only(&self) -> bool {
-        matches!(
-            self,
+        match self {
+            Route::Asset(_, _, resident_only) => *resident_only,
             Route::Session(..)
-                | Route::SessionMarkdown(_)
-                | Route::KeepSession(_)
-                | Route::AnswerPrompt(_)
-                | Route::TaskRead(_)
-                | Route::AskTaskRead(_)
-                | Route::HandToWorker(_)
-                | Route::StartParentHub
-                | Route::Hub(..)
-                | Route::Terminal(_)
-                | Route::Emulators
-                | Route::Phone
-                | Route::Asset(..)
-        )
+            | Route::SessionMarkdown(_)
+            | Route::KeepSession(_)
+            | Route::AnswerPrompt(_)
+            | Route::TaskRead(_)
+            | Route::AskTaskRead(_)
+            | Route::HandToWorker(_)
+            | Route::StartParentHub
+            | Route::Hub(..)
+            | Route::Terminal(_)
+            | Route::Emulators
+            | Route::Phone => true,
+            _ => false,
+        }
     }
 }
 
@@ -296,7 +296,7 @@ impl<'a> Route<&'a str> {
                 | "/api/phone/app-name",
             ) => Route::Phone,
             ("GET", _) => match vendor_asset(path) {
-                Some((kind, body)) => Route::Asset(kind, body),
+                Some((kind, body, resident_only)) => Route::Asset(kind, body, resident_only),
                 None => return Ok(None),
             },
             ("POST", "/api/tasks") => Route::CreateTask,
@@ -429,7 +429,7 @@ impl<'a> Route<&'a str> {
             Route::Terminal(raw) => Route::Terminal(decode_segment(raw)?),
             Route::Page => Route::Page,
             Route::State { sessions, lines } => Route::State { sessions, lines },
-            Route::Asset(kind, body) => Route::Asset(kind, body),
+            Route::Asset(kind, body, resident_only) => Route::Asset(kind, body, resident_only),
             Route::TaskHistory(id) => Route::TaskHistory(id),
             Route::TaskDiff(id) => Route::TaskDiff(id),
             Route::TaskFindings(id) => Route::TaskFindings(id),
@@ -533,7 +533,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
                 Err(e) => http::json(out, 500, &json!({ "error": e.to_string() }).to_string()),
             }
         }
-        Route::Asset(kind, body) => http::respond(out, 200, kind, body.as_bytes()),
+        Route::Asset(kind, body, _) => http::respond(out, 200, kind, body.as_bytes()),
         Route::TaskHistory(id) => reply(out, task_history(server, &id)),
         Route::TaskDiff(id) => serve_task_diff(server, &id, req, out),
         Route::AnsweredGates { days } => reply(out, answered_gates(server, days)),

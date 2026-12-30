@@ -304,3 +304,4 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings
 
 MIT — see [LICENSE](LICENSE).
 The board terminal bundles xterm.js and addons (MIT); notice in `src/ui/vendor/xterm/`.
+Diff syntax highlighting bundles highlight.js (`@highlightjs/cdn-assets`, BSD 3-Clause); notice in `src/ui/vendor/highlight/`.

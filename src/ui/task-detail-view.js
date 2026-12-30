@@ -12,6 +12,97 @@ const TASK_DETAIL_DROP = '[data-expand-open], [data-pick], [data-unpick], [data-
 let taskDetail = null;
 /* On-demand diff state for the open task detail dialog. Never fetched on the regular poll. */
 let taskDetailDiff = null;
+/* On-demand highlight.js loader. Silent on failure so plain diffs stay without errors. */
+let highlightLoading = null;
+let highlightRetryAfter = 0;
+
+function loadHighlightJs(base = BASE) {
+  if (typeof window !== 'undefined' && window.hljs) return Promise.resolve(window.hljs);
+  if (highlightLoading) return highlightLoading;
+  if (Date.now() < highlightRetryAfter) return Promise.resolve(null);
+  highlightLoading = new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = `${base}/vendor/highlight.js?token=${encodeURIComponent(TOKEN)}`;
+    script.onload = () => {
+      highlightRetryAfter = 0;
+      resolve(window.hljs || null);
+    };
+    script.onerror = () => {
+      script.remove();
+      highlightLoading = null;
+      highlightRetryAfter = Date.now() + 60_000;
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+  return highlightLoading;
+}
+
+function selectionIntersectsNode(node) {
+  const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !node) return false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    if (sel.getRangeAt(i).intersectsNode(node)) return true;
+  }
+  return false;
+}
+
+/* Upgrade open plain diff patches in place after highlight.js finishes loading.
+   Preserves open files, scroll positions, focus and any active text selection. */
+function upgradeLiveDiffHighlighting(originKey) {
+  if (!taskDetail || taskDetail.key !== originKey || taskDetailDiff?.key !== originKey) return;
+  if (!dialogStack.isOpen() || !window.hljs) return;
+  const layer = taskDetailLayer();
+  if (!layer || layer.hidden) return;
+  const slot = layer.querySelector('[data-td-live-diff]');
+  if (!slot) return;
+  const diff = taskDetailDiff;
+  const summaryFiles = Array.isArray(diff.summary?.files) ? diff.summary.files : [];
+  const fileMetaByPath = new Map(summaryFiles.map(f => [f.path, f]));
+  for (const patch of slot.querySelectorAll('.td-diff-patch[data-td-diff-lang]:not(.is-hl)')) {
+    if (selectionIntersectsNode(patch)) continue;
+    const path = patch.closest('.td-diff-file')?.querySelector('[data-td-diff-file]')?.dataset?.tdDiffFile;
+    if (!path) continue;
+    const f = fileMetaByPath.get(path);
+    const activeScope = diff.scopes.get(path) || '';
+    const scope = f ? taskDetailDiffDefaultScope(f, activeScope) : (activeScope || 'all');
+    const cached = diff.files.get(taskDetailDiffCacheKey(path, scope));
+    if (!cached || cached.status !== 'ok' || !cached.data || cached.data.binary) continue;
+    const lang = patch.dataset.tdDiffLang;
+    const rendered = renderLiveDiffWithMeta(cached.data.patch, TD_DIFF_MAX_LINE_CHARS, { lang, hljs: window.hljs });
+    if (!rendered.highlighted) continue;
+    const prevLeft = patch.scrollLeft;
+    patch.innerHTML = rendered.html;
+    patch.classList.add('is-hl');
+    patch.scrollLeft = prevLeft;
+  }
+}
+
+function maybeLoadHighlightForDiff(originKey, base) {
+  if (typeof window !== 'undefined' && window.hljs) return;
+  const diff = taskDetailDiff;
+  if (!diff || diff.key !== originKey || !diff.open.size) return;
+  const summaryFiles = Array.isArray(diff.summary?.files) ? diff.summary.files : [];
+  let needed = false;
+  for (const f of summaryFiles) {
+    if (!diff.open.has(f.path) || f.binary) continue;
+    if (typeof diffHighlightLang !== 'function' || !diffHighlightLang(f.path)) continue;
+    const scope = taskDetailDiffDefaultScope(f, diff.scopes.get(f.path) || '');
+    const cached = diff.files.get(taskDetailDiffCacheKey(f.path, scope));
+    if (cached?.status === 'ok' && typeof cached.data?.patch === 'string' && !cached.data.binary) {
+      const lines = cached.data.patch.split('\n');
+      if (lines[lines.length - 1] === '') lines.pop();
+      if (diffHighlightWithinLimits(lines, { maxLineChars: TD_DIFF_MAX_LINE_CHARS })) {
+        needed = true;
+        break;
+      }
+    }
+  }
+  if (!needed) return;
+  void loadHighlightJs(base).then(engine => {
+    if (engine) upgradeLiveDiffHighlighting(originKey);
+  });
+}
 
 function resetTaskDetailDiff() {
   taskDetailDiff = null;
@@ -88,10 +179,12 @@ function rerenderTaskDetailLiveDiff(originKey) {
       restoreLiveDiffScroll(next, patchScrolls);
       if (body) body.scrollTop = prevTop;
       if (focusSel) next.querySelector(focusSel)?.focus({ preventScroll: true });
+      maybeLoadHighlightForDiff(originKey, baseOf(taskDetail.task));
       return;
     }
   }
   tocRedraw(layer, taskDetail, taskDetailParts(taskDetail.task, taskDetail.pick));
+  maybeLoadHighlightForDiff(originKey, baseOf(taskDetail.task));
 }
 
 async function loadTaskDetailFileDiff(info, path, scope) {
@@ -185,6 +278,44 @@ async function loadTaskDetailDiff(info, { force = false } = {}) {
 /* The entry of the table of contents the person chose, by layer key, until they scroll by hand. Any `.td-layer` (the task detail,
    a parent's detail in work-term-view.js) keeps its own. */
 const tocPinned = new Map();
+/* Deferred redraws while a selection intersects a diff patch, keyed by layer key. */
+const tocDeferredRedraws = new Map();
+let tocSelectionWatch = false;
+
+function selectionIntersectsAnyPatch(root) {
+  if (!root) return false;
+  const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+  for (const patch of root.querySelectorAll('.td-diff-patch')) {
+    if (selectionIntersectsNode(patch)) return true;
+  }
+  return false;
+}
+
+function flushDeferredTocRedraws() {
+  for (const [key, entry] of tocDeferredRedraws) {
+    if (!entry.layer.isConnected || entry.layer.hidden) {
+      tocDeferredRedraws.delete(key);
+      continue;
+    }
+    const body = entry.layer.querySelector('.qd-body');
+    if (selectionIntersectsAnyPatch(body)) continue;
+    tocDeferredRedraws.delete(key);
+    tocRedraw(entry.layer, entry.info, entry.parts);
+  }
+  if (!tocDeferredRedraws.size && tocSelectionWatch && typeof document !== 'undefined') {
+    document.removeEventListener('selectionchange', flushDeferredTocRedraws);
+    tocSelectionWatch = false;
+  }
+}
+
+function deferTocRedraw(layer, info, parts) {
+  tocDeferredRedraws.set(info.key, { layer, info, parts });
+  if (!tocSelectionWatch && typeof document !== 'undefined') {
+    document.addEventListener('selectionchange', flushDeferredTocRedraws);
+    tocSelectionWatch = true;
+  }
+}
 /* The cards of the questions that are open over a detail, by layer key: the gate as it was. */
 const taskDetailCards = new Map();
 
@@ -335,6 +466,12 @@ function tocRedraw(layer, info, parts) {
   const inside = active !== body && body.contains(active);
   const calm = inside && active.matches('[data-td-go], [data-td-group]');
   if (inside && !calm) return;
+  // Do not wipe a user's active selection inside a diff patch during a follow redraw.
+  if (selectionIntersectsAnyPatch(body)) {
+    deferTocRedraw(layer, info, parts);
+    return;
+  }
+  tocDeferredRedraws.delete(info.key);
   const top = body.scrollTop;
   const current = layer.querySelector('[data-td-go][aria-current]')?.dataset.tdGo;
   const focusKey = calm ? (active.dataset.tdGo ?? active.dataset.tdGroup) : null;
@@ -408,7 +545,7 @@ function openTaskDetail(task, opener, section = null, recordId = null) {
     taskDetail = { key, board: nav.board, slug: task._slug || '', id: task.id, task, head, body, pick, gone: false };
     dialogStack.push({
       key, cls: 'td-layer', head, body, opener,
-      onClose: layer => { tocPinned.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) { taskDetail = null; resetTaskDetailDiff(); } },
+      onClose: layer => { tocPinned.delete(layer.key); tocDeferredRedraws.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) { taskDetail = null; resetTaskDetailDiff(); } },
     });
     tocWire(dialogStack.layerEl(key));
     personaMoreWire(dialogStack.layerEl(key));

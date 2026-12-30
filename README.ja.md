@@ -304,3 +304,4 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings
 
 MIT — 詳細は [LICENSE](LICENSE) を参照してください。
 ボードの内蔵ターミナルには xterm.js およびそのアドオン（MIT）が含まれています。ライセンス表記は `src/ui/vendor/xterm/` にあります。
+差分のシンタックスハイライトには highlight.js（`@highlightjs/cdn-assets`、BSD 3-Clause）が含まれています。ライセンス表記は `src/ui/vendor/highlight/` にあります。
