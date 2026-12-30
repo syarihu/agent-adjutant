@@ -186,6 +186,8 @@ test('pcMountOrUpdate focuses .pc-list instead of .pc-input on coarse pointers',
       pcInvalidateSuggestion() {},
       pcSetSuggestion() {},
       pcSyncTopPad() {},
+      pcSkillSync() {},
+      pcSkillMaxHeight() {},
       pcRenderList() {},
       pcPollNow() {},
     });
