@@ -237,7 +237,7 @@ function motionCelebrate(rect, delay = 0) {
 const NARROW_SLIDE_MS = 280;
 const NARROW_SLIDE_PARALLAX = 26;
 const NARROW_SLIDE_SCRIM = 0.16;
-const narrowSlideState = { key: null, detail: false, active: false, timer: 0, onEnd: null, resizePending: false };
+const narrowSlideState = { key: null, detail: false, active: false, holdEmpty: false, timer: 0, onEnd: null, resizePending: false };
 
 function narrowSlideEnabled() {
   return typeof document !== 'undefined' && document.documentElement?.dataset?.shell !== 'app';
@@ -296,6 +296,26 @@ function narrowSlideCancelTimer(appMain) {
   narrowSlideState.onEnd = null;
 }
 
+function narrowSlideHoldingEmpty() {
+  return !!narrowSlideState.holdEmpty;
+}
+
+function narrowSlideBeginClosing(key) {
+  if (!narrowSlideState.active || narrowSlideCalm()) return false;
+  if (!key || !key.startsWith('work:')) return false;
+  if (narrowSlideState.key !== key || !narrowSlideState.detail) return false;
+  narrowSlideState.holdEmpty = true;
+  return true;
+}
+
+function narrowSlideFlushEmpty() {
+  if (!narrowSlideState.holdEmpty) return;
+  narrowSlideState.holdEmpty = false;
+  if (typeof nav !== 'undefined' && !nav.task && typeof renderWorkTerm === 'function') {
+    renderWorkTerm();
+  }
+}
+
 function narrowSlideClear() {
   const { sideList, appMain } = narrowSlideElements();
   narrowSlideCancelTimer(appMain);
@@ -303,6 +323,7 @@ function narrowSlideClear() {
     document.body.classList.remove('narrow-sliding', 'narrow-dragging');
   }
   narrowSlideClearInline(sideList, appMain);
+  narrowSlideFlushEmpty();
 }
 
 function narrowSlideMarkResize() {
@@ -360,6 +381,7 @@ function narrowSlideAnimate(detail, { fromDrag = false } = {}) {
     narrowSlideCancelTimer(appMain);
     body.classList.remove('narrow-sliding', 'narrow-dragging');
     narrowSlideClearInline(sideList, appMain);
+    narrowSlideFlushEmpty();
     narrowSlideFlushResize(narrowSlideState.detail);
   };
   const onEnd = e => {
@@ -401,6 +423,7 @@ function narrowSlideSync(key, detail, { narrow = false, enabled = narrowSlideEna
   const prevDetail = narrowSlideState.detail;
   narrowSlideState.key = key;
   narrowSlideState.detail = nextDetail;
+  if (nextDetail) narrowSlideState.holdEmpty = false;
   if (prevKey !== null && prevKey === key && prevDetail !== nextDetail) {
     narrowSlideAnimate(nextDetail, { fromDrag: fromDrag || body.classList.contains('narrow-dragging') });
   } else if (prevKey !== key || fromDrag) {

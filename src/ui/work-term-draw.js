@@ -95,6 +95,8 @@ function drawWorkTerm() {
     return void sideToolsSync();
   }
   const review = nav.list === 'review';
+  // While the detail pane is sliding back to the list on a phone, keep the viewed detail mounted until the slide ends.
+  if (!nav.task && typeof narrowSlideHoldingEmpty === 'function' && narrowSlideHoldingEmpty()) return;
   // Review requests off for the selected organisation, or for the PR's: the middle says so.
   const offBy = review ? othersHiddenBy(isPrRef(nav.task) ? prIdOfRef(nav.task) : null) : undefined;
   const hiddenReview = offBy !== undefined;

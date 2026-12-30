@@ -55,6 +55,7 @@ function makeWorld({ reducedMotion = false, shell = null, withWorkTerm = true } 
   const timers = [];
   let nextTimerId = 1;
   let fitCount = 0;
+  let renderWorkTermCalls = 0;
 
   const body = {
     classList: {
@@ -78,6 +79,8 @@ function makeWorld({ reducedMotion = false, shell = null, withWorkTerm = true } 
 
   const ctx = vm.createContext({
     document: doc,
+    nav: { task: 't-1', view: 'work', list: 'task' },
+    renderWorkTerm: () => { renderWorkTermCalls++; },
     matchMedia: q => ({ matches: reducedMotion && q === '(prefers-reduced-motion: reduce)' }),
     setTimeout: (fn, ms) => {
       const id = nextTimerId++;
@@ -92,13 +95,14 @@ function makeWorld({ reducedMotion = false, shell = null, withWorkTerm = true } 
   });
 
   vm.runInContext(
-    readUi('motion.js') + '\nthis.api = { NARROW_SLIDE_MS, narrowSlideSync, narrowSlideSetProgress, narrowSlideFinish, narrowSlideClear, narrowSlideMarkResize };',
+    readUi('motion.js') + '\nthis.api = { NARROW_SLIDE_MS, narrowSlideSync, narrowSlideSetProgress, narrowSlideFinish, narrowSlideClear, narrowSlideMarkResize, narrowSlideBeginClosing, narrowSlideHoldingEmpty };',
     ctx,
     { filename: 'motion.js' },
   );
 
   return {
     api: ctx.api,
+    nav: ctx.nav,
     classes,
     sideList,
     appMain,
@@ -114,6 +118,7 @@ function makeWorld({ reducedMotion = false, shell = null, withWorkTerm = true } 
       }
     },
     fitCount: () => fitCount,
+    renderWorkTermCalls: () => renderWorkTermCalls,
   };
 }
 
@@ -382,4 +387,122 @@ test('terminal scheduleFit skips fitting and marks resize pending while narrow-s
   ctx.scheduleFit();
   runFrames();
   assert.strictEqual(fits, 1, 'must fit once slide/drag ends');
+});
+
+test('returning from detail in work/review holds empty state until slide-out finishes', () => {
+  for (const key of ['work:task', 'work:review']) {
+    const w = makeWorld();
+    w.api.narrowSlideSync(key, false, { narrow: true });
+    w.api.narrowSlideSync(key, true, { narrow: true });
+    w.appMain.dispatchTransitionEnd('transform');
+
+    // Simulate nav.js order: beginClosing -> applyNav (drawWorkTerm sees nav.task === null) -> syncNarrowPane
+    w.nav.task = null;
+    assert.strictEqual(w.api.narrowSlideBeginClosing(key), true);
+    assert.strictEqual(w.api.narrowSlideHoldingEmpty(), true, 'detail stays mounted during applyNav');
+
+    w.api.narrowSlideSync(key, false, { narrow: true });
+    assert.strictEqual(w.api.narrowSlideHoldingEmpty(), true, 'detail stays mounted while sliding out');
+    assert.strictEqual(w.renderWorkTermCalls(), 0, 'must not flush empty state mid-slide');
+
+    w.appMain.dispatchTransitionEnd('transform');
+    assert.strictEqual(w.api.narrowSlideHoldingEmpty(), false, 'hold released after slide finishes');
+    assert.strictEqual(w.renderWorkTermCalls(), 1, 'empty state flushed once after slide finishes');
+  }
+});
+
+test('opening another item mid-slide cancels held empty flush and reduced-motion/app/wide never hold', () => {
+  const w = makeWorld();
+  w.api.narrowSlideSync('work:task', true, { narrow: true });
+  w.nav.task = null;
+  assert.strictEqual(w.api.narrowSlideBeginClosing('work:task'), true);
+  w.api.narrowSlideSync('work:task', false, { narrow: true });
+
+  // Open another item mid-slide
+  w.nav.task = 't-2';
+  w.api.narrowSlideSync('work:task', true, { narrow: true });
+  w.appMain.dispatchTransitionEnd('transform');
+  assert.strictEqual(w.api.narrowSlideHoldingEmpty(), false);
+  assert.strictEqual(w.renderWorkTermCalls(), 0, 'must not flush empty state when another item is open');
+
+  // Rotating wide while closing flushes immediately
+  w.nav.task = null;
+  assert.strictEqual(w.api.narrowSlideBeginClosing('work:task'), true);
+  w.api.narrowSlideSync('work:task', false, { narrow: false });
+  assert.strictEqual(w.api.narrowSlideHoldingEmpty(), false);
+  assert.strictEqual(w.renderWorkTermCalls(), 1, 'leaving narrow mode flushes empty state immediately');
+
+  // Reduced motion, macOS app, and wide viewport never hold
+  const reduced = makeWorld({ reducedMotion: true });
+  reduced.api.narrowSlideSync('work:task', true, { narrow: true });
+  assert.strictEqual(reduced.api.narrowSlideBeginClosing('work:task'), false);
+
+  const app = makeWorld({ shell: 'app' });
+  app.api.narrowSlideSync('work:task', true, { narrow: true });
+  assert.strictEqual(app.api.narrowSlideBeginClosing('work:task'), false);
+
+  const wide = makeWorld();
+  wide.api.narrowSlideSync('work:task', true, { narrow: false });
+  assert.strictEqual(wide.api.narrowSlideBeginClosing('work:task'), false);
+});
+
+test('drawWorkTerm returns early while narrowSlideHoldingEmpty is true and clears once released', () => {
+  const src = readUi('work-term-draw.js');
+  const match = src.match(/function drawWorkTerm\(\) \{[\s\S]*?\n  if \(isPrRef\(nav\.task\)\)/);
+  assert.ok(match, 'drawWorkTerm top section not found');
+  assert.match(match[0], /if \(!nav\.task && typeof narrowSlideHoldingEmpty === 'function' && narrowSlideHoldingEmpty\(\)\) return;/);
+});
+
+test('egDraw calls syncNarrowPane when empty-guide-on changes so #app-main inert stays in sync', () => {
+  const src = readUi('empty-guide.js');
+  const match = src.match(/function egDraw\(\) \{[\s\S]*?\n\}/);
+  assert.ok(match, 'egDraw not found in empty-guide.js');
+
+  let syncCalls = 0;
+  let shown = false;
+  const classes = new Set();
+  const box = { hidden: true, innerHTML: '' };
+  const ctx = vm.createContext({
+    document: {
+      getElementById: id => (id === 'empty-guide' ? box : null),
+      body: {
+        classList: {
+          contains: c => classes.has(c),
+          toggle: (c, on) => {
+            if (on) classes.add(c);
+            else classes.delete(c);
+            return on;
+          },
+        },
+      },
+    },
+    egShown: () => shown,
+    egRendered: null,
+    egHtml: () => '<p>guide</p>',
+    egSteps: () => [],
+    scData: null,
+    sideToolsSync: () => {},
+    syncNarrowPane: () => { syncCalls++; },
+  });
+  vm.runInContext(match[0], ctx);
+
+  // Initially false -> no change, no sync call
+  ctx.egDraw();
+  assert.strictEqual(syncCalls, 0);
+
+  // Appears later after boards load -> syncs narrow pane
+  shown = true;
+  ctx.egDraw();
+  assert.strictEqual(classes.has('empty-guide-on'), true);
+  assert.strictEqual(syncCalls, 1);
+
+  // Polling redraw while still shown -> no redundant sync call
+  ctx.egDraw();
+  assert.strictEqual(syncCalls, 1);
+
+  // Disappears when first board arrives -> syncs narrow pane again
+  shown = false;
+  ctx.egDraw();
+  assert.strictEqual(classes.has('empty-guide-on'), false);
+  assert.strictEqual(syncCalls, 2);
 });
