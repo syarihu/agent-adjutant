@@ -80,12 +80,23 @@ function railMoreSpringOpen(menu, backdrop) {
   });
 }
 
+function railMoreRevealItem(target) {
+  const itemsEl = railMoreEl('nav-more-items');
+  if (!target || !itemsEl || itemsEl.scrollHeight <= itemsEl.clientHeight) return;
+  if (typeof target.getBoundingClientRect !== 'function' || typeof itemsEl.getBoundingClientRect !== 'function') return;
+  const itemRect = target.getBoundingClientRect();
+  const boxRect = itemsEl.getBoundingClientRect();
+  if (itemRect.top < boxRect.top) itemsEl.scrollTop -= boxRect.top - itemRect.top;
+  else if (itemRect.bottom > boxRect.bottom) itemsEl.scrollTop += itemRect.bottom - boxRect.bottom;
+}
+
 function railMoreFocusItem(fromEnd) {
   const items = railMoreItems();
   const target = fromEnd
     ? items[items.length - 1]
     : (items.find(b => b.getAttribute('aria-current') === 'page') || items[0]);
   target?.focus?.({ preventScroll: true });
+  railMoreRevealItem(target);
 }
 
 /* Whether a desktop rail entry is hidden now (by its `hidden` attribute or single-board CSS). */

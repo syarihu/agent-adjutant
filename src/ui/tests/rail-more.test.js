@@ -537,6 +537,30 @@ test('scrollable sheet items scroll normally until scrollTop is 0, while handle 
   assert.strictEqual(menu.hidden, true);
 });
 
+test('openRailMore reveals the focused item inside #nav-more-items without scrolling the page', () => {
+  const t = setupRailMore();
+  const itemsBox = t.byId['nav-more-items'];
+  itemsBox.scrollHeight = 400;
+  itemsBox.clientHeight = 120;
+  itemsBox.scrollTop = 0;
+  itemsBox.getBoundingClientRect = () => ({ top: 100, bottom: 220 });
+  t.items[3].getBoundingClientRect = () => ({ top: 240, bottom: 288 });
+
+  t.ctx.openRailMore({ focus: true, fromEnd: true });
+  assert.strictEqual(t.doc.activeElement, t.items[3]);
+  assert.strictEqual(itemsBox.scrollTop, 68);
+  t.finishTransition();
+  t.ctx.closeRailMore({ refocus: true, pop: true });
+
+  // Reopening with a current item clipped above scrollTop scrolls it back up into view.
+  t.items[0].setAttribute('aria-current', 'page');
+  itemsBox.scrollTop = 80;
+  t.items[0].getBoundingClientRect = () => ({ top: 60, bottom: 108 });
+  t.ctx.openRailMore({ focus: true, fromEnd: false });
+  assert.strictEqual(t.doc.activeElement, t.items[0]);
+  assert.strictEqual(itemsBox.scrollTop, 40);
+});
+
 test('rapid reopen before stale popstate keeps sheet open and restores adjRailMore history entry', () => {
   const t = setupRailMore({ autoPop: false });
   t.ctx.openRailMore();
