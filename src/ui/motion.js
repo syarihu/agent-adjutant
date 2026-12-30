@@ -246,9 +246,23 @@ const NARROW_SWIPE_AXIS_RATIO = 0.9;
 const NARROW_SWIPE_SAMPLE_WINDOW_MS = 120;
 const narrowSlideState = { key: null, detail: false, active: false, holdEmpty: false, timer: 0, onEnd: null, resizePending: false, cancelDrag: null };
 const narrowLast = new Map();
+const narrowDetailSnapshots = new Map();
+const NARROW_PREVIEW_MAX_NODES = 1500;
+const NARROW_PREVIEW_MAX_BYTES = 250000;
+const NARROW_PREVIEW_SCROLL_SEL = '.pc-list, .task-read-body, .cd-index, .wk-term-ask';
+
+function narrowSnapshotKey(item) {
+  if (!item) return null;
+  if (item.kind === 'pr') return `pr:${item.id}`;
+  if (item.kind === 'todo') return `todo:${item.key}`;
+  return `${item.board}/${item.task}`;
+}
 
 function narrowLastRemember(listKey, item) {
   if (!listKey || !item) return;
+  const nextKey = narrowSnapshotKey(item);
+  const prevSnap = narrowDetailSnapshots.get(listKey);
+  if (prevSnap && prevSnap.itemKey !== nextKey) narrowDetailSnapshots.delete(listKey);
   narrowLast.set(listKey, item);
 }
 
@@ -257,11 +271,53 @@ function narrowLastGet(listKey) {
 }
 
 function narrowLastForget(listKey) {
-  if (listKey) narrowLast.delete(listKey);
+  if (listKey) {
+    narrowLast.delete(listKey);
+    narrowDetailSnapshots.delete(listKey);
+  }
 }
 
 function narrowLastClear() {
   narrowLast.clear();
+  narrowDetailSnapshots.clear();
+}
+
+function narrowSnapshotGet(listKey, itemKey) {
+  const snap = narrowDetailSnapshots.get(listKey);
+  if (!snap || (itemKey && snap.itemKey !== itemKey)) return null;
+  return snap;
+}
+
+function narrowSnapshotCapture(listKey) {
+  if (typeof document === 'undefined') return;
+  if (listKey !== 'work:task' && listKey !== 'work:review') return;
+  const last = narrowLastGet(listKey);
+  const itemKey = narrowSnapshotKey(last);
+  if (!itemKey) return;
+  const el = document.getElementById('wk-term');
+  if (!el || typeof el.cloneNode !== 'function') return;
+  // Skip cloning a live terminal screen (canvas cannot be faithfully cloned).
+  const chatEl = document.getElementById('wk-term-chat');
+  const chatVisible = !!chatEl && !chatEl.hidden && (chatEl.children?.length || 0) > 0;
+  if (listKey === 'work:task' && !chatVisible && el.querySelector?.('canvas')) {
+    narrowDetailSnapshots.delete(listKey);
+    return;
+  }
+  const allCount = el.querySelectorAll?.('*')?.length ?? 0;
+  const byteLen = (el.innerHTML || '').length;
+  if (allCount > NARROW_PREVIEW_MAX_NODES || byteLen > NARROW_PREVIEW_MAX_BYTES) {
+    narrowDetailSnapshots.delete(listKey);
+    return;
+  }
+  const srcScrolls = el.querySelectorAll ? [...el.querySelectorAll(NARROW_PREVIEW_SCROLL_SEL)] : [];
+  const scrolls = srcScrolls.map(n => n.scrollTop || 0);
+  const clone = el.cloneNode(true);
+  clone.removeAttribute?.('id');
+  for (const x of clone.querySelectorAll?.('[id]') || []) x.removeAttribute?.('id');
+  for (const x of clone.querySelectorAll?.('canvas, script') || []) x.remove?.();
+  clone.setAttribute?.('inert', '');
+  clone.setAttribute?.('aria-hidden', 'true');
+  narrowDetailSnapshots.set(listKey, { itemKey, node: clone, scrolls });
 }
 
 function narrowPreviewClear() {
@@ -269,8 +325,12 @@ function narrowPreviewClear() {
   document.getElementById('narrow-preview')?.remove?.();
 }
 
-function narrowPreviewShow(html) {
-  if (typeof document === 'undefined' || !html) return;
+function narrowPreviewShow(content) {
+  if (typeof document === 'undefined') return;
+  if (!content) {
+    narrowPreviewClear();
+    return;
+  }
   const appMain = document.getElementById('app-main');
   if (!appMain) return;
   let el = document.getElementById('narrow-preview');
@@ -282,7 +342,18 @@ function narrowPreviewShow(html) {
     el.setAttribute('aria-hidden', 'true');
     appMain.appendChild(el);
   }
-  el.innerHTML = html;
+  if (typeof content === 'object' && content.node) {
+    el.innerHTML = '';
+    const clone = content.node.cloneNode(true);
+    el.appendChild(clone);
+    const dstScrolls = clone.querySelectorAll ? [...clone.querySelectorAll(NARROW_PREVIEW_SCROLL_SEL)] : [];
+    const scrolls = content.scrolls || [];
+    for (let i = 0; i < Math.min(dstScrolls.length, scrolls.length); i++) {
+      if (scrolls[i]) dstScrolls[i].scrollTop = scrolls[i];
+    }
+  } else {
+    el.innerHTML = String(content);
+  }
 }
 
 function narrowSlideOnCancelDrag(fn) {
@@ -364,6 +435,7 @@ function narrowSlideBeginClosing(key) {
 
 function narrowSlideFlushEmpty() {
   if (!narrowSlideState.holdEmpty) return;
+  if (typeof nav !== 'undefined' && !nav.task) narrowSnapshotCapture(narrowSlideState.key);
   narrowSlideState.holdEmpty = false;
   if (typeof nav !== 'undefined' && !nav.task && typeof renderWorkTerm === 'function') {
     renderWorkTerm();
@@ -563,6 +635,21 @@ function narrowSwipeBlurInput(appMain) {
   }
 }
 
+function narrowSwipeBindTarget(target, onMove, onEnd, onCancel) {
+  if (!target || typeof target.addEventListener !== 'function') return () => {};
+  target.addEventListener('touchmove', onMove, { passive: false });
+  target.addEventListener('touchend', onEnd, { passive: true });
+  target.addEventListener('touchcancel', onCancel, { passive: true });
+  let bound = true;
+  return () => {
+    if (!bound) return;
+    bound = false;
+    target.removeEventListener?.('touchmove', onMove, { passive: false });
+    target.removeEventListener?.('touchend', onEnd, { passive: true });
+    target.removeEventListener?.('touchcancel', onCancel, { passive: true });
+  };
+}
+
 function narrowSwipeAttach() {
   if (typeof document === 'undefined') return;
   const appMain = document.getElementById('app-main');
@@ -571,7 +658,18 @@ function narrowSwipeAttach() {
   let fwdDrag = null;
   let suppressListClickUntil = 0;
 
+  const releaseBack = d => {
+    d?.unbind?.();
+    if (d) d.unbind = null;
+  };
+  const releaseFwd = d => {
+    d?.unbind?.();
+    if (d) d.unbind = null;
+  };
+
   const cancelAll = () => {
+    releaseBack(drag);
+    releaseFwd(fwdDrag);
     drag = null;
     fwdDrag = null;
     narrowPreviewClear();
@@ -585,7 +683,63 @@ function narrowSwipeAttach() {
       if (!drag) return;
       const d = drag;
       drag = null;
+      releaseBack(d);
       if (d.locked && narrowSlideState.active && narrowSlideState.key === d.key) {
+        narrowSlideFinish(true);
+      }
+    };
+
+    const onBackMove = e => {
+      if (!drag) return;
+      if (!e.touches || e.touches.length !== 1) {
+        cancelAndSpringBack();
+        return;
+      }
+      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== drag.key) {
+        const d = drag;
+        drag = null;
+        releaseBack(d);
+        return;
+      }
+      const t = e.touches[0];
+      const dx = t.clientX - drag.startX;
+      const dy = t.clientY - drag.startY;
+      if (!drag.locked) {
+        if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
+        if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx <= 0) {
+          const d = drag;
+          drag = null;
+          releaseBack(d);
+          return;
+        }
+        if (narrowSwipeHasSelection()) {
+          const d = drag;
+          drag = null;
+          releaseBack(d);
+          return;
+        }
+        drag.locked = true;
+      }
+      e.preventDefault();
+      const clamped = Math.max(0, dx);
+      const p = Math.max(0, Math.min(1, 1 - clamped / drag.width));
+      narrowSwipePushSample(drag.samples, clamped);
+      narrowSlideSetProgress(p);
+    };
+
+    const onBackEnd = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      releaseBack(d);
+      if (!d.locked) return;
+      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== d.key) return;
+      const shouldBack = narrowSwipeShouldDismiss(d.samples, d.width);
+      if (shouldBack) {
+        narrowSwipeBlurInput(appMain);
+        narrowSlideFinish(false);
+        if (typeof mobileBackToList === 'function') mobileBackToList();
+      } else {
         narrowSlideFinish(true);
       }
     };
@@ -604,7 +758,10 @@ function narrowSwipeAttach() {
       if (narrowSwipeBlockedTarget(e.target)) return;
       if (narrowSwipeHasHorizontalScroll(e.target, appMain)) return;
       if (narrowSwipeHasSelection()) return;
+      releaseBack(drag);
       const width = appMain.clientWidth || (typeof innerWidth === 'number' ? innerWidth : 0) || 1;
+      // Attach move/end/cancel directly to the touchstart target so detached DOM nodes (from innerHTML redraws) still finish the gesture.
+      const touchTarget = e.target && typeof e.target.addEventListener === 'function' ? e.target : appMain;
       drag = {
         startX: t.clientX,
         startY: t.clientY,
@@ -612,58 +769,9 @@ function narrowSwipeAttach() {
         width,
         key: narrowSlideState.key,
         samples: [{ x: 0, t: narrowSwipeNow() }],
+        unbind: narrowSwipeBindTarget(touchTarget, onBackMove, onBackEnd, cancelAndSpringBack),
       };
     }, { passive: true });
-
-    appMain.addEventListener('touchmove', e => {
-      if (!drag) return;
-      if (!e.touches || e.touches.length !== 1) {
-        cancelAndSpringBack();
-        return;
-      }
-      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== drag.key) {
-        drag = null;
-        return;
-      }
-      const t = e.touches[0];
-      const dx = t.clientX - drag.startX;
-      const dy = t.clientY - drag.startY;
-      if (!drag.locked) {
-        if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
-        if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx <= 0) {
-          drag = null;
-          return;
-        }
-        if (narrowSwipeHasSelection()) {
-          drag = null;
-          return;
-        }
-        drag.locked = true;
-      }
-      e.preventDefault();
-      const clamped = Math.max(0, dx);
-      const p = Math.max(0, Math.min(1, 1 - clamped / drag.width));
-      narrowSwipePushSample(drag.samples, clamped);
-      narrowSlideSetProgress(p);
-    }, { passive: false });
-
-    appMain.addEventListener('touchend', () => {
-      if (!drag) return;
-      const d = drag;
-      drag = null;
-      if (!d.locked) return;
-      if (!narrowSlideState.active || !narrowSlideState.detail || narrowSlideState.key !== d.key) return;
-      const shouldBack = narrowSwipeShouldDismiss(d.samples, d.width);
-      if (shouldBack) {
-        narrowSwipeBlurInput(appMain);
-        narrowSlideFinish(false);
-        if (typeof mobileBackToList === 'function') mobileBackToList();
-      } else {
-        narrowSlideFinish(true);
-      }
-    }, { passive: true });
-
-    appMain.addEventListener('touchcancel', cancelAndSpringBack, { passive: true });
   }
 
   if (sideList && narrowSwipeBoundListEl !== sideList) {
@@ -674,10 +782,70 @@ function narrowSwipeAttach() {
       if (!fwdDrag) return;
       const d = fwdDrag;
       fwdDrag = null;
+      releaseFwd(d);
       if (d.locked && narrowSlideState.active && !narrowSlideState.detail && narrowSlideState.key === d.key) {
         narrowSlideFinish(false);
       } else {
         narrowPreviewClear();
+      }
+    };
+
+    const onFwdMove = e => {
+      if (!fwdDrag) return;
+      if (!e.touches || e.touches.length !== 1) {
+        cancelForwardAndSpringBack();
+        return;
+      }
+      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideState.key !== fwdDrag.key) {
+        cancelForwardAndSpringBack();
+        return;
+      }
+      const t = e.touches[0];
+      const dx = t.clientX - fwdDrag.startX;
+      const dy = t.clientY - fwdDrag.startY;
+      if (!fwdDrag.locked) {
+        if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
+        if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx >= 0) {
+          const d = fwdDrag;
+          fwdDrag = null;
+          releaseFwd(d);
+          return;
+        }
+        if (narrowSwipeHasSelection() || !fwdDrag.target.isCurrent()) {
+          const d = fwdDrag;
+          fwdDrag = null;
+          releaseFwd(d);
+          return;
+        }
+        fwdDrag.locked = true;
+        narrowPreviewShow(fwdDrag.target.preview());
+      }
+      e.preventDefault();
+      const clamped = Math.max(0, -dx);
+      const p = Math.max(0, Math.min(1, clamped / fwdDrag.width));
+      narrowSwipePushSample(fwdDrag.samples, clamped);
+      narrowSlideSetProgress(p);
+    };
+
+    const onFwdEnd = () => {
+      if (!fwdDrag) return;
+      const d = fwdDrag;
+      fwdDrag = null;
+      releaseFwd(d);
+      if (!d.locked) return;
+      suppressListClickUntil = narrowSwipeNow() + 400;
+      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideState.key !== d.key) {
+        narrowPreviewClear();
+        return;
+      }
+      const shouldOpen = narrowSwipeShouldDismiss(d.samples, d.width) && d.target.isCurrent();
+      if (shouldOpen) {
+        narrowSwipeBlurInput(sideList);
+        narrowSlideFinish(true);
+        d.target.open();
+        narrowPreviewClear();
+      } else {
+        narrowSlideFinish(false);
       }
     };
 
@@ -707,6 +875,8 @@ function narrowSwipeAttach() {
       if (narrowSwipeHasSelection()) return;
       const target = typeof narrowForwardTarget === 'function' ? narrowForwardTarget(narrowSlideState.key) : null;
       if (!target) return;
+      releaseFwd(fwdDrag);
+      const touchTarget = e.target && typeof e.target.addEventListener === 'function' ? e.target : sideList;
       fwdDrag = {
         startX: t.clientX,
         startY: t.clientY,
@@ -715,63 +885,8 @@ function narrowSwipeAttach() {
         key: narrowSlideState.key,
         target,
         samples: [{ x: 0, t: narrowSwipeNow() }],
+        unbind: narrowSwipeBindTarget(touchTarget, onFwdMove, onFwdEnd, cancelForwardAndSpringBack),
       };
     }, { passive: true });
-
-    sideList.addEventListener('touchmove', e => {
-      if (!fwdDrag) return;
-      if (!e.touches || e.touches.length !== 1) {
-        cancelForwardAndSpringBack();
-        return;
-      }
-      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideState.key !== fwdDrag.key) {
-        cancelForwardAndSpringBack();
-        return;
-      }
-      const t = e.touches[0];
-      const dx = t.clientX - fwdDrag.startX;
-      const dy = t.clientY - fwdDrag.startY;
-      if (!fwdDrag.locked) {
-        if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
-        if (Math.abs(dy) > Math.abs(dx) * NARROW_SWIPE_AXIS_RATIO || dx >= 0) {
-          fwdDrag = null;
-          return;
-        }
-        if (narrowSwipeHasSelection() || !fwdDrag.target.isCurrent()) {
-          fwdDrag = null;
-          return;
-        }
-        fwdDrag.locked = true;
-        narrowPreviewShow(fwdDrag.target.preview());
-      }
-      e.preventDefault();
-      const clamped = Math.max(0, -dx);
-      const p = Math.max(0, Math.min(1, clamped / fwdDrag.width));
-      narrowSwipePushSample(fwdDrag.samples, clamped);
-      narrowSlideSetProgress(p);
-    }, { passive: false });
-
-    sideList.addEventListener('touchend', () => {
-      if (!fwdDrag) return;
-      const d = fwdDrag;
-      fwdDrag = null;
-      if (!d.locked) return;
-      suppressListClickUntil = narrowSwipeNow() + 400;
-      if (!narrowSlideState.active || narrowSlideState.detail || narrowSlideState.key !== d.key) {
-        narrowPreviewClear();
-        return;
-      }
-      const shouldOpen = narrowSwipeShouldDismiss(d.samples, d.width) && d.target.isCurrent();
-      if (shouldOpen) {
-        narrowSwipeBlurInput(sideList);
-        narrowSlideFinish(true);
-        d.target.open();
-        narrowPreviewClear();
-      } else {
-        narrowSlideFinish(false);
-      }
-    }, { passive: true });
-
-    sideList.addEventListener('touchcancel', cancelForwardAndSpringBack, { passive: true });
   }
 }

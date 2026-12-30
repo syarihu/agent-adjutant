@@ -576,17 +576,10 @@ body.panel-pop #task-panel {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .narrow-preview-body {
-    flex: 1; min-height: 0; padding: 16px;
-    display: flex; flex-direction: column; gap: 12px;
+    flex: 1; min-height: 0;
   }
-  .narrow-preview-card {
-    padding: 14px 16px; border-radius: var(--md-shape-corner-md);
-    background: var(--md-sys-color-surface-container-low);
-    border: 1px solid var(--md-sys-color-outline-variant);
-    display: flex; flex-direction: column; gap: 8px;
-  }
-  .narrow-preview-hint {
-    font-size: 12.5px; color: var(--md-sys-color-on-surface-variant);
+  .narrow-preview > .wk-term {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
   }
   body.empty-guide-on #app-main { display: flex !important; grid-column: 1; grid-row: 1; min-height: 0; }
   /* Other views (工程 / 見張り) keep the list above the main view, over the bottom rail. */

@@ -500,16 +500,14 @@ function recordNarrowLast() {
   }
 }
 
-function narrowPreviewHtml(title, meta, hint) {
+function narrowPreviewHtml(title, meta) {
   const safe = typeof esc === 'function' ? esc : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   return `<header class="narrow-preview-head">`
     + `<span class="material-symbols-outlined narrow-preview-back" aria-hidden="true">arrow_back</span>`
     + `<div class="narrow-preview-head-main"><div class="narrow-preview-title">${safe(title || '')}</div>`
     + (meta ? `<div class="narrow-preview-meta">${safe(meta)}</div>` : '')
     + `</div></header>`
-    + `<div class="narrow-preview-body"><div class="narrow-preview-card">`
-    + `<div class="narrow-preview-hint">${safe(hint || '')}</div>`
-    + `</div></div>`;
+    + `<div class="narrow-preview-body"></div>`;
 }
 
 function narrowForwardTarget(listKey) {
@@ -545,14 +543,16 @@ function narrowForwardTarget(listKey) {
       preview: () => {
         const cur = resolve();
         if (!cur) return '';
+        const snap = typeof narrowSnapshotGet === 'function' ? narrowSnapshotGet(listKey, `${entry.board}/${entry.task}`) : null;
+        if (snap) return snap;
         if (cur.kind === 'parent') {
           const p = cur.p;
-          return narrowPreviewHtml(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`, p.repo?.nwo || entry.board, '離すと親 Issue を開きます');
+          return narrowPreviewHtml(`${p.number ? `#${p.number} ` : ''}${p.title || p.key}`, p.repo?.nwo || entry.board);
         }
         const r = cur.row;
         const title = r.task?.title || (r.isHub ? 'hub' : r.s?.branch || r.s?.worktree || r.s?.id) || r.ref || entry.task;
         const meta = [r.repo?.nwo || r.nwo || entry.board, r.task?.id || r.s?.id || ''].filter(Boolean).join(' · ');
-        return narrowPreviewHtml(title, meta, '離すと詳細を開きます');
+        return narrowPreviewHtml(title, meta);
       },
       open: () => {
         const cur = resolve();
@@ -590,9 +590,11 @@ function narrowForwardTarget(listKey) {
       preview: () => {
         const rec = resolve();
         if (!rec) return '';
+        const snap = typeof narrowSnapshotGet === 'function' ? narrowSnapshotGet(listKey, `pr:${entry.id}`) : null;
+        if (snap) return snap;
         const title = `${rec.number ? `#${rec.number} ` : ''}${rec.title || rec.id}`;
         const meta = [rec.repo || '', rec.author || ''].filter(Boolean).join(' · ');
-        return narrowPreviewHtml(title, meta, '離すとレビュー詳細を開きます');
+        return narrowPreviewHtml(title, meta);
       },
       open: () => {
         const rec = resolve();
@@ -621,12 +623,14 @@ function narrowForwardTarget(listKey) {
         return ok;
       },
       preview: () => {
+        // Keep the live #todo-card visible when it already holds the last-viewed item.
+        if (todo.card?.key === entry.key) return null;
         const g = (typeof todoGateOf === 'function' && todoGateOf(entry.key))
           || (typeof todoAnsweredFind === 'function' && todoAnsweredFind(entry.key))
           || null;
         const title = g?.title || g?.summary || entry.key;
         const meta = g?._slug || '';
-        return narrowPreviewHtml(title, meta, '離すと質問を開きます');
+        return narrowPreviewHtml(title, meta);
       },
       open: () => {
         if (!resolve()) return;

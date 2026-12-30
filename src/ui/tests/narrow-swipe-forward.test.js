@@ -34,6 +34,16 @@ function makeElement(id, { width = 400, scrollWidth = 0, clientWidth = 0, overfl
     style,
     blurred: 0,
     blur: () => { el.blurred++; },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    cloneNode: () => {
+      const cloned = makeElement(el.id, { width });
+      cloned.className = el.className;
+      cloned.innerHTML = el.innerHTML;
+      cloned._scrollTop = el.scrollTop || 0;
+      cloned.scrollTop = el.scrollTop || 0;
+      return cloned;
+    },
     getBoundingClientRect: () => ({ left: 0, right: width, top: 0, bottom: 800, width, height: 800 }),
     appendChild: child => {
       if (child.parentElement) {
@@ -290,7 +300,7 @@ function makeWorld({ reducedMotion = false, shell = null, width = 400, dialogOpe
 
   vm.runInContext(
     readUi('motion.js') + '\n' + mobileBackSrc + '\n' + recordLastSrc + '\n' + previewHtmlSrc + '\n' + forwardTargetSrc +
-    '\nthis.api = { narrowSlideSync, narrowSlideSetProgress, narrowSlideFinish, narrowSlideBeginClosing, narrowSlideHoldingEmpty, narrowSwipeAttach, narrowLastRemember, narrowLastGet, narrowLastForget, narrowLastClear, narrowPreviewClear, mobileBackToList, recordNarrowLast, narrowPreviewHtml, narrowForwardTarget };',
+    '\nthis.api = { narrowSlideSync, narrowSlideSetProgress, narrowSlideFinish, narrowSlideBeginClosing, narrowSlideHoldingEmpty, narrowSwipeAttach, narrowLastRemember, narrowLastGet, narrowLastForget, narrowLastClear, narrowSnapshotCapture, narrowSnapshotGet, narrowPreviewClear, mobileBackToList, recordNarrowLast, narrowPreviewHtml, narrowForwardTarget };',
     ctx,
     { filename: 'motion.js' },
   );
@@ -635,4 +645,149 @@ test('touchcancel and second finger cancel forward drag and spring back cleanly'
   assert.strictEqual(w.classes.has('narrow-sliding'), true);
   w.appMain.dispatchTransitionEnd('transform');
   assert.strictEqual(w.previewEl(), null);
+});
+
+test('detached touchstart target still finishes forward open, forward spring-back, forward cancel, and back swipe', () => {
+  // Helper to dispatch directly on a child (even after removing it from DOM, matching W3C Touch Events).
+  const sendTo = (w, el, type, points, dt = 0) => {
+    w.setNow(1000 + dt);
+    el.dispatch(type, {
+      target: el,
+      touches: points.map(([clientX, clientY]) => ({ clientX, clientY })),
+    });
+  };
+
+  // Forward commit after row detached by list redraw
+  {
+    const w = makeWorld({ width: 400 });
+    w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+    w.syncNarrowPane();
+    const row = makeElement('row-1', { parent: w.sideList, width: 400 });
+    w.sideList.appendChild(row);
+    // Initial touchstart bubbles to #side-list, which binds move/end/cancel directly on `row`.
+    w.touchList('touchstart', row, [[300, 300]]);
+    row.remove();
+    sendTo(w, row, 'touchmove', [[120, 300]], 100);
+    assert.strictEqual(w.classes.has('narrow-dragging'), true);
+    sendTo(w, row, 'touchend', [], 120);
+    assert.strictEqual(w.openLog.length, 1);
+    assert.strictEqual(w.classes.has('narrow-detail'), true);
+    assert.strictEqual(w.classes.has('narrow-dragging'), false);
+  }
+
+  // Forward spring-back after row detached
+  {
+    const w = makeWorld({ width: 400 });
+    w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+    w.syncNarrowPane();
+    const row = makeElement('row-2', { parent: w.sideList, width: 400 });
+    w.sideList.appendChild(row);
+    w.touchList('touchstart', row, [[300, 300]]);
+    row.remove();
+    sendTo(w, row, 'touchmove', [[240, 300]], 400);
+    sendTo(w, row, 'touchend', [], 500);
+    assert.strictEqual(w.openLog.length, 0);
+    assert.strictEqual(w.classes.has('narrow-dragging'), false);
+    assert.strictEqual(w.classes.has('narrow-sliding'), true);
+    w.appMain.dispatchTransitionEnd('transform');
+    assert.strictEqual(w.classes.has('narrow-sliding'), false);
+    assert.strictEqual(w.previewEl(), null);
+  }
+
+  // Forward touchcancel after row detached
+  {
+    const w = makeWorld({ width: 400 });
+    w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+    w.syncNarrowPane();
+    const row = makeElement('row-3', { parent: w.sideList, width: 400 });
+    w.sideList.appendChild(row);
+    w.touchList('touchstart', row, [[300, 300]]);
+    row.remove();
+    sendTo(w, row, 'touchmove', [[200, 300]], 100);
+    sendTo(w, row, 'touchcancel', [], 120);
+    assert.strictEqual(w.openLog.length, 0);
+    assert.strictEqual(w.classes.has('narrow-sliding'), true);
+    w.appMain.dispatchTransitionEnd('transform');
+    assert.strictEqual(w.previewEl(), null);
+  }
+
+  // Right-swipe back commit after chat message node detached by pcRenderList()
+  {
+    const w = makeWorld({ width: 400 });
+    w.ctx.nav.task = 't-1';
+    w.ctx.nav.board = 'b1';
+    w.history.pushState({ adjFromList: true }, '', '/b/b1/?view=work&task=t-1');
+    w.syncNarrowPane();
+    w.appMain.dispatchTransitionEnd('transform');
+    const msg = makeElement('msg-1', { parent: w.appMain, width: 400 });
+    w.appMain.appendChild(msg);
+    w.touchMain('touchstart', msg, [[100, 300]]);
+    msg.remove();
+    sendTo(w, msg, 'touchmove', [[280, 300]], 100);
+    assert.strictEqual(w.classes.has('narrow-dragging'), true);
+    sendTo(w, msg, 'touchend', [], 120);
+    assert.strictEqual(w.classes.has('narrow-dragging'), false);
+    assert.strictEqual(w.classes.has('narrow-detail'), false);
+    assert.strictEqual(w.ctx.nav.task, null);
+  }
+});
+
+test('todo keeps live card without #narrow-preview when todo.card.key matches, and fallback preview has no hint text', () => {
+  const w = makeWorld({ width: 400 });
+  w.ctx.view = 'todo';
+  w.ctx.nav.view = 'todo';
+  w.ctx.todo.card = { key: 'b1/g-1' };
+  w.api.narrowLastRemember('todo:', { kind: 'todo', key: 'b1/g-1' });
+  w.syncNarrowPane();
+
+  w.touchList('touchstart', w.sideList, [[300, 300]]);
+  w.touchList('touchmove', w.sideList, [[200, 300]], { dt: 100 });
+  assert.strictEqual(w.classes.has('narrow-dragging'), true);
+  assert.strictEqual(w.previewEl(), null, 'live #todo-card is shown directly without overlay');
+  w.touchList('touchend', w.sideList, []);
+  w.appMain.dispatchTransitionEnd('transform');
+
+  // Mismatched todo.card.key falls back to clean title-only header + empty body (no hint)
+  w.ctx.todo.narrowOpen = false;
+  w.ctx.todo.card = { key: 'b1/other' };
+  w.syncNarrowPane();
+  const pv = w.api.narrowForwardTarget('todo:').preview();
+  assert.match(pv, /Approve plan\?/);
+  assert.doesNotMatch(pv, /離すと/);
+});
+
+test('work snapshot is captured on narrowSlideFlushEmpty, cleared on item change/forget/org change, and strips ids', () => {
+  const w = makeWorld({ width: 400 });
+  const wkTerm = makeElement('wk-term', { width: 400 });
+  wkTerm.className = 'wk-term';
+  wkTerm.innerHTML = '<div id="child">Real detail</div>';
+  wkTerm.querySelector = sel => null; // no canvas
+  const scroller = { scrollTop: 120 };
+  wkTerm.querySelectorAll = sel => (sel.includes('.pc-list') ? [scroller] : []);
+  w.appMain.appendChild(wkTerm);
+
+  w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+  w.api.narrowSnapshotCapture('work:task');
+  const snap = w.api.narrowSnapshotGet('work:task', 'b1/t-1');
+  assert.ok(snap, 'snapshot captured');
+  assert.strictEqual(snap.node.hasAttribute('id'), false, 'id stripped from clone root');
+  assert.strictEqual(snap.node.hasAttribute('inert'), true);
+  assert.strictEqual(snap.node.getAttribute('aria-hidden'), 'true');
+  assert.deepStrictEqual([...snap.scrolls], [120]);
+
+  // Changing remembered item clears previous snapshot
+  w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-2', pane: 'detail' });
+  assert.strictEqual(w.api.narrowSnapshotGet('work:task', 'b1/t-1'), null);
+
+  // Recapture then forget clears snapshot
+  w.api.narrowSnapshotCapture('work:task');
+  assert.ok(w.api.narrowSnapshotGet('work:task', 'b1/t-2'));
+  w.api.narrowLastForget('work:task');
+  assert.strictEqual(w.api.narrowSnapshotGet('work:task', 'b1/t-2'), null);
+
+  // Recapture then org change clears snapshot
+  w.api.narrowLastRemember('work:task', { kind: 'row', board: 'b1', task: 't-1', pane: 'detail' });
+  w.api.narrowSnapshotCapture('work:task');
+  w.triggerOrgChange();
+  assert.strictEqual(w.api.narrowSnapshotGet('work:task', 'b1/t-1'), null);
 });
