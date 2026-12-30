@@ -278,6 +278,44 @@ async function loadTaskDetailDiff(info, { force = false } = {}) {
 /* The entry of the table of contents the person chose, by layer key, until they scroll by hand. Any `.td-layer` (the task detail,
    a parent's detail in work-term-view.js) keeps its own. */
 const tocPinned = new Map();
+/* Deferred redraws while a selection intersects a diff patch, keyed by layer key. */
+const tocDeferredRedraws = new Map();
+let tocSelectionWatch = false;
+
+function selectionIntersectsAnyPatch(root) {
+  if (!root) return false;
+  const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+  for (const patch of root.querySelectorAll('.td-diff-patch')) {
+    if (selectionIntersectsNode(patch)) return true;
+  }
+  return false;
+}
+
+function flushDeferredTocRedraws() {
+  for (const [key, entry] of tocDeferredRedraws) {
+    if (!entry.layer.isConnected || entry.layer.hidden) {
+      tocDeferredRedraws.delete(key);
+      continue;
+    }
+    const body = entry.layer.querySelector('.qd-body');
+    if (selectionIntersectsAnyPatch(body)) continue;
+    tocDeferredRedraws.delete(key);
+    tocRedraw(entry.layer, entry.info, entry.parts);
+  }
+  if (!tocDeferredRedraws.size && tocSelectionWatch && typeof document !== 'undefined') {
+    document.removeEventListener('selectionchange', flushDeferredTocRedraws);
+    tocSelectionWatch = false;
+  }
+}
+
+function deferTocRedraw(layer, info, parts) {
+  tocDeferredRedraws.set(info.key, { layer, info, parts });
+  if (!tocSelectionWatch && typeof document !== 'undefined') {
+    document.addEventListener('selectionchange', flushDeferredTocRedraws);
+    tocSelectionWatch = true;
+  }
+}
 /* The cards of the questions that are open over a detail, by layer key: the gate as it was. */
 const taskDetailCards = new Map();
 
@@ -428,6 +466,12 @@ function tocRedraw(layer, info, parts) {
   const inside = active !== body && body.contains(active);
   const calm = inside && active.matches('[data-td-go], [data-td-group]');
   if (inside && !calm) return;
+  // Do not wipe a user's active selection inside a diff patch during a follow redraw.
+  if (selectionIntersectsAnyPatch(body)) {
+    deferTocRedraw(layer, info, parts);
+    return;
+  }
+  tocDeferredRedraws.delete(info.key);
   const top = body.scrollTop;
   const current = layer.querySelector('[data-td-go][aria-current]')?.dataset.tdGo;
   const focusKey = calm ? (active.dataset.tdGo ?? active.dataset.tdGroup) : null;
@@ -501,7 +545,7 @@ function openTaskDetail(task, opener, section = null, recordId = null) {
     taskDetail = { key, board: nav.board, slug: task._slug || '', id: task.id, task, head, body, pick, gone: false };
     dialogStack.push({
       key, cls: 'td-layer', head, body, opener,
-      onClose: layer => { tocPinned.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) { taskDetail = null; resetTaskDetailDiff(); } },
+      onClose: layer => { tocPinned.delete(layer.key); tocDeferredRedraws.delete(layer.key); personaOpenKeys.delete(layer.key); if (taskDetail?.key === layer.key) { taskDetail = null; resetTaskDetailDiff(); } },
     });
     tocWire(dialogStack.layerEl(key));
     personaMoreWire(dialogStack.layerEl(key));

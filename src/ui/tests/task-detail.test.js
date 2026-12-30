@@ -408,3 +408,24 @@ test('renderLiveDiffWithMeta highlights known languages with hljs and keeps plai
   assert.equal(clipped.highlighted, false);
   assert.ok(clipped.html.includes('行が長いため省略'));
 });
+
+test('renderLiveDiffWithMeta preserves double-CR line endings identically and caches unchanged patches', () => {
+  const hljs = require(path.join(__dirname, '..', 'vendor', 'highlight', 'highlight.min.js'));
+  const patch = '@@ -1 +1 @@\n+let a = 1;\r\r\n';
+  const plain = T.renderLiveDiffWithMeta(patch, 2000, { lang: null, hljs });
+  const hl = T.renderLiveDiffWithMeta(patch, 2000, { lang: 'rust', hljs });
+  assert.equal(hl.highlighted, true);
+  const strip = html => html.replace(/<\/?(?:div|span)(?: class="[^"]*")?>/g, '');
+  assert.equal(strip(hl.html), strip(plain.html));
+  assert.ok(strip(hl.html).includes('\r'));
+
+  let calls = 0;
+  const counting = {
+    getLanguage: name => hljs.getLanguage(name),
+    highlight: (code, opts) => { calls++; return hljs.highlight(code, opts); },
+  };
+  const cachePatch = '@@ -1 +1 @@\n+fn cached_check() {}\n';
+  T.renderLiveDiffWithMeta(cachePatch, 2000, { lang: 'rust', hljs: counting });
+  T.renderLiveDiffWithMeta(cachePatch, 2000, { lang: 'rust', hljs: counting });
+  assert.equal(calls, 1);
+});

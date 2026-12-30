@@ -188,16 +188,43 @@ function renderPlainDiffLine(raw, cls, maxLineChars) {
   return `<div class="${cls}">${vis || ' '}${clipped ? '<span class="td-diff-clip"> … (行が長いため省略)</span>' : ''}</div>`;
 }
 
+const TD_DIFF_HL_CACHE_MAX = 32;
+const tdDiffHlCache = new Map();
+
+function tdDiffHlCacheGet(key) {
+  if (!tdDiffHlCache.has(key)) return null;
+  const val = tdDiffHlCache.get(key);
+  // Refresh LRU order.
+  tdDiffHlCache.delete(key);
+  tdDiffHlCache.set(key, val);
+  return val;
+}
+
+function tdDiffHlCacheSet(key, val) {
+  if (tdDiffHlCache.has(key)) tdDiffHlCache.delete(key);
+  tdDiffHlCache.set(key, val);
+  if (tdDiffHlCache.size > TD_DIFF_HL_CACHE_MAX) {
+    const oldest = tdDiffHlCache.keys().next().value;
+    tdDiffHlCache.delete(oldest);
+  }
+}
+
 /* Render a unified diff patch with optional hunk-by-hunk syntax highlighting.
-   Returns `{ html, highlighted }`; falls back to plain escaped text if highlighting is unavailable, over limits, or fails. */
+   Returns `{ html, highlighted }`; falls back to plain escaped text if highlighting is unavailable, over limits, or fails.
+   Caches results by `(maxLineChars, lang, engine-present, patch)` so follow redraws and file toggles do not re-highlight unchanged patches. */
 function renderLiveDiffWithMeta(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS, opts = null) {
   const src = String(patch ?? '');
   if (!src) return { html: '<div class="tp-muted">差分テキストはありません</div>', highlighted: false };
+  const lang = opts?.lang ?? (opts?.path && typeof diffHighlightLang === 'function' ? diffHighlightLang(opts.path) : null);
+  const engine = opts?.hljs ?? null;
+  const cacheKey = lang && engine ? `${maxLineChars}\u0000${lang}\u0000${src}` : null;
+  if (cacheKey) {
+    const hit = tdDiffHlCacheGet(cacheKey);
+    if (hit) return hit;
+  }
   const lines = src.split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
 
-  const lang = opts?.lang ?? (opts?.path && typeof diffHighlightLang === 'function' ? diffHighlightLang(opts.path) : null);
-  const engine = opts?.hljs ?? null;
   const canHighlight = !!(
     lang
     && engine
@@ -276,7 +303,9 @@ function renderLiveDiffWithMeta(patch, maxLineChars = TD_DIFF_MAX_LINE_CHARS, op
     }
     return renderPlainDiffLine(e.raw, e.cls, maxLineChars);
   }).join('');
-  return { html, highlighted };
+  const out = { html, highlighted };
+  if (cacheKey) tdDiffHlCacheSet(cacheKey, out);
+  return out;
 }
 
 /* Render a unified diff patch with escaping, visible control/BiDi chars, long-line truncation, and optional syntax highlighting. */

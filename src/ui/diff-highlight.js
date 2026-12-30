@@ -85,9 +85,8 @@ function diffHighlightWithinLimits(lines, opts = {}) {
   let total = 0;
   for (const item of lines) {
     const text = typeof item === 'string' ? item : String(item?.text ?? '');
-    const clean = text.endsWith('\r') ? text.slice(0, -1) : text;
-    if (clean.length > maxLineChars) return false;
-    total += clean.length + 1;
+    if (text.length > maxLineChars) return false;
+    total += text.length + 1;
     if (total > maxChars) return false;
   }
   return true;
@@ -178,8 +177,7 @@ function diffHighlightHunk(lines, lang, engine, opts = {}) {
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     if (!l || l.kind === 'meta') continue;
-    const raw = String(l.text ?? '');
-    const text = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    const text = String(l.text ?? '');
     if (text.length > maxLineChars) return null;
     totalChars += text.length + 1;
     if (totalChars > maxChars) return null;
