@@ -21,8 +21,8 @@ const workTerm = { host: () => wk('wk-term-host'), redraw: () => renderWorkTerm(
 
 /* Whether the middle terminal may take the keyboard now: nothing holds it (the terminal that had it was disposed), or the list's row
    that was chosen, or a terminal. A dialog open over the page, a menu or a text field (the questions' comment box) keep it. */
-function workTermMayTakeFocus(active = document.activeElement, dialogOpen = dialogStack.isOpen()) {
-  if (dialogOpen) return false;
+function workTermMayTakeFocus(active = document.activeElement, dialogOpen = dialogStack.isOpen(), coarse = typeof isCoarsePointer === 'function' && isCoarsePointer()) {
+  if (dialogOpen || coarse) return false;
   return !active || active === document.body
     || !!active.closest?.('.adj-terminal, #wk-list .wk-row[data-wk], #wk-list [data-wk-hub]');
 }

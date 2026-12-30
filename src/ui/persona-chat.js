@@ -70,8 +70,8 @@ function personaChatNoticeInfo(text, notice = null) {
   return { label: '通知', detail: '', failed: false, icon: 'notifications', tone: '' };
 }
 
-/* True when the main pointer is coarse (e.g. a phone or tablet). Read on demand so a change is picked up at once. */
-const personaChatCoarsePointer = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/* True when the main pointer is coarse (e.g. a phone or tablet). Alias for the shared helper in util.js. */
+const personaChatCoarsePointer = isCoarsePointer;
 
 /* Hint for the on-screen keyboard's return key matching the current Enter rule. */
 const personaChatEnterKeyHint = (coarse = personaChatCoarsePointer()) => (coarse ? 'enter' : 'send');

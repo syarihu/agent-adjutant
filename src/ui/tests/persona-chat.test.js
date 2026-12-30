@@ -777,6 +777,7 @@ test('pin edits are scoped to the board and session and a failed write leaves th
     window: { addEventListener() {} }, sideToolsRegister() {}, pcRenderList() {}, pcAnnounce() {},
     note() { failed = true; }, pcShell: { pinKey: 'board/a' },
     localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
+    isCoarsePointer: () => false,
   });
   for (const file of ['persona-chat.js', 'pins-side-view.js']) vm.runInContext(read(file), c);
   const entry = { seq: 1, kind: 'prompt', at: 3, text: 'test' };
@@ -830,6 +831,7 @@ test('other saved conversations stay on their board and a queued removal cannot 
       get length() { return store.size; }, key: i => [...store.keys()][i],
       getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
     },
+    isCoarsePointer: () => false,
   });
   for (const file of ['persona-chat.js', 'pins-side-view.js']) vm.runInContext(read(file), c);
   const entry = { seq: 1, at: 2, kind: 'prompt', text: 'old' };

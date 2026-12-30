@@ -123,7 +123,7 @@ function workTermAskClick(b) {
   if (b.disabled) return;
   if (b.dataset.wkAskAct === 'check') {
     if (typeof personaChatClose === 'function') personaChatClose();
-    return workTerm.term?.focus();
+    return isCoarsePointer() ? wk('wk-term-host')?.focus({ preventScroll: true }) : workTerm.term?.focus();
   }
   b.disabled = true;
   workAskPress(b.dataset.wkAskAct, b.dataset.wkAskBoard, b.dataset.wkAskSid)

@@ -782,6 +782,11 @@ wk('wk-list').addEventListener('click', e => {
 function workChooseRow(r) {
   selectWorkRow(r);
   if (!r.s?.id) return;
+  if (typeof isCoarsePointer === 'function' && isCoarsePointer()) {
+    workTerm.focusFor = null;
+    if (!document.querySelector?.('#wk-term-chat .pc')) wk('wk-term-host')?.focus?.({ preventScroll: true });
+    return;
+  }
   const subject = `${r.board}/${r.s.id}`;
   workTerm.focusFor = subject;
   if (workTerm.taskId === subject && workTerm.term && workTerm.ended == null && workTermMayTakeFocus() && workTerm.term.focus()) {
