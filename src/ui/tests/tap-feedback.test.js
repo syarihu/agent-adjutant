@@ -72,6 +72,33 @@ test('phone tap highlight and touch-action are scoped to browsers at <= 720px an
   }
 });
 
+test('fallback :active rule covers the exact same target list as -webkit-tap-highlight-color: transparent', () => {
+  const norm = s => s.replace(/\s+/g, ' ').trim();
+  const readParenGroup = (src, prefix) => {
+    const idx = src.search(prefix);
+    assert.ok(idx !== -1, `expected pattern ${prefix}`);
+    const match = src.slice(idx).match(prefix);
+    const open = idx + match[0].length - 1;
+    let depth = 0;
+    let end = open;
+    for (; end < src.length; end++) {
+      if (src[end] === '(') depth++;
+      else if (src[end] === ')') {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    return src.slice(open + 1, end);
+  };
+  const tapList = readParenGroup(phoneCss, /:root:not\(\[data-shell="app"\]\)\s*:is\(/);
+  const fallbackList = readParenGroup(phoneCss, /:root:not\(\[data-shell="app"\]\)\s*body:not\(\.narrow-dragging\):not\(\.narrow-sliding\)\s*:where\(/);
+  const sheetSuppressList = readParenGroup(phoneCss, /:root:not\(\[data-shell="app"\]\)\s*\.rail-more-menu:is\(\.is-dragging,\s*\.is-closing\)\s*:where\(/);
+  assert.strictEqual(norm(fallbackList), norm(tapList), 'fallback :active target list must match -webkit-tap-highlight-color target list');
+  assert.strictEqual(norm(sheetSuppressList), norm(tapList), 'sheet drag/closing fallback suppression must match -webkit-tap-highlight-color target list');
+  assert.match(phoneCss, /opacity:\s*var\(--tap-fallback-opacity,\s*\.72\);/);
+  assert.match(phoneCss, /--tap-fallback-opacity:\s*1;/);
+});
+
 test('press feedback covers major phone controls and skips disabled ones', () => {
   for (const sel of [
     '.rail-btn',
@@ -83,6 +110,9 @@ test('press feedback covers major phone controls and skips disabled ones', () =>
     '.wk-row[aria-current="true"]',
     '.wk-hd-top .btn-m3-text',
     '.wk-hd-acts .wk-more-btn',
+    '.wk-hd-back',
+    '.wk-mid-back',
+    '.tool-btn',
     '.wk-more-item',
     '.wk-req-btn',
     '.pc-send',
