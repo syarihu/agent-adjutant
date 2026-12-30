@@ -163,6 +163,10 @@ pub struct Settings {
     ///
     /// Never skipped when serialising, for the reason given for `startup_dashboard`.
     pub hub_serve: bool,
+    /// Saved TCP port for the resident server (`1..=65535`). `None` uses the built-in default
+    /// port (4577) and falls back to a free port when taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_port: Option<u16>,
     /// How many hours after a hub ended a plain `adj hub` resumes it instead of starting a
     /// new one. `0` turns that off, leaving `--resume` as the only way back.
     pub hub_auto_resume_hours: f64,
@@ -282,6 +286,7 @@ impl Default for Settings {
             worktree_pattern: None,
             startup_dashboard: true,
             hub_serve: true,
+            server_port: None,
             hub_auto_resume_hours: DEFAULT_HUB_AUTO_RESUME_HOURS,
             max_workers: None,
             stuck_after_minutes: DEFAULT_STUCK_AFTER_MINUTES,

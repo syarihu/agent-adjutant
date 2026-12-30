@@ -199,7 +199,7 @@ fn a_pane_is_read_again_only_when_it_has_moved_and_the_last_read_is_old() {
 fn binding_the_resident_records_this_process_and_refuses_a_second_while_the_lock_is_held() {
     let sandbox = crate::testing::Sandbox::empty();
     let root = sandbox.state();
-    let first = bind_resident(&root, 0).unwrap();
+    let first = bind_resident(&root, 0, PortPolicy::Prefer).unwrap();
     assert_ne!(first.bound, 0);
     let record = crate::infra::fs::read_json(&root.join("server.json")).unwrap();
     assert_eq!(record["pid"], json!(std::process::id()));
@@ -211,13 +211,29 @@ fn binding_the_resident_records_this_process_and_refuses_a_second_while_the_lock
         crate::registry::live_resident(&root),
         Some((std::process::id(), first.bound))
     );
-    let Err(refused) = bind_resident(&root, 0) else {
+    let Err(refused) = bind_resident(&root, 0, PortPolicy::Prefer) else {
         panic!("a second resident bound while the first held the lock")
     };
     assert!(
         refused.starts_with("another adj server is running"),
         "{refused}"
     );
+}
+
+#[test]
+fn binding_the_resident_with_exact_policy_refuses_a_taken_port() {
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let taken_port = taken.local_addr().unwrap().port();
+    let sandbox = crate::testing::Sandbox::empty();
+    let root = sandbox.state();
+    let Err(err) = bind_resident(&root, taken_port, PortPolicy::Exact) else {
+        panic!("exact policy must not silently fall back to another port")
+    };
+    assert!(err.contains(&taken_port.to_string()), "{err}");
+    assert!(err.contains("serverPort"), "{err}");
+
+    let prefer = bind_resident(&root, taken_port, PortPolicy::Prefer).unwrap();
+    assert_ne!(prefer.bound, taken_port);
 }
 
 /// The resident is detached and stands elsewhere, so it is handed the root it was given, not
@@ -232,12 +248,23 @@ fn the_resident_is_started_with_the_root_it_was_given() {
     let command = resident_command(
         std::path::Path::new("adj"),
         0,
+        PortPolicy::Prefer,
         &root,
         Stdio::null(),
         Stdio::null(),
     );
     // The child does not run the startup check again: its output goes to a log.
     assert!(command.get_args().any(|arg| arg == "--checked"));
+    assert!(!command.get_args().any(|arg| arg == "--strict-port"));
+    let strict = resident_command(
+        std::path::Path::new("adj"),
+        4578,
+        PortPolicy::Exact,
+        &root,
+        Stdio::null(),
+        Stdio::null(),
+    );
+    assert!(strict.get_args().any(|arg| arg == "--strict-port"));
     let value = command
         .get_envs()
         .find(|(name, _)| *name == crate::infra::env::STATE_DIR_ENV)

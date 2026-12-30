@@ -88,6 +88,7 @@ test('formats HTTP errors cleanly', () => {
   assert.match(P.phoneErrorText(409, {}), /デバッグを許可/);
   const portInUse = P.phoneErrorText(409, { why: 'port-in-use', port: 4577, suggestedPort: 4578 });
   assert.match(portInUse, /別の PC/);
+  assert.match(portInUse, /"serverPort": 4578/);
   assert.match(portInUse, /adj server restart --port 4578/);
 });
 

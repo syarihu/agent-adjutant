@@ -36,8 +36,35 @@ pub fn serve_for_hub(
     if dashboards_running(&ctx.state, &ctx.repo.slug).is_some() {
         return Ok(HubBoard::AlreadyRunning);
     }
+    let configured = match crate::kernel::config::resolve_config(&ctx.repo.nwo) {
+        Ok(resolved) => {
+            for warning in resolved
+                .warnings
+                .iter()
+                .filter(|w| w.contains("serverPort"))
+            {
+                eprintln!("adj serve: warning: {warning}");
+            }
+            resolved.settings.server_port
+        }
+        Err(why) => {
+            eprintln!(
+                "adj serve: warning: could not read config for serverPort ({why}); using the default port"
+            );
+            None
+        }
+    };
+    let preferred = configured.unwrap_or(DEFAULT_PORT);
     let listener =
-        bind_preferring(DEFAULT_PORT).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
+        bind_preferring(preferred).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
+    let bound = listener.local_addr().map(|a| a.port()).unwrap_or(preferred);
+    if let Some(saved) = configured
+        && bound != saved
+    {
+        eprintln!(
+            "adj serve: warning: configured serverPort {saved} is already in use; serving this hub's board on {bound} instead"
+        );
+    }
     let board = Board::bind(ctx, listener)?;
     let url = board.url();
     std::thread::spawn(move || board.run(handle));

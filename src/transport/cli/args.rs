@@ -1052,9 +1052,12 @@ pub(crate) enum ServerAction {
 
 #[derive(Args)]
 pub(crate) struct ServerStartArgs {
-    /// 0 picks a free port; a taken port falls back to a free one
-    #[arg(long, default_value_t = crate::board::DEFAULT_PORT)]
-    pub(crate) port: u16,
+    /// Port to listen on (overrides saved `serverPort`; 0 picks a free port; default 4577 falls back if taken)
+    #[arg(long)]
+    pub(crate) port: Option<u16>,
+    /// Refuse instead of falling back when `--port` is already in use (set when launching a configured or explicit port)
+    #[arg(long, hide = true)]
+    pub(crate) strict_port: bool,
     /// Stay in this process, for a service manager
     #[arg(long)]
     pub(crate) foreground: bool,
@@ -1068,7 +1071,7 @@ pub(crate) struct ServerStartArgs {
 
 #[derive(Args)]
 pub(crate) struct ServerRestartArgs {
-    /// Port for the new server; the old one's port when omitted
+    /// Port for the new server; saved `serverPort` or the old one's port when omitted
     #[arg(long)]
     pub(crate) port: Option<u16>,
     /// Open the board in a browser once it is up

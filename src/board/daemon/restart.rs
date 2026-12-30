@@ -6,8 +6,11 @@ use crate::registry::{live_resident, note_board, recorded_version};
 /// How a restart ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Restarted {
-    /// Nothing was running. `port` is the one to start on; nothing has been started yet.
-    WasNotRunning { port: u16 },
+    /// Nothing was running. `port` and `policy` are what to start with; nothing has been started yet.
+    WasNotRunning {
+        port: u16,
+        policy: crate::board::PortPolicy,
+    },
     /// The resident was stopped, but a supervisor had already started it again as `current`.
     Supervised { stopped: u32, current: u32 },
     /// The resident `stopped` was replaced by `pid`, which asked for `wanted` and bound
@@ -41,21 +44,24 @@ impl std::fmt::Display for RestartFailed {
     }
 }
 
-/// Stop the resident and start it again, on the port it had unless `port` says otherwise. The
-/// new one is this binary, which is what lets a reinstall take effect. Hubs and workers are
-/// other processes and go on running. Prints nothing; when nothing was running it starts
-/// nothing either, and says so.
+/// Stop the resident and start it again, on `port` when given, else on the saved `serverPort`
+/// or the port it had. The new one is this binary, which is what lets a reinstall take effect.
+/// Hubs and workers are other processes and go on running. Prints nothing; when nothing was
+/// running it starts nothing either, and says so.
 pub fn restart(
     root: &Path,
     port: Option<u16>,
+    configured_port: Option<u16>,
     here: Option<&RepoInfo>,
 ) -> Result<Restarted, RestartFailed> {
     let old_version = recorded_version(root);
     let Some((stopped, old_port)) =
         crate::board::stop_resident(root, true).map_err(RestartFailed::Stop)?
     else {
+        let (next_port, policy) = choose_restart_port(port, configured_port, None);
         return Ok(Restarted::WasNotRunning {
-            port: port.unwrap_or(crate::board::DEFAULT_PORT),
+            port: next_port,
+            policy,
         });
     };
     // Catches a supervisor that was quicker than this check and nothing more: one that
@@ -63,8 +69,8 @@ pub fn restart(
     if let Some((current, _)) = live_resident(root) {
         return Ok(Restarted::Supervised { stopped, current });
     }
-    let wanted = port.unwrap_or(old_port);
-    let bound = crate::board::launch_resident(root, wanted)
+    let (wanted, policy) = choose_restart_port(port, configured_port, Some(old_port));
+    let bound = crate::board::launch_resident(root, wanted, policy)
         .map_err(|error| RestartFailed::Start { stopped, error })?;
     let pid = live_resident(root).map_or(0, |(pid, _)| pid);
     if let Some(repo) = here {
@@ -81,4 +87,26 @@ pub fn restart(
         bound,
         versions,
     })
+}
+
+fn choose_restart_port(
+    cli_port: Option<u16>,
+    configured_port: Option<u16>,
+    old_port: Option<u16>,
+) -> (u16, crate::board::PortPolicy) {
+    if let Some(p) = cli_port {
+        let policy = if p == 0 {
+            crate::board::PortPolicy::Prefer
+        } else {
+            crate::board::PortPolicy::Exact
+        };
+        return (p, policy);
+    }
+    if let Some(p) = configured_port {
+        return (p, crate::board::PortPolicy::Exact);
+    }
+    (
+        old_port.unwrap_or(crate::board::DEFAULT_PORT),
+        crate::board::PortPolicy::Prefer,
+    )
 }
