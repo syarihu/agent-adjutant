@@ -183,7 +183,9 @@ const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watc
       const action = e.target.closest?.('[data-action]')?.dataset?.action;
       // Avoid racing an async history.back() against a sibling rail button's go(), which replaces { adjRailMore: true }.
       // Do not guess with a pointerup timer: on touch, setTimeout(0) can run before click and pop the new view.
-      const willNavigate = !!action && RAIL_MORE_NAV_ACTIONS.has(action) && !railMoreIsSameView(action);
+      const backWithoutPop = action === 'work' && typeof isNarrowViewport === 'function' && isNarrowViewport()
+        && typeof nav !== 'undefined' && !!nav.task && !history.state?.adjFromList;
+      const willNavigate = !!action && RAIL_MORE_NAV_ACTIONS.has(action) && (!railMoreIsSameView(action) || backWithoutPop);
       closeRailMore({ refocus: false, pop: !willNavigate });
     });
     document.addEventListener('keydown', e => {

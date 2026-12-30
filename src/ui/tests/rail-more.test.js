@@ -323,3 +323,34 @@ test('touch order pointerdown -> pointerup -> timer -> click on a sibling nav bu
   assert.strictEqual(t.getBackCalls(), 0, 'timer after pointerup must not pop history before touch click');
   assert.strictEqual(t.history.state?.adjRailMore, true, 'history marker stays for go() to replace on click');
 });
+
+test('pressing いまの仕事 while その他 is open avoids racing go() on a direct session and pops on adjFromList', () => {
+  const t = setupRailMore({ view: 'work', list: 'task', navView: 'work' });
+  const pressWork = () => t.doc.dispatch('pointerdown', {
+    target: { closest: sel => (sel === '[data-action]' ? { dataset: { action: 'work' } } : null) },
+  });
+
+  // Direct session (no adjFromList): skip history.back() so mobileBackToList() -> go() replaces { adjRailMore: true }.
+  t.ctx.nav.task = 't1';
+  t.history.replaceState(null, '', '/?view=work&task=t1');
+  t.ctx.openRailMore();
+  pressWork();
+  assert.strictEqual(t.byId['nav-more-menu'].hidden, true);
+  assert.strictEqual(t.getBackCalls(), 0);
+  assert.strictEqual(t.history.state?.adjRailMore, true);
+
+  // Session opened from the list (adjFromList: true): pop the menu entry normally so mobileBackToList() pops adjFromList.
+  t.history.replaceState({ adjFromList: true }, '', '/?view=work&task=t1');
+  t.ctx.openRailMore();
+  pressWork();
+  assert.strictEqual(t.byId['nav-more-menu'].hidden, true);
+  assert.strictEqual(t.getBackCalls(), 1);
+
+  // List already shown (no nav.task): pop the menu entry normally.
+  t.ctx.nav.task = null;
+  t.history.replaceState(null, '', '/?view=work');
+  t.ctx.openRailMore();
+  pressWork();
+  assert.strictEqual(t.byId['nav-more-menu'].hidden, true);
+  assert.strictEqual(t.getBackCalls(), 2);
+});
