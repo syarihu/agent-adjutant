@@ -50,7 +50,7 @@ const ctx = vm.createContext({
   SESS_REF: 'sess:', work: { doc: null }, esc: x => String(x), pad2: n => String(n).padStart(2, '0'), when: x => `W(${x})`,
   // What a row's own markup reads from the page's other files.
   sessionLabel: () => ({ text: 'the title' }), sessionTip: () => '', agoLabel: () => '', minutesSince: () => 0, prRefNumber: () => null, WORK_PR_NOW: {}, agentStateOf: () => 'working',
-  requestText: () => '', kindOf: () => ['gate'],
+  requestText: () => '', workPromptText: () => '', kindOf: () => ['gate'],
   todoUnseenDot: u => (u ? '<span class="todo-unseen"></span>' : ''),
   httpUrl: u => (/^https?:\/\//i.test(u || '') ? u : null), TOKEN: 'tok',
 });
@@ -1710,27 +1710,47 @@ test('a row with a persona draws the avatar in place of the glyph, with the glyp
   assert.ok(glyphOf(without.split('<span class="wk-main">')[0], 'working'));
 });
 
-test('a hub row with a persona carries the hub icon glyph as its badge', () => {
+test('a hub row with a persona shows the state badge (matching worker rows) for every state, and a hub row without a persona keeps the hub glyph', () => {
   const persona = { key: 'builtin:9', name: 'ちくわ', nameEn: 'chikuwa', icon: { shape: 'circle', color: 'red' } };
-  const html = run('workRowHtml(r)', { r: { ...hubItem(), persona } });
-  const lead = html.split('<span class="wk-main">')[0];
-  assert.ok(lead.includes('wk-ava') && /class="material-symbols-outlined wk-glyph \w+ hubicon"[^>]*><span class="wk-glyph-in">hub<\/span>/.test(lead), lead);
-  assert.ok(lead.includes('ちくわ'));
+  const states = ['waiting', 'permission', 'working', 'restarting', 'done', 'failed', 'stopped', 'idle', 'unknown', 'seen', 'parked', 'ended', 'none'];
+  for (const st of states) {
+    const hubRow = { ...hubItem({}, { st }), persona };
+    const workerRow = { ...hubItem({}, { isHub: false, id: 'k', key: 'k', st }), task: { id: 't1', title: 'T' }, persona, s: { present: true, agent: 'claude', agentSession: {} } };
+    const hubLead = run('workRowHtml(r)', { r: hubRow }).split('<span class="wk-main">')[0];
+    const workerLead = run('workRowHtml(r)', { r: workerRow }).split('<span class="wk-main">')[0];
+    const badgeOf = s => (s.match(/<span class="material-symbols-outlined wk-glyph[\s\S]*?<\/span><\/span>/) || [''])[0];
+    assert.ok(hubLead.includes(`class="wk-ava ${st}"`), `${st}: hub avatar state`);
+    assert.ok(!hubLead.includes('hubicon') && !hubLead.includes('>hub<'), `${st}: no hubicon in persona badge`);
+    const hubBadge = badgeOf(hubLead);
+    assert.ok(hubBadge, `${st}: hub badge matched`);
+    assert.strictEqual(hubBadge, badgeOf(workerLead), `${st}: hub badge matches worker badge`);
+    if (st === 'working' || st === 'restarting') {
+      assert.ok(hubLead.includes('<span class="wk-glyph-in wk-spinner"></span>'), `${st}: hub badge uses spinner`);
+    }
+    const noPersonaLead = run('workRowHtml(r)', { r: { ...hubItem({}, { st }), persona: null } }).split('<span class="wk-main">')[0];
+    assert.ok(new RegExp(`class="material-symbols-outlined wk-glyph ${st} hubicon" role="img"[^>]*>hub<\\/span>`).test(noPersonaLead), `${st}: hub without persona keeps hubicon`);
+  }
+  // Permission prompt kind 「許可待ち」 matches worker rows too.
+  const permHubLead = run('workRowHtml(r)', { r: { ...hubItem({}, { st: 'permission' }), s: { present: true, agent: 'claude', prompt: { kind: 'permission' }, agentSession: {} }, persona } }).split('<span class="wk-main">')[0];
+  assert.ok(permHubLead.includes('aria-label="許可待ち"') && permHubLead.includes('title="許可待ち"'), permHubLead);
+  const permNoPersonaLead = run('workRowHtml(r)', { r: { ...hubItem({}, { st: 'permission' }), s: { present: true, agent: 'claude', prompt: { kind: 'permission' }, agentSession: {} }, persona: null } }).split('<span class="wk-main">')[0];
+  assert.ok(permNoPersonaLead.includes('aria-label="許可待ち"') && permNoPersonaLead.includes('hubicon'), permNoPersonaLead);
 });
 
-test('a hub row with a persona has a crown and no 担当 tag, a worker row has the tag and no crown, and a row with none has neither', () => {
+test('a hub row with a persona has neither crown nor 担当 tag, a worker row has the tag and no crown, and a row with none has neither', () => {
   const persona = { key: 'builtin:3', name: 'やかん', nameEn: 'yakan', icon: { shape: 'hexagon', color: 'teal' } };
   const hub = p => run('workRowHtml(r)', { r: { ...hubItem(), persona: p } });
   const worker = p => run('workRowHtml(r)', { r: { ...hubItem({}, { isHub: false, id: 'k', key: 'k', st: 'working' }), task: { id: 't1', title: 'T' }, persona: p, s: { present: true, agent: 'claude', agentSession: {} } } });
   const hubHtml = hub(persona);
-  assert.ok(hubHtml.includes('<span class="wk-ava-crown" aria-hidden="true"><span class="material-symbols-outlined">crown</span></span>'), hubHtml);
-  assert.ok(!hubHtml.includes('wk-ava-tag'));
+  assert.ok(!hubHtml.includes('wk-ava-crown'), hubHtml);
+  assert.ok(!hubHtml.includes('wk-ava-tag') && !hubHtml.includes('担当'), hubHtml);
+  // The row still announces that it is a hub once via the agent line.
+  assert.ok(hubHtml.includes('<span class="wk-hk">リポジトリ hub</span>'), hubHtml);
   const workerHtml = worker(persona);
   assert.ok(workerHtml.includes('<span class="wk-ava-tag">担当</span>'), workerHtml);
   assert.ok(!workerHtml.includes('wk-ava-crown'));
-  // The tag comes after the name, inside the avatar, and the crown is inside the ring.
+  // The tag comes after the name, inside the avatar.
   assert.ok(workerHtml.indexOf('wk-ava-name') < workerHtml.indexOf('wk-ava-tag'));
-  assert.ok(hubHtml.indexOf('wk-ava-ring') < hubHtml.indexOf('wk-ava-crown') && hubHtml.indexOf('wk-ava-crown') < hubHtml.indexOf('wk-ava-name'));
   // Neither is a control: a row stays one button.
   for (const html of [hubHtml, workerHtml]) assert.strictEqual((html.match(/<button/g) || []).length, 1);
   // With no persona the rows are as they were.
