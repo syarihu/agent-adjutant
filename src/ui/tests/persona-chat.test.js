@@ -2269,10 +2269,12 @@ test('reopening a cached chat waits for fresh /talk and /exchange before resolvi
     querySelectorAll: () => [],
     getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, right: 400, height: 400, width: 400 }),
   });
+  const listeners = {};
   const listEl = makeEl('div');
   const pcNode = makeEl('section');
   pcNode.dataset.key = 'b/s1';
   const root = makeEl('div');
+  root.addEventListener = (type, fn) => { listeners[type] = fn; };
   root.querySelector = sel => {
     if (sel === '.pc') return pcNode;
     if (sel === '.pc-list') return listEl;
@@ -2341,10 +2343,11 @@ test('reopening a cached chat waits for fresh /talk and /exchange before resolvi
   assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), true);
   assert.equal(markReads, 1);
 
-  // 2. Leave, a new message arrives on the server, reopen: cached message stays visible,
+  // 2. Leave, a new message arrives on the server, reopen: cached message stays visible at the bottom,
   //    must NOT resolve unreadLine or mark read before fresh /talk + /exchange land!
   vm.runInContext('pcUnmountShell()', ctx);
   openChat();
+  assert.equal(listEl.scrollTop, listEl.scrollHeight, 'cached reopen lands at bottom immediately while waiting');
   assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), false);
   assert.equal(vm.runInContext('pcShell.unreadLine', ctx), null);
   assert.equal(markReads, 1, 'cached render must not mark read before fresh fetch');
@@ -2354,13 +2357,27 @@ test('reopening a cached chat waits for fresh /talk and /exchange before resolvi
   assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), true);
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('pcShell.unreadLine', ctx))), { kind: 'talk', seq: 2 });
 
-  // 3. Reopen when fetch fails: must NOT mark read or resolve unreadLine.
+  // 3. Reopen and user scrolls while waiting: scroll position is preserved when fetch resolves.
+  vm.runInContext('pcUnmountShell()', ctx);
+  openChat();
+  assert.equal(listEl.scrollTop, listEl.scrollHeight);
+  listEl.scrollTop = 120;
+  listEl.matches = sel => sel === '.pc-list';
+  listeners.scroll?.({ target: listEl });
+  talkHandlers.shift().resolve({ sessionId: 'talk-1', last: 3, entries: [{ seq: 3, at: 180, kind: 'reply', text: 'third' }], now: 180 });
+  exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
+  await flush();
+  assert.equal(vm.runInContext('pcShell.userScrolledWhileWaiting', ctx), true);
+  assert.equal(listEl.scrollTop, 120, 'user scroll while waiting is preserved after fetch settles');
+
+  // 4. Reopen when fetch fails: stays at bottom, must NOT mark read or resolve unreadLine.
   vm.runInContext('pcUnmountShell()', ctx);
   const readsBeforeFail = markReads;
   openChat();
   talkHandlers.shift().reject(new Error('network error'));
   exHandlers.shift().resolve({ entries: [], last: 0, personas: {}, cards: {}, tasks: {}, hub: '', owner: '' });
   await flush();
+  assert.equal(listEl.scrollTop, listEl.scrollHeight, 'failed fetch stays at bottom');
   assert.equal(vm.runInContext('pcShell.unreadResolved', ctx), false);
   assert.equal(vm.runInContext('pcShell.visitFetchFailed', ctx), true);
   assert.equal(markReads, readsBeforeFail, 'failed fetch must not mark read');
