@@ -642,7 +642,7 @@ function narrowSwipeFormTarget(target) {
 }
 
 function narrowSwipeBlockedTarget(target) {
-  return narrowSwipeFormTarget(target) || !!target?.closest?.('.adj-terminal');
+  return narrowSwipeFormTarget(target) || !!target?.closest?.('.adj-terminal, .pc-skills');
 }
 
 function narrowSwipeBlurInput(appMain) {

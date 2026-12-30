@@ -9,7 +9,7 @@ use super::find_session;
 /// read its kept log. The live row's id wins because after `/clear` the row's id is not the
 /// saved conversation; once such a session stops, this reads the log of the conversation it was
 /// started with, since the id after `/clear` is not saved anywhere the board can find it.
-fn talk_session_id(server: &Server, id: &str) -> Result<String, String> {
+pub(super) fn talk_session_id(server: &Server, id: &str) -> Result<String, String> {
     let settings = settings_now(server);
     let session = find_session(server, &settings, id)?;
     let live = session

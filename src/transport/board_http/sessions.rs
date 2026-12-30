@@ -13,8 +13,8 @@ use crate::board::session::{
     keep_session, link, move_agent, open, restart, resume, start,
 };
 use crate::board::view::{
-    find_session, session_exchange_of, session_git, session_last_message, session_suggestion_of,
-    session_talk_of,
+    find_session, session_exchange_of, session_git, session_last_message, session_skills_of,
+    session_suggestion_of, session_talk_of,
 };
 use crate::board::{Server, settings_now};
 use crate::infra::http::{self, Request};
@@ -220,6 +220,12 @@ pub(super) fn talk_of_session(
 pub(super) fn suggestion_of_session(server: &Server, id: &str) -> Result<Value, String> {
     let suggestion = session_suggestion_of(server, id)?;
     Ok(json!({ "suggestion": suggestion }))
+}
+
+/// The skills available in a Claude Code session's log, as `{skills: [{name, description}]}`.
+pub(super) fn skills_of_session(server: &Server, id: &str) -> Result<Value, String> {
+    let skills = session_skills_of(server, id)?;
+    Ok(json!({ "skills": skills }))
 }
 
 /// What passed between the session's hub and its workers after `after`, as

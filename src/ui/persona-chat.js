@@ -102,6 +102,111 @@ function personaChatAcceptSuggestion(currentValue, suggestion, { composing = fal
   return text || null;
 }
 
+/* ── Slash-skill suggestions in the composer ── */
+const PC_SKILL_RECENTS_KEY = 'adj-skill-recents';
+const PC_SKILL_RECENTS_MAX = 20;
+const PC_SKILL_DESC_MAX = 240;
+
+/* Returns the filter query after a leading `/` when the composer is completing a skill name, or null otherwise.
+   Paths such as `/Users/x`, `/` in the middle of a message, and anything after whitespace (arguments) return null. */
+function personaChatSkillQuery(text) {
+  const s = String(text ?? '');
+  const m = /^\/([^\s/]*)$/.exec(s);
+  return m ? m[1] : null;
+}
+
+/* Cuts a skill description to its first non-empty line, bounded to `max` Unicode code points. */
+function personaChatCutSkillDesc(raw, max = PC_SKILL_DESC_MAX) {
+  const first = String(raw ?? '').replace(/\r/g, '').split('\n').map(l => l.trim()).find(Boolean) || '';
+  const chars = [...first];
+  if (chars.length <= max) return first;
+  return `${chars.slice(0, Math.max(0, max - 1)).join('')}…`;
+}
+
+/* Defensively normalises skills returned by `/api/sessions/<id>/skills` into deduplicated `{ name, description }` items. */
+function personaChatNormalizeSkills(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name || name.length > 128 || /[\s\u0000-\u001f\u007f/]/.test(name)) continue;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, description: personaChatCutSkillDesc(item.description) });
+  }
+  return out;
+}
+
+/* Filters and orders skills for `query`:
+   - Empty query: most recently used skills first (in `recents` order), then the rest in session order.
+   - Non-empty query: name matches first (prefix before substring), then description matches, case-insensitive (Japanese included). */
+function personaChatFilterSkills(skills, query, recents = []) {
+  const list = Array.isArray(skills) ? skills : [];
+  if (!list.length) return [];
+  const rank = new Map();
+  if (Array.isArray(recents)) {
+    recents.forEach((name, i) => {
+      if (typeof name === 'string' && !rank.has(name)) rank.set(name, i);
+    });
+  }
+  const byRecent = (a, b) => {
+    const ra = rank.has(a.name) ? rank.get(a.name) : Infinity;
+    const rb = rank.has(b.name) ? rank.get(b.name) : Infinity;
+    return ra !== rb ? ra - rb : 0;
+  };
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) {
+    return list.slice().sort(byRecent);
+  }
+  const namePrefix = [];
+  const nameSub = [];
+  const descSub = [];
+  for (const item of list) {
+    const nameLow = item.name.toLowerCase();
+    const descLow = (item.description || '').toLowerCase();
+    if (nameLow.startsWith(q)) namePrefix.push(item);
+    else if (nameLow.includes(q)) nameSub.push(item);
+    else if (descLow.includes(q)) descSub.push(item);
+  }
+  return namePrefix.sort(byRecent).concat(nameSub.sort(byRecent), descSub.sort(byRecent));
+}
+
+/* Moves `name` to the front of the recent-skills list, deduplicated and capped to `max`. */
+function personaChatRecordRecentSkill(recents, name, max = PC_SKILL_RECENTS_MAX) {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean) return Array.isArray(recents) ? recents.slice(0, max) : [];
+  const next = [clean];
+  for (const item of Array.isArray(recents) ? recents : []) {
+    if (typeof item === 'string' && item && item !== clean) next.push(item);
+    if (next.length >= max) break;
+  }
+  return next;
+}
+
+/* Returns the skill name invoked by a sent message (`/name` or `/name args`), only when it matches `knownSkills`. */
+function personaChatSentSkill(text, knownSkills) {
+  const m = /^\/([^\s/]+)(?:\s|$)/.exec(String(text ?? ''));
+  if (!m) return '';
+  const name = m[1];
+  return Array.isArray(knownSkills) && knownSkills.some(s => s && s.name === name) ? name : '';
+}
+
+/* Renders the listbox option buttons for the currently filtered skills. All names and descriptions are escaped. */
+function personaChatSkillListHtml(items, activeIndex, { id = 'pc' } = {}) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const active = activeIndex >= 0 && activeIndex < items.length ? activeIndex : 0;
+  return items.map((item, i) => {
+    const selected = i === active;
+    return `<button type="button" role="option" tabindex="-1" class="pc-skill-item${selected ? ' is-active' : ''}"`
+      + ` id="${esc(`${id}-skill-${i}`)}" aria-selected="${selected ? 'true' : 'false'}" data-pc-skill="${esc(item.name)}" data-pc-skill-index="${i}">`
+      + `<span class="pc-skill-name">/${esc(item.name)}</span>`
+      + `${item.description ? `<span class="pc-skill-desc">${esc(item.description)}</span>` : ''}`
+      + '</button>';
+  }).join('');
+}
+
 /* Accessible name for the chat region: who the chat is with, and the session's state when known. */
 const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
 
@@ -886,13 +991,14 @@ function personaChatShellHtml({ persona = null, key = '', id = 'pc' } = {}) {
     + '<span>新しいメッセージ</span></button>'
     + '</div>'
     + '<div class="pc-foot">'
+    + `<div class="pc-skills" id="${esc(id)}-skills" role="listbox" aria-label="スキル候補" hidden></div>`
     + '<button type="button" class="pc-suggest" data-pc-suggest hidden>'
     + '<span class="material-symbols-outlined pc-suggest-ico" aria-hidden="true">auto_awesome</span>'
     + '<span class="pc-suggest-text"></span></button>'
     + '<div class="pc-notice" hidden></div>'
     + '<div class="pc-composer">'
     + `<label class="sr-only" for="${esc(inputId)}">${esc(name)} にメッセージを送る</label>`
-    + `<textarea class="pc-input" id="${esc(inputId)}" rows="2" enterkeyhint="${personaChatEnterKeyHint(coarse)}" placeholder="${esc(personaChatPlaceholder(name, coarse))}"></textarea>`
+    + `<textarea class="pc-input" id="${esc(inputId)}" rows="2" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${esc(id)}-skills" enterkeyhint="${personaChatEnterKeyHint(coarse)}" placeholder="${esc(personaChatPlaceholder(name, coarse))}"></textarea>`
     + '<button type="button" class="btn-m3-primary pc-send" data-pc-send aria-label="送る" title="送る">'
     + '<span class="material-symbols-outlined" aria-hidden="true">send</span></button>'
     + '</div></div>'

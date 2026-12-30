@@ -9,7 +9,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
     fn method(action: &str) -> &'static str {
         if matches!(
             action,
-            "git" | "message" | "talk" | "suggestion" | "markdown"
+            "git" | "message" | "talk" | "suggestion" | "skills" | "markdown"
         ) {
             "GET"
         } else {
@@ -23,6 +23,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
             "message" => Route::SessionMessage(id),
             "talk" => Route::SessionTalk(id),
             "suggestion" => Route::SessionSuggestion(id),
+            "skills" => Route::SessionSkills(id),
             "markdown" => Route::SessionMarkdown(id),
             "resume" => Route::Session(id, SessionAction::Resume),
             "restart" => Route::Session(id, SessionAction::Restart),
@@ -41,6 +42,7 @@ fn a_session_route_names_a_session_id_and_an_action() {
         "message",
         "talk",
         "suggestion",
+        "skills",
         "markdown",
         "resume",
         "restart",
