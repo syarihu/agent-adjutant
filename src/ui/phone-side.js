@@ -75,7 +75,7 @@ function phoneErrorText(status, body) {
   if (status === 409 && body?.why === 'port-in-use') {
     const port = Number.isInteger(body.port) ? body.port : 4577;
     const suggested = Number.isInteger(body.suggestedPort) ? body.suggestedPort : port + 1;
-    return `スマホ側のポート ${port} は別の PC が使っているため上書きしませんでした。この PC のサーバーを別のポートで起動し直してください（例: adj server restart --port ${suggested}）。`;
+    return `スマホ側のポート ${port} は別の PC が使っているため上書きしませんでした。config.json に "serverPort": ${suggested} を追加して、adj server restart を実行してください（今回だけ変えるなら adj server restart --port ${suggested}）。`;
   }
   if (status === 409 && body?.why === 'no-device-id') {
     return 'このスマホの識別子を取得できなかったため、自動でつなぎ直す設定を有効にできませんでした。';

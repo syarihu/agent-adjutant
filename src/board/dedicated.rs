@@ -36,12 +36,41 @@ pub fn serve_for_hub(
     if dashboards_running(&ctx.state, &ctx.repo.slug).is_some() {
         return Ok(HubBoard::AlreadyRunning);
     }
+    let configured = match crate::kernel::config::resolve_config(&ctx.repo.nwo) {
+        Ok(resolved) => {
+            for warning in resolved
+                .warnings
+                .iter()
+                .filter(|w| w.contains("serverPort"))
+            {
+                eprintln!("adj serve: warning: {warning}");
+            }
+            resolved.settings.server_port
+        }
+        Err(why) => {
+            eprintln!(
+                "adj serve: warning: could not read config for serverPort ({why}); using the default port"
+            );
+            None
+        }
+    };
+    // When `serverPort` is saved in config, leave that port free for the resident server (which
+    // owns the phone panel and `adb reverse`); hub boards take any free port instead.
+    let preferred = hub_board_port(configured);
     let listener =
-        bind_preferring(DEFAULT_PORT).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
+        bind_preferring(preferred).map_err(|e| format!("cannot listen on 127.0.0.1: {e}"))?;
     let board = Board::bind(ctx, listener)?;
     let url = board.url();
     std::thread::spawn(move || board.run(handle));
     Ok(HubBoard::Serving(url))
+}
+
+fn hub_board_port(configured: Option<u16>) -> u16 {
+    if configured.is_some() {
+        0
+    } else {
+        DEFAULT_PORT
+    }
 }
 
 /// A board with its socket bound and its record written, not yet answering.
@@ -121,5 +150,16 @@ impl Board {
                 Err(e) => eprintln!("adj serve: accept error: {e}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_board_leaves_a_configured_server_port_free() {
+        assert_eq!(hub_board_port(Some(4578)), 0);
+        assert_eq!(hub_board_port(None), DEFAULT_PORT);
     }
 }

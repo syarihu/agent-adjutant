@@ -21,6 +21,43 @@ pub use stop::*;
 
 pub const DEFAULT_PORT: u16 = 4577;
 
+/// Exit code emitted by a foreground resident when an explicit/saved port is already in use,
+/// so the parent waiting in `wait_for_resident` fails at once instead of waiting for the lock
+/// race deadline.
+pub const PORT_IN_USE_EXIT_CODE: i32 = 75;
+
+/// Why binding the resident server failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindError {
+    /// An explicit/saved port was already bound by another process.
+    PortInUse(String),
+    /// Another failure, including another resident already holding `server.lock`.
+    Other(String),
+}
+
+impl std::fmt::Display for BindError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BindError::PortInUse(msg) | BindError::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+pub fn port_in_use_message(port: u16) -> String {
+    format!(
+        "127.0.0.1:{port} is already in use; free that port, change \"serverPort\" in config.json, or pass --port <port>"
+    )
+}
+
+/// Whether a port passed to the resident server must be bound as asked or may fall back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortPolicy {
+    /// Explicit port (saved `serverPort` or `--port <nonzero>`): refuse when taken.
+    Exact,
+    /// Unset default (`4577`) or `0`: fall back to a free port when taken.
+    Prefer,
+}
+
 /// `port` on the loopback address, or any free port when `port` is taken — a second hub of
 /// the same repository, a hub of another one, or something that is not ours at all. Only
 /// "in use" falls back: any other failure would fail on a free port too.
@@ -54,8 +91,8 @@ pub fn resident_root(here: Option<&crate::kernel::identity::RepoInfo>) -> PathBu
 }
 
 /// Spawn the resident and wait until it says where it is: the port it bound.
-pub fn launch_resident(root: &Path, port: u16) -> Result<u16, String> {
-    let child = spawn_resident(root, port)?;
+pub fn launch_resident(root: &Path, port: u16, policy: PortPolicy) -> Result<u16, String> {
+    let child = spawn_resident(root, port, policy)?;
     wait_for_resident(root, child)
 }
 
@@ -78,7 +115,11 @@ pub fn private_log(path: &Path) -> Result<std::fs::File, String> {
 
 /// The resident, started in a process group of its own so that closing the terminal it was
 /// started from does not take it along, with what it says written to `server.log`.
-fn spawn_resident(root: &Path, port: u16) -> Result<std::process::Child, String> {
+fn spawn_resident(
+    root: &Path,
+    port: u16,
+    policy: PortPolicy,
+) -> Result<std::process::Child, String> {
     let log = server_log_path(root);
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)
@@ -86,9 +127,16 @@ fn spawn_resident(root: &Path, port: u16) -> Result<std::process::Child, String>
     }
     let open_log = || private_log(&log);
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this binary: {e}"))?;
-    resident_command(&exe, port, root, open_log()?.into(), open_log()?.into())
-        .spawn()
-        .map_err(|e| format!("cannot start adj server: {e}"))
+    resident_command(
+        &exe,
+        port,
+        policy,
+        root,
+        open_log()?.into(),
+        open_log()?.into(),
+    )
+    .spawn()
+    .map_err(|e| format!("cannot start adj server: {e}"))
 }
 
 /// The command that starts the resident, built apart from the spawn so its environment can be
@@ -97,6 +145,7 @@ fn spawn_resident(root: &Path, port: u16) -> Result<std::process::Child, String>
 pub fn resident_command(
     exe: &Path,
     port: u16,
+    policy: PortPolicy,
     root: &Path,
     stdout: std::process::Stdio,
     stderr: std::process::Stdio,
@@ -125,6 +174,9 @@ pub fn resident_command(
         .env_remove(crate::infra::env::HUB_SERVE_ENV)
         .env_remove(crate::infra::env::HUB_ENV)
         .process_group(0);
+    if policy == PortPolicy::Exact {
+        command.arg("--strict-port");
+    }
     for name in crate::infra::git::REPOSITORY_LOCATION_ENV {
         command.env_remove(name);
     }
@@ -134,17 +186,38 @@ pub fn resident_command(
     command
 }
 
+fn last_log_line(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
 /// Wait for the resident to say where it is — it writes `server.json` once it is listening.
-fn wait_for_resident(root: &Path, mut child: std::process::Child) -> Result<u16, String> {
+pub(super) fn wait_for_resident(
+    root: &Path,
+    mut child: std::process::Child,
+) -> Result<u16, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         if let Some((_, port)) = live_resident(root) {
             return Ok(port);
         }
         // A child that has exited is not yet a failure: it exits when another resident holds
-        // the lock, and that one may be a moment from writing its record. Asked for its status
-        // either way, which is also what reaps it.
-        let _ = child.try_wait();
+        // the lock, and that one may be a moment from writing its record. Only the dedicated
+        // `PORT_IN_USE_EXIT_CODE` fails right away. Asked for its status either way, which is
+        // also what reaps it.
+        if let Ok(Some(status)) = child.try_wait()
+            && status.code() == Some(PORT_IN_USE_EXIT_CODE)
+        {
+            let log = server_log_path(root);
+            return Err(match last_log_line(&log) {
+                Some(line) => format!("{line} (see {})", log.display()),
+                None => format!("adj server did not start; see {}", log.display()),
+            });
+        }
         if std::time::Instant::now() >= deadline {
             return Err(format!(
                 "adj server did not start; see {}",
@@ -166,26 +239,40 @@ pub struct BoundResident {
     pub bound: u16,
 }
 
-/// Take `server.lock`, bind `port` (or any free port when it is taken), and write the record
-/// that says where the resident is. Prints nothing.
-pub fn bind_resident(root: &Path, port: u16) -> Result<BoundResident, String> {
+/// Take `server.lock`, bind `port` (refusing on `AddrInUse` for `PortPolicy::Exact`, or falling
+/// back to any free port for `PortPolicy::Prefer`), and write the record that says where the
+/// resident is. Prints nothing.
+pub fn bind_resident(
+    root: &Path,
+    port: u16,
+    policy: PortPolicy,
+) -> Result<BoundResident, BindError> {
     let lock_path = server_lock_path(root);
     // Held for the process's lifetime and released by the system when it ends, however it
     // ends — the same lock `registry::take_over` takes, for the same reason.
-    let Some(lock) = crate::infra::fs::try_lock(&lock_path)? else {
-        return Err(match live_resident(root) {
+    let Some(lock) = crate::infra::fs::try_lock(&lock_path).map_err(BindError::Other)? else {
+        return Err(BindError::Other(match live_resident(root) {
             Some((pid, _)) => format!("another adj server is running (pid {pid})"),
             None => "another adj server is running".to_string(),
-        });
+        }));
     };
-    let listener =
-        bind_preferring(port).map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    let listener = match policy {
+        PortPolicy::Exact => TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                BindError::PortInUse(port_in_use_message(port))
+            } else {
+                BindError::Other(format!("cannot listen on 127.0.0.1:{port}: {e}"))
+            }
+        })?,
+        PortPolicy::Prefer => bind_preferring(port)
+            .map_err(|e| BindError::Other(format!("cannot listen on 127.0.0.1:{port}: {e}")))?,
+    };
     let bound = listener
         .local_addr()
         .map(|a| a.port())
-        .map_err(|e| format!("cannot read the server's port: {e}"))?;
-    let token = token(root)?;
-    record_server(root, bound)?;
+        .map_err(|e| BindError::Other(format!("cannot read the server's port: {e}")))?;
+    let token = token(root).map_err(BindError::Other)?;
+    record_server(root, bound).map_err(BindError::Other)?;
     seed_boards(root);
     Ok(BoundResident {
         lock,

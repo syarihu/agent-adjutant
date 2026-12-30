@@ -64,7 +64,7 @@ pub const DEFAULT_WORKTREE_NAME: &str = "{issuekey-lowercase}-{issue}";
 
 /// Keys that configure *the machine*, not the work. They are resolved into `Settings` and
 /// kept out of the per-repo config so there is only ever one copy of each.
-pub(super) const SETTING_KEYS: [&str; 23] = [
+pub(super) const SETTING_KEYS: [&str; 24] = [
     "terminal",
     "notification",
     "agentRunner",
@@ -92,6 +92,9 @@ pub(super) const SETTING_KEYS: [&str; 23] = [
     // local port may be opened, and whether somebody runs `adj serve` themselves — like the
     // one above.
     "hubServe",
+    // TCP port the resident server listens on (1..=65535). Machine level so two computers
+    // sharing one phone over `adb reverse` can each keep a distinct port.
+    "serverPort",
     // How recently a hub has to have ended for a plain `adj hub` to bring it back rather than
     // start a new one. About how somebody works, like the one above.
     "hubAutoResumeHours",

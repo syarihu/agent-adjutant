@@ -1966,3 +1966,29 @@ fn an_unregistered_repo_has_no_self_review() {
     );
     assert_eq!(settings.self_review, SelfReviewSetting::default());
 }
+
+#[test]
+fn server_port_validates_range_and_shape() {
+    let (_, settings, warnings) = resolve(json!({"serverPort": 4578}), "");
+    assert_eq!(settings.server_port, Some(4578));
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let (_, settings, warnings) = resolve(json!({}), "");
+    assert_eq!(settings.server_port, None);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    for bad in [
+        json!(0),
+        json!(-1),
+        json!(70000),
+        json!(4578.5),
+        json!("4578"),
+    ] {
+        let (_, settings, warnings) = resolve(json!({"serverPort": bad}), "");
+        assert_eq!(settings.server_port, None, "bad={bad}");
+        assert!(
+            warnings.iter().any(|w| w.contains("serverPort")),
+            "bad={bad} warnings={warnings:?}"
+        );
+    }
+}

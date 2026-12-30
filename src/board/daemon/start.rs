@@ -13,11 +13,16 @@ pub enum Started {
 }
 
 /// Start the resident unless one runs, and note `here`'s board either way. Prints nothing.
-pub fn start(root: &Path, port: u16, here: Option<&RepoInfo>) -> Result<Started, String> {
+pub fn start(
+    root: &Path,
+    port: u16,
+    policy: crate::board::PortPolicy,
+    here: Option<&RepoInfo>,
+) -> Result<Started, String> {
     let started = match live_resident(root) {
         Some((pid, port)) => Started::Already { pid, port },
         None => Started::Launched {
-            port: crate::board::launch_resident(root, port)?,
+            port: crate::board::launch_resident(root, port, policy)?,
         },
     };
     if let Some(repo) = here {

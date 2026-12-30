@@ -140,7 +140,7 @@ pub(super) fn post(
                         &json!({ "error": "a device serial is required" }).to_string(),
                     );
                 };
-                match phone::enable_auto_reconnect(&resident.phone, &serial) {
+                match phone::enable_auto_reconnect(&resident.phone, resident.port, &serial) {
                     Ok(view) => (
                         200,
                         json!({

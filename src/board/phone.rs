@@ -62,6 +62,8 @@ struct AutoReconnectRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct AutoReconnectFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<u16>,
     #[serde(default)]
     devices: Vec<AutoReconnectRecord>,
     #[serde(flatten)]
@@ -547,6 +549,7 @@ fn require_ready_device(adb: &Path, serial: &str) -> Result<AdbDevice, PhoneErro
 /// even when its wireless address/port changes.
 pub fn enable_auto_reconnect(
     state: &PhoneState,
+    port: u16,
     serial: &str,
 ) -> Result<AutoReconnectView, PhoneError> {
     if state
@@ -575,6 +578,7 @@ pub fn enable_auto_reconnect(
             return Err(PhoneError::Storage);
         }
         let mut next = guard.file.clone();
+        next.port = Some(port);
         if let Some(existing) = next.devices.iter_mut().find(|d| d.serialno == serialno) {
             existing.model = dev.model.clone();
             let view = AutoReconnectView {
@@ -734,6 +738,7 @@ pub fn connect(state: &PhoneState, port: u16, token: &str, serial: &str) -> Resu
         }
     }
     state.unsuppress_serial(serial);
+    record_port(state, port);
     let url = crate::board::board_url(port, token);
     adb::open_url(&adb, serial, &url).map_err(PhoneError::Adb)?;
     Ok(())
@@ -836,9 +841,84 @@ pub fn auto_reconnect_tick(state: &PhoneState, port: u16) -> bool {
     true
 }
 
+/// Remember which port the server served a phone connection on, so a later restart on a
+/// different port knows to remove only our stale reverse rule and clear old auto-reconnect entries.
+fn record_port(state: &PhoneState, port: u16) {
+    let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.load_error.is_some() || guard.file.port == Some(port) {
+        return;
+    }
+    let mut next = guard.file.clone();
+    next.port = Some(port);
+    if save_auto_reconnect(state.state_root.as_deref(), &next).is_ok() {
+        guard.file = next;
+    }
+}
+
+/// Remove `tcp:<old_port>` reverse on every ready phone where `probe_reverse_owner` confirms this
+/// computer owns it. Never touches rules owned by another computer.
+fn remove_owned_reverse_on_all(state: &PhoneState, old_port: u16) {
+    if !state.is_adb_server_running() {
+        return;
+    }
+    let Some(adb) = state.resolve_adb() else {
+        return;
+    };
+    let Ok(devices) = adb::list_devices(&adb) else {
+        return;
+    };
+    for dev in devices {
+        if dev.state != "device" {
+            continue;
+        }
+        let _op = state.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok((my_transport, owner)) = adb::probe_reverse_owner(&adb, &dev.serial, old_port)
+        else {
+            continue;
+        };
+        state.remember_transport(&dev.serial, my_transport);
+        if owner == ReverseOwner::Ours {
+            let _ = adb::reverse_remove(&adb, &dev.serial, old_port);
+        }
+    }
+}
+
+/// When the resident server starts on a different port than the one recorded in
+/// `phone-auto-reconnect.json`, update the recorded port (keeping opted-in devices intact so a
+/// temporary `--port` or fallback port never erases the user's choice) and remove any `adb reverse`
+/// rule for the old port owned by this computer.
+pub fn reconcile_port(state: &PhoneState, port: u16) {
+    let old_port = {
+        let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.load_error.is_some() {
+            return;
+        }
+        let prev = guard.file.port.or_else(|| {
+            if !guard.file.devices.is_empty() && port != crate::board::DEFAULT_PORT {
+                Some(crate::board::DEFAULT_PORT)
+            } else {
+                None
+            }
+        });
+        let Some(old) = prev.filter(|&p| p != port) else {
+            return;
+        };
+        guard.file.port = Some(port);
+        if let Err(e) = save_auto_reconnect(state.state_root.as_deref(), &guard.file) {
+            eprintln!(
+                "adj server: warning: could not update {AUTO_RECONNECT_FILE} after port change ({old} -> {port}): {}",
+                e.as_message()
+            );
+        }
+        old
+    };
+    remove_owned_reverse_on_all(state, old_port);
+}
+
 /// Background loop that re-adds `adb reverse` for opted-in phones when they reconnect.
 /// Sleeps on a `Condvar` while no phone has auto-reconnect enabled.
 pub fn run_auto_reconnect(state: Arc<PhoneState>, port: u16) {
+    reconcile_port(&state, port);
     loop {
         {
             let mut guard = state.auto.lock().unwrap_or_else(|e| e.into_inner());
@@ -1291,7 +1371,7 @@ mod tests {
             false,
             Duration::from_secs(10),
         );
-        let view = enable_auto_reconnect(&state, "192.168.1.5:5555").unwrap();
+        let view = enable_auto_reconnect(&state, 4577, "192.168.1.5:5555").unwrap();
         assert_eq!(view.serialno, "R5CT123ABC");
         assert_eq!(view.model.as_deref(), Some("Pixel 9"));
 
@@ -1329,7 +1409,7 @@ mod tests {
         let ov = overview(&state, 4577);
         assert!(ov.error.is_some());
         assert_eq!(
-            enable_auto_reconnect(&state, "192.168.1.5:5555"),
+            enable_auto_reconnect(&state, 4577, "192.168.1.5:5555"),
             Err(PhoneError::Storage)
         );
         assert_eq!(
@@ -1359,7 +1439,7 @@ mod tests {
         );
         let state =
             PhoneState::with_adb_and_root(Some(stub), root.clone(), true, Duration::from_secs(10));
-        enable_auto_reconnect(&state, "192.168.1.5:5555").unwrap();
+        enable_auto_reconnect(&state, 4577, "192.168.1.5:5555").unwrap();
 
         // Make state dir read-only so writing phone-auto-reconnect.json fails.
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
@@ -1480,7 +1560,7 @@ mod tests {
         assert!(!auto_reconnect_tick(&state, 4577));
         assert!(!log.exists());
 
-        enable_auto_reconnect(&state, "192.168.1.99:44444").unwrap();
+        enable_auto_reconnect(&state, 4577, "192.168.1.99:44444").unwrap();
         // Reset log to observe the reconnect tick cleanly.
         std::fs::write(&log, "").unwrap();
 
@@ -1522,15 +1602,59 @@ mod tests {
 
         let state = PhoneState::with_adb_and_root(Some(stub), root, true, Duration::from_secs(10));
         assert_eq!(
-            enable_auto_reconnect(&state, "bad:5555"),
+            enable_auto_reconnect(&state, 4577, "bad:5555"),
             Err(PhoneError::NoDeviceId)
         );
-        enable_auto_reconnect(&state, "192.168.1.5:5555").unwrap();
+        enable_auto_reconnect(&state, 4577, "192.168.1.5:5555").unwrap();
         std::fs::write(&log, "").unwrap();
         assert!(auto_reconnect_tick(&state, 4577));
         let recorded = std::fs::read_to_string(&log).unwrap();
         assert!(!recorded.contains("reverse --no-rebind"));
         assert!(!recorded.contains("reverse --remove tcp:4577"));
         assert!(!recorded.contains("am start"));
+    }
+
+    #[test]
+    fn reconcile_port_keeps_entries_and_removes_only_our_old_reverse_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        std::fs::create_dir_all(&root).unwrap();
+        let log = dir.path().join("adb.log");
+        // Device A has our rule (`host-45`) on old port 4577; device B has another computer's rule (`host-11`).
+        let stub = make_stub(
+            dir.path(),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\ndev-ours\\tdevice model:Ours\\ndev-other\\tdevice model:Other\\n' ;;\n  -s)\n    DEV=\"$2\"\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf '47777\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      if [ \"$DEV\" = \"dev-ours\" ]; then\n        printf 'host-45 tcp:4577 tcp:4577\\nhost-45 tcp:47777 tcp:4577\\n'\n      else\n        printf 'host-11 tcp:4577 tcp:4577\\nhost-45 tcp:47777 tcp:4577\\n'\n      fi\n    fi\n    ;;\nesac\n",
+                log = adb::shell_quote(&log.display().to_string()),
+            ),
+        );
+        std::fs::write(
+            auto_reconnect_path(&root),
+            r#"{"port":4577,"devices":[{"serialno":"R5CTOLD1","model":"Pixel","enabledAt":1}]}"#,
+        )
+        .unwrap();
+
+        let state =
+            PhoneState::with_adb_and_root(Some(stub), root.clone(), true, Duration::from_secs(10));
+        reconcile_port(&state, 4578);
+
+        let ov = overview(&state, 4578);
+        assert_eq!(ov.auto_reconnect_devices.len(), 1);
+        assert_eq!(ov.auto_reconnect_devices[0].serialno, "R5CTOLD1");
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(auto_reconnect_path(&root)).unwrap())
+                .unwrap();
+        assert_eq!(saved["port"], 4578);
+        assert_eq!(saved["devices"][0]["serialno"], "R5CTOLD1");
+
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            recorded.contains("-s dev-ours reverse --remove tcp:4577"),
+            "{recorded}"
+        );
+        assert!(
+            !recorded.contains("-s dev-other reverse --remove tcp:4577"),
+            "{recorded}"
+        );
     }
 }

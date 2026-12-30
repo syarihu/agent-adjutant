@@ -15,9 +15,8 @@ fn accepted_shape(key: &str) -> &'static [&'static str] {
         // fell through to the string default below, and every `true` anybody wrote was
         // reported as the wrong shape and dropped — a setting that warns when used correctly.
         "startupDashboard" | "hubServe" => &["true", "false"],
-        "hubAutoResumeHours" | "maxWorkers" | "stuckAfterMinutes" | "readerIdleMinutes" => {
-            &["a number"]
-        }
+        "hubAutoResumeHours" | "maxWorkers" | "stuckAfterMinutes" | "readerIdleMinutes"
+        | "serverPort" => &["a number"],
         _ => &["a string"],
     }
 }
@@ -408,6 +407,7 @@ fn resolve_settings(
         ),
         // A non-boolean was already reported by `check_shapes`, and falls back to the default.
         hub_serve: pick("hubServe").and_then(|v| v.as_bool()).unwrap_or(true),
+        server_port: server_port(pick("serverPort").as_ref(), warnings),
         hub_auto_resume_hours: auto_resume_hours(pick("hubAutoResumeHours").as_ref(), warnings),
         max_workers: max_workers(pick("maxWorkers").as_ref(), warnings),
         stuck_after_minutes: stuck_after_minutes(pick("stuckAfterMinutes").as_ref(), warnings),
@@ -523,6 +523,30 @@ fn reader_idle_minutes(configured: Option<&Value>, warnings: &mut Vec<String>) -
         DEFAULT_READER_IDLE_MINUTES,
         warnings,
     )
+}
+
+/// The saved resident server port. Must be a whole number in `1..=65535` (0 picks a random
+/// port on every start, which breaks saved phone URLs and installed apps). Anything else is
+/// warned about and ignored so the server can still start on the default port.
+fn server_port(configured: Option<&Value>, warnings: &mut Vec<String>) -> Option<u16> {
+    let value = configured?;
+    // A non-number was already reported by `check_shapes`.
+    if !value.is_number() {
+        return None;
+    }
+    match value
+        .as_u64()
+        .filter(|n| (1..=u16::MAX as u64).contains(n))
+        .map(u16::try_from)
+    {
+        Some(Ok(port)) => Some(port),
+        _ => {
+            warnings.push(format!(
+                "serverPort is {value} but has to be a whole number between 1 and 65535: ignoring it and using the default port"
+            ));
+            None
+        }
+    }
 }
 
 /// The worker limit. Anything but a whole number of 1 or more is said and dropped, and dropped

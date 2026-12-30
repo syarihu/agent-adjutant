@@ -11,8 +11,9 @@ use serde_json::json;
 use super::args::{ServerRestartArgs, ServerStartArgs, ServerStatusArgs};
 use crate::board::view::boards;
 use crate::board::{
-    self, MachineChecks, RestartFailed, Restarted, Started, Status, ask_resident, bind_resident,
-    board_url, check_machine, checkout_here, resident_board_url, resident_root, token,
+    self, BindError, MachineChecks, PORT_IN_USE_EXIT_CODE, PortPolicy, RestartFailed, Restarted,
+    Started, Status, ask_resident, bind_resident, board_url, check_machine, checkout_here,
+    resident_board_url, resident_root, token,
 };
 use crate::kernel::identity::RepoInfo;
 use crate::transport::board_http::handle_resident;
@@ -35,10 +36,64 @@ fn startup_check(here: Option<&RepoInfo>) -> (MachineChecks, bool) {
     (checks, fatal)
 }
 
+/// Read the saved `serverPort` from config, printing any warning about an unusable value to
+/// stderr so the board still starts on the default port with a clear message.
+fn configured_server_port(here: Option<&RepoInfo>, warn: bool) -> Option<u16> {
+    let nwo = here.map_or("", |repo| repo.nwo.as_str());
+    match resolve_config(nwo) {
+        Ok(resolved) => {
+            if warn {
+                for warning in resolved
+                    .warnings
+                    .iter()
+                    .filter(|w| w.contains("serverPort"))
+                {
+                    eprintln!("adj server: warning: {warning}");
+                }
+            }
+            resolved.settings.server_port
+        }
+        Err(why) => {
+            if warn {
+                eprintln!(
+                    "adj server: warning: could not read config for serverPort ({why}); using the default port"
+                );
+            }
+            None
+        }
+    }
+}
+
+fn resolve_start_port(
+    cli_port: Option<u16>,
+    strict_flag: bool,
+    from_parent: bool,
+    configured: Option<u16>,
+) -> (u16, PortPolicy) {
+    if let Some(port) = cli_port {
+        let policy = if from_parent {
+            if strict_flag {
+                PortPolicy::Exact
+            } else {
+                PortPolicy::Prefer
+            }
+        } else if strict_flag || port != 0 {
+            PortPolicy::Exact
+        } else {
+            PortPolicy::Prefer
+        };
+        return (port, policy);
+    }
+    match configured {
+        Some(port) => (port, PortPolicy::Exact),
+        None => (crate::board::DEFAULT_PORT, PortPolicy::Prefer),
+    }
+}
+
 /// `adj server start`. Detached unless `foreground`, which is what a service manager and the
 /// tests run.
 pub fn server_start(args: &ServerStartArgs) -> Result<i32, String> {
-    let (port, open) = (args.port, !args.no_open);
+    let open = !args.no_open;
     let here = checkout_here();
     let root = resident_root(here.as_ref());
     // Before anything else, the "already running" answer included: what is missing is better
@@ -53,10 +108,16 @@ pub fn server_start(args: &ServerStartArgs) -> Result<i32, String> {
         }
         Some(checks)
     };
+    let configured = if args.port.is_none() {
+        configured_server_port(here.as_ref(), !args.checked)
+    } else {
+        None
+    };
+    let (port, policy) = resolve_start_port(args.port, args.strict_port, args.checked, configured);
     if args.foreground {
-        return serve_resident(&root, port, open, first);
+        return serve_resident(&root, port, policy, open, first);
     }
-    match board::start(&root, port, here.as_ref())? {
+    match board::start(&root, port, policy, here.as_ref())? {
         Started::Already { pid, port } => {
             let shown = shown_url(&root, port, here.as_ref())?;
             println!("adj server: already running (pid {pid}) — {shown}");
@@ -70,12 +131,13 @@ pub fn server_start(args: &ServerStartArgs) -> Result<i32, String> {
 fn start_detached(
     root: &Path,
     port: u16,
+    policy: PortPolicy,
     open: bool,
     here: Option<&RepoInfo>,
 ) -> Result<i32, String> {
     // Already: another resident won the race since the caller looked, and it is serving all the
     // same.
-    let port = match board::start(root, port, here)? {
+    let port = match board::start(root, port, policy, here)? {
         Started::Already { port, .. } | Started::Launched { port } => port,
     };
     say_serving(root, port, open, here)
@@ -118,10 +180,18 @@ fn shown_url(root: &Path, port: u16, here: Option<&RepoInfo>) -> Result<String, 
 fn serve_resident(
     root: &Path,
     port: u16,
+    policy: PortPolicy,
     open: bool,
     first: Option<MachineChecks>,
 ) -> Result<i32, String> {
-    let bound = bind_resident(root, port)?;
+    let bound = match bind_resident(root, port, policy) {
+        Ok(bound) => bound,
+        Err(BindError::PortInUse(msg)) => {
+            eprintln!("adj server: {msg}");
+            return Ok(PORT_IN_USE_EXIT_CODE);
+        }
+        Err(BindError::Other(msg)) => return Err(msg),
+    };
     let (asked, on) = (bound.asked, bound.bound);
     if asked != 0 && on != asked {
         eprintln!("adj server: 127.0.0.1:{asked} is taken; serving on {on} instead");
@@ -164,16 +234,24 @@ pub fn server_restart(args: &ServerRestartArgs) -> Result<i32, String> {
     if startup_check(here.as_ref()).1 {
         return Ok(1);
     }
-    let restarted = board::restart(&root, port, here.as_ref()).map_err(|failed| {
+    let configured = if port.is_none() {
+        configured_server_port(here.as_ref(), true)
+    } else {
+        None
+    };
+    let restarted = board::restart(&root, port, configured, here.as_ref()).map_err(|failed| {
         if let RestartFailed::Start { stopped, .. } = &failed {
             println!("adj server: stopped pid {stopped}");
         }
         failed.to_string()
     })?;
     match restarted {
-        Restarted::WasNotRunning { port } => {
+        Restarted::WasNotRunning {
+            port: next_port,
+            policy,
+        } => {
             println!("adj server was not running; starting it");
-            start_detached(&root, port, open, here.as_ref())
+            start_detached(&root, next_port, policy, open, here.as_ref())
         }
         Restarted::Supervised { stopped, current } => {
             println!("adj server: stopped pid {stopped}");
@@ -338,4 +416,42 @@ pub(super) fn open_browser(url: &str) {
     #[cfg(not(target_os = "macos"))]
     let opener = "xdg-open";
     let _ = std::process::Command::new(opener).arg(url).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_start_port_honors_parent_policy_and_explicit_flags() {
+        // Detached child spawned for default 4577 (`--checked --port 4577`, no `--strict-port`)
+        // must keep `PortPolicy::Prefer` so an unset default still falls back when taken.
+        assert_eq!(
+            resolve_start_port(Some(4577), false, true, None),
+            (4577, PortPolicy::Prefer)
+        );
+        // Detached child spawned with `--strict-port` must stay `PortPolicy::Exact`.
+        assert_eq!(
+            resolve_start_port(Some(4578), true, true, None),
+            (4578, PortPolicy::Exact)
+        );
+        // Direct CLI invocations: explicit non-zero `--port` or saved `serverPort` is exact;
+        // `--port 0` and unset default are prefer.
+        assert_eq!(
+            resolve_start_port(Some(4578), false, false, None),
+            (4578, PortPolicy::Exact)
+        );
+        assert_eq!(
+            resolve_start_port(Some(0), false, false, None),
+            (0, PortPolicy::Prefer)
+        );
+        assert_eq!(
+            resolve_start_port(None, false, false, Some(4578)),
+            (4578, PortPolicy::Exact)
+        );
+        assert_eq!(
+            resolve_start_port(None, false, false, None),
+            (crate::board::DEFAULT_PORT, PortPolicy::Prefer)
+        );
+    }
 }
