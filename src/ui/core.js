@@ -377,7 +377,7 @@ if (narrowMedia?.addEventListener) narrowMedia.addEventListener('change', () => 
   if (!isNarrowViewport() && typeof closeRailMore === 'function') {
     const menu = document.getElementById('nav-more-menu');
     const focused = menu?.contains(document.activeElement) ? document.activeElement.dataset?.moreFor : null;
-    closeRailMore({ refocus: false, pop: true });
+    closeRailMore({ refocus: false, pop: true, immediate: true });
     if (focused) {
       const target = document.getElementById(focused) || document.querySelector('#nav-rail > .rail-btn[aria-current="page"]');
       target?.focus?.();

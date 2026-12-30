@@ -94,6 +94,7 @@ body.auth-locked > :not(#auth-gate):not(script) { display: none !important; }
 #review-count, #nav-more-count, #nav-more-review-count { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
 /* Overflow menu behind 「その他」 is shown only on phone-width windows (≤ 720px). */
 .rail-more { display: none; }
+.rail-more-backdrop, .rail-more-handle, .rail-more-title { display: none; }
 .rail-fab {
   width: 48px;
   height: 48px;
@@ -440,6 +441,7 @@ body.panel-pop #task-panel {
     box-shadow: var(--md-elevation-3);
   }
   .rail-more-menu[hidden] { display: none; }
+  .rail-more-items { display: flex; flex-direction: column; gap: 2px; }
   .rail-more-item {
     display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; border: 0;
     background: transparent; color: var(--md-sys-color-on-surface);
@@ -453,6 +455,50 @@ body.panel-pop #task-panel {
   .rail-more-item .material-symbols-outlined { flex: none; font-size: 20px; }
   .rail-more-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail-more-item .rail-badge { flex: none; margin: 0; }
+  /* Browser phone widths present 「その他」 as a draggable bottom sheet; the macOS app keeps the popup above. */
+  :root:not([data-shell="app"]) .rail-more-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 50;
+    background: var(--rail-more-scrim, rgba(0, 0, 0, 0.32));
+    opacity: 0; pointer-events: none; touch-action: none;
+  }
+  :root:not([data-shell="app"]) .rail-more-backdrop[hidden] { display: none; }
+  :root:not([data-shell="app"]) .rail-more-backdrop.is-open { opacity: 1; pointer-events: auto; }
+  :root:not([data-shell="app"]) .rail-more-backdrop.is-animating { transition: opacity 280ms ease; }
+  :root:not([data-shell="app"]) .rail-more-backdrop.is-dragging { transition: none !important; }
+  :root:not([data-shell="app"]) .rail-more-menu {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+    min-width: 0; max-height: 75vh; max-height: 75dvh; overflow: hidden;
+    padding: 0 8px calc(12px + env(safe-area-inset-bottom, 0px));
+    gap: 0;
+    background: var(--md-sys-color-surface-container-low);
+    border: 0; border-radius: 22px 22px 0 0;
+    box-shadow: var(--md-elevation-4);
+    transform: translate3d(0, 105%, 0); pointer-events: none; touch-action: none;
+  }
+  :root:not([data-shell="app"]) .rail-more-menu[hidden] { display: none; }
+  :root:not([data-shell="app"]) .rail-more-menu.is-open { transform: translate3d(0, 0, 0); pointer-events: auto; }
+  :root:not([data-shell="app"]) .rail-more-menu.is-animating { transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+  :root:not([data-shell="app"]) .rail-more-menu.is-dragging { transition: none !important; }
+  :root:not([data-shell="app"]) .rail-more-handle {
+    display: flex; justify-content: center; flex: none; padding: 12px 0 8px;
+  }
+  :root:not([data-shell="app"]) .rail-more-handle span {
+    width: 36px; height: 4px; border-radius: 9999px;
+    background: var(--md-sys-color-outline-variant);
+  }
+  :root:not([data-shell="app"]) .rail-more-title {
+    display: block; flex: none; font-size: 12px; font-weight: 700;
+    color: var(--md-sys-color-on-surface-variant); padding: 2px 14px 8px;
+  }
+  :root:not([data-shell="app"]) .rail-more-items {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
+  :root:not([data-shell="app"]) .rail-more-item {
+    gap: 12px; min-height: 48px; padding: 12px 14px; font-size: 14.5px;
+    border-radius: var(--md-shape-corner-md);
+  }
   .rail-btn { width: auto; flex: 1 1 0; min-width: 0; padding: 4px 0; font-size: 9px; letter-spacing: -.02em; }
   .rail-btn .rail-pill { width: 34px; height: 24px; font-size: 20px; }
   .rail-btn .rail-badge { top: 0; right: 2px; font-size: 9px; padding: 0 4px; }
@@ -515,16 +561,26 @@ body.panel-pop #task-panel {
   #list-resize { display: none; }
 }
 @media (max-width: 720px) and (prefers-color-scheme: dark) {
+  :root:not([data-shell="app"]):where(:not([data-theme="light"])) {
+    --rail-more-scrim: rgba(0, 0, 0, 0.52);
+  }
   :root:not([data-shell="app"]):where(:not([data-theme="light"])) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
     --narrow-detail-shadow: -8px 0 28px rgba(0, 0, 0, 0.50);
   }
 }
 @media (max-width: 720px) {
+  :root:not([data-shell="app"])[data-theme="dark"] {
+    --rail-more-scrim: rgba(0, 0, 0, 0.52);
+  }
   :root:not([data-shell="app"])[data-theme="dark"] body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
     --narrow-detail-shadow: -8px 0 28px rgba(0, 0, 0, 0.50);
   }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) {
+  :root:not([data-shell="app"]) .rail-more-menu.is-animating,
+  :root:not([data-shell="app"]) .rail-more-backdrop.is-animating {
+    transition: none !important;
+  }
   :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list,
   :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #app-main,
   :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list::after {
