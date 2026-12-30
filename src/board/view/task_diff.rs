@@ -41,6 +41,11 @@ pub struct TaskDiffFile {
     pub conflicted: bool,
     pub staged: bool,
     pub unstaged: bool,
+    /// Inline patch included for PR diffs so the UI never re-fetches `gh pr diff` per file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 impl From<WorktreeDiffFile> for TaskDiffFile {
@@ -65,6 +70,8 @@ impl From<WorktreeDiffFile> for TaskDiffFile {
             conflicted: f.conflicted,
             staged: f.staged,
             unstaged: f.unstaged,
+            patch: None,
+            truncated: false,
         }
     }
 }
@@ -143,18 +150,64 @@ fn usable_worktree(task: &task::Task) -> Option<&Path> {
     path.is_dir().then_some(path)
 }
 
+fn pr_summary(
+    task: &task::Task,
+    read_at: String,
+    pr: &str,
+    raw: &str,
+    sha: Option<String>,
+    mut truncated: bool,
+    reason: Option<String>,
+) -> TaskDiffSummary {
+    let (files, total_files, total_add, total_del, list_truncated) = summarize_unified_diff(raw);
+    truncated |= list_truncated;
+    let mut notices = Vec::new();
+    if total_files > MAX_DIFF_FILES {
+        notices.push(format!(
+            "showing the first {MAX_DIFF_FILES} of {total_files} changed files"
+        ));
+    }
+    if truncated && total_files <= MAX_DIFF_FILES {
+        notices.push("pull request diff exceeded the size limit and was truncated".to_string());
+    }
+    TaskDiffSummary {
+        source: "pr",
+        read_at,
+        base: task.base.clone(),
+        base_ref: None,
+        merge_base: None,
+        head: None,
+        pr: Some(pr.to_string()),
+        pr_sha: sha,
+        detached: false,
+        conflict: false,
+        files,
+        total_files,
+        total_add,
+        total_del,
+        truncated,
+        notice: (!notices.is_empty()).then(|| notices.join("; ")),
+        reason,
+    }
+}
+
 /// Summary of the task's diff from its worktree (preferred), else its PR, else `"none"`.
+///
+/// When the worktree is still on disk but clean against its base (for example after the branch
+/// was merged via a merge commit), fall back to the pull request diff when the task has one.
 pub fn task_diff_summary(server: &Server, id: &str) -> Result<TaskDiffSummary, TaskDiffError> {
     let task = load_task(server, id)?;
     let read_at = utc_stamp(now_secs());
+    let mut clean_worktree_summary: Option<TaskDiffSummary> = None;
 
     if let Some(wt) = usable_worktree(&task) {
         let base = task.base.as_deref();
         match worktree_diff_summary(wt, base, make_deadline()) {
             Ok(Some(summary)) => {
-                return Ok(TaskDiffSummary {
+                let is_clean = summary.total_files == 0 && !summary.conflict;
+                let built = TaskDiffSummary {
                     source: "worktree",
-                    read_at,
+                    read_at: read_at.clone(),
                     base: summary.base,
                     base_ref: summary.base_ref,
                     merge_base: summary.merge_base,
@@ -170,7 +223,12 @@ pub fn task_diff_summary(server: &Server, id: &str) -> Result<TaskDiffSummary, T
                     truncated: summary.truncated,
                     notice: summary.notice,
                     reason: summary.reason,
-                });
+                };
+                if is_clean && task.pr.is_some() {
+                    clean_worktree_summary = Some(built);
+                } else {
+                    return Ok(built);
+                }
             }
             // Worktree vanished mid-read: fall through to PR or "none".
             Ok(None) => {}
@@ -181,44 +239,22 @@ pub fn task_diff_summary(server: &Server, id: &str) -> Result<TaskDiffSummary, T
     let mut pr_reason = None;
     if let Some(pr) = task.pr.as_deref() {
         match load_pr_diff(&server.ctx.state, pr) {
-            Ok(Some((raw, sha, mut truncated))) => {
-                let (files, total_files, total_add, total_del, list_truncated) =
-                    summarize_unified_diff(&raw);
-                truncated |= list_truncated;
-                let mut notices = Vec::new();
-                if total_files > MAX_DIFF_FILES {
-                    notices.push(format!(
-                        "showing the first {MAX_DIFF_FILES} of {total_files} changed files"
-                    ));
-                }
-                if truncated && total_files <= MAX_DIFF_FILES {
-                    notices.push(
-                        "pull request diff exceeded the size limit and was truncated".to_string(),
-                    );
-                }
-                return Ok(TaskDiffSummary {
-                    source: "pr",
-                    read_at,
-                    base: task.base.clone(),
-                    base_ref: None,
-                    merge_base: None,
-                    head: None,
-                    pr: Some(pr.to_string()),
-                    pr_sha: sha,
-                    detached: false,
-                    conflict: false,
-                    files,
-                    total_files,
-                    total_add,
-                    total_del,
-                    truncated,
-                    notice: (!notices.is_empty()).then(|| notices.join("; ")),
-                    reason: None,
+            Ok(Some((raw, sha, truncated))) => {
+                let reason = clean_worktree_summary.as_ref().map(|_| {
+                    "worktree is clean against base (showing pull request diff)".to_string()
                 });
+                return Ok(pr_summary(&task, read_at, pr, &raw, sha, truncated, reason));
             }
             Ok(None) => {}
             Err(why) => pr_reason = Some(format!("could not read pull request diff: {why}")),
         }
+    }
+
+    if let Some(mut clean) = clean_worktree_summary {
+        if clean.reason.is_none() {
+            clean.reason = pr_reason;
+        }
+        return Ok(clean);
     }
 
     Ok(TaskDiffSummary {
@@ -430,20 +466,28 @@ fn summarize_unified_diff(raw: &str) -> (Vec<TaskDiffFile>, usize, usize, usize,
     let mut total_add = 0usize;
     let mut total_del = 0usize;
     let mut cur: Option<TaskDiffFile> = None;
+    let mut cur_raw = String::new();
     let mut in_hunk = false;
 
     let flush = |cur: &mut Option<TaskDiffFile>,
+                 cur_raw: &mut String,
                  files: &mut Vec<TaskDiffFile>,
                  total_files: &mut usize,
                  total_add: &mut usize,
                  total_del: &mut usize| {
-        if let Some(f) = cur.take() {
+        if let Some(mut f) = cur.take() {
+            let body = std::mem::take(cur_raw);
+            let (patch, truncated) = truncate_utf8(&body, MAX_FILE_DIFF_BYTES);
+            f.patch = Some(patch);
+            f.truncated = truncated;
             *total_files += 1;
             *total_add += f.add;
             *total_del += f.del;
             if files.len() < MAX_DIFF_FILES {
                 files.push(f);
             }
+        } else {
+            cur_raw.clear();
         }
     };
 
@@ -451,6 +495,7 @@ fn summarize_unified_diff(raw: &str) -> (Vec<TaskDiffFile>, usize, usize, usize,
         if let Some(rest) = line.strip_prefix("diff --git ") {
             flush(
                 &mut cur,
+                &mut cur_raw,
                 &mut files,
                 &mut total_files,
                 &mut total_add,
@@ -471,11 +516,17 @@ fn summarize_unified_diff(raw: &str) -> (Vec<TaskDiffFile>, usize, usize, usize,
                 conflicted: false,
                 staged: false,
                 unstaged: false,
+                patch: None,
+                truncated: false,
             });
+            cur_raw.push_str(line);
+            cur_raw.push('\n');
             in_hunk = false;
             continue;
         }
         let Some(f) = cur.as_mut() else { continue };
+        cur_raw.push_str(line);
+        cur_raw.push('\n');
         if line.starts_with("@@ ") {
             in_hunk = true;
             continue;
@@ -514,6 +565,7 @@ fn summarize_unified_diff(raw: &str) -> (Vec<TaskDiffFile>, usize, usize, usize,
     }
     flush(
         &mut cur,
+        &mut cur_raw,
         &mut files,
         &mut total_files,
         &mut total_add,
@@ -599,6 +651,14 @@ Binary files /dev/null and b/bin.dat differ
         assert_eq!(files[0].path, "src/a.rs");
         assert_eq!(files[0].add, 2);
         assert_eq!(files[0].del, 1);
+        assert!(files[0].patch.as_deref().unwrap_or("").contains("+new1"));
+        assert!(
+            !files[0]
+                .patch
+                .as_deref()
+                .unwrap_or("")
+                .contains("rename to new.txt")
+        );
         assert_eq!(files[1].path, "new.txt");
         assert_eq!(files[1].status, "renamed");
         assert_eq!(files[1].old_path.as_deref(), Some("old.txt"));

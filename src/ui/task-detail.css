@@ -126,7 +126,7 @@
 .td-layer .td-diff-file-body { border-top: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface); }
 .td-layer .td-diff-scope-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
 .td-layer .td-diff-patch { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 6px 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; }
-.td-layer .td-diff-patch > div { padding: 0 10px; white-space: pre; }
+.td-layer .td-diff-patch > div { padding: 0 10px; white-space: pre; min-width: max-content; box-sizing: border-box; }
 .td-layer .td-diff-patch > div.m { color: var(--md-sys-color-on-surface-variant); font-style: italic; }
 .td-layer .td-diff-clip { color: var(--md-sys-color-on-surface-variant); font-style: italic; }
 .td-layer .td-worker-diff > summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0; }
@@ -136,5 +136,5 @@
   .td-layer .td-toc { position: static; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
   .td-layer .td-row { grid-template-columns: 1fr; gap: 6px; }
   .td-layer .td-diff-file-head { padding: 9px 10px; }
-  .td-layer .td-diff-path { flex-basis: 100%; }
+  .td-layer .td-diff-path { flex: 1 1 calc(100% - 28px); }
 }

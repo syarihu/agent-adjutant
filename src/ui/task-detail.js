@@ -238,6 +238,39 @@ const TD_DIFF_SCOPE_LABEL = {
   pr: 'PR',
 };
 
+const TD_DIFF_MSG_MAP = {
+  'the base branch is not in this repository': 'ベースブランチがこのリポジトリにありません',
+  'no merge base with the base branch': 'ベースブランチとの共通祖先（merge-base）がありません',
+  'no commit yet': 'まだコミットがありません',
+  'no base branch is known': 'ベースブランチを特定できません',
+  'worktree is no longer on disk': 'worktree はすでに削除されています',
+  'worktree has unresolved merge or rebase conflicts': 'マージまたは rebase の競合が未解決です',
+  'worktree is clean against base (showing pull request diff)': 'worktree に base との差分がないため、PR の差分を表示しています',
+  'symlink (target not followed)': 'シンボリックリンクです（リンク先は読み取りません）',
+  'not a regular file': '通常ファイルではないため表示できません',
+  'file list or stats were truncated because the output exceeded the size limit': '出力がサイズ上限を超えたため、ファイル一覧または集計を省略しました',
+  'pull request diff exceeded the size limit and was truncated': 'PR の差分がサイズ上限を超えたため省略しました',
+  'untracked file preview is not supported on this platform': 'この環境では新規ファイルのプレビューに対応していません',
+};
+
+/* Translate known server diff reason/notice strings into Japanese; unknown text is returned as-is. */
+function tdDiffMessageText(msg) {
+  const s = String(msg ?? '').trim();
+  if (!s) return '';
+  return s.split('; ').map(part => {
+    if (TD_DIFF_MSG_MAP[part]) return TD_DIFF_MSG_MAP[part];
+    let m = /^showing the first (\d+) of (\d+) changed files$/.exec(part);
+    if (m) return `変更ファイル ${m[2]}件のうち先頭 ${m[1]}件を表示しています`;
+    m = /^(?:diff|file) truncated at (\d+) KiB$/.exec(part);
+    if (m) return `サイズ上限（${m[1]} KiB）を超えたため省略しました`;
+    m = /^could not read pull request diff: (.+)$/.exec(part);
+    if (m) return `PR の差分を取得できませんでした: ${m[1]}`;
+    m = /^cannot read untracked file safely: (.+)$/.exec(part);
+    if (m) return `新規ファイルを安全に読み取れませんでした: ${m[1]}`;
+    return part;
+  }).join(' / ');
+}
+
 function tdDiffIsGenerated(path) {
   return typeof prDiffIsGenerated === 'function' ? prDiffIsGenerated(path) : false;
 }
@@ -263,7 +296,7 @@ function taskLiveDiffMetaText(summary) {
 
 function tdDiffFileRowHtml(f, { open = false, state = null, activeScope = '' } = {}) {
   const pathText = visibleDiffText(f.path);
-  const oldText = f.oldPath ? visibleDiffText(f.oldPath) : '';
+  const oldText = f.oldPath && f.oldPath !== f.path ? visibleDiffText(f.oldPath) : '';
   const statusLabel = TD_DIFF_STATUS_LABEL[f.status] || f.status;
   const scopeLabel = TD_DIFF_SCOPE_LABEL[f.scope] || '';
   const generated = tdDiffIsGenerated(f.path);
@@ -296,7 +329,7 @@ function tdDiffFileRowHtml(f, { open = false, state = null, activeScope = '' } =
     } else if (state.status === 'error') {
       content = `<div class="tp-muted td-diff-pad td-diff-err">${esc(state.error || '差分を取得できませんでした')}</div>`;
     } else if (state.data) {
-      const notice = state.data.notice ? `<div class="td-diff-note">${esc(visibleDiffText(state.data.notice))}</div>` : '';
+      const notice = state.data.notice ? `<div class="td-diff-note">${esc(visibleDiffText(tdDiffMessageText(state.data.notice)))}</div>` : '';
       if (state.data.binary) {
         content = `${notice}<div class="tp-muted td-diff-pad">バイナリファイルのため差分は表示しません</div>`;
       } else {
@@ -335,7 +368,7 @@ function taskLiveDiffHtml(live) {
   if (!s || s.source === 'none') {
     if (s?.reason) {
       return '<div class="td-live-diff" data-td-live-diff><div class="panel">'
-        + `<div class="td-diff-bar"><span class="tp-muted">${esc(visibleDiffText(s.reason))}</span>`
+        + `<div class="td-diff-bar"><span class="tp-muted">${esc(visibleDiffText(tdDiffMessageText(s.reason)))}</span>`
         + `<button type="button" class="btn-m3-text" data-td-diff-reload>${TD_ICON('refresh')}<span>再読み込み</span></button></div>`
         + '</div></div>';
     }
@@ -352,8 +385,8 @@ function taskLiveDiffHtml(live) {
     + `<button type="button" class="btn-m3-text" data-td-diff-reload${live.status === 'loading' ? ' disabled' : ''}>${TD_ICON('refresh')}<span>${live.status === 'loading' ? '読み込み中…' : '再読み込み'}</span></button>`
     + '</div>';
   if (s.conflict) h += '<div class="td-diff-note td-warn">マージまたは rebase の競合が未解決です</div>';
-  if (s.reason) h += `<div class="td-diff-note">${esc(visibleDiffText(s.reason))}</div>`;
-  if (s.notice) h += `<div class="td-diff-note">${esc(visibleDiffText(s.notice))}</div>`;
+  if (s.reason) h += `<div class="td-diff-note">${esc(visibleDiffText(tdDiffMessageText(s.reason)))}</div>`;
+  if (s.notice) h += `<div class="td-diff-note">${esc(visibleDiffText(tdDiffMessageText(s.notice)))}</div>`;
   if (!files.length) {
     h += '<div class="tp-muted td-diff-pad">差分はありません</div>';
   } else {

@@ -1,10 +1,12 @@
 //! Read-only diff inspection of a worktree against its base branch's merge base.
 //!
 //! Every git invocation disables external diff programs, textconv, fsmonitor, pager, color, and
-//! `.gitattributes`, uses fixed `a/` and `b/` prefixes, runs with `GIT_OPTIONAL_LOCKS=0` and a
-//! cleared repository environment (`infra::git::git_until_capped`), and puts `--` before paths.
-//! Untracked files are opened one component at a time with `O_NOFOLLOW` so a symlink can never
-//! lead outside the worktree.
+//! the user's global attributes file (`core.attributesFile=/dev/null`; in-repo `.gitattributes`
+//! still applies as with `git status`), uses fixed `a/` and `b/` prefixes, runs with
+//! `GIT_OPTIONAL_LOCKS=0` and a cleared repository environment (`infra::git::git_until_capped`),
+//! and puts `--` before paths. Single-file reads add `--literal-pathspecs`. Untracked files are
+//! verified against `git ls-files --others --exclude-standard` and opened one component at a time
+//! with `O_NOFOLLOW` so a symlink can never lead outside the worktree.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -144,7 +146,7 @@ pub fn validate_rel_path(path: &str) -> Result<(), String> {
     for comp in Path::new(path).components() {
         match comp {
             Component::Normal(s) => {
-                if s == ".git" {
+                if s.to_string_lossy().eq_ignore_ascii_case(".git") {
                     return Err("path inside .git is refused".to_string());
                 }
             }
@@ -395,7 +397,7 @@ fn collect_diff_stats(
     rev_args: &[&str],
     deadline: Instant,
 ) -> Result<(BTreeMap<String, StatEntry>, bool), String> {
-    let mut num_args = vec!["diff", "--numstat", "-z"];
+    let mut num_args = vec!["diff", "-M", "--numstat", "-z"];
     num_args.extend_from_slice(SAFE_DIFF_FLAGS);
     num_args.extend_from_slice(rev_args);
     num_args.extend_from_slice(WORKTREE_ONLY);
@@ -405,7 +407,7 @@ fn collect_diff_stats(
     }
     let mut map = parse_numstat_z(&num_out.stdout);
 
-    let mut raw_args = vec!["diff", "--raw", "-z"];
+    let mut raw_args = vec!["diff", "-M", "--raw", "-z"];
     raw_args.extend_from_slice(SAFE_DIFF_FLAGS);
     raw_args.extend_from_slice(rev_args);
     raw_args.extend_from_slice(WORKTREE_ONLY);
@@ -612,8 +614,18 @@ pub fn worktree_diff_summary(
             .and_then(|st| st.old_path.clone())
             .or_else(|| stat.and_then(|x| x.old_path.clone()))
             .or_else(|| c.and_then(|x| x.old_path.clone()));
-        let add = stat.map_or(0, |x| x.add);
-        let del = stat.map_or(0, |x| x.del);
+        let (mut add, del, mut binary) = match scope {
+            DiffScope::Untracked => count_untracked_lines(worktree, &path),
+            _ => (
+                stat.map_or(0, |x| x.add),
+                stat.map_or(0, |x| x.del),
+                stat.is_some_and(|x| x.binary),
+            ),
+        };
+        if scope == DiffScope::Untracked && binary {
+            add = 0;
+            binary = true;
+        }
         total_add += add;
         total_del += del;
         if files.len() < MAX_DIFF_FILES {
@@ -624,7 +636,7 @@ pub fn worktree_diff_summary(
                 scope,
                 add,
                 del,
-                binary: stat.is_some_and(|x| x.binary),
+                binary,
                 mode_change: stat.is_some_and(|x| x.mode_change),
                 submodule: stat.is_some_and(|x| x.submodule),
                 conflicted: s.is_some_and(|st| st.conflicted),
@@ -669,6 +681,95 @@ pub fn worktree_diff_summary(
     }))
 }
 
+/// Check whether `path` is actually listed as an untracked, non-ignored file by git.
+fn is_listed_untracked(worktree: &Path, path: &str, deadline: Instant) -> Result<bool, String> {
+    if is_adjutant_bookkeeping(path) {
+        return Ok(false);
+    }
+    let out = git_bytes(
+        &[
+            "--literal-pathspecs",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            path,
+        ],
+        worktree,
+        deadline,
+        MAX_FILE_DIFF_BYTES,
+    )?;
+    if !out.ok() {
+        return Err("git could not check untracked files".to_string());
+    }
+    Ok(out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .any(|p| p == path.as_bytes()))
+}
+
+/// Safely count lines of an untracked file without following symlinks.
+fn count_untracked_lines(worktree: &Path, path: &str) -> (usize, usize, bool) {
+    #[cfg(not(unix))]
+    {
+        let _ = (worktree, path);
+        (0, 0, false)
+    }
+    #[cfg(unix)]
+    {
+        let Ok(OpenedUntracked::File(file)) = open_untracked_nofollow(worktree, path) else {
+            return (0, 0, false);
+        };
+        let mut bytes = Vec::new();
+        if file
+            .take((MAX_FILE_DIFF_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return (0, 0, false);
+        }
+        let probe_len = bytes.len().min(8192);
+        if bytes[..probe_len].contains(&0) {
+            return (0, 0, true);
+        }
+        if bytes.is_empty() {
+            return (0, 0, false);
+        }
+        let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+        let lines = if bytes.ends_with(b"\n") {
+            newlines
+        } else {
+            newlines + 1
+        };
+        (lines, 0, false)
+    }
+}
+
+/// Find the old path of a renamed/copied `path` in the given diff range, using server-side git
+/// metadata so the page never supplies `old_path`.
+fn find_rename_old_path(
+    worktree: &Path,
+    rev_args: &[&str],
+    path: &str,
+    deadline: Instant,
+) -> Option<String> {
+    let mut raw_args = vec!["diff", "-M", "--raw", "-z"];
+    raw_args.extend_from_slice(SAFE_DIFF_FLAGS);
+    raw_args.extend_from_slice(rev_args);
+    raw_args.extend_from_slice(WORKTREE_ONLY);
+    let raw_out = git_bytes(&raw_args, worktree, deadline, MAX_LIST_BYTES).ok()?;
+    if !raw_out.ok() && !raw_out.truncated {
+        return None;
+    }
+    let mut map: BTreeMap<String, StatEntry> = BTreeMap::new();
+    apply_raw_z(&raw_out.stdout, &mut map);
+    let old = map.remove(path)?.old_path?;
+    validate_rel_path(&old).ok()?;
+    Some(old)
+}
+
 /// Read the unified diff for one validated `path` inside `worktree`.
 ///
 /// `scope` is `"all"` (merge-base to worktree), `"committed"` (merge-base to HEAD),
@@ -686,6 +787,9 @@ pub fn worktree_file_diff(
     }
 
     if scope == "untracked" {
+        if !is_listed_untracked(worktree, path, deadline)? {
+            return Ok(None);
+        }
         return read_untracked_file_diff(worktree, path);
     }
 
@@ -696,9 +800,10 @@ pub fn worktree_file_diff(
     )?;
     let has_head = head.is_some();
 
-    let mut args = vec!["diff"];
+    let mut args = vec!["--literal-pathspecs", "diff", "-M"];
     args.extend_from_slice(SAFE_DIFF_FLAGS);
     let range_owned: String;
+    let rev_owned: Vec<&str>;
     match scope {
         "committed" => {
             let BaseResolution {
@@ -717,12 +822,15 @@ pub fn worktree_file_diff(
                 }));
             };
             range_owned = format!("{mb}..HEAD");
+            rev_owned = vec![range_owned.as_str()];
             args.push(&range_owned);
         }
         "uncommitted" => {
             if has_head {
+                rev_owned = vec!["HEAD"];
                 args.push("HEAD");
             } else {
+                rev_owned = vec!["--cached"];
                 args.push("--cached");
             }
         }
@@ -731,15 +839,22 @@ pub fn worktree_file_diff(
                 resolve_base(worktree, base, has_head, deadline)?;
             if let Some(mb) = merge_base {
                 range_owned = mb;
+                rev_owned = vec![range_owned.as_str()];
                 args.push(&range_owned);
             } else if has_head {
+                rev_owned = vec!["HEAD"];
                 args.push("HEAD");
             } else {
+                rev_owned = vec!["--cached"];
                 args.push("--cached");
             }
         }
     }
+    let old_path = find_rename_old_path(worktree, &rev_owned, path, deadline);
     args.push("--");
+    if let Some(old) = old_path.as_deref() {
+        args.push(old);
+    }
     args.push(path);
 
     let out = git_bytes(&args, worktree, deadline, MAX_FILE_DIFF_BYTES)?;

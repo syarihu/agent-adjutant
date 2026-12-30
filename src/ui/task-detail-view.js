@@ -45,11 +45,32 @@ function taskDetailDiffDefaultScope(file, activeScope = '') {
   return 'all';
 }
 
+function captureLiveDiffScroll(root) {
+  const saved = new Map();
+  if (!root) return saved;
+  for (const patch of root.querySelectorAll('.td-diff-patch')) {
+    const file = patch.closest('.td-diff-file')?.querySelector('[data-td-diff-file]')?.dataset?.tdDiffFile;
+    if (file != null && patch.scrollLeft > 0) saved.set(file, patch.scrollLeft);
+  }
+  return saved;
+}
+
+function restoreLiveDiffScroll(root, saved) {
+  if (!root || !saved?.size) return;
+  for (const patch of root.querySelectorAll('.td-diff-patch')) {
+    const file = patch.closest('.td-diff-file')?.querySelector('[data-td-diff-file]')?.dataset?.tdDiffFile;
+    if (file != null && saved.has(file)) patch.scrollLeft = saved.get(file);
+  }
+}
+
 function rerenderTaskDetailLiveDiff(originKey) {
   if (!taskDetail || taskDetail.key !== originKey || !dialogStack.isOpen()) return;
   const layer = taskDetailLayer();
   if (!layer || layer.hidden) return;
+  const body = layer.querySelector('.qd-body');
+  const prevTop = body ? body.scrollTop : 0;
   const slot = layer.querySelector('[data-td-live-diff]');
+  const patchScrolls = captureLiveDiffScroll(slot);
   const active = document.activeElement;
   let focusSel = null;
   if (slot && active && slot.contains(active)) {
@@ -64,6 +85,8 @@ function rerenderTaskDetailLiveDiff(originKey) {
     const next = tpl.content.firstElementChild;
     if (next) {
       slot.replaceWith(next);
+      restoreLiveDiffScroll(next, patchScrolls);
+      if (body) body.scrollTop = prevTop;
       if (focusSel) next.querySelector(focusSel)?.focus({ preventScroll: true });
       return;
     }
@@ -115,15 +138,40 @@ async function loadTaskDetailDiff(info, { force = false } = {}) {
     diff.summary = summary;
     diff.status = 'ok';
     diff.error = null;
-    // Small diffs auto-open non-generated, non-binary files for convenience.
+    // Cache inline patches returned with PR summaries so opening PR files never re-runs `gh pr diff`.
     const files = Array.isArray(summary?.files) ? summary.files : [];
+    for (const f of files) {
+      if (typeof f.patch === 'string') {
+        const scope = taskDetailDiffDefaultScope(f);
+        const ck = taskDetailDiffCacheKey(f.path, scope);
+        diff.files.set(ck, {
+          status: 'ok',
+          error: null,
+          data: {
+            source: summary.source || 'pr',
+            path: f.path,
+            scope,
+            patch: f.patch,
+            binary: !!f.binary,
+            modeChange: !!f.modeChange,
+            submodule: !!f.submodule,
+            truncated: !!f.truncated,
+            notice: f.truncated ? 'diff truncated at 256 KiB' : null,
+          },
+        });
+      }
+    }
+    // Small diffs auto-open non-generated, non-binary files for convenience.
     const totalLines = (summary?.totalAdd || 0) + (summary?.totalDel || 0);
     if (files.length > 0 && files.length <= TD_DIFF_AUTO_OPEN_MAX_FILES && totalLines <= TD_DIFF_AUTO_OPEN_MAX_LINES) {
       for (const f of files) {
         if (f.binary || f.conflicted || tdDiffIsGenerated(f.path)) continue;
         const scope = taskDetailDiffDefaultScope(f);
+        const ck = taskDetailDiffCacheKey(f.path, scope);
         diff.open.add(f.path);
-        void loadTaskDetailFileDiff(info, f.path, scope);
+        if (!diff.files.has(ck)) {
+          void loadTaskDetailFileDiff(info, f.path, scope);
+        }
       }
     }
   } catch (err) {
@@ -299,8 +347,10 @@ function tocRedraw(layer, info, parts) {
   // What was unfolded or folded by hand stays so: each fold is known by its summary and which of that summary it is, so one that
   // comes or goes does not move the others' state (only one with the very same summary, before it, would).
   const folds = taskDetailFolds(body);
+  const patchScrolls = captureLiveDiffScroll(body);
   body.innerHTML = parts.body;
   for (const [key, d] of taskDetailFolds(body)) if (folds.has(key)) d.open = folds.get(key).open;
+  restoreLiveDiffScroll(body, patchScrolls);
   body.scrollTop = top;
   personaMoreWire(body);
   if (current) tocMark(layer, current);

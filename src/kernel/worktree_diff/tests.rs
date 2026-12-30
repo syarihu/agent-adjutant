@@ -57,7 +57,9 @@ fn validate_rel_path_rejects_dangerous_paths() {
         "a/../../b",
         "a\\b",
         ".git/config",
+        ".GIT/config",
         "sub/.git/HEAD",
+        "sub/.Git/HEAD",
         "a\0b",
         ".claude/task-brief.md",
         ".claude/task-issue.md",
@@ -490,4 +492,114 @@ fn special_filenames_spaces_quotes_japanese_and_newlines() {
         .unwrap()
         .unwrap();
     assert!(file.patch.contains("+special"));
+}
+
+#[test]
+fn renamed_file_diff_keeps_rename_context_across_scopes() {
+    let dir = init_repo();
+    let content = (1..=30).map(|i| format!("line {i}\n")).collect::<String>();
+    write_file(dir.path(), "orig.txt", content.as_bytes());
+    git_run(dir.path(), &["add", "orig.txt"]);
+    git_run(dir.path(), &["commit", "-m", "add orig"]);
+
+    git_run(dir.path(), &["checkout", "-b", "feat"]);
+    git_run(dir.path(), &["mv", "orig.txt", "moved.txt"]);
+    let edited = content.replace("line 15\n", "line 15 edited\n");
+    write_file(dir.path(), "moved.txt", edited.as_bytes());
+    git_run(dir.path(), &["add", "moved.txt"]);
+    git_run(dir.path(), &["commit", "-m", "rename and edit"]);
+
+    for scope in ["committed", "all"] {
+        let patch = worktree_file_diff(dir.path(), Some("main"), "moved.txt", scope, deadline())
+            .unwrap()
+            .unwrap();
+        assert!(
+            patch.patch.contains("rename from orig.txt"),
+            "scope={scope} patch={}",
+            patch.patch
+        );
+        assert!(
+            patch.patch.contains("rename to moved.txt"),
+            "scope={scope} patch={}",
+            patch.patch
+        );
+        assert!(
+            patch.patch.contains("+line 15 edited"),
+            "scope={scope} patch={}",
+            patch.patch
+        );
+        assert!(
+            !patch.patch.contains("new file mode"),
+            "scope={scope} must not look like new file"
+        );
+    }
+
+    // Uncommitted rename on top of feat.
+    git_run(dir.path(), &["mv", "moved.txt", "moved2.txt"]);
+    let uncomm = worktree_file_diff(
+        dir.path(),
+        Some("main"),
+        "moved2.txt",
+        "uncommitted",
+        deadline(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        uncomm.patch.contains("rename from moved.txt"),
+        "patch={}",
+        uncomm.patch
+    );
+    assert!(
+        uncomm.patch.contains("rename to moved2.txt"),
+        "patch={}",
+        uncomm.patch
+    );
+    assert!(!uncomm.patch.contains("new file mode"));
+}
+
+#[test]
+fn literal_pathspecs_and_ignored_untracked_refusal_and_untracked_line_counts() {
+    let dir = init_repo();
+    write_file(dir.path(), ".gitignore", b".env\n");
+    write_file(dir.path(), "a1.txt", b"plain\n");
+    write_file(dir.path(), "a[1].txt", b"bracket\n");
+    git_run(dir.path(), &["add", ".gitignore", "a1.txt", "a[1].txt"]);
+    git_run(dir.path(), &["commit", "-m", "setup"]);
+
+    git_run(dir.path(), &["checkout", "-b", "feat"]);
+    write_file(dir.path(), "a1.txt", b"plain changed\n");
+    write_file(dir.path(), "a[1].txt", b"bracket changed\n");
+    write_file(dir.path(), ".env", b"SECRET=123\n");
+    write_file(dir.path(), "brand_new.txt", b"one\ntwo\nthree");
+
+    let bracket = worktree_file_diff(
+        dir.path(),
+        Some("main"),
+        "a[1].txt",
+        "uncommitted",
+        deadline(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(bracket.patch.contains("+bracket changed"));
+    assert!(!bracket.patch.contains("plain changed"));
+
+    let ignored =
+        worktree_file_diff(dir.path(), Some("main"), ".env", "untracked", deadline()).unwrap();
+    assert!(
+        ignored.is_none(),
+        "ignored file must not be readable via scope=untracked"
+    );
+
+    let sum = worktree_diff_summary(dir.path(), Some("main"), deadline())
+        .unwrap()
+        .unwrap();
+    let new_file = sum
+        .files
+        .iter()
+        .find(|f| f.path == "brand_new.txt")
+        .unwrap();
+    assert_eq!(new_file.add, 3);
+    assert_eq!(new_file.del, 0);
 }

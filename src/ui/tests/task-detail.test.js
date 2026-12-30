@@ -39,7 +39,7 @@ run([
 run(read('question-card.js'), 'question-card.js');
 run(read('task-detail.js'), 'task-detail.js');
 const T = vm.runInContext(`({ tocDialogHtml, tocActiveKey, taskDetailSub, taskDetailNowText, taskOverviewHtml, taskChangesHtml, taskHistoryHtml,
-  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf, visibleDiffText, renderLiveDiff, taskLiveDiffMetaText, taskLiveDiffHtml })`, ctx);
+  taskDetailKvHtml, taskDetailGroups, taskDetailPickText, tdAnsweredOf, visibleDiffText, renderLiveDiff, taskLiveDiffMetaText, taskLiveDiffHtml, tdDiffMessageText })`, ctx);
 
 const count = (h, needle) => h.split(needle).length - 1;
 const task = {
@@ -316,8 +316,11 @@ test('taskChangesHtml folds the worker diff when a live diff is present, and fal
 
   const liveReason = { status: 'ok', summary: { source: 'none', reason: 'could not read pull request diff: auth failed', files: [] }, open: new Set(), files: new Map(), scopes: new Map() };
   const hReason = T.taskChangesHtml(task, [review], { review, liveDiff: liveReason });
-  assert.ok(hReason.includes('auth failed'));
+  assert.ok(hReason.includes('PR の差分を取得できませんでした: auth failed'));
   assert.ok(hReason.includes('data-td-diff-reload'));
+  assert.equal(T.tdDiffMessageText('the base branch is not in this repository'), 'ベースブランチがこのリポジトリにありません');
+  assert.equal(T.tdDiffMessageText('showing the first 200 of 250 changed files'), '変更ファイル 250件のうち先頭 200件を表示しています');
+  assert.equal(T.tdDiffMessageText('diff truncated at 256 KiB'), 'サイズ上限（256 KiB）を超えたため省略しました');
 });
 
 test('renderLiveDiff treats +++ and --- inside hunks as add/del rather than headers', () => {
