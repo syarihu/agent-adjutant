@@ -53,17 +53,72 @@ fn the_manifest_icons_and_service_worker_carry_no_secret_or_machine_info() {
     let body_text = std::str::from_utf8(body).unwrap();
     assert!(!body_text.contains(TOKEN), "token leaked into manifest");
     let manifest: serde_json::Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(manifest["id"], "/");
     assert_eq!(manifest["name"], "adj");
     assert_eq!(manifest["short_name"], "adj");
     assert_eq!(manifest["start_url"], "/");
     assert_eq!(manifest["scope"], "/");
     assert_eq!(manifest["display"], "standalone");
+    assert_eq!(manifest["background_color"], "#f9f9fc");
+    assert_eq!(manifest["theme_color"], "#f9f9fc");
     let icons = manifest["icons"].as_array().unwrap();
     assert_eq!(icons.len(), 2);
     assert_eq!(icons[0]["src"], "/icons/icon-192.png");
     assert_eq!(icons[0]["sizes"], "192x192");
     assert_eq!(icons[1]["src"], "/icons/icon-512.png");
     assert_eq!(icons[1]["sizes"], "512x512");
+
+    // Dark theme alone returns dark surface colors.
+    let mut out = Vec::new();
+    assert!(
+        serve_pwa_asset(
+            &raw_get("/manifest.webmanifest", vec![("theme", "dark")]),
+            &mut out
+        )
+        .unwrap()
+    );
+    let (_, body) = split_response(&out);
+    let manifest: serde_json::Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(manifest["id"], "/");
+    assert_eq!(manifest["name"], "adj");
+    assert_eq!(manifest["background_color"], "#111318");
+    assert_eq!(manifest["theme_color"], "#111318");
+
+    // Custom app name and dark theme work together.
+    let mut out = Vec::new();
+    assert!(
+        serve_pwa_asset(
+            &raw_get(
+                "/manifest.webmanifest",
+                vec![("name", "Home Mac"), ("theme", "dark")]
+            ),
+            &mut out
+        )
+        .unwrap()
+    );
+    let (_, body) = split_response(&out);
+    let manifest: serde_json::Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(manifest["id"], "/");
+    assert_eq!(manifest["name"], "Home Mac");
+    assert_eq!(manifest["short_name"], "Home Mac");
+    assert_eq!(manifest["background_color"], "#111318");
+    assert_eq!(manifest["theme_color"], "#111318");
+
+    // Light and unexpected theme values fall back to the light surface color.
+    for theme in ["light", "", "DARK", "Dark", "blue", "#000000", "dark "] {
+        let mut out = Vec::new();
+        assert!(
+            serve_pwa_asset(
+                &raw_get("/manifest.webmanifest", vec![("theme", theme)]),
+                &mut out
+            )
+            .unwrap()
+        );
+        let (_, body) = split_response(&out);
+        let manifest: serde_json::Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(manifest["background_color"], "#f9f9fc", "theme={theme:?}");
+        assert_eq!(manifest["theme_color"], "#f9f9fc", "theme={theme:?}");
+    }
 
     // Custom app name via query param is sanitized and escaped.
     let mut out = Vec::new();
@@ -82,6 +137,8 @@ fn the_manifest_icons_and_service_worker_carry_no_secret_or_machine_info() {
     assert_eq!(manifest["name"], "HomeMac \"1\"");
     assert_eq!(manifest["short_name"], "HomeMac \"1\"");
     assert_eq!(manifest["start_url"], "/");
+    assert_eq!(manifest["background_color"], "#f9f9fc");
+    assert_eq!(manifest["theme_color"], "#f9f9fc");
 
     // Blank / control-only name falls back to the fixed default.
     assert_eq!(sanitize_app_name("   \n\t  "), None);
