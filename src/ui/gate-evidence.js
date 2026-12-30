@@ -40,12 +40,13 @@ function gateResolved(files, read) {
    `path:line`), else the first hunk of the diff. At most `max` lines in all, drawn as the diff view draws them (without its
    buttons). With the PR's read-through `read` the reader's annotations are under their lines, anchored in this diff.
    `{ html, annotated }`: whether an annotation was drawn is what the card says in its heading. */
-function gateEvidenceParts(diff, findings, read = null, max = 12) {
+function gateEvidenceParts(diff, findings, read = null, max = 12, opts = {}) {
   const files = gateParsedDiff(diff);
   if (!files.length) return { html: '', annotated: false };
   const named = (findings || []).map(f => String(f?.location ?? '').replace(/:\d+(?:-\d+)?$/, '')).filter(Boolean);
   const picked = files.filter(f => named.some(n => n === f.path || n.endsWith(`/${f.path}`) || f.path.endsWith(`/${n}`)));
   const res = read?.annotations?.length ? gateResolved(files, read) : null;
+  const hlOpts = opts?.hljs ? { hljs: opts.hljs } : {};
   let left = max;
   let annotated = false;
   const html = [];
@@ -55,7 +56,7 @@ function gateEvidenceParts(diff, findings, read = null, max = 12) {
     left -= ks.length;
     const r = res?.files.get(f.path) || null;
     if (r && ks.some(k => r.byLine.has(k))) annotated = true;
-    html.push(`<div class="qc-ev-file"><code class="pr-loc">${esc(f.path)}</code></div>${prDiffExcerptHtml(f, ks, r, read)}`);
+    html.push(`<div class="qc-ev-file"><code class="pr-loc">${esc(f.path)}</code></div>${prDiffExcerptHtml(f, ks, r, read, hlOpts)}`);
   }
   return { html: html.join(''), annotated };
 }

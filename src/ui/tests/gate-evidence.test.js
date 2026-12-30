@@ -7,9 +7,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ctx = vm.createContext({});
-for (const file of ['util.js', 'my-work-seen.js', 'my-work-others.js', 'pr-read.js', 'pr-diff.js', 'gate-evidence.js']) {
+for (const file of ['util.js', 'diff-highlight.js', 'my-work-seen.js', 'my-work-others.js', 'pr-read.js', 'pr-diff.js', 'gate-evidence.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ctx, { filename: file });
 }
+const hljs = require(path.join(__dirname, '..', 'vendor', 'highlight', 'highlight.min.js'));
 const run = code => vm.runInContext(code, ctx);
 
 const gate = (key, since, extra = {}) => ({ kind: 'gate', gate: 'plan', title: `G ${key}`, since, key, ...extra });
@@ -96,4 +97,20 @@ test('two gate diffs shown together are each parsed once, however the redraws al
   // A bounded few: more than that lets the oldest go.
   for (let i = 0; i < 6; i++) parse(`${DIFF}\n# ${i}`);
   assert.notStrictEqual(parse(DIFF), a);
+});
+
+test('gateEvidenceParts highlights excerpts from their whole hunk when opts.hljs is passed', () => {
+  const diff = [
+    'diff --git a/src/c.js b/src/c.js',
+    '--- a/src/c.js',
+    '+++ b/src/c.js',
+    '@@ -1,4 +1,4 @@',
+    ' /* header comment',
+    '    line 2',
+    '    line 3 */',
+    ' const end = 1;',
+    '',
+  ].join('\n');
+  const got = run('gateEvidenceParts')(diff, [{ location: 'src/c.js:2' }], null, 2, { hljs });
+  assert.ok(got.html.includes('is-hl') && got.html.includes('hljs-comment'));
 });

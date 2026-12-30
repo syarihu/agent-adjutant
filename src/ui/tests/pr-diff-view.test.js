@@ -576,6 +576,8 @@ test('the diff is drawn in the dialog of a task\'s AI 下読み as it is in the 
   assert.ok(run('PRD_VIEWS.dialog.ready()'));
 });
 
+const hljs = require(path.join(__dirname, '..', 'vendor', 'highlight', 'highlight.min.js'));
+
 test('saving an edit keeps the head the comment was written on, and gives none to one that had none', async () => {
   const { w, c } = await loaded();
   const OLD = 'b'.repeat(40);
@@ -586,4 +588,97 @@ test('saving an edit keeps the head the comment was written on, and gives none t
   c.prdCommentAct('acme/widget#1', w.read, el('p2'), 'save');
   assert.deepStrictEqual(w.doc.drafts.map(d => [d.body, d.sha]), [['edited', OLD], ['edited', undefined]]);
   assert.strictEqual(w.doc.fromSha, SHA, 'the document says which head the comments were last written on');
+});
+
+test('highlight.js loads on demand and upgrades drawn bodies in place while updating cached bodies', async () => {
+  const { w, c, run } = await loaded();
+  const win = {};
+  let loadCalls = 0;
+  let resolveHl;
+  c.window = win;
+  c.BASE = '/b/my-board';
+  c.loadHighlightJs = base => {
+    loadCalls++;
+    assert.strictEqual(base, '/b/my-board');
+    return new Promise(r => { resolveHl = r; });
+  };
+  c.selectionIntersectsNode = () => false;
+  vm.runInContext(read('diff-highlight.js'), c);
+  // Build real `.prd-l` / `.prd-code` rows on body 0 so in-place patching runs.
+  const rows = [0, 1, 2, 3, 4].map(k => {
+    const code = el({}, { innerHTML: 'plain' });
+    return el({ prdI: String(k) }, { querySelector: s => (s === '.prd-code' ? code : null), code });
+  });
+  // Keep a fake comment/editor node reference to verify it is never replaced or touched.
+  const editorNode = { value: 'typing...', focused: true };
+  w.panel.bodies[0].scrollLeft = 42;
+  w.panel.bodies[0].querySelectorAll = s => (s === '.prd-l[data-prd-i]' ? rows : []);
+  w.panel.bodies[0].editor = editorNode;
+
+  c.prdSync('read');
+  assert.ok(loadCalls >= 1, 'triggered on-demand load for eligible files');
+  assert.ok(!w.panel.bodies[0].innerHTML.includes('is-hl'), 'plain on first draw');
+  assert.strictEqual(run(`prDiff.cache.get('acme/widget#1').bodyHl.has(0)`), false);
+
+  // Library arrives.
+  win.hljs = hljs;
+  resolveHl(hljs);
+  await tick();
+
+  assert.ok(rows[0].classList.contains('is-hl'), 'row 0 upgraded in place');
+  assert.ok(rows[0].code.innerHTML.includes('hljs-'), 'code span contains hljs markup');
+  assert.strictEqual(w.panel.bodies[0].scrollLeft, 42, 'horizontal scroll preserved');
+  assert.strictEqual(w.panel.bodies[0].editor, editorNode, 'editor node untouched');
+  assert.strictEqual(w.panel.bodies[0].dataset.prdHl, String(run(`prDiff.cache.get('acme/widget#1').gen`)));
+  assert.strictEqual(run(`prDiff.cache.get('acme/widget#1').bodyHl.has(0)`), true, 'cache marked highlighted');
+  assert.ok(run(`prDiff.cache.get('acme/widget#1').bodies.get(0)`).includes('is-hl'), 'cached body is highlighted so reopen is not plain');
+});
+
+test('an active selection defers highlight upgrade until selectionchange', async () => {
+  const { w, c, run } = await loaded();
+  const win = {};
+  let resolveHl;
+  let selected = true;
+  const listeners = new Map();
+  c.window = win;
+  c.document = {
+    getElementById: id => w.byId?.[id] || null,
+    addEventListener: (t, fn) => listeners.set(t, fn),
+    removeEventListener: t => listeners.delete(t),
+  };
+  c.loadHighlightJs = () => new Promise(r => { resolveHl = r; });
+  c.selectionIntersectsNode = node => selected && node === w.panel.bodies[0];
+  vm.runInContext(read('diff-highlight.js'), c);
+  const rows = [0, 1, 2, 3, 4].map(k => {
+    const code = el({}, { innerHTML: 'plain' });
+    return el({ prdI: String(k) }, { querySelector: s => (s === '.prd-code' ? code : null), code });
+  });
+  w.panel.bodies[0].querySelectorAll = s => (s === '.prd-l[data-prd-i]' ? rows : []);
+
+  c.prdSync('read');
+  win.hljs = hljs;
+  resolveHl(hljs);
+  await tick();
+
+  assert.strictEqual(rows[0].classList.contains('is-hl'), false, 'deferred while selected');
+  assert.ok(listeners.has('selectionchange'));
+
+  selected = false;
+  listeners.get('selectionchange')();
+  assert.strictEqual(rows[0].classList.contains('is-hl'), true, 'upgraded once selection collapsed');
+  assert.ok(!listeners.has('selectionchange'), 'listener removed after flushing');
+});
+
+test('highlight.js is not loaded when a diff only contains unknown-language files', async () => {
+  const { w, c, run } = world();
+  const txtDiff = ['diff --git a/notes.txt b/notes.txt', '--- a/notes.txt', '+++ b/notes.txt', '@@ -1 +1 @@', '-a', '+b', ''].join('\n');
+  let loadCalls = 0;
+  c.window = {};
+  c.loadHighlightJs = () => { loadCalls++; return Promise.resolve(null); };
+  vm.runInContext(read('diff-highlight.js'), c);
+  c.prDiffEnsure(rec(), w.read);
+  w.pending[0].resolve({ id: 'acme/widget#1', sha: SHA, bytes: txtDiff.length, diff: txtDiff });
+  await tick();
+  c.prdSync('read');
+  assert.strictEqual(loadCalls, 0);
 });
