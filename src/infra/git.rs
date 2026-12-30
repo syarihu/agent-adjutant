@@ -371,21 +371,38 @@ fn run(
         }
         cmd
     };
+    let spawn_git = |bin: &Path| {
+        crate::infra::process::retry_busy_until(deadline, None, || build_cmd(bin).spawn())
+    };
     let (git_bin, from_shim) = resolve_git_binary(args, looking, deadline);
-    let mut child = match build_cmd(&git_bin).spawn() {
+    let mut child = match spawn_git(&git_bin) {
         Ok(child) => child,
-        Err(e)
+        Err(crate::infra::process::BusyOutcome::Io(e))
             if e.kind() == std::io::ErrorKind::NotFound
                 && git_bin != Path::new("git")
                 && !crate::infra::shell::is_executable_file(&git_bin) =>
         {
             invalidate_git_binary(&git_bin, from_shim);
             let (retry_bin, _) = resolve_git_binary(args, looking, deadline);
-            build_cmd(&retry_bin)
-                .spawn()
-                .map_err(|e| format!("cannot run git: {e}"))?
+            spawn_git(&retry_bin).map_err(|err| match err {
+                crate::infra::process::BusyOutcome::Io(e) => format!("cannot run git: {e}"),
+                crate::infra::process::BusyOutcome::Timeout => {
+                    "git did not answer in time".to_string()
+                }
+                crate::infra::process::BusyOutcome::Cancelled => {
+                    "cannot run git: cancelled".to_string()
+                }
+            })?
         }
-        Err(e) => return Err(format!("cannot run git: {e}")),
+        Err(crate::infra::process::BusyOutcome::Io(e)) => {
+            return Err(format!("cannot run git: {e}"));
+        }
+        Err(crate::infra::process::BusyOutcome::Timeout) => {
+            return Err("git did not answer in time".to_string());
+        }
+        Err(crate::infra::process::BusyOutcome::Cancelled) => {
+            return Err("cannot run git: cancelled".to_string());
+        }
     };
     // Dropping a `Child` neither kills nor waits, so a return from here with git still running
     // would leave it behind unreaped; every way out before the wait below ends it first.

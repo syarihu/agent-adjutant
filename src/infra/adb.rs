@@ -186,19 +186,34 @@ struct AdbOutput {
     stderr: String,
 }
 
+fn spawn_adb_with<T>(
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+    attempt: impl FnMut() -> std::io::Result<T>,
+) -> Result<T, AdbError> {
+    crate::infra::process::retry_busy_until(Some(deadline), cancel, attempt).map_err(
+        |err| match err {
+            crate::infra::process::BusyOutcome::Io(_) => AdbError::Spawn,
+            crate::infra::process::BusyOutcome::Cancelled => AdbError::Cancelled,
+            crate::infra::process::BusyOutcome::Timeout => AdbError::Timeout,
+        },
+    )
+}
+
 fn run_adb_raw(
     adb: &Path,
     args: &[&str],
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<AdbOutput, AdbError> {
-    let mut child = Command::new(adb)
+    let deadline = Instant::now() + timeout;
+    let mut command = Command::new(adb);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| AdbError::Spawn)?;
+        .stderr(Stdio::piped());
+    let mut child = spawn_adb_with(deadline, cancel, || command.spawn())?;
 
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
@@ -223,7 +238,6 @@ fn run_adb_raw(
         let _ = stderr_tx.send(buf);
     });
 
-    let deadline = Instant::now() + timeout;
     let status = loop {
         if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
             let _ = child.kill();
@@ -854,5 +868,61 @@ UsbFfs tcp:8080 tcp:3000
         );
         let recorded = std::fs::read_to_string(&log).unwrap();
         assert!(!recorded.contains("reverse --remove"));
+    }
+
+    #[test]
+    fn spawn_adb_with_retries_only_executable_file_busy_within_deadline_and_cancel() {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut calls = 0;
+        let ok = spawn_adb_with(deadline, None, || {
+            calls += 1;
+            if calls < 3 {
+                Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+            } else {
+                Ok("started")
+            }
+        });
+        assert_eq!(ok, Ok("started"));
+        assert_eq!(calls, 3);
+
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::PermissionDenied,
+        ] {
+            let mut calls = 0;
+            let err = spawn_adb_with::<()>(deadline, None, || {
+                calls += 1;
+                Err(std::io::Error::from(kind))
+            });
+            assert_eq!(err, Err(AdbError::Spawn));
+            assert_eq!(calls, 1);
+        }
+
+        let cancel = AtomicBool::new(false);
+        let mut calls = 0;
+        let err = spawn_adb_with::<()>(deadline, Some(&cancel), || {
+            calls += 1;
+            cancel.store(true, Ordering::SeqCst);
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        });
+        assert_eq!(err, Err(AdbError::Cancelled));
+        assert_eq!(calls, 1);
+
+        let expired = Instant::now();
+        let mut calls = 0;
+        let err = spawn_adb_with::<()>(expired, None, || {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        });
+        assert_eq!(err, Err(AdbError::Timeout));
+        assert_eq!(calls, 1);
+
+        let mut calls = 0;
+        let err = spawn_adb_with::<()>(deadline, None, || {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::ExecutableFileBusy))
+        });
+        assert_eq!(err, Err(AdbError::Spawn));
+        assert_eq!(calls, crate::infra::process::BUSY_TRIES);
     }
 }
