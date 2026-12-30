@@ -178,15 +178,26 @@ const ICON_192_PNG: &[u8] = include_bytes!("../../ui/icons/icon-192.png");
 const ICON_512_PNG: &[u8] = include_bytes!("../../ui/icons/icon-512.png");
 const SW_JS: &str = include_str!("../../ui/pwa/sw.js");
 
-fn manifest_json(name: &str) -> String {
+const LIGHT_SURFACE_COLOR: &str = "#f9f9fc";
+const DARK_SURFACE_COLOR: &str = "#111318";
+
+fn manifest_surface_color(theme: Option<&str>) -> &'static str {
+    match theme {
+        Some("dark") => DARK_SURFACE_COLOR,
+        _ => LIGHT_SURFACE_COLOR,
+    }
+}
+
+fn manifest_json(name: &str, surface_color: &str) -> String {
     serde_json::json!({
+        "id": "/",
         "name": name,
         "short_name": name,
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#f9f9fc",
-        "theme_color": "#f9f9fc",
+        "background_color": surface_color,
+        "theme_color": surface_color,
         "icons": [
             {
                 "src": "/icons/icon-192.png",
@@ -239,7 +250,8 @@ pub(super) fn serve_pwa_asset(
                 .param("name")
                 .and_then(sanitize_app_name)
                 .unwrap_or_else(|| crate::board::DEFAULT_APP_NAME.to_string());
-            let body = manifest_json(&name);
+            let surface_color = manifest_surface_color(req.param("theme"));
+            let body = manifest_json(&name, surface_color);
             crate::infra::http::respond(
                 out,
                 200,

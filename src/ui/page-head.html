@@ -20,6 +20,7 @@ try {
   try { saved = JSON.parse(localStorage.getItem('adj-board-split')); } catch {}
   const theme = saved?.theme;
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  const isDark = theme === 'dark' || (theme !== 'light' && typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches);
   let appName = cleanName(saved?.appName);
   const fromUrl = saved?.appNameSource === 'url';
   if (!appName || fromUrl) {
@@ -30,8 +31,11 @@ try {
     if (urlName) appName = urlName;
   }
   const manifest = document.getElementById('app-manifest');
-  if (manifest && appName && appName !== 'adj') {
-    manifest.setAttribute('href', `/manifest.webmanifest?name=${encodeURIComponent(appName)}`);
+  if (manifest) {
+    const params = [];
+    if (appName && appName !== 'adj') params.push(`name=${encodeURIComponent(appName)}`);
+    if (isDark) params.push('theme=dark');
+    if (params.length) manifest.setAttribute('href', `/manifest.webmanifest?${params.join('&')}`);
   }
 } catch {}
 </script>

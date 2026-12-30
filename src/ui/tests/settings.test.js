@@ -197,13 +197,14 @@ test('cleanAppName trims, removes control chars, caps at 64 chars, and rejects b
 test('the head script applies the saved theme and app name from the same key core.js writes', () => {
   const storageKey = cut(core, /^const PREF_KEY = .*$/m).match(/'([^']+)'/)[1];
   const script = read('page-head.html').match(/<script>([\s\S]*?)<\/script>/)[1];
-  const apply = (stored, location = { hash: '', search: '' }) => {
+  const apply = (stored, location = { hash: '', search: '' }, osDark = false) => {
     const dataset = {};
     let manifestHref = '/manifest.webmanifest';
     const manifest = { setAttribute(k, v) { if (k === 'href') manifestHref = v; } };
     vm.runInContext(script, vm.createContext({
       location,
       URLSearchParams,
+      matchMedia: q => ({ matches: q === '(prefers-color-scheme: dark)' && osDark }),
       localStorage: { getItem: k => (k === storageKey ? stored : null) },
       document: { documentElement: { dataset }, getElementById: id => (id === 'app-manifest' ? manifest : null) },
     }));
@@ -211,11 +212,27 @@ test('the head script applies the saved theme and app name from the same key cor
   };
   assert.deepStrictEqual(apply('{"theme":"dark","appName":"Home Mac"}'), {
     theme: 'dark',
-    manifestHref: '/manifest.webmanifest?name=Home%20Mac',
+    manifestHref: '/manifest.webmanifest?name=Home%20Mac&theme=dark',
   });
-  assert.deepStrictEqual(apply('{"theme":"light","appName":"adj"}'), {
+  assert.deepStrictEqual(apply('{"theme":"dark"}'), {
+    theme: 'dark',
+    manifestHref: '/manifest.webmanifest?theme=dark',
+  });
+  assert.deepStrictEqual(apply('{"theme":"light","appName":"adj"}', undefined, true), {
     theme: 'light',
     manifestHref: '/manifest.webmanifest',
+  });
+  assert.deepStrictEqual(apply('{}', undefined, true), {
+    theme: undefined,
+    manifestHref: '/manifest.webmanifest?theme=dark',
+  });
+  assert.deepStrictEqual(apply('{"appName":"Home Mac"}', undefined, true), {
+    theme: undefined,
+    manifestHref: '/manifest.webmanifest?name=Home%20Mac&theme=dark',
+  });
+  assert.deepStrictEqual(apply('{"theme":"blue"}', undefined, true), {
+    theme: undefined,
+    manifestHref: '/manifest.webmanifest?theme=dark',
   });
   // URL-received name (with appNameSource: 'url') is replaced by a new URL name before first paint.
   assert.deepStrictEqual(
@@ -240,6 +257,72 @@ test('the head script applies the saved theme and app name from the same key cor
   for (const stored of [null, '{}', '{"theme":"blue"}', '{"appName":"   "}', 'not json', 'null']) {
     assert.deepStrictEqual(apply(stored), { theme: undefined, manifestHref: '/manifest.webmanifest' });
   }
+});
+
+test('applyTheme and system color scheme changes keep the manifest link in sync with prefs', () => {
+  const dataset = {};
+  let manifestHref = '/manifest.webmanifest';
+  let osChangeListener = null;
+  const media = {
+    matches: false,
+    addEventListener(type, fn) { if (type === 'change') osChangeListener = fn; },
+  };
+  const prefs = {};
+  const ctx = {
+    prefs,
+    matchMedia: q => (q === '(prefers-color-scheme: dark)' ? media : { matches: false }),
+    document: {
+      documentElement: { dataset },
+      getElementById: id => (id === 'app-manifest' ? { setAttribute(k, v) { if (k === 'href') manifestHref = v; } } : null),
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    cut(core, /^const MAX_APP_NAME_CHARS = .*$/m),
+    cut(core, /^const cleanAppName = [\s\S]*?^};/m),
+    cut(core, /^const colorSchemeMedia = .*$/m),
+    cut(core, /^const isEffectiveDarkTheme = .*$/m),
+    cut(core, /^function applyTheme\(\) \{[\s\S]*?^\}/m),
+    cut(core, /^if \(colorSchemeMedia\?\.addEventListener\)[\s\S]*?^\}\);/m),
+    cut(core, /^function applyAppName\(\) \{[\s\S]*?^\}/m),
+  ].join('\n'), ctx);
+
+  // Following system: OS dark -> ?theme=dark
+  media.matches = true;
+  osChangeListener();
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?theme=dark');
+
+  // With custom app name + OS dark
+  prefs.appName = 'Home Mac';
+  ctx.applyAppName();
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?name=Home%20Mac&theme=dark');
+
+  // Explicit light overrides OS dark
+  prefs.theme = 'light';
+  ctx.applyTheme();
+  assert.strictEqual(dataset.theme, 'light');
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?name=Home%20Mac');
+
+  // OS changes while light is chosen keep light manifest
+  media.matches = false;
+  osChangeListener();
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?name=Home%20Mac');
+  media.matches = true;
+  osChangeListener();
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?name=Home%20Mac');
+
+  // Explicit dark overrides OS light
+  media.matches = false;
+  prefs.theme = 'dark';
+  ctx.applyTheme();
+  assert.strictEqual(dataset.theme, 'dark');
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?name=Home%20Mac&theme=dark');
+
+  // Back to system with OS light clears theme param
+  delete prefs.theme;
+  ctx.applyTheme();
+  assert.strictEqual(dataset.theme, undefined);
+  assert.strictEqual(manifestHref, '/manifest.webmanifest?name=Home%20Mac');
 });
 
 test('editing or clearing the app name in settings clears appNameSource; opening settings without editing keeps it', () => {

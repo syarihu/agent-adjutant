@@ -280,10 +280,16 @@ prefs.boardListCols = cleanListCols(prefs.boardListCols);
 // paint from the same storage key.
 const cleanTheme = v => v === 'light' || v === 'dark' ? v : undefined;
 if (cleanTheme(prefs.theme) === undefined) delete prefs.theme;
+const colorSchemeMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+const isEffectiveDarkTheme = () => prefs.theme === 'dark' || (prefs.theme !== 'light' && !!colorSchemeMedia?.matches);
 function applyTheme() {
   const root = document.documentElement;
   if (prefs.theme) root.dataset.theme = prefs.theme; else delete root.dataset.theme;
+  applyAppName();
 }
+if (colorSchemeMedia?.addEventListener) colorSchemeMedia.addEventListener('change', () => {
+  if (!prefs.theme) applyAppName();
+});
 const cleanAppNameSource = v => v === 'url' ? 'url' : undefined;
 if (cleanAppName(prefs.appName) === undefined) {
   delete prefs.appName;
@@ -296,7 +302,10 @@ function applyAppName() {
   const manifest = document.getElementById('app-manifest');
   if (!manifest) return;
   const name = cleanAppName(prefs.appName);
-  manifest.setAttribute('href', name && name !== 'adj' ? `/manifest.webmanifest?name=${encodeURIComponent(name)}` : '/manifest.webmanifest');
+  const params = [];
+  if (name && name !== 'adj') params.push(`name=${encodeURIComponent(name)}`);
+  if (isEffectiveDarkTheme()) params.push('theme=dark');
+  manifest.setAttribute('href', params.length ? `/manifest.webmanifest?${params.join('&')}` : '/manifest.webmanifest');
 }
 function adoptUrlAppName(name) {
   const cleaned = cleanAppName(name);
