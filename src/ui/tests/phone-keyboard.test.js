@@ -137,6 +137,8 @@ test('terminal host elements have tabindex="-1" so coarse-pointer focus can land
   const body = readUi('page-body.html');
   assert.match(body, /<div class="tp-term-host" id="tp-term-host" tabindex="-1"><\/div>/);
   assert.match(body, /<div class="tp-term-host" id="wk-term-host" tabindex="-1"><\/div>/);
+  assert.match(body, /<div class="tp-term-ph" id="tp-term-ph" tabindex="-1" hidden><\/div>/);
+  assert.match(body, /<div class="tp-term-ph" id="wk-term-ph" tabindex="-1"><\/div>/);
 });
 
 test('pcMountOrUpdate focuses .pc-list instead of .pc-input on coarse pointers', () => {
@@ -244,12 +246,31 @@ test('workTermMayTakeFocus and workChooseRow do not focus or queue late focus on
       selectWorkRow() {},
       isCoarsePointer: () => true,
       document: { querySelector: sel => (chatOpen && sel === '#wk-term-chat .pc' ? {} : null) },
-      wk: id => (id === 'wk-term-host' ? { focus: opts => focused.push(['host', opts]) } : null),
+      wk: id => (id === 'wk-term-host' ? { focus: opts => focused.push(['host', opts]) } : id === 'wk-term-ph' ? { hidden: true } : null),
     });
     vm.runInContext(choose, cChoose);
     cChoose.workChooseRow({ board: 'b', s: { id: 's1' } });
     assert.strictEqual(workTerm.focusFor, null);
     assert.deepStrictEqual(JSON.parse(JSON.stringify(focused)), chatOpen ? [] : [['host', { preventScroll: true }]]);
+  }
+
+  // When the placeholder covers the terminal host, focus lands on a visible placeholder control (or the placeholder itself).
+  for (const hasBtn of [true, false]) {
+    const focused = [];
+    const btn = { focus: opts => focused.push(['ph-btn', opts]) };
+    const ph = { hidden: false, querySelector: sel => (hasBtn && sel === 'button:not(:disabled)' ? btn : null), focus: opts => focused.push(['ph', opts]) };
+    const workTerm = { taskId: null, term: null, ended: null, focusFor: 'b/s1' };
+    const cChoose = vm.createContext({
+      workTerm,
+      selectWorkRow() {},
+      isCoarsePointer: () => true,
+      document: { querySelector: () => null },
+      wk: id => (id === 'wk-term-ph' ? ph : id === 'wk-term-host' ? { focus: opts => focused.push(['host', opts]) } : null),
+    });
+    vm.runInContext(choose, cChoose);
+    cChoose.workChooseRow({ board: 'b', s: { id: 's1' } });
+    assert.strictEqual(workTerm.focusFor, null);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(focused)), [[hasBtn ? 'ph-btn' : 'ph', { preventScroll: true }]]);
   }
 });
 
@@ -257,5 +278,5 @@ test('drawTaskPanelNow reveal branch and workTermAskClick check action avoid foc
   const panelSrc = readUi('task-panel.js');
   assert.match(panelSrc, /if \(reveal && panelTerm\.term\) \{[\s\S]*?if \(isCoarsePointer\(\)\) tp\('tp-term-host'\)\?\.focus\(\{ preventScroll: true \}\);\s*else panelTerm\.term\.focus\(\);/);
   const viewSrc = readUi('work-term-view.js');
-  assert.match(viewSrc, /if \(b\.dataset\.wkAskAct === 'check'\) \{[\s\S]*?return isCoarsePointer\(\) \? wk\('wk-term-host'\)\?\.focus\(\{ preventScroll: true \}\) : workTerm\.term\?\.focus\(\);/);
+  assert.match(viewSrc, /if \(b\.dataset\.wkAskAct === 'check'\) \{[\s\S]*?if \(!isCoarsePointer\(\)\) return workTerm\.term\?\.focus\(\);[\s\S]*?wk\('wk-term-ph'\)/);
 });

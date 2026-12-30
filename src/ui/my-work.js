@@ -784,7 +784,11 @@ function workChooseRow(r) {
   if (!r.s?.id) return;
   if (typeof isCoarsePointer === 'function' && isCoarsePointer()) {
     workTerm.focusFor = null;
-    if (!document.querySelector?.('#wk-term-chat .pc')) wk('wk-term-host')?.focus?.({ preventScroll: true });
+    if (!document.querySelector?.('#wk-term-chat .pc')) {
+      const ph = wk('wk-term-ph');
+      const target = ph && !ph.hidden ? (ph.querySelector?.('button:not(:disabled)') || ph) : wk('wk-term-host');
+      target?.focus?.({ preventScroll: true });
+    }
     return;
   }
   const subject = `${r.board}/${r.s.id}`;
