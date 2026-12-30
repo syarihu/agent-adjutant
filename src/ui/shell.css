@@ -457,13 +457,53 @@ body.panel-pop #task-panel {
   .rail-btn .rail-pill { width: 34px; height: 24px; font-size: 20px; }
   .rail-btn .rail-badge { top: 0; right: 2px; font-size: 9px; padding: 0 4px; }
   .rail-btn .ov-stale-dot { top: 1px; left: 4px; }
-  /* Work and TODO show one pane at a time: list first, then the selected item with a way back. */
-  body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #side-list {
+  /* Work and TODO show one pane at a time: list first, then the selected item with a way back.
+     The macOS app keeps the display:none swap; browsers layer both panes so they can slide (transform/opacity only). */
+  :root[data-shell="app"] body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #side-list {
     display: flex; grid-column: 1; grid-row: 1; width: auto; height: auto; min-height: 0; border-right: 0; border-bottom: 0;
   }
-  body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #app-main { display: none; }
-  body:is(.view-work, .view-todo).narrow-detail #side-list { display: none; }
-  body:is(.view-work, .view-todo).narrow-detail #app-main { grid-column: 1; grid-row: 1; min-height: 0; }
+  :root[data-shell="app"] body:is(.view-work, .view-todo):not(.narrow-detail):not(.empty-guide-on) #app-main { display: none; }
+  :root[data-shell="app"] body:is(.view-work, .view-todo).narrow-detail #side-list { display: none; }
+  :root[data-shell="app"] body:is(.view-work, .view-todo).narrow-detail #app-main { grid-column: 1; grid-row: 1; min-height: 0; }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
+    --narrow-slide-dur: 280ms;
+    --narrow-slide-ease: cubic-bezier(0.2, 0, 0, 1);
+    --narrow-detail-shadow: -6px 0 24px rgba(0, 0, 0, 0.16);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) #side-list,
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) #app-main {
+    grid-column: 1; grid-row: 1; width: auto; height: auto; min-height: 0; min-width: 0; border-right: 0; border-bottom: 0;
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) #side-list {
+    display: flex; z-index: 1; transform: translate3d(0, 0, 0);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) #side-list::after {
+    content: ''; position: absolute; inset: 0; z-index: 10; background: #000;
+    opacity: var(--narrow-scrim, 0); pointer-events: none;
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) #app-main {
+    display: flex; z-index: 2; background: var(--md-sys-color-surface);
+    transform: translate3d(100%, 0, 0); visibility: hidden; pointer-events: none;
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-detail:not(.empty-guide-on):not(.single-board) #side-list {
+    transform: translate3d(-26%, 0, 0);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-detail:not(.empty-guide-on):not(.single-board) #side-list::after {
+    opacity: var(--narrow-scrim, 0.16);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-detail:not(.empty-guide-on):not(.single-board) #app-main {
+    transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; box-shadow: var(--narrow-detail-shadow);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo):is(.narrow-sliding, .narrow-dragging):not(.empty-guide-on):not(.single-board) #app-main {
+    visibility: visible; pointer-events: auto; box-shadow: var(--narrow-detail-shadow);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list,
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #app-main {
+    transition: transform var(--narrow-slide-dur) var(--narrow-slide-ease);
+  }
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list::after {
+    transition: opacity var(--narrow-slide-dur) var(--narrow-slide-ease);
+  }
   body.empty-guide-on #app-main { display: flex !important; grid-column: 1; grid-row: 1; min-height: 0; }
   /* Other views (工程 / 見張り) keep the list above the main view, over the bottom rail. */
   body:not(.view-work):not(.view-todo) { grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -473,6 +513,23 @@ body.panel-pop #task-panel {
   body:not(.view-work):not(.view-todo) #app-main { grid-column: 1; grid-row: 2; min-height: 0; }
   body:not(.view-work):not(.view-todo) #nav-rail { grid-column: 1; grid-row: 3; }
   #list-resize { display: none; }
+}
+@media (max-width: 720px) and (prefers-color-scheme: dark) {
+  :root:not([data-shell="app"]):where(:not([data-theme="light"])) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
+    --narrow-detail-shadow: -8px 0 28px rgba(0, 0, 0, 0.50);
+  }
+}
+@media (max-width: 720px) {
+  :root:not([data-shell="app"])[data-theme="dark"] body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
+    --narrow-detail-shadow: -8px 0 28px rgba(0, 0, 0, 0.50);
+  }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: reduce) {
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list,
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #app-main,
+  :root:not([data-shell="app"]) body:is(.view-work, .view-todo).narrow-sliding:not(.empty-guide-on):not(.single-board) #side-list::after {
+    transition: none !important;
+  }
 }
 
 .single-board .rail-boards-label, .single-board #board-rows { display: none; }

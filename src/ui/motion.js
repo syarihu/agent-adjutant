@@ -229,3 +229,210 @@ function motionCelebrate(rect, delay = 0) {
   });
   setTimeout(() => box.remove(), delay + 900);
 }
+
+/* ── Phone-width list/detail slide transitions (shell.css) ───────────────────────────────────────────────────────────────────────
+   Drives #side-list and #app-main via transform and --narrow-scrim opacity only, so list scroll position, input drafts and open
+   terminals survive the movement. `narrowSlideSetProgress(p)` and `narrowSlideFinish(detail)` let a drag gesture drive the same
+   panes and hand them back to finish animating. Nothing touches the DOM at load time. */
+const NARROW_SLIDE_MS = 280;
+const NARROW_SLIDE_PARALLAX = 26;
+const NARROW_SLIDE_SCRIM = 0.16;
+const narrowSlideState = { key: null, detail: false, active: false, holdEmpty: false, timer: 0, onEnd: null, resizePending: false };
+
+function narrowSlideEnabled() {
+  return typeof document !== 'undefined' && document.documentElement?.dataset?.shell !== 'app';
+}
+
+function narrowSlideCalm() {
+  if (!narrowSlideEnabled()) return true;
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function narrowSlideElements() {
+  if (typeof document === 'undefined') return { sideList: null, appMain: null };
+  return {
+    sideList: document.getElementById('side-list'),
+    appMain: document.getElementById('app-main'),
+  };
+}
+
+function narrowSlideClearInline(sideList, appMain) {
+  if (sideList) {
+    sideList.style.transform = '';
+    sideList.style.removeProperty('--narrow-scrim');
+  }
+  if (appMain) appMain.style.transform = '';
+}
+
+function narrowSlideSetInert(sideList, appMain, detail, active) {
+  if (!active) {
+    sideList?.removeAttribute('inert');
+    sideList?.removeAttribute('aria-hidden');
+    appMain?.removeAttribute('inert');
+    appMain?.removeAttribute('aria-hidden');
+    return;
+  }
+  if (detail) {
+    sideList?.setAttribute('inert', '');
+    sideList?.setAttribute('aria-hidden', 'true');
+    appMain?.removeAttribute('inert');
+    appMain?.removeAttribute('aria-hidden');
+  } else {
+    appMain?.setAttribute('inert', '');
+    appMain?.setAttribute('aria-hidden', 'true');
+    sideList?.removeAttribute('inert');
+    sideList?.removeAttribute('aria-hidden');
+  }
+}
+
+function narrowSlideCancelTimer(appMain) {
+  if (narrowSlideState.timer) {
+    clearTimeout(narrowSlideState.timer);
+    narrowSlideState.timer = 0;
+  }
+  if (narrowSlideState.onEnd && appMain) {
+    appMain.removeEventListener('transitionend', narrowSlideState.onEnd);
+  }
+  narrowSlideState.onEnd = null;
+}
+
+function narrowSlideHoldingEmpty() {
+  return !!narrowSlideState.holdEmpty;
+}
+
+function narrowSlideBeginClosing(key) {
+  if (!narrowSlideState.active || narrowSlideCalm()) return false;
+  if (!key || !key.startsWith('work:')) return false;
+  if (narrowSlideState.key !== key || !narrowSlideState.detail) return false;
+  narrowSlideState.holdEmpty = true;
+  return true;
+}
+
+function narrowSlideFlushEmpty() {
+  if (!narrowSlideState.holdEmpty) return;
+  narrowSlideState.holdEmpty = false;
+  if (typeof nav !== 'undefined' && !nav.task && typeof renderWorkTerm === 'function') {
+    renderWorkTerm();
+  }
+}
+
+function narrowSlideClear() {
+  const { sideList, appMain } = narrowSlideElements();
+  narrowSlideCancelTimer(appMain);
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.remove('narrow-sliding', 'narrow-dragging');
+  }
+  narrowSlideClearInline(sideList, appMain);
+  narrowSlideFlushEmpty();
+}
+
+function narrowSlideMarkResize() {
+  narrowSlideState.resizePending = true;
+}
+
+function narrowSlideFlushResize(detail) {
+  if (!detail || !narrowSlideState.resizePending) return;
+  narrowSlideState.resizePending = false;
+  if (typeof workTerm === 'undefined' || !workTerm?.term || workTerm.ended != null) return;
+  const host = typeof document !== 'undefined' ? document.getElementById('wk-term-host') : null;
+  if (!host || host.hasAttribute('inert') || host.closest?.('[inert]')) return;
+  workTerm.term.fit?.();
+}
+
+/* Position both panes for a drag progress p in [0, 1] (0 = list shown, 1 = detail shown). */
+function narrowSlideSetProgress(p) {
+  if (!narrowSlideEnabled() || !narrowSlideState.active) return;
+  const { sideList, appMain } = narrowSlideElements();
+  if (!sideList || !appMain || !document.body) return;
+  const clamped = Math.max(0, Math.min(1, Number(p) || 0));
+  narrowSlideCancelTimer(appMain);
+  document.body.classList.remove('narrow-sliding');
+  document.body.classList.add('narrow-dragging');
+  appMain.style.transform = `translate3d(${((1 - clamped) * 100).toFixed(2)}%, 0, 0)`;
+  sideList.style.transform = `translate3d(${(-NARROW_SLIDE_PARALLAX * clamped).toFixed(2)}%, 0, 0)`;
+  sideList.style.setProperty('--narrow-scrim', (NARROW_SLIDE_SCRIM * clamped).toFixed(3));
+}
+
+function narrowSlideAnimate(detail, { fromDrag = false } = {}) {
+  const { sideList, appMain } = narrowSlideElements();
+  const body = typeof document !== 'undefined' ? document.body : null;
+  if (!body) return;
+  if (!sideList || !appMain || narrowSlideCalm()) {
+    narrowSlideClear();
+    body.classList.toggle('narrow-detail', detail);
+    narrowSlideSetInert(sideList, appMain, detail, true);
+    narrowSlideFlushResize(detail);
+    return;
+  }
+  narrowSlideCancelTimer(appMain);
+  narrowSlideSetInert(sideList, appMain, detail, true);
+  body.classList.add('narrow-sliding');
+  if (fromDrag) {
+    void appMain.offsetWidth;
+    body.classList.remove('narrow-dragging');
+    narrowSlideClearInline(sideList, appMain);
+    body.classList.toggle('narrow-detail', detail);
+  } else {
+    body.classList.remove('narrow-dragging');
+    void appMain.offsetWidth;
+    body.classList.toggle('narrow-detail', detail);
+  }
+  const finish = () => {
+    narrowSlideCancelTimer(appMain);
+    body.classList.remove('narrow-sliding', 'narrow-dragging');
+    narrowSlideClearInline(sideList, appMain);
+    narrowSlideFlushEmpty();
+    narrowSlideFlushResize(narrowSlideState.detail);
+  };
+  const onEnd = e => {
+    if (e.target === appMain && e.propertyName === 'transform') finish();
+  };
+  narrowSlideState.onEnd = onEnd;
+  appMain.addEventListener('transitionend', onEnd);
+  narrowSlideState.timer = setTimeout(finish, NARROW_SLIDE_MS + 60);
+}
+
+/* Hand back from a drag gesture to animate to `detail` (true = detail open, false = back to list). */
+function narrowSlideFinish(detail) {
+  if (!narrowSlideEnabled() || !narrowSlideState.active) {
+    narrowSlideClear();
+    return;
+  }
+  const next = !!detail;
+  narrowSlideState.detail = next;
+  narrowSlideAnimate(next, { fromDrag: true });
+}
+
+function narrowSlideSync(key, detail, { narrow = false, enabled = narrowSlideEnabled(), fromDrag = false } = {}) {
+  const { sideList, appMain } = narrowSlideElements();
+  const body = typeof document !== 'undefined' ? document.body : null;
+  if (!body) return;
+  const nextDetail = !!detail;
+  const active = !!(narrow && enabled && key);
+  narrowSlideState.active = active;
+  if (!active) {
+    narrowSlideClear();
+    body.classList.toggle('narrow-detail', !!(narrow && nextDetail));
+    narrowSlideSetInert(sideList, appMain, false, false);
+    narrowSlideState.key = key;
+    narrowSlideState.detail = nextDetail;
+    narrowSlideState.resizePending = false;
+    return;
+  }
+  const prevKey = narrowSlideState.key;
+  const prevDetail = narrowSlideState.detail;
+  narrowSlideState.key = key;
+  narrowSlideState.detail = nextDetail;
+  if (nextDetail) narrowSlideState.holdEmpty = false;
+  if (prevKey !== null && prevKey === key && prevDetail !== nextDetail) {
+    narrowSlideAnimate(nextDetail, { fromDrag: fromDrag || body.classList.contains('narrow-dragging') });
+  } else if (prevKey !== key || fromDrag) {
+    narrowSlideClear();
+    body.classList.toggle('narrow-detail', nextDetail);
+    narrowSlideSetInert(sideList, appMain, nextDetail, true);
+    narrowSlideFlushResize(nextDetail);
+  } else if (!body.classList.contains('narrow-dragging')) {
+    body.classList.toggle('narrow-detail', nextDetail);
+    narrowSlideSetInert(sideList, appMain, nextDetail, true);
+  }
+}

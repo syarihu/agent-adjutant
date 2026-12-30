@@ -332,6 +332,9 @@ function go(patch = {}, { replace = false } = {}) {
   if (pendingOwnRead && pendingOwnRead !== `${nav.board}/${nav.task}`) pendingOwnRead = null;
   const boardChanged = nav.board !== prev.board;
   backToWorkList(prev);
+  if (prev.view === 'work' && nav.view === 'work' && prev.list === nav.list && !!prev.task && !nav.task && typeof narrowSlideBeginClosing === 'function') {
+    narrowSlideBeginClosing(`${nav.view}:${nav.list}`);
+  }
   if (boardChanged) switchBoard(); else leaveWork(prev);
   const url = urlOf();
   const fromList = prev.view === 'work' && nav.view === 'work' && prev.list === nav.list && !prev.task && !!nav.task;
@@ -469,6 +472,9 @@ window.addEventListener('popstate', e => {
   if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
   else if (nav.view === 'todo' && typeof todo !== 'undefined') todo.narrowOpen = !!e.state?.adjTodoDetail && !!todo.sel;
   backToWorkList(prev);
+  if (prev.view === 'work' && nav.view === 'work' && prev.list === nav.list && !!prev.task && !nav.task && typeof narrowSlideBeginClosing === 'function') {
+    narrowSlideBeginClosing(`${nav.view}:${nav.list}`);
+  }
   if (boardChanged) switchBoard(); else leaveWork(prev);
   applyNav(boardChanged, onlyPanelMoved(prev));
   syncNarrowPane();
