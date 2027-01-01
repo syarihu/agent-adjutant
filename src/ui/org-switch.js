@@ -1,6 +1,7 @@
 /* ── The organisation switch at the head of the sidebar ────────────────────────────────────────────
    One button (the organisation's avatar, with how many things wait in the others, and its name under it) and a menu of the
-   organisations. The menu opens on hover (CSS only), on keyboard focus of the button, and on a tap. What it selects is
+   organisations. The menu opens on hover (CSS only), on keyboard focus of the button, and on a tap. On a phone-width
+   window in the browser it is a bottom sheet instead (sheet.js), which only a press or an arrow key opens. What it selects is
    `currentOrg()` (org.js); the list in 「いまの仕事」 and the request dialog read that. */
 
 /* Not `wk` (my-work.js): this file is read before it, and binds its listeners as it loads. */
@@ -11,6 +12,8 @@ const orgInitial = name => ([...String(name || '')][0] || '?').toUpperCase();
 const orgBadAvatars = new Set();
 /* The menu was closed with the keyboard on the button: focusing it again must not open the menu again, until focus has left. */
 let orgDismissed = false;
+/* The menu as a bottom sheet; null on a page without the switch. Open or on its way out, it is closed as one even when the window is not phone-width any more. */
+let orgSheet = null;
 
 /* The avatar: the initial, with the picture over it when GitHub gave one. A picture that fails is taken off (`orgWatchAvatars`),
    which leaves the initial. */
@@ -42,7 +45,7 @@ function renderOrgSwitch() {
     closeOrgMenu();
     btn.hidden = true;
     orgEl('org-fallback').hidden = false;
-    orgEl('org-menu').innerHTML = '';
+    orgEl('org-items').innerHTML = '';
     btn.dataset.sig = '';
     return;
   }
@@ -62,9 +65,9 @@ function renderOrgSwitch() {
   btn.title = label;
   btn.innerHTML = `<span class="org-ava-wrap">${orgAvatarHtml(now)}<span class="rail-badge org-badge${others ? '' : ' zero'}">${others}</span></span>`
     + `<span class="org-n"><span class="org-short">${esc(now.name)}</span><span class="material-symbols-outlined" aria-hidden="true">unfold_more</span></span>`;
-  // The menu keeps the keyboard focus through a redraw while it is open.
+  // The menu keeps the keyboard focus through a redraw while it is open. Only the rows are drawn: a sheet keeps its place, its drag and how far it is scrolled.
   const held = menu.contains(document.activeElement) ? document.activeElement.dataset.org : null;
-  menu.innerHTML = orgs.map((o, i) => {
+  orgEl('org-items').innerHTML = orgs.map((o, i) => {
     const n = counts.get(o.login) || 0;
     // The shortcut of the first nine (shortcuts.js), only where it exists: the macOS app.
     const key = app && i < 9 ? `<span class="org-key" aria-hidden="true">${orgShortcutText(i + 1)}</span>` : '';
@@ -78,10 +81,18 @@ function renderOrgSwitch() {
 }
 
 /* Open. The keyboard goes into the menu only when asked: focusing the button opens it without taking the focus away. */
-function openOrgMenu({ focus = true } = {}) {
-  orgEl('org-menu').hidden = false;
-  orgEl('org-btn').setAttribute('aria-expanded', 'true');
-  if (focus) (orgMenuItems().find(b => b.getAttribute('aria-checked') === 'true') || orgMenuItems()[0])?.focus();
+function openOrgMenu({ focus = true, pushHistory = true } = {}) {
+  const sheet = !!orgSheet && sheetEnabled();
+  if (sheet) orgSheet.open({ pushHistory });
+  else {
+    orgEl('org-menu').hidden = false;
+    orgEl('org-btn').setAttribute('aria-expanded', 'true');
+  }
+  if (!focus) return;
+  const item = orgMenuItems().find(b => b.getAttribute('aria-checked') === 'true') || orgMenuItems()[0];
+  // The sheet is still below the window: the browser would scroll the page to it.
+  item?.focus({ preventScroll: sheet });
+  if (sheet) sheetRevealRow(orgEl('org-items'), item);
 }
 
 /* Shut. `refocus` gives the keyboard back to the button, for when the menu was used from the keyboard or chosen from; it also
@@ -89,6 +100,7 @@ function openOrgMenu({ focus = true } = {}) {
 function closeOrgMenu(refocus = false) {
   const menu = orgEl('org-menu');
   if (!menu) return;
+  if (orgSheet?.isUp()) return orgSheet.close({ refocus });
   if (refocus) {
     orgDismissed = true;
     orgEl('org-switch').classList.add('shut');
@@ -102,8 +114,28 @@ function closeOrgMenu(refocus = false) {
 
 /* Choose an organisation. In 「いまの仕事」 its first session with a task is selected. Elsewhere a selection in another one is cleared, as nothing of it is in the list any more; so is a PR of 「レビュー」 of another listed organisation. */
 function chooseOrg(login) {
+  if (orgSheet?.isUp()) return chooseOrgInSheet(login);
   closeOrgMenu(true);
   switchOrg(login);
+}
+
+/* The same from the sheet, which has a history entry. When the choice moves the page, `go()` puts the new place in that entry and closes the
+   sheet (`orgSheetLeave`), so back goes to the place before. When it does not, the entry goes with the sheet. */
+function chooseOrgInSheet(login) {
+  if (!orgSheet.isOpen()) return;
+  const overCard = !!history.state?.adjTodoDetail;
+  orgEl('org-btn').focus({ preventScroll: true });
+  switchOrg(login);
+  // The TODO's card that was open is not in the new organisation, and its list is shown: the card's own entry would make back do nothing.
+  if (orgSheet.isOpen()) orgSheet.close({ steps: overCard && view === 'todo' && !todo.narrowOpen ? 2 : 1 });
+}
+
+/* The page moves (`go()`, nav.js) while the sheet is open. `stay` is that the address is the same: the sheet's entry is then taken away,
+   and not left to be replaced. Returns whether the sheet was open. */
+function orgSheetLeave(stay) {
+  if (!orgSheet?.isOpen()) return false;
+  orgSheet.close({ pop: stay });
+  return true;
 }
 
 /* The choice itself, for the menu and for Cmd+1…9 (shortcuts.js). `focusTerm` is that the keyboard was in a session terminal: the terminal of the
@@ -129,8 +161,18 @@ function switchOrg(login, { focusTerm = false } = {}) {
   if (nwo && orgOf(nwo) !== currentOrg()) go({ board: 'all', view: 'work', task: null, pane: 'detail' });
 }
 
-orgEl('org-btn').addEventListener('click', () => { if (orgEl('org-menu').hidden) openOrgMenu(); else closeOrgMenu(true); });
+orgSheet = sheetAttachMenu({
+  menu: orgEl('org-menu'), backdrop: orgEl('org-backdrop'), btn: orgEl('org-btn'), mark: 'adjOrgSheet', scroller: '#org-items',
+  reopen: () => {
+    if (!sheetEnabled() || orgEl('org-btn').hidden) return false;
+    openOrgMenu({ focus: false, pushHistory: false });
+    return true;
+  },
+});
+orgEl('org-btn').addEventListener('click', () => { if (orgSheet.isUp() ? !orgSheet.isOpen() : orgEl('org-menu').hidden) openOrgMenu(); else closeOrgMenu(true); });
 orgEl('org-btn').addEventListener('focus', () => {
+  // Closing the sheet gives the focus back to the button, which must not open it again.
+  if (sheetEnabled()) return;
   if (orgEl('org-btn').matches(':focus-visible') && !orgDismissed && orgEl('org-menu').hidden) openOrgMenu({ focus: false });
 });
 orgEl('org-btn').addEventListener('blur', () => { orgDismissed = false; });
@@ -142,11 +184,12 @@ orgEl('org-btn').addEventListener('keydown', e => {
 });
 orgEl('org-switch').addEventListener('pointerleave', () => orgEl('org-switch').classList.remove('shut'));
 document.addEventListener('focusout', e => {
-  if (orgEl('org-menu').hidden) return;
+  if (orgEl('org-menu').hidden || orgSheet.isUp()) return;
   // A null target is a redraw or a click on nothing: the pointer handler below has the clicks.
   if (e.relatedTarget && !e.relatedTarget.closest('#org-switch')) closeOrgMenu();
 });
 orgEl('org-menu').addEventListener('click', e => {
+  if (orgSheet.takeClick()) return;
   const b = e.target.closest('[data-org]');
   if (b) chooseOrg(b.dataset.org);
 });
@@ -161,7 +204,20 @@ orgEl('org-menu').addEventListener('keydown', e => {
   } else if (e.key === 'Tab') closeOrgMenu();
 });
 document.addEventListener('pointerdown', e => {
+  // The sheet has its backdrop, which closes it when the tap is let go: closed here, the tap would press what is under it.
+  if (orgSheet.isUp()) return;
   if (!e.target.closest('#org-menu, #org-btn')) closeOrgMenu();
+});
+
+// The window became phone-width or stopped being: the menu that is open is drawn as the other kind, so it closes. The macOS app has one kind.
+narrowMedia?.addEventListener?.('change', () => {
+  if (isAppShell() || (orgEl('org-menu').hidden && !orgSheet.isUp())) return;
+  const held = orgEl('org-menu').contains(document.activeElement);
+  if (orgSheet.isUp()) orgSheet.close({ immediate: true });
+  else closeOrgMenu();
+  if (!held) return;
+  orgDismissed = true;
+  orgEl('org-btn').focus({ preventScroll: true });
 });
 
 // Another organisation was selected (the menu, or the address moved to a row of one): the filter on one repository does not carry over.

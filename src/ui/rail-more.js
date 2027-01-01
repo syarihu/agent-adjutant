@@ -5,84 +5,10 @@
 
 const RAIL_MORE_VIEW_IDS = ['nav-review', 'nav-boards', 'nav-watch'];
 const railMoreEl = id => document.getElementById(id);
-const railMoreState = { closing: false, timer: 0, onEnd: null, drag: null, pendingPop: false, reopenPush: false };
-const railMoreOpen = () => {
-  const menu = railMoreEl('nav-more-menu');
-  return !!menu && !menu.hidden && !railMoreState.closing;
-};
+/* Its opening, closing, drag and history entry (sheet.js); null on a page without the menu. */
+let railMoreSheet = null;
+const railMoreOpen = () => !!railMoreSheet?.isOpen();
 const railMoreItems = () => [...(railMoreEl('nav-more-menu')?.querySelectorAll('[role="menuitem"]') || [])].filter(b => !b.hidden);
-
-function railMoreClearInline(menu, backdrop) {
-  if (menu?.style) menu.style.transform = '';
-  if (backdrop?.style) backdrop.style.opacity = '';
-}
-
-function railMoreCancelTransition(menu) {
-  if (railMoreState.timer) {
-    clearTimeout(railMoreState.timer);
-    railMoreState.timer = 0;
-  }
-  if (railMoreState.onEnd && menu) {
-    menu.removeEventListener?.('transitionend', railMoreState.onEnd);
-  }
-  railMoreState.onEnd = null;
-}
-
-function railMoreWaitTransition(menu, done) {
-  railMoreCancelTransition(menu);
-  const finish = () => {
-    railMoreCancelTransition(menu);
-    done();
-  };
-  const onEnd = e => {
-    if (e.target === menu && e.propertyName === 'transform') finish();
-  };
-  railMoreState.onEnd = onEnd;
-  menu.addEventListener?.('transitionend', onEnd);
-  railMoreState.timer = setTimeout(finish, NARROW_SLIDE_MS + 60);
-}
-
-function railMoreFinishClose(menu, backdrop) {
-  railMoreCancelTransition(menu);
-  railMoreState.closing = false;
-  railMoreState.drag?.drop();
-  railMoreClearInline(menu, backdrop);
-  menu?.classList?.remove('is-open', 'is-animating', 'is-dragging', 'is-closing');
-  backdrop?.classList?.remove('is-open', 'is-animating', 'is-dragging');
-  if (menu) menu.hidden = true;
-  if (backdrop) backdrop.hidden = true;
-}
-
-function railMoreSpringOpen(menu, backdrop) {
-  railMoreClearInline(menu, backdrop);
-  menu?.classList?.remove('is-dragging', 'is-closing');
-  backdrop?.classList?.remove('is-dragging');
-  if (!sheetAnimated() || !menu) {
-    menu?.classList?.remove('is-animating');
-    backdrop?.classList?.remove('is-animating');
-    menu?.classList?.add('is-open');
-    backdrop?.classList?.add('is-open');
-    return;
-  }
-  menu.classList?.add('is-animating');
-  backdrop?.classList?.add('is-animating');
-  menu.classList?.add('is-open');
-  backdrop?.classList?.add('is-open');
-  railMoreWaitTransition(menu, () => {
-    menu.classList?.remove('is-animating');
-    backdrop?.classList?.remove('is-animating');
-  });
-}
-
-function railMoreRevealItem(target) {
-  const itemsEl = railMoreEl('nav-more-items');
-  if (!target || !itemsEl || itemsEl.scrollHeight <= itemsEl.clientHeight) return;
-  if (typeof target.getBoundingClientRect !== 'function' || typeof itemsEl.getBoundingClientRect !== 'function') return;
-  const itemRect = target.getBoundingClientRect();
-  const boxRect = itemsEl.getBoundingClientRect();
-  if (itemRect.top < boxRect.top) itemsEl.scrollTop -= boxRect.top - itemRect.top;
-  else if (itemRect.bottom > boxRect.bottom) itemsEl.scrollTop += itemRect.bottom - boxRect.bottom;
-}
 
 function railMoreFocusItem(fromEnd) {
   const items = railMoreItems();
@@ -90,7 +16,7 @@ function railMoreFocusItem(fromEnd) {
     ? items[items.length - 1]
     : (items.find(b => b.getAttribute('aria-current') === 'page') || items[0]);
   target?.focus?.({ preventScroll: true });
-  railMoreRevealItem(target);
+  sheetRevealRow(railMoreEl('nav-more-items'), target);
 }
 
 /* Whether a desktop rail entry is hidden now (by its `hidden` attribute or single-board CSS). */
@@ -166,104 +92,18 @@ function syncRailMore() {
 function openRailMore({ focus = true, fromEnd = false, pushHistory = true } = {}) {
   syncRailMore();
   const wrap = railMoreEl('rail-more');
-  const btn = railMoreEl('nav-more');
-  const menu = railMoreEl('nav-more-menu');
-  const backdrop = railMoreEl('nav-more-backdrop');
-  if (!wrap || wrap.hidden || !btn || !menu) return;
-  if (railMoreOpen()) return;
-  const wasClosing = railMoreState.closing;
-  railMoreCancelTransition(menu);
-  railMoreState.closing = false;
-  railMoreState.drag?.drop();
-  railMoreClearInline(menu, backdrop);
-  menu.classList?.remove('is-dragging', 'is-closing');
-  backdrop?.classList?.remove('is-dragging');
-  menu.hidden = false;
-  if (backdrop) backdrop.hidden = !sheetEnabled();
-  btn.setAttribute('aria-expanded', 'true');
-  if (pushHistory && typeof isNarrowViewport === 'function' && isNarrowViewport()) {
-    if (railMoreState.pendingPop) {
-      // A previous closeRailMore() already called history.back(); wait for that stale popstate and re-push there.
-      railMoreState.reopenPush = true;
-    } else if (!history.state?.adjRailMore) {
-      history.pushState({ ...(history.state || {}), adjRailMore: true }, '', location.href);
-    }
-  }
-  if (sheetAnimated()) {
-    if (!wasClosing) {
-      menu.classList?.remove('is-open');
-      backdrop?.classList?.remove('is-open');
-    }
-    menu.classList?.add('is-animating');
-    backdrop?.classList?.add('is-animating');
-    void menu.offsetWidth;
-    menu.classList?.add('is-open');
-    backdrop?.classList?.add('is-open');
-    railMoreWaitTransition(menu, () => {
-      menu.classList?.remove('is-animating');
-      backdrop?.classList?.remove('is-animating');
-    });
-  } else {
-    menu.classList?.remove('is-animating');
-    backdrop?.classList?.remove('is-animating');
-    menu.classList?.add('is-open');
-    backdrop?.classList?.add('is-open');
-  }
+  if (!railMoreSheet || !wrap || wrap.hidden || railMoreOpen()) return;
+  railMoreSheet.open({ pushHistory });
   if (focus) railMoreFocusItem(fromEnd);
 }
 
-function closeRailMore({ refocus = false, pop = true, immediate = false } = {}) {
-  const btn = railMoreEl('nav-more');
-  const menu = railMoreEl('nav-more-menu');
-  const backdrop = railMoreEl('nav-more-backdrop');
-  if (!btn || !menu) return;
-  if (menu.hidden && !railMoreState.closing) {
-    railMoreFinishClose(menu, backdrop);
-    return;
-  }
-  if (railMoreState.closing) {
-    railMoreState.reopenPush = false;
-    if (immediate) railMoreFinishClose(menu, backdrop);
-    if (refocus) btn.focus?.({ preventScroll: true });
-    return;
-  }
-  railMoreState.drag?.drop();
-  railMoreState.reopenPush = false;
-  btn.setAttribute('aria-expanded', 'false');
-  if (refocus) btn.focus?.({ preventScroll: true });
-  if (pop && history.state?.adjRailMore && !railMoreState.pendingPop) {
-    railMoreState.pendingPop = true;
-    history.back();
-  }
-  if (immediate || !sheetAnimated()) {
-    railMoreFinishClose(menu, backdrop);
-    return;
-  }
-  railMoreState.closing = true;
-  railMoreClearInline(menu, backdrop);
-  menu.classList?.remove('is-dragging');
-  backdrop?.classList?.remove('is-dragging');
-  menu.classList?.add('is-animating', 'is-closing');
-  backdrop?.classList?.add('is-animating');
-  void menu.offsetWidth;
-  // Removing .is-open immediately sets pointer-events: none so an invisible or closing backdrop never takes presses.
-  menu.classList?.remove('is-open');
-  backdrop?.classList?.remove('is-open');
-  railMoreWaitTransition(menu, () => railMoreFinishClose(menu, backdrop));
+function closeRailMore(opts) {
+  railMoreSheet?.close(opts);
 }
 
+/* The popstate of a close's own `history.back()` (sheet.js). The page goes through `sheetPopstate`; the tests stand in for the browser with this. */
 function railMoreConsumePopstate(state, isSameNav = true) {
-  if (!railMoreState.pendingPop) return false;
-  railMoreState.pendingPop = false;
-  const reopen = railMoreState.reopenPush;
-  railMoreState.reopenPush = false;
-  if (reopen && isSameNav && railMoreOpen()) {
-    if (typeof isNarrowViewport === 'function' && isNarrowViewport() && !state?.adjRailMore) {
-      history.pushState({ ...(state || {}), adjRailMore: true }, '', location.href);
-    }
-    return true;
-  }
-  return false;
+  return sheetConsumePopstate(state, isSameNav);
 }
 
 function railMoreIsSameView(action) {
@@ -282,41 +122,16 @@ function railMoreIsSameView(action) {
 
 const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watch']);
 
-/* The gesture is every sheet's (sheet.js); what it moves is the menu and its backdrop. */
-function railMoreAttachDrag(menu, backdrop) {
-  railMoreState.drag = sheetAttachDrag(menu, {
-    isOpen: railMoreOpen,
-    scrollers: target => (target?.closest?.('#nav-more-items') ? [railMoreEl('nav-more-items')] : []),
-    onStart: () => railMoreCancelTransition(menu),
-    onMove: (offset, opacity) => {
-      menu.classList?.remove('is-animating');
-      backdrop?.classList?.remove('is-animating');
-      menu.classList?.add('is-dragging');
-      backdrop?.classList?.add('is-dragging');
-      if (menu.style) menu.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
-      if (backdrop?.style) backdrop.style.opacity = opacity.toFixed(3);
-    },
-    onSpring: () => railMoreSpringOpen(menu, backdrop),
-    onDismiss: () => closeRailMore({ refocus: true, pop: true }),
-  });
-}
-
 {
   const btn = railMoreEl('nav-more');
   const menu = railMoreEl('nav-more-menu');
   const backdrop = railMoreEl('nav-more-backdrop');
   if (btn && menu) {
-    railMoreAttachDrag(menu, backdrop);
-    if (backdrop) {
-      backdrop.addEventListener('click', e => {
-        if (!railMoreOpen()) return;
-        e.preventDefault?.();
-        closeRailMore({ refocus: true, pop: true });
-      });
-      backdrop.addEventListener('touchstart', e => {
-        e.stopPropagation?.();
-      }, { passive: true });
-    }
+    railMoreSheet = sheetAttachMenu({
+      menu, backdrop, btn, mark: 'adjRailMore',
+      scroller: '#nav-more-items',
+      reopen: () => { openRailMore({ focus: false, pushHistory: false }); return true; },
+    });
     btn.addEventListener('click', () => {
       if (railMoreOpen()) closeRailMore({ refocus: true, pop: true });
       else openRailMore({ focus: true });
@@ -334,7 +149,7 @@ function railMoreAttachDrag(menu, backdrop) {
     });
     // Capture so settings opens with focus already back on #nav-more, and navigation replaces the menu history entry cleanly.
     menu.addEventListener('click', e => {
-      if (railMoreState.drag?.takeClick()) {
+      if (railMoreSheet.takeClick()) {
         e.preventDefault?.();
         e.stopPropagation?.();
         return;
@@ -379,15 +194,6 @@ function railMoreAttachDrag(menu, backdrop) {
         && typeof nav !== 'undefined' && !!nav.task && !history.state?.adjFromList;
       const willNavigate = !!action && RAIL_MORE_NAV_ACTIONS.has(action) && (!railMoreIsSameView(action) || backWithoutPop);
       closeRailMore({ refocus: false, pop: !willNavigate });
-    });
-    document.addEventListener('keydown', e => {
-      if (!railMoreOpen() || e.key !== 'Escape') return;
-      if (e.isComposing || e.keyCode === 229) return;
-      if (document.activeElement?.closest?.('.adj-terminal')) return;
-      if (document.querySelector('dialog[open]')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      closeRailMore({ refocus: true, pop: true });
     });
   }
 }

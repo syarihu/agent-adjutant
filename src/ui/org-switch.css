@@ -20,9 +20,11 @@
 /* The switch reaches over the gap with an invisible bridge while hovered, so the menu stays open while the pointer crosses it.
    The bridge is the switch's, not the menu's: the menu scrolls, which would clip anything it drew outside itself. */
 @media (hover: hover) {
-  .org-switch:not(.shut):hover > .org-menu:not(:empty) { display: flex; }
+  .org-switch:not(.shut):hover > .org-menu:not(:has(.org-items:empty)) { display: flex; }
   .org-switch:not(.shut):hover::after { content: ''; position: absolute; top: 0; left: 100%; width: 8px; height: 100%; }
 }
+/* The box of the rows is the sheet's to scroll; in the menu they are laid out as if it were not there. */
+.org-items { display: contents; }
 .org-item {
   display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--md-sys-color-on-surface);
   font: inherit; font-size: 12.5px; text-align: left; padding: 6px 10px; border-radius: var(--md-shape-corner-xs); cursor: pointer;
@@ -44,4 +46,24 @@
   .org-n { font-size: 9.5px; max-width: 52px; }
   .org-menu { top: auto; bottom: 100%; left: 0; margin-left: 0; margin-bottom: 6px; }
   .org-switch:not(.shut):hover::after { top: -8px; left: 0; width: 100%; height: 8px; }
+
+  /* A bottom sheet in the browser (sheet.js): drawn by the rules of 「その他」's (shell.css), with what the menu has of its own taken off. */
+  :root:not([data-shell="app"]) .org-menu { margin: 0; animation: none; }
+  :root:not([data-shell="app"]) .org-items { display: flex; flex-direction: column; gap: 2px; }
+  :root:not([data-shell="app"]) .org-item { flex: none; font-weight: 600; }
+  /* Only a press opens it, so neither a pointer on the button nor the hover a touch leaves there does. */
+  :root:not([data-shell="app"]) .org-switch:not(.shut):hover > .org-menu[hidden] { display: none; }
+  :root:not([data-shell="app"]) .org-switch:not(.shut):hover::after { content: none; }
+  :root:not([data-shell="app"]) .org-menu:is(.is-dragging, .is-closing) .org-item:active { --tap-fallback-opacity: 1; }
+  :root:not([data-shell="app"]) .org-menu:not(.is-dragging, .is-closing) .org-item:active {
+    --tap-fallback-opacity: 1;
+    background: color-mix(in srgb, currentColor var(--md-sys-state-pressed), transparent);
+  }
+  :root:not([data-shell="app"]) .org-menu:not(.is-dragging, .is-closing) .org-item[aria-checked="true"]:active {
+    background: color-mix(in srgb, currentColor var(--md-sys-state-pressed), var(--md-sys-color-secondary-container));
+  }
+}
+@media (max-width: 720px) and (hover: none) {
+  :root:not([data-shell="app"]) .org-btn:hover,
+  :root:not([data-shell="app"]) .org-item[aria-checked="false"]:hover:not(:active) { background: transparent; }
 }
