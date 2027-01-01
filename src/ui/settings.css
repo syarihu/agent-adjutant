@@ -72,6 +72,11 @@
     border-bottom: 1px solid var(--md-sys-color-outline-variant);
   }
 }
+/* A swipe between two sections (settings-swipe.js, phone-width browsers only): the one beside is laid over the box, at the same width. */
+.settings-panels.is-swiping { position: relative; overflow-x: hidden; }
+.settings-panels.is-swiping .settings-panel { --tap-fallback-opacity: 1; }
+.settings-panels.is-swiping .settings-panel.is-beside { display: flex; position: absolute; }
+.settings-panels.is-settling .settings-panel { transition: transform var(--sheet-dur) var(--sheet-ease); }
 /* The app zoomed far in leaves very little height (900x600 at 300% is 300x200). */
 @media (max-height: 420px) {
   #settings-dialog { height: calc(100vh - 8px); max-height: calc(100vh - 8px); }

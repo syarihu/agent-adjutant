@@ -34,7 +34,7 @@ function makeEl(over = {}) {
   return el;
 }
 
-function setup({ narrow = true, shell = '', reduced = false, scale = 1 } = {}) {
+function setup({ narrow = true, shell = '', reduced = false, scale = 1, side } = {}) {
   const env = { now: 1000, narrow, selection: false };
   const win = {};
   const ctx = vm.createContext({
@@ -51,7 +51,7 @@ function setup({ narrow = true, shell = '', reduced = false, scale = 1 } = {}) {
   vm.runInContext(readUi('sheet.js'), ctx);
   const dlg = makeEl({ classes: ['sheet-dialog'] });
   let closes = 0;
-  ctx.sheetAttachDialog(dlg, () => { closes++; dlg.open = false; });
+  ctx.sheetAttachDialog(dlg, () => { closes++; dlg.open = false; }, side);
   const inside = (over = {}) => makeEl({ parentElement: dlg, ...over });
   const touch = (type, target, x, y, count = 1, over = {}) => {
     env.now += 30;
@@ -117,6 +117,61 @@ test('a field, a selection, a sideways swipe, two fingers, a zoomed page and a s
   t.env.selection = true;
   t.pull(t.inside({ closest: sel => (sel.includes('.sheet-handle') ? {} : null) }), 200);
   assert.strictEqual(t.closes(), 1);
+});
+
+const sideLog = (takes = true) => {
+  const log = [];
+  return { log, takes: () => takes, onMove: dx => log.push(dx), onEnd: step => log.push(`end ${step}`), onDrop: () => log.push('drop') };
+};
+
+test('a touch is the sheet\'s drag or the swipe sideways, from where it starts to move until it is let go', () => {
+  const side = sideLog();
+  const t = setup({ side });
+  t.pull(t.inside(), 60, { dx: -200 });
+  assert.strictEqual(side.log.at(-1), 'end 1');
+  assert.ok(!t.closes() && t.dlg.style.transform === '');
+  t.pull(t.inside(), 20, { dx: 200 });
+  assert.strictEqual(side.log.at(-1), 'end -1');
+  t.pull(t.inside(), 0, { dx: -60 });
+  assert.strictEqual(side.log.at(-1), 'end 0', 'short');
+  // Starts down, then goes sideways; and the other way round.
+  side.log.length = 0;
+  t.touch('touchstart', t.inside(), 100, 500);
+  for (const [x, y] of [[100, 520], [0, 530], [-100, 530]]) t.touch('touchmove', t.inside(), x, y);
+  assert.ok(t.dragging() && !side.log.length);
+  t.touch('touchstart', t.inside(), 100, 500);
+  for (const [x, y] of [[80, 500], [80, 700]]) t.touch('touchmove', t.inside(), x, y);
+  assert.ok(!t.dragging() && side.log.length === 2);
+  t.touch('touchstart', t.inside(), 100, 700, 2);
+  assert.strictEqual(side.log.at(-1), 'end 0', 'a second finger');
+});
+
+test('a swipe is not taken from a selection, a scroll under way or where `takes` says no, and a close drops it', () => {
+  const side = sideLog();
+  const t = setup({ side });
+  t.pull(t.inside(), 0, { dx: -200, over: { cancelable: false } });
+  t.env.selection = true;
+  t.pull(t.inside(), 0, { dx: -200 });
+  const not = sideLog(false), u = setup({ side: not });
+  u.pull(u.inside(), 0, { dx: -200 });
+  const calm = sideLog(), r = setup({ side: calm, reduced: true });
+  r.pull(r.inside(), 0, { dx: -200 });
+  assert.deepStrictEqual([side.log, not.log, calm.log], [[], [], []]);
+  t.env.selection = false;
+  t.pull(t.inside(), 0, { dx: -100, up: false });
+  t.dlg.open = false;
+  t.dlg.fire('close');
+  assert.strictEqual(side.log.at(-1), 'drop');
+});
+
+test('from a select, which does not move the sheet, `takes` alone decides on the swipe', () => {
+  const side = sideLog();
+  const t = setup({ side });
+  const select = t.inside({ closest: sel => (sel.includes('select') ? {} : null) });
+  t.pull(select, 200);
+  assert.ok(!t.closes() && !side.log.length);
+  t.pull(select, 0, { dx: -200 });
+  assert.strictEqual(side.log.at(-1), 'end 1');
 });
 
 test('nothing drags in a wide window, in the app, with reduced motion, or when the dialog is not a sheet', () => {

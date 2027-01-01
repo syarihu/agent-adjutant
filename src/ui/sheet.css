@@ -38,15 +38,20 @@
   :root:not([data-shell="app"]) .sheet-dialog .qd-head { padding-top: 0; }
   :root:not([data-shell="app"]) .sheet-dialog .qd-foot { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
 
-  /* The settings: one height for every section. */
-  :root:not([data-shell="app"]) #settings-dialog.sheet-dialog { height: 90vh; height: 90dvh; }
+  /* The settings: one height for every section, half of the screen, and on a small one what the content needs. */
+  :root:not([data-shell="app"]) #settings-dialog.sheet-dialog { height: max(50vh, 360px); height: max(50dvh, 360px); }
   :root:not([data-shell="app"]) #settings-dialog.sheet-dialog > .head { padding-top: 0; }
   :root:not([data-shell="app"]) .sheet-dialog .settings-tabs { touch-action: pan-x pinch-zoom; overscroll-behavior: contain; }
-  :root:not([data-shell="app"]) #settings-dialog.sheet-dialog .settings-panels { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+  /* Sideways is the swipe between the sections (settings-swipe.js). */
+  :root:not([data-shell="app"]) #settings-dialog.sheet-dialog .settings-panels { touch-action: pan-y pinch-zoom; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) {
   :root:not([data-shell="app"]) :is(#question-dialog, #settings-dialog).sheet-dialog,
   :root:not([data-shell="app"]) .sheet-dialog::backdrop { transition: none; }
+}
+/* Typing with the keyboard up (`is-typing`, settings.js), which leaves a window this low: the settings take the room that is left. */
+@media (max-width: 720px) and (min-height: 421px) and (max-height: 600px) {
+  :root:not([data-shell="app"]) #settings-dialog.sheet-dialog.is-typing { height: 90vh; height: 90dvh; }
 }
 /* What the keyboard leaves of a small phone: the room goes to the text and the buttons. */
 @media (max-width: 720px) and (max-height: 420px) {

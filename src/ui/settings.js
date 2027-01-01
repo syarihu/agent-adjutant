@@ -61,11 +61,15 @@ function settingsEscape(e, dlg, page) {
 /* ── drawing and keys ── */
 
 const settingsUi = { last: null, opener: null, beneath: null, composing: null, imeEscape: false };
+/* How much lower the window gets at least when the software keyboard comes up. */
+const SETTINGS_KEYBOARD_MIN_PX = 100;
 const settingsEl = id => document.getElementById(id);
 
 const settingsShown = () => settingsAvailable({ multi: multiBoard, app: !settingsEl('display-app').hidden });
 
-function showSettingsSection(wanted) {
+/* `isRead`: what the section shows was read just now (a swipe does as it comes into view). */
+function showSettingsSection(wanted, isRead = false) {
+  settingsSwipeClear();
   const available = settingsShown();
   const id = settingsSection(wanted, settingsUi.last, available);
   const changed = id !== settingsUi.last;
@@ -79,7 +83,11 @@ function showSettingsSection(wanted) {
   }
   // The panels share one scrolling box: a section starts at its top.
   if (changed) settingsEl('settings-dialog').querySelector('.settings-panels').scrollTop = 0;
-  // What is kept outside the page (the permission, the machine's persona switch) may have changed since: read as its section is shown.
+  if (!isRead) readSettingsSection(id);
+}
+
+/* What is kept outside the page (the permission, the machine's persona switch) may have changed since: read as its section is shown. */
+function readSettingsSection(id) {
   if (id === 'notify') drawNotifyDialog();
   if (id === 'agents') drawAgentsSetting();
   if (id === 'personas') drawPersonasSetting();
@@ -164,14 +172,27 @@ function returnSettingsFocus() {
     e.preventDefault();
   });
   // `close` comes after the call that closed it: not when the settings were opened again since.
-  dlg.addEventListener('close', () => { if (!dlg.open) returnSettingsFocus(); });
+  dlg.addEventListener('close', () => {
+    if (dlg.open) return;
+    settingsSwipeClear();
+    dlg.classList.remove('is-typing');
+    returnSettingsFocus();
+  });
   // A click on the backdrop is a click on the dialog itself. The press must have been there too: a drag of the opacity slider that is let
   // go outside is not one.
   let pressed = null;
   dlg.addEventListener('pointerdown', e => { pressed = e.target; });
   // As a sheet on a phone, the tap outside is the sheet's (sheet.js).
   dlg.addEventListener('click', e => { if (e.target === dlg && pressed === dlg && !sheetOn(dlg)) dlg.close(); });
-  sheetAttachDialog(dlg, () => dlg.close());
+  // The software keyboard is told by a window that got lower since the field took the focus, and only as the window changes: a press takes
+  // the focus from the field before it is let go, and a sheet that shrank then would leave what is pressed somewhere else.
+  const typesIn = el => !!el?.matches?.('#settings-dialog input[type="text"]');
+  let heightBefore = 0;
+  dlg.addEventListener('focusin', e => { if (typesIn(e.target) && !dlg.classList.contains('is-typing')) heightBefore = innerHeight; });
+  window.addEventListener('resize', () => {
+    dlg.classList.toggle('is-typing', dlg.open && typesIn(document.activeElement) && innerHeight < heightBefore - SETTINGS_KEYBOARD_MIN_PX);
+  });
+  sheetAttachDialog(dlg, () => dlg.close(), settingsSwipe);
 
   const tablist = dlg.querySelector('[role="tablist"]');
   tablist.addEventListener('click', e => {
