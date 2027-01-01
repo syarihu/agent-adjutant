@@ -22,7 +22,7 @@ pub fn retain_personas(
     generation: u64,
     live: &HashSet<String>,
 ) -> Result<Option<usize>, String> {
-    update(root, false, |book| {
+    update(root, |book| {
         if book.generation != generation {
             return Ok((None, false));
         }

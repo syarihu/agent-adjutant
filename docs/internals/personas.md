@@ -6,6 +6,8 @@ Names and icons for sessions: the pool and its record, keeping them across board
 
 `registry` also keeps persona mode (`registry::persona`): the pool of names and icons (the built-in 50, or the images of the machine's `personaDir` folder with its `personas.json`, read in one place by `kernel::config::persona_dir`), the one record of the machine that says whether the mode is on and which pool item each owner holds, and its operations (`read_personas`, `ensure_personas`, `release_persona`, `rekey_persona`, `retain_personas`, `set_personas_enabled`, and in `record.rs`: `task_persona_records`, `task_persona_record`, `persona_record_keys`). Owners are opaque strings built by callers (`task:<board slug>/<id>`, `hub:<slug>`, `worker:<hex>` kept in a taskless worker's saved session as `personaKey`), never a worktree path, so a name follows the work.
 
+Whether the mode is on is answered in one place, `Book::is_on` (`persona/state.rs`): what the record says, else on (no record, or a record with no `enabled`). Reads and writes both go by it, so the first name given out starts the record, with `enabled: true` written out because an older binary reads its absence as off. Turning the mode on or off always writes the choice. On a machine where adjutant is updated, sessions that already run get their names at the resident's first round, a minute after it starts.
+
 The record is the machine's and not a hub's, so these take a state root, as `others` does. A record that cannot be read is an error and is never rewritten, and a pool that cannot be read assigns nothing and drops nothing.
 
 Pool validation rules (`personaDir`):

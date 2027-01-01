@@ -1105,13 +1105,22 @@ async function requestNotifyFromDialog() {
   if (parkEl('settings-dialog').open) drawNotifyDialog();
 }
 
-/* The settings' browser-local switches (review requests, experimental persona chat). */
+/* The settings' browser-local switches (review requests, the chat with sessions). */
 function drawDisplayDialog() {
   drawReviewsSetting();
-  const pc = parkEl('display-persona-chat');
-  if (pc) pc.checked = prefs.personaChat;
+  drawSessionChatSetting();
   const pcg = parkEl('display-persona-chat-github');
   if (pcg) pcg.checked = prefs.personaChatGithub;
+}
+
+/* The chat's switch, and under it what a session opens in, which says nothing while the chat is off. */
+function drawSessionChatSetting() {
+  const on = parkEl('display-session-chat');
+  if (on) on.checked = prefs.sessionChat;
+  const opens = parkEl('display-session-opens');
+  if (!opens) return;
+  opens.value = prefs.sessionOpensIn;
+  opens.disabled = !prefs.sessionChat;
 }
 
 /* The persona switch is the machine's, kept by the server, so it is read when its section is shown and written when it changes: unlike the
@@ -1184,10 +1193,17 @@ parkEl('display-reviews-orgs')?.addEventListener('change', e => {
   applyReviewsPref();
 });
 
-parkEl('display-persona-chat')?.addEventListener('change', e => {
-  prefs.personaChat = e.target.checked;
+parkEl('display-session-chat')?.addEventListener('change', e => {
+  prefs.sessionChat = e.target.checked;
   savePrefs();
+  drawSessionChatSetting();
   renderWorkTerm();
+});
+
+// Read when a session is selected (persona-chat-view.js): the one on screen stays as it is.
+parkEl('display-session-opens')?.addEventListener('change', e => {
+  prefs.sessionOpensIn = e.target.value === 'term' ? 'term' : 'chat';
+  savePrefs();
 });
 
 parkEl('display-persona-chat-github')?.addEventListener('change', e => {

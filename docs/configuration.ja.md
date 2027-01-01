@@ -234,7 +234,7 @@ worker とレビュー指定の組み合わせを次の表に示します。
 
 ## 呼び名モード（`personaDir`）
 
-worker と hub に表示用の名前とアイコンを付ける機能です（既定はオフ。ボード設定または `adj personas on` で有効化）。名前はラベルであり、GitHub ユーザーや宛先ではありません。内部仕様と検証規則は [personas internals](internals/personas.md) を参照してください。
+worker と hub に表示用の名前とアイコンを付ける機能です（既定はオン。ボード設定または `adj personas off` でオフにできます）。名前はラベルであり、GitHub ユーザーや宛先ではありません。内部仕様と検証規則は [personas internals](internals/personas.md) を参照してください。
 
 - 組み込みプールは、ひらがな名詞 50 種と「5 形状 × 10 色」のアイコンです。
 - `personaDir`（設定ファイル最上位のみ。絶対パスまたは `~/`）を指定すると、組み込みの代わりにフォルダ内の `png`/`jpeg`/`webp` 画像を使います（1 枚 1 MiB まで、最大 200 枚、SVG 不可、ASCII ファイル名）。

@@ -1,4 +1,4 @@
-/* The pure half of the experimental chat view for persona sessions (src/ui/persona-chat.js), run with `node --test`. */
+/* The pure half of the chat view for sessions with a name (src/ui/persona-chat.js), run with `node --test`. */
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -372,7 +372,12 @@ test('pending rows appear muted with 送信済み and are acknowledged one-to-on
 
 test('empty, loading, typing, placeholder, label, and icon-less avatar fallback behave as specified', () => {
   assert.ok(personaChatListHtml({ entries: [], persona, loading: true }).includes('読み込み中'));
-  assert.ok(personaChatListHtml({ entries: [], persona, loading: false }).includes('まだ会話がありません'));
+  const empty = personaChatListHtml({ entries: [], persona, loading: false });
+  assert.ok(empty.includes('まだ会話の記録がありません') && empty.includes('data-pc-open-term'), 'an empty chat says so, with the way to the terminal');
+  const unread = personaChatListHtml({ entries: [], persona, error: 'x' });
+  assert.ok(unread.includes('会話を読めませんでした: x') && unread.includes('data-pc-open-term'));
+  const mailOnly = personaChatListHtml({ persona, exchange: { entries: [{ seq: 1, at: 1, dir: 'toHub', event: 'message', kind: 'done', subject: 's' }] } });
+  assert.ok(mailOnly.includes('pc-exchange') && mailOnly.includes('まだ会話の記録がありません'), 'messages with the hub are not the conversation');
   const typingHtml = personaChatListHtml({ entries: [], persona, thinking: true });
   assert.ok(typingHtml.includes('pc-typing') && typingHtml.includes('class="agent-morph-icon"'));
   assert.ok(typingHtml.includes('aria-hidden="true"') && typingHtml.includes('fill="currentColor"'));
@@ -2150,7 +2155,7 @@ test('in-flight suggestion response is dropped after pcInvalidateSuggestion and 
   };
   const view = vm.createContext({
     TextEncoder, TextDecoder, setTimeout, clearTimeout,
-    prefs: { personaChat: true },
+    prefs: { sessionChat: true },
     work: { doc: {} },
     workTerm: { board: 'b', sessionId: 'w1', term: {} },
     workSendDrafts: new Map(),
@@ -2170,7 +2175,7 @@ test('in-flight suggestion response is dropped after pcInvalidateSuggestion and 
   }
   vm.runInContext(`
     pcShell = { key: 'b/w1', sessionId: 'w1', draftKey: 'b/w1', name: 'きつね', suggestion: '', suggestionReq: 0, suggestionInFlight: false };
-    pcAvail = { s: { agent: 'claude', present: true }, prompt: null, merged: null, permission: false };
+    pcAvail = { s: { agent: 'claude', present: true, agentSession: { status: 'done' } }, prompt: null, merged: null, permission: false };
     pcSuggestionFetch();
   `, view);
   assert.equal(typeof resolveApi, 'function');
@@ -2287,8 +2292,8 @@ test('reopening a cached chat waits for fresh /talk and /exchange before resolvi
     console, setTimeout, clearTimeout, URL, Map, Set, Date, Math, JSON, Number, String, Boolean, Array, Object,
     Promise, Error,
     TOKEN: '',
-    prefs: { personaChat: true, personaChatGithub: false },
-    work: { doc: { now: 200, personaCharacters: { k: 'char' } }, open: { nwo: 'acme/r', id: 'b/t1', nav: 'b/t1', at: 200 } },
+    prefs: { sessionChat: true, sessionOpensIn: 'chat', personaChatGithub: false },
+    work: { doc: { now: 200 }, open: { nwo: 'acme/r', id: 'b/t1', nav: 'b/t1', at: 200 } },
     workTerm: { board: 'b', sessionId: 's1', term: { fit() {}, focus() {} }, ended: null },
     workSendDrafts: new Map(),
     workSending: false,

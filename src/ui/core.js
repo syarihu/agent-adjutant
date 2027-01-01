@@ -186,7 +186,11 @@ prefs.useReviews = prefs.useReviews !== false;
 // The organisations turned off while `useReviews` is on: lower-case logins.
 const cleanReviewsOff = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase()))] : [];
 prefs.reviewsOff = cleanReviewsOff(prefs.reviewsOff);
-prefs.personaChat = prefs.personaChat === true;
+// The chat in place of the terminal, and what a session opens in while it is on. Off was the default under the old key, and savePrefs()
+// writes the whole object, so an old `false` says nothing of a choice: it is not read, and a new key gives everyone the default once.
+delete prefs.personaChat;
+prefs.sessionChat = prefs.sessionChat !== false;
+prefs.sessionOpensIn = prefs.sessionOpensIn === 'term' ? 'term' : 'chat';
 prefs.personaChatGithub = prefs.personaChatGithub !== false;
 // Not shrunk to the window here: that would be saved back. The panel's max-width bounds it.
 if (!(prefs.panelWidth >= 320)) prefs.panelWidth = 520;

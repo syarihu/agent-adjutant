@@ -82,10 +82,10 @@ pub fn read_personas(root: &Path, dir: Option<&str>) -> Personas {
         }
     };
     let mut out = Personas {
-        enabled: book.enabled,
+        enabled: book.is_on(),
         ..Personas::default()
     };
-    if !book.enabled {
+    if !book.is_on() {
         return out;
     }
     let pool = persona_pool(dir);

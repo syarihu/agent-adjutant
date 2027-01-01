@@ -487,8 +487,7 @@ fn registering_a_launch_records_the_agent_and_runner_it_started_on() {
 }
 
 #[test]
-fn registering_a_worker_gives_a_taskless_one_its_session_key_and_a_name_only_while_the_mode_is_on()
-{
+fn registering_a_worker_gives_a_taskless_one_its_session_key_and_a_name_unless_the_mode_is_off() {
     let _sandbox = crate::testing::Sandbox::empty();
     let dir = tempfile::tempdir().unwrap();
     let _cwd = RestoreCwd(std::env::current_dir().unwrap());
@@ -500,13 +499,18 @@ fn registering_a_worker_gives_a_taskless_one_its_session_key_and_a_name_only_whi
     };
     repo_board(dir.path(), Some(&launch.ctx.state));
     // Off: the key is made (it belongs to the session, whatever the mode) and nothing is named.
+    registry::set_personas_enabled(&launch.ctx.state, false).unwrap();
     let off = register_launch(&launch).unwrap();
     assert!(off.persona.is_none());
     let key = registry::persona_owner_of_worker("acme/widget", dir.path()).unwrap();
     assert!(key.starts_with("worker:"));
-    assert!(!launch.ctx.state.join("personas.json").exists());
+    let record = launch.ctx.state.join("personas.json");
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(kept["assignments"], serde_json::json!({}));
 
-    registry::set_personas_enabled(&launch.ctx.state, true).unwrap();
+    // No record, as on a machine where nobody has chosen: the worker is named.
+    std::fs::remove_file(&record).unwrap();
     let on = register_launch(&launch).unwrap();
     assert!(on.persona.is_none());
     let names = registry::read_personas(&launch.ctx.state, None);

@@ -263,7 +263,7 @@ function drawWorkTerm() {
     sessionPresent: Boolean(s?.present),
     hasOwn: Boolean(own),
     termMounted: Boolean(workTerm.term && !closed),
-    chatPossible: typeof personaChatCouldOpen === 'function' ? personaChatCouldOpen(sel) : false,
+    chatPossible: typeof personaChatCouldOpen === 'function' ? personaChatCouldOpen(sel, hub ? hubSessionOf(hub) : own) : false,
   };
   if (typeof workCheckVisibleSeen === 'function') workCheckVisibleSeen();
 }
@@ -292,6 +292,8 @@ wk('wk-term-pane').addEventListener('click', e => withPanelState(() => onWorkTer
 /* 「ターミナルで話す」: the middle terminal takes the keyboard now. The other ways in go through `workTerm.focusFor` (a row chosen in the
    list, workChooseRow; a keyboard move from the terminal, shortcuts.js; an organisation switched from the terminal, workSelectFirst). */
 function focusWorkTerm() {
+  // The chat in its place hides it: closing that goes to the terminal, with the keyboard.
+  if (typeof personaChatHeadMode === 'function' && personaChatHeadMode() === 'chat') return void personaChatClose();
   if (workTerm.term) workTerm.term.focus();
   else note('ターミナルは開いていません', true, '左の一覧から、セッションのある仕事を選んでください');
 }

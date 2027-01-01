@@ -145,8 +145,10 @@ test('pcMountOrUpdate focuses .pc-list instead of .pc-input on coarse pointers',
   const src = readUi('persona-chat-view.js');
   const match = src.match(/function pcMountOrUpdate\([\s\S]*?\n\}/);
   assert.ok(match, 'pcMountOrUpdate not found in persona-chat-view.js');
+  const take = src.match(/function personaChatTakeFocus\([\s\S]*?\n\}/);
+  assert.ok(take, 'personaChatTakeFocus not found in persona-chat-view.js');
 
-  const run = coarse => {
+  const run = (coarse, { press = true, active = { tagName: 'BODY' }, workTerm = {} } = {}) => {
     const focused = [];
     const box = { disabled: false, value: '', focus: opts => focused.push(['input', opts]), getAttribute: () => null, setAttribute() {}, classList: { toggle() {} } };
     const list = { focus: opts => focused.push(['list', opts]) };
@@ -158,14 +160,16 @@ test('pcMountOrUpdate focuses .pc-list instead of .pc-input on coarse pointers',
     };
     const root = {
       innerHTML: '',
-      querySelector: sel => (sel === '.pc' ? pc : sel === '.pc-input' ? box : sel === '.pc-body' ? null : null),
+      querySelector: sel => (sel === '.pc' ? pc : sel === '.pc-input' ? box : sel === '.pc-list' ? list : null),
     };
     const ctx = vm.createContext({
       PC_ID: 'pc',
       pcAvail: { key: 'b/s1', board: 'b', sessionId: 's1', s: { present: true }, persona: { name: 'きつね' }, name: 'きつね' },
       pcShell: null,
       pcPollGen: 0,
-      document: { activeElement: { tagName: 'BODY' } },
+      workTerm,
+      pcShownKey: null,
+      document: { activeElement: active },
       pcEl: () => root,
       wk: id => (id === 'wk-term-chat' ? root : null),
       isCoarsePointer: () => coarse,
@@ -191,13 +195,20 @@ test('pcMountOrUpdate focuses .pc-list instead of .pc-input on coarse pointers',
       pcRenderList() {},
       pcPollNow() {},
     });
-    vm.runInContext(match[0], ctx);
-    ctx.pcMountOrUpdate({ fromSelection: true, focusComposer: true });
+    vm.runInContext(`${match[0]}\n${take[0]}`, ctx);
+    ctx.pcMountOrUpdate({ fromSelection: true, focusComposer: press });
     return focused;
   };
 
   assert.deepStrictEqual(JSON.parse(JSON.stringify(run(false))), [['input', { preventScroll: true }]]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(run(true))), [['list', { preventScroll: true }]]);
+  // A selection leaves the keyboard on the row, unless the row was chosen and so asked for the terminal's (`focusFor`).
+  const row = { tagName: 'BUTTON' };
+  assert.deepStrictEqual(run(false, { press: false, active: row }), []);
+  const asked = { focusFor: 'b/s1', mayFocus: () => true };
+  assert.strictEqual(run(false, { press: false, active: row, workTerm: asked })[0][0], 'input');
+  assert.strictEqual(asked.focusFor, null);
+  assert.deepStrictEqual(run(false, { press: false, active: row, workTerm: { focusFor: 'b/s1', mayFocus: () => false } }), []);
 });
 
 test('personaChatClose focuses #wk-term-host instead of calling terminal.focus() on coarse pointers', () => {

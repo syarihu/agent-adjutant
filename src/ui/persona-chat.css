@@ -1,4 +1,4 @@
-/* ── Experimental chat view for persona sessions (persona-chat.js / persona-chat-view.js) ────────────────────────────────────────
+/* ── Chat view for sessions with a name (persona-chat.js / persona-chat-view.js) ────────────────────────────────────────
    Shown in the terminal's place in the middle pane: it fills `.wk-term-stage` below `#wk-term-ask` (z-index 1 under 2), and while it
    is shown the terminal, its buttons and the persona bar are hidden but keep their boxes (`visibility: hidden`, not `display: none`),
    so neither the terminal's size nor its PTY's changes. Nothing is behind the chat then, so it paints no surface of its own over the
@@ -453,6 +453,7 @@ button.pc-x-pop-task {
   font-size: 13.5px;
   color: var(--md-sys-color-on-surface-variant);
 }
+.pc-state-act { margin: 0 0 16px; text-align: center; }
 .pc-error-line {
   margin: 12px 0 4px;
   padding: 6px 10px;

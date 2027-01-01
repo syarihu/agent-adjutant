@@ -319,9 +319,10 @@ test('a row chosen with a click or Enter asks for its terminal focus; the arrow 
   assert.doesNotMatch(source, /workChooseRow/);
   const fn = myWork.match(/^function workChooseRow[\s\S]*?^}/m)[0];
   const may = read('work-term-draw.js').match(/^function workTermMayTakeFocus[\s\S]*?^}/m)[0];
-  const run = (workTerm, mayFocus = true) => {
+  const run = (workTerm, mayFocus = true, chat = false) => {
     const c = vm.createContext({ work: { autoSeenKey: null }, workCheckVisibleSeen() {}, queueMicrotask() {}, workTerm, selected: [], document: {}, dialogStack: { isOpen: () => !mayFocus } });
     c.selectWorkRow = r => c.selected.push(r);
+    c.personaChatTakeFocus = () => chat;
     vm.runInContext(`${may}\n${fn}`, c);
     c.workTermMayTakeFocus = () => mayFocus;
     return c;
@@ -337,6 +338,11 @@ test('a row chosen with a click or Enter asks for its terminal focus; the arrow 
   run(t2).workChooseRow(row);
   assert.strictEqual(focused, 1);
   assert.strictEqual(t2.focusFor, null);
+  // Its chat is in the terminal's place: that takes the keyboard.
+  const t6 = { taskId: 'b/s1', term: { focus: () => { focused++; return true; } }, ended: null, focusFor: null };
+  run(t6, true, true).workChooseRow(row);
+  assert.strictEqual(focused, 1);
+  assert.strictEqual(t6.focusFor, null);
   // Still loading: left to the mount.
   const t3 = { taskId: 'b/s1', term: { focus: () => false }, ended: null, focusFor: null };
   run(t3).workChooseRow(row);

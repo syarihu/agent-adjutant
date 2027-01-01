@@ -40,6 +40,12 @@ pub struct Capabilities {
     pub hub_resume: Resume,
 }
 
+/// Whether the board can show the conversation of a session that runs `process`: only the hooks of
+/// the programs known here log one.
+pub fn shows_conversation(process: &str) -> bool {
+    program_of_process(process).is_some()
+}
+
 impl Default for Capabilities {
     fn default() -> Self {
         let no = || Resume::No {

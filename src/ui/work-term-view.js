@@ -142,9 +142,7 @@ function onWorkAskClick(e) {
       .then(() => renderWorkTerm());
   }
   const promptTerm = e.target.closest('[data-wk-prompt-terminal]');
-  if (promptTerm) {
-    return workTerm.term?.focus();
-  }
+  if (promptTerm) return focusWorkTerm();
   const merged = e.target.closest('[data-wk-ask-act]');
   if (merged) return workTermAskClick(merged);
   const fold = e.target.closest('[data-wk-fold]');

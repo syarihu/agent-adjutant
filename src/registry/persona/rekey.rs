@@ -11,7 +11,7 @@ pub fn rekey_persona(root: &Path, from: &str, to: &str) -> Result<bool, String> 
     if from == to {
         return Ok(false);
     }
-    update(root, false, |book| {
+    update(root, |book| {
         let Some(item) = book.assignments.remove(from) else {
             return Ok((false, false));
         };

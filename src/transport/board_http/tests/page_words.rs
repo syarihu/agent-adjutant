@@ -207,6 +207,9 @@ fn the_page_has_a_word_for_every_check_and_persona_mark() {
     for table in ["SC_LABELS", "EG_LABELS"] {
         assert_words(table, checks.map(|c| c.wire()));
     }
+    let talking = crate::kernel::agents::PROGRAMS.iter();
+    let talking = talking.flat_map(|program| program.process_names);
+    assert_words("PC_TALK_AGENTS", talking);
     assert_words("PERSONA_SHAPES", crate::registry::SHAPES);
     assert_words("PERSONA_COLORS", crate::registry::COLORS);
 }
