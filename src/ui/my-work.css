@@ -82,3 +82,24 @@ body.board-side .wk-term-head { padding-right: 44px; }
 }
 .wk-req-btn .material-symbols-outlined { font-size: 18px; }
 .wk-req-btn:hover { filter: brightness(1.08); }
+/* On a phone-width window 「いまの仕事」 and the TODO have it as a round-cornered button over the lower right of the list, in the thumb's reach. Its box
+   has no height and sits between the list and the usage (or the bottom rail), so the button stands on whichever is there; being
+   in the list column, it slides, dims and goes inert with the list. It is over the stuck repository heading (z-index 2) and under the
+   repository menu (.wk-ask, 5) and the slide's scrim (10). The other places keep the bar. */
+@media (max-width: 720px) {
+  body:is(.view-work, .view-todo) { --list-fab-size: 56px; --list-fab-gap: 16px; }
+  body:is(.view-work, .view-todo) #list-ask { order: 1; position: relative; z-index: 4; height: 0; padding: 0; }
+  body:is(.view-work, .view-todo) #wk-rate { order: 2; }
+  body:is(.view-work, .view-todo) #wk-req-btn {
+    position: absolute; right: calc(var(--list-fab-gap) + env(safe-area-inset-right, 0px)); bottom: var(--list-fab-gap);
+    justify-content: center; width: var(--list-fab-size); height: var(--list-fab-size); padding: 0;
+    border-radius: var(--md-shape-corner-lg, 16px); box-shadow: var(--md-elevation-3);
+  }
+  body:is(.view-work, .view-todo) #wk-req-btn .material-symbols-outlined { font-size: 24px; }
+  /* Out of sight only: it is still the button's accessible name. */
+  body:is(.view-work, .view-todo) #wk-req-btn .wk-req-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Room at the end of the list, so the last row scrolls clear of the button, and a row reached by the keyboard is not left under it. */
+  body.view-work #wk-task-scroll, body.view-todo #todo-list .todo-scroll {
+    padding-bottom: calc(var(--list-fab-size) + 2 * var(--list-fab-gap)); scroll-padding-bottom: calc(var(--list-fab-size) + 2 * var(--list-fab-gap));
+  }
+}
