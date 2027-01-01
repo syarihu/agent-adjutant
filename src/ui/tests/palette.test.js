@@ -157,6 +157,52 @@ test('the order holds when the query filters', () => {
   assert.deepStrictEqual(keys(paletteFilter(es, 'FIX/')), ['a/sess:q1', 'a/sess:p1', 'a/sess:w1']);
 });
 
+/* Sessions with no task, one per [id, extra], on one board. */
+const sessionsOf = (...list) => rowsOf({ repos: [{ nwo: 'acme/app', rows: list.map(([id, extra]) => ({ board: 'a', session: w(id, extra) })) }] });
+
+test('separators may be left out of the query, or typed where the text has none', () => {
+  const es = sessionsOf(['s1', { branch: 'local-model-wrangler' }], ['s2', { branch: 'fix/ABC-123' }], ['s3', { branch: 'snake_case.v2/x' }], ['s4', { branch: 'localmodel' }]);
+  const hit = q => keys(paletteFilter(es, q)).map(k => k.replace('a/sess:', ''));
+  for (const q of ['local-model', 'localmodel', 'local model', 'LocalModel']) assert.deepStrictEqual(hit(q).sort(), ['s1', 's4'], q);
+  assert.deepStrictEqual(hit('model-wrangler'), ['s1']);
+  assert.deepStrictEqual(hit('abc123'), ['s2']);
+  assert.deepStrictEqual(hit('abc-123'), ['s2']);
+  assert.deepStrictEqual(hit('snakecasev2x'), ['s3']);
+  assert.deepStrictEqual(hit('localmodel abc123'), []);
+});
+
+test('separators may be left out of a Japanese title', () => {
+  const d = { repos: [{ nwo: 'acme/app', rows: [{ board: 'a', session: w('s1'), task: { id: 't1', title: 'ログイン 画面を直す' } }] }] };
+  assert.deepStrictEqual(keys(paletteFilter(rowsOf(d), 'ログイン画面')), ['a/t1']);
+  assert.deepStrictEqual(keys(paletteFilter(rowsOf(d), 'ログアウト画面')), []);
+});
+
+test('a word never matches across two fields', () => {
+  const d = { repos: [{ nwo: 'acme/app', rows: [{ board: 'a', session: w('s1', { branch: 'bar' }), task: { id: 't1', title: 'foo' } }] }] };
+  const es = rowsOf(d);
+  assert.deepStrictEqual(keys(paletteFilter(es, 'foo bar')), ['a/t1']);
+  // Each field run together with the next, as it would be found if the boundary between them were lost.
+  const fields = es[0].hay.split('\n').map(f => f.replace(/[-_./\s]/g, ''));
+  const across = fields.slice(1).map((f, i) => fields[i] + f).filter(x => !fields.some(f => f.includes(x)));
+  assert.ok(across.length > 0);
+  for (const x of across) assert.deepStrictEqual(keys(paletteFilter(es, x)), [], x);
+});
+
+test('a word of separators only matches as typed, never everything', () => {
+  const es = sessionsOf(['s1', { branch: 'a-b' }], ['s2', { branch: 'plain' }]);
+  assert.deepStrictEqual(keys(paletteFilter(es, '-')), ['a/sess:s1']);
+  assert.deepStrictEqual(keys(paletteFilter(es, '--')), []);
+  assert.deepStrictEqual(keys(paletteFilter(es, '_')), []);
+});
+
+test('matches as typed come before matches without separators, each in the candidates\' order', () => {
+  const es = sessionsOf(['w1', { branch: 'local-model' }], ['w2', { branch: 'localmodel' }], ['q1', { branch: 'local-model', state: 'waiting' }], ['p1', { branch: 'localmodel', state: 'permission' }]);
+  assert.deepStrictEqual(keys(paletteFilter(es, 'localmodel')), ['a/sess:p1', 'a/sess:w2', 'a/sess:q1', 'a/sess:w1']);
+  assert.deepStrictEqual(keys(paletteFilter(es, 'local-model')), ['a/sess:q1', 'a/sess:w1', 'a/sess:p1', 'a/sess:w2']);
+  // One word that needs the separators taken out is enough to come after.
+  assert.deepStrictEqual(keys(paletteFilter(es, 'acme localmodel')), ['a/sess:p1', 'a/sess:w2', 'a/sess:q1', 'a/sess:w1']);
+});
+
 test('a board served alone keeps the sessions\' order', () => {
   const st = { ...state0, sessions: [w('s2'), w('s1')], tasks: [] };
   assert.deepStrictEqual(keys(paletteEntries({ multi: false, doc: null, scope: scope(null), state: st })), ['self/s2', 'self/s1']);
