@@ -230,6 +230,7 @@
   :root:not([data-shell="app"]) .rail-btn:not(:disabled):not([aria-disabled="true"]):active .rail-pill {
     transform: scale(.92);
   }
+  :root:not([data-shell="app"]) .org-menu:not(.is-dragging):not(.is-closing) .org-item:active,
   :root:not([data-shell="app"]) .rail-more-menu:not(.is-dragging):not(.is-closing) .rail-more-item:not(:disabled):not([aria-disabled="true"]):active {
     transform: scale(.985);
   }

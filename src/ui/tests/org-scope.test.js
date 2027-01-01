@@ -131,7 +131,7 @@ test('chooseOrg clears a selected review PR of another listed organisation, and 
   const gone = [];
   const recs = { 'acme/x#1': { id: 'acme/x#1', repo: 'acme/x' }, 'ghost/q#2': { id: 'ghost/q#2', repo: 'ghost/q' } };
   const ctx = run(cutFrom('org-switch.js', /^function chooseOrg[\s\S]*?^function switchOrg[\s\S]*?^}/m) + '\nvar workFollowedAddr = null;\n' + cutFrom('todo-view.js', /^const todoInScope = [^\n]*;/m), {
-    prefs: { useReviews: true }, closeOrgMenu: () => {}, cur: 'acme', currentOrg: () => ctx.cur, setCurrentOrg: l => { ctx.cur = l; },
+    prefs: { useReviews: true }, orgSheet: null, closeOrgMenu: () => {}, cur: 'acme', currentOrg: () => ctx.cur, setCurrentOrg: l => { ctx.cur = l; },
     go: a => { gone.push(a); }, othersById: id => recs[id] || null, isPrRef: x => String(x).startsWith('pr:'), prIdOfRef: x => x.slice(3),
     orgScope: () => ({ current: ctx.cur, known: new Set(['acme', 'beta']) }), boards: [], work: { doc: {} }, view: 'work',
     nav: { board: 'all', list: 'review', task: 'pr:acme/x#1' }, workSelectFirst: () => 'first', workSelected: () => null,

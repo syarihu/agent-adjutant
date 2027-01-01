@@ -248,7 +248,8 @@ function urlOf(n = nav) {
 /* A change of address that is not a move: the card being looked at, the gate being read. */
 function setNav(patch) {
   Object.assign(nav, patch);
-  history.replaceState(null, '', urlOf());
+  // A sheet of the bottom rail that is open keeps its entry (sheet.js).
+  history.replaceState(typeof sheetMarks === 'function' ? sheetMarks(history.state) : null, '', urlOf());
 }
 
 const sameNav = (a, b) => a.board === b.board && a.view === b.view && a.list === b.list && a.task === b.task && a.pane === b.pane && (a.watch || null) === (b.watch || null);
@@ -339,7 +340,12 @@ function go(patch = {}, { replace = false } = {}) {
   if (boardChanged) switchBoard(); else leaveWork(prev);
   const url = urlOf();
   const fromList = prev.view === 'work' && nav.view === 'work' && prev.list === nav.list && !prev.task && !!nav.task;
-  if (replace || history.state?.adjRailMore || url === location.pathname + location.search) history.replaceState(null, '', url);
+  const stay = url === location.pathname + location.search;
+  // The entry of a sheet of the bottom rail is over the place being left: the new place takes it, opened from the list all the same.
+  const over = !!(history.state?.adjRailMore || history.state?.adjOrgSheet);
+  const popped = typeof orgSheetLeave === 'function' && orgSheetLeave(stay) && stay;
+  if (popped) { /* the sheet's entry is on its way out, and the one under it is this address */ }
+  else if (replace || over || stay) history.replaceState(over && fromList && !replace ? { adjFromList: true } : null, '', url);
   else history.pushState(fromList ? { adjFromList: true } : null, '', url);
   if (nav.view !== 'todo' && typeof todo !== 'undefined') todo.narrowOpen = false;
   applyNav(boardChanged, onlyPanelMoved(prev));
@@ -440,20 +446,7 @@ function runBoardJob() {
 window.addEventListener('popstate', e => {
   const next = parseUrl(location);
   const same = sameNav(next, nav);
-  if (typeof railMoreConsumePopstate === 'function' && railMoreConsumePopstate(e.state, same)) return;
-  if (same && typeof railMoreOpen === 'function') {
-    if (railMoreOpen() && !e.state?.adjRailMore) {
-      closeRailMore({ refocus: !!document.getElementById('nav-more-menu')?.contains?.(document.activeElement), pop: false });
-      return;
-    }
-    if (!railMoreOpen() && e.state?.adjRailMore && typeof openRailMore === 'function') {
-      openRailMore({ focus: false, pushHistory: false });
-      return;
-    }
-  }
-  if (typeof railMoreOpen === 'function' && railMoreOpen() && !e.state?.adjRailMore) {
-    closeRailMore({ refocus: false, pop: false });
-  }
+  if (typeof sheetPopstate === 'function' && sheetPopstate(e.state, same)) return;
   pendingGate = null;
   // An older link's dialog is armed again only if the address now shown carries it.
   pendingOwnRead = null;

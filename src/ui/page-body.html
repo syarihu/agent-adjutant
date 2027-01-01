@@ -7,7 +7,12 @@
   <div class="org-switch" id="org-switch">
     <div class="brand-badge" id="org-fallback">adj</div>
     <button type="button" class="org-btn" id="org-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="org-menu" hidden></button>
-    <div class="org-menu" id="org-menu" role="menu" aria-label="組織" hidden></div>
+    <div class="rail-more-backdrop" id="org-backdrop" aria-hidden="true" hidden></div>
+    <div class="org-menu" id="org-menu" role="menu" aria-label="組織" hidden>
+      <div class="rail-more-handle" aria-hidden="true"><span></span></div>
+      <div class="rail-more-title" aria-hidden="true">組織</div>
+      <div class="org-items" id="org-items"></div>
+    </div>
   </div>
 
   <button type="button" class="rail-fab" data-action="new-task" title="依頼する" aria-label="依頼する">

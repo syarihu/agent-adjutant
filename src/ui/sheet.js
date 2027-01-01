@@ -1,7 +1,8 @@
 /* ── Bottom sheets on phone-width windows (≤ 720px, browsers only) ────────────────────────────────────────────────────────────────
-   What a sheet does under a finger, for 「その他」 (rail-more.js) and for the dialogs that open as one (sheet.css). `sheetAttachDrag`
-   is the gesture alone: when a touch becomes a drag and whether letting go closes. `sheetAttachDialog` puts it on a native <dialog>,
-   with the tap outside and the focused field kept in view. Closing stays the dialog's own `close()`, at once: sheet.css draws the way
+   What a sheet does under a finger, for 「その他」 (rail-more.js), the organisation switch
+   (org-switch.js) and the dialogs that open as one (sheet.css). `sheetAttachDrag`
+   is the gesture alone: when a touch becomes a drag and whether letting go closes. `sheetAttachMenu` is a menu of the bottom rail as a
+   sheet, with its history entry. `sheetAttachDialog` puts the gesture on a native <dialog>, with the tap outside and the focused field kept in view. Closing stays the dialog's own `close()`, at once: sheet.css draws the way
    out after it, so nothing waits for an animation. Loaded after motion.js; nothing touches the DOM when the script is read. */
 
 const SHEET_UP_RESIST = 0.25;
@@ -124,6 +125,197 @@ function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove
       return mine;
     },
   };
+}
+
+/* ── A menu of the bottom rail as a sheet ── */
+
+/* The menus that open as one (「その他」, the organisation switch), and the `history.back()` a closed one has asked for and not been told
+   of yet: shared, as one may be opened while the other's is on its way. `reopen` is the menu that waits for it to have its entry. */
+const sheetMenus = [];
+const sheetPop = { pending: false, reopen: null };
+
+/* The part of a history state that says a menu is open over the page: kept when the rest of the state is rewritten under it. */
+function sheetMarks(state) {
+  const marks = {};
+  for (const m of sheetMenus) if (state?.[m.mark]) marks[m.mark] = true;
+  return Object.keys(marks).length ? marks : null;
+}
+
+/* Opens and closes `menu` with its `backdrop` for the button `btn`: the classes the CSS moves them by, the drag, the tap on the backdrop,
+   Escape, and a history entry with `{ [mark]: true }` on phone-width windows, so that back closes it. Opening one closes the others.
+   `scroller` is the selector of the box of the rows; `reopen()` opens it for an entry the person went forward to, and says whether it did. */
+function sheetAttachMenu({ menu, backdrop, btn, mark, scroller, reopen }) {
+  const both = [menu, backdrop].filter(Boolean);
+  const addClass = (...names) => both.forEach(el => el.classList.add(...names));
+  const dropClass = (...names) => both.forEach(el => el.classList.remove(...names));
+  let up = false, closing = false, timer = 0, onEnd = null;
+  const isOpen = () => up && !closing;
+
+  const clearInline = () => {
+    menu.style.transform = '';
+    if (backdrop) backdrop.style.opacity = '';
+  };
+  const cancelTransition = () => {
+    clearTimeout(timer);
+    timer = 0;
+    if (onEnd) menu.removeEventListener('transitionend', onEnd);
+    onEnd = null;
+  };
+  const afterTransition = done => {
+    cancelTransition();
+    const finish = () => { cancelTransition(); done(); };
+    onEnd = e => { if (e.target === menu && e.propertyName === 'transform') finish(); };
+    menu.addEventListener('transitionend', onEnd);
+    timer = setTimeout(finish, NARROW_SLIDE_MS + 60);
+  };
+  const finishClose = () => {
+    cancelTransition();
+    up = closing = false;
+    drag.drop();
+    clearInline();
+    dropClass('is-open', 'is-animating', 'is-dragging', 'is-closing');
+    both.forEach(el => { el.hidden = true; });
+  };
+  const springOpen = () => {
+    clearInline();
+    dropClass('is-dragging', 'is-closing');
+    if (!sheetAnimated()) {
+      dropClass('is-animating');
+      addClass('is-open');
+      return;
+    }
+    addClass('is-animating', 'is-open');
+    afterTransition(() => dropClass('is-animating'));
+  };
+
+  const open = ({ pushHistory = true } = {}) => {
+    if (isOpen()) return;
+    for (const m of sheetMenus) if (m !== self && m.isOpen()) m.close({ pop: true });
+    const wasClosing = closing;
+    cancelTransition();
+    up = true;
+    closing = false;
+    drag.drop();
+    clearInline();
+    dropClass('is-dragging', 'is-closing');
+    menu.hidden = false;
+    if (backdrop) backdrop.hidden = !sheetEnabled();
+    btn.setAttribute('aria-expanded', 'true');
+    if (pushHistory && typeof isNarrowViewport === 'function' && isNarrowViewport()) {
+      // A menu closed just before has called history.back() already: the entry is pushed when that popstate has come.
+      if (sheetPop.pending) sheetPop.reopen = self;
+      else if (!history.state?.[mark]) history.pushState({ ...(history.state || {}), [mark]: true }, '', location.href);
+    }
+    if (sheetAnimated() && !wasClosing) {
+      dropClass('is-open');
+      addClass('is-animating');
+      void menu.offsetWidth;
+    }
+    springOpen();
+  };
+
+  /* `pop` takes the history entry away with it; not when back did already, or when a move is about to replace it. `steps` is how many
+     entries go, for a caller that knows the one under it is of no use any more. */
+  const close = ({ refocus = false, pop = true, immediate = false, steps = 1 } = {}) => {
+    if (sheetPop.reopen === self) sheetPop.reopen = null;
+    if (!isOpen()) {
+      if (refocus && closing) btn.focus({ preventScroll: true });
+      if (immediate || !closing) finishClose();
+      return;
+    }
+    drag.drop();
+    btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus({ preventScroll: true });
+    if (pop && history.state?.[mark] && !sheetPop.pending) {
+      sheetPop.pending = true;
+      if (steps > 1) history.go(-steps);
+      else history.back();
+    }
+    if (immediate || !sheetAnimated()) return finishClose();
+    closing = true;
+    clearInline();
+    dropClass('is-dragging');
+    addClass('is-animating', 'is-closing');
+    void menu.offsetWidth;
+    // Without .is-open neither takes presses any more: what is under a closing sheet is pressed, not the sheet.
+    dropClass('is-open');
+    afterTransition(finishClose);
+  };
+
+  const drag = sheetAttachDrag(menu, {
+    isOpen,
+    scrollers: target => [target?.closest?.(scroller)].filter(Boolean),
+    onStart: cancelTransition,
+    onMove: (offset, opacity) => {
+      dropClass('is-animating');
+      addClass('is-dragging');
+      menu.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+      if (backdrop) backdrop.style.opacity = opacity.toFixed(3);
+    },
+    onSpring: springOpen,
+    onDismiss: () => close({ refocus: true }),
+  });
+
+  backdrop?.addEventListener('click', e => {
+    if (!isOpen()) return;
+    e.preventDefault?.();
+    close({ refocus: true });
+  });
+  backdrop?.addEventListener('touchstart', e => e.stopPropagation?.(), { passive: true });
+  document.addEventListener('keydown', e => {
+    if (!isOpen() || e.key !== 'Escape') return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (document.activeElement?.closest?.('.adj-terminal')) return;
+    if (document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close({ refocus: true });
+  });
+
+  const self = {
+    mark, menu, reopen, open, close, isOpen,
+    isUp: () => up,
+    /* Whether this click is the one a drag leaves behind (`sheetAttachDrag`). */
+    takeClick: () => drag.takeClick(),
+  };
+  sheetMenus.push(self);
+  return self;
+}
+
+/* Scrolls `box`, the rows of a menu, so that `row` is seen: the focus is given without scrolling, as the browser would scroll the page too. */
+function sheetRevealRow(box, row) {
+  if (!row || !box || box.scrollHeight <= box.clientHeight) return;
+  if (typeof row.getBoundingClientRect !== 'function' || typeof box.getBoundingClientRect !== 'function') return;
+  const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop -= b.top - r.top;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+}
+
+/* The popstate of a closed menu's own `history.back()`. True when a menu opened meanwhile has taken it and has its entry now. */
+function sheetConsumePopstate(state, same = true) {
+  if (!sheetPop.pending) return false;
+  sheetPop.pending = false;
+  const m = sheetPop.reopen;
+  sheetPop.reopen = null;
+  if (!m || !same || !m.isOpen()) return false;
+  if (typeof isNarrowViewport === 'function' && isNarrowViewport() && !state?.[m.mark]) {
+    history.pushState({ ...(state || {}), [m.mark]: true }, '', location.href);
+  }
+  return true;
+}
+
+/* What a popstate is to the menus: back closes the one that is open, forward to its entry opens it. True when that was all of it;
+   `same` is whether the address is still the one shown. */
+function sheetPopstate(state, same) {
+  if (sheetConsumePopstate(state, same)) return true;
+  for (const m of sheetMenus) {
+    const marked = !!state?.[m.mark];
+    if (m.isOpen() && !marked) {
+      m.close({ refocus: same && m.menu.contains(document.activeElement), pop: false });
+      if (same) return true;
+    } else if (same && marked && !m.isOpen() && m.reopen()) return true;
+  }
+  return false;
 }
 
 /* ── A native dialog as a sheet ── */

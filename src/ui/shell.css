@@ -455,7 +455,7 @@ body.panel-pop #task-panel {
   .rail-more-item .material-symbols-outlined { flex: none; font-size: 20px; }
   .rail-more-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail-more-item .rail-badge { flex: none; margin: 0; }
-  /* Browser phone widths present 「その他」 as a draggable bottom sheet; the macOS app keeps the popup above.
+  /* Browser phone widths present 「その他」 and the organisation switch's menu (org-switch.css) as draggable bottom sheets; the macOS app keeps the popups.
      The `--sheet-*` values are shared with the dialogs that open as one (sheet.css). */
   :root:not([data-shell="app"]) {
     --sheet-dur: 280ms;
@@ -472,6 +472,7 @@ body.panel-pop #task-panel {
   :root:not([data-shell="app"]) .rail-more-backdrop.is-open { opacity: 1; pointer-events: auto; }
   :root:not([data-shell="app"]) .rail-more-backdrop.is-animating { transition: opacity var(--sheet-dur) ease; }
   :root:not([data-shell="app"]) .rail-more-backdrop.is-dragging { transition: none !important; }
+  :root:not([data-shell="app"]) .org-menu,
   :root:not([data-shell="app"]) .rail-more-menu {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
     min-width: 0; max-height: 75vh; max-height: 75dvh; overflow: hidden;
@@ -483,8 +484,11 @@ body.panel-pop #task-panel {
     transform: translate3d(0, 105%, 0); pointer-events: none; touch-action: none;
   }
   :root:not([data-shell="app"]) .rail-more-menu[hidden] { display: none; }
+  :root:not([data-shell="app"]) .org-menu.is-open,
   :root:not([data-shell="app"]) .rail-more-menu.is-open { transform: translate3d(0, 0, 0); pointer-events: auto; }
+  :root:not([data-shell="app"]) .org-menu.is-animating,
   :root:not([data-shell="app"]) .rail-more-menu.is-animating { transition: transform var(--sheet-dur) var(--sheet-ease); }
+  :root:not([data-shell="app"]) .org-menu.is-dragging,
   :root:not([data-shell="app"]) .rail-more-menu.is-dragging { transition: none !important; }
   :root:not([data-shell="app"]) :is(.rail-more-handle, .sheet-dialog > .sheet-handle) {
     display: flex; justify-content: center; flex: none; padding: 12px 0 8px;
@@ -497,11 +501,13 @@ body.panel-pop #task-panel {
     display: block; flex: none; font-size: 12px; font-weight: 700;
     color: var(--md-sys-color-on-surface-variant); padding: 2px 14px 8px;
   }
+  :root:not([data-shell="app"]) .org-items,
   :root:not([data-shell="app"]) .rail-more-items {
     flex: 1 1 auto; min-height: 0; overflow-y: auto;
     overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
     touch-action: pan-y;
   }
+  :root:not([data-shell="app"]) .org-item,
   :root:not([data-shell="app"]) .rail-more-item {
     gap: 12px; min-height: 48px; padding: 12px 14px; font-size: 14.5px;
     border-radius: var(--md-shape-corner-md);
@@ -618,6 +624,7 @@ body.panel-pop #task-panel {
   }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) {
+  :root:not([data-shell="app"]) .org-menu.is-animating,
   :root:not([data-shell="app"]) .rail-more-menu.is-animating,
   :root:not([data-shell="app"]) .rail-more-backdrop.is-animating {
     transition: none !important;
