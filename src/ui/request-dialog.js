@@ -43,6 +43,8 @@ let requestDraft = '';
 /* The agent picked for it: kept and dropped together with it, and only the form's own while the dialog is open. */
 let requestAgent = '';
 let requestParent = null;
+/* The same for a child's request, by its parent's URL: { text, agent }. */
+const requestChildDrafts = new Map();
 
 const requestOptionsHtml = (options, chosen) => options.map(o => `<option value="${esc(o.value)}"${o.value === chosen ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
 
@@ -61,6 +63,7 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
   const hubs = requestHubOptions(boards, repo);
   const hub = hubs.find(h => h.slug === first?.slug)?.slug || hubs[0]?.slug || '';
   requestParent = parent;
+  const draft = parent ? requestChildDrafts.get(parent) || { text: '', agent: '' } : { text: requestDraft, agent: requestAgent };
   // A child's parent is on one board: where it goes is not for choosing, so the parent URL cannot be sent to another repository's hub.
   const body = `<div class="req-form">
     <label class="req-field"><span>リポジトリ</span><select data-req-repo${parent ? ' disabled' : ''}>${requestOptionsHtml(repos.map(r => ({ value: r, label: r })), repo)}</select></label>
@@ -68,21 +71,23 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
     ${parent ? `<p class="req-parent">親タスク: ${esc(parent)}</p>` : ''}
     <label class="req-field"><span>エージェント</span><select data-req-agent></select></label>
     <p class="req-parent" data-req-agent-note aria-live="polite"></p>
-    <textarea class="req-input" data-req-text placeholder="やってほしいこと" aria-label="依頼の内容">${esc(parent ? '' : requestDraft)}</textarea>
+    <textarea class="req-input" data-req-text placeholder="やってほしいこと" aria-label="依頼の内容">${esc(draft.text)}</textarea>
     <p class="req-error" role="alert" data-req-error></p>
   </div>`;
   const foot = `<div class="req-foot"><span class="req-hint">hub が読んで、着手前にあなたに確認します</span>
     <button type="button" class="btn-m3-tonal" data-req-send="backlog">あとで（Backlog）</button>
     <button type="button" class="btn-m3-primary" data-req-send="queued">渡す</button></div>`;
   dialogStack.push({
-    key: 'request', title: '依頼する', body, foot, opener: document.activeElement,
+    key: 'request', title: '依頼する', body, foot, sheet: true, opener: document.activeElement,
     onClose: layer => {
-      // An unsent text stays for the next opening; a child's is not kept, as its parent is not.
+      // An unsent text stays for the next opening, a child's for the same parent.
       const form = dialogStack.layerEl(layer.key);
       const typed = form?.querySelector('[data-req-text]')?.value;
-      if (typed != null && !requestParent) {
-        requestDraft = typed;
-        requestAgent = form.querySelector('[data-req-agent]').value;
+      if (typed != null) {
+        const agent = form.querySelector('[data-req-agent]').value;
+        if (!requestParent) { requestDraft = typed; requestAgent = agent; }
+        else if (typed) requestChildDrafts.set(requestParent, { text: typed, agent });
+        else requestChildDrafts.delete(requestParent);
       }
       requestParent = null;
     },
@@ -91,7 +96,7 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
   const layer = dialogStack.layerEl('request');
   if (requestBusy) for (const b of layer.querySelectorAll('[data-req-send]')) b.disabled = true;
   layer?.querySelector('[data-req-repo]')?.focus();
-  requestLoadAgents(layer, requestParent ? '' : requestAgent);
+  requestLoadAgents(layer, draft.agent);
 }
 
 /* The agents of the board chosen in the dialog; `want` is the draft's, for a dialog just opened. */
@@ -139,7 +144,9 @@ async function requestSend(status) {
       if (again && requestParent === parent && wasSent(typed.value, picked.value)) typed.value = picked.value = '';
     }
     // After the layer's own close, which keeps the text: cleared only when it is what was sent, never what was typed since.
-    if (wasSent(requestDraft, requestAgent)) { requestDraft = ''; requestAgent = ''; }
+    const kept = parent && requestChildDrafts.get(parent);
+    if (kept && wasSent(kept.text, kept.agent)) requestChildDrafts.delete(parent);
+    if (!parent && wasSent(requestDraft, requestAgent)) { requestDraft = ''; requestAgent = ''; }
     refreshWork(true);
     refresh(true);
   } catch (e) {

@@ -165,6 +165,7 @@ function setupRailMore({ singleBoard = false, narrow = true, view = 'work', list
     nav: { list, view: navView },
   });
   vm.runInContext(readUi('motion.js'), ctx);
+  vm.runInContext(readUi('sheet.js'), ctx);
   vm.runInContext(readUi('rail-more.js'), ctx);
 
   return {

@@ -156,7 +156,7 @@
 </dialog>
 
 <!-- The question card and the dialogs that open over it, one layer each (dialog-stack.js, question-dialog.js). -->
-<dialog id="question-dialog" class="qd"><div class="qd-layers"></div></dialog>
+<dialog id="question-dialog" class="qd"><div class="sheet-handle" aria-hidden="true"><span></span></div><div class="qd-layers"></div></dialog>
 
 <div id="app-main">
   <!-- What the server found wrong on this machine (server-checks.js): shown only while a check fails. -->
@@ -325,7 +325,8 @@
 </dialog>
 
 <!-- Every setting of the board, a section a tab (settings.js). Changes apply at once, so there is nothing to save. -->
-<dialog id="settings-dialog" aria-labelledby="settings-title">
+<dialog id="settings-dialog" class="sheet-dialog" aria-labelledby="settings-title">
+  <div class="sheet-handle" aria-hidden="true"><span></span></div>
   <div class="head">
     <div style="display:flex;align-items:center;gap:8px;">
       <span class="material-symbols-outlined" aria-hidden="true" style="font-size:22px;color:var(--md-sys-color-primary);">settings</span>

@@ -77,7 +77,7 @@ test('a picked agent goes with the request, and the default adds no key', () => 
 
 const sendCtx = vm.createContext({});
 vm.runInContext([
-  cut(/^const requestBody = [^\n]*;/m), cut(/^let requestBusy = false;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m),
+  cut(/^const requestBody = [^\n]*;/m), cut(/^let requestBusy = false;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m), cut(/^const requestChildDrafts = new Map\(\);/m),
   cut(/^async function requestSend[\s\S]*?^}/m),
 ].join('\n'), sendCtx);
 const fakeLayer = (text, hub = 'w') => {
@@ -196,6 +196,38 @@ test('a send that fails after its dialog was replaced says so in a note and not 
   await done2;
   assert.strictEqual(own.el.error.textContent, 'nope');
   assert.strictEqual(own.el.text.value, 'do it');
+});
+
+test('what was typed is kept however the dialog closes, a child\'s by its parent, and a sent one is not', async () => {
+  const c = vm.createContext({});
+  vm.runInContext(['let requestBusy = false;', cut(/^const requestBody = [^\n]*;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m),
+    cut(/^const requestChildDrafts = new Map\(\);/m), cut(/^function openRequestDialog[\s\S]*?^}/m), cut(/^async function requestSend[\s\S]*?^}/m)].join('\n'), c);
+  let layer = null, shown = null;
+  const closeAll = () => { shown.onClose(shown); layer = null; };
+  Object.assign(c, {
+    multiBoard: true, boards: [{ slug: 'w', nwo: 'o/r' }], view: 'work', nav: {}, prefs: {}, work: {}, document: {},
+    currentOrg: () => 'o', orgOf: () => 'o', orgList: () => [], requestRepos: () => ['o/r'], requestPickBoard: b => b[0], requestHubOptions: () => [{ slug: 'w', label: 'hub' }],
+    requestOptionsHtml: () => '', esc: x => x, note: () => {}, handedNote: () => '', refreshWork: () => {}, refresh: () => {}, boardApi: async () => ({}),
+    requestLoadAgents: (l, want) => { l.el.agent.value = want; },
+    dialogStack: { has: () => !!layer, layerEl: () => layer, closeAll, push: l => { shown = l; layer = fakeLayer(l.body.match(/<textarea[^>]*>([^<]*)</)[1]); layer.el.buttons = []; } },
+  });
+  const open = parent => { c.openRequestDialog({ parent, slug: 'w' }); return layer.el; };
+  const type = (parent, text, agent = '') => { const el = open(parent); el.text.value = text; el.agent.value = agent; closeAll(); };
+  type(null, 'own');
+  type('p1', 'first', 'agy');
+  type('p2', 'second');
+  for (const [parent, text, agent] of [[null, 'own', ''], ['p1', 'first', 'agy'], ['p2', 'second', ''], ['p3', '', '']]) {
+    const el = open(parent);
+    assert.deepStrictEqual([el.text.value, el.agent.value], [text, agent], String(parent));
+    closeAll();
+  }
+  open('p1');
+  await c.requestSend('queued');
+  assert.strictEqual(open('p1').text.value, '', 'sent');
+  closeAll();
+  assert.strictEqual(open('p2').text.value, 'second');
+  closeAll();
+  assert.strictEqual(open(null).text.value, 'own');
 });
 
 test('the text is not given the focus as the dialog opens, so it starts small', () => {

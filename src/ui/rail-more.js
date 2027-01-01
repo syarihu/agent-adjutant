@@ -4,14 +4,8 @@
    an instant popup/sheet. Hidden desktop entries stay hidden here too, and #rail-more hides if none remain. */
 
 const RAIL_MORE_VIEW_IDS = ['nav-review', 'nav-boards', 'nav-watch'];
-const RAIL_MORE_UP_RESIST = 0.25;
-const RAIL_MORE_UP_MAX_PX = 44;
 const railMoreEl = id => document.getElementById(id);
-const railMoreState = { closing: false, timer: 0, onEnd: null, drag: null, suppressClickUntil: 0, pendingPop: false, reopenPush: false };
-const railMoreSheetEnabled = () => typeof isNarrowViewport === 'function' && isNarrowViewport()
-  && (typeof document === 'undefined' || document.documentElement?.dataset?.shell !== 'app');
-const railMoreSheetAnimated = () => railMoreSheetEnabled()
-  && (typeof narrowSlideCalm === 'function' ? !narrowSlideCalm() : true);
+const railMoreState = { closing: false, timer: 0, onEnd: null, drag: null, pendingPop: false, reopenPush: false };
 const railMoreOpen = () => {
   const menu = railMoreEl('nav-more-menu');
   return !!menu && !menu.hidden && !railMoreState.closing;
@@ -51,7 +45,7 @@ function railMoreWaitTransition(menu, done) {
 function railMoreFinishClose(menu, backdrop) {
   railMoreCancelTransition(menu);
   railMoreState.closing = false;
-  railMoreState.drag = null;
+  railMoreState.drag?.drop();
   railMoreClearInline(menu, backdrop);
   menu?.classList?.remove('is-open', 'is-animating', 'is-dragging', 'is-closing');
   backdrop?.classList?.remove('is-open', 'is-animating', 'is-dragging');
@@ -63,7 +57,7 @@ function railMoreSpringOpen(menu, backdrop) {
   railMoreClearInline(menu, backdrop);
   menu?.classList?.remove('is-dragging', 'is-closing');
   backdrop?.classList?.remove('is-dragging');
-  if (!railMoreSheetAnimated() || !menu) {
+  if (!sheetAnimated() || !menu) {
     menu?.classList?.remove('is-animating');
     backdrop?.classList?.remove('is-animating');
     menu?.classList?.add('is-open');
@@ -180,12 +174,12 @@ function openRailMore({ focus = true, fromEnd = false, pushHistory = true } = {}
   const wasClosing = railMoreState.closing;
   railMoreCancelTransition(menu);
   railMoreState.closing = false;
-  railMoreState.drag = null;
+  railMoreState.drag?.drop();
   railMoreClearInline(menu, backdrop);
   menu.classList?.remove('is-dragging', 'is-closing');
   backdrop?.classList?.remove('is-dragging');
   menu.hidden = false;
-  if (backdrop) backdrop.hidden = !railMoreSheetEnabled();
+  if (backdrop) backdrop.hidden = !sheetEnabled();
   btn.setAttribute('aria-expanded', 'true');
   if (pushHistory && typeof isNarrowViewport === 'function' && isNarrowViewport()) {
     if (railMoreState.pendingPop) {
@@ -195,7 +189,7 @@ function openRailMore({ focus = true, fromEnd = false, pushHistory = true } = {}
       history.pushState({ ...(history.state || {}), adjRailMore: true }, '', location.href);
     }
   }
-  if (railMoreSheetAnimated()) {
+  if (sheetAnimated()) {
     if (!wasClosing) {
       menu.classList?.remove('is-open');
       backdrop?.classList?.remove('is-open');
@@ -233,7 +227,7 @@ function closeRailMore({ refocus = false, pop = true, immediate = false } = {}) 
     if (refocus) btn.focus?.({ preventScroll: true });
     return;
   }
-  railMoreState.drag = null;
+  railMoreState.drag?.drop();
   railMoreState.reopenPush = false;
   btn.setAttribute('aria-expanded', 'false');
   if (refocus) btn.focus?.({ preventScroll: true });
@@ -241,7 +235,7 @@ function closeRailMore({ refocus = false, pop = true, immediate = false } = {}) 
     railMoreState.pendingPop = true;
     history.back();
   }
-  if (immediate || !railMoreSheetAnimated()) {
+  if (immediate || !sheetAnimated()) {
     railMoreFinishClose(menu, backdrop);
     return;
   }
@@ -288,92 +282,23 @@ function railMoreIsSameView(action) {
 
 const RAIL_MORE_NAV_ACTIONS = new Set(['work', 'todo', 'review', 'boards', 'watch']);
 
+/* The gesture is every sheet's (sheet.js); what it moves is the menu and its backdrop. */
 function railMoreAttachDrag(menu, backdrop) {
-  const cancelAndSpring = () => {
-    const d = railMoreState.drag;
-    railMoreState.drag = null;
-    if (d?.locked && railMoreOpen()) railMoreSpringOpen(menu, backdrop);
-  };
-
-  menu.addEventListener('touchstart', e => {
-    railMoreState.suppressClickUntil = 0;
-    e.stopPropagation?.();
-    if (!e.touches || e.touches.length !== 1) {
-      cancelAndSpring();
-      return;
-    }
-    if (!railMoreSheetAnimated() || !railMoreOpen()) return;
-    const t = e.touches[0];
-    railMoreCancelTransition(menu);
-    railMoreState.drag = {
-      startX: t.clientX,
-      startY: t.clientY,
-      locked: false,
-      inItems: !!e.target?.closest?.('#nav-more-items'),
-      height: menu.offsetHeight || 240,
-      samples: [{ x: 0, t: narrowSwipeNow() }],
-    };
-  }, { passive: true });
-
-  menu.addEventListener('touchmove', e => {
-    const drag = railMoreState.drag;
-    if (!drag) return;
-    e.stopPropagation?.();
-    if (!e.touches || e.touches.length !== 1) {
-      cancelAndSpring();
-      return;
-    }
-    if (!railMoreOpen()) {
-      railMoreState.drag = null;
-      return;
-    }
-    const t = e.touches[0];
-    const dx = t.clientX - drag.startX;
-    const dy = t.clientY - drag.startY;
-    if (!drag.locked) {
-      if (Math.hypot(dx, dy) < NARROW_SWIPE_LOCK_PX) return;
-      if (Math.abs(dx) > Math.abs(dy) * NARROW_SWIPE_AXIS_RATIO) {
-        railMoreState.drag = null;
-        return;
-      }
-      const itemsEl = railMoreEl('nav-more-items');
-      const scrollable = itemsEl && itemsEl.scrollHeight > itemsEl.clientHeight + 1;
-      if (drag.inItems && scrollable && (dy < 0 || itemsEl.scrollTop > 0)) {
-        railMoreState.drag = null;
-        return;
-      }
-      drag.locked = true;
-    }
-    e.preventDefault?.();
-    menu.classList?.remove('is-animating');
-    backdrop?.classList?.remove('is-animating');
-    menu.classList?.add('is-dragging');
-    backdrop?.classList?.add('is-dragging');
-    const offset = dy >= 0 ? dy : Math.max(-RAIL_MORE_UP_MAX_PX, dy * RAIL_MORE_UP_RESIST);
-    const opacity = dy >= 0 ? Math.max(0, Math.min(1, 1 - dy / Math.max(1, drag.height))) : 1;
-    if (menu.style) menu.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
-    if (backdrop?.style) backdrop.style.opacity = opacity.toFixed(3);
-    narrowSwipePushSample(drag.samples, Math.max(0, dy));
-  }, { passive: false });
-
-  menu.addEventListener('touchend', e => {
-    const drag = railMoreState.drag;
-    if (!drag) return;
-    e.stopPropagation?.();
-    railMoreState.drag = null;
-    if (!drag.locked || !railMoreOpen()) return;
-    railMoreState.suppressClickUntil = narrowSwipeNow() + 400;
-    if (narrowSwipeShouldDismiss(drag.samples, drag.height)) {
-      closeRailMore({ refocus: true, pop: true });
-    } else {
-      railMoreSpringOpen(menu, backdrop);
-    }
-  }, { passive: true });
-
-  menu.addEventListener('touchcancel', e => {
-    e.stopPropagation?.();
-    cancelAndSpring();
-  }, { passive: true });
+  railMoreState.drag = sheetAttachDrag(menu, {
+    isOpen: railMoreOpen,
+    scrollers: target => (target?.closest?.('#nav-more-items') ? [railMoreEl('nav-more-items')] : []),
+    onStart: () => railMoreCancelTransition(menu),
+    onMove: (offset, opacity) => {
+      menu.classList?.remove('is-animating');
+      backdrop?.classList?.remove('is-animating');
+      menu.classList?.add('is-dragging');
+      backdrop?.classList?.add('is-dragging');
+      if (menu.style) menu.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+      if (backdrop?.style) backdrop.style.opacity = opacity.toFixed(3);
+    },
+    onSpring: () => railMoreSpringOpen(menu, backdrop),
+    onDismiss: () => closeRailMore({ refocus: true, pop: true }),
+  });
 }
 
 {
@@ -409,14 +334,10 @@ function railMoreAttachDrag(menu, backdrop) {
     });
     // Capture so settings opens with focus already back on #nav-more, and navigation replaces the menu history entry cleanly.
     menu.addEventListener('click', e => {
-      if (railMoreState.suppressClickUntil) {
-        const active = narrowSwipeNow() <= railMoreState.suppressClickUntil;
-        railMoreState.suppressClickUntil = 0;
-        if (active) {
-          e.preventDefault?.();
-          e.stopPropagation?.();
-          return;
-        }
+      if (railMoreState.drag?.takeClick()) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        return;
       }
       const item = e.target.closest?.('[role="menuitem"]');
       if (!item || item.hidden) return;
