@@ -1,5 +1,5 @@
-/* ── Experimental chat view for persona sessions: the pure half (persona-chat-view.js draws and wires it) ────────────────────────
-   When the experimental chat setting is on and the selected session's persona has a character, a team-style chat view covers the
+/* ── Chat view for sessions with a name: the pure half (persona-chat-view.js draws and wires it) ────────────────────────
+   While the chat setting is on and the selected session has a persona, with or without a character, a team-style chat view covers the
    terminal stage below the question strip. This file holds the log merging, message grouping, tool-run folding,
    pending-send pruning and HTML builders as pure functions of their arguments; they touch neither the DOM nor the network, so
    `src/ui/tests/persona-chat.test.js` runs them under `node --test`. Loaded after `persona-talk.js`; uses `esc`, `md` and `pad2`
@@ -14,6 +14,8 @@ const PC_PENDING_TTL_SEC = 60;
 /* Composer notice shown while the terminal itself asks (a terminal prompt, merged-session line, or permission wait): typing stays open, sending stops. */
 const PC_ASKING_TEXT = 'ターミナルが答えを待っています。ターミナルで答えるまで送れません（書いておくことはできます）';
 /* Entry kinds shown in the chat log; any other kind is ignored. */
+/* Why sending is stopped before a session has reported anything. */
+const PC_STARTING_TEXT = 'エージェントからまだ報告がないため、送れません（書いておくことはできます）。起動時の確認が出ているか、adjutant の hook が入っていない可能性があります。ターミナルで確かめてください';
 const PC_KINDS = new Set(['prompt', 'notice', 'tool', 'reply']);
 /* The popover of an exchange message: its distance from the pane's edges and from the mention, and the least height a side of the
    mention has to offer before the popover takes the pane's whole height instead. */
@@ -235,6 +237,22 @@ function personaChatSkillListHtml(items, activeIndex, { id = 'pc' } = {}) {
   }).join('');
 }
 
+/* The programs whose hooks log a conversation the board can read (`PROGRAMS` in src/kernel/agents/builtin.rs, by the names of their
+   processes; page_words.rs checks that none is missing). */
+const PC_TALK_AGENTS = {
+  claude: true,
+  codex: true,
+  agy: true,
+  antigravity: true,
+};
+
+/* Whether the board can show the conversation of session `s`: it runs one of those programs, or its hooks have reported a session all the
+   same (a wrapper around one). Not known yet, while the board's state is loading, counts as readable: nothing is decided on it then. */
+function personaChatReadable(s) {
+  if (!s || typeof s.agent !== 'string' || !s.agent.trim()) return true;
+  return Object.hasOwn(PC_TALK_AGENTS, s.agent.trim()) || Boolean(s.agentSession?.sessionId);
+}
+
 /* Accessible name for the chat region: who the chat is with, and the session's state when known. */
 const personaChatLabel = (name, stateWord = '') => stateWord ? `${name} とのチャット（${stateWord}）` : `${name} とのチャット`;
 
@@ -244,12 +262,19 @@ function personaChatAsking({ prompt = null, merged = null, permission = false } 
   return Boolean(prompt || merged || permission);
 }
 
+/* Whether session `s` is a Claude Code whose hooks have reported nothing yet. It reports as soon as it has started, so until then its
+   screen may be a question from before that (whether to trust the directory), which the board cannot read: an Enter could answer it. */
+function personaChatStarting(s) {
+  return Boolean(s?.present && s.agent === 'claude' && !s.agentSession);
+}
+
 /* The composer's state right now: `why` is the reason sending is stopped ('' when it is allowed), and `lockInput` whether
    the input box is disabled too. A disconnected terminal (`sendWhy`) locks both and takes precedence; while the terminal is
    asking, typing stays open so a draft can be written, and only sending is stopped (text and Enter could pick an option). */
-function personaChatComposer({ sendWhy = '', prompt = null, merged = null, permission = false } = {}) {
+function personaChatComposer({ sendWhy = '', prompt = null, merged = null, permission = false, starting = false } = {}) {
   if (sendWhy) return { why: String(sendWhy), lockInput: true };
   if (personaChatAsking({ prompt, merged, permission })) return { why: PC_ASKING_TEXT, lockInput: false };
+  if (starting) return { why: PC_STARTING_TEXT, lockInput: false };
   return { why: '', lockInput: false };
 }
 
@@ -280,6 +305,9 @@ function personaChatMerge(held, answer, after = 0, { maxEntries = PC_MAX_ENTRIES
   const nextSid = typeof answer?.sessionId === 'string' && answer.sessionId ? answer.sessionId : null;
   const nextLast = typeof answer?.last === 'number' && Number.isFinite(answer.last) && answer.last >= 0 ? answer.last : 0;
   const reqAfter = typeof after === 'number' && Number.isFinite(after) && after > 0 ? after : 0;
+  // An answer that names no conversation says only that there is none to read now: what is held stays until another one is named,
+  // marked as such (`unnamed`), since a new session in the same place may be the one that has reported nothing yet.
+  if (prevSid !== null && nextSid === null) return { reset: false, state: { ...cur, error: null, loading: false, unnamed: true } };
   const sessionChanged = prevSid !== null && nextSid !== prevSid;
   const restarted = reqAfter > 0 && nextLast < reqAfter;
 
@@ -941,6 +969,13 @@ function personaChatPopPlace({ pane, anchor, width, height }) {
   return { left, top: up ? top - gap - Math.min(height, room) : bottom + gap, maxHeight: room };
 }
 
+/* The way to the terminal from the list, for when the chat has nothing of the conversation to show. */
+const personaChatToTermHtml = () => '<p class="pc-state-act"><button type="button" class="btn-m3-tonal" data-pc-open-term>ターミナルを開く</button></p>';
+
+/* What the list says while the board has read nothing of the conversation: the agent has just started, or its hooks do not report. */
+const personaChatNoTalkHtml = () => '<p class="pc-state-note">まだ会話の記録がありません。エージェントとのやり取りが始まると、ここに出ます。'
+  + '待っても出ないときは、ターミナルで様子を確かめてください</p>' + personaChatToTermHtml();
+
 /* Full list markup: day separators, message groups, folded tool runs and notices, empty/loading/error lines, and the typing row. */
 function personaChatListHtml({
   entries = [],
@@ -949,6 +984,7 @@ function personaChatListHtml({
   token = '',
   me = null,
   loading = false,
+  unnamed = false,
   error = null,
   thinking = false,
   pins = new Map(),
@@ -962,11 +998,12 @@ function personaChatListHtml({
   const items = personaChatItems(combined, { gapSec });
   const parts = [];
   let unreadDrawn = false;
+  const errorLine = error ? `<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>${personaChatToTermHtml()}` : '';
 
   if (!items.length) {
-    if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
+    if (error) parts.push(errorLine);
     else if (loading) parts.push('<p class="pc-state-note">読み込み中</p>');
-    else parts.push('<p class="pc-state-note">まだ会話がありません</p>');
+    else parts.push(personaChatNoTalkHtml());
   } else {
     for (const item of items) {
       if (!unreadDrawn && unreadLine && personaChatUnreadMatch(item, unreadLine)) {
@@ -987,7 +1024,9 @@ function personaChatListHtml({
         parts.push(personaChatMessageHtml(item, { persona, token, me, pins }));
       }
     }
-    if (error) parts.push(`<p class="pc-error-line" role="alert">会話を読めませんでした: ${esc(error)}</p>`);
+    if (error) parts.push(errorLine);
+    // Messages between the hub and its workers alone: the conversation itself is still to come.
+    else if (unnamed || (!loading && !entries.length && !pending.length)) parts.push(personaChatNoTalkHtml());
   }
 
   // Its own line: a failed read of the exchange hides nothing of the conversation.

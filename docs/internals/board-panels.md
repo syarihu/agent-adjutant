@@ -73,7 +73,7 @@ The rule is whole-word-or-nothing; when in doubt, no link is made:
 - Expanding the panel fetches the full last message again every time (the registry can replace it under the same timestamp and preview). Already-loaded text stays on screen while fetching and is replaced only by an answer for the same message beginning with the state's preview; a failed or mismatched answer leaves it unchanged. Before it arrives, the first 1000 characters from state are shown with a loading or error note.
 - While working or before state arrives, the bar and panel show three moving dots (static under `prefers-reduced-motion: reduce`, which also disables the slide). An unknown state is shown in words.
 - Sending goes to the session the panel was drawn for and is refused if the terminal has switched. Unsent text is kept per session, shared with 「書いて送る」.
-- Experimental chat view (`prefs.personaChat`, off by default):
+- Chat view (`prefs.sessionChat`, on by default; `prefs.sessionOpensIn`, `chat` or `term`):
   - Shows a left-aligned chat view below any question strip while the terminal keeps running at its size behind it.
   - Polls the conversation log (and exchange log; see [session logs](session-logs.md)).
   - Groups consecutive messages from the same speaker within 5 minutes.
@@ -87,7 +87,7 @@ The rule is whole-word-or-nothing; when in doubt, no link is made:
 ## Selection and card placement details
 
 - Last selected session is saved per browser and organisation in `localStorage` under `adj.workLast.<owner>`. Automatic fallbacks and organisation switches do not overwrite it.
-- Click/Enter on a row focuses the terminal once attached; `Option+↑` / `Option+↓` from the list leaves focus on the list; redraws never move focus.
+- Click/Enter on a row focuses the chat's composer when the session opens in the chat, else the terminal once attached; `Option+↑` / `Option+↓` from the list leaves focus on the list; redraws never move focus.
 - List column width is draggable between 240px and 560px and remembered per place (いまの仕事 and レビュー share one; TODO, 工程 and 見張り each have their own).
 - **Stage column widths** (工程 columns view): 200px to 520px, default 280px, same for all seven columns.
 - **Stage list column widths**: 48px to 800px (title min 120px), sized to content until set; widths are remembered per column. At 900px or narrower, 親 and 待っているもの columns hide.

@@ -106,7 +106,7 @@ A 3-column operational view for active sessions, hubs, gates, and review request
 
 - **Left column**: Organisation-scoped list in `Repository → hub → sessions` hierarchy. Includes a repository filter, 「依頼する」 button (supporting an optional per-task [agent](configuration.md#another-agent-for-one-task)), unread request counts on hubs, and 「片付ける」 / 「残す」 (`POST /api/sessions/<id>/keep`) for merged sessions.
 - **Middle column**: Pinned 2-row heading over the embedded tmux terminal.
-  - Row 1: persona icon, title, persona name, state pill, Issue/PR chips, and 「チャット」 / 「ターミナル」 switch when persona chat is available.
+  - Row 1: persona icon, title, persona name, state pill, Issue/PR chips, and 「チャット」 / 「ターミナル」 switch when the chat is available.
   - Row 2: repository, branch, agent, task id, and action buttons (「下読みを見る」/「下読みする」, 「タスク詳細」, 「IDE」, 「セッションを閉じる」 for workers; 「hub の詳細」 and 「親タスクの詳細」 for hubs), plus a `⋯` menu for linking, restarting, opening externally, copying path, or cleaning up.
   - Overlays: questions slide down over the top without resizing the terminal; merged sessions show a clean-up or warning line; bottom-right has 「最後のメッセージ」 and 「書いて送る」 (or the persona bar when persona mode is on).
   - Terminal links: Cmd+click (Ctrl+click off macOS) opens http(s) URLs in a new tab and `.md` paths in the Markdownビューア (exact parsing rules in [board panels](internals/board-panels.md#terminal-md-link-detection)).
@@ -125,7 +125,7 @@ A 3-column operational view for active sessions, hubs, gates, and review request
 #### Which session is selected when
 - Opening `/` or returning to いまの仕事 selects the last selected session for the current organisation (fallback: first session with a task).
 - Switching organisation selects that organisation's first session with a task.
-- Clicking or pressing Enter on a row focuses the terminal once attached.
+- Clicking or pressing Enter on a row focuses the chat's text box, or the terminal once attached when the session opens in it.
 - いまの仕事 and レビュー keep separate selections.
 
 #### Phone-width windows (≤720px)
@@ -250,9 +250,14 @@ Start a freeform worker without creating an issue or task:
 - Link later with `POST /api/sessions/<id>/link`.
 
 ### Persona Mode (Names and Icons)
-Enable 「セッションに名前とアイコンをつける」 under 「設定」 → 呼び名とチャット (off by default; machine-wide setting saved at `GET`/`POST /api/personas`, shared with `adj personas`). Workers and hubs get names and icons that are labels only, not GitHub users or addresses.
+「セッションに名前とアイコンをつける」 under 「設定」 → 呼び名とチャット is on by default (machine-wide setting saved at `GET`/`POST /api/personas`, shared with `adj personas`; once turned off it stays off). Workers and hubs get names and icons that are labels only, not GitHub users or addresses.
 
-- Experimental browser-local toggles: 「キャラクターのあるセッションとチャットで話す」 (`prefs.personaChat`, off by default) and 「チャットで自分を GitHub のアカウントで表示する」 (`prefs.personaChatGithub`, on by default).
+- Chat settings, kept in this browser:
+  - 「セッションとチャットで話す」 (on by default): a session with a name can be shown as a chat in place of the terminal, with or without a character. Turn it off to use the terminal alone. A browser that stored the older, experimental switch starts from the default once.
+  - 「セッションを開いたときの画面」: 「チャット」 (the default) or 「ターミナル」. A change applies from the next session you select, and a switch made with the heading's button holds until you select another session.
+  - 「チャットで自分を GitHub のアカウントで表示する」 (on by default).
+- The chat does not send to a Claude Code session that has reported nothing yet: it may be asking something at its start, or run without adjutant's hooks. Use the terminal then.
+- A session stays in the terminal when the board cannot read its conversation (an agent other than Claude Code, Codex and Antigravity). A session that gets its name while you have its terminal open stays there too, and the 「チャット」 button appears.
 - Known limits: taskless workers started by older binaries (no `personaKey`) and runners without saved sessions get no name until restarted; an interrupted link can reassign a session's name.
 - Custom personas show a 「担当したタスク」 button in task detail (`GET /api/personas/tasks?key=`); built-in names are not tracked.
 - Custom folders and characters: see [Configuration](configuration.md#persona-mode-personadir). Internals: [personas](internals/personas.md).

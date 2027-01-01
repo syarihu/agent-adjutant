@@ -214,6 +214,9 @@ fn board() -> (Fixture, Resident) {
                "createdAt": "20260922T035200Z", "updatedAt": "20260922T035200Z"}),
     );
 
+    // Off: a name is picked at random, and what is pinned here is the rest.
+    write(&state.join("personas.json"), json!({"enabled": false}));
+
     let gates = state.join("gates").join(SLUG);
     write(
         &gates.join("answered/20260922T040500Z-plan.json"),

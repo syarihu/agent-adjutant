@@ -6,13 +6,15 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::board::{Server, settings_now};
+use crate::kernel::agents::{Role, default_command, without_choice};
+use crate::kernel::config::Settings;
 use crate::kernel::identity::{slug_for, worktrees_shared};
 use crate::mail::{
     ExchangeChannel, ExchangeDir, ExchangeEntry, ExchangeEvent, exchange_channel, read_exchange,
 };
 use crate::registry::{
-    Personas, persona_hub_owner, persona_owner_of_worker, persona_session_owner,
-    read_machine_personas, worker_hub_key,
+    Personas, hub_shows_conversation, persona_hub_owner, persona_owner_of_worker,
+    persona_session_owner, read_machine_personas, worker_hub_key, worker_shows_conversation,
 };
 
 use super::find_session;
@@ -76,13 +78,11 @@ const HUB_CLOSED: &str = "hub-closed";
 /// Before a key in a hub's `owner` that a worktree holds but whose view cannot be opened.
 const UNOPENED: &str = "unopened:";
 
-/// Whether the chat view of `owner`'s session can be opened: the page offers it only for a persona
-/// with a character.
-fn can_open(personas: &Personas, owner: &str) -> bool {
-    personas
-        .of(owner)
-        .and_then(|item| item.character.as_deref())
-        .is_some_and(|character| !character.trim().is_empty())
+/// Whether the chat view of `owner`'s session can be opened: the page offers it for a session that
+/// has a name and whose conversation the board can read (`personaChatCouldOpen` in
+/// src/ui/persona-chat-view.js). `readable` is asked only when there is a name.
+fn can_open(personas: &Personas, owner: &str, readable: impl FnOnce() -> bool) -> bool {
+    personas.of(owner).is_some() && readable()
 }
 
 /// Whether `owner` is a task of a board other than `slug`, in any repository: a hub can tell a
@@ -116,6 +116,8 @@ struct HeldKeys {
 /// The keys of the workers, running or not, as the hub `slug` sees them. All of a worker's keys, as its view
 /// shows the entries of each, also the one it held before its task.
 fn held_worker_keys(
+    state: &Path,
+    settings: &Settings,
     personas: &Personas,
     nwo: &str,
     main: &str,
@@ -126,7 +128,13 @@ fn held_worker_keys(
         let path = Path::new(&worktree.path);
         // The view of another hub's worker reads that hub's log, so it never shows this one's.
         let openable = slug_for(nwo, worker_hub_key(path).as_deref()) == slug
-            && persona_owner_of_worker(nwo, path).is_some_and(|owner| can_open(personas, &owner));
+            && persona_owner_of_worker(nwo, path).is_some_and(|owner| {
+                can_open(personas, &owner, || {
+                    worker_shows_conversation(state, path, || {
+                        default_command(&without_choice(settings), Role::Worker).program()
+                    })
+                })
+            });
         let keys = if openable {
             &mut held.open
         } else {
@@ -169,10 +177,23 @@ pub fn session_exchange_of(
     let (held, hub_closed) = match &own {
         Some(_) => (
             HeldKeys::default(),
-            !can_open(&personas, &persona_hub_owner(&slug)),
+            !can_open(&personas, &persona_hub_owner(&slug), || {
+                // As `hub_sessions` shows the hub.
+                hub_shows_conversation(&server.ctx.state, &slug, |started| match started {
+                    true => default_command(&without_choice(&settings), Role::Hub).program(),
+                    false => default_command(&settings, Role::Hub).program(),
+                })
+            }),
         ),
         None => (
-            held_worker_keys(&personas, nwo, &server.ctx.repo.main, &slug)?,
+            held_worker_keys(
+                &server.ctx.state,
+                &settings,
+                &personas,
+                nwo,
+                &server.ctx.repo.main,
+                &slug,
+            )?,
             false,
         ),
     };

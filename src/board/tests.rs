@@ -2102,12 +2102,20 @@ fn session_talk_of_joins_the_session_to_its_agent_log_and_filters_by_after() {
     // Unknown session -> Err.
     let err = session_talk_of(&server, "worker-nope", 0).unwrap_err();
     assert!(err.contains("no such session"), "{err}");
-    // Session with neither a live row nor a saved conversation -> Err.
-    let err = session_talk_of(&server, "worker-main", 0).unwrap_err();
-    assert!(err.contains("no agent session"), "{err}");
+    // Session with neither a live row nor a saved conversation -> an empty log under no id.
+    let none = session_talk_of(&server, "worker-main", 0).unwrap();
+    assert_eq!((none.session_id.as_str(), none.last), ("", 0));
+    assert!(none.entries.is_empty());
 
     // Codex chooses its own id. No saved resume session, even after a successful join.
     crate::registry::register_worker(&main, "codex", None, None, None, None).unwrap();
+    // A ledger that cannot be listed does not say there is no session -> Err.
+    let ledger = server.ctx.state.join("agent-sessions");
+    std::fs::create_dir_all(&server.ctx.state).unwrap();
+    std::fs::write(&ledger, "").unwrap();
+    let err = session_talk_of(&server, "worker-main", 0).unwrap_err();
+    assert!(err.contains("cannot read the agent sessions"), "{err}");
+    std::fs::remove_file(&ledger).unwrap();
     for hook in [
         HookEvent::UserPromptSubmit {
             typed: true,

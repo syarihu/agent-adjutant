@@ -633,6 +633,7 @@ function todoClick(e) {
   if (promptTerm) {
     const { wkPromptBoard, wkPromptTerminal: sid } = promptTerm.dataset;
     const r = typeof workRows === 'function' ? workRows().find(x => (x.board === wkPromptBoard || x.hubSlug === wkPromptBoard) && x.s?.id === sid) : null;
+    if (typeof personaChatAnswerInTerm === 'function') personaChatAnswerInTerm(`${r?.board || wkPromptBoard}/${sid}`);
     if (r && typeof selectWorkRow === 'function') return selectWorkRow(r);
     if (typeof go === 'function') go({ board: wkPromptBoard || 'all', view: 'work', task: SESS_REF + sid });
     return;

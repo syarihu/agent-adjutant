@@ -211,8 +211,8 @@ Run all in a single tool block:
   (§jules-plan step 3).
 <!-- /agent -->
 
-**Send to a worker with `adjutant_tell`** (`worktree` abs path, `subject`, `body`, `chatLine` in
-persona mode §persona, `reply: true` when answering report/question/`done`). Address by worktree,
+**Send to a worker with `adjutant_tell`** (`worktree` abs path, `subject`, `body`, `chatLine` if you
+have a character §persona, `reply: true` when answering report/question/`done`). Address by worktree,
 never direct agent messages. Do not `cat >>` `.claude/adjutant-outbox.md` yourself. `adjutant_tell`
 appends the entry, wakes the worker only for action-needed messages (`[question …]` or gate answer;
 empty prompt on tmux and not `running`/`waiting`), and notifies a person only when a needed wake
@@ -1482,7 +1482,7 @@ worker's results, so check independently:
    the config is the approval, and the merge has just been made in §hub-merge), and there may be
    nobody at the hub's tab. Instead, leave one line in the processing log of "When several arrive at
    once".
-7. When done, `adjutant_pending` `action: ack`, with a `chatLine` in persona mode (§persona).
+7. When done, `adjutant_pending` `action: ack`, with a `chatLine` if you have a character (§persona).
 8. **When `settings.maxWorkers` is set, finally run §next-slot
    once.** One worker fewer, so a task waiting for a slot is picked up here. If it was not removed in
    4, the worker is still there, so it can be skipped.

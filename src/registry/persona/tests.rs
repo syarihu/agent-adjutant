@@ -54,10 +54,58 @@ fn the_built_in_pool_has_fifty_distinct_names_and_icons_of_five_shapes_and_ten_c
 }
 
 #[test]
-fn nothing_is_assigned_and_nothing_written_while_the_mode_is_off() {
+fn a_machine_with_no_record_has_the_mode_on_and_the_first_name_starts_the_record() {
     let root = tempfile::tempdir().unwrap();
-    ensure_personas(root.path(), None, &owners(&["task:a/1"])).unwrap();
+    assert!(read_personas(root.path(), None).enabled);
+    assert!(personas_enabled(root.path()).unwrap());
+    assert!(!personas_idle(root.path()).unwrap());
+    // Freeing and moving names write nothing where there are none.
+    assert!(!release_persona(root.path(), "task:a/1").unwrap());
+    assert!(!rekey_persona(root.path(), "worker:a", "task:a/1").unwrap());
+    let freed = retain_personas(root.path(), 0, &HashSet::new()).unwrap();
+    assert_eq!(freed, Some(0));
     assert!(!root.path().join("personas.json").exists());
+
+    ensure_personas(root.path(), None, &owners(&["task:a/1"])).unwrap();
+    let read = read_personas(root.path(), None);
+    assert!(read.of("task:a/1").is_some());
+    // Written out, since an older binary reads a record that does not say as off.
+    let text = std::fs::read_to_string(root.path().join("personas.json")).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(written["enabled"], true);
+}
+
+#[test]
+fn turning_the_mode_off_with_no_record_is_kept() {
+    let root = tempfile::tempdir().unwrap();
+    set_personas_enabled(root.path(), false).unwrap();
+    assert!(!personas_enabled(root.path()).unwrap());
+    assert!(personas_idle(root.path()).unwrap());
+}
+
+#[test]
+fn a_record_that_does_not_say_is_read_as_no_choice() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("personas.json"), r#"{"assignments": {}}"#).unwrap();
+    assert!(personas_enabled(root.path()).unwrap());
+}
+
+#[test]
+fn a_folder_that_cannot_be_used_gives_out_no_built_in_names_by_default() {
+    let root = tempfile::tempdir().unwrap();
+    let gone = root.path().join("nowhere");
+    let dir = gone.to_str();
+    assert!(ensure_personas(root.path(), dir, &owners(&["task:a/1"])).is_err());
+    let read = read_personas(root.path(), dir);
+    assert!(read.error.is_some() && read.of("task:a/1").is_none());
+    assert!(!root.path().join("personas.json").exists());
+}
+
+#[test]
+fn nothing_is_assigned_while_the_mode_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    set_personas_enabled(root.path(), false).unwrap();
+    ensure_personas(root.path(), None, &owners(&["task:a/1"])).unwrap();
     let read = read_personas(root.path(), None);
     assert!(!read.enabled);
     assert!(read.of("task:a/1").is_none());

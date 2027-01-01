@@ -15,7 +15,7 @@ pub fn session_skills_of(server: &Server, id: &str) -> Result<Vec<SkillEntry>, S
     if Agent::parse(&session.agent) != Some(Agent::Claude) {
         return Ok(Vec::new());
     }
-    let Ok(agent_id) = talk_session_id(server, id) else {
+    let Ok(Some(agent_id)) = talk_session_id(server, id) else {
         return Ok(Vec::new());
     };
     crate::registry::session_skills(&server.ctx.state, &agent_id)

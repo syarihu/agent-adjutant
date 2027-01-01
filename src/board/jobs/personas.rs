@@ -117,9 +117,16 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_never_turned_the_mode_on_is_left_alone() {
+    fn a_machine_that_turned_the_mode_off_is_left_alone() {
         let root = tempfile::tempdir().unwrap();
+        crate::registry::set_personas_enabled(root.path(), false).unwrap();
         assert_eq!(round(root.path()), Round::Idle);
+    }
+
+    #[test]
+    fn a_machine_with_no_record_is_looked_at_and_gets_none_while_there_is_nobody_to_name() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(round(root.path()), Round::Done);
         assert!(!root.path().join("personas.json").exists());
     }
 }

@@ -1271,7 +1271,7 @@ fn a_worker_record_without_a_terminal_reports_the_backend_a_spawn_template_uses(
 }
 
 #[test]
-fn adjutant_personas_is_off_by_default_and_names_the_hub_once_the_mode_is_on() {
+fn adjutant_personas_is_on_by_default_stays_off_once_turned_off_and_names_the_hub() {
     let fixture = Fixture::new(QUIET);
     let call = |name: &str| {
         let replies = mcp(
@@ -1284,6 +1284,12 @@ fn adjutant_personas_is_off_by_default_and_names_the_hub_once_the_mode_is_on() {
         );
         tool_result(&replies[0])
     };
+    // Nobody has chosen: on, and asking writes nothing while there is nobody to name.
+    let record = fixture.state.join("personas.json");
+    assert_eq!(call("adjutant_personas")["enabled"], true);
+    assert!(!record.exists());
+    std::fs::create_dir_all(&fixture.state).unwrap();
+    std::fs::write(&record, r#"{"enabled": false}"#).unwrap();
     assert_eq!(
         call("adjutant_personas"),
         serde_json::json!({"enabled": false})

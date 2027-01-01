@@ -228,8 +228,8 @@
                when it goes) and never in the flow above it, so a question coming or going does not resize the terminal (work-term-view.js).
                #wk-term-ask slides down from its top edge; #wk-term-fabs holds the two buttons at its bottom right. While persona mode is on,
                #wk-term-persona replaces the buttons with a one-row bar in the flow under the host (the terminal is one bar shorter), whose
-               panel slides up over the terminal's lower part (persona-talk-view.js). When the experimental chat view is on for a persona
-               with a character, #wk-term-chat is shown in the terminal's place: it fills the stage below #wk-term-ask, while the host, the
+               panel slides up over the terminal's lower part (persona-talk-view.js). While a session is shown in the chat,
+               #wk-term-chat is shown in the terminal's place: it fills the stage below #wk-term-ask, while the host, the
                buttons and the bar are hidden but keep their boxes, so the terminal and its PTY keep their size; the switch at the right end of
                #wk-term-head's first row goes between the two (persona-chat-view.js). -->
           <div class="wk-term-stage">
@@ -435,9 +435,15 @@
           <span class="note err" id="display-personas-error" role="alert" hidden></span>
         </fieldset>
         <fieldset class="field notify-kinds">
-          <legend>実験的な機能</legend>
-          <label><input type="checkbox" id="display-persona-chat" aria-describedby="display-persona-chat-help"> キャラクターのあるセッションとチャットで話す</label>
-          <span class="note" id="display-persona-chat-help">オンにすると、キャラクターのあるセッションを選んだとき、ターミナルの代わりに会話と送信欄のチャット画面を出します。見出しの右端のボタンで、ターミナルとチャットを切り替えられます。確認依頼や許可待ちはこれまでどおりターミナルで答えます。設定はこのブラウザにのみ保存されます</span>
+          <legend>チャット</legend>
+          <label><input type="checkbox" id="display-session-chat" aria-describedby="display-session-chat-help"> セッションとチャットで話す</label>
+          <span class="note" id="display-session-chat-help">オンにすると、名前のついたセッションで、ターミナルの代わりに会話と送信欄のチャット画面を使えます。見出しの右端のボタンで、ターミナルとチャットを切り替えられます。エージェントの質問や許可待ちにはターミナルで答えます。会話を読み取れないエージェントのセッションは、ターミナルのままです。設定はこのブラウザにのみ保存されます</span>
+          <label class="session-opens" for="display-session-opens">セッションを開いたときの画面
+            <select id="display-session-opens" aria-describedby="display-session-opens-help">
+              <option value="chat">チャット</option>
+              <option value="term">ターミナル</option>
+            </select></label>
+          <span class="note" id="display-session-opens-help">変えても、いま開いているセッションの画面は切り替わりません。次に別のセッションを選んだときから使います。設定はこのブラウザにのみ保存されます</span>
           <label><input type="checkbox" id="display-persona-chat-github" aria-describedby="display-persona-chat-github-help"> チャットで自分を GitHub のアカウントで表示する</label>
           <span class="note" id="display-persona-chat-github-help">オンにすると、チャット画面のあなたの発言に、gh でログインしている GitHub アカウントの名前とアイコンを出します。アカウントを読めるまでは「あなた」と人のマークのままで、アイコンを読めなかったときは名前だけを出して人のマークを使います。設定はこのブラウザにのみ保存されます</span>
         </fieldset>

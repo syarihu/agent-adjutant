@@ -5,10 +5,16 @@ use super::*;
 use serde_json::Map;
 use std::collections::BTreeMap;
 
+/// Whether the mode is on when nobody has chosen: on a machine with no record, or a record that
+/// does not say. Only `Book::is_on` reads it, so nothing can take the default another way.
+const ON_BY_DEFAULT: bool = true;
+
 /// The record, with the keys this version does not read kept for the write back (rule 10).
 #[derive(Debug, Default)]
 pub(super) struct Book {
-    pub(super) enabled: bool,
+    /// What was written, or `None` when nobody has chosen. `is_on` is what says whether the mode
+    /// is on.
+    pub(super) enabled: Option<bool>,
     pub(super) assignments: BTreeMap<String, String>,
     /// Goes up with every write that changes the mode or an assignment. A round of the board that
     /// reads the boards between two looks at the book carries the number it saw and does nothing if
@@ -19,7 +25,12 @@ pub(super) struct Book {
 }
 
 impl Book {
-    /// A missing file is mode off with nothing assigned. A file that is there and cannot be read
+    /// Whether persona mode is on: the one answer every reader and every write goes by.
+    pub(super) fn is_on(&self) -> bool {
+        self.enabled.unwrap_or(ON_BY_DEFAULT)
+    }
+
+    /// A missing file is a mode nobody has chosen, with nothing assigned. A file that is there and cannot be read
     /// is an error and is never rewritten: starting over would hand every session a new name.
     pub(super) fn load(root: &Path) -> Result<Book, String> {
         let path = personas_path(root);
@@ -35,8 +46,8 @@ impl Book {
             return Err(unreadable(&path, "it is not a JSON object"));
         };
         let enabled = match fields.remove("enabled") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(on)) => on,
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(on)) => Some(on),
             Some(_) => return Err(unreadable(&path, "`enabled` is not true or false")),
         };
         let generation = match fields.remove("generation") {
@@ -66,9 +77,11 @@ impl Book {
         })
     }
 
+    /// Always says whether the mode is on, also when nobody has chosen: an older binary reads a
+    /// record without it as off.
     fn save(&self, root: &Path) -> Result<(), String> {
         let mut fields = self.other.clone();
-        fields.insert("enabled".to_string(), json!(self.enabled));
+        fields.insert("enabled".to_string(), json!(self.is_on()));
         fields.insert("assignments".to_string(), json!(self.assignments));
         fields.insert("generation".to_string(), json!(self.generation));
         write_json(&personas_path(root), &Value::Object(fields))
@@ -83,18 +96,12 @@ fn unreadable(path: &Path, why: &str) -> String {
 }
 
 /// Read the record under its lock, let `change` edit it, and write it back only when `change`
-/// says it did something. Whatever `change` returns is handed back.
-///
-/// `create` is for the operations that may start the record; the others find no file and do
-/// nothing, so a machine that never turns the mode on never gets one.
-pub(super) fn update<T: Default>(
+/// says it did something, so the file is started by the first name given out or the first choice
+/// made. Whatever `change` returns is handed back.
+pub(super) fn update<T>(
     root: &Path,
-    create: bool,
     change: impl FnOnce(&mut Book) -> Result<(T, bool), String>,
 ) -> Result<T, String> {
-    if !create && !record_exists(&personas_path(root)).map_err(|e| e.to_string())? {
-        return Ok(T::default());
-    }
     let _lock = crate::infra::fs::lock(&personas_lock_path(root))?;
     let mut book = Book::load(root)?;
     let (out, changed) = change(&mut book)?;

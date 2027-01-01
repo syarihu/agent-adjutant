@@ -235,6 +235,7 @@ mod session_markdown {
         .unwrap();
 
         // Mode off: nothing is shown.
+        std::fs::write(state.join("personas.json"), r#"{"enabled": false}"#).unwrap();
         let (status, body) = get(None);
         assert_eq!(status, "HTTP/1.1 200 OK");
         assert_eq!(body["entries"], serde_json::json!([]));
@@ -482,15 +483,47 @@ mod session_markdown {
         let owner = view("hub").1;
         assert_eq!(owner, format!("{own} {other} worker:old"));
 
-        // A worker with no character has no view to open, so the hub's has all of its entries.
-        assign("file:01.png", "file:03.png");
+        // A name is enough to open a view: a persona with no character changes nothing.
+        assign("file:03.png", "file:01.png");
+        exactly_one(&["worker-main", &wt]);
+        assert_eq!(view("hub").1, format!("{own} {other} worker:old"));
+        assert_eq!(view("worker-main").1, own);
+
+        // A worker with no name has no view to open, so the hub's has all of its entries.
+        assign("file:01.png", "none");
         exactly_one(&[&wt]);
         assert_eq!(has("hub", Some(&own)), 10);
         assert_eq!(view("hub").1, format!("{other} worker:old unopened:{own}"));
         assign("file:01.png", "file:02.png");
 
-        // A hub with no character has no view to open, so a worker's has its own of both channels.
-        assign("file:03.png", "file:02.png");
+        // Nor has one on an agent whose conversation the board cannot read, named or not.
+        std::fs::write(
+            crate::registry::worker_record_path(&main),
+            serde_json::json!({"pid": std::process::id(), "task": "t1", "agent": "my-wrapper"})
+                .to_string(),
+        )
+        .unwrap();
+        exactly_one(&[&wt]);
+        assert_eq!(view("hub").1, format!("{other} worker:old unopened:{own}"));
+        worker_of(&main, "t1");
+        // The same when nothing recorded the program and the config names such an agent, for the
+        // workers (none recorded theirs) and for a hub that is stopped.
+        let config = std::env::var("ADJUTANT_CONFIG").unwrap();
+        let known = std::fs::read_to_string(&config).unwrap();
+        let mut wrapped: serde_json::Value = serde_json::from_str(&known).unwrap();
+        wrapped["defaults"] = serde_json::json!({
+            "agentRunner": "my-wrapper {prompt}", "hubRunner": "my-wrapper {name}",
+        });
+        std::fs::write(&config, wrapped.to_string()).unwrap();
+        assert_eq!(
+            view("hub").1,
+            format!("unopened:{own} unopened:{other} unopened:worker:old")
+        );
+        assert_eq!(view("worker-main").1, format!("{own} hub-closed"));
+        std::fs::write(&config, known).unwrap();
+
+        // A hub with no name has no view to open, so a worker's has its own of both channels.
+        assign("none", "file:02.png");
         assert_eq!(has("worker-main", Some(&own)), 10);
         assert_eq!(has(&wt, Some(&other)), 10);
         assert_eq!(view("worker-main").1, format!("{own} hub-closed"));

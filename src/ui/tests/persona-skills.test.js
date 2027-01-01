@@ -180,7 +180,7 @@ test('persona-chat-view handles IME, navigation, Tab accept, Escape dismiss, ses
     personaIconHtml: () => '',
     STATE_LABEL: {},
     TOKEN: '',
-    prefs: { personaChat: true },
+    prefs: { sessionChat: true },
     work: { doc: null, open: null },
     workTerm: { term: {}, board: 'b', sessionId: 's1', ended: null },
     workSending: false,
@@ -204,7 +204,7 @@ test('persona-chat-view handles IME, navigation, Tab accept, Escape dismiss, ses
     vm.runInContext(read(file), view, { filename: file });
   }
   vm.runInContext(`
-    pcAvail = { key: 'b/s1', board: 'b', sessionId: 's1', s: { agent: 'claude', present: true }, name: 'きつね' };
+    pcAvail = { key: 'b/s1', board: 'b', sessionId: 's1', s: { agent: 'claude', present: true, agentSession: { status: 'done' } }, name: 'きつね' };
     pcShell = {
       key: 'b/s1', board: 'b', sessionId: 's1', draftKey: 'b/s1', name: 'きつね',
       suggestion: '', suggestionReq: 0, suggestionInFlight: false,
@@ -465,7 +465,7 @@ test('persona-chat-view Enter handling with skill list open', async () => {
       personaIconHtml: () => '',
       STATE_LABEL: {},
       TOKEN: '',
-      prefs: { personaChat: true },
+      prefs: { sessionChat: true },
       work: { doc: null, open: null },
       workTerm: { term: {}, board: 'b', sessionId: 's1', ended: null },
       workSending: false,
@@ -497,7 +497,7 @@ test('persona-chat-view Enter handling with skill list open', async () => {
     ];
     view.__skills = skills;
     vm.runInContext(`
-      pcAvail = { key: 'b/s1', board: 'b', sessionId: 's1', s: { agent: 'claude', present: true }, name: 'きつね' };
+      pcAvail = { key: 'b/s1', board: 'b', sessionId: 's1', s: { agent: 'claude', present: true, agentSession: { status: 'done' } }, name: 'きつね' };
       pcShell = {
         key: 'b/s1', board: 'b', sessionId: 's1', draftKey: 'b/s1', name: 'きつね',
         suggestion: '', suggestionReq: 0, suggestionInFlight: false,

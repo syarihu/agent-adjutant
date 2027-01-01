@@ -458,7 +458,7 @@ Tell the hub **once**, right away. A later pointer to this subsection does not s
 
 1. Send the hub **one** message: `adjutant_send` with `kind` `needs-user`, `wake: true` (that kind does
    not wake the hub by itself), `cwd` this worktree's absolute path, `subject`
-   `<key> PR #<n> is not marked ready: refused`, and a `chatLine` in persona mode (§persona). The body is
+   `<key> PR #<n> is not marked ready: refused`, and a `chatLine` if you have a character (§persona). The body is
    `## worktree`, `## PR` (the URL), `## Refused` (the command and the reason as it was given) and
    `## Needed` (the person marks the PR ready, or allows you to). **Never send `done` for it**: the hub
    reads `done` as ready to merge. If this send is refused too, carry on all the same.
@@ -610,7 +610,7 @@ A hub started before its procedures were in English writes `[質問 {id}]` inste
 
 Answer with `adjutant_send` (`kind` `answer`, with the identifier from the hub's `[question {id}]`
 at the start of `subject`; if there was none, one line with this task's number (the brief's Task
-line) and what it answers). Add a `chatLine` in persona mode (§persona).
+line) and what it answers). Add a `chatLine` if you have a character (§persona).
 **You need not care whether the hub is running** — if it is not, the answer waits in its inbox, and
 the hub looks there on startup and right before going back to waiting. No route loses it, so there
 is no need to check who is there before sending.
@@ -620,7 +620,7 @@ is no need to check who is there before sending.
 
 `adj phase --set report`
 
-In persona mode, `--chat-line -` and a `chatLine` on what you send work here as elsewhere (§persona).
+If you have a character, `--chat-line -` and a `chatLine` on what you send work here as elsewhere (§persona).
 
 This applies when the brief's Done when is "investigation only (report and stop)". The steps of an
 implementation task (§implement / §self-review / §pr) are **skipped**. There is nothing to
@@ -716,7 +716,7 @@ the person chose cleanup, include `## Cleanup approval` with the question gate I
   `choices`: `[{"id": "cleanup", "label": "Ask for cleanup", "recommended": true}, {"id": "keep", "label": "Keep the worktree"}]`,
   `"quick": true`).
   If they choose to keep it, do not send. What disappears is the results, and that cannot be undone.
-- Send `adjutant_send` **once** with `kind` `done` for an approved request or `draft-cleanup` for the automatic request above. `subject` is the conclusion in one line. Add a `chatLine` in persona mode (§persona).
+- Send `adjutant_send` **once** with `kind` `done` for an approved request or `draft-cleanup` for the automatic request above. `subject` is the conclusion in one line. Add a `chatLine` if you have a character (§persona).
   **Pass this worktree's absolute path as `cwd`** — where the hub goes to remove is decided by the
   `worktree` header that comes from it (the path in the body is for people to read and is not an
   address). Forget it and the place the MCP server runs is recorded as the sender, and the hub sees
@@ -756,7 +756,7 @@ authorises merging).
    marking the PR ready is refused"; not yet tried → run it.
 3. **Ready: do not open the cleanup gate.** Send `adjutant_send` with `kind` `done` **once**,
    `cwd` this worktree's absolute path, `subject` `<key> ready to merge: PR #<n>` (without a key,
-   the task's title), and `chatLine` in persona mode (§persona). Body: the ordinary `done` lines above
+   the task's title), and `chatLine` if you have a character (§persona). Body: the ordinary `done` lines above
    plus:
 
    ```

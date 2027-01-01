@@ -888,7 +888,7 @@ wk('wk-list').addEventListener('click', e => {
   }
 });
 
-/* A row chosen with a click, or with Enter on it (a button's Enter is a click): selected, and its terminal takes the keyboard, so the
+/* A row chosen with a click, or with Enter on it (a button's Enter is a click): selected, and its terminal (or its chat, in the terminal's place) takes the keyboard, so the
    person can type at once. A terminal of this session already up is focused now; one still to be mounted or loaded asks `focusFor`
    when xterm is ready (syncTermSlot). Set after selecting, as drawing the selection may refocus the row, which clears it (shortcuts.js). */
 function workChooseRow(r) {
@@ -908,6 +908,11 @@ function workChooseRow(r) {
   }
   const subject = `${r.board}/${r.s.id}`;
   workTerm.focusFor = subject;
+  // The chat is already in the terminal's place (selecting may have opened it): it takes the keyboard instead.
+  if (workTermMayTakeFocus() && personaChatTakeFocus(subject)) {
+    workTerm.focusFor = null;
+    return;
+  }
   if (workTerm.taskId === subject && workTerm.term && workTerm.ended == null && workTermMayTakeFocus() && workTerm.term.focus()) {
     workTerm.focusFor = null;
   }

@@ -198,7 +198,7 @@ A command that fails or prints nothing twice is not treated as clean; the worker
 
 ## Persona Mode (`personaDir`)
 
-Persona mode gives workers and hubs display names and icons (off by default; toggle in board settings or `adj personas on`). Names are labels only—never GitHub users or addresses. Internals and validation rules are in [personas internals](internals/personas.md).
+Persona mode gives workers and hubs display names and icons (on by default; turn it off in board settings or with `adj personas off`). Names are labels only—never GitHub users or addresses. Internals and validation rules are in [personas internals](internals/personas.md).
 
 - **Built-in pool**: 50 hiragana nouns with 5 shapes × 10 colours.
 - **Custom pool (`personaDir`)**: top-level config key only (absolute path or `~/`). Replaces the built-in pool with `png`/`jpeg`/`webp` images (max 1 MiB each, max 200, no SVG, ASCII names).

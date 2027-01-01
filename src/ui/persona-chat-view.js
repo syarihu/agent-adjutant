@@ -1,6 +1,6 @@
-/* ── Experimental chat view for persona sessions: the page's half (the pure half is persona-chat.js) ─────────────────────────────
-   When `prefs.personaChat` is on and the selected session has a persona with a character, this view is shown in the terminal's place
-   in the middle pane: it fills `.wk-term-stage` below `#wk-term-ask`, and the terminal, its buttons and the persona bar under it are
+/* ── Chat view for sessions with a name: the page's half (the pure half is persona-chat.js) ─────────────────────────────
+   While `prefs.sessionChat` is on, a session that has a persona and whose conversation the board can read is shown in this view in the
+   terminal's place in the middle pane, at once or from the heading's switch, as `prefs.sessionOpensIn` says: it fills `.wk-term-stage` below `#wk-term-ask`, and the terminal, its buttons and the persona bar under it are
    hidden but keep their boxes (persona-chat.css), so the terminal and its PTY keep running at the same size; `#wk-term-host` is inert
    while it is shown. The session's heading (`#wk-term-head`) is the chat's heading too: the right end of its first row switches
    between the two (「ターミナル」 while the chat is shown, 「チャット」 while the terminal is, when the chat is available). It polls
@@ -40,8 +40,13 @@ let pcPendingSeq = 0;
 let pcShell = null;
 /* Latest available session context passed into `drawPersonaChat`, kept even while closed so pressing the persona bar reopens it. */
 let pcAvail = null;
-/* Session key the person explicitly closed; stays closed until another session is selected or the bar is pressed. */
+/* Session key shown in the terminal though it may have a chat: the person closed the chat, or the session opened in the terminal. It stays
+   so until another session is selected or the chat is opened by a press. */
 let pcClosedKey = null;
+/* Session key a press is opening to answer in its terminal: that selection starts there, whatever the setting says. */
+let pcTermFor = null;
+/* Session key the chat was last shown for. */
+let pcShownKey = null;
 /* Last selected session key (`${board}/${sessionId}`) observed by `drawPersonaChat`, independent of chat availability. */
 let pcLastKey = null;
 /* Active poll timeout id and generation counter incremented on close/clear/session switch. */
@@ -63,23 +68,21 @@ function pcEl() {
   return el;
 }
 
-/* Whether the selected row could open in chat mode once state and terminal attach (pref on, persona has name and character). */
-function personaChatCouldOpen(sel) {
-  if (!prefs.personaChat) return false;
+/* Whether the selected row could open in chat mode once state and terminal attach: pref on, the session has a name, and the board can
+   read its conversation. `s` is the session in the board's state, null while that is not loaded. */
+function personaChatCouldOpen(sel, s = null) {
+  if (!prefs.sessionChat) return false;
   const persona = sel?.row?.persona || sel?.persona || null;
-  if (!personaName(persona)) return false;
-  return Boolean(personaCharacterOf(persona, work.doc?.personaCharacters));
+  return Boolean(personaName(persona)) && personaChatReadable(s);
 }
 
-/* Whether the chat view is available for `(sel, s)` right now: pref on, persona has name and character, terminal mounted and session present. */
+/* Whether the chat view is available for `(sel, s)` right now: it could open, the terminal is mounted and the session present. */
 function pcAvailability(sel, s) {
-  if (!personaChatCouldOpen(sel)) return null;
+  if (!personaChatCouldOpen(sel, s)) return null;
   const persona = sel?.row?.persona || sel?.persona || null;
   const name = personaName(persona);
   if (!workTerm.term || !workTerm.sessionId || !s?.present) return null;
-  // Only the work document's map, the one the selection's persona came from (persona.js: another document's copy can be stale).
-  const character = personaCharacterOf(persona, work.doc?.personaCharacters);
-  return { persona, name, character };
+  return { persona, name };
 }
 
 /* Toggles `inert` on the hidden terminal host, its buttons and the persona bar so neither clicks nor Tab reach them while the chat is
@@ -269,7 +272,7 @@ function pcFetch(key, sessionId, after) {
     }
     pcCachePut(key, merged.state);
     if (!pcShell || pcShell.key !== key) return;
-    if (pcShell === shell) pcShell.confirmedTalk = merged.state.sessionId;
+    if (pcShell === shell) pcShell.confirmedTalk = answer?.sessionId || null;
     if (merged.reset && after > 0) {
       pcRenderList();
       pcFetch(key, sessionId, 0);
@@ -368,6 +371,7 @@ function clearPersonaChat() {
   if (pcAvail?.key) { pcPending.delete(pcAvail.key); pcAcked.delete(pcAvail.key); }
   pcAvail = null;
   pcClosedKey = null;
+  pcShownKey = null;
   pcLastKey = null;
   if (pcShell) pcUnmountShell();
   else pcSetInert(false);
@@ -409,7 +413,7 @@ function pcRedrawHead() {
 
 /* Whether pressing the persona bar should open the chat view instead of the bar's slide-up panel. */
 function personaChatTakesBar() {
-  return !!pcAvail && !!prefs.personaChat && !!workTerm.term && `${workTerm.board}/${workTerm.sessionId}` === pcAvail.key;
+  return !!pcAvail && !!prefs.sessionChat && !!workTerm.term && `${workTerm.board}/${workTerm.sessionId}` === pcAvail.key;
 }
 
 /* Reopens the chat view for the currently selected session (called when pressing the persona bar). */
@@ -438,6 +442,22 @@ function personaChatClose() {
     else workTerm.term?.focus();
   }
   return true;
+}
+
+/* A press elsewhere that opens session `key` (`board/session id`) to answer in its terminal (the TODO's 「ターミナルで答える」). Called
+   before the selection is made; a chat already shown for it is closed. */
+function personaChatAnswerInTerm(key) {
+  if (pcShell?.key === key) personaChatClose();
+  else pcTermFor = key;
+}
+
+/* Gives the keyboard to the chat of session `key` when it is shown: the composer, else the conversation. */
+function personaChatTakeFocus(key) {
+  if (pcShell?.key !== key) return false;
+  const box = pcEl()?.querySelector('.pc-input');
+  const target = !isCoarsePointer() && box && !box.disabled ? box : pcEl()?.querySelector('.pc-list');
+  target?.focus({ preventScroll: true });
+  return !!target;
 }
 
 /* Attaches a one-shot `error` listener to each user avatar image (no inline handler); one that already failed is removed at once,
@@ -678,6 +698,7 @@ function pcRenderList({ forceScroll = false, grew = false, preserveScroll = fals
     token: TOKEN,
     me,
     loading: held.loading && !held.loaded,
+    unnamed: held.unnamed === true,
     error: held.error,
     thinking,
     openTools: pcOpenTools.get(key) || new Set(),
@@ -837,6 +858,7 @@ function pcSyncSend() {
     prompt: pcAvail.prompt,
     merged: pcAvail.merged,
     permission: pcAvail.permission,
+    starting: personaChatStarting(pcAvail.s),
   });
   const box = el.querySelector('.pc-input');
   const sendBtn = el.querySelector('[data-pc-send]');
@@ -872,6 +894,7 @@ function pcCurrentWhy() {
     prompt: pcAvail.prompt,
     merged: pcAvail.merged,
     permission: pcAvail.permission,
+    starting: personaChatStarting(pcAvail.s),
   }).why;
 }
 
@@ -1260,6 +1283,7 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
     mountedNow = true;
   }
 
+  pcShownKey = key;
   pcSetInert(true);
 
   if (typeof ptUnread !== 'undefined' && ptUnread.has(key)) {
@@ -1297,10 +1321,10 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
 
   if (mountedNow) {
     pcPollNow();
-    if (moveFocus) {
-      const target = !isCoarsePointer() && box && !box.disabled ? box : pc.querySelector('.pc-list');
-      target?.focus({ preventScroll: true });
-    }
+    // A row chosen, or a move from the terminal, asked for the keyboard of this session's terminal: the chat is in its place.
+    const asked = workTerm.focusFor === key;
+    if (asked) workTerm.focusFor = null;
+    if (moveFocus || (asked && workTerm.mayFocus?.())) personaChatTakeFocus(key);
   }
   return true;
 }
@@ -1308,19 +1332,28 @@ function pcMountOrUpdate({ fromSelection = false, focusComposer = false } = {}) 
 /* Called from `renderWorkTermOverlays` right after `drawWorkFabs`: opens, updates, keeps closed, or clears the chat view. */
 function drawPersonaChat({ sel = null, hub = null, s = null, task = null, merged = null, prompt = null } = {}) {
   const el = pcEl();
-  if (!prefs.personaChat) return clearPersonaChat();
+  if (!prefs.sessionChat) return clearPersonaChat();
 
   const curKey = workTerm.sessionId ? `${workTerm.board}/${workTerm.sessionId}` : null;
   let selectionChanged = false;
   if (curKey && curKey !== pcLastKey) {
     if (pcLastKey) { pcPending.delete(pcLastKey); pcAcked.delete(pcLastKey); }
     pcLastKey = curKey;
-    pcClosedKey = null;
+    // What a session opens in is read here and nowhere else, so changing the setting leaves the one on screen as it is.
+    pcClosedKey = prefs.sessionOpensIn === 'term' || pcTermFor === curKey ? curKey : null;
+    pcTermFor = null;
+    pcShownKey = null;
     selectionChanged = true;
   }
 
   const avail = pcAvailability(sel, s);
-  if (!el || !avail) return pcUnmountOnly();
+  if (!el || !avail) {
+    // A session shown in the terminal for want of a name or a conversation keeps it when one comes (the mode turned on, names handed
+    // out while it runs): the person may be typing there, so only the switch appears. One whose chat was already shown comes back.
+    // Not decided before the work document and the board's state have both said what the session is.
+    if (curKey && sel && s && pcShownKey !== curKey && !personaChatCouldOpen(sel, s)) pcClosedKey = curKey;
+    return pcUnmountOnly();
+  }
 
   const board = workTerm.board;
   const sessionId = workTerm.sessionId;

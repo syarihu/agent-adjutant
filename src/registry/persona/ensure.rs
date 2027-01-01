@@ -16,9 +16,8 @@ pub fn ensure_personas(root: &Path, dir: Option<&str>, owners: &[String]) -> Res
 }
 
 /// What a write that was told which state of the book it is about did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Written {
-    #[default]
     Done,
     /// The book changed since the caller looked: nothing was written, and the caller starts over
     /// from a new look (or waits for its next round).
@@ -43,11 +42,11 @@ fn ensure_inner(
     owners: &[String],
     expected: Option<u64>,
 ) -> Result<Written, String> {
-    update(root, false, |book| {
+    update(root, |book| {
         if expected.is_some_and(|g| g != book.generation) {
             return Ok((Written::Retry, false));
         }
-        if !book.enabled {
+        if !book.is_on() {
             return Ok((Written::Done, false));
         }
         let pool = persona_pool(dir);
