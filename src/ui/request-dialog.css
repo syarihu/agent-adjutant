@@ -13,6 +13,11 @@
 .req-input:focus, .req-input:not(:placeholder-shown) { height: min(220px, 40vh); resize: vertical; }
 .req-error { margin: 0; min-height: 1em; font-size: 12px; font-weight: 700; color: var(--md-sys-color-error); }
 .req-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+/* One item of the row, so the buttons stay side by side and it is the hint that moves to a line of its own. */
+.req-actions { display: flex; align-items: center; gap: 8px; }
+/* With large text on a narrow phone it is the long label that wraps, not 「渡す」. */
+.req-actions .btn-m3-primary { flex: none; }
+.req-actions .btn-m3-tonal { overflow-wrap: anywhere; }
 .req-hint { flex: 1 1 200px; min-width: 0; font-size: 11.5px; color: var(--md-sys-color-on-surface-variant); }
 .req-field select:focus-visible, .req-input:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .req-input { transition: none; } }
