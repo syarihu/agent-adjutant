@@ -185,10 +185,14 @@ test('the click a drag leaves behind presses nothing, and the next one counts', 
 
 test('the dialog stack: a layer says whether the dialog is a sheet, and is told it goes while what it drew is there', () => {
   const src = readUi('dialog-stack.js');
+  const inOrder = (text, first, second, why) => {
+    for (const call of [first, second]) assert.ok(text.includes(call), `not found: ${call}`);
+    assert.ok(text.indexOf(first) < text.indexOf(second), why);
+  };
   const push = src.slice(src.indexOf('  function push(layer)'));
-  assert.ok(push.indexOf('applySheet()') < push.indexOf('showModal()'), 'a sheet before it opens, or its way in would not play');
+  inOrder(push, 'applySheet()', 'showModal()', 'a sheet before it opens, or its way in would not play');
   const pop = src.slice(src.indexOf('  function pop()'), src.indexOf('  /* The saved width'));
-  assert.ok(pop.indexOf('onClose') < pop.indexOf('.remove()'), 'the draft is read from the layer');
+  inOrder(pop, 'layer.onClose?.(layer)', '.remove()', 'the draft is read from the layer');
   assert.match(readUi('request-dialog.js'), /key: 'request'[^\n]*sheet: true/);
 });
 
