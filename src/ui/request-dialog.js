@@ -75,8 +75,8 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
     <p class="req-error" role="alert" data-req-error></p>
   </div>`;
   const foot = `<div class="req-foot"><span class="req-hint">hub が読んで、着手前にあなたに確認します</span>
-    <button type="button" class="btn-m3-tonal" data-req-send="backlog">あとで（Backlog）</button>
-    <button type="button" class="btn-m3-primary" data-req-send="queued">渡す</button></div>`;
+    <div class="req-actions"><button type="button" class="btn-m3-tonal" data-req-send="backlog">あとで（Backlog）</button>
+    <button type="button" class="btn-m3-primary" data-req-send="queued">渡す</button></div></div>`;
   dialogStack.push({
     key: 'request', title: '依頼する', body, foot, sheet: true, opener: document.activeElement,
     onClose: layer => {
