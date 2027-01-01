@@ -169,7 +169,9 @@ function returnSettingsFocus() {
   // go outside is not one.
   let pressed = null;
   dlg.addEventListener('pointerdown', e => { pressed = e.target; });
-  dlg.addEventListener('click', e => { if (e.target === dlg && pressed === dlg) dlg.close(); });
+  // As a sheet on a phone, the tap outside is the sheet's (sheet.js).
+  dlg.addEventListener('click', e => { if (e.target === dlg && pressed === dlg && !sheetOn(dlg)) dlg.close(); });
+  sheetAttachDialog(dlg, () => dlg.close());
 
   const tablist = dlg.querySelector('[role="tablist"]');
   tablist.addEventListener('click', e => {

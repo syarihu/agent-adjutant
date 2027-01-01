@@ -27,23 +27,29 @@ const dialogHeadHtml = ({ sub = '', title = '' }) => `${sub ? `<div class="qd-su
 /* The button that widens the dialog (every layer's head has one, and all of them show the same state). */
 const dialogWideButtonHtml = wide => `<button type="button" class="m3-icon-button qd-wide-btn" data-qd-wide aria-label="${wide ? '元の幅に戻す' : '広げて表示'}" title="${wide ? '元の幅に戻す' : '広げて表示'}"><span class="material-symbols-outlined" aria-hidden="true">${wide ? 'close_fullscreen' : 'open_in_full'}</span></button>`;
 
-/* `dialogStack.push({ key, head | { title, sub }, body, foot, gate, cls, opener, onClose })`: `head`, `body` and `foot` are markup the caller
+/* `dialogStack.push({ key, head | { title, sub }, body, foot, gate, cls, sheet, opener, onClose })`: `head`, `body` and `foot` are markup the caller
    has escaped (`foot` is optional); `gate` is the key of the gate the layer answers, which its clicks find through `data-qc-gate`;
    `cls` (optional) is a class added to the layer's section, which a stylesheet can use to shape the dialog for that layer;
+   `sheet` makes the dialog a bottom sheet on a phone while this layer is on top (sheet.js);
    `opener` is the element focus returns to when everything closes (the focused one when left out); `onClose(layer)` runs when the layer
-   goes, however it goes. */
+   goes, however it goes, with what it drew still there. */
 const dialogStack = (() => {
   const core = dialogStackCore();
   let bound = false;
   let baseOpener = null;
   let seq = 0;
+  let leaving = 0;
   const dlg = () => document.getElementById('question-dialog');
   const holder = () => dlg().querySelector('.qd-layers');
   const layerEl = key => [...holder().children].find(el => el.dataset.qdKey === key) || null;
 
+  /* Whether the dialog is a sheet is the top layer's to say. */
+  const applySheet = () => dlg().classList.toggle('sheet-dialog', !!core.top()?.sheet);
+
   /* What shows the layer on top and says what the dialog is called. */
   function showTop() {
     const top = core.top();
+    applySheet();
     for (const el of holder().children) el.hidden = el.dataset.qdKey !== top?.key;
     const el = top && layerEl(top.key);
     if (el) {
@@ -53,10 +59,24 @@ const dialogStack = (() => {
     }
   }
 
+  /* What the closed layers drew goes. A sheet is still seen going down (sheet.css): its layers are no longer the stack's, and go once it
+     is out of sight or the dialog opens again. */
+  function clear() {
+    clearTimeout(leaving);
+    leaving = 0;
+    holder().replaceChildren();
+  }
+  function clearLayers() {
+    if (!sheetLeaves(dlg())) return clear();
+    for (const el of holder().children) { delete el.dataset.qdKey; el.inert = true; }
+    clearTimeout(leaving);
+    leaving = setTimeout(clear, NARROW_SLIDE_MS + 60);
+  }
+
   /* Everything is closed: each layer is told, top first, what it drew goes, and focus goes back to where it came from. */
   function finish(gone) {
     for (const layer of gone) layer.onClose?.(layer);
-    holder().replaceChildren();
+    clearLayers();
     const back = baseOpener;
     baseOpener = null;
     if (back?.isConnected) back.focus();
@@ -73,8 +93,9 @@ const dialogStack = (() => {
     // From the first layer, a way back is the way out.
     if (core.depth() <= 1) return closeAll();
     const layer = core.pop();
-    layerEl(layer.key)?.remove();
+    // Told while what it drew is still there, as in `finish`: a layer keeps what was typed in it.
     layer.onClose?.(layer);
+    layerEl(layer.key)?.remove();
     // The layer under comes back from the left. It is hidden until `showTop`, so the animation starts as it shows.
     const under = core.top() && layerEl(core.top().key);
     if (under) replayClass(under, 'mo-from-left', 300);
@@ -98,6 +119,8 @@ const dialogStack = (() => {
     if (bound) return;
     bound = true;
     const d = dlg();
+    // Pulled down or tapped beside, a sheet over another layer goes one level back, as the phone's back does: what is under it stays.
+    sheetAttachDialog(d, pop);
     d.addEventListener('click', e => {
       if (e.target.closest('[data-qd-back]')) pop();
       else if (e.target.closest('[data-qd-close]')) closeAll();
@@ -124,6 +147,7 @@ const dialogStack = (() => {
   function push(layer) {
     bind();
     if (layerEl(layer.key)) return false;
+    if (leaving) clear();
     const n = ++seq;
     if (!core.depth()) baseOpener = layer.opener || document.activeElement;
     const back = core.depth() > 0
@@ -142,7 +166,8 @@ const dialogStack = (() => {
     // A layer going on over another comes in from the right; the first one has the dialog's own entrance. Set before the others are
     // hidden, cleared by replayClass once it has played, so a later layer coming back does not replay this one.
     if (core.depth() > 1) replayClass(layerEl(layer.key), 'mo-from-right', 300);
-    if (!dlg().open) { applyWide(); dlg().showModal(); }
+    // A sheet before it opens, or its way in would not play.
+    if (!dlg().open) { applyWide(); applySheet(); dlg().showModal(); }
     showTop();
     return true;
   }

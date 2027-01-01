@@ -94,7 +94,7 @@ body.auth-locked > :not(#auth-gate):not(script) { display: none !important; }
 #review-count, #nav-more-count, #nav-more-review-count { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
 /* Overflow menu behind 「その他」 is shown only on phone-width windows (≤ 720px). */
 .rail-more { display: none; }
-.rail-more-backdrop, .rail-more-handle, .rail-more-title { display: none; }
+.rail-more-backdrop, .rail-more-handle, .rail-more-title, .sheet-handle { display: none; }
 .rail-fab {
   width: 48px;
   height: 48px;
@@ -455,15 +455,22 @@ body.panel-pop #task-panel {
   .rail-more-item .material-symbols-outlined { flex: none; font-size: 20px; }
   .rail-more-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail-more-item .rail-badge { flex: none; margin: 0; }
-  /* Browser phone widths present 「その他」 as a draggable bottom sheet; the macOS app keeps the popup above. */
+  /* Browser phone widths present 「その他」 as a draggable bottom sheet; the macOS app keeps the popup above.
+     The `--sheet-*` values are shared with the dialogs that open as one (sheet.css). */
+  :root:not([data-shell="app"]) {
+    --sheet-dur: 280ms;
+    --sheet-ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --sheet-corner: 22px;
+    --sheet-scrim: rgba(0, 0, 0, 0.32);
+  }
   :root:not([data-shell="app"]) .rail-more-backdrop {
     display: block; position: fixed; inset: 0; z-index: 50;
-    background: var(--rail-more-scrim, rgba(0, 0, 0, 0.32));
+    background: var(--sheet-scrim);
     opacity: 0; pointer-events: none; touch-action: none;
   }
   :root:not([data-shell="app"]) .rail-more-backdrop[hidden] { display: none; }
   :root:not([data-shell="app"]) .rail-more-backdrop.is-open { opacity: 1; pointer-events: auto; }
-  :root:not([data-shell="app"]) .rail-more-backdrop.is-animating { transition: opacity 280ms ease; }
+  :root:not([data-shell="app"]) .rail-more-backdrop.is-animating { transition: opacity var(--sheet-dur) ease; }
   :root:not([data-shell="app"]) .rail-more-backdrop.is-dragging { transition: none !important; }
   :root:not([data-shell="app"]) .rail-more-menu {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
@@ -471,18 +478,18 @@ body.panel-pop #task-panel {
     padding: 0 8px calc(12px + env(safe-area-inset-bottom, 0px));
     gap: 0;
     background: var(--md-sys-color-surface-container-low);
-    border: 0; border-radius: 22px 22px 0 0;
+    border: 0; border-radius: var(--sheet-corner) var(--sheet-corner) 0 0;
     box-shadow: var(--md-elevation-4);
     transform: translate3d(0, 105%, 0); pointer-events: none; touch-action: none;
   }
   :root:not([data-shell="app"]) .rail-more-menu[hidden] { display: none; }
   :root:not([data-shell="app"]) .rail-more-menu.is-open { transform: translate3d(0, 0, 0); pointer-events: auto; }
-  :root:not([data-shell="app"]) .rail-more-menu.is-animating { transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+  :root:not([data-shell="app"]) .rail-more-menu.is-animating { transition: transform var(--sheet-dur) var(--sheet-ease); }
   :root:not([data-shell="app"]) .rail-more-menu.is-dragging { transition: none !important; }
-  :root:not([data-shell="app"]) .rail-more-handle {
+  :root:not([data-shell="app"]) :is(.rail-more-handle, .sheet-dialog > .sheet-handle) {
     display: flex; justify-content: center; flex: none; padding: 12px 0 8px;
   }
-  :root:not([data-shell="app"]) .rail-more-handle span {
+  :root:not([data-shell="app"]) :is(.rail-more-handle, .sheet-dialog > .sheet-handle) span {
     width: 36px; height: 4px; border-radius: 9999px;
     background: var(--md-sys-color-outline-variant);
   }
@@ -596,7 +603,7 @@ body.panel-pop #task-panel {
 }
 @media (max-width: 720px) and (prefers-color-scheme: dark) {
   :root:not([data-shell="app"]):where(:not([data-theme="light"])) {
-    --rail-more-scrim: rgba(0, 0, 0, 0.52);
+    --sheet-scrim: rgba(0, 0, 0, 0.52);
   }
   :root:not([data-shell="app"]):where(:not([data-theme="light"])) body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
     --narrow-detail-shadow: -8px 0 28px rgba(0, 0, 0, 0.50);
@@ -604,7 +611,7 @@ body.panel-pop #task-panel {
 }
 @media (max-width: 720px) {
   :root:not([data-shell="app"])[data-theme="dark"] {
-    --rail-more-scrim: rgba(0, 0, 0, 0.52);
+    --sheet-scrim: rgba(0, 0, 0, 0.52);
   }
   :root:not([data-shell="app"])[data-theme="dark"] body:is(.view-work, .view-todo):not(.empty-guide-on):not(.single-board) {
     --narrow-detail-shadow: -8px 0 28px rgba(0, 0, 0, 0.50);
