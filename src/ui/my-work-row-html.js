@@ -392,4 +392,4 @@ function workTreeHtml(items, cells, rowsByKey, folded) {
 }
 
 /* What the list says when the organisation has nothing in it. */
-const WORK_EMPTY_HTML = '<div class="wk-empty wk-empty-none"><span class="material-symbols-outlined" aria-hidden="true">inbox</span><span>この組織にはまだセッションがありません。<br>「依頼する」から始められます。</span></div>';
+const WORK_EMPTY_HTML = '<div class="wk-empty wk-empty-none"><span class="material-symbols-outlined" aria-hidden="true">inbox</span><span>この組織にはまだセッションがありません。<br><span class="wk-empty-where">右下の<span class="material-symbols-outlined" aria-hidden="true">add_task</span></span>「依頼する」から始められます。</span></div>';

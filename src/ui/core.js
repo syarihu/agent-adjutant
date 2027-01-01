@@ -346,6 +346,7 @@ function markRail() {
     if (id === on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   // 「依頼する」 tops the list column of every place but 「レビュー」, whose list is of other people's work.
+  // (On a phone-width window 「いまの仕事」 and the TODO have it at the list's lower right instead: my-work.css.)
   const ask = document.getElementById('list-ask');
   if (ask) ask.hidden = on === 'nav-review';
   if (typeof syncRailMore === 'function') syncRailMore();

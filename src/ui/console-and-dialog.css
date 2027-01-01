@@ -14,6 +14,11 @@
   z-index: 70;
 }
 #toasts:popover-open { display: flex; }
+/* On a phone-width window the lower right of 「いまの仕事」 and the TODO is 「依頼する」's (my-work.css): the toasts go to the left of it, which their
+   width leaves free. The side stays the same over the detail, so a toast does not jump as the panes slide. */
+@media (max-width: 720px) {
+  body:is(.view-work, .view-todo) #toasts { left: 16px; right: auto; }
+}
 /* Without the Popover API it is a plain fixed box, under a modal dialog. */
 @supports not selector(:popover-open) { #toasts:not(:empty) { display: flex; } }
 .toast {

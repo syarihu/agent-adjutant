@@ -63,6 +63,10 @@
 .wk-empty { padding: 14px 8px; font-size: 12.5px; color: var(--md-sys-color-outline); }
 .wk-empty-none { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 12px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
 .wk-empty-none .material-symbols-outlined { font-size: 32px; }
+/* Where 「依頼する」 is, on a phone-width window, where the button has no text (my-work.css). */
+.wk-empty-where { display: none; }
+.wk-empty-none .wk-empty-where .material-symbols-outlined { font-size: 18px; vertical-align: -4px; }
+@media (max-width: 720px) { .wk-empty-where { display: inline; } }
 
 /* Headers: an owner, a repository, a parent issue, a box, a box's repository. They fold. */
 /* Groups are told apart by whitespace, a bold heading with a rule under it and indentation, not by boxes: no fill, no outline. */

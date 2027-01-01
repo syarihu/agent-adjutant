@@ -832,7 +832,7 @@ fn the_page_has_the_work_view_and_no_review_queue() {
         assert!(UI_HTML.contains(piece), "the page lacks {piece}");
     }
     assert_eq!(UI_HTML.matches("id=\"rail-toggle-count\"").count(), 1);
-    // 「依頼する」 is one button at the top of the list column, routed through the page's `data-action` handler; the usage is pinned under the lists.
+    // 「依頼する」 is one button of the list column (its top, or its lower right on a phone), routed through the page's `data-action` handler; the usage is pinned under the lists.
     assert!(UI_HTML.contains(
         "<button type=\"button\" class=\"wk-req-btn\" id=\"wk-req-btn\" data-action=\"new-task\">"
     ));

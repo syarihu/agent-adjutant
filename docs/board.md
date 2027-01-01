@@ -94,7 +94,7 @@ To start the resident server automatically at login, create `~/Library/LaunchAge
 
 ## Views
 
-The left rail lists **いまの仕事 (Work under way)**, **TODO**, **レビュー (Review)**, **工程 (Stages)**, and **見張り (Watch)**, with the organisation switch and 「依頼する」 (`＋`) above them, and 検索 and 「設定」 below. List widths are draggable (240px–560px) and remembered per view (いまの仕事 and レビュー share one). Rate-limit usage is pinned to the bottom of the list column everywhere except TODO. A row shows `#N マージ` only after its PR merges.
+The left rail lists **いまの仕事 (Work under way)**, **TODO**, **レビュー (Review)**, **工程 (Stages)**, and **見張り (Watch)**, with the organisation switch and 「依頼する」 (`＋`) above them, and 検索 and 「設定」 below. List widths are draggable (240px–560px) and remembered per view (いまの仕事 and レビュー share one). Rate-limit usage is pinned to the bottom of the list column everywhere except TODO. On a phone-width window (720px or less), いまの仕事 and TODO have 「依頼する」 as a button at the lower right of the list. A row shows `#N マージ` only after its PR merges.
 
 Open settings with 「設定」 or `Cmd+,` (`Ctrl+,` outside macOS). Sections are 全般 (theme), 通知, エージェント, 呼び名とチャット, レビュー, and (in the macOS app) ウィンドウ. A board served alone omits 呼び名とチャット and レビュー.
 
