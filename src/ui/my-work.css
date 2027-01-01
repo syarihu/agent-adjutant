@@ -69,7 +69,7 @@ body.board-side .wk-term-head { padding-right: 44px; }
 .wk-list-head:has(> #wk-list-tools[hidden]) { display: none; }
 .wk-list-tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .wk-list-tools[hidden] { display: none; }
-/* Where a task is asked for: one button at the top of the list column, whichever list is under it. */
+/* Where a task is asked for: one button at the top of the list column, whichever list is under it (on a phone-width window, see below). */
 .list-ask { flex: none; padding: 10px 12px 4px; }
 .list-ask[hidden] { display: none; }
 .list-ask .wk-req-btn { width: 100%; padding: 10px 14px; border-radius: 9999px; font-size: 13px; font-weight: 800; box-shadow: var(--md-elevation-1); }
