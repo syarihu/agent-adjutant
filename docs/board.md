@@ -257,7 +257,7 @@ Enable 「セッションに名前とアイコンをつける」 under 「設定
 - Custom folders and characters: see [Configuration](configuration.md#persona-mode-personadir). Internals: [personas](internals/personas.md).
 
 ### Finding a Session (Search Palette)
-Press **Cmd+K** (macOS) or **Ctrl+K** (elsewhere), or click 検索 in the rail. Search matches space-separated words (case-insensitive) across task title, issue key/number, branch, repository, parent issue, and worktree name. Waiting sessions appear first. Use `↑`/`↓`, `Enter` (IME conversion ignored), and `Esc`. Selecting a stopped session only selects it (use 再開 in its panel).
+Press **Cmd+K** (macOS) or **Ctrl+K** (elsewhere), or click 検索 in the rail. Search matches space-separated words (case-insensitive) across task title, issue key/number, branch, repository, parent issue, and worktree name. `-`, `_`, `.`, `/` and spaces need not match (`abc123` finds `ABC-123`, `local-model` finds `localmodel`). Matches as typed come first, and waiting sessions lead within them. Use `↑`/`↓`, `Enter` (IME conversion ignored), and `Esc`. Selecting a stopped session only selects it (use 再開 in its panel).
 
 ### Keyboard Shortcuts
 `Option` is `Alt` outside macOS.

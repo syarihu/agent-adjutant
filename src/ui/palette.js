@@ -23,9 +23,14 @@ const PALETTE_SHOWN = 100;
 /* The last number in a string ('owner/repo#12', '.../issues/12') as the issue's number, or ''. */
 const paletteNumber = v => /(\d+)\s*$/.exec(String(v ?? ''))?.[1] || '';
 
-/* What a query is looked for in: every word that names the session, lower-cased and joined. */
+/* `v` without the separators a name is written with, which a person may leave out when typing it. */
+const paletteBare = v => v.replace(/[-_./\s]+/g, '');
+
+/* What a query is looked for in: every field that names the session, lower-cased, one per line. `hay` has them as they are, `bare` without
+   separators. A typed word holds no line break, so it never matches across two fields. */
 function paletteHaystack(parts) {
-  return parts.filter(x => x != null && x !== '').map(x => String(x).toLowerCase()).join('\n');
+  const fields = parts.filter(x => x != null && x !== '').map(x => String(x).toLowerCase());
+  return { hay: fields.join('\n'), bare: fields.map(paletteBare).join('\n') };
 }
 
 /* One candidate. `row` is what the list opens (resident server), `sid` the session's ref (a board served alone).
@@ -38,7 +43,7 @@ function paletteEntry({ key, board = null, ref = null, sid = null, row = null, r
   const sub = [label.tag || (task?.id && task.id !== title ? task.id : ''), s.kind !== 'hub' ? s.branch : '', nwo].filter(Boolean);
   return {
     key, board, ref, sid, row, repoIdx, title, sub: sub.join(' · '), st, isHub: s.kind === 'hub',
-    hay: paletteHaystack([
+    ...paletteHaystack([
       title, label.text, label.tag, task?.id, task?.issue, task?.issueUrl, num, num && `#${num}`,
       s.branch, nwo, parent?.key, parent?.number && `#${parent.number}`, parent?.title,
       hub?.key, hub?.title, worktree, task?.worktreeName,
@@ -109,15 +114,24 @@ function paletteEntries({ multi, doc, scope, state: st0 }) {
   return paletteOrder(out);
 }
 
-/* The entries whose haystack holds every word of `query` (any case, any order). An empty query keeps them all; the order is the candidates' (paletteOrder). */
+/* The entries that hold every word of `query` (any case, any order), as typed or once separators are taken out of both. Those that hold every
+   word as typed come first; within each group the order is the candidates' (paletteOrder). A word of separators only is looked for as typed.
+   An empty query keeps them all. */
 function paletteFilter(entries, query) {
-  const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  return words.length ? entries.filter(e => words.every(w => e.hay.includes(w))) : entries;
+  const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean).map(w => ({ w, bare: paletteBare(w) }));
+  if (!words.length) return entries;
+  const exact = [], loose = [];
+  for (const e of entries) {
+    if (words.every(({ w }) => e.hay.includes(w))) exact.push(e);
+    else if (words.every(({ w, bare }) => e.hay.includes(w) || (bare && e.bare.includes(bare)))) loose.push(e);
+  }
+  return [...exact, ...loose];
 }
 
 /* ── drawing and keys ── */
 
-const pal = { entries: [], shown: [], active: null, prev: null, sig: '', timer: null };
+/* `moved`: the person chose the highlighted row (arrow keys or pointer), so typing on leaves it while it is listed. */
+const pal = { entries: [], shown: [], active: null, moved: false, prev: null, sig: '', timer: null };
 const palEl = id => document.getElementById(id);
 
 const paletteSource = () => ({ multi: multiBoard, doc: work.doc, scope: orgScope(), state });
@@ -150,12 +164,15 @@ function setPaletteActive(key, scroll = true) {
   if (activeId) input.setAttribute('aria-activedescendant', activeId); else input.removeAttribute('aria-activedescendant');
 }
 
-/* Draw the results of the query as it stands. The input is never touched, so what is typed stays; the highlight stays on its key while that is listed. */
+/* Draw the results of the query as it stands. The input is never touched, so what is typed stays; the highlight stays on its key while that is listed
+   (typing first drops one the person did not move: see the input listener). */
 function renderPalette() {
   const list = palEl('palette-list'), status = palEl('palette-status');
   pal.shown = paletteFilter(pal.entries, palEl('palette-input').value);
   const drawn = pal.shown.slice(0, PALETTE_SHOWN);
-  pal.active = paletteActiveKey(drawn, pal.active);
+  const active = paletteActiveKey(drawn, pal.active);
+  if (active !== pal.active) pal.moved = false;
+  pal.active = active;
   list.innerHTML = drawn.map(paletteRowHtml).join('');
   status.textContent = paletteStatusText({ notice: paletteNotice(), total: pal.entries.length, found: pal.shown.length, drawn: drawn.length, stale: multiBoard && !!work.error, unread: multiBoard ? paletteUnreadRepos(work.doc, orgScope()) : [] });
   setPaletteActive(pal.active, false);
@@ -179,6 +196,7 @@ function openPalette() {
   pal.prev = document.activeElement;
   palEl('palette-input').value = '';
   pal.active = null;
+  pal.moved = false;
   pal.entries = paletteEntries(paletteSource());
   pal.sig = '';
   dlg.showModal();
@@ -219,6 +237,7 @@ function movePaletteActive(step) {
   const keys = pal.shown.slice(0, PALETTE_SHOWN).map(e => e.key);
   if (!keys.length) return;
   const i = keys.indexOf(pal.active);
+  pal.moved = true;
   setPaletteActive(keys[i < 0 ? (step > 0 ? 0 : keys.length - 1) : (i + step + keys.length) % keys.length]);
 }
 
@@ -232,7 +251,11 @@ function movePaletteActive(step) {
   }
 }
 
-palEl('palette-input').addEventListener('input', renderPalette);
+palEl('palette-input').addEventListener('input', () => {
+  // The best match is first, and the row highlighted so far may now come after it: Enter must open the first unless the person moved.
+  if (!pal.moved) pal.active = null;
+  renderPalette();
+});
 palEl('palette-input').addEventListener('keydown', e => {
   // Enter that confirms an IME conversion must not choose.
   if (e.isComposing || e.keyCode === 229) return;
@@ -246,7 +269,7 @@ palEl('palette-list').addEventListener('click', e => {
 });
 palEl('palette-list').addEventListener('mousemove', e => {
   const el = e.target.closest('[role="option"]');
-  if (el && el.dataset.key !== pal.active) setPaletteActive(el.dataset.key, false);
+  if (el && el.dataset.key !== pal.active) { pal.moved = true; setPaletteActive(el.dataset.key, false); }
 });
 // A click on the backdrop is a click on the dialog itself.
 palEl('palette').addEventListener('click', e => { if (e.target === e.currentTarget) closePalette(); });
