@@ -13,8 +13,11 @@ const sheetAnimated = () => sheetEnabled() && !narrowSlideCalm();
 /* `isOpen()`: whether the sheet takes a drag now. `scrollers(target)`: the scrolling boxes a touch there is in; the sheet moves only
    downwards and from their top. `blocked(e)`: a touch that never drags. `held(target)`: asked as the drag is about to start, whether it
    must not. `onStart()` is the touch, `onMove(offset, opacity)` the sheet's place and how much of the backdrop is left, and one of these
-   ends it: `onDismiss()`, `onSpring()` (back up) or `onDrop()` (the sheet went, or stopped being one, under the finger). */
-function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove, onSpring, onDismiss, onDrop }) {
+   ends it: `onDismiss()`, `onSpring()` (back up) or `onDrop()` (the sheet went, or stopped being one, under the finger).
+   `side`, for a sheet whose content is swiped sideways: `takes(e)` is asked at the touch, whatever `blocked` says, `onMove(dx)` is the
+   finger, and one of these ends it: `onEnd(step)` (1 the next one, -1 the previous one, 0 back) or `onDrop()`. A touch is one of the
+   two, or the browser's scroll, from where it starts to move until it is let go. */
+function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove, onSpring, onDismiss, onDrop, side }) {
   let drag = null;
   let suppressClickUntil = 0;
 
@@ -24,11 +27,14 @@ function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove
     d?.unbind?.();
     return d;
   };
-  const drop = () => { if (end()?.locked) onDrop?.(); };
+  const drop = () => {
+    const d = end();
+    if (d?.locked) (d.sideways ? side.onDrop : onDrop)?.();
+  };
   const cancelAndSpring = () => {
     if (!drag?.locked || !isOpen()) return drop();
-    end();
-    onSpring();
+    if (end().sideways) side.onEnd(0);
+    else onSpring();
   };
 
   el.addEventListener('touchstart', e => {
@@ -36,7 +42,9 @@ function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove
     e.stopPropagation?.();
     if (!e.touches || e.touches.length !== 1) return cancelAndSpring();
     drop();
-    if (!sheetAnimated() || !isOpen() || blocked?.(e)) return;
+    if (!sheetAnimated() || !isOpen()) return;
+    const still = !!blocked?.(e), swipes = !!side?.takes(e);
+    if (still && !swipes) return;
     const t = e.touches[0];
     onStart?.();
     // A redraw may take away what the finger is on, and the rest of the touch is then told to that element alone.
@@ -47,6 +55,10 @@ function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove
       locked: false,
       target: e.target,
       boxes: scrollers(e.target),
+      still,
+      swipes,
+      sideways: false,
+      width: el.offsetWidth || 360,
       height: el.offsetHeight || 240,
       samples: [{ x: 0, t: narrowSwipeNow() }],
       unbind: e.target === el ? null : narrowSwipeBindTarget(e.target, gone(move), gone(finish), gone(cancel)),
@@ -66,13 +78,19 @@ function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove
       const sideways = Math.abs(dx) > Math.abs(dy) * NARROW_SWIPE_AXIS_RATIO;
       const scrolls = drag.boxes.some(box => box.scrollHeight > box.clientHeight + 1 && (dy < 0 || box.scrollTop > 0));
       // Not cancelable: the browser is scrolling with this touch already.
-      if (sideways || scrolls || e.cancelable === false || held?.(drag.target)) {
+      if ((sideways ? !drag.swipes : drag.still || scrolls) || e.cancelable === false || held?.(drag.target)) {
         end();
         return;
       }
       drag.locked = true;
+      drag.sideways = sideways;
     }
     e.preventDefault?.();
+    if (drag.sideways) {
+      side.onMove(dx);
+      narrowSwipePushSample(drag.samples, dx);
+      return;
+    }
     const offset = dy >= 0 ? dy : Math.max(-SHEET_UP_MAX_PX, dy * SHEET_UP_RESIST);
     const opacity = dy >= 0 ? Math.max(0, Math.min(1, 1 - dy / Math.max(1, drag.height))) : 1;
     onMove(offset, opacity);
@@ -84,7 +102,11 @@ function sheetAttachDrag(el, { isOpen, scrollers, blocked, held, onStart, onMove
     if (!drag.locked || !isOpen()) return drop();
     const d = end();
     suppressClickUntil = narrowSwipeNow() + 400;
-    if (narrowSwipeShouldDismiss(d.samples, d.height)) onDismiss();
+    if (d.sideways) {
+      const step = d.samples[d.samples.length - 1].x < 0 ? 1 : -1;
+      const way = d.samples.map(s => ({ x: -s.x * step, t: s.t }));
+      side.onEnd(narrowSwipeShouldDismiss(way, d.width) ? step : 0);
+    } else if (narrowSwipeShouldDismiss(d.samples, d.height)) onDismiss();
     else onSpring();
   };
   const cancel = e => {
@@ -125,8 +147,8 @@ function sheetScrollers(target, dlg) {
 }
 
 /* Binds the sheet's behavior to `dlg`, once. It does nothing while the dialog is not a sheet. `close()` is the dialog's own way out, for
-   a drag down and a tap outside. */
-function sheetAttachDialog(dlg, close) {
+   a drag down and a tap outside; `side` is `sheetAttachDrag`'s. */
+function sheetAttachDialog(dlg, close, side) {
   const isOpen = () => dlg.open && sheetOn(dlg);
   const reset = () => {
     dlg.classList.remove('is-dragging');
@@ -148,6 +170,7 @@ function sheetAttachDialog(dlg, close) {
     onDrop: reset,
     // Without its class and inline place first: the way out starts from where the finger left the sheet.
     onDismiss: () => { reset(); close(); },
+    side,
   });
   dlg.addEventListener('close', () => {
     if (dlg.open) return;

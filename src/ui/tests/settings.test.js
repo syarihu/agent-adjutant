@@ -105,12 +105,12 @@ test('opening what is already open keeps the first focus target and the section'
   el('display-app').hidden = true;
   const opener = { closest: () => null };
   const doc = { activeElement: opener, getElementById: el, querySelectorAll: () => [] };
-  const ctx = vm.createContext({ document: doc, multiBoard: true, prefs: {}, drawDisplayDialog() {}, drawNotifyDialog: () => reads.push('notify'), drawPersonasSetting: () => reads.push('personas'), drawAgentsSetting: () => reads.push('agents') });
+  const ctx = vm.createContext({ document: doc, multiBoard: true, prefs: {}, settingsSwipeClear() {}, drawDisplayDialog() {}, drawNotifyDialog: () => reads.push('notify'), drawPersonasSetting: () => reads.push('personas'), drawAgentsSetting: () => reads.push('agents') });
   const part = re => cut(src, re);
   vm.runInContext([
     part(/^const SETTINGS_SECTIONS = .*$/m), part(/^function settingsAvailable[\s\S]*?^}/m), part(/^function settingsSection\([\s\S]*?^}/m),
     part(/^const settingsUi = .*$/m), part(/^const settingsEl = .*$/m), part(/^const settingsShown = .*$/m),
-    part(/^function showSettingsSection[\s\S]*?^}/m), part(/^const focusSettingsTab = .*$/m), part(/^function drawSettings[\s\S]*?^}/m),
+    part(/^function showSettingsSection[\s\S]*?^}/m), part(/^function readSettingsSection[\s\S]*?^}/m), part(/^const focusSettingsTab = .*$/m), part(/^function drawSettings[\s\S]*?^}/m),
     part(/^function openSettings[\s\S]*?^}/m),
   ].join('\n'), ctx);
   const state = () => vm.runInContext('[settingsUi.last, settingsUi.opener]', ctx);
@@ -168,6 +168,32 @@ test('without the Notification API the settings say so and nothing throws', () =
 
 test('a text button hidden in the settings is not shown by the display its class sets', () => {
   assert.match(read('settings.css'), /\.settings-panel \.btn-m3-text\[hidden\] \{ display: none; \}/);
+});
+
+test('the sheet grows for the keyboard on a resize, never on the focus, and goes back once the keyboard is gone', () => {
+  assert.doesNotMatch(read('sheet.css'), /#settings-dialog[^{]*:focus/);
+  const part = cut(src, /^  const typesIn = [\s\S]*?(?=^  sheetAttachDialog\(dlg,)/m);
+  const on = {}, classes = new Set();
+  const field = { matches: () => true }, button = { matches: () => false };
+  const ctx = vm.createContext({
+    SETTINGS_KEYBOARD_MIN_PX: 100, innerHeight: 568, document: { activeElement: field },
+    dlg: { open: true, addEventListener: (type, fn) => { on[type] = fn; }, classList: { contains: c => classes.has(c), toggle: (c, want) => { if (want) classes.add(c); else classes.delete(c); } } },
+    window: { addEventListener: (type, fn) => { on[type] = fn; } },
+  });
+  vm.runInContext(part, ctx);
+  const resize = h => { ctx.innerHeight = h; on.resize(); return classes.has('is-typing'); };
+  on.focusin({ target: field });
+  assert.ok(!classes.size, 'the focus alone');
+  assert.ok(resize(300));
+  ctx.document.activeElement = button;
+  assert.ok(classes.has('is-typing'), 'a press that took the focus');
+  ctx.document.activeElement = field;
+  on.focusin({ target: field });
+  assert.ok(resize(290), 'the field taken again with the keyboard up');
+  assert.ok(!resize(568), 'the keyboard gone, the focus still there');
+  resize(300);
+  ctx.document.activeElement = button;
+  assert.ok(!resize(310));
 });
 
 test('only light and dark are kept as a theme; anything else follows the system', () => {
