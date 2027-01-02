@@ -3232,6 +3232,10 @@ It needs no record in advance. **The person merges a taken-over PR; no setting c
    say what it said and stop. Tell the person `pr.isDraft` and `pr.lastCommitAt`: whether another
    machine is still working on it cannot be seen from here.
 3. **Worktree only:** `adj ide --worktree <path>`, print the path, stop. No record, no brief.
+   **A PR that a watch took over by itself** (a `dispatched`, `pr` or `queued` record with `takenOver.byWatch` and that PR, whose worktree is there, §watch)
+   has its worktree and a worker that waits: make neither. Tell the person that the worker is there and that they say in
+   its tab what to do. When the worker is down or the record is queued, start it again first (§worker-spawn). A
+   `backlog` one is a start that was cut off: write its brief (§worker-brief, `--base` the record's `base`), then start it.
 4. **A worker:** put the worktree on the record, which stamps the PR and its base by itself
    (`adj task add --waiting-in '{worktree}' --done-when pr` as §task-record says, the title from `pr.title`
    through the file; or `adj task update --id {task_id} --worktree '{worktree}'` for one already there).
@@ -3348,7 +3352,7 @@ tasks, 2 active, per watch), is normal: the next 5-minute pass starts it.
 ### `watch-ask: pr-query` and `pr-candidates` — a watch that receives pull requests
 
 A repository can have a second watch, one that **receives pull requests** (「PR を受け取る」 on the board). It
-shows the person the open pull requests that fit a condition. It starts nothing: no task, no worker, no
+shows the person the open pull requests that fit a condition. You start nothing for it: no task, no worker, no
 read-through, no checkout, no comment, label or assignment. Every command about it takes `--role prs`; without
 it a command is about the watch for issues, so never leave it out here.
 
@@ -3365,6 +3369,12 @@ it a command is about the watch for issues, so never leave it out here.
 - `--take` puts the pull request on the person's TODO and 「レビュー」 and tells them. **That is all: do not
   review it, take it over, or merge it.** When the person asks for it, 「引き継ぐ…」 on the board sends you a
   request, which is §take-over-pr.
+- **A watch set to start workers** (`startWorker`): the resident server, not you, takes each one over after your
+  `--take` and starts a worker on it. That task has `takenOver.byWatch` and is not handed to you; it is queued only when a later restart
+  found no slot or failed. Its worker **only waits
+  until the person speaks in its tab**: do not hand it work, do not tell it to begin, and do not count it as a task
+  in progress when you look for overlaps. Starting it again when it is down is as for any task (§worker-spawn); it
+  waits again. The person merges it, and its worktree is cleaned up like any other PR taken over.
 
 ### What a picked-up task is
 

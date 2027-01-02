@@ -45,6 +45,10 @@ function watchDialogBody(w) {
       <label class="wf-check"><input type="checkbox" data-wf="write"><span data-wf="write-label">${words.write}</span></label>
       <span class="wf-note" data-wf="write-note"></span>
     </div>
+    <fieldset class="wf-field wf-roles" data-wf="receive-field"${watchForm.role === 'prs' ? '' : ' hidden'}><legend>受け取ったあと</legend>
+      ${WATCH_RECEIVE.map(([value, label, hint]) => `<label class="wf-check"><input type="radio" name="wf-receive" data-wf="receive" value="${value}"${value === !!w?.startWorker ? ' checked' : ''}><span>${label}<span class="wf-note">${hint}</span></span></label>`).join('')}
+      <span class="wf-note">${WATCH_RECEIVE_NOTE}</span>
+    </fieldset>
     <div class="wf-field" data-wf="cleanup-field"${watchForm.role === 'prs' ? ' hidden' : ''}><span>ドラフト PR 作成後</span>
       <label class="wf-check"><input type="checkbox" data-wf="ready"><span>作業が終わったらドラフトを外す（ready for review）</span></label>
       <span class="wf-note">セルフレビュー・検証・CI・bot レビューがそろったときだけ。そろわなければドラフトのまま</span>
@@ -63,6 +67,10 @@ const watchDialogFoot = () => `<div class="wf-foot">
   <button type="button" class="btn-m3-tonal" data-wf-act="save">保存</button>
   <button type="button" class="btn-m3-primary" data-wf-act="start" title="検索条件を確認すると押せる"><span class="material-symbols-outlined" aria-hidden="true">play_arrow</span><span>開始</span></button>
 </div>`;
+
+/* 「受け取ったあと」: whether a worker is started, and the same set from what was saved. */
+const watchReceiveOf = layer => layer.querySelector('[data-wf="receive"]:checked')?.value === 'true';
+const watchReceiveSet = (layer, on) => { for (const r of layer.querySelectorAll('[data-wf="receive"]')) r.checked = r.value === String(!!on); };
 
 /* The watch the form is about, as its board and its key (`repo`, as the page names a watch): the saved one's, else what the select and the
    role say. */
@@ -194,6 +202,7 @@ function watchFormRole(layer, role) {
   watchField(layer, 'condition-label').textContent = words.condition;
   watchField(layer, 'write-label').textContent = words.write;
   watchField(layer, 'cleanup-field').hidden = role === 'prs';
+  watchField(layer, 'receive-field').hidden = role !== 'prs';
   watchFormRepos(layer);
 }
 
@@ -231,11 +240,12 @@ function watchDialogFollow() {
 }
 
 function watchApplySaved(layer, row) {
-  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked, cleanup: watchField(layer, 'cleanup').checked, ready: watchField(layer, 'ready').checked });
+  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked, cleanup: watchField(layer, 'cleanup').checked, ready: watchField(layer, 'ready').checked, startWorker: watchReceiveOf(layer) });
   watchField(layer, 'condition').value = draft.condition;
   watchField(layer, 'write').checked = draft.write;
   watchField(layer, 'cleanup').checked = draft.cleanup;
   watchField(layer, 'ready').checked = draft.ready;
+  watchReceiveSet(layer, draft.startWorker);
   watchForm.watch = { ...watchForm.watch, ...row };
 }
 
@@ -254,6 +264,7 @@ async function watchFormCommit(start) {
     // A box that is forced on (public, or not known) is not the person's choice: the saved preference is not sent, so a save that changed nothing changes nothing.
     cleanupAfterDraft: watchForm.role === 'prs' ? undefined : watchField(layer, 'cleanup').checked,
     readyWhenDone: watchForm.role === 'prs' ? undefined : watchField(layer, 'ready').checked,
+    startWorker: watchForm.role === 'prs' ? watchReceiveOf(layer) : undefined,
     writeAccessCheck: existing && watchField(layer, 'write').disabled ? undefined : watchField(layer, 'write').checked,
     confirmedFor: watchForm.ticked, start,
   });

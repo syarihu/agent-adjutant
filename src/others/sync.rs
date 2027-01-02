@@ -260,6 +260,9 @@ pub(super) fn apply(
     };
     match link {
         Link::None => {}
+        // The task a watch made is there for the received PR, which stays on the person's list: linked
+        // to the task, it would leave it.
+        Link::Task(task) if next.received.is_some() && is_by_watch(root, task) => {}
         // A request to read the PR for another task moves the record to it.
         Link::Task(task) => next.task = Some((*task).clone()),
         Link::Received(arrival) => {
@@ -375,6 +378,10 @@ pub(super) fn apply(
     // Saved on every read: `read_at` moves, and this is one small file per PR per click.
     store::save(root, &mut next)?;
     Ok(arrived)
+}
+
+fn is_by_watch(root: &Path, link: &TaskLink) -> bool {
+    crate::task::get(root, &link.board, &link.id).is_ok_and(|task| task.is_by_watch())
 }
 
 /// Whether the task of `link` was cancelled or is definitely gone. One that cannot be read is not.

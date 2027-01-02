@@ -61,6 +61,37 @@ function othersStandingMarks(rec) {
   return out;
 }
 
+/* Why a received PR has no worker, for a watch that starts one on each (src/watch/model.rs `NoWorker`). */
+const OTHERS_NO_WORKER = {
+  fork: 'ブランチが別のリポジトリにある',
+  'bot-author': 'bot が作った PR',
+  'no-author': '作者が分からない',
+  'no-write-access': '作者に書き込み権限がない',
+  'own-task': 'このマシンのタスクがある',
+  'checked-out': 'ブランチがこのマシンでチェックアウト済み',
+  closed: 'マージされたか、閉じられた',
+  'received-before': '設定を変える前に受け取った',
+  'cut-off': '起動が途中で切れた。worktree が残っていることがある',
+  failed: '起動に失敗した。worktree が残っていることがある（理由はサーバーのログ）',
+  worktree: 'worktree を作れなかった（理由はサーバーのログ）。次の確認でやり直す',
+  'not-matched': 'いまは見張りの条件に合わない',
+  lookup: '確かめられなかった。次の確認でやり直す',
+  limit: '見張りの上限に達している。空きが出たら始める',
+  'max-workers': 'worker の上限（maxWorkers）に達している。空きが出たら始める',
+  'not-startable': 'いまの設定ではボードから worker を起動できない（ターミナルは tmux が必要）',
+  stopped: '見張りが止まっている',
+};
+/* What is said of the start of a worker (`PrWorker`), or '' when there is nothing to say. */
+function othersWorkerStartText(start) {
+  const why = OTHERS_NO_WORKER[start?.reason] || String(start?.reason || '');
+  if (start?.state === 'starting') return 'worker を起動中';
+  if (start?.state === 'waiting') return why ? `worker は起動待ち（${why}）` : 'まもなく worker を起動';
+  return start?.state === 'refused' ? `worker なし（${why}）` : '';
+}
+/* The worker of a received PR, from `workers` of `GET /api/others` (`refreshOthers` puts it on the record): `{ board, task }` is where it is. */
+const othersWorkerTask = rec => (rec?.received && rec.worker?.task ? { board: rec.worker.board, task: rec.worker.task } : null);
+const othersWorkerText = rec => (othersWorkerTask(rec) ? 'worker あり' : othersWorkerStartText(rec?.worker?.start));
+
 /* Where a received PR stands for the person: `{cls, text}`, as `othersStateLine` gives for a request. */
 function othersReceivedLine(rec, records, nowSecs) {
   if (rec.state === 'done') return othersStateLine(rec, records, nowSecs);
@@ -68,7 +99,7 @@ function othersReceivedLine(rec, records, nowSecs) {
   const r = rec.received;
   const where = r.setAside ? (rec.draft ? 'ドラフトに戻されました' : 'いまは見張りの条件に合いません')
     : !r.waiting ? '見ました' : r.lookedSha ? '見たあとに新しいコミットがあります' : 'まだ見ていません';
-  return { cls: r.waiting ? '' : 'dim', text: [where, ai].filter(Boolean).join(' · ') };
+  return { cls: r.waiting ? '' : 'dim', text: [where, othersWorkerText(rec), ai].filter(Boolean).join(' · ') };
 }
 
 /* The received PRs as the list shows them: what waits first, then the newest. One that is merged or closed is gone from it. */
@@ -77,8 +108,8 @@ const othersReceivedRows = records => (records || []).filter(r => othersIsReceiv
 
 /* What 「引き継ぐ」 asks the hub for: the number and the address of the PR only, since its title and its branch are other people's words. */
 const othersTakeOverText = rec => `PR #${rec.number} を引き継いで、手元の worktree で確認できるようにしてください。\n${httpUrl(rec.url)}`;
-/* Whether it can be asked for: the hub that received it refuses a fork's branch. */
-const othersCanTakeOver = rec => othersIsReceived(rec) && rec.state !== 'done' && !rec.received.standing?.fork && !!httpUrl(rec.url);
+/* Whether it can be asked for: the hub that received it refuses a fork's branch, and one that a worker has already. */
+const othersCanTakeOver = rec => othersIsReceived(rec) && !othersWorkerTask(rec) && rec.state !== 'done' && !rec.received.standing?.fork && !!httpUrl(rec.url);
 
 /* What the record has for the person, with when each began: its events, those that have a time. None for a PR that waits
    on its author or is done, and for a state this page does not know. */
@@ -383,7 +414,7 @@ function othersHubStopText(hubView) {
    (times are shown to the minute), so a poll that changes none of them draws nothing. */
 function othersSig(doc, nowEst) {
   const recs = (doc?.records || []).map(r => [r.id, r.title, r.author, r.repo, r.registered, r.state, r.doneReason, r.rerequest, r.additions, r.deletions,
-    r.changedFiles, othersOutOfReview(r), r.requestedAt, r.commitsSinceReview, r.myReview?.state, r.events, r.ai, r.ai?.stale, r.url, r.received, r.requested, r.draft]);
+    r.changedFiles, othersOutOfReview(r), r.requestedAt, r.commitsSinceReview, r.myReview?.state, r.events, r.ai, r.ai?.stale, r.url, r.received, r.requested, r.draft, r.worker]);
   const ls = doc?.lastSync;
   return JSON.stringify([recs, ls ? [ls.at, ls.complete, ls.truncated, (ls.failed || []).length, ls.error, ls.errorAt, ls.owners, ls.skipped] : null, doc?.hub ?? null,
     Math.floor(nowEst / 60), othersStale(ls, nowEst)]);

@@ -11,7 +11,6 @@ use super::github::Gh;
 use super::pr_candidates::is_found;
 use crate::others::{self, Arrival, Came};
 use crate::registry::Context;
-use crate::task::PrRef;
 
 /// What a delivery did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -180,16 +179,5 @@ fn add_taken(
             standing: Some(record.standing.clone()),
             set_aside: Some(false),
         });
-    }
-}
-
-/// The reference of a pull request of `repo`, which is `owner/repo` in lower case.
-fn pr_ref_of(repo: &str, number: u64) -> PrRef {
-    let (owner, name) = repo.split_once('/').unwrap_or(("", repo));
-    PrRef {
-        host: "github.com".to_string(),
-        owner: owner.to_string(),
-        repo: name.to_string(),
-        number,
     }
 }

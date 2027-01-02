@@ -106,12 +106,15 @@ pub(super) fn remove_with<'a>(
         Err(_) => store::check_nonce(&repo, nonce, None)?,
     }
     // Both passes, whole: a fetch or advance that is part way would write the records back.
-    // Neither lock is kept while waiting for the other.
+    // No lock is kept while waiting for another. The third is held while workers are started on pull
+    // requests.
     let deadline = Instant::now() + wait;
     let _locks = loop {
         if let Some(fetch) = store::try_lock_fetch(ctx, target)? {
-            if let Some(advance) = store::try_lock_advance(ctx, target)? {
-                break (fetch, advance);
+            if let Some(advance) = store::try_lock_advance(ctx, target)?
+                && let Some(start) = store::try_lock_start(ctx, target)?
+            {
+                break (fetch, advance, start);
             }
             drop(fetch);
         }

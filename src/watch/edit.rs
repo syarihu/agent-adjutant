@@ -11,6 +11,7 @@ pub struct EditRequest {
     pub write_access_check: Option<bool>,
     pub cleanup_after_draft: Option<bool>,
     pub ready_when_done: Option<bool>,
+    pub start_worker: Option<bool>,
 }
 
 /// Change a watch's settings.
@@ -18,7 +19,7 @@ pub struct EditRequest {
 /// A new condition clears the query and the proposed one and stops the watch: they were made
 /// from the old condition, and a person has to confirm the one made from the new. Changing the
 /// condition or write access check advances the generation, invalidating earlier judgements.
-/// Cleanup and marking the PR ready do not affect which issues qualify.
+/// Cleanup, marking the PR ready and starting a worker do not affect which ones qualify.
 #[cfg(test)]
 pub fn edit<'a>(
     ctx: &Context,
@@ -44,6 +45,9 @@ pub fn edit_reporting<'a>(
     if target.role == Role::Prs && request.ready_when_done == Some(true) {
         return Err(super::add::NO_READY.to_string());
     }
+    if target.role == Role::Issues && request.start_worker == Some(true) {
+        return Err(super::add::NO_START.to_string());
+    }
     let condition = request
         .condition
         .as_deref()
@@ -53,9 +57,10 @@ pub fn edit_reporting<'a>(
         && request.write_access_check.is_none()
         && request.cleanup_after_draft.is_none()
         && request.ready_when_done.is_none()
+        && request.start_worker.is_none()
     {
         return Err(
-            "nothing to change: give a condition, write access check, cleanup or ready setting"
+            "nothing to change: give a condition, write access check, cleanup, ready or start worker setting"
                 .to_string(),
         );
     }
@@ -90,6 +95,12 @@ pub fn edit_reporting<'a>(
             && ready != watch.ready_when_done
         {
             watch.ready_when_done = ready;
+            changed = true;
+        }
+        if let Some(start) = request.start_worker
+            && start != watch.start_worker
+        {
+            watch.start_worker = start;
             changed = true;
         }
         Ok(changed)

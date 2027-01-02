@@ -364,6 +364,11 @@ pub struct PickedUp {
 pub struct TakenOver {
     /// The pull request that was taken over.
     pub pr: String,
+    /// A watch that receives pull requests took it over by itself and started a worker that waits:
+    /// nobody has said yet what is to be done with the PR, and the person is still to look at it.
+    /// Written only by `create`, from `NewTask::by_watch`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_watch: bool,
     /// Keys this binary does not know, kept like `Task.extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -1139,6 +1144,11 @@ pub fn check_plan_steps<'a>(
 }
 
 impl Task {
+    /// Whether a watch took its pull request over by itself; see `TakenOver::by_watch`.
+    pub fn is_by_watch(&self) -> bool {
+        self.taken_over.as_ref().is_some_and(|t| t.by_watch)
+    }
+
     /// Whether the worker of this picked-up task marks its PR ready once the work is finished.
     pub fn marks_ready_when_done(&self) -> bool {
         self.picked_up.as_ref().is_some_and(|p| {
@@ -1204,6 +1214,9 @@ pub struct NewTask {
     /// flag; see `PickedUp`.
     /// Boxed: the issue's text would make every `NewTask` as big as the longest issue's holder.
     pub picked_up: Option<Box<PickedUpNew>>,
+    /// Set by code that takes a received pull request over on its own, never read from a request's
+    /// JSON or a flag; see `TakenOver::by_watch`. Needs a `worktree` on the PR's branch.
+    pub by_watch: bool,
 }
 
 impl Default for NewTask {
@@ -1227,6 +1240,7 @@ impl Default for NewTask {
             status: Status::Backlog,
             needs_reading: false,
             picked_up: None,
+            by_watch: false,
         }
     }
 }
@@ -1297,6 +1311,7 @@ impl NewTask {
             // Not a caller's to say: a request that sends `pickedUp` is ignored like any other
             // key this does not name.
             picked_up: None,
+            by_watch: false,
         })
     }
 }

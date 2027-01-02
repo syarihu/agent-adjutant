@@ -68,6 +68,7 @@ pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String
         write_access_check: flag(&map, "writeAccessCheck")?.unwrap_or(false),
         cleanup_after_draft: flag(&map, "cleanupAfterDraft")?.unwrap_or(false),
         ready_when_done: flag(&map, "readyWhenDone")?.unwrap_or(false),
+        start_worker: flag(&map, "startWorker")?.unwrap_or(false),
     };
     let role = role_of(text(&map, "role")?.as_deref())?;
     let target = Target::new(&repo, role);
@@ -76,7 +77,7 @@ pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String
 }
 
 /// `POST /api/watches/<owner>/<repo>` with `{"action": ...}`: `edit` (`condition`,
-/// `writeAccessCheck`, `cleanupAfterDraft`, `readyWhenDone`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
+/// `writeAccessCheck`, `cleanupAfterDraft`, `readyWhenDone`, `startWorker`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
 /// `role` (`prs`) names the watch that receives pull requests.
 pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<Value, String> {
     own_hub(server)?;
@@ -92,6 +93,7 @@ pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<V
                 write_access_check: flag(&map, "writeAccessCheck")?,
                 cleanup_after_draft: flag(&map, "cleanupAfterDraft")?,
                 ready_when_done: flag(&map, "readyWhenDone")?,
+                start_worker: flag(&map, "startWorker")?,
             };
             serde_json::to_value(edit_watch(ctx, target, &request)?).map_err(|e| e.to_string())
         }

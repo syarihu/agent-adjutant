@@ -48,6 +48,9 @@ fn changed(watch: &Watch, json: bool) -> Result<(), String> {
             println!("cleanup after draft: {}", watch.cleanup_after_draft);
             println!("ready when done: {}", watch.ready_when_done);
         }
+        Role::Prs if watch.start_worker => {
+            println!("receives pull requests; starts a worker on each, which waits for you")
+        }
         Role::Prs => println!("receives pull requests; starts nothing"),
     }
     if let Some(query) = &watch.query {
@@ -98,6 +101,7 @@ pub fn add(args: &WatchAddArgs) -> Result<(), String> {
             write_access_check: args.write_access_check,
             cleanup_after_draft: args.cleanup_after_draft,
             ready_when_done: args.ready_when_done,
+            start_worker: args.start_worker,
         },
     )?;
     changed_and_asked(&added, args.json)
@@ -114,6 +118,7 @@ pub fn edit(args: &WatchEditArgs) -> Result<(), String> {
         write_access_check: args.write_access_check,
         cleanup_after_draft: args.cleanup_after_draft,
         ready_when_done: args.ready_when_done,
+        start_worker: args.start_worker,
     };
     changed_and_asked(
         &edit_watch(&ctx, Target::new(&args.watched, args.role), &request)?,

@@ -62,7 +62,7 @@ function todoItems({ doc, isDone = () => false, inScope = () => true, kept = new
   clean.sort((a, b) => todoOldest(a, b) || a.title.localeCompare(b.title));
   prompts.sort(todoOldest);
   const pulls = (records || []).filter(r => othersIsReceived(r) && r.received.waiting && inScope(r.repo))
-    .map(r => ({ key: `pr:${r.id}`, id: r.id, nwo: r.repo, number: r.number, title: r.title, author: r.author, again: !!r.received.lookedSha, marks: othersStandingMarks(r), since: stampSecs(r.received.since) }))
+    .map(r => ({ key: `pr:${r.id}`, id: r.id, nwo: r.repo, number: r.number, title: r.title, author: r.author, again: !!r.received.lookedSha, worker: othersWorkerText(r), marks: othersStandingMarks(r), since: stampSecs(r.received.since) }))
     .sort(todoOldest);
   return { clean, prompts, quick, read, pulls, count: clean.length + prompts.length + quick.length + read.length + pulls.length };
 }
@@ -247,7 +247,7 @@ function todoPullRowHtml(item, now = Date.now() / 1000, unseen = false) {
   const marks = item.marks.map(([words, tip]) => `<span class="ov-mark" title="${esc(tip)}">${esc(words)}</span>`).join('');
   return `<button type="button" class="todo-row${todoUnseenClass(unseen)}" data-todo-pull="${esc(item.id)}" title="「レビュー」で開く">${todoUnseenDot(unseen)}`
     + `<span class="todo-kind"><i style="background:var(--md-sys-color-primary)"></i>PR${marks}</span>`
-    + `<span class="todo-title">${esc(`#${item.number} ${item.title}`)}</span><span class="todo-ask">${item.again ? '見たあとに新しいコミットがあります' : '見張りが受け取りました'}</span>`
+    + `<span class="todo-title">${esc(`#${item.number} ${item.title}`)}</span><span class="todo-ask">${esc([item.again ? '見たあとに新しいコミットがあります' : '見張りが受け取りました', item.worker].filter(Boolean).join(' · '))}</span>`
     + `<span class="todo-from">${esc([item.nwo, item.author ? `@${item.author}` : '', todoWaited(item.since, now)].filter(Boolean).join(' · '))}</span></button>`;
 }
 

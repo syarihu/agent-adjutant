@@ -55,14 +55,13 @@ pub(super) fn stamp(ctx: &Context, task: &mut Task, takeover: &Takeover) -> Resu
     if takeover.base.is_some() {
         task.base.clone_from(&takeover.base);
     }
-    task.taken_over = Some(TakenOver {
-        pr: takeover.pr.clone(),
-        extra: task
-            .taken_over
-            .take()
-            .map(|before| before.extra)
-            .unwrap_or_default(),
+    // The rest of the marker stays: who took the PR over does not change with a worktree.
+    let marker = task.taken_over.get_or_insert_with(|| TakenOver {
+        pr: String::new(),
+        by_watch: false,
+        extra: Default::default(),
     });
+    marker.pr.clone_from(&takeover.pr);
     Ok(())
 }
 
@@ -265,6 +264,36 @@ mod tests {
         let repo = Repo::new();
         let task = repo.made(NewTask::from_json(&input).unwrap()).unwrap();
         assert_eq!(task.taken_over, None);
+    }
+
+    #[test]
+    fn a_task_of_a_watch_says_so_for_good_and_an_ordinary_one_says_nothing() {
+        let repo = Repo::new();
+        let new = |worktree| NewTask {
+            by_watch: true,
+            worktree,
+            ..titled()
+        };
+        assert!(repo.made(new(None)).is_err());
+        assert!(repo.made(new(Some(repo.path("plain")))).is_err());
+        assert!(list(&repo.ctx.state, &repo.ctx.repo.slug).is_empty());
+        let made = repo.made(new(Some(repo.path("feature")))).unwrap();
+        assert_stamped(&made);
+        assert!(made.is_by_watch());
+        // Writing the worktree again, as a start does, keeps it.
+        assert!(
+            repo.change(&made.id, onto(repo.path("feature")))
+                .unwrap()
+                .is_by_watch()
+        );
+        let ordinary = repo.made(waiting_in(repo.path("feature"))).unwrap();
+        let text = serde_json::to_string(&ordinary).unwrap();
+        assert!(
+            !ordinary.is_by_watch() && !text.contains("byWatch"),
+            "{text}"
+        );
+        let asked = serde_json::json!({"title": "t", "byWatch": true, "takenOver": {"pr": PR, "byWatch": true}});
+        assert!(!NewTask::from_json(&asked).unwrap().by_watch);
     }
 
     #[test]

@@ -317,6 +317,9 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
     if takeover.is_some() && new.executor == Executor::Jules {
         return Err(taken_over::TAKEN_OVER_JULES.to_string());
     }
+    if new.by_watch && takeover.is_none() {
+        return Err("a task a watch takes over needs the worktree of its pull request".to_string());
+    }
     let id = store::claim_id(ctx, &stamp, &title)?;
     // Split here: the record keeps the marker, and the issue goes to its own file.
     let (marker, issue) = match new.picked_up {
@@ -401,6 +404,9 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
 
     if let Some(takeover) = &takeover {
         taken_over::stamp(ctx, &mut task, takeover)?;
+        if let Some(marker) = &mut task.taken_over {
+            marker.by_watch = new.by_watch;
+        }
     }
 
     // Written before the message is sent, and never the other way round: the record is what

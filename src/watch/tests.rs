@@ -13,6 +13,7 @@ mod fetch;
 mod fixtures;
 mod items;
 mod limits;
+mod pr_workers;
 mod prs;
 mod query;
 mod remove;

@@ -118,6 +118,7 @@ async function refreshOthers(force = false) {
   others.busy = true;
   try {
     const doc = await boardApi('', '/api/others');
+    for (const r of doc.records || []) r.worker = doc.workers?.[r.id] || null;
     others.doc = doc;
     others.fetchedMs = Date.now();
     others.error = null;
@@ -199,6 +200,15 @@ function othersOpenReceived(id) {
   const rec = othersById(String(id).toLowerCase());
   if (!rec) return note('受け取った PR', true, 'この PR は「レビュー」にありません。マージされたか、閉じられたか、このマシンのタスクになっています');
   othersSelect(rec);
+}
+
+/* 「worker を開く」: the task of the worker a watch started on it, with its terminal. */
+function othersOpenWorker(rec) {
+  const at = othersWorkerTask(rec);
+  if (!at) return;
+  // It is opened from here to say what to do: the PR was seen.
+  othersLook(rec);
+  go({ board: at.board, view: 'work', list: 'task', task: at.task, pane: 'term' });
 }
 
 /* 「引き継ぐ」: the request dialog, on the hub that received the PR, with what to ask for. Nothing is sent until the person sends it. */

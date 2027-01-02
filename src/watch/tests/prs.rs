@@ -16,46 +16,46 @@ use crate::watch::fetch_prs::fetch_prs_with;
 use crate::watch::*;
 
 #[derive(Clone)]
-struct Pr {
-    title: String,
-    body: String,
+pub(super) struct Pr {
+    pub(super) title: String,
+    pub(super) body: String,
     /// `None` for an account that is gone; whether it is a bot.
-    author: Option<(&'static str, bool)>,
-    draft: bool,
-    fork: bool,
-    state: &'static str,
-    sha: String,
+    pub(super) author: Option<(&'static str, bool)>,
+    pub(super) draft: bool,
+    pub(super) fork: bool,
+    pub(super) state: &'static str,
+    pub(super) sha: String,
     /// The viewer is asked for a review, and the head they reviewed last.
-    requested: bool,
-    reviewed: Option<&'static str>,
-    updated_at: String,
-    unreadable: bool,
+    pub(super) requested: bool,
+    pub(super) reviewed: Option<&'static str>,
+    pub(super) updated_at: String,
+    pub(super) unreadable: bool,
 }
 
 #[derive(Default)]
-struct World {
-    prs: BTreeMap<u64, Pr>,
+pub(super) struct World {
+    pub(super) prs: BTreeMap<u64, Pr>,
     /// Logins without write access.
-    readers: Vec<&'static str>,
-    permission_fails: bool,
-    clock: u32,
+    pub(super) readers: Vec<&'static str>,
+    pub(super) permission_fails: bool,
+    pub(super) clock: u32,
     /// The queries searched, and every call as it was made.
-    searches: Vec<String>,
-    calls: Vec<String>,
+    pub(super) searches: Vec<String>,
+    pub(super) calls: Vec<String>,
 }
 
-struct Hub(Mutex<World>);
+pub(super) struct Hub(Mutex<World>);
 
 impl Hub {
-    fn new() -> Hub {
+    pub(super) fn new() -> Hub {
         Hub(Mutex::new(World::default()))
     }
 
-    fn world(&self) -> std::sync::MutexGuard<'_, World> {
+    pub(super) fn world(&self) -> std::sync::MutexGuard<'_, World> {
         self.0.lock().unwrap()
     }
 
-    fn open(&self, number: u64) {
+    pub(super) fn open(&self, number: u64) {
         self.world().prs.insert(
             number,
             Pr {
@@ -76,7 +76,7 @@ impl Hub {
     }
 
     /// Change a pull request, which moves its `updatedAt`.
-    fn change(&self, number: u64, change: impl FnOnce(&mut Pr)) {
+    pub(super) fn change(&self, number: u64, change: impl FnOnce(&mut Pr)) {
         let mut world = self.world();
         world.clock += 1;
         let at = format!("2026-10-01T00:00:{:02}Z", world.clock);
@@ -85,7 +85,7 @@ impl Hub {
         pr.updated_at = at;
     }
 
-    fn run(
+    pub(super) fn run(
         &self,
         args: &[&str],
         input: Option<&[u8]>,
@@ -206,34 +206,39 @@ const QUERY: &str = "draft:false";
 const OPEN: &str = "OPEN";
 const APPROVED: &str = "APPROVED";
 
-fn receiving(ctx: &Context, write_access_check: bool) -> Watch {
+pub(super) fn receiving(ctx: &Context, write_access_check: bool) -> Watch {
     let at = Target::prs(REPO);
     add(ctx, at, "open and not a draft", write_access_check, false).unwrap();
     set_query(ctx, at, QUERY).unwrap();
     start(ctx, at).unwrap()
 }
 
-fn fetch(ctx: &Context, hub: &Hub) -> Result<FetchedPrs, String> {
+pub(super) fn fetch(ctx: &Context, hub: &Hub) -> Result<FetchedPrs, String> {
     match fetch_prs_with(ctx, REPO, &|a, i, d| hub.run(a, i, d))? {
         FetchPrsOutcome::Ran(fetched) => Ok(fetched),
         FetchPrsOutcome::Busy => panic!("busy"),
     }
 }
 
-fn deliver(ctx: &Context, hub: &Hub) -> Delivered {
+pub(super) fn deliver(ctx: &Context, hub: &Hub) -> Delivered {
     match deliver_prs_with(ctx, REPO, &|a, i, d| hub.run(a, i, d)).unwrap() {
         DeliverOutcome::Ran(delivered) => delivered,
         DeliverOutcome::Busy => panic!("busy"),
     }
 }
 
-fn waiting(ctx: &Context) -> Vec<PrCandidate> {
+pub(super) fn waiting(ctx: &Context) -> Vec<PrCandidate> {
     pr_candidates(&ctx.state, &ctx.repo.slug, REPO, 100)
         .unwrap()
         .candidates
 }
 
-fn decide(ctx: &Context, hub: &Hub, number: u64, verdict: &Verdict) -> Result<DecidedPr, String> {
+pub(super) fn decide(
+    ctx: &Context,
+    hub: &Hub,
+    number: u64,
+    verdict: &Verdict,
+) -> Result<DecidedPr, String> {
     let c = waiting(ctx)
         .into_iter()
         .find(|c| c.number == number)
@@ -242,30 +247,30 @@ fn decide(ctx: &Context, hub: &Hub, number: u64, verdict: &Verdict) -> Result<De
     decide_pr_with(ctx, REPO, number, &c.updated_at, c.generation, verdict, &gh)
 }
 
-fn stored(ctx: &Context, number: u64) -> Option<others::Record> {
+pub(super) fn stored(ctx: &Context, number: u64) -> Option<others::Record> {
     let pr = others::pr_of(&format!("{REPO}#{number}")).unwrap();
     others::record(&ctx.state, &pr).unwrap()
 }
 
-fn waits(ctx: &Context, number: u64) -> bool {
+pub(super) fn waits(ctx: &Context, number: u64) -> bool {
     stored(ctx, number).is_some_and(|r| r.waits_to_be_looked_at())
 }
 
 /// A pull request that was found, taken and delivered.
-fn received(ctx: &Context, hub: &Hub, number: u64) {
+pub(super) fn received(ctx: &Context, hub: &Hub, number: u64) {
     hub.open(number);
     fetch(ctx, hub).unwrap();
     decide(ctx, hub, number, &Verdict::Take).unwrap();
     assert!(waits(ctx, number));
 }
 
-fn look(ctx: &Context, number: u64, sha: &str) {
+pub(super) fn look(ctx: &Context, number: u64, sha: &str) {
     let pr = others::pr_of(&format!("{REPO}#{number}")).unwrap();
     others::mark_looked(&ctx.state, &pr, sha).unwrap();
 }
 
 /// A task of this hub with the pull request.
-fn own_task(ctx: &Context, number: u64) -> String {
+pub(super) fn own_task(ctx: &Context, number: u64) -> String {
     let new = crate::task::NewTask {
         title: Some("Mine".to_string()),
         ..Default::default()

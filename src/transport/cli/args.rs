@@ -1803,6 +1803,9 @@ pub(crate) struct WatchAddArgs {
     /// Have the worker mark its PR ready for review once the work is finished: no must open, verify and CI passed, the expected review bots done (true or false). The hub still does not merge it
     #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set, default_value_t = false)]
     pub(crate) ready_when_done: bool,
+    /// With --role prs: take each pull request over into a worktree and start a worker on it, which waits for you to say what to do (true or false). Only for a branch of this repository by an author with write access; needs the tmux terminal
+    #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set, default_value_t = false)]
+    pub(crate) start_worker: bool,
     /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
     #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
     pub(crate) role: crate::watch::Role,
@@ -1830,6 +1833,9 @@ pub(crate) struct WatchEditArgs {
     /// Have the worker mark its PR ready for review once the work is finished, for future pickups (true or false)
     #[arg(long, value_name = "BOOL")]
     pub(crate) ready_when_done: Option<bool>,
+    /// With --role prs: take each pull request over into a worktree and start a worker on it, which waits for you to say what to do, for the ones received from now on (true or false). Only for a branch of this repository by an author with write access; needs the tmux terminal
+    #[arg(long, value_name = "BOOL")]
+    pub(crate) start_worker: Option<bool>,
     /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
     #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
     pub(crate) role: crate::watch::Role,

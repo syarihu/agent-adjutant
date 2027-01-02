@@ -14,6 +14,9 @@ pub struct ReceivedItem {
     pub url: String,
     pub title: Option<String>,
     pub at: String,
+    /// Where the worker of it stands, when the watch starts them (`worker_shown`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<PrWorker>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -49,6 +52,7 @@ pub fn pr_items(root: &Path, slug: &str, repo: &str) -> Result<PrItems, String> 
         }
         let waits = record.is_candidate(watch.generation, watch.write_access_check)
             && super::pr_candidates::is_current(poll.as_ref(), watch.generation, &record);
+        let worker = super::pr_worker::worker_shown(&record, &watch);
         let (number, url) = (record.number, record.url);
         let title = record.text.map(|text| text.title);
         let skipped = |kind, reason, detail, title, at| SkippedItem {
@@ -86,6 +90,7 @@ pub fn pr_items(root: &Path, slug: &str, repo: &str) -> Result<PrItems, String> 
                 url,
                 title,
                 at,
+                worker,
             }),
             _ if waits => items.waiting.push(WaitingItem {
                 number,

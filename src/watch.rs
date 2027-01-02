@@ -19,7 +19,8 @@
 //! requests is set up, confirmed and polled in the same way, with its records in a directory of
 //! their own: `fetch_prs` reads the open pull requests its query finds, the hub judges each, and
 //! `decide_pr` and `deliver_prs` put what fits on the person's 「レビュー」 list (an `others`
-//! record). It starts no task and writes nothing to GitHub.
+//! record). It writes nothing to GitHub, and starts nothing unless the watch says so
+//! (`Watch::start_worker`): then `start_prs` has each one taken over with a worker that waits.
 //!
 //! Names `infra`, `kernel`, `registry`, `task` and `others`. `store` is private: nothing else builds the
 //! paths under `watch/` or takes the locks there.
@@ -43,6 +44,7 @@ mod model;
 mod poll;
 mod pr_candidates;
 mod pr_items;
+mod pr_worker;
 mod propose_query;
 mod record;
 mod remove;
@@ -50,6 +52,7 @@ mod set_query;
 mod show;
 mod show_prs;
 mod start;
+mod start_prs;
 mod stop;
 mod store;
 mod visibility;
@@ -70,6 +73,7 @@ pub use model::*;
 pub use poll::*;
 pub use pr_candidates::*;
 pub use pr_items::*;
+pub use pr_worker::*;
 pub use propose_query::*;
 pub use record::*;
 pub use remove::*;
@@ -77,6 +81,7 @@ pub use set_query::*;
 pub use show::*;
 pub use show_prs::*;
 pub use start::*;
+pub use start_prs::*;
 pub use stop::*;
 pub use store::Unreadable;
 pub use visibility::*;

@@ -232,7 +232,7 @@ function watchRenderChrome() {
   info.innerHTML = `<div class="watch-info-main"><span class="tp-sec-title">${WATCH_FORM_WORDS[watchIsPrs(w) ? 'prs' : 'issues'].condition}</span><div class="watch-inst">${esc(w.condition)}</div></div>
     <div class="watch-info-main"><span class="tp-sec-title">hub が作った検索条件</span><div>${query}</div></div>
     <div class="watch-kv"><div class="tp-kv"><span>書き込み権限チェック</span><b>${write.on ? 'オン' : 'オフ'}${esc(write.note)}</b></div>
-    ${watchIsPrs(w) ? '' : `<div class="tp-kv"><span>作業が終わったらドラフトを外す</span><b>${w.readyWhenDone ? 'オン' : 'オフ'}</b></div>
+    ${watchIsPrs(w) ? `<div class="tp-kv"><span>受け取ったあと</span><b>${w.startWorker ? 'worker を立ち上げる' : '見せるだけ'}</b></div>` : `<div class="tp-kv"><span>作業が終わったらドラフトを外す</span><b>${w.readyWhenDone ? 'オン' : 'オフ'}</b></div>
     <div class="tp-kv"><span>ドラフト PR 後の自動片付け</span><b>${w.cleanupAfterDraft ? 'オン' : 'オフ'}</b></div>`}
     <div class="tp-kv"><span>検索条件の確認</span><b>${w.query ? '確認済み' : '未確認'}</b></div></div>`;
   return true;
@@ -280,6 +280,8 @@ const watchItemPill = x => (x.extra === 'skipped' ? watchReasonOf(x) : x.extra =
   : watchItemIsPr(x) && x.state === 'taken' ? ['受け取り待ち', 'pill-blue', 'hourglass_top'] : [...watchWaitingOf(x), x.state === 'taken' || x.state === 'starting' ? 'hourglass_top' : 'help']);
 /* Whether pressing it does something: a left one opens its panel, a received pull request the reading screen. */
 const watchItemPresses = x => x.extra === 'skipped' || x.extra === 'received';
+/* What a received pull request says of its worker, when the watch starts one on each. */
+const watchWorkerText = x => (x.extra !== 'received' ? '' : x.worker?.state === 'started' ? 'worker を立ち上げ済み' : othersWorkerStartText(x.worker));
 const watchWhen = x => (x.extra === 'received' ? `${ago(x.at)}に受け取り` : x.extra === 'skipped' ? `${ago(x.at)}に判定` : `${ago(x.at)}に確認`);
 
 function watchItemCard(x) {
@@ -290,6 +292,7 @@ function watchItemCard(x) {
   el.dataset.watchItem = watchItemKey(x);
   el.innerHTML = `<div class="card-header-row"><span class="card-gh-chips">${watchItemLink(x)}</span><span class="m3-pill ${cls}">${iconHtml(icon, 12)}<span>${esc(label)}</span></span></div>
     <div class="title${x.title ? '' : ' watch-item-muted'}">${esc(watchItemTitle(x))}</div>
+    ${watchWorkerText(x) ? `<div class="card-worker-status">${iconHtml('terminal', 14)}<span>${esc(watchWorkerText(x))}</span></div>` : ''}
     ${skipped && watchJudgeText(x) ? `<div class="card-worker-status judge">${iconHtml('info', 14)}<span>${esc(watchJudgeText(x))}</span></div>` : ''}
     <div class="card-footer-row"><div class="card-meta-slug">${esc(watchWhen(x))}</div></div>`;
   if (watchItemPresses(x)) {
@@ -306,7 +309,7 @@ function watchItemRow(x) {
   const [label, cls, icon] = watchItemPill(x);
   el.className = `list-row${watchItemOpenNow(x) ? ' selected' : ''}`;
   el.dataset.watchItem = watchItemKey(x);
-  const judge = skipped ? watchJudgeText(x) : '';
+  const judge = skipped ? watchJudgeText(x) : watchWorkerText(x);
   el.innerHTML = `<span data-lc="wait"><span class="list-dur">${esc(watchWhen(x))}</span></span><span data-lc="stack"></span><span data-lc="key" class="list-key">${watchItemLink(x)}</span>`
     + `<span data-lc="title" class="title${x.title ? '' : ' watch-item-muted'}" title="${esc(watchItemTitle(x))}">${esc(watchItemTitle(x))}</span><span data-lc="parent" class="c-parent"></span>`
     + `<span data-lc="for" class="list-st c-for" title="${esc(judge)}">${esc(judge)}</span>`

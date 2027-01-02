@@ -53,7 +53,9 @@ config (`kernel::taken_over`), and `create` and `update` stamp the record with i
 `base`, whenever they write a `worktree` on that branch. There is no flag or request key for it;
 the `TaskPatch` field exists for the undo of a link. The brief gets a `Taken over` line and
 `Merge by: person` when the record or the worktree says so, the hub does not merge it,
-`check_pr_base` does not edit its PR, and it is not handed to Jules. A limit: the mark is local, so
+`check_pr_base` does not edit its PR, and it is not handed to Jules. `byWatch` in the marker says that a
+[watch](watch.md#starting-a-worker-on-each) took the PR over by itself: only `create` writes it, from
+`NewTask::by_watch`, and the brief then has a `Waits` line. A limit: the mark is local, so
 another machine's hub that opened the PR under `merge: "hub"` is not stopped by it.
 
 ## Order among siblings

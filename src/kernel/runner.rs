@@ -144,6 +144,10 @@ pub const REVIEW_HUB_RESUME_PROMPT: &str = "The session has been resumed. First 
 /// What a worker is told on startup, when the hub says nothing else.
 pub const WORKER_STARTUP_PROMPT: &str = "Read .claude/task-brief.md and start working as it says.";
 
+/// What the worker of a PR that a watch took over is told on startup: it does nothing until the
+/// person speaks.
+pub const WORKER_WAITS_PROMPT: &str = "Read .claude/task-brief.md and wait in this tab as its Waits line says: do nothing with the pull request until the person here tells you what to do.";
+
 /// What a resumed worker is told. The hub may have written to the outbox while nobody was
 /// there to be woken, and the outbox is the one place a worker hears from it.
 pub const WORKER_RESUME_PROMPT: &str = "The session has been resumed. The hub may have sent something while it was down, so check with adjutant_outbox (or `adj outbox` if that is not available), then carry on from where you left off.";

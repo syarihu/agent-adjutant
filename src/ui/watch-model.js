@@ -26,7 +26,7 @@ const watchVisOf = w => watchVisWord(w?.poll?.visibility);
    list and the marks of the page hold, and no repository's name has an `@`. */
 const WATCH_ROLES = {
   issues: { label: 'Issue を拾う', hint: '条件に合う Issue を見つけて、hub が worker に渡す' },
-  prs: { label: 'PR を受け取る', hint: '条件に合う PR を見つけて、TODO と「レビュー」に出す。作業は始めない' },
+  prs: { label: 'PR を受け取る', hint: '条件に合う PR を見つけて、TODO と「レビュー」に出す。設定すれば、指示を待つ worker も立ち上げる' },
 };
 const watchIsPrs = w => w?.role === 'prs';
 const watchKey = (repo, role) => (role === 'prs' ? `${repo}@prs` : repo);
@@ -102,7 +102,7 @@ const watchWaitingOf = item => WATCH_WAITING[item?.state] || ['判定待ち', 'p
 /* The stages of a watch: the board's, and 「見送り」 after them. */
 const WATCH_SKIP_STAGE = { id: 'skip', label: '見送り', icon: 'block' };
 const watchStageDefs = defs => [...defs, WATCH_SKIP_STAGE];
-/* Those of a watch of pull requests, which starts nothing: what waits for the hub, what the person was given, and what was left. */
+/* Those of a watch of pull requests, whose tasks are not cards here: what waits for the hub, what the person was given, and what was left. */
 const WATCH_PR_STAGES = [{ id: 'received', label: '受け取った PR', icon: 'inbox' }, { id: 'judge', label: '判定待ち', icon: 'help' }, WATCH_SKIP_STAGE];
 
 /* What `boardStages` is given in a watch: the stages, the ids of the tasks the watch picked up (only those are the board's cards
@@ -153,6 +153,14 @@ const WATCH_FORM_WORDS = {
   },
 };
 
+/* What happens once the hub took a pull request, as [value of `startWorker`, label, note]. */
+const WATCH_RECEIVE = [
+  [false, '見せるだけ', '「引き継ぐ…」を押すまで何も始めない'],
+  [true, 'worker を立ち上げる', 'ブランチを worktree に取り出して worker を開く。worker は、タブで指示されるまで何もしない'],
+];
+/* What to know before choosing the second. */
+const WATCH_RECEIVE_NOTE = '立ち上げるのは、このリポジトリのブランチで、作者に書き込み権限がある PR だけ（上の設定によらず確かめる）。待っている worker も含めて同時に 2 つまで。これから受け取る PR に適用。マージは人が行う';
+
 /* The tick on 「この検索条件で確認した」 is for one thing: the proposal as it was on screen, under the watch's generation then. It
    stands only while the screen still shows exactly that pair, so a poll that replaces the proposal (or a change that moves the
    generation) takes it off, and what is sent is the pair that was ticked, never whatever is shown at the moment of the press. */
@@ -172,7 +180,7 @@ function watchFormView({ watch, condition, confirmedFor, vis, making, role = 'is
   const ticked = canConfirm && !!watchConfirmOf(watch, confirmedFor);
   // Only a repository known to be public, or one that could not be read, is forced on; while it is being read the saved choice stands.
   const loading = vis === null || vis === undefined;
-  // Nothing is started from a pull request, so there the choice is the person's whatever the repository is.
+  // Starting a worker on a pull request asks by itself, so there the choice is the person's whatever the repository is.
   const prs = role === 'prs';
   const forced = !prs && !loading && vis !== 'private';
   // A proposal that is there is shown ahead of the wait for one: the hub may have answered before the form says so, and what can be
@@ -188,7 +196,7 @@ function watchFormView({ watch, condition, confirmedFor, vis, making, role = 'is
     // Said under the condition when saving it would make the watch start over: the query is made again and the watch waits for it.
     conditionNote: changed ? (watch.state === 'running' ? '条件を変えて保存すると、いまの検索条件は外れ、見張りは止まります' : '条件を変えて保存すると、いまの検索条件は外れます') : '',
     writeForced: forced,
-    writeNote: prs ? 'オフなら、fork・bot・権限のない人の PR も、印を付けて受け取ります。受け取っても、押すまで何も始まりません。' : loading ? '公開かどうかを確かめています…'
+    writeNote: prs ? 'オフなら、fork・bot・権限のない人の PR も、印を付けて受け取ります。それらの PR に worker は立ち上げません。' : loading ? '公開かどうかを確かめています…'
       : forced
         ? (vis === 'public'
           ? 'public リポジトリでは外せません。コメントは誰でも書けるので、書き込み権限のある人のコメントだけを指示として読みます。'
@@ -203,9 +211,9 @@ function watchFormView({ watch, condition, confirmedFor, vis, making, role = 'is
    no call. `watch` is null when adding.
    A confirmation goes before an edit of the write access check, which moves the generation it was made under; the start goes last, so the watch
    starts with the check as it was saved. */
-function watchSavePlan({ watch, repo, role = 'issues', condition, writeAccessCheck, cleanupAfterDraft, readyWhenDone, confirmedFor, start }) {
+function watchSavePlan({ watch, repo, role = 'issues', condition, writeAccessCheck, cleanupAfterDraft, readyWhenDone, startWorker, confirmedFor, start }) {
   const text = String(condition || '').trim();
-  if (!watch && role === 'prs') return [['add', { repo, role, condition: text, writeAccessCheck: !!writeAccessCheck }]];
+  if (!watch && role === 'prs') return [['add', { repo, role, condition: text, startWorker: !!startWorker, writeAccessCheck: !!writeAccessCheck }]];
   if (!watch) return [['add', { repo, condition: text, cleanupAfterDraft: !!cleanupAfterDraft, readyWhenDone: !!readyWhenDone, writeAccessCheck: !!writeAccessCheck }]];
   const calls = [];
   const condChanged = text !== String(watch.condition || '').trim();
@@ -213,8 +221,9 @@ function watchSavePlan({ watch, repo, role = 'issues', condition, writeAccessChe
   const checkChanged = writeAccessCheck !== undefined && !!writeAccessCheck !== !!watch.writeAccessCheck;
   const cleanupChanged = cleanupAfterDraft !== undefined && cleanupAfterDraft !== !!watch.cleanupAfterDraft;
   const readyChanged = readyWhenDone !== undefined && readyWhenDone !== !!watch.readyWhenDone;
-  const settingsChanged = checkChanged || cleanupChanged || readyChanged;
-  const edit = () => ['edit', { action: 'edit', ...(cleanupChanged ? { cleanupAfterDraft } : {}), ...(readyChanged ? { readyWhenDone } : {}), ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
+  const startChanged = startWorker !== undefined && startWorker !== !!watch.startWorker;
+  const settingsChanged = checkChanged || cleanupChanged || readyChanged || startChanged;
+  const edit = () => ['edit', { action: 'edit', ...(cleanupChanged ? { cleanupAfterDraft } : {}), ...(readyChanged ? { readyWhenDone } : {}), ...(startChanged ? { startWorker } : {}), ...(condChanged ? { condition: text } : {}), ...(checkChanged ? { writeAccessCheck: !!writeAccessCheck } : {}) }];
   // A changed condition drops the proposal on the server: nothing to confirm after it.
   if (condChanged) return [edit()];
   const confirm = watchConfirmOf(watch, confirmedFor);
@@ -243,7 +252,7 @@ function watchFormOnEvent(ticked, watch, ev) {
 
 /* Whether the saved watch moved under an open dialog in a way the dialog shows: the proposal, the query, the state, or the generation. */
 const watchFollowChanged = (old, row) => !!old && !!row && ((old.proposedQuery || null) !== (row.proposedQuery || null) || (old.query || null) !== (row.query || null)
-  || old.state !== row.state || old.generation !== row.generation || old.condition !== row.condition || !!old.cleanupAfterDraft !== !!row.cleanupAfterDraft || !!old.readyWhenDone !== !!row.readyWhenDone || !!old.writeAccessCheck !== !!row.writeAccessCheck);
+  || old.state !== row.state || old.generation !== row.generation || old.condition !== row.condition || !!old.cleanupAfterDraft !== !!row.cleanupAfterDraft || !!old.readyWhenDone !== !!row.readyWhenDone || !!old.startWorker !== !!row.startWorker || !!old.writeAccessCheck !== !!row.writeAccessCheck);
 
 /* The condition and the checkboxes after the saved watch changed under the dialog: a field the person has not touched (it still holds
    what was saved before) takes the new saved value; one they changed is their draft and stays. */
@@ -253,6 +262,7 @@ function watchDraftAfter(oldSaved, newSaved, draft) {
     condition: untouched(String(draft.condition), String(oldSaved?.condition || '')) ? String(newSaved?.condition || '') : draft.condition,
     cleanup: untouched(!!draft.cleanup, !!oldSaved?.cleanupAfterDraft) ? !!newSaved?.cleanupAfterDraft : draft.cleanup,
     ready: untouched(!!draft.ready, !!oldSaved?.readyWhenDone) ? !!newSaved?.readyWhenDone : draft.ready,
+    startWorker: untouched(!!draft.startWorker, !!oldSaved?.startWorker) ? !!newSaved?.startWorker : draft.startWorker,
     write: untouched(!!draft.write, !!oldSaved?.writeAccessCheck) ? !!newSaved?.writeAccessCheck : draft.write,
   };
 }
@@ -319,6 +329,7 @@ function watchRemoveLines(w) {
       `${w.repo} の PR を受け取る見張りを削除します。動いている場合は先に止めます。`,
       'PR ごとの判定と見送りの理由は消えます。',
       '受け取った PR は、マージされるか閉じられるまで「レビュー」に残ります。',
+      ...(w.startWorker ? ['立ち上げた worker と worktree も残ります。'] : []),
     ];
   }
   return [

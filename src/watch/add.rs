@@ -5,13 +5,15 @@ use super::*;
 use crate::registry::Context;
 use serde_json::Value;
 
-/// A watch of pull requests starts no task, so it has no worktree to clean up.
-pub(super) const NO_CLEANUP: &str =
-    "a watch that receives pull requests starts no task, so there is nothing to clean up after";
+/// Why a watch of pull requests has no `cleanupAfterDraft`.
+pub(super) const NO_CLEANUP: &str = "a watch that receives pull requests opens no draft PR, so there is nothing to clean up after one";
 
 /// Why a watch of pull requests has no `readyWhenDone`.
 pub(super) const NO_READY: &str =
-    "a watch that receives pull requests starts no task, so it opens no PR to mark ready";
+    "a watch that receives pull requests opens none of its own, so there is no PR to mark ready";
+
+/// Why a watch of issues has no `startWorker`.
+pub(super) const NO_START: &str = "a watch for issues hands them to a worker anyway: starting a worker is a choice of a watch that receives pull requests";
 
 /// How long a condition may be.
 const CONDITION_CAP: usize = 4000;
@@ -170,6 +172,8 @@ pub struct AddSettings {
     pub write_access_check: bool,
     pub cleanup_after_draft: bool,
     pub ready_when_done: bool,
+    /// For a watch of pull requests only.
+    pub start_worker: bool,
 }
 
 /// `add_configured` with the settings most tests give.
@@ -185,6 +189,7 @@ pub fn add<'a>(
         write_access_check,
         cleanup_after_draft,
         ready_when_done: false,
+        start_worker: false,
     };
     add_configured(ctx, target, condition, settings)
 }
@@ -210,6 +215,9 @@ pub fn add_configured<'a>(
     if target.role == Role::Prs && settings.ready_when_done {
         return Err(NO_READY.to_string());
     }
+    if target.role == Role::Issues && settings.start_worker {
+        return Err(NO_START.to_string());
+    }
     let condition = check_condition(condition)?;
     let now = stamp();
     let watch = Watch {
@@ -222,6 +230,7 @@ pub fn add_configured<'a>(
         write_access_check: settings.write_access_check,
         cleanup_after_draft: settings.cleanup_after_draft,
         ready_when_done: settings.ready_when_done,
+        start_worker: settings.start_worker,
         generation: 1,
         nonce: crate::infra::random::hex(12)?,
         created_at: now.clone(),
