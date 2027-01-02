@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::board::Server;
 use crate::board::view::{VISIBILITY, watch_detail, watchable};
 use crate::board::watch_actions::{add_watch, edit_watch};
-use crate::watch::{self, EditRequest, Role, Target};
+use crate::watch::{self, AddSettings, EditRequest, Role, Target};
 
 /// A watch lives on the repository's own hub and is polled there only: one on a parent task's hub (a record
 /// from before that was refused) would never run, so nothing is shown or done to it here.
@@ -64,16 +64,19 @@ pub(super) fn create_watch(server: &Server, body: &[u8]) -> Result<Value, String
     let map = object(body)?;
     let repo = text(&map, "repo")?.ok_or("repo is required")?;
     let condition = text(&map, "condition")?.ok_or("condition is required")?;
-    let check = flag(&map, "writeAccessCheck")?.unwrap_or(false);
-    let cleanup = flag(&map, "cleanupAfterDraft")?.unwrap_or(false);
+    let settings = AddSettings {
+        write_access_check: flag(&map, "writeAccessCheck")?.unwrap_or(false),
+        cleanup_after_draft: flag(&map, "cleanupAfterDraft")?.unwrap_or(false),
+        ready_when_done: flag(&map, "readyWhenDone")?.unwrap_or(false),
+    };
     let role = role_of(text(&map, "role")?.as_deref())?;
     let target = Target::new(&repo, role);
-    let added = add_watch(&server.ctx, target, &condition, check, cleanup)?;
+    let added = add_watch(&server.ctx, target, &condition, settings)?;
     serde_json::to_value(added).map_err(|e| e.to_string())
 }
 
 /// `POST /api/watches/<owner>/<repo>` with `{"action": ...}`: `edit` (`condition`,
-/// `writeAccessCheck`, `cleanupAfterDraft`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
+/// `writeAccessCheck`, `cleanupAfterDraft`, `readyWhenDone`), `confirm` (`query`, `start`), `start`, `stop` or `remove`.
 /// `role` (`prs`) names the watch that receives pull requests.
 pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<Value, String> {
     own_hub(server)?;
@@ -88,6 +91,7 @@ pub(super) fn act_on_watch(server: &Server, repo: &str, body: &[u8]) -> Result<V
                 condition: text(&map, "condition")?,
                 write_access_check: flag(&map, "writeAccessCheck")?,
                 cleanup_after_draft: flag(&map, "cleanupAfterDraft")?,
+                ready_when_done: flag(&map, "readyWhenDone")?,
             };
             serde_json::to_value(edit_watch(ctx, target, &request)?).map_err(|e| e.to_string())
         }

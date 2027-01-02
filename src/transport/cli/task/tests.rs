@@ -105,6 +105,8 @@ fn the_brief_has_no_implementer_line() {
         verify: vec![],
         picked_up: false,
         cleanup_after_draft: false,
+        ready_when_done: false,
+        closes: None,
         taken_over: None,
     });
     assert!(!written.to_lowercase().contains("implementer"), "{written}");

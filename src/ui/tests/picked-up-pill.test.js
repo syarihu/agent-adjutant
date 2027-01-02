@@ -16,7 +16,7 @@ const pickedUpPillHtml = vm.runInContext('pickedUpPillHtml', ctx);
 test('a picked-up task gets the pill, and only its presence is read', () => {
   const html = pickedUpPillHtml({ pickedUp: { issueUpdatedAt: '<img onerror=x>' } });
   assert.ok(html.includes('拾った') && html.includes('m3-pill'));
-  assert.ok(html.includes('見張りが自分で拾ったタスク。PR はドラフトのままで、マージは人が決める'));
+  assert.ok(html.includes('見張りが自分で拾ったタスク。PR はドラフトで作られ、マージは人が決める'));
   assert.ok(!html.includes('<img') && !html.includes('onerror'));
 });
 

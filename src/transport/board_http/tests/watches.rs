@@ -157,6 +157,17 @@ fn adding_a_watch_asks_the_hub_for_a_query_once_and_an_edit_of_the_condition_ask
         added["watch"]["generation"]
     );
     assert!(opted_in["asked"].is_null());
+    assert_eq!(added["watch"]["readyWhenDone"], false);
+    let (code, ready) = send_json(
+        &server,
+        "POST",
+        "/api/watches/acme/widget",
+        json!({"action": "edit", "readyWhenDone": true}),
+    );
+    assert_eq!(code, 200, "{ready}");
+    assert_eq!(ready["watch"]["readyWhenDone"], true);
+    assert_eq!(ready["watch"]["cleanupAfterDraft"], true);
+    assert!(ready["asked"].is_null());
     assert_eq!(added["asked"], "posted");
     assert_eq!(added["askError"], serde_json::Value::Null);
     let waiting = the_inbox(&server);

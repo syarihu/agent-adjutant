@@ -152,6 +152,7 @@ pub(super) fn picked_up_at(ctx: &Context, number: u64, status: Status) {
             status,
             picked_up: Some(Box::new(task::PickedUpNew {
                 cleanup_after_draft: false,
+                ready_when_done: false,
                 issue_updated_at: "2026-01-01T00:00:00Z".to_string(),
                 issue: task::PickedUpIssue {
                     title: format!("Issue {number}"),

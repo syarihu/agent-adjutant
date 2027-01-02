@@ -46,8 +46,11 @@ function watchDialogBody(w) {
       <span class="wf-note" data-wf="write-note"></span>
     </div>
     <div class="wf-field" data-wf="cleanup-field"${watchForm.role === 'prs' ? ' hidden' : ''}><span>ドラフト PR 作成後</span>
+      <label class="wf-check"><input type="checkbox" data-wf="ready"><span>作業が終わったらドラフトを外す（ready for review）</span></label>
+      <span class="wf-note">セルフレビュー・検証・CI・bot レビューがそろったときだけ。そろわなければドラフトのまま</span>
       <label class="wf-check"><input type="checkbox" data-wf="cleanup"><span>安全確認後に worktree を自動で片付ける</span></label>
-      <span class="wf-note">これから拾うタスクに適用。作業タブを閉じ、PR はドラフトのまま残す</span>
+      <span class="wf-note">作業タブを閉じ、PR は残す</span>
+      <span class="wf-note">どちらもこれから拾うタスクに適用。マージは人が行う</span>
     </div>
     <p class="wf-error" role="alert" data-wf="error"></p>
   </div>`;
@@ -134,6 +137,7 @@ async function openWatchDialog(w) {
   const layer = watchLayer();
   const write = watchField(layer, 'write');
   watchField(layer, 'cleanup').checked = !!w?.cleanupAfterDraft;
+  watchField(layer, 'ready').checked = !!w?.readyWhenDone;
   write.checked = w ? !!w.writeAccessCheck : true;
   watchFormRender();
   // The repositories the hubs may watch, with their visibility: asked of `gh` by the server, so the dialog does not wait on it.
@@ -227,10 +231,11 @@ function watchDialogFollow() {
 }
 
 function watchApplySaved(layer, row) {
-  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked, cleanup: watchField(layer, 'cleanup').checked });
+  const draft = watchDraftAfter(watchForm.watch, row, { condition: watchField(layer, 'condition').value, write: watchField(layer, 'write').checked, cleanup: watchField(layer, 'cleanup').checked, ready: watchField(layer, 'ready').checked });
   watchField(layer, 'condition').value = draft.condition;
   watchField(layer, 'write').checked = draft.write;
   watchField(layer, 'cleanup').checked = draft.cleanup;
+  watchField(layer, 'ready').checked = draft.ready;
   watchForm.watch = { ...watchForm.watch, ...row };
 }
 
@@ -248,6 +253,7 @@ async function watchFormCommit(start) {
     watch: existing, repo: watchRepoOf(at.repo), role: watchForm.role, condition,
     // A box that is forced on (public, or not known) is not the person's choice: the saved preference is not sent, so a save that changed nothing changes nothing.
     cleanupAfterDraft: watchForm.role === 'prs' ? undefined : watchField(layer, 'cleanup').checked,
+    readyWhenDone: watchForm.role === 'prs' ? undefined : watchField(layer, 'ready').checked,
     writeAccessCheck: existing && watchField(layer, 'write').disabled ? undefined : watchField(layer, 'write').checked,
     confirmedFor: watchForm.ticked, start,
   });

@@ -324,7 +324,8 @@ pub struct IssueSnapshot {
 }
 
 /// The marker of a task the watch picked up from GitHub on its own rather than a person
-/// handing it over. A picked-up task ends in a draft PR that a person decides on; see
+/// handing it over. A picked-up task ends in a PR that a person decides on, a draft unless the
+/// watch said otherwise (`ready_when_done`); see
 /// `kernel::brief` for what the worker is told.
 ///
 /// Only the marker is on the record. The record is what the board, `adj task show` and
@@ -340,6 +341,9 @@ pub struct PickedUp {
     /// Frozen at pickup. A later watch edit or removal cannot authorize cleanup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cleanup_after_draft: bool,
+    /// The worker marks the PR ready for review once the work is finished. Frozen at pickup too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready_when_done: bool,
     /// The issue's `updatedAt` when it was read: what a later look compares against to tell
     /// that the issue changed after the worker started.
     #[serde(default)]
@@ -370,6 +374,7 @@ pub struct TakenOver {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickedUpNew {
     pub cleanup_after_draft: bool,
+    pub ready_when_done: bool,
     pub issue_updated_at: String,
     pub issue: PickedUpIssue,
 }
@@ -1134,6 +1139,17 @@ pub fn check_plan_steps<'a>(
 }
 
 impl Task {
+    /// Whether the worker of this picked-up task marks its PR ready once the work is finished.
+    pub fn marks_ready_when_done(&self) -> bool {
+        self.picked_up.as_ref().is_some_and(|p| {
+            crate::kernel::brief::marks_picked_up_ready(
+                p.ready_when_done,
+                self.taken_over.is_some(),
+                self.stop_at.as_str(),
+            )
+        })
+    }
+
     /// Only an opted-in PR with a known, now absent worktree frees a watch slot.
     pub fn draft_worktree_removed(&self) -> bool {
         self.status == Status::Pr

@@ -346,6 +346,7 @@ fn a_picked_up_task_is_not_linked_to_a_session() {
     std::fs::create_dir_all(&worktree).unwrap();
     let picked = || task::PickedUpNew {
         cleanup_after_draft: false,
+        ready_when_done: false,
         issue_updated_at: String::new(),
         issue: task::PickedUpIssue {
             title: "Crash".to_string(),

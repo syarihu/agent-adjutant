@@ -1800,6 +1800,9 @@ pub(crate) struct WatchAddArgs {
     /// Allow automatic worktree cleanup after the draft PR passes checks (true or false)
     #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set, default_value_t = false)]
     pub(crate) cleanup_after_draft: bool,
+    /// Have the worker mark its PR ready for review once the work is finished: no must open, verify and CI passed, the expected review bots done (true or false). The hub still does not merge it
+    #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set, default_value_t = false)]
+    pub(crate) ready_when_done: bool,
     /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
     #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
     pub(crate) role: crate::watch::Role,
@@ -1824,6 +1827,9 @@ pub(crate) struct WatchEditArgs {
     /// Allow automatic worktree cleanup after the draft PR passes checks for future pickups (true or false)
     #[arg(long, value_name = "BOOL")]
     pub(crate) cleanup_after_draft: Option<bool>,
+    /// Have the worker mark its PR ready for review once the work is finished, for future pickups (true or false)
+    #[arg(long, value_name = "BOOL")]
+    pub(crate) ready_when_done: Option<bool>,
     /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
     #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
     pub(crate) role: crate::watch::Role,

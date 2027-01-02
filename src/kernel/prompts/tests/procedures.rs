@@ -182,6 +182,37 @@ fn draft_cleanup_requires_the_hubs_own_checks() {
     }
 }
 
+/// A picked-up PR is marked ready in one place of the procedure; every other route that reaches it
+/// points there.
+#[test]
+fn a_picked_up_pr_is_marked_ready_only_under_the_conditions_of_one_place() {
+    let raw = find("adj-worker").unwrap().raw_content;
+    let pr = flow(&section(raw, "## 5. "));
+    for rule in [
+        "Marking a picked-up PR ready (\"Ready when done: enabled\")",
+        "Self-review and review comments left no open `must`",
+        "Verify passed on that head",
+        "CI is done and green on that head",
+        "Every bot expected by step 8 was handled or had no findings",
+        "convert_to_draft",
+        "wait a minute first, whatever the checks say",
+        "A PR that is ready already",
+        "leave it a draft",
+        "With both, mark the PR ready first",
+        "always has the \"Issue link\" line's `Resolves",
+        "do not pass the issue URL",
+    ] {
+        assert!(pr.contains(rule), "{rule}");
+    }
+    let place = "Marking a picked-up PR ready\"";
+    for heading in ["## 6. ", "## 9. "] {
+        assert!(flow(&section(raw, heading)).contains(place), "{heading}");
+    }
+    assert!(flow(parts(find("adj-worker").unwrap()).0).contains(place));
+    let hub = flow(find("adj-hub").unwrap().raw_content);
+    assert!(hub.contains("Ready or draft, you never merge it"));
+}
+
 /// `git worktree add` by hand skips the base check and `postCreate` that `adj worktree add` has.
 #[test]
 fn no_procedure_adds_a_worktree_with_git_itself() {

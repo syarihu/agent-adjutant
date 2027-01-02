@@ -30,8 +30,12 @@ pub mod label {
     pub const TAKEN_OVER: &str = "Taken over";
     /// Written only for a task the watch picked up: see `PICKED_UP_LINE`.
     pub const PICKED_UP: &str = "Picked up";
-    /// Written only for a task the watch picked up: its PR is always a draft.
+    /// Written only for a task the watch picked up: its PR opens as a draft, and what may be
+    /// done to it after that.
     pub const DRAFT_PR: &str = "Draft PR";
+    /// Written only for a task the watch picked up: the line of the PR's body that links the
+    /// issue, so that the worker need not read the issue to write it.
+    pub const ISSUE_LINK: &str = "Issue link";
 
     /// Every line of a task brief, in the order written. Held by the tests, which is where
     /// the writer and the procedures are compared.
@@ -53,9 +57,9 @@ pub mod label {
     ];
 
     /// Every line of the brief of a picked-up task, in the order written: the ordinary lines
-    /// with `Picked up` after the task and `Draft PR` after who merges.
+    /// with `Picked up` after the task, and `Draft PR` and `Issue link` after who merges.
     #[cfg(test)]
-    pub const TASK_BRIEF_PICKED_UP: [&str; 15] = [
+    pub const TASK_BRIEF_PICKED_UP: [&str; 16] = [
         TASK,
         PICKED_UP,
         WORKSPACE,
@@ -68,6 +72,7 @@ pub mod label {
         COPILOT_REVIEW,
         MERGE_BY,
         DRAFT_PR,
+        ISSUE_LINK,
         LANGUAGE,
         REPORT_TO,
         VERIFY_COMMANDS,
@@ -94,7 +99,7 @@ pub mod label {
 
     /// The ones `adj-worker` names when it says which line decides something.
     #[cfg(test)]
-    pub const READ_BY_WORKER: [&str; 13] = [
+    pub const READ_BY_WORKER: [&str; 14] = [
         TASK,
         BASE_BRANCH,
         PARENT_TASK,
@@ -107,6 +112,7 @@ pub mod label {
         LANGUAGE,
         PICKED_UP,
         DRAFT_PR,
+        ISSUE_LINK,
         TAKEN_OVER,
     ];
 }
@@ -171,6 +177,13 @@ pub fn person_merges(picked_up: bool, taken_over: bool, stop_at: &str) -> bool {
     picked_up || taken_over || stop_at == STOP_AT_PLAN_ONLY
 }
 
+/// Whether the worker of a picked-up task may mark its PR ready once the work is finished: the
+/// watch's setting, except where the PR is one taken over or the task stops at it, which are never
+/// marked ready. The brief says so to the worker, and `adj pr merge-check` holds the cleanup to it.
+pub fn marks_picked_up_ready(ready_when_done: bool, taken_over: bool, stop_at: &str) -> bool {
+    ready_when_done && !taken_over && stop_at != STOP_AT_PLAN_ONLY
+}
+
 /// Everything a task's brief says. Text the person or the tracker wrote is held as it was
 /// given; `render_task` is what keeps it from passing for a line of its own.
 pub struct TaskBrief {
@@ -200,9 +213,14 @@ pub struct TaskBrief {
     pub language: String,
     pub verify: Vec<String>,
     /// The watch picked the task up on its own: the issue text is in `ISSUE_FILE`, never in
-    /// the brief, who merges is `person` and the PR is a draft, whatever the rest of this says.
+    /// the brief, who merges is `person` and the PR opens as a draft, whatever the rest of this
+    /// says.
     pub picked_up: bool,
     pub cleanup_after_draft: bool,
+    /// The watch's setting; `marks_picked_up_ready` says whether it holds for this task.
+    pub ready_when_done: bool,
+    /// The line that links a picked-up task's issue from its PR (`Resolves #12`).
+    pub closes: Option<String>,
     /// The URL of the open PR this task continues. Who merges is `person` then, whatever
     /// `merge` says.
     pub taken_over: Option<String>,
@@ -336,6 +354,10 @@ fn taken_over_line(url: &str, branch: &str) -> String {
 }
 
 const DRAFT_PR_LINE: &str = "yes (open the PR as a draft, whatever the config's `draftPr` says, and leave it a draft: never `gh pr ready`)";
+
+/// `DRAFT_PR_LINE` of a watch that has finished PRs marked ready. It gives the permission outright:
+/// an approval check reads only the brief.
+const DRAFT_PR_READY_LINE: &str = "yes (open the PR as a draft, whatever the config's `draftPr` says). Ready when done: enabled (the person chose on the watch to have the PR marked ready for review once the work is finished, and with it gave you permission: when every condition of \"Marking a picked-up PR ready\" in `adj-worker` §pr holds for the pushed head, run `gh pr ready` without asking again, and leave the PR a draft while one does not. The person still merges it)";
 
 const SESSION_BODY: &str = "This session has no task. Do what the instruction says, with the person in this tab. The gates, the
 card and the PR steps of `adj-worker` apply only once a task is linked to this session: until then
@@ -511,16 +533,30 @@ pub fn render_task(brief: &TaskBrief) -> String {
         }),
     );
     if brief.picked_up {
-        if brief.cleanup_after_draft {
+        let draft = if marks_picked_up_ready(
+            brief.ready_when_done,
+            brief.taken_over.is_some(),
+            &brief.stop_at,
+        ) {
+            DRAFT_PR_READY_LINE
+        } else {
+            DRAFT_PR_LINE
+        };
+        let cleanup = if brief.cleanup_after_draft {
+            ". Cleanup after draft: enabled (follow adj-worker §done checks)."
+        } else {
+            ""
+        };
+        fixed(&mut out, label::DRAFT_PR, &format!("{draft}{cleanup}"));
+        if let Some(closes) = &brief.closes {
             fixed(
                 &mut out,
-                label::DRAFT_PR,
+                label::ISSUE_LINK,
                 &format!(
-                    "{DRAFT_PR_LINE}. Cleanup after draft: enabled (follow adj-worker §done checks)."
+                    "`{}` (put this line in the PR's body as it is. It comes from the task record: do not open the issue for it)",
+                    one_line(closes)
                 ),
             );
-        } else {
-            fixed(&mut out, label::DRAFT_PR, DRAFT_PR_LINE);
         }
     }
     line(
@@ -779,6 +815,8 @@ mod tests {
             verify: vec!["cargo test".to_string()],
             picked_up: false,
             cleanup_after_draft: false,
+            ready_when_done: false,
+            closes: Some("Resolves #12".to_string()),
             taken_over: None,
         }
     }
@@ -860,6 +898,33 @@ mod tests {
             written_labels(&render_task(&brief)),
             label::TASK_BRIEF_PICKED_UP
         );
+    }
+
+    #[test]
+    fn a_picked_up_brief_allows_marking_ready_only_where_the_setting_holds() {
+        let mut brief = sample();
+        brief.merge = "hub".to_string();
+        brief.ready_when_done = true;
+        // Not a picked-up task: the setting says nothing.
+        assert!(!render_task(&brief).contains("Ready when done"));
+        brief.picked_up = true;
+        for cleanup in [false, true] {
+            brief.cleanup_after_draft = cleanup;
+            let text = render_task(&brief);
+            assert!(text.contains("Ready when done: enabled"), "{text}");
+            assert!(!text.contains("never `gh pr ready`"), "{text}");
+            assert!(text.contains("- Merge by: person\n"), "{text}");
+            assert_eq!(text.contains("Cleanup after draft: enabled"), cleanup);
+        }
+        // What is never marked ready stays so, and the brief does not say both.
+        let mut plan_only = sample();
+        plan_only.picked_up = true;
+        plan_only.ready_when_done = true;
+        plan_only.stop_at = STOP_AT_PLAN_ONLY.to_string();
+        let text = render_task(&plan_only);
+        assert!(!text.contains("Ready when done"), "{text}");
+        assert!(!marks_picked_up_ready(true, true, "none"));
+        assert!(!marks_picked_up_ready(false, false, "none"));
     }
 
     #[test]

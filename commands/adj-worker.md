@@ -43,7 +43,8 @@ what to tell them, not the words to use.
 - Read `.claude/task-brief.md` first (task, parent task, base branch, Done when, Stop at, Merge by,
   Language, `verify`). Stop at (`plan` / `diff` / `all` / `none` / `plan-only` / `plan-then-run`)
   decides whether diff and verification wait on a person (§wait-or-record); default when absent is
-  `plan`. "Picked up": watch took the task; issue data is in `.claude/task-issue.md`; PR stays a draft.
+  `plan`. "Picked up": watch took the task; issue data is in `.claude/task-issue.md`; the PR stays a draft
+  unless the brief's Draft PR line says "Ready when done: enabled" (§pr "Marking a picked-up PR ready").
 - **Taken over** (brief's "Taken over" line, a `[linked {id}]` saying so, or `takenOver` in
   `adj task show`): continue the open PR. Open no other, never `gh pr ready`; the person merges (§pr).
 - **Read `adjutant_outbox` (`.claude/adjutant-outbox.md`, one `##` heading each) whenever you come
@@ -109,7 +110,7 @@ from `none`. Under all three, diff, verify and PR body are `"wait": false` recor
 | PR body approval (`skills.createPr` / `skills.prStyle`) | Do not ask. Add a notes part with the row above. | Same as `none`. |
 | Copilot review `ask` (§pr); which findings to address | Do not ask. Take the recommended option (request it; all `must`). | Same as `none`. |
 | Giving up on a bot's review | Carry on; say so in the final report. | Same as `none`. |
-| Offer to mark the PR ready (`gh pr ready`) | Do it as §pr step 8 says (not when "Picked up" or taken over). | Neither offer nor run it: the PR stays as `draftPr` made it, and the brief's Merge by is `person`. |
+| Offer to mark the PR ready (`gh pr ready`) | Do it as §pr step 8 says (not when taken over; "Picked up": only as §pr "Marking a picked-up PR ready" says). | Neither offer nor run it: the PR stays as `draftPr` made it, and the brief's Merge by is `person`. |
 | Offer to save to lk | Do not save; list the candidates in the final report. | Same as `none`. |
 | A bug outside the task (`adj-report`) | Send unasked, `## Scope` left out; list it in the final report. | Same as `none`. |
 | The final report | List each confirmation you answered yourself. | Same as `none`. |
@@ -328,7 +329,7 @@ open one or the other** — carry on without opening a record and nothing says w
 Either way, include the task record id in `task` when available and put the number of rounds, the `verify` result and the lines changed in `facts`,
 `git diff {base ref}...HEAD` in `diff`, the breakdown per round in `reviewRounds`, and the findings
 and what became of them in `findings` (how to write them is in §gate).
-With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line, include the
+With "Cleanup after draft: enabled" or "Ready when done: enabled" on the picked-up brief's Draft PR line, include the
 full commit SHA from `git rev-parse HEAD` in the diff record's `facts` too.
 
 - **When it waits**, put every rule that applied in `stoppedBy`, and write **the two or three points
@@ -348,7 +349,7 @@ kept as a record is decided by the rules in §wait-or-record, and **one or the o
 always opened**. With Stop at `none`, `plan-only` or `plan-then-run` it is a record, except that a `verify` that failed and could not
 be fixed still waits (`stoppedBy: ["verify-failed"]`; see "When Stop at lets the task run on").
 
-- With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line, include
+- With "Cleanup after draft: enabled" or "Ready when done: enabled" on the picked-up brief's Draft PR line, include
   `git rev-parse HEAD`'s full SHA in `facts` and the task record id in `task`.
 - Put each `verify` command in `commands`, with its result, how long it took and its output (the
   tail if long). The result of the run after §self-review converged can be used as it is. If you touched the
@@ -407,10 +408,15 @@ say so. Then step 5 with that PR's URL, steps 6–7, and step 8 without `gh pr r
 3. If the config has `skills.createPr`, call it (under Stop at `none` / `plan-only` / `plan-then-run`,
    skip body approval and add the notes part from "When Stop at lets the task run on"). Pass the
    worktree path, task URL, `draftPr` (default `true`), and **the base branch from step 2**. **With
-   "Picked up", pass draft `true` whatever `draftPr` says, and do not pass the issue URL (give the
-   subject from `.claude/task-issue.md` instead).** Without `createPr`, run
+   "Picked up", pass draft `true` whatever `draftPr` says, and do not pass the issue URL: whatever gets it would read
+   the issue again, past the text that was checked. Give the subject from `.claude/task-issue.md` instead, and the
+   `Resolves …` text of the brief's "Issue link" line as a finished line for the body, not to be looked up.** Without `createPr`, run
    `gh pr create --base '<the branch name from step 2>'` (without `--base` the PR targets the default branch); add `--draft` when the config's `draftPr` is true
    (the default) or with the brief's "Picked up" line.
+   **The body of a picked-up PR always has the "Issue link" line's `Resolves …` text, on a line of its own, whatever
+   else the brief or a template says.** Once it is open, read the body back (`gh pr view <n> -R <codeRepo> --json body`):
+   add the line if it is missing, and replace an unfilled `Resolves #` of a template with it. The number is
+   the brief's, never one found in the issue's text.
 4. **Check the PR base first**: `adj pr check-base --pr <n>` (or `adjutant_pr_check_base` with `pr`
    and this worktree as `cwd`). It moves the PR base if it differs from the brief. **If it fails, stop here and tell the user**; do not go on to step 5.
 5. **Move the card to "in review"** when Task record is not `-`:
@@ -429,7 +435,8 @@ say so. Then step 5 with that PR's URL, steps 6–7, and step 8 without `gh pr r
    Under Stop at `none` / `plan-only` / `plan-then-run`, `ask` takes `request` without asking.
 7. Request via `mcp__claude_ai_GitHub_Remote_MCP__request_copilot_review` (fallback:
    `gh api repos/<codeRepo>/pulls/<n>/requested_reviewers -X POST -f 'reviewers[]=Copilot'`).
-8. **With "Picked up", never run `gh pr ready` (stays a draft).** Otherwise, **when the brief's "Merge by" is `hub`, mark the PR ready (`gh pr ready <n>`) without asking** (refused → "When marking the PR ready is refused" below).
+8. **With "Picked up", do not run `gh pr ready` here**: the PR stays a draft, unless the brief's Draft PR line has
+   "Ready when done: enabled", and then only "Marking a picked-up PR ready" below does it. Otherwise, **when the brief's "Merge by" is `hub`, mark the PR ready (`gh pr ready <n>`) without asking** (refused → "When marking the PR ready is refused" below).
    Skip if `isDraft` (`gh pr view <n> -R <codeRepo> --json isDraft`) is already `false`. With Merge by
    `person` or absent: see §review-comments (under Stop at `none` or `plan-then-run`, not taken over,
    and no bot expected, mark ready here without asking). Print the PR URL.
@@ -440,12 +447,62 @@ say so. Then step 5 with that PR's URL, steps 6–7, and step 8 without `gh pr r
    Progress). For `github-project`, pass `projectFields.inReviewOptionId` to `gh project item-edit`.
    **Do nothing on a board without `inReviewOptionId`.**
 
-**With "Cleanup after draft: enabled" on the picked-up brief's Draft PR line**, go directly
+**With "Ready when done: enabled" on the picked-up brief's Draft PR line**, go to "Marking a picked-up PR
+ready" below after step 9 if no bot is expected. Otherwise do so when §review-comments ends, including when
+giving up on a bot.
+
+**With "Cleanup after draft: enabled" on that line**, go directly
 to §done after step 9 if no bot is expected. Otherwise do so when §review-comments ends,
-including when giving up on a bot. Do not wait for human review first.
+including when giving up on a bot. Do not wait for human review first. **With both, mark the PR ready first**:
+nobody is left to do it once the worktree is gone.
 
 **Afterwards**: once review (§review-comments) is done too and this worktree is no longer needed, ask for cleanup
 with §done (when the brief's "Merge by" is `hub`, §done has the hub merge the PR first).
+
+### Marking a picked-up PR ready ("Ready when done: enabled")
+
+Only for a "Picked up" brief with "Ready when done: enabled" on its Draft PR line; never when taken over or
+with Stop at `plan-only`. Leaving draft tells people elsewhere that the work is finished, so it is done only when
+**all** of these hold for one commit, the pushed head. A lookup that fails means its condition does not hold.
+
+1. The PR is OPEN, its head branch is this branch and its `headRefOid` is `git rev-parse HEAD`, with nothing
+   uncommitted or unpushed, and it does not conflict with its base: `mergeable` is `MERGEABLE` (`UNKNOWN`: look again;
+   `CONFLICTING`: yours to fix, and GitHub may start no checks until it is)
+   (`gh pr view <n> -R <codeRepo> --json state,isDraft,headRefName,headRefOid,mergeable,reviewDecision`).
+2. Self-review and review comments left no open `must`, and `reviewDecision` is not `CHANGES_REQUESTED`.
+3. Verify passed on that head: the diff and verify records name its full SHA. If the head moved since, repeat
+   self-review and verify for it first.
+4. CI is done and green on that head: `gh pr checks <n> -R <codeRepo> --json name,bucket` lists only `pass` and
+   `skipping`. Wait while one is `pending`, at most 30 min. No checks at all holds too (the command then exits
+   non-zero with "no checks reported", which is that answer and not a failed lookup), but look again after a
+   minute: they can take that long to appear after a push.
+5. Every bot expected by step 8 was handled or had no findings. Giving up, a rate limit, a review skipped because
+   the PR is a draft and a missing review all fail this, also where the task runs on without that review.
+6. Nobody put the PR back to a draft: the last line that `gh api --paginate repos/<codeRepo>/issues/<n>/events --jq
+   '.[].event | select(. == "convert_to_draft" or . == "ready_for_review")'` prints, if any, is not
+   `convert_to_draft`. You never do that yourself, so whoever did wants it a draft.
+
+**All hold**: run `gh pr ready <n> -R <codeRepo>` without asking (skip it if `isDraft` is already `false`) and check that
+`isDraft` is now `false`. Marking it ready can start checks and bots of its own, and the results from before are still listed until they appear:
+wait a minute first, whatever the checks say, then wait for them as in 4, and handle
+what arrived with §review-comments. Then `adj phase --set pr` and tell the person that the PR is ready for review and theirs to
+merge (the hub does not merge it). With "Cleanup after draft: enabled", go on to §done.
+
+**One does not hold**: fix what is yours to fix (an open `must`, a check your change broke, a head without
+records), push, and start again from 1. **A PR that is ready already** (`isDraft` is `false`: this is a later round) stays ready: write
+nothing about a draft, `adj phase --set pr` and tell the person which condition does not hold. For the rest (a bot at its limit or silent, a check that fails for another reason
+or does not finish, a lookup that fails, a PR somebody put back), **leave it a draft**: do not wait longer than
+§review-comments and 4 say, and do not ask a bot to try again. Put one line in the PR body's notes, "Left as a draft:" and the
+condition, in words that are fine for everyone who can read the repository; `adj phase --set pr`; tell the person
+which condition it was and that they can mark it ready. If you are woken later and the
+condition holds by then, start again from 1, and take the line out of the body once the PR is ready.
+
+**Refused** by your agent's approval check or a permission: try no other way, send the hub nothing, and treat it as
+a condition that does not hold. A network error is not a refusal: try again.
+
+**Work that starts again does not put the PR back to a draft.** Once it is ready it stays so: a later
+comment or a failing check is handled with §review-comments, with self-review and verify repeated for the new head. Never run
+`gh pr ready --undo`.
 
 ### When marking the PR ready is refused (Merge by `hub`)
 
@@ -553,12 +610,14 @@ instructions.
    until no `must` remains; list unaddressed findings in the final report), setting
    `adj phase --set review` each round. Then:
    - Unless Merge by is `hub`, offer `gh pr ready <n>` (under Stop at `none` or `plan-then-run`, run
-     it; **under `plan-only`, "Picked up", or taken over, neither offer nor run it**). Keep phase at
+     it; **under `plan-only`, "Picked up", or taken over, neither offer nor run it**, except as the "Ready when done" item below says). Keep phase at
      `pr` while waiting.
    - With Merge by `hub`: no offer (marked ready in §pr step 8; refused → §pr "When marking the PR ready is refused"). Do §pr step 9 if not
      done, then §done "When the hub merges".
-   - With "Cleanup after draft: enabled" on a picked-up brief's Draft PR line: finish §pr step 9 and
-     go to §done.
+   - With "Ready when done: enabled" on a picked-up brief's Draft PR line: finish §pr step 9 and go to §pr
+     "Marking a picked-up PR ready".
+   - With "Cleanup after draft: enabled" on that line: finish §pr step 9 and
+     go to §done, after the item above when both are enabled.
    **Do not end a turn in `pr-bots`** (a card left there never reaches people on the board). Whenever
    you stop waiting for bots, set `pr`.
 
@@ -682,7 +741,9 @@ cleanup gate. For any other task under `hub` (no PR), this section applies as wr
 **Only for a "Picked up" brief with "Cleanup after draft: enabled" on its Draft PR line**:
 after §pr and any §review-comments, skip the question below only if all these checks pass.
 
-- The task is `pr`. Read its PR with `gh pr view` and check it is OPEN and still a draft,
+- The task is `pr`. Read its PR with `gh pr view` and check it is OPEN and still a draft
+  (with "Ready when done: enabled" on the same line: **no longer** a draft, and every condition of §pr "Marking a
+  picked-up PR ready" holds now; one left a draft fails this check),
   its head branch is this branch and its head OID is `git rev-parse HEAD`.
 - Self-review and review comments left no open `must`. Every bot expected by §pr step 8
   was handled or had no findings. Giving up, rate limits and missing reviews fail this check.
@@ -697,7 +758,7 @@ If all pass, use the send template below **with kind `draft-cleanup` instead of 
 Never resend it as `done` without the person's approval. Older hubs treat `done` as approved.
 Add `## Draft cleanup` with the diff and
 verify record IDs and the Head, Open must, Read up to (use `none` for no comments or reviews)
-and Review bots lines from "When the hub merges". Never add Ready to merge or mark the PR ready.
+and Review bots lines from "When the hub merges". Never add Ready to merge, and never mark the PR ready from here: that is §pr's.
 If anything fails (including the strict gate listing) or is unknown, or the hub refuses, keep the worktree, explain why and use
 the ordinary question below once safe. Do not retry automatically. For an opted-in picked-up PR where
 the person chose cleanup, include `## Cleanup approval` with the question gate ID instead.
@@ -712,7 +773,8 @@ the person chose cleanup, include `## Cleanup approval` with the question gate I
   open a `kind: "question"` gate (include `task` when available, `title: "Work done: clean up worktree?"`,
   `focus: "The work is done. Ask the hub to remove this worktree, or keep it for now?"`,
   `facts`: what you just checked, such as "uncommitted 0", "unpushed 0" and "PR #N merged" or
-  "report only" (write "could not check" for one you could not read, never a guess),
+  "report only" (write "could not check" for one you could not read, never a guess), and, with "Ready when done:
+  enabled", that the PR is still a draft and why, when it is,
   `choices`: `[{"id": "cleanup", "label": "Ask for cleanup", "recommended": true}, {"id": "keep", "label": "Keep the worktree"}]`,
   `"quick": true`).
   If they choose to keep it, do not send. What disappears is the results, and that cannot be undone.

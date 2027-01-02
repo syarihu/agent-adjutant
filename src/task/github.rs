@@ -22,6 +22,18 @@ pub fn issue_ref(url: &str) -> Option<String> {
     Some(format!("{owner}/{repo}#{number}"))
 }
 
+/// The line of a PR's body that links the issue at `url` and has the merge close it, for a PR
+/// opened in `nwo`: `#N` in the PR's own repository, `owner/repo#N` in another. `None` for a URL
+/// that names no GitHub issue.
+pub fn closing_line(url: &str, nwo: &str) -> Option<String> {
+    let (owner, repo, number) = issue_parts(url)?;
+    Some(if format!("{owner}/{repo}").eq_ignore_ascii_case(nwo) {
+        format!("Resolves #{number}")
+    } else {
+        format!("Resolves {owner}/{repo}#{number}")
+    })
+}
+
 /// The name the board joins a task to its parent by: `owner/repo#N` with the owner and
 /// repository in lower case (GitHub compares them so) for an issue URL on github.com, whatever
 /// follows the number; any other value is its trimmed text, which is all that can be compared.

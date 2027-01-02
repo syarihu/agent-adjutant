@@ -554,6 +554,7 @@ mod tests {
                 status: task::Status::Pr,
                 picked_up: Some(Box::new(task::PickedUpNew {
                     cleanup_after_draft: true,
+                    ready_when_done: false,
                     issue_updated_at: String::new(),
                     issue: task::PickedUpIssue {
                         title: "Draft".into(),
@@ -716,6 +717,7 @@ mod tests {
         let picked_up = draft_opt_in.then(|| {
             Box::new(task::PickedUpNew {
                 cleanup_after_draft: true,
+                ready_when_done: false,
                 issue_updated_at: String::new(),
                 issue: task::PickedUpIssue {
                     title: "Draft".into(),

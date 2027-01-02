@@ -22,6 +22,7 @@ fn picked_up_holding_a_slot(ctx: &Context, dir: &std::path::Path, number: u64, s
             worktree: Some(worktree.to_string_lossy().into_owned()),
             picked_up: Some(Box::new(task::PickedUpNew {
                 cleanup_after_draft: false,
+                ready_when_done: false,
                 issue_updated_at: "2026-01-01T00:00:00Z".to_string(),
                 issue: task::PickedUpIssue {
                     title: format!("Issue {number}"),
@@ -220,6 +221,7 @@ fn only_tasks_of_the_watched_repository_count_toward_the_limits() {
                 status: Status::Queued,
                 picked_up: Some(Box::new(task::PickedUpNew {
                     cleanup_after_draft: false,
+                    ready_when_done: false,
                     issue_updated_at: String::new(),
                     issue: task::PickedUpIssue {
                         title: "x".into(),
@@ -266,4 +268,38 @@ fn the_limits_are_counted_from_a_fresh_look_for_each_issue() {
     };
     advance_with(&ctx, REPO, &|a, i, d| fake.run(a, i, d), &counting).unwrap();
     assert_eq!(looks.get(), 2);
+}
+
+#[test]
+fn ready_when_done_is_opt_in_frozen_at_pickup_and_judges_nothing_again() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    let original = watching(&ctx);
+    assert!(!original.ready_when_done);
+    // A watch written before there was the setting.
+    let mut legacy = serde_json::to_value(&original).unwrap();
+    legacy.as_object_mut().unwrap().remove("readyWhenDone");
+    assert!(
+        !serde_json::from_value::<Watch>(legacy)
+            .unwrap()
+            .ready_when_done
+    );
+    let set = |enabled| {
+        let request = EditRequest {
+            ready_when_done: Some(enabled),
+            ..Default::default()
+        };
+        edit(&ctx, REPO, &request).unwrap()
+    };
+    let on = set(true);
+    assert!(on.running && on.ready_when_done && !on.cleanup_after_draft);
+    assert_eq!(on.query, original.query);
+    assert_eq!(on.generation, original.generation);
+    fake.add_issue(1, user("alice"));
+    fetch_it(&ctx, &fake).unwrap();
+    take(&ctx, 1);
+    advance_it(&ctx, &fake);
+    assert!(!set(false).ready_when_done);
+    let marker = picked_up_tasks(&ctx).remove(0).picked_up.unwrap();
+    assert!(marker.ready_when_done && !marker.cleanup_after_draft);
 }

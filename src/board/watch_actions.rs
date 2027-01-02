@@ -8,7 +8,9 @@ use super::watch_signal::{Signal, ask_for_query};
 use crate::lifecycle::review::close_ended_pr_readers;
 use crate::registry::Context;
 use crate::task::PrRef;
-use crate::watch::{self, DecidedPr, DeliverOutcome, EditRequest, Target, Verdict, Watch};
+use crate::watch::{
+    self, AddSettings, DecidedPr, DeliverOutcome, EditRequest, Target, Verdict, Watch,
+};
 
 /// A watch that was added or edited, and whether the hub was asked to make a query for it. The
 /// change stands when the ask failed: `ask_error` says why, and the page offers to ask again.
@@ -47,16 +49,9 @@ pub fn add_watch<'a>(
     ctx: &Context,
     target: impl Into<Target<'a>>,
     condition: &str,
-    write_access_check: bool,
-    cleanup_after_draft: bool,
+    settings: AddSettings,
 ) -> Result<Changed, String> {
-    let watch = watch::add(
-        ctx,
-        target,
-        condition,
-        write_access_check,
-        cleanup_after_draft,
-    )?;
+    let watch = watch::add_configured(ctx, target, condition, settings)?;
     Ok(with_ask(watch, true, ctx))
 }
 

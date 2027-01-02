@@ -9,6 +9,10 @@ use serde_json::Value;
 pub(super) const NO_CLEANUP: &str =
     "a watch that receives pull requests starts no task, so there is nothing to clean up after";
 
+/// Why a watch of pull requests has no `readyWhenDone`.
+pub(super) const NO_READY: &str =
+    "a watch that receives pull requests starts no task, so it opens no PR to mark ready";
+
 /// How long a condition may be.
 const CONDITION_CAP: usize = 4000;
 
@@ -160,14 +164,38 @@ pub(super) fn check_condition(condition: &str) -> Result<String, String> {
     Ok(condition.to_string())
 }
 
-/// Watch `repo` for this hub. It has no query and is not running: the hub makes a query from
-/// the condition, the person confirms it, and `start` runs it.
+/// The settings a watch is added with, beside its condition.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AddSettings {
+    pub write_access_check: bool,
+    pub cleanup_after_draft: bool,
+    pub ready_when_done: bool,
+}
+
+/// `add_configured` with the settings most tests give.
+#[cfg(test)]
 pub fn add<'a>(
     ctx: &Context,
     target: impl Into<Target<'a>>,
     condition: &str,
     write_access_check: bool,
     cleanup_after_draft: bool,
+) -> Result<Watch, String> {
+    let settings = AddSettings {
+        write_access_check,
+        cleanup_after_draft,
+        ready_when_done: false,
+    };
+    add_configured(ctx, target, condition, settings)
+}
+
+/// Watch `repo` for this hub. It has no query and is not running: the hub makes a query from
+/// the condition, the person confirms it, and `start` runs it.
+pub fn add_configured<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+    condition: &str,
+    settings: AddSettings,
 ) -> Result<Watch, String> {
     // The hub that picks up the issues is the repository's own: a parent-task hub works on one
     // issue's children, and a watch there would start tasks nobody expects.
@@ -176,8 +204,11 @@ pub fn add<'a>(
     }
     let target = target.into();
     let repo = check_watchable(ctx, target)?;
-    if target.role == Role::Prs && cleanup_after_draft {
+    if target.role == Role::Prs && settings.cleanup_after_draft {
         return Err(NO_CLEANUP.to_string());
+    }
+    if target.role == Role::Prs && settings.ready_when_done {
+        return Err(NO_READY.to_string());
     }
     let condition = check_condition(condition)?;
     let now = stamp();
@@ -188,8 +219,9 @@ pub fn add<'a>(
         query: None,
         proposed_query: None,
         running: false,
-        write_access_check,
-        cleanup_after_draft,
+        write_access_check: settings.write_access_check,
+        cleanup_after_draft: settings.cleanup_after_draft,
+        ready_when_done: settings.ready_when_done,
         generation: 1,
         nonce: crate::infra::random::hex(12)?,
         created_at: now.clone(),

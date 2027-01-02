@@ -234,7 +234,7 @@ test('the tick is for the proposal and the generation on screen when it was made
 test('a save of a new watch is one add; an edit sends what changed, then the confirmation the person ticked', () => {
   const plan = a => plain(m.watchSavePlan(a));
   assert.deepStrictEqual(plan({ watch: null, repo: 'acme/widget', condition: ' 誤字 ', writeAccessCheck: false }),
-    [['add', { repo: 'acme/widget', condition: '誤字', cleanupAfterDraft: false, writeAccessCheck: false }]]);
+    [['add', { repo: 'acme/widget', condition: '誤字', cleanupAfterDraft: false, readyWhenDone: false, writeAccessCheck: false }]]);
   const proposed = watch({ proposedQuery: 'label:typo' });
   // Nothing changed and nothing ticked: no call.
   assert.deepStrictEqual(plan({ watch: proposed, condition: proposed.condition, writeAccessCheck: true, confirmedFor: null, start: false }), []);
@@ -341,11 +341,11 @@ test('a saved watch that moved under the dialog is followed by its generation to
   assert.strictEqual(m.watchFollowChanged(null, old), false);
   const next = { ...old, generation: 3, condition: 'b', writeAccessCheck: false };
   // Untouched fields take the new saved values.
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false, cleanup: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false, cleanup: false, ready: false });
   // A condition the person was editing is their draft, and so is a changed box.
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false, cleanup: false });
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false });
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false, cleanup: false, ready: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false, ready: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false, ready: false });
   // And the tick made for the old pair is gone once the generation moved.
   const tick = { generation: 2, query: 'q' };
   assert.strictEqual(m.watchConfirmOf({ ...old, generation: 3 }, tick), null);
@@ -543,6 +543,22 @@ test('cleanup is opt-in and saved before a confirmed watch starts', () => {
   assert.equal(m.watchFollowChanged(w, on), true);
   assert.equal(m.watchDraftAfter(w, on, { cleanup: false }).cleanup, true);
   assert.equal(m.watchDraftAfter(w, w, { cleanup: true }).cleanup, true);
+});
+
+test('ready when done is opt-in and a setting of its own beside the cleanup', () => {
+  const w = watch({ query: 'q', state: 'stopped' });
+  const plan = args => plain(m.watchSavePlan({ condition: w.condition, readyWhenDone: true, cleanupAfterDraft: false, ...args }));
+  assert.equal(plan({ watch: null })[0][1].readyWhenDone, true);
+  assert.ok(!('readyWhenDone' in plan({ watch: null, role: 'prs' })[0][1]));
+  assert.deepStrictEqual(plan({ watch: w, start: true }), [['edit', { action: 'edit', readyWhenDone: true }], ['start', { action: 'start' }]]);
+  assert.deepStrictEqual(plan({ watch: w, cleanupAfterDraft: true }), [['edit', { action: 'edit', cleanupAfterDraft: true, readyWhenDone: true }]]);
+  const on = { ...w, readyWhenDone: true };
+  assert.deepStrictEqual(plan({ watch: on }), []);
+  assert.deepStrictEqual(plan({ watch: on, readyWhenDone: undefined }), []);
+  assert.deepStrictEqual(plan({ watch: on, readyWhenDone: false }), [['edit', { action: 'edit', readyWhenDone: false }]]);
+  assert.equal(m.watchFollowChanged(w, on), true);
+  assert.equal(m.watchDraftAfter(w, on, { ready: false }).ready, true);
+  assert.equal(m.watchDraftAfter(w, w, { ready: true }).ready, true);
 });
 
 test('the two watches of a repository have keys, paths and bodies of their own, and one for issues keeps what it had', () => {

@@ -81,6 +81,7 @@ fn watch_json(listed: &Listed) -> Value {
         "proposedQuery": watch.proposed_query,
         "writeAccessCheck": watch.write_access_check,
         "cleanupAfterDraft": watch.cleanup_after_draft,
+        "readyWhenDone": watch.ready_when_done,
         "generation": watch.generation,
         // Which watch this is: one removed and added again has another, so a page can say which one it meant.
         "nonce": watch.nonce,
