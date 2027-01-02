@@ -1,5 +1,6 @@
 //! The PRs that asked for your review, as the page reads them.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
@@ -7,8 +8,10 @@ use serde::Serialize;
 use crate::infra::clock::now_secs;
 use crate::kernel::identity::review_hub_at;
 use crate::lifecycle::hub::{hub_record_agent, hub_startable};
-use crate::others::{LastSync, MAX_READING, Record, last_sync, list, record, task_prs};
+use crate::others::{LastSync, MAX_READING, Record, last_sync, list, pr_of, record, task_prs};
 use crate::registry::{self, Context};
+use crate::task::Status;
+use crate::watch::{PrWorker, pr_worker};
 
 /// The document `GET /api/others` sends.
 #[derive(Debug, Clone, Serialize)]
@@ -18,8 +21,26 @@ pub struct OthersState {
     /// `None` before the first sync.
     pub last_sync: Option<LastSync>,
     pub records: Vec<Record>,
+    /// The workers of the received PRs of `records`, by record id: only those a watch started, or has
+    /// a reason not to have started.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub workers: BTreeMap<String, ReceivedWorker>,
     /// The code-review hub, whose row comes first in the list. Always there on the resident.
     pub hub: Option<ReviewHub>,
+}
+
+/// The worker of a received PR, or why it has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceivedWorker {
+    /// The slug of the hub the PR was received for.
+    pub board: String,
+    /// The task the watch made for it: where its worker is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// Where the start stands, when there is no such task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<PrWorker>,
 }
 
 /// The code-review hub as its row shows it.
@@ -64,16 +85,81 @@ pub struct ReviewHub {
 ///
 /// A task's PR that nobody requested of you is left out of `records`, which is the list; its
 /// reader still counts in `hub`, which says what the hub is doing. So is a received PR that a
-/// task of this machine has by now (it was taken over, say): the board shows it as the task's.
+/// task of this machine has by now (it was taken over, say): the board shows it as the task's. One
+/// whose task a watch made by itself stays, with that task in `workers`.
 pub fn others(root: &Path) -> OthersState {
     let all = list(root);
     let hub = Some(review_hub(root, &all));
+    let records = on_list(root, all);
     OthersState {
         now: now_secs(),
         last_sync: last_sync(root),
-        records: on_list(root, all),
+        workers: workers_of(root, &records),
+        records,
         hub,
     }
+}
+
+/// The workers of the received ones of `records`. The task is looked for first, since it outlives the
+/// watch that made it. What cannot be read is left out: the PR is listed all the same.
+fn workers_of(root: &Path, records: &[Record]) -> BTreeMap<String, ReceivedWorker> {
+    let mut tasks: BTreeMap<&str, BTreeMap<String, (String, bool)>> = BTreeMap::new();
+    let mut workers = BTreeMap::new();
+    for record in records {
+        let Some(received) = &record.received else {
+            continue;
+        };
+        let board = received.board.as_str();
+        let made = tasks
+            .entry(board)
+            .or_insert_with(|| tasks_of_watch(root, board));
+        let start = pr_worker(root, board, &record.repo, record.number)
+            .ok()
+            .flatten();
+        let task = made
+            .get(&record.id)
+            // A queued one has a worker to go back to when it was started before (a restart found no
+            // slot, say); else it is what a start that did not go through left behind.
+            .filter(|(_, queued)| !queued || matches!(start, None | Some(PrWorker::Started { .. })))
+            .map(|(id, _)| id.clone());
+        // Of a start whose task is gone or finished nothing is left to say.
+        let start = start.filter(|s| task.is_none() && !matches!(s, PrWorker::Started { .. }));
+        if task.is_some() || start.is_some() {
+            workers.insert(
+                record.id.clone(),
+                ReceivedWorker {
+                    board: board.to_string(),
+                    task,
+                    start,
+                },
+            );
+        }
+    }
+    workers
+}
+
+/// The tasks a watch of hub `slug` made that may have a worker, by the id of their PR, each with whether
+/// it is queued. Not one left in the backlog by a server that died on the way, nor one that is finished or
+/// whose worktree is gone: its PR can be taken over again.
+fn tasks_of_watch(root: &Path, slug: &str) -> BTreeMap<String, (String, bool)> {
+    crate::task::list(root, slug)
+        .into_iter()
+        .filter(|task| task.is_by_watch())
+        .filter(|task| {
+            matches!(
+                task.status,
+                Status::Queued | Status::Dispatched | Status::Pr
+            ) && !task
+                .worktree
+                .as_deref()
+                .is_some_and(|w| matches!(Path::new(w).try_exists(), Ok(false)))
+        })
+        .filter_map(|task| {
+            let pr = pr_of(&task.taken_over.as_ref()?.pr)?;
+            let queued = task.status == Status::Queued;
+            Some((format!("{}#{}", pr.nwo(), pr.number), (task.id, queued)))
+        })
+        .collect()
 }
 
 /// The records of `all` that 「レビュー」 lists.

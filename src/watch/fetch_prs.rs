@@ -143,6 +143,7 @@ fn run(ctx: &Context, repo: &str, gh: Gh) -> Result<FetchedPrs, String> {
             standing,
             write_checked: required,
             delivered: false,
+            worker: None,
             extra: Default::default(),
         };
         let record = if is_own {
@@ -260,8 +261,8 @@ fn stands(
         && (is_own || record.write_checked == required)
 }
 
-/// The one check there is: whether the author may write, when the watch asks for that. Nothing is
-/// started from a pull request, so unlike an issue's it is not forced on for a public repository,
+/// The one check there is: whether the author may write, when the watch asks for that. Starting
+/// a worker on one asks by itself (`start_prs`), so unlike an issue's it is not forced on for a public repository,
 /// and a fork's or a bot's is received with a mark unless the person asked otherwise.
 fn check(data: &PrData, required: bool, can_write: Option<Result<bool, String>>) -> Check {
     if !required {
@@ -345,6 +346,9 @@ fn save(
             // What another version keeps of the record, and of whose it is, stays.
             record.standing.extra = old.standing.extra;
             record.extra = old.extra;
+            // Judged again under another condition, it is still the one a worker was started on, or
+            // refused: that is decided once.
+            record.worker = old.worker;
         }
         saved = if record.check == Check::Passed {
             Saved::Passed

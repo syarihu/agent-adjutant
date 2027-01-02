@@ -756,3 +756,24 @@ test('the hub row shows the persona the document gives the hub, through the prod
   assert.ok(withIt.includes('persona-name') && withIt.includes('ちくわ'));
   assert.ok(!row({ state: 'running', stoppable: true }).includes('persona'));
 });
+
+test('a received PR says where its worker is, or why there is none, and is not taken over twice', () => {
+  const f = vm.runInContext('({ othersReceivedLine, othersCanTakeOver, othersWorkerTask, othersWorkerText, OTHERS_NO_WORKER })', ctx);
+  const rec = { ...received(7), url: 'https://github.com/acme/w/pull/7' };
+  const withWorker = worker => ({ ...rec, worker });
+  const line = r => f.othersReceivedLine(r, [r], 0).text;
+  const started = withWorker({ board: 'acme-w', task: 't1' });
+  assert.deepStrictEqual({ ...f.othersWorkerTask(started) }, { board: 'acme-w', task: 't1' });
+  assert.ok(line(started).includes('worker あり') && !f.othersCanTakeOver(started));
+  const held = withWorker({ board: 'acme-w', start: { state: 'waiting', reason: 'limit' } });
+  assert.ok(line(held).includes('上限') && f.othersCanTakeOver(held));
+  const refused = withWorker({ board: 'acme-w', start: { state: 'refused', reason: 'no-write-access' } });
+  assert.ok(line(refused).includes('worker なし（作者に書き込み権限がない）'));
+  // A reason of a newer server is shown as it came.
+  assert.ok(line(withWorker({ board: 'b', start: { state: 'refused', reason: 'new-one' } })).includes('new-one'));
+  assert.strictEqual(f.othersWorkerText(rec), '');
+  // Every reason the server can write has words.
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../watch/model.rs'), 'utf8');
+  const names = src.slice(src.indexOf('pub enum NoWorker {')).split('\n}')[0].match(/^ {4}[A-Z]\w+(?=,)/gm).map(n => n.trim().replace(/(?!^)[A-Z]/g, c => `-${c}`).toLowerCase());
+  assert.deepStrictEqual(names.filter(n => n !== 'unknown').sort(), Object.keys(f.OTHERS_NO_WORKER).sort());
+});

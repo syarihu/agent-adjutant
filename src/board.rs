@@ -39,6 +39,7 @@ mod model;
 mod record_cache;
 mod resident;
 mod server;
+mod start_pr_worker;
 #[cfg(test)]
 mod tests;
 mod token;
@@ -55,6 +56,7 @@ pub use model::*;
 pub use record_cache::*;
 pub use resident::*;
 pub use server::*;
+pub use start_pr_worker::*;
 pub use token::*;
 pub use url::*;
 pub use worktree_diffs::*;

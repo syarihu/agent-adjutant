@@ -1469,3 +1469,54 @@ fn an_owner_left_out_is_not_searched_but_its_records_are_still_read() {
     let written = serde_json::to_value(last_sync(root.path()).unwrap()).unwrap();
     assert!(written.get("skipped").is_none(), "{written}");
 }
+
+/// A received PR whose task a watch made stays on the person's list when its read-through is asked
+/// for from that task; one that was taken over by hand is the task's.
+#[test]
+fn tracking_the_task_of_a_watch_leaves_the_pr_received() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let root = sandbox.state();
+    let repo = crate::kernel::identity::RepoInfo {
+        main: "/tmp/acme-widget".to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: "acme-widget".to_string(),
+        hub_name: "adjutant-acme-widget".to_string(),
+        nwo_source: "dirname",
+    };
+    let ctx = crate::registry::context_at(repo, root.clone()).unwrap();
+    let new = crate::task::NewTask {
+        title: Some("PR #7".to_string()),
+        ..Default::default()
+    };
+    let id = crate::task::create(&ctx, new, false).unwrap().task.id;
+    let file = crate::task::dir(&root, "acme-widget").join(format!("{id}.json"));
+    let mark = |by_watch: bool| {
+        let mut task: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        task["takenOver"] = serde_json::json!({
+            "pr": "https://github.com/acme/widget/pull/7", "byWatch": by_watch});
+        std::fs::write(&file, task.to_string()).unwrap();
+    };
+    let mut node = open_pr("h1");
+    without_requested(&mut node);
+    let fake = Fake::new(&[]).with(7, node);
+    let arrival = Arrival {
+        pr: pr(7),
+        repo: "Acme/Widget".to_string(),
+        board: "acme-widget".to_string(),
+        standing: None,
+        set_aside: None,
+    };
+    receive_prs_with(&root, &[arrival], NOW, &|args, deadline| {
+        fake.run(args, deadline)
+    })
+    .unwrap();
+    mark(true);
+    let r = track(&root, &pr(7), &link(&id), &fake).unwrap();
+    assert!(r.task.is_none() && r.is_received() && r.waits_to_be_looked_at());
+    mark(false);
+    let r = track(&root, &pr(7), &link(&id), &fake).unwrap();
+    assert!(r.task.is_some() && !r.is_received());
+}

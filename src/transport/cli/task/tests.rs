@@ -108,6 +108,7 @@ fn the_brief_has_no_implementer_line() {
         ready_when_done: false,
         closes: None,
         taken_over: None,
+        waits: false,
     });
     assert!(!written.to_lowercase().contains("implementer"), "{written}");
 }

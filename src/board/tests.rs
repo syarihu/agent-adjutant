@@ -1962,6 +1962,102 @@ fn the_code_review_hub_is_not_stoppable_when_none_runs() {
     assert_eq!(state["hub"]["stoppable"], false);
 }
 
+/// A received PR whose task a watch made is still listed, with that task; a cancelled task is not
+/// where its worker is, and a task made by hand takes the PR off the list.
+#[test]
+fn a_received_pr_is_listed_with_the_task_its_watch_made() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let root = sandbox.state();
+    let checkout = tempfile::tempdir().unwrap();
+    let slug = crate::kernel::identity::slug_for("acme/widget", None);
+    let repo = crate::kernel::identity::RepoInfo {
+        main: checkout.path().to_string_lossy().to_string(),
+        nwo: "acme/widget".to_string(),
+        repo: "widget".to_string(),
+        hub: None,
+        slug: slug.clone(),
+        hub_name: format!("adjutant-{slug}"),
+        nwo_source: "dirname",
+    };
+    crate::registry::note_board(&root, &repo);
+    let ctx = crate::registry::context_at(repo, root.clone()).unwrap();
+    let url = "https://github.com/acme/widget/pull/7";
+    std::fs::create_dir_all(root.join("others")).unwrap();
+    let record = serde_json::json!({
+        "id": "acme/widget#7", "repo": "acme/widget", "number": 7, "url": url, "registered": true,
+        "title": "t", "base": "main", "head": "fix", "headSha": "h1", "prState": "open",
+        "additions": 1, "deletions": 1, "changedFiles": 1, "firstSeenAt": "20260101T000000Z",
+        "readAt": "20260101T000000Z",
+        "received": {"board": slug, "at": "20260101T000000Z", "since": "20260101T000000Z"},
+    });
+    std::fs::write(root.join("others/acme~widget~7.json"), record.to_string()).unwrap();
+    let new = task::NewTask {
+        title: Some("PR #7".to_string()),
+        ..Default::default()
+    };
+    let id = task::create(&ctx, new, false).unwrap().task.id;
+    let file = task::dir(&root, &slug).join(format!("{id}.json"));
+    let listed = |by_watch: bool, status: &str| {
+        let mut made: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        made["pr"] = url.into();
+        made["status"] = status.into();
+        made["takenOver"] = serde_json::json!({"pr": url, "byWatch": by_watch});
+        std::fs::write(&file, made.to_string()).unwrap();
+        serde_json::to_value(crate::board::view::others(&root)).unwrap()
+    };
+    let doc = listed(true, "dispatched");
+    assert_eq!(doc["records"][0]["received"]["waiting"], true);
+    assert_eq!(
+        doc["workers"],
+        serde_json::json!({"acme/widget#7": {"board": slug, "task": id}})
+    );
+    // Never started, finished or cancelled: it is not where a worker is, and the PR is still listed.
+    for status in ["backlog", "done", "cancelled"] {
+        let doc = listed(true, status);
+        assert_eq!(doc["records"].as_array().unwrap().len(), 1, "{status}");
+        assert!(doc.get("workers").is_none(), "{status}");
+    }
+    // Queued, it was started before (a restart found no slot), unless the watch says the start did not
+    // go through.
+    assert!(listed(true, "queued").get("workers").is_some());
+    let dir = root.join("watch-prs").join(&slug).join("acme/widget");
+    std::fs::create_dir_all(dir.join("prs")).unwrap();
+    let watch = serde_json::json!({"repo": "acme/widget", "role": "prs", "condition": "c", "startWorker": true});
+    std::fs::write(dir.join("watch.json"), watch.to_string()).unwrap();
+    let pr = |worker: serde_json::Value| {
+        let pr = serde_json::json!({
+            "number": 7, "url": url, "repo": "acme/widget", "checkedAt": "",
+            "check": {"state": "passed"}, "decision": {"state": "take", "at": ""}, "worker": worker});
+        std::fs::write(dir.join("prs/7.json"), pr.to_string()).unwrap();
+    };
+    pr(serde_json::json!({"state": "started", "taskId": id, "at": ""}));
+    assert_eq!(
+        listed(true, "queued")["workers"]["acme/widget#7"]["task"],
+        id.as_str()
+    );
+    pr(serde_json::json!({"state": "refused", "reason": "cut-off", "at": ""}));
+    let doc = listed(true, "queued");
+    assert_eq!(
+        doc["workers"]["acme/widget#7"]["start"]["reason"],
+        "cut-off"
+    );
+    assert!(doc["workers"]["acme/widget#7"].get("task").is_none());
+    std::fs::remove_file(dir.join("prs/7.json")).unwrap();
+    // Nor is one whose worktree was removed.
+    let mut gone: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    gone["worktree"] = checkout.path().join("gone").to_string_lossy().into();
+    std::fs::write(&file, gone.to_string()).unwrap();
+    assert!(listed(true, "pr").get("workers").is_none());
+    assert!(
+        listed(false, "dispatched")["records"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// The whole last message is asked for through the board's own session, and the answer says whether
 /// it is the whole text; a session the board does not know, or one with no agent session, is refused.
 #[test]

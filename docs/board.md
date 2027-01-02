@@ -176,6 +176,7 @@ PRs found by a watch that receives them ([見張り](#5-見張り-watch-viewwatc
 
 - Opening one marks it as looked at and takes it off the TODO; a new commit brings it back. It leaves the list once it is merged or closed.
 - From the open PR you can press 「下読みする」, 「引き継ぐ…」 (opens a request to the hub) or 「GitHub で開く」. None of them starts by itself.
+- A PR the watch started a worker on has 「worker を開く」. When it started none, the row says why.
 - PRs from a fork, a bot, or an author without write access carry a mark. A fork's PR cannot be taken over.
 
 ### 3. TODO (`?view=todo`)
@@ -214,13 +215,21 @@ Lets a repository's hub pick up simple issues automatically, or receive pull req
 - **見送り reasons**: 条件に合わない, 他で着手済み, 書き込み権限のない人の書き込み, bot の書き込み, 書いた人が分からない, コメントが多すぎる (more than 90), 閉じられた, and 取得に失敗（次回再試行）.
 
 #### PR を受け取る (Receiving PRs)
-Receives PRs that fit a condition, such as the ones a watch on another machine opened. The hub judges each one found against the condition; those that fit ring a notification and appear in the TODO and in レビュー. No work, read-through, checkout or merge starts by itself, and nothing is written to GitHub.
+Receives PRs that fit a condition, such as the ones a watch on another machine opened. The hub judges each one found against the condition; those that fit ring a notification and appear in the TODO and in レビュー. No read-through or merge starts by itself, and nothing is written to GitHub.
 
 - Only for the hub's own repository. The condition starts out as "open and not a draft" for you to edit.
 - A PR that a task of this machine has is not received, and one you were asked to review stays with the requests.
 - A PR the search no longer finds, such as one turned back into a draft, leaves the TODO until it is found again.
 - **Write access check** is optional here: on, it leaves out PRs by bots and by authors without write access.
 - While the hub is not running, PRs that are found wait to be judged.
+- 「受け取ったあと」 is what happens once a PR was received:
+  - 「見せるだけ」 (the default) shows it in the TODO and レビュー.
+  - 「worker を立ち上げる」 also checks the PR's branch out in a worktree and opens a worker there. The worker does nothing until you tell it what to do in its tab, and you merge the PR. It needs the tmux terminal (`terminal.preset`).
+- A worker is started only for a branch of this repository whose author has write access and is not a bot. GitHub is asked right before the start, also with the write access check off. A PR that a task of this machine has, or whose branch is checked out here, gets none.
+- At most 2 of these workers run at a time, with 10 tasks open. One that waits for you counts. A PR that finds no place is started when one is free: close a worker, or finish a task when 10 are open. A merged PR's worker counts until you close it.
+- A commit the worker pushes counts as a new one: the PR comes back to the TODO.
+- PRs received before you chose it get no worker.
+- When a PR is merged or closed its worker and worktree stay until you clean them up. New commits are brought in by the worker once you have told it what to do.
 - Received PRs stay in レビュー until they are merged or closed, even after the watch is stopped or removed.
 
 ---

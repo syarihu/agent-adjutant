@@ -648,6 +648,18 @@ fn a_taken_over_pr_is_never_merged() {
     assert_cleanup(
         |f| {
             f.record().taken_over = Some(TakenOver {
+                by_watch: false,
+                pr: PR_URL.to_string(),
+                extra: Default::default(),
+            })
+        },
+        "taken-over-pr",
+    );
+    // Nor one a watch took over by itself.
+    assert_cleanup(
+        |f| {
+            f.record().taken_over = Some(TakenOver {
+                by_watch: true,
                 pr: PR_URL.to_string(),
                 extra: Default::default(),
             })

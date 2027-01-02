@@ -20,7 +20,7 @@ run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js'
 run(cut(read('org.js'), /^const orgOf = [^\n]*\n/m), 'org.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, watchOpenTasksOf, watchRemoveLines, watchRemovedText, watchRemoveBusyText, watchErrorHides, watchKey, watchKeyOf, watchBodyOf, WATCH_PR_CONDITION, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, watchOpenTasksOf, watchRemoveLines, watchRemovedText, watchRemoveBusyText, watchErrorHides, watchKey, watchKeyOf, watchBodyOf, WATCH_PR_CONDITION, WATCH_RECEIVE, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -341,11 +341,11 @@ test('a saved watch that moved under the dialog is followed by its generation to
   assert.strictEqual(m.watchFollowChanged(null, old), false);
   const next = { ...old, generation: 3, condition: 'b', writeAccessCheck: false };
   // Untouched fields take the new saved values.
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false, cleanup: false, ready: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: true })), { condition: 'b', write: false, cleanup: false, ready: false, startWorker: false });
   // A condition the person was editing is their draft, and so is a changed box.
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false, cleanup: false, ready: false });
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false, ready: false });
-  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false, ready: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'my own words', write: true })), { condition: 'my own words', write: false, cleanup: false, ready: false, startWorker: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, next, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false, ready: false, startWorker: false });
+  assert.deepStrictEqual(plain(m.watchDraftAfter(old, { ...next, writeAccessCheck: true }, { condition: 'a', write: false })), { condition: 'b', write: false, cleanup: false, ready: false, startWorker: false });
   // And the tick made for the old pair is gone once the generation moved.
   const tick = { generation: 2, query: 'q' };
   assert.strictEqual(m.watchConfirmOf({ ...old, generation: 3 }, tick), null);
@@ -582,7 +582,7 @@ test('a watch of pull requests forces no write access check, asks for no cleanup
   const v = m.watchFormView({ watch: null, condition: 'x', confirmedFor: null, vis: 'public', making: false, role: 'prs' });
   assert.ok(!v.writeForced && v.writeNote.includes('印を付けて'));
   assert.deepStrictEqual(plain(m.watchSavePlan({ watch: null, repo: 'acme/widget', role: 'prs', condition: ' open ', writeAccessCheck: false })),
-    [['add', { repo: 'acme/widget', role: 'prs', condition: 'open', writeAccessCheck: false }]]);
+    [['add', { repo: 'acme/widget', role: 'prs', condition: 'open', startWorker: false, writeAccessCheck: false }]]);
   assert.deepStrictEqual(plain(m.watchWriteCheckView({ role: 'prs', writeAccessCheck: false, poll: { visibility: 'public' } })), { on: false, note: '' });
   assert.ok(m.WATCH_PR_CONDITION.length > 0);
 });
@@ -594,4 +594,19 @@ test('the stages of a watch of pull requests are what was received, what waits a
   assert.deepStrictEqual(['received', 'judge', 'skip'].map(id => scope.extras[id][0].number), [1, 2, 3]);
   assert.strictEqual(m.watchCountsLine({ received: 2, waiting: 1, skipped: 3 }, 'prs'), '受け取り 2 · 判定待ち 1 · 見送り 3');
   assert.ok(m.watchRemoveLines({ repo: 'acme/widget', role: 'prs' }).some(l => l.includes('「レビュー」に残ります')));
+});
+
+test('whether a worker is started is saved for a watch of pull requests, and is sent only when it changed', () => {
+  const w = { repo: 'acme/widget', role: 'prs', condition: 'open', query: 'q', state: 'running', generation: 1, writeAccessCheck: false };
+  const plan = args => plain(m.watchSavePlan({ condition: 'open', role: 'prs', writeAccessCheck: false, ...args }));
+  assert.strictEqual(plan({ watch: null, repo: 'acme/widget', startWorker: true })[0][1].startWorker, true);
+  assert.deepStrictEqual(plan({ watch: w, startWorker: true }), [['edit', { action: 'edit', startWorker: true }]]);
+  // A watch from before the choice only shows, and saving it as it is changes nothing.
+  assert.deepStrictEqual(plan({ watch: w, startWorker: false }), []);
+  assert.deepStrictEqual(plan({ watch: { ...w, startWorker: true }, startWorker: true }), []);
+  assert.ok(!('startWorker' in plain(m.watchSavePlan({ watch: null, repo: 'acme/widget', condition: 'x' }))[0][1]));
+  assert.ok(m.watchFollowChanged(w, { ...w, startWorker: true }));
+  assert.strictEqual(m.watchDraftAfter(w, { ...w, startWorker: true }, { condition: 'open', startWorker: false }).startWorker, true);
+  assert.deepStrictEqual(Array.from(m.WATCH_RECEIVE, r => r[0]), [false, true]);
+  assert.ok(m.watchRemoveLines({ ...w, startWorker: true }).some(l => l.includes('worker と worktree も残ります')));
 });

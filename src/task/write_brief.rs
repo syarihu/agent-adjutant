@@ -249,6 +249,7 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                     .as_ref()
                     .map(|t| t.pr.clone())
                     .or_else(|| record.taken_over.as_ref().map(|t| t.pr.clone())),
+                waits: record.is_by_watch(),
             })
         }
         BriefOf::Session { instruction } => {

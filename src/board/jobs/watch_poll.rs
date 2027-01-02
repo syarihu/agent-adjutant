@@ -1,8 +1,8 @@
 //! Running the repository watches by themselves: every few minutes each running watch fetches the
 //! issues its query finds, starts the ones the hub took, and tells the hub when something waits
 //! for its judgement. A watch that receives pull requests is fetched in the same round; the ones
-//! the hub took are put on the person's list, and the person is told of each that waits for them.
-//! Nothing is started from a pull request.
+//! the hub took are put on the person's list, and the person is told of each that waits for them;
+//! then, for a watch that asks for it, a worker that waits is started on each.
 //!
 //! Only the repository's own hub has watches, and only a board with a running watch is opened
 //! for it: opening one asks git where the checkout is, which is not worth doing every round for
@@ -12,14 +12,17 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::board::start_pr_workers;
 use crate::board::watch_actions::deliver_prs;
 use crate::board::watch_signal::{ask_for_query, signal_candidates};
 use crate::others;
 use crate::registry::Context;
 use crate::watch::{
-    self, AdvanceOutcome, DeliverOutcome, FetchOutcome, FetchPrsOutcome, Move, Role, Target, Watch,
+    self, AdvanceOutcome, DeliverOutcome, FetchOutcome, FetchPrsOutcome, Move, Role,
+    StartPrsOutcome, Target, Watch,
 };
 
 /// How often a round starts. A search is a request to GitHub for each watch, and an issue is not
@@ -201,6 +204,31 @@ fn delivery_failure(delivered: &Result<DeliverOutcome, String>) -> Option<Failur
     }
 }
 
+/// What starting the workers of a watch of pull requests failed with, if it did. One that waits for a
+/// place, or was refused, is not a failure: the board says why beside it.
+pub(crate) fn start_failure(started: Result<StartPrsOutcome, String>) -> Option<Failure> {
+    match started {
+        Err(e) => Some(Failure::new(
+            "the workers could not be started (see the server log)",
+            format!("start: {e}"),
+        )),
+        Ok(StartPrsOutcome::Busy) => None,
+        Ok(StartPrsOutcome::Ran(moves)) => moves
+            .iter()
+            .filter_map(|m| {
+                let why = m.why.as_ref()?;
+                Some(Failure::new(
+                    format!(
+                        "no worker was started on #{} (see the server log)",
+                        m.number
+                    ),
+                    format!("start: #{}: {why}", m.number),
+                ))
+            })
+            .reduce(Failure::and),
+    }
+}
+
 /// The pass over the pull requests of the hub's own repository: fetched when `due` (its watch runs
 /// and has a query), and those received before read again either way.
 fn poll_prs(ctx: &Context, due: bool) -> Option<Failure> {
@@ -228,6 +256,38 @@ fn poll_prs(ctx: &Context, due: bool) -> Option<Failure> {
         let _ = watch::record_error(ctx, target, &failure.safe);
     }
     failure
+}
+
+/// What the threads that start workers last said of each watch; see `should_say`.
+static START_SAID: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+/// Start the workers of the watch of pull requests, whether or not it runs: the pass says so on the
+/// ones that wait, and settles a start that was cut off. On a thread of its own, since a fetch or a
+/// `postCreate` command may take minutes, or never end, and the rounds of every board are behind this one.
+/// While it is at it the next round's finds the watch's lock taken and ends.
+fn start_workers_apart(ctx: &Context) -> std::thread::JoinHandle<()> {
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let repo = ctx.repo.nwo.to_ascii_lowercase();
+        let started = start_pr_workers(&ctx, &repo);
+        if matches!(started, Ok(StartPrsOutcome::Busy)) {
+            return;
+        }
+        let failure = start_failure(started);
+        if let Some(failure) = &failure {
+            let target = Target::prs(&repo);
+            // Only a fetch clears what is kept: nothing would for a watch that does not run, and what the
+            // fetch of this round failed with says more.
+            let free = watch::overview(&ctx.state, &ctx.repo.slug, target)
+                .is_ok_and(|w| w.watch.running && w.poll.is_none_or(|poll| poll.error.is_none()));
+            if free {
+                let _ = watch::record_error(&ctx, target, &failure.safe);
+            }
+        }
+        let mut said = START_SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let key = format!("{} (workers)", ctx.repo.slug);
+        say(&mut said, &key, failure.as_ref().map(|f| f.raw.as_str()));
+    })
 }
 
 /// What could not be done about a delivery: telling the person, or closing a reader.
@@ -316,6 +376,10 @@ fn round_of_role(ctx: &Context, role: Role, said: &mut HashMap<String, String>) 
             &format!("{slug}/{repo}"),
             failure.as_ref().map(|f| f.raw.as_str()),
         );
+        // After the delivery: the person is told of each before its worker is there.
+        if role == Role::Prs {
+            drop(start_workers_apart(ctx));
+        }
     }
     for repo in needs_query(&watches) {
         let failure = ask_for_query(ctx, Target::new(&repo, role))
@@ -365,6 +429,7 @@ mod tests {
             write_access_check: false,
             cleanup_after_draft: false,
             ready_when_done: false,
+            start_worker: false,
             generation: 1,
             nonce: String::new(),
             created_at: String::new(),
@@ -524,5 +589,61 @@ mod tests {
             watch("a/four", false, Some("label:bug")),
         ];
         assert_eq!(needs_query(&watches), vec!["a/one".to_string()]);
+    }
+
+    #[test]
+    fn a_stopped_watch_says_so_and_settles_a_start_that_was_cut_off() {
+        use crate::watch::{NoWorker, PrWorker};
+        let sandbox = crate::testing::Sandbox::empty();
+        let repo = crate::kernel::identity::RepoInfo {
+            main: "/tmp/acme-widget".to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            slug: "acme-widget".to_string(),
+            hub_name: "adjutant-acme-widget".to_string(),
+            nwo_source: "dirname",
+        };
+        let ctx = crate::registry::context_at(repo, sandbox.state()).unwrap();
+        let target = Target::prs("acme/widget");
+        let settings = crate::watch::AddSettings {
+            start_worker: true,
+            ..Default::default()
+        };
+        watch::add_configured(&ctx, target, "open", settings).unwrap();
+        watch::set_query(&ctx, target, "draft:false").unwrap();
+        // Two it took under an older condition: nothing is delivered of them, so GitHub is not asked.
+        let dir = ctx.state.join("watch-prs/acme-widget/acme/widget/prs");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (number, state) in [(7, "waiting"), (8, "starting")] {
+            let record = serde_json::json!({
+                "number": number, "url": "https://github.com/acme/widget/pull/7",
+                "repo": "acme/widget", "checkedAt": "", "generation": 0,
+                "check": {"state": "passed"}, "decision": {"state": "take", "at": ""},
+                "worker": {"state": state, "at": ""},
+            });
+            std::fs::write(dir.join(format!("{number}.json")), record.to_string()).unwrap();
+        }
+        round_of_role(&ctx, Role::Prs, &mut HashMap::new());
+        let worker =
+            |number| watch::pr_worker(&ctx.state, "acme-widget", "acme/widget", number).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while matches!(worker(8), Some(PrWorker::Starting { .. })) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(matches!(
+            worker(7),
+            Some(PrWorker::Waiting {
+                reason: Some(NoWorker::Stopped),
+                ..
+            })
+        ));
+        assert!(matches!(
+            worker(8),
+            Some(PrWorker::Refused {
+                reason: NoWorker::CutOff,
+                ..
+            })
+        ));
     }
 }

@@ -27,7 +27,8 @@ pub enum Role {
     /// Pick up open issues and start tasks from them. A record without a role is one of these.
     #[default]
     Issues,
-    /// Receive open pull requests: each one is shown to the person, and nothing is started.
+    /// Receive open pull requests: each one is shown to the person, and, when the watch says so
+    /// (`Watch::start_worker`), taken over with a worker that waits for their word.
     Prs,
 }
 
@@ -124,6 +125,11 @@ pub struct Watch {
     /// Have the worker of a new task mark its PR ready for review once the work is finished.
     #[serde(default)]
     pub ready_when_done: bool,
+    /// For a watch of pull requests: have each one the hub takes from now on taken over into a
+    /// worktree, with a worker that waits. Left out while off, so a record is then what it was
+    /// before there was the choice; an older binary keeps the key and only shows the PRs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_worker: bool,
     /// Moves on when the condition, the query or `writeAccessCheck` changes. A judgement made
     /// under an older one no longer counts.
     #[serde(default)]
@@ -482,9 +488,83 @@ pub struct PrRecord {
     /// that list forgets a pull request a day after it ended.
     #[serde(default)]
     pub delivered: bool,
+    /// Where the start of a worker on it stands. Absent for one that was taken while the watch
+    /// only showed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<PrWorker>,
     /// Keys this binary does not know, kept like `Watch.extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Where the start of a worker on a received pull request stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PrWorker {
+    /// To be started by a later pass; `reason` is what the last one was held up by.
+    Waiting {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<NoWorker>,
+        at: String,
+    },
+    /// Saved before the worktree is made. A pass that finds it was cut off half way, and starts
+    /// nothing a second time.
+    Starting {
+        at: String,
+    },
+    Started {
+        task_id: String,
+        at: String,
+    },
+    /// No worker is started on it, for good: the person can still take it over by hand.
+    Refused {
+        reason: NoWorker,
+        at: String,
+    },
+}
+
+/// Why a received pull request has no worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoWorker {
+    /// Its branch is in another repository.
+    Fork,
+    BotAuthor,
+    NoAuthor,
+    NoWriteAccess,
+    /// A task of this machine has it.
+    OwnTask,
+    /// Its branch is checked out here.
+    CheckedOut,
+    /// It was merged or closed.
+    Closed,
+    /// It was received before the watch started workers.
+    ReceivedBefore,
+    /// The start was cut off half way; a worktree may be left.
+    CutOff,
+    /// The worker did not start.
+    Failed,
+    /// It, its author's access or the worktrees here could not be read.
+    Lookup,
+    /// The watch has as many of them as it may.
+    Limit,
+    /// `maxWorkers` is reached.
+    MaxWorkers,
+    /// The config's terminal or agent is not one the server can start a worker with.
+    NotStartable,
+    /// The watch is stopped.
+    Stopped,
+    /// The worktree could not be made; nothing of it is left.
+    Worktree,
+    /// The watch no longer finds it, or it is not taken under the condition as it is now.
+    NotMatched,
+    /// A reason a newer binary wrote.
+    #[serde(other)]
+    Unknown,
 }
 
 impl PrRecord {
@@ -620,4 +700,15 @@ pub(super) fn stamp() -> String {
 /// The URL of an issue, as a task's `issueUrl` holds it.
 pub(super) fn issue_url(nwo: &str, number: u64) -> String {
     format!("https://github.com/{nwo}/issues/{number}")
+}
+
+/// The reference of a pull request of `repo`, which is `owner/repo` in lower case.
+pub(super) fn pr_ref_of(repo: &str, number: u64) -> crate::task::PrRef {
+    let (owner, name) = repo.split_once('/').unwrap_or(("", repo));
+    crate::task::PrRef {
+        host: "github.com".to_string(),
+        owner: owner.to_string(),
+        repo: name.to_string(),
+        number,
+    }
 }

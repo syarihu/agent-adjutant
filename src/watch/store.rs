@@ -662,6 +662,15 @@ pub(super) fn try_lock_advance<'a>(
     crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, target)?.join("advance.lock"))
 }
 
+/// Hold the right to start workers on this repository's received pull requests; `None` when another
+/// pass is at it. A lock of its own: making a worktree can take minutes, and the delivery goes on meanwhile.
+pub(super) fn try_lock_start<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+) -> Result<Option<std::fs::File>, String> {
+    crate::infra::fs::try_lock(&dir(&ctx.state, &ctx.repo.slug, target)?.join("start.lock"))
+}
+
 /// What the polling last found. `Ok(None)` before the first pass.
 pub(super) fn load_poll<'a>(
     state: &Path,

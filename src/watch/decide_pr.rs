@@ -89,6 +89,24 @@ pub(crate) fn decide_pr_with(
             return Err(format!("#{number} was received already"));
         }
         record.decision = decision.clone();
+        if watch.start_worker
+            && record.worker.is_none()
+            && matches!(decision, Decision::Take { .. })
+        {
+            let at = stamp();
+            // One the person was given while the watch only showed them stays as it is.
+            record.worker = Some(if !given_before(ctx, &repo, number)? {
+                PrWorker::Waiting { reason: None, at }
+            } else if let Some(task_id) = super::start_prs::started_task(ctx, &repo, number)? {
+                // By a watch that was removed since.
+                PrWorker::Started { task_id, at }
+            } else {
+                PrWorker::Refused {
+                    reason: NoWorker::ReceivedBefore,
+                    at,
+                }
+            });
+        }
         Ok(Some(record))
     })?;
     let taken = matches!(decision, Decision::Take { .. });
@@ -97,4 +115,10 @@ pub(crate) fn decide_pr_with(
         decision,
         delivered: taken.then(|| deliver_prs_with(ctx, &repo, gh)),
     })
+}
+
+/// Whether a watch of this machine gave the person this pull request earlier.
+fn given_before(ctx: &Context, repo: &str, number: u64) -> Result<bool, String> {
+    let record = crate::others::record(&ctx.state, &pr_ref_of(repo, number))?;
+    Ok(record.is_some_and(|record| record.received.is_some()))
 }
