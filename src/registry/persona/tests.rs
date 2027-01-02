@@ -653,20 +653,10 @@ fn an_unreadable_names_list_makes_the_icon_fail_and_mending_it_serves_the_image_
 /// with no task standing in it is not eligible, where one in the registered checkout is.
 #[test]
 fn a_taskless_worker_in_a_clone_the_sweep_does_not_visit_is_not_eligible() {
-    let init = |dir: &Path| {
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(dir)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
     let root = tempfile::tempdir().unwrap();
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    init(a.path());
-    init(b.path());
+    crate::testing::init_repo(a.path(), "main");
+    crate::testing::init_repo(b.path(), "main");
     let slug = crate::kernel::identity::slug_for("acme/widget", None);
     std::fs::create_dir_all(root.path().join("boards")).unwrap();
     std::fs::write(
