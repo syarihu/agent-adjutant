@@ -54,38 +54,44 @@ pub enum RemoveOutcome {
 }
 
 /// Remove the watch of `repo`: stop it, wait for a pass that is running, delete it.
-pub fn remove(ctx: &Context, repo: &str) -> Result<RemoveOutcome, String> {
-    remove_with(ctx, repo, None, WAIT)
+pub fn remove<'a>(ctx: &Context, target: impl Into<Target<'a>>) -> Result<RemoveOutcome, String> {
+    remove_with(ctx, target, None, WAIT)
 }
 
 /// `remove` for the watch whose `nonce` the caller was shown (the page): refused when the watch there
 /// has another, which is one added again after the caller looked. Checked under the watch's
 /// lock before anything is stopped, and again before it is deleted.
-pub fn remove_shown(ctx: &Context, repo: &str, nonce: &str) -> Result<RemoveOutcome, String> {
-    remove_with(ctx, repo, Some(nonce), WAIT)
+pub fn remove_shown<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+    nonce: &str,
+) -> Result<RemoveOutcome, String> {
+    remove_with(ctx, target, Some(nonce), WAIT)
 }
 
 /// `remove`, waiting at most `wait` for the passes of the watch.
-pub(super) fn remove_with(
+pub(super) fn remove_with<'a>(
     ctx: &Context,
-    repo: &str,
+    target: impl Into<Target<'a>>,
     nonce: Option<&str>,
     wait: Duration,
 ) -> Result<RemoveOutcome, String> {
     // Only the name is checked, not the config: a repository that stopped being watchable can still be
     // removed. A record that cannot be read is no obstacle either: it is what a removal is for.
+    let Target { repo, role } = target.into();
     let repo = normalize_repo(repo)?;
+    let target = Target::new(&repo, role);
     let (state, slug) = (&ctx.state, ctx.repo.slug.as_str());
     // Before any lock is made: one that was never watched is not given a directory.
-    if !store::has_dir(state, slug, &repo)? {
+    if !store::has_dir(state, slug, target)? {
         return Err(format!("{repo} is not watched"));
     }
     let mut stopped = false;
     // The identity of the watch this call stopped: what `Busy` says is checked against it.
     let mut stopped_nonce: Option<String> = None;
-    match store::load_watch(state, slug, &repo) {
+    match store::load_watch(state, slug, target) {
         Ok(Some(_)) => {
-            store::update_watch(ctx, &repo, |watch| {
+            store::update_watch(ctx, target, |watch| {
                 store::check_nonce(&repo, nonce, Some(&watch.nonce))?;
                 stopped = watch.running;
                 if stopped {
@@ -103,8 +109,8 @@ pub(super) fn remove_with(
     // Neither lock is kept while waiting for the other.
     let deadline = Instant::now() + wait;
     let _locks = loop {
-        if let Some(fetch) = store::try_lock_fetch(ctx, &repo)? {
-            if let Some(advance) = store::try_lock_advance(ctx, &repo)? {
+        if let Some(fetch) = store::try_lock_fetch(ctx, target)? {
+            if let Some(advance) = store::try_lock_advance(ctx, target)? {
                 break (fetch, advance);
             }
             drop(fetch);
@@ -113,7 +119,7 @@ pub(super) fn remove_with(
             // What is true now, not what this call did: a `start` during the wait runs the watch again,
             // and it is not stopped again here.
             let stopped = stopped_nonce.is_some_and(|ours| {
-                matches!(store::load_watch(state, slug, &repo), Ok(Some(w)) if !w.running && w.nonce == ours)
+                matches!(store::load_watch(state, slug, target), Ok(Some(w)) if !w.running && w.nonce == ours)
             });
             return Ok(RemoveOutcome::Busy { stopped });
         }
@@ -122,7 +128,18 @@ pub(super) fn remove_with(
     // A page's removal needs the watch it showed to be there before anything is collected: one that is
     // gone gets the way to finish the cleanup. The identity is checked again under the lock at the end.
     if let Some(nonce) = nonce {
-        store::check_shown(ctx, &repo, nonce)?;
+        store::check_shown(ctx, target, nonce)?;
+    }
+    // A watch of pull requests starts no task and claims nothing: there is only its directory. What
+    // it received stays in 「レビュー」 until it is merged or closed.
+    if role == Role::Prs {
+        store::remove_watch(ctx, target, nonce)?;
+        return Ok(RemoveOutcome::Removed(Removed {
+            repo,
+            open_tasks: Vec::new(),
+            claimed_not_started: Vec::new(),
+            unreadable_records: 0,
+        }));
     }
     let (records, unreadable_records) = store::list_issues_lenient(state, slug, &repo)?;
     // The tasks are looked at only when a record can name one: a task record that cannot be read is no
@@ -141,7 +158,7 @@ pub(super) fn remove_with(
     };
     let open_tasks = open_tasks(&tasks, &records);
     let claimed_not_started = claimed_not_started(&records, &tasks);
-    store::remove_watch(ctx, &repo, nonce)?;
+    store::remove_watch(ctx, target, nonce)?;
     Ok(RemoveOutcome::Removed(Removed {
         repo,
         open_tasks,

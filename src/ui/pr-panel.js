@@ -485,11 +485,12 @@ function prPanelClick(e) {
   }
   prAct(e);
 }
-// 「拡大」, 「読み直す」 and 「レビューを送る」 are at the head of the middle.
+// 「拡大」, 「引き継ぐ」, 「読み直す」 and 「レビューを送る」 are at the head of the middle.
 wk('wk-term-head').addEventListener('click', e => {
   if (!isPrRef(nav.task)) return;
   const b = e.target.closest('[data-pr-expand]');
   if (b) return openPrDialog(b);
+  if (e.target.closest('[data-pr-take-over]')) return othersTakeOver(othersById(prIdOfRef(nav.task)));
   const send = e.target.closest('[data-pr-send]');
   if (send) { if (!send.disabled) prSendOpen(); return; }
   const again = e.target.closest('[data-pr-reread]');

@@ -10,16 +10,18 @@ use crate::registry::Context;
 /// saw it under: what they confirm is what they saw, not whatever the hub proposed since (a proposal
 /// that was replaced by another with the same words under a newer condition is not the one they read). The proposal is cleared, and the change and the start
 /// are one step, so a watch is never left holding the query but stopped by a start that failed.
-pub fn confirm(
+pub fn confirm<'a>(
     ctx: &Context,
-    repo: &str,
+    target: impl Into<Target<'a>>,
     query: &str,
     generation: u64,
     start: bool,
 ) -> Result<Watch, String> {
-    let repo = super::add::check_watchable(ctx, repo)?;
-    let query = super::set_query::check_query(query)?;
-    store::update_watch(ctx, &repo, |watch| {
+    let target = target.into();
+    let repo = super::add::check_watchable(ctx, target)?;
+    let target = Target::new(&repo, target.role);
+    let query = super::set_query::check_query(query, target.role)?;
+    store::update_watch(ctx, target, |watch| {
         if watch.generation != generation {
             return Err(format!(
                 "{repo} is at generation {} now, not {generation}: what was shown is out of date",

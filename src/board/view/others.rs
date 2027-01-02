@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::infra::clock::now_secs;
 use crate::kernel::identity::review_hub_at;
 use crate::lifecycle::hub::{hub_record_agent, hub_startable};
-use crate::others::{LastSync, MAX_READING, Record, last_sync, list, record};
+use crate::others::{LastSync, MAX_READING, Record, last_sync, list, record, task_prs};
 use crate::registry::{self, Context};
 
 /// The document `GET /api/others` sends.
@@ -63,16 +63,31 @@ pub struct ReviewHub {
 /// too.
 ///
 /// A task's PR that nobody requested of you is left out of `records`, which is the list; its
-/// reader still counts in `hub`, which says what the hub is doing.
+/// reader still counts in `hub`, which says what the hub is doing. So is a received PR that a
+/// task of this machine has by now (it was taken over, say): the board shows it as the task's.
 pub fn others(root: &Path) -> OthersState {
     let all = list(root);
     let hub = Some(review_hub(root, &all));
     OthersState {
         now: now_secs(),
         last_sync: last_sync(root),
-        records: all.into_iter().filter(Record::on_review_list).collect(),
+        records: on_list(root, all),
         hub,
     }
+}
+
+/// The records of `all` that 「レビュー」 lists.
+pub(crate) fn on_list(root: &Path, all: Vec<Record>) -> Vec<Record> {
+    // The task records are read only when there is a received PR to compare with them.
+    let own = if all.iter().any(Record::is_received) {
+        task_prs(root)
+    } else {
+        Default::default()
+    };
+    all.into_iter()
+        .filter(Record::on_review_list)
+        .filter(|r| !(r.is_received() && own.contains(&r.id)))
+        .collect()
 }
 
 fn review_hub(root: &Path, records: &[Record]) -> ReviewHub {

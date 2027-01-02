@@ -129,6 +129,8 @@ test('the rail count is hidden for a selected organisation that is off, and coun
 
 test('what hides 「レビュー」 is the selected organisation first, then the PR\'s own', () => {
   const ctx = page({ useReviews: true, reviewsOff: ['beta'] });
+  run(ctx, 'var othersRecords = () => []; var othersReceivedInOrg = () => othersReceivedRows(othersRecords());');
+  run(ctx, constOf('my-work-others-view.js', 'othersById').replace('const ', 'var '));
   viewFns(ctx, ['othersHiddenBy']);
   assert.strictEqual(run(ctx, 'othersHiddenBy()'), undefined);
   assert.strictEqual(run(ctx, "othersHiddenBy('acme/x#1')"), undefined);
@@ -138,12 +140,19 @@ test('what hides 「レビュー」 is the selected organisation first, then the
   ctx.current = null;
   ctx.prefs.useReviews = false;
   assert.strictEqual(run(ctx, 'othersHiddenBy()'), null);
-  run(ctx, constOf('my-work-others-view.js', 'othersById') + 'var othersRecords = () => [{ id: "beta/y#2" }];');
+  run(ctx, 'othersRecords = () => [{ id: "beta/y#2" }];');
   assert.strictEqual(run(ctx, "othersById('beta/y#2')"), null);
   ctx.prefs.useReviews = true;
   assert.strictEqual(run(ctx, "othersById('beta/y#2')"), null);
   ctx.prefs.reviewsOff = [];
   assert.strictEqual(run(ctx, "othersById('beta/y#2').id"), 'beta/y#2');
+  // A PR a watch received is no request: it is reached, and its list shown, with the requests off.
+  ctx.prefs.reviewsOff = ['beta'];
+  ctx.current = 'beta';
+  run(ctx, 'othersRecords = () => [{ id: "beta/y#2", received: {} }];');
+  assert.strictEqual(run(ctx, "othersById('beta/y#2').id"), 'beta/y#2');
+  assert.strictEqual(run(ctx, 'othersHiddenBy()'), undefined);
+  assert.strictEqual(run(ctx, "othersHiddenBy('beta/y#2')"), undefined);
 });
 
 test('a notification is about the organisations that are on only, and its click selects one of them', () => {

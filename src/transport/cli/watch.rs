@@ -8,11 +8,12 @@ use super::args::{
     WatchAddArgs, WatchCandidatesArgs, WatchConfirmArgs, WatchDecideArgs, WatchEditArgs,
     WatchListArgs, WatchProposeQueryArgs, WatchRepoArgs, WatchSetQueryArgs,
 };
-use crate::board::watch_actions::{Changed, add_watch, edit_watch};
+use crate::board::watch_actions::{Changed, add_watch, decide_pr, deliver_prs, edit_watch};
 use crate::board::watch_signal::Signal;
 use crate::registry::Context;
 use crate::watch::{
-    self, AdvanceOutcome, Decision, EditRequest, FetchOutcome, Move, RemoveOutcome, Verdict, Watch,
+    self, AdvanceOutcome, Decision, DeliverOutcome, EditRequest, FetchOutcome, FetchPrsOutcome,
+    Move, RemoveOutcome, Role, Target, Verdict, Watch,
 };
 
 fn context_of(repo: &Option<String>, hub: &Option<String>) -> Result<Context, String> {
@@ -42,7 +43,10 @@ fn changed(watch: &Watch, json: bool) -> Result<(), String> {
         watch.generation
     );
     println!("condition: {}", watch.condition);
-    println!("cleanup after draft: {}", watch.cleanup_after_draft);
+    match watch.role {
+        Role::Issues => println!("cleanup after draft: {}", watch.cleanup_after_draft),
+        Role::Prs => println!("receives pull requests; starts nothing"),
+    }
     if let Some(query) = &watch.query {
         println!("query: {query}");
     }
@@ -85,7 +89,7 @@ pub fn add(args: &WatchAddArgs) -> Result<(), String> {
     let condition = super::dash_is_stdin(&args.condition)?;
     let added = add_watch(
         &ctx,
-        &args.watched,
+        Target::new(&args.watched, args.role),
         &condition,
         args.write_access_check,
         args.cleanup_after_draft,
@@ -104,20 +108,31 @@ pub fn edit(args: &WatchEditArgs) -> Result<(), String> {
         write_access_check: args.write_access_check,
         cleanup_after_draft: args.cleanup_after_draft,
     };
-    changed_and_asked(&edit_watch(&ctx, &args.watched, &request)?, args.json)
+    changed_and_asked(
+        &edit_watch(&ctx, Target::new(&args.watched, args.role), &request)?,
+        args.json,
+    )
 }
 
 pub fn set_query(args: &WatchSetQueryArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     let query = super::dash_is_stdin(&args.query)?;
-    changed(&watch::set_query(&ctx, &args.watched, &query)?, args.json)
+    changed(
+        &watch::set_query(&ctx, Target::new(&args.watched, args.role), &query)?,
+        args.json,
+    )
 }
 
 pub fn propose_query(args: &WatchProposeQueryArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     let query = super::dash_is_stdin(&args.query)?;
     changed(
-        &watch::propose_query(&ctx, &args.watched, &query, args.generation)?,
+        &watch::propose_query(
+            &ctx,
+            Target::new(&args.watched, args.role),
+            &query,
+            args.generation,
+        )?,
         args.json,
     )
 }
@@ -126,13 +141,42 @@ pub fn confirm(args: &WatchConfirmArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
     let query = super::dash_is_stdin(&args.query)?;
     changed(
-        &watch::confirm(&ctx, &args.watched, &query, args.generation, args.start)?,
+        &watch::confirm(
+            &ctx,
+            Target::new(&args.watched, args.role),
+            &query,
+            args.generation,
+            args.start,
+        )?,
         args.json,
     )
 }
 
 pub fn candidates(args: &WatchCandidatesArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
+    if args.role == Role::Prs {
+        let found = watch::pr_candidates(
+            &ctx.state,
+            &ctx.repo.slug,
+            &args.watched,
+            args.limit.unwrap_or(watch::DEFAULT_CANDIDATES),
+        )?;
+        if args.json {
+            return print_json(&found);
+        }
+        println!(
+            "{} candidates ({} shown)",
+            found.total,
+            found.candidates.len()
+        );
+        for c in &found.candidates {
+            println!(
+                "#{} {} (updatedAt {}, generation {})",
+                c.number, c.pr.title, c.updated_at, c.generation
+            );
+        }
+        return Ok(());
+    }
     let found = watch::candidates(
         &ctx.state,
         &ctx.repo.slug,
@@ -158,17 +202,23 @@ pub fn candidates(args: &WatchCandidatesArgs) -> Result<(), String> {
 
 pub fn start(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
-    changed(&watch::start(&ctx, &args.watched)?, args.json)
+    changed(
+        &watch::start(&ctx, Target::new(&args.watched, args.role))?,
+        args.json,
+    )
 }
 
 pub fn stop(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
-    changed(&watch::stop(&ctx, &args.watched)?, args.json)
+    changed(
+        &watch::stop(&ctx, Target::new(&args.watched, args.role))?,
+        args.json,
+    )
 }
 
 pub fn remove(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
-    let outcome = watch::remove(&ctx, &args.watched)?;
+    let outcome = watch::remove(&ctx, Target::new(&args.watched, args.role))?;
     if args.json {
         print_json(&outcome)?;
     }
@@ -190,6 +240,11 @@ pub fn remove(args: &WatchRepoArgs) -> Result<(), String> {
         "{} removed (stopped, and its records deleted)",
         removed.repo
     );
+    if args.role == Role::Prs {
+        println!(
+            "the pull requests it received stay in the review list until they are merged or closed"
+        );
+    }
     for task in &removed.open_tasks {
         match task.number {
             Some(n) => println!("task {} (#{n}) is open and was left as it is", task.task_id),
@@ -216,18 +271,46 @@ pub fn list(args: &WatchListArgs) -> Result<(), String> {
         return print_json(&watch::list_all(&ctx.state, &ctx.repo.slug)?);
     }
     // The plain list says only what the watches' own records say: nothing a poll record holds.
-    let watches = watch::list(&ctx.state, &ctx.repo.slug)?;
+    let mut watches = Vec::new();
+    for role in Role::ALL {
+        for entry in watch::list_each(&ctx.state, &ctx.repo.slug, role)? {
+            watches.push(entry.map_err(|broken| broken.error)?);
+        }
+    }
     if watches.is_empty() {
         println!("No watches.");
     }
     for watch in &watches {
-        println!("{} — {}", watch.repo, watch.state().as_str());
+        let role = match watch.role {
+            Role::Issues => "",
+            Role::Prs => " (pull requests)",
+        };
+        println!("{}{role} — {}", watch.repo, watch.state().as_str());
     }
     Ok(())
 }
 
 pub fn show(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
+    if args.role == Role::Prs {
+        let shown = watch::show_prs(&ctx.state, &ctx.repo.slug, &args.watched)?;
+        if args.json {
+            return print_json(&shown);
+        }
+        changed(&shown.watch, false)?;
+        for pr in &shown.prs {
+            let check = serde_json::to_value(&pr.check).unwrap_or_default();
+            let decision = serde_json::to_value(&pr.decision).unwrap_or_default();
+            println!(
+                "#{} check {} decision {}",
+                pr.number, check["state"], decision["state"]
+            );
+        }
+        for error in &shown.errors {
+            eprintln!("{error}");
+        }
+        return Ok(());
+    }
     let shown = watch::show(&ctx.state, &ctx.repo.slug, &args.watched)?;
     if args.json {
         return print_json(&shown);
@@ -244,8 +327,44 @@ pub fn show(args: &WatchRepoArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// `fetch` for a watch of pull requests. What it found is listed by `candidates`.
+fn fetch_prs(ctx: &Context, args: &WatchRepoArgs) -> Result<(), String> {
+    let fetched = match watch::fetch_prs(ctx, &args.watched)? {
+        FetchPrsOutcome::Ran(fetched) => fetched,
+        FetchPrsOutcome::Busy => {
+            if args.json {
+                return print_json(&json!({ "state": "busy" }));
+            }
+            println!("Another fetch of this watch is running; nothing was done.");
+            return Ok(());
+        }
+    };
+    if args.json {
+        return print_json(&fetched);
+    }
+    println!(
+        "{}: found {} ({}), unchanged {}, read {} (to judge {}, failed {}), deferred {}, dropped {}",
+        fetched.repo,
+        fetched.found,
+        fetched.visibility,
+        fetched.unchanged,
+        fetched.judged,
+        fetched.passed,
+        fetched.failed,
+        fetched.deferred,
+        fetched.dropped
+    );
+    if fetched.truncated {
+        println!("GitHub cut the search short: there are more pull requests than were read.");
+    }
+    Ok(())
+}
+
 pub fn fetch(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
+    if args.role == Role::Prs {
+        return fetch_prs(&ctx, args);
+    }
     let fetched = match watch::fetch(&ctx, &args.watched)? {
         FetchOutcome::Ran(fetched) => fetched,
         FetchOutcome::Busy => {
@@ -291,6 +410,40 @@ pub fn decide(args: &WatchDecideArgs) -> Result<(), String> {
         },
         None => Verdict::Take,
     };
+    if args.role == Role::Prs {
+        let (decided, failures) = decide_pr(
+            &ctx,
+            &args.watched,
+            args.number,
+            &args.updated_at,
+            args.generation,
+            &verdict,
+        )?;
+        for why in &failures {
+            eprintln!("{why}");
+        }
+        if args.json {
+            let delivered = decided.delivered.as_ref().map(|d| match d {
+                Ok(outcome) => json!(outcome),
+                Err(error) => json!({ "state": "failed", "error": error }),
+            });
+            return print_json(&json!({
+                "number": decided.number,
+                "decision": decided.decision,
+                "delivered": delivered,
+            }));
+        }
+        match &decided.decision {
+            Decision::Skip { reason, .. } => println!("#{} skipped: {reason}", decided.number),
+            _ => println!("#{} received", decided.number),
+        }
+        match &decided.delivered {
+            Some(Ok(outcome)) => say_delivery(outcome),
+            Some(Err(error)) => eprintln!("not on the person's list yet: {error}"),
+            None => {}
+        }
+        return Ok(());
+    }
     let decided = watch::decide(
         &ctx,
         &args.watched,
@@ -323,12 +476,45 @@ pub fn decide(args: &WatchDecideArgs) -> Result<(), String> {
 
 pub fn advance(args: &WatchRepoArgs) -> Result<(), String> {
     let ctx = context_of(&args.repo, &args.hub)?;
+    if args.role == Role::Prs {
+        let done = deliver_prs(&ctx, &args.watched)?;
+        for why in &done.failures {
+            eprintln!("{why}");
+        }
+        if args.json {
+            return print_json(&done.outcome);
+        }
+        say_delivery(&done.outcome);
+        return Ok(());
+    }
     let outcome = watch::advance(&ctx, &args.watched)?;
     if args.json {
         return print_json(&outcome);
     }
     say_advance(&outcome);
     Ok(())
+}
+
+fn say_delivery(outcome: &DeliverOutcome) {
+    let ran = match outcome {
+        DeliverOutcome::Busy => {
+            println!("Another delivery or a sync is running; the next pass does it.");
+            return;
+        }
+        DeliverOutcome::Ran(ran) => ran,
+    };
+    for n in &ran.waiting {
+        println!("#{n} waits for the person to look at it");
+    }
+    for n in &ran.ended {
+        println!("#{n} is merged or closed");
+    }
+    for (n, why) in &ran.failed {
+        eprintln!("#{n} could not be read: {why}");
+    }
+    for why in &ran.errors {
+        eprintln!("{why}");
+    }
 }
 
 fn say_advance(outcome: &AdvanceOutcome) {
@@ -394,6 +580,25 @@ mod tests {
     }
 
     #[test]
+    fn a_command_without_a_role_is_about_the_watch_for_issues() {
+        use crate::watch::Role;
+        let role = |extra: &[&str]| {
+            let line = ["adj", "watch", "show", "acme/widget"];
+            let parsed = Cli::try_parse_from(line.iter().chain(extra.iter()));
+            match parsed.map(|cli| cli.command) {
+                Ok(Commands::Watch {
+                    action: WatchAction::Show(args),
+                }) => Some(args.role),
+                Ok(_) => panic!("not a show"),
+                Err(_) => None,
+            }
+        };
+        assert_eq!(role(&[]), Some(Role::Issues));
+        assert_eq!(role(&["--role", "prs"]), Some(Role::Prs));
+        assert_eq!(role(&["--role", "pr"]), None);
+    }
+
+    #[test]
     fn the_verbs_parse() {
         for line in [
             "adj watch add acme/widget --condition x",
@@ -410,6 +615,8 @@ mod tests {
             "adj watch list",
             "adj watch show acme/widget",
             "adj watch fetch acme/widget",
+            "adj watch add acme/widget --role prs --condition x",
+            "adj watch decide acme/widget --role prs --number 7 --updated-at t --generation 1 --take",
             "adj watch advance acme/widget --repo acme/widget",
         ] {
             assert!(Cli::try_parse_from(line.split(' ')).is_ok(), "{line}");

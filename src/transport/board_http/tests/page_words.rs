@@ -168,7 +168,7 @@ fn the_page_has_a_word_for_every_watch_value() {
     assert_words("WATCH_STATUS", states.map(serde_name));
     let reasons = every!(
         FailReason: Fetch, BotAuthor, NoAuthor, BotEditor, Closed, NoCommentAuthor,
-        TooManyComments, ClaimedElsewhere, NoWriteAccess, PermissionLookup,
+        TooManyComments, ClaimedElsewhere, NoWriteAccess, PermissionLookup, OwnTask,
     );
     assert_words("WATCH_CHECK_REASON", reasons.map(serde_name));
     let waiting = every!(WaitingState: Undecided, Unjudged, Taken, Starting);

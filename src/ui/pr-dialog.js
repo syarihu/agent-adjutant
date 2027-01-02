@@ -98,7 +98,7 @@ function prDialogSync(force = false, initial = false) {
   if (!dlg.open && !initial) return;
   const id = isPrRef(cardDialog.subject) ? prIdOfRef(cardDialog.subject) : null;
   // Turned off for this PR's organisation from the settings, opened over the dialog: it is shut, not told the PR is gone.
-  if (id && !othersOn(prefs, orgOf(id))) {
+  if (id && !othersOn(prefs, orgOf(id)) && !othersById(id)) {
     cardDialog.quiet = true;
     if (dlg.open) dlg.close();
     return;

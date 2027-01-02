@@ -40,8 +40,45 @@ const OTHERS_SEEN_KEY = 'adj.seenOthers';
 const OTHERS_EVENTS = ['requested', 'rerequested', 'aiReady', 'pushed'];
 /* The states in which the PR is waiting on the person. */
 const OTHERS_LIVE = ['requested', 'ai-reading', 'ai-ready', 'pushed'];
+/* A record that is listed because a watch of this machine received the PR (見張りの「PR を受け取る」), not because the person was asked for a
+   review: it has a heading of its own, and is the TODO's to count. One that is also requested of them is a request, unless the requests of its
+   organisation are off (`prefs`, core.js), where a request is shown nowhere. */
+const othersIsReceived = rec => !!rec?.received && (!rec.requested || (typeof prefs !== 'undefined' && !othersOn(prefs, orgOf(rec.repo))));
+/* The records that are not listed as received: the requests. */
+const othersAsked = records => (records || []).filter(r => !othersIsReceived(r));
 /* The records that wait on the person's review, in the repositories `inScope` keeps: the rail's レビュー count. */
-const othersWaiting = (records, inScope = () => true) => (records || []).filter(r => OTHERS_LIVE.includes(r.state) && inScope(r.repo));
+const othersWaiting = (records, inScope = () => true) => (records || []).filter(r => OTHERS_LIVE.includes(r.state) && !othersIsReceived(r) && inScope(r.repo));
+
+/* What is said beside a received PR of whose it is, as [words, title]. Only what is known: a write access that could not be read says so. */
+function othersStandingMarks(rec) {
+  const s = rec?.received?.standing || {};
+  const out = [];
+  if (rec?.draft) out.push(['ドラフト', 'ドラフトの PR です']);
+  if (s.fork) out.push(['fork', 'ブランチが別のリポジトリにあるので、引き継げません']);
+  if (s.bot) out.push(['bot', 'bot が作った PR です']);
+  else if (s.canWrite === false) out.push(['書き込み権限なし', '作者はこのリポジトリに書き込めません']);
+  else if (s.canWrite == null) out.push(['権限不明', '作者の書き込み権限を確かめられませんでした']);
+  return out;
+}
+
+/* Where a received PR stands for the person: `{cls, text}`, as `othersStateLine` gives for a request. */
+function othersReceivedLine(rec, records, nowSecs) {
+  if (rec.state === 'done') return othersStateLine(rec, records, nowSecs);
+  const ai = othersAiView(rec, records, nowSecs).text;
+  const r = rec.received;
+  const where = r.setAside ? (rec.draft ? 'ドラフトに戻されました' : 'いまは見張りの条件に合いません')
+    : !r.waiting ? '見ました' : r.lookedSha ? '見たあとに新しいコミットがあります' : 'まだ見ていません';
+  return { cls: r.waiting ? '' : 'dim', text: [where, ai].filter(Boolean).join(' · ') };
+}
+
+/* The received PRs as the list shows them: what waits first, then the newest. One that is merged or closed is gone from it. */
+const othersReceivedRows = records => (records || []).filter(r => othersIsReceived(r) && r.state !== 'done')
+  .sort((a, b) => Number(!!b.received.waiting) - Number(!!a.received.waiting) || String(b.received.since || '').localeCompare(String(a.received.since || '')) || (b.number || 0) - (a.number || 0));
+
+/* What 「引き継ぐ」 asks the hub for: the number and the address of the PR only, since its title and its branch are other people's words. */
+const othersTakeOverText = rec => `PR #${rec.number} を引き継いで、手元の worktree で確認できるようにしてください。\n${httpUrl(rec.url)}`;
+/* Whether it can be asked for: the hub that received it refuses a fork's branch. */
+const othersCanTakeOver = rec => othersIsReceived(rec) && rec.state !== 'done' && !rec.received.standing?.fork && !!httpUrl(rec.url);
 
 /* What the record has for the person, with when each began: its events, those that have a time. None for a PR that waits
    on its author or is done, and for a state this page does not know. */
@@ -346,7 +383,7 @@ function othersHubStopText(hubView) {
    (times are shown to the minute), so a poll that changes none of them draws nothing. */
 function othersSig(doc, nowEst) {
   const recs = (doc?.records || []).map(r => [r.id, r.title, r.author, r.repo, r.registered, r.state, r.doneReason, r.rerequest, r.additions, r.deletions,
-    r.changedFiles, othersOutOfReview(r), r.requestedAt, r.commitsSinceReview, r.myReview?.state, r.events, r.ai, r.ai?.stale, r.url]);
+    r.changedFiles, othersOutOfReview(r), r.requestedAt, r.commitsSinceReview, r.myReview?.state, r.events, r.ai, r.ai?.stale, r.url, r.received, r.requested, r.draft]);
   const ls = doc?.lastSync;
   return JSON.stringify([recs, ls ? [ls.at, ls.complete, ls.truncated, (ls.failed || []).length, ls.error, ls.errorAt, ls.owners, ls.skipped] : null, doc?.hub ?? null,
     Math.floor(nowEst / 60), othersStale(ls, nowEst)]);

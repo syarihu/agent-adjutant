@@ -84,6 +84,10 @@ pub struct Record {
     /// leaves it off the review list, and keeps it past the day rule while the task exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskLink>,
+    /// Set on a PR that a watch of this machine received. Like `task`, it keeps a record nobody
+    /// requested from being withdrawn: the PR stays until it is merged or closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received: Option<Received>,
     pub first_seen_at: String,
     /// Stamp of the last sync that read this PR.
     pub read_at: String,
@@ -104,7 +108,102 @@ pub struct TaskLink {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// How a watch received a PR, and what the person has looked at of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Received {
+    /// The slug of the hub whose watch received it: the one that can take it over.
+    pub board: String,
+    /// When it was first received.
+    pub at: String,
+    /// When what waits to be looked at now began: the receipt, or the commit that came after
+    /// the person had looked.
+    pub since: String,
+    /// The head the person had in front of them when they last opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked_sha: Option<String>,
+    /// The head the person was last told waits for them (or opened): what decides whether another
+    /// notification is due, whoever stored the newer head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_sha: Option<String>,
+    /// The commit their review was on then: one on another since means that they have been there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_review: Option<String>,
+    /// The watch's search no longer finds it although it is open (it was turned back into a
+    /// draft, say), or the hub judged under a newer condition that it does not fit. It stays on
+    /// the list and waits for nobody.
+    #[serde(default)]
+    pub set_aside: bool,
+    #[serde(default)]
+    pub standing: Standing,
+    /// Derived like `state`: it waits for the person to look.
+    #[serde(default)]
+    pub waiting: bool,
+    /// Keys this binary does not know (architecture rule 10).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Whose pull request it is, for the person to see before they read it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standing {
+    /// The branch is in another repository. Such a PR cannot be taken over.
+    #[serde(default)]
+    pub fork: bool,
+    #[serde(default)]
+    pub bot: bool,
+    /// Whether the author has write access; `None` when it could not be told.
+    #[serde(default)]
+    pub can_write: Option<bool>,
+    /// Keys this binary does not know (architecture rule 10).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
 impl Record {
+    /// Whether the record is on the list only because a watch received it: not requested of you
+    /// (then it is with the requests) and not a task's.
+    pub fn is_received(&self) -> bool {
+        self.received.is_some() && !self.requested && self.task.is_none()
+    }
+
+    /// Whether the person has seen the received PR at `sha`: they opened it, or reviewed it, there.
+    pub(super) fn has_seen(&self, sha: &str) -> bool {
+        let looked = self.received.as_ref().and_then(|r| r.looked_sha.as_deref());
+        let reviewed = self.my_review.as_ref().map(|m| m.commit.as_str());
+        looked == Some(sha) || reviewed == Some(sha)
+    }
+
+    /// Whether a received PR waits for the person to look at it: they have not seen its head. One
+    /// that is also requested of them waits too; the page lists it with the requests.
+    pub fn waits_to_be_looked_at(&self) -> bool {
+        self.task.is_none()
+            && derive(self).0 != State::Done
+            && self.received.as_ref().is_some_and(|r| !r.set_aside)
+            && !self.has_seen(&self.head_sha)
+    }
+
+    /// Whether the person is to be told that it waits: for the first time, or because of a commit
+    /// that came after they had seen what they were told of. Commits that land while it still
+    /// waits are not told one by one. A review made since they were told counts whatever commit it was
+    /// on: it, and the commit after it, may both have come between two reads.
+    pub(super) fn is_to_be_told(&self) -> bool {
+        let Some(received) = self
+            .received
+            .as_ref()
+            .filter(|_| self.waits_to_be_looked_at())
+        else {
+            return false;
+        };
+        let review = self.my_review.as_ref().map(|m| &m.commit);
+        received.told_sha.as_deref().is_none_or(|told| {
+            told != self.head_sha
+                && (self.has_seen(told)
+                    || (review.is_some() && review != received.told_review.as_ref()))
+        })
+    }
+
     /// Whether the record is in the 「レビュー」 list: a PR that was asked of you, or a task's PR
     /// that is also requested from you. A task's PR that nobody requested is read for its task,
     /// and the task's card shows it.
@@ -434,9 +533,9 @@ pub fn derive(r: &Record) -> (State, Option<DoneReason>) {
         } else {
             State::Requested
         }
-    } else if r.task.is_some() {
-        // A task's PR has no request to withdraw and no verdict of yours that ends it: it follows
-        // the PR, which ends when it is merged or closed.
+    } else if r.task.is_some() || r.received.is_some() {
+        // A task's PR, and a received one, has no request to withdraw and no verdict of yours that
+        // ends it: it follows the PR, which ends when it is merged or closed.
         State::Requested
     } else {
         match &r.my_review {

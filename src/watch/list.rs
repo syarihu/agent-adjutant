@@ -8,15 +8,19 @@ use serde::Serialize;
 
 use super::counts::{Counts, count, lookup_in};
 
-/// Every watch hub `slug` has under the state root `root`, by repository.
+/// Every watch of issues hub `slug` has under the state root `root`, by repository.
 pub fn list(root: &Path, slug: &str) -> Result<Vec<Watch>, String> {
-    store::list_watches(root, slug)
+    store::list_watches(root, slug, Role::Issues)
 }
 
-/// `list`, each watch read on its own (see `store::list_watches_each`): for the polling job, which must go on
+/// The watches of `role`, each read on its own (see `store::list_watches_each`): for the polling job, which must go on
 /// with the watches it can read when one record is broken.
-pub fn list_each(root: &Path, slug: &str) -> Result<Vec<Result<Watch, Unreadable>>, String> {
-    store::list_watches_each(root, slug)
+pub fn list_each(
+    root: &Path,
+    slug: &str,
+    role: Role,
+) -> Result<Vec<Result<Watch, Unreadable>>, String> {
+    store::list_watches_each(root, slug, role)
 }
 
 /// A watch with what the polling last found and where its issues stand.
@@ -33,10 +37,19 @@ pub struct Listed {
 }
 
 fn listed_of(root: &Path, slug: &str, watch: Watch) -> Result<Listed, String> {
-    let items = super::items::items(root, slug, &watch.repo)?;
-    let (counts, mut errors) = count(&items, &|id| lookup_in(root, slug, id));
+    let target = Target::new(&watch.repo, watch.role);
+    let (counts, mut errors) = match watch.role {
+        Role::Issues => {
+            let items = super::items::items(root, slug, &watch.repo)?;
+            count(&items, &|id| lookup_in(root, slug, id))
+        }
+        Role::Prs => {
+            let items = super::pr_items::pr_items(root, slug, &watch.repo)?;
+            (Counts::of_prs(&items), items.errors)
+        }
+    };
     // A poll record that cannot be read is said, not replaced by an empty one: the rest of the watch is still listed.
-    let poll = match store::load_poll(root, slug, &watch.repo) {
+    let poll = match store::load_poll(root, slug, target) {
         Ok(poll) => poll,
         Err(e) => {
             errors.push(e);
@@ -56,17 +69,25 @@ fn listed_of(root: &Path, slug: &str, watch: Watch) -> Result<Listed, String> {
 /// watches cannot all be read (the board reads them one by one with `list_each` and `overview`). Reads
 /// every issue record of every watch, so a caller that wants only the watches asks `list`. A poll
 /// record that cannot be read is in the watch's `errors`, not a failure.
+///
+/// Watches of both roles, those of issues first.
 pub fn list_all(root: &Path, slug: &str) -> Result<Vec<Listed>, String> {
-    list(root, slug)?
-        .into_iter()
+    let mut all = list(root, slug)?;
+    all.extend(store::list_watches(root, slug, Role::Prs)?);
+    all.into_iter()
         .map(|watch| listed_of(root, slug, watch))
         .collect()
 }
 
 /// One watch as `list_all` gives it.
-pub fn overview(root: &Path, slug: &str, repo: &str) -> Result<Listed, String> {
-    let repo = normalize_repo(repo)?;
-    let watch =
-        store::load_watch(root, slug, &repo)?.ok_or_else(|| format!("{repo} is not watched"))?;
+pub fn overview<'a>(
+    root: &Path,
+    slug: &str,
+    target: impl Into<Target<'a>>,
+) -> Result<Listed, String> {
+    let target = target.into();
+    let repo = normalize_repo(target.repo)?;
+    let watch = store::load_watch(root, slug, Target::new(&repo, target.role))?
+        .ok_or_else(|| format!("{repo} is not watched"))?;
     listed_of(root, slug, watch)
 }

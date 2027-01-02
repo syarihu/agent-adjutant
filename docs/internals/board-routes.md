@@ -35,7 +35,7 @@ open, clean-up, checkpoint and close, start from a checkpoint and move to anothe
 
 The
 resident also serves the page at `/`, `GET /vendor/xterm.js` and `/vendor/xterm.css` at its root (a reader's terminal has no board to load them from), `GET /api/boards`, `GET /api/server` and `POST /api/server/check` (the machine check), `GET /api/work`, the three persona routes named above (not `/api/personas/tasks`), `GET /api/watches` and `GET /api/watches/repos` (see [the watch](watch.md)), `GET /api/emulators`, `POST /api/emulators/launch`, `POST /api/emulators/stop`, `POST /api/emulators/dismiss`, `GET /api/phone`, `POST /api/phone/connect`, `POST /api/phone/disconnect`, `POST /api/phone/pair`, `POST /api/phone/pair/cancel`, `POST /api/phone/auto-reconnect`, `POST /api/phone/app-name`, `GET /api/others`,
-`POST /api/others/sync`, `POST /api/others/ai`, `POST /api/others/reader/close`, `POST /api/others/hub/start`,
+`POST /api/others/sync`, `POST /api/others/looked`, `POST /api/others/ai`, `POST /api/others/reader/close`, `POST /api/others/hub/start`,
 `POST /api/others/hub/move-agent`, `POST /api/others/hub/stop`, `GET /api/others/record`, `GET /api/others/read`, `GET /api/others/diff`, `GET /api/others/drafts`, `POST /api/others/drafts`, and `POST /api/others/pending`.
 
 ## A reader's terminal

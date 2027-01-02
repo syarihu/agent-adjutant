@@ -21,9 +21,25 @@ const watchStatusOf = w => WATCH_STATUS[w?.state] || [String(w?.state || ''), 'p
 const watchVisWord = vis => (vis === 'public' || vis === 'private' ? vis : '');
 const watchVisOf = w => watchVisWord(w?.poll?.visibility);
 
-/* 「作業中 N · PR N · 見送り N」. A missing count is 0. */
-function watchCountsLine(counts) {
+/* A repository can have a watch of each role: one that picks issues up (`issues`, and a row that says none) and one that receives pull
+   requests (`prs`). The page names a watch by its key: the repository, with `@prs` after it for the second. It is what the address, the
+   list and the marks of the page hold, and no repository's name has an `@`. */
+const WATCH_ROLES = {
+  issues: { label: 'Issue を拾う', hint: '条件に合う Issue を見つけて、hub が worker に渡す' },
+  prs: { label: 'PR を受け取る', hint: '条件に合う PR を見つけて、TODO と「レビュー」に出す。作業は始めない' },
+};
+const watchIsPrs = w => w?.role === 'prs';
+const watchKey = (repo, role) => (role === 'prs' ? `${repo}@prs` : repo);
+const watchKeyOf = w => watchKey(w?.repo, w?.role);
+const watchRepoOf = key => String(key || '').replace(/@prs$/, '');
+/* How the command line names it. */
+const watchCliOf = key => `${watchRepoOf(key)}${watchRoleOf(key) === 'prs' ? ' --role prs' : ''}`;
+const watchRoleOf = key => (/@prs$/.test(String(key || '')) ? 'prs' : 'issues');
+
+/* 「作業中 N · PR N · 見送り N」, or for a watch of pull requests 「受け取り N · 判定待ち N · 見送り N」. A missing count is 0. */
+function watchCountsLine(counts, role) {
   const n = k => Number(counts?.[k]) || 0;
+  if (role === 'prs') return `受け取り ${n('received')} · 判定待ち ${n('waiting')} · 見送り ${n('skipped')}`;
   return `作業中 ${n('working')} · PR ${n('pr')} · 見送り ${n('skipped')}`;
 }
 
@@ -58,6 +74,7 @@ const WATCH_CHECK_REASON = {
   'no-author': ['書いた人が分からない', 'pill-warn', 'help'],
   'no-comment-author': ['書いた人が分からない', 'pill-warn', 'help'],
   'too-many-comments': ['コメントが多すぎる', 'pill-warn', 'forum'],
+  'own-task': ['このマシンのタスクの PR', 'pill-blue', 'terminal'],
   closed: ['閉じられた', 'pill-neutral', 'check_circle'],
 };
 function watchReasonOf(item) {
@@ -85,11 +102,24 @@ const watchWaitingOf = item => WATCH_WAITING[item?.state] || ['判定待ち', 'p
 /* The stages of a watch: the board's, and 「見送り」 after them. */
 const WATCH_SKIP_STAGE = { id: 'skip', label: '見送り', icon: 'block' };
 const watchStageDefs = defs => [...defs, WATCH_SKIP_STAGE];
+/* Those of a watch of pull requests, which starts nothing: what waits for the hub, what the person was given, and what was left. */
+const WATCH_PR_STAGES = [{ id: 'received', label: '受け取った PR', icon: 'inbox' }, { id: 'judge', label: '判定待ち', icon: 'help' }, WATCH_SKIP_STAGE];
 
 /* What `boardStages` is given in a watch: the stages, the ids of the tasks the watch picked up (only those are the board's cards
    here), and the issues that are not tasks, by the stage they sit in: waiting ones with 着手前, left ones in 見送り. */
 function watchScopeOf(detail, defs) {
   const items = detail?.items || {};
+  if (watchIsPrs(detail)) {
+    return {
+      defs: WATCH_PR_STAGES,
+      taskIds: new Set(),
+      extras: {
+        received: (items.received || []).map(x => ({ ...x, extra: 'received' })),
+        judge: (items.waiting || []).map(x => ({ ...x, extra: 'waiting' })),
+        skip: (items.skipped || []).map(x => ({ ...x, extra: 'skipped' })),
+      },
+    };
+  }
   return {
     defs: watchStageDefs(defs),
     taskIds: new Set((items.started || []).map(s => s.taskId)),
@@ -100,11 +130,28 @@ function watchScopeOf(detail, defs) {
   };
 }
 
-/* `owner/repo` as the address carries it: refused for anything else, so what is in `?watch=` never reaches a path as it came. */
-const watchRefOf = text => (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(text || '') && !/^\.\.?$/.test(String(text).split('/')[1]) ? String(text).toLowerCase() : null);
+/* A watch's key (`owner/repo`, or `owner/repo@prs`) as the address carries it: refused for anything else, so what is in `?watch=` never reaches a path as it came. */
+const watchRefOf = text => (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(watchRepoOf(text)) && !/^\.\.?$/.test(watchRepoOf(text).split('/')[1]) ? String(text).toLowerCase() : null);
 
-/* The path of the watch's own record, under a board. */
-const watchPathOf = repo => `/api/watches/${repo}`;
+/* The path of the watch's own record, under a board, and the body of what is asked of it: both say the role of one that is not for issues. */
+const watchPathOf = key => `/api/watches/${watchRepoOf(key)}${watchRoleOf(key) === 'prs' ? '?role=prs' : ''}`;
+const watchBodyOf = (key, body) => (watchRoleOf(key) === 'prs' ? { ...body, role: 'prs' } : body);
+
+/* What the condition of a new watch of pull requests starts out as, for the person to edit. */
+const WATCH_PR_CONDITION = 'オープンで、ドラフトではない PR';
+/* The words of the dialog that depend on what the watch is for. */
+const WATCH_FORM_WORDS = {
+  issues: {
+    condition: '拾う条件', placeholder: '例: bug ラベルで担当者なし、1〜2ファイルで直せそうなもの',
+    write: '書き込み権限のない人のコメントを指示として拾わない',
+    judged: 'ファイル数や難しさは検索では絞れないので、拾った Issue ごとに hub が判定する。見つかった Issue は、まず検索条件で絞ってから判定にかける。',
+  },
+  prs: {
+    condition: '受け取る条件', placeholder: `例: ${WATCH_PR_CONDITION}`,
+    write: '書き込み権限のない人と bot の PR は受け取らない',
+    judged: '検索で絞れない条件は、見つかった PR ごとに hub がタイトルと本文から判定する。',
+  },
+};
 
 /* The tick on 「この検索条件で確認した」 is for one thing: the proposal as it was on screen, under the watch's generation then. It
    stands only while the screen still shows exactly that pair, so a poll that replaces the proposal (or a change that moves the
@@ -113,9 +160,9 @@ const watchConfirmOf = (watch, ticked) => (ticked && watch?.proposedQuery && tic
 
 /* What the dialog's controls say, from what is in it.
    `watch` is the saved watch (null when adding), `condition` the textarea, `confirmedFor` the pair that was ticked ({ generation, query } or null),
-   `vis` the repository's visibility: 'public', 'private', '' when it could not be read, and null while it is still being read. `making` is
+   `role` what the watch is for, `vis` the repository's visibility: 'public', 'private', '' when it could not be read, and null while it is still being read. `making` is
    when the hub was asked and has not answered. */
-function watchFormView({ watch, condition, confirmedFor, vis, making }) {
+function watchFormView({ watch, condition, confirmedFor, vis, making, role = 'issues' }) {
   const text = String(condition || '').trim();
   const proposal = watch?.proposedQuery || null;
   // A query the person can confirm: a proposal that is there, for the condition as saved (an edited condition has none until it is saved).
@@ -125,7 +172,9 @@ function watchFormView({ watch, condition, confirmedFor, vis, making }) {
   const ticked = canConfirm && !!watchConfirmOf(watch, confirmedFor);
   // Only a repository known to be public, or one that could not be read, is forced on; while it is being read the saved choice stands.
   const loading = vis === null || vis === undefined;
-  const forced = !loading && vis !== 'private';
+  // Nothing is started from a pull request, so there the choice is the person's whatever the repository is.
+  const prs = role === 'prs';
+  const forced = !prs && !loading && vis !== 'private';
   // A proposal that is there is shown ahead of the wait for one: the hub may have answered before the form says so, and what can be
   // confirmed is only what is visible.
   const query = !text ? 'empty' : changed || !watch ? 'unsaved' : proposal ? 'proposal' : making ? 'making' : watch.query ? 'query' : 'making';
@@ -139,7 +188,7 @@ function watchFormView({ watch, condition, confirmedFor, vis, making }) {
     // Said under the condition when saving it would make the watch start over: the query is made again and the watch waits for it.
     conditionNote: changed ? (watch.state === 'running' ? '条件を変えて保存すると、いまの検索条件は外れ、見張りは止まります' : '条件を変えて保存すると、いまの検索条件は外れます') : '',
     writeForced: forced,
-    writeNote: loading ? '公開かどうかを確かめています…'
+    writeNote: prs ? 'オフなら、fork・bot・権限のない人の PR も、印を付けて受け取ります。受け取っても、押すまで何も始まりません。' : loading ? '公開かどうかを確かめています…'
       : forced
         ? (vis === 'public'
           ? 'public リポジトリでは外せません。コメントは誰でも書けるので、書き込み権限のある人のコメントだけを指示として読みます。'
@@ -154,8 +203,9 @@ function watchFormView({ watch, condition, confirmedFor, vis, making }) {
    no call. `watch` is null when adding.
    A confirmation goes before an edit of the write access check, which moves the generation it was made under; the start goes last, so the watch
    starts with the check as it was saved. */
-function watchSavePlan({ watch, repo, condition, writeAccessCheck, cleanupAfterDraft, confirmedFor, start }) {
+function watchSavePlan({ watch, repo, role = 'issues', condition, writeAccessCheck, cleanupAfterDraft, confirmedFor, start }) {
   const text = String(condition || '').trim();
+  if (!watch && role === 'prs') return [['add', { repo, role, condition: text, writeAccessCheck: !!writeAccessCheck }]];
   if (!watch) return [['add', { repo, condition: text, cleanupAfterDraft: !!cleanupAfterDraft, writeAccessCheck: !!writeAccessCheck }]];
   const calls = [];
   const condChanged = text !== String(watch.condition || '').trim();
@@ -209,6 +259,7 @@ function watchDraftAfter(oldSaved, newSaved, draft) {
    known, are always asked; only a private one follows the saved choice. */
 function watchWriteCheckView(w) {
   const vis = watchVisWord(w?.poll?.visibility);
+  if (watchIsPrs(w)) return { on: !!w.writeAccessCheck, note: '' };
   const forced = vis !== 'private';
   const known = vis === 'public';
   return {
@@ -261,6 +312,13 @@ const watchOpenTasksOf = w => (Number(w?.counts?.working) || 0) + (Number(w?.cou
    GitHub: neither is the page's to remove, so each is said. */
 function watchRemoveLines(w) {
   const open = watchOpenTasksOf(w);
+  if (watchIsPrs(w)) {
+    return [
+      `${w.repo} の PR を受け取る見張りを削除します。動いている場合は先に止めます。`,
+      'PR ごとの判定と見送りの理由は消えます。',
+      '受け取った PR は、マージされるか閉じられるまで「レビュー」に残ります。',
+    ];
+  }
   return [
     `${w?.repo || ''} の見張りを削除します。動いている場合は先に止めます。`,
     'Issue ごとの確認結果・判定・見送りの理由は消えます。',
@@ -289,5 +347,5 @@ const watchRemoveBusyText = busy => (busy?.stopped
 
 /* Whether the list's errors leave it open that the chosen watch is still there: one about the whole hub (no repository), about
    the chosen repository, or about its owner's directory (`owner/`). An error about another watch of the hub says nothing of it. */
-const watchErrorHides = (errors, at) => !!at && (errors || []).some(e => e.slug === at.slug
-  && (!e.repo || e.repo === at.repo || (String(e.repo).endsWith('/') && at.repo.startsWith(e.repo))));
+const watchErrorHides = (errors, at) => !!at && (errors || []).some(e => e.slug === at.slug && (e.role || 'issues') === watchRoleOf(at.repo)
+  && (!e.repo || e.repo === watchRepoOf(at.repo) || (String(e.repo).endsWith('/') && at.repo.startsWith(e.repo))));

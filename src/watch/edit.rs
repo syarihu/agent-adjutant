@@ -19,18 +19,27 @@ pub struct EditRequest {
 /// condition or write access check advances the generation, invalidating earlier judgements.
 /// Cleanup does not affect which issues qualify.
 #[cfg(test)]
-pub fn edit(ctx: &Context, repo: &str, request: &EditRequest) -> Result<Watch, String> {
-    edit_reporting(ctx, repo, request).map(|(watch, _)| watch)
+pub fn edit<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+    request: &EditRequest,
+) -> Result<Watch, String> {
+    edit_reporting(ctx, target, request).map(|(watch, _)| watch)
 }
 
 /// `edit`, and whether the condition changed: read from the update itself, under the watch's lock, so a
 /// second edit made at the same moment cannot make this one say it changed what it did not.
-pub fn edit_reporting(
+pub fn edit_reporting<'a>(
     ctx: &Context,
-    repo: &str,
+    target: impl Into<Target<'a>>,
     request: &EditRequest,
 ) -> Result<(Watch, bool), String> {
-    let repo = super::add::check_watchable(ctx, repo)?;
+    let target = target.into();
+    let repo = super::add::check_watchable(ctx, target)?;
+    let target = Target::new(&repo, target.role);
+    if target.role == Role::Prs && request.cleanup_after_draft == Some(true) {
+        return Err(super::add::NO_CLEANUP.to_string());
+    }
     let condition = request
         .condition
         .as_deref()
@@ -46,7 +55,7 @@ pub fn edit_reporting(
         );
     }
     let mut condition_changed = false;
-    let watch = store::update_watch(ctx, &repo, |watch| {
+    let watch = store::update_watch(ctx, target, |watch| {
         let mut changed = false;
         if let Some(condition) = condition
             && condition != watch.condition

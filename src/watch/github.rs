@@ -121,7 +121,7 @@ pub(super) fn is_private(gh: Gh, repo: &str) -> Option<bool> {
         .as_bool()
 }
 
-/// One open issue a search found.
+/// One open issue, or pull request, a search found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Found {
     pub number: u64,
@@ -141,17 +141,23 @@ const SEARCH_PAGES: usize = 10;
 
 const SEARCH: &str = "query($q: String!, $cursor: String) { search(type: ISSUE, query: $q, first: 100, after: $cursor) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number updatedAt repository { nameWithOwner } } } } }";
 
-/// The open issues of `repo` that `query` finds, oldest first, numbers and times only.
-/// Whatever the query says, a result of another repository is dropped.
-pub(super) fn search(gh: Gh, repo: &str, query: &str) -> Result<Search, String> {
-    let q = format!("repo:{repo} is:issue is:open sort:created-asc {query}");
+const SEARCH_PRS: &str = "query($q: String!, $cursor: String) { search(type: ISSUE, query: $q, first: 100, after: $cursor) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number updatedAt repository { nameWithOwner } } } } }";
+
+/// The open issues of `repo` (pull requests, for that role) that `query` finds, oldest first,
+/// numbers and times only. Whatever the query says, a result of another repository is dropped.
+pub(super) fn search(gh: Gh, repo: &str, role: Role, query: &str) -> Result<Search, String> {
+    let (document, kind) = match role {
+        Role::Issues => (SEARCH, "is:issue"),
+        Role::Prs => (SEARCH_PRS, "is:pr"),
+    };
+    let q = format!("repo:{repo} {kind} is:open sort:created-asc {query}");
     let mut found: Vec<Found> = Vec::new();
     let mut cursor = Value::Null;
     let mut truncated = false;
     let mut seen = 0u64;
     let mut reported = 0u64;
     for page in 1..=SEARCH_PAGES {
-        let reply = graphql(gh, SEARCH, &json!({ "q": q, "cursor": cursor }))?;
+        let reply = graphql(gh, document, &json!({ "q": q, "cursor": cursor }))?;
         let search = &reply["data"]["search"];
         let nodes = search["nodes"]
             .as_array()
@@ -161,7 +167,7 @@ pub(super) fn search(gh: Gh, repo: &str, query: &str) -> Result<Search, String> 
             .as_u64()
             .ok_or("GitHub answered a search with no issueCount")?;
         for node in nodes {
-            // A node that is not an issue is `{}`.
+            // A node of the other kind is `{}`.
             let (Some(number), Some(updated_at), Some(nwo)) = (
                 node["number"].as_u64(),
                 node["updatedAt"].as_str(),
@@ -314,6 +320,40 @@ pub(super) fn read_issue(gh: Gh, repo: &str, number: u64) -> Result<IssueData, S
         viewer_can_assign: issue["viewerCanAssign"]
             .as_bool()
             .ok_or("GitHub answered an issue with no viewerCanAssign")?,
+    })
+}
+
+const PR: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { title body updatedAt state isDraft isCrossRepository baseRefName headRefName author { login __typename } } } }";
+
+/// One pull request as it is now: what a judge is given of it. Its comments, reviews and diff are
+/// not read. A field GitHub did not send is an error, as in `read_issue`.
+pub(super) fn read_pr(gh: Gh, repo: &str, number: u64) -> Result<PrData, String> {
+    let (owner, name) = repo.split_once('/').ok_or("not an owner/repo")?;
+    let reply = graphql(
+        gh,
+        PR,
+        &json!({ "owner": owner, "name": name, "number": number }),
+    )?;
+    let pr = &reply["data"]["repository"]["pullRequest"];
+    if !pr.is_object() {
+        return Err(format!("{repo}#{number} was not found"));
+    }
+    let what = "a pull request";
+    let flag = |key: &str| {
+        pr[key]
+            .as_bool()
+            .ok_or_else(|| format!("GitHub answered {what} with no {key}"))
+    };
+    Ok(PrData {
+        title: required(pr, "title", what)?.to_string(),
+        body: required(pr, "body", what)?.to_string(),
+        updated_at: required(pr, "updatedAt", what)?.to_string(),
+        open: required(pr, "state", what)? == "OPEN",
+        draft: flag("isDraft")?,
+        fork: flag("isCrossRepository")?,
+        base: required(pr, "baseRefName", what)?.to_string(),
+        head: required(pr, "headRefName", what)?.to_string(),
+        author: author_of(present(pr, "author")?)?,
     })
 }
 

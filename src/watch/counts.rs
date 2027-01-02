@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::items::Items;
+use super::pr_items::PrItems;
 use crate::task::Status;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -17,6 +18,24 @@ pub struct Counts {
     pub waiting: usize,
     /// Skipped by the hub, lost to another watch, or failed a check.
     pub skipped: usize,
+    /// Pull requests that were received and are still open. Only a watch of pull requests has any.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub received: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+impl Counts {
+    pub(super) fn of_prs(items: &PrItems) -> Counts {
+        Counts {
+            waiting: items.waiting.len(),
+            skipped: items.skipped.len(),
+            received: items.received.len(),
+            ..Counts::default()
+        }
+    }
 }
 
 /// What a picked-up task's record answered.

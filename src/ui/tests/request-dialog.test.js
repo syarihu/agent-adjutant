@@ -77,7 +77,7 @@ test('a picked agent goes with the request, and the default adds no key', () => 
 
 const sendCtx = vm.createContext({});
 vm.runInContext([
-  cut(/^const requestBody = [^\n]*;/m), cut(/^let requestBusy = false;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m), cut(/^const requestChildDrafts = new Map\(\);/m),
+  cut(/^const requestBody = [^\n]*;/m), cut(/^let requestBusy = false;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m), cut(/^let requestSeed = null;/m), cut(/^const requestChildDrafts = new Map\(\);/m),
   cut(/^async function requestSend[\s\S]*?^}/m),
 ].join('\n'), sendCtx);
 const fakeLayer = (text, hub = 'w') => {
@@ -91,7 +91,7 @@ function sendSetup() {
     boardApi: () => new Promise((ok, no) => { w.pending = { ok, no }; }),
     note: (...a) => w.notes.push(a), handedNote: () => '', refreshWork: () => {}, refresh: () => {},
   });
-  vm.runInContext('requestBusy = false; requestDraft = ""; requestAgent = ""; requestParent = null;', sendCtx);
+  vm.runInContext('requestBusy = false; requestDraft = ""; requestAgent = ""; requestParent = null; requestSeed = null;', sendCtx);
   return w;
 }
 const draft = () => vm.runInContext('requestDraft', sendCtx);
@@ -200,7 +200,7 @@ test('a send that fails after its dialog was replaced says so in a note and not 
 
 test('what was typed is kept however the dialog closes, a child\'s by its parent, and a sent one is not', async () => {
   const c = vm.createContext({});
-  vm.runInContext(['let requestBusy = false;', cut(/^const requestBody = [^\n]*;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m),
+  vm.runInContext(['let requestBusy = false;', cut(/^const requestBody = [^\n]*;/m), cut(/^let requestDraft = '';/m), cut(/^let requestAgent = '';/m), cut(/^let requestParent = null;/m), cut(/^let requestSeed = null;/m),
     cut(/^const requestChildDrafts = new Map\(\);/m), cut(/^function openRequestDialog[\s\S]*?^}/m), cut(/^async function requestSend[\s\S]*?^}/m)].join('\n'), c);
   let layer = null, shown = null;
   const closeAll = () => { shown.onClose(shown); layer = null; };

@@ -52,7 +52,13 @@ body.view-watch .board-head-tools { margin-left: auto; }
 .watch-empty[hidden] { display: none; }
 .watch-empty .material-symbols-outlined { font-size: 36px; }
 
-/* Eight stages here: the board's seven and 見送り. */
+/* What a new watch is for. */
+.wf-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
+.wf-roles legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
+.wf-roles .wf-note { display: block; }
+.wf-field[hidden] { display: none; }
+
+/* Eight stages here: the board's seven and 見送り. A watch of pull requests has three, which leave the other tracks empty. */
 body.view-watch #board-agent { grid-template-columns: repeat(8, minmax(var(--board-col-w, 280px), 1fr)); }
 /* A left issue's judgement is long: the cell cuts it. */
 body.view-watch .list-row > [data-lc="for"] { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }

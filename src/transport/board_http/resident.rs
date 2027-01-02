@@ -19,7 +19,7 @@ use crate::board::review::{CloseRefused, MoveRefused, RequestRefused};
 use crate::board::view::{boards_cached, others, work};
 use crate::lifecycle::hub::TabOutcome;
 use crate::lifecycle::review::{AskError, CloseError};
-use crate::others::{PushError, ReadMode, Requested, SaveDraftsError, SyncError};
+use crate::others::{LookError, PushError, ReadMode, Requested, SaveDraftsError, SyncError};
 use crate::transport::wording::machine_checks_json;
 
 /// `/b/<slug>/rest` as its slug and the path the board itself sees. A slug is what
@@ -269,6 +269,7 @@ pub(super) fn route_resident(
         // Run on this connection's own thread, as the resident gives each one: a sync takes up
         // to its 30 seconds without holding any other request up.
         ("POST", "/api/others/sync") => sync_others(resident, req, out),
+        ("POST", "/api/others/looked") => mark_looked(resident, req, out),
         ("POST", "/api/others/ai") => ask_for_read(resident, req, out),
         ("POST", "/api/others/reader/close") => close_reader(resident, req, out),
         ("POST", "/api/others/hub/start") => start_review_hub(resident, req, out),
@@ -347,6 +348,34 @@ pub(super) fn refusal_status(why: &AskError) -> (u16, Option<&'static str>) {
         AskError::NoRecord => (404, None),
         AskError::Done => (400, None),
         AskError::Failed(_) => (500, None),
+    }
+}
+
+/// `POST /api/others/looked`: the person opened a received PR, with `{"id": ..., "sha": ...}`, `sha`
+/// being the head their page showed. It answers the record as it is after that.
+fn mark_looked(resident: &Resident, req: &Request, out: &mut impl Write) -> std::io::Result<()> {
+    let input: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let text = |key: &str| {
+        input
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+    };
+    let (Some(pr), Some(sha)) = (text("id").and_then(crate::others::pr_of), text("sha")) else {
+        return http::json(
+            out,
+            400,
+            &json!({ "error": "an id (owner/repo#N) and a sha are required" }).to_string(),
+        );
+    };
+    match crate::others::mark_looked(&resident.root, &pr, sha) {
+        Ok(record) => http::json(out, 200, &json!({ "record": record }).to_string()),
+        Err(LookError::NotReceived) => http::json(
+            out,
+            404,
+            &json!({ "error": "no watch received this pull request" }).to_string(),
+        ),
+        Err(LookError::Failed(why)) => http::json(out, 500, &json!({ "error": why }).to_string()),
     }
 }
 

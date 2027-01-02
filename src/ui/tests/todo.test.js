@@ -494,3 +494,25 @@ test('answered gates are not selectable and are in no count', () => {
   assert.equal(it.count, 3);
   assert.ok(todoMarkEntries(it).every(e => !todoIsAnsweredKey(e.key)));
 });
+
+test('the PRs a watch received are listed last until they are looked at, as buttons that open them', () => {
+  const rec = (number, extra = {}, more = {}) => ({ id: `acme/widget#${number}`, repo: 'acme/widget', number, title: '<b>x</b>', author: 'al<i>ce', state: 'requested', requested: false,
+    received: { since: stamp(T0 + number * 60), waiting: true, standing: { fork: true, canWrite: true }, ...extra }, ...more });
+  const records = [rec(3), rec(2, { lookedSha: 'a' }), rec(4, { waiting: false }), rec(5, {}, { requested: true }), rec(6, {}, { repo: 'other/x' })];
+  const items = todoItems({ doc: doc(), records, inScope: nwo => nwo.startsWith('acme/') });
+  assert.deepStrictEqual(Array.from(items.pulls, p => p.number), [2, 3]);
+  assert.strictEqual(items.count, 2);
+  // Nothing to answer on the right: they are not selected there.
+  assert.strictEqual(todoSelectable(items).length, 0);
+  const html = todoListHtml(items, { now: T0 + 600 });
+  assert.ok(html.includes('受け取った PR') && html.includes('data-todo-pull="acme/widget#2"') && html.includes('見たあとに新しいコミットがあります'));
+  assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;') && !html.includes('<b>x') && !html.includes('al<i>'));
+  assert.ok(html.includes('fork'));
+  // Another commit is a later `since`, which makes a seen row unseen again.
+  const [entry] = todoMarkEntries(items);
+  const { marks } = todoOpenedMerge({}, [entry], 1);
+  assert.ok(!todoIsUnseen(marks, entry.key, entry.since));
+  assert.ok(todoIsUnseen(marks, entry.key, entry.since + 60));
+  // Without the review records there are none, as on a page that has not read them yet.
+  assert.strictEqual(todoItems({ doc: doc() }).pulls.length, 0);
+});

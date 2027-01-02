@@ -15,7 +15,13 @@
 //! deletes it with its records, leaving the tasks it picked up and the generation it had reached
 //! (so a watch added again never matches what was judged under the old one).
 //!
-//! Names `infra`, `kernel`, `registry` and `task`. `store` is private: nothing else builds the
+//! A watch has one of two roles (`Role`). The above is the watch for issues. One that receives pull
+//! requests is set up, confirmed and polled in the same way, with its records in a directory of
+//! their own: `fetch_prs` reads the open pull requests its query finds, the hub judges each, and
+//! `decide_pr` and `deliver_prs` put what fits on the person's 「レビュー」 list (an `others`
+//! record). It starts no task and writes nothing to GitHub.
+//!
+//! Names `infra`, `kernel`, `registry`, `task` and `others`. `store` is private: nothing else builds the
 //! paths under `watch/` or takes the locks there.
 
 mod add;
@@ -25,18 +31,24 @@ mod check;
 mod confirm;
 mod counts;
 mod decide;
+mod decide_pr;
+mod deliver_prs;
 mod edit;
 mod fetch;
+mod fetch_prs;
 mod github;
 mod items;
 mod list;
 mod model;
 mod poll;
+mod pr_candidates;
+mod pr_items;
 mod propose_query;
 mod record;
 mod remove;
 mod set_query;
 mod show;
+mod show_prs;
 mod start;
 mod stop;
 mod store;
@@ -47,17 +59,23 @@ pub use advance::*;
 pub use candidates::*;
 pub use confirm::*;
 pub use decide::*;
+pub use decide_pr::*;
+pub use deliver_prs::*;
 pub use edit::*;
 pub use fetch::*;
+pub use fetch_prs::*;
 pub use items::*;
 pub use list::*;
 pub use model::*;
 pub use poll::*;
+pub use pr_candidates::*;
+pub use pr_items::*;
 pub use propose_query::*;
 pub use record::*;
 pub use remove::*;
 pub use set_query::*;
 pub use show::*;
+pub use show_prs::*;
 pub use start::*;
 pub use stop::*;
 pub use store::Unreadable;

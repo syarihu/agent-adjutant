@@ -17,6 +17,7 @@ use super::list::list;
 use super::model::{
     Events, FileStat, LastSync, PrOpenState, Record, State, SyncFailure, TaskLink, derive,
 };
+use super::receive_prs::Arrival;
 use super::scope::{Scope, scope};
 use super::store;
 
@@ -116,7 +117,7 @@ pub(crate) fn sync_with(
         let id = store::id_of(&target.pr);
         let applied = read.and_then(|facts| {
             let files = files_of(root, gh, &target.pr, &facts, deadline);
-            apply(root, scope, now, target, facts, files, None)
+            apply(root, scope, now, target, facts, files, &Link::None)
         });
         match applied {
             Ok(true) => arrived.push(id),
@@ -125,7 +126,7 @@ pub(crate) fn sync_with(
         }
     }
 
-    let removed = remove_done(root, now);
+    let removed = remove_done(root, now, |_| true);
     let mut last = store::read_last_sync(root).unwrap_or_default();
     last.at = Some(stamp.clone());
     last.complete = failed.is_empty();
@@ -188,10 +189,17 @@ pub(super) fn files_of(
     Some(files)
 }
 
+/// Why a PR nobody requested of you is recorded.
+pub(super) enum Link<'a> {
+    None,
+    Task(&'a TaskLink),
+    Received(&'a Arrival),
+}
+
 /// Bring the record of `target` up to date with `facts`. `Ok(true)` when a request or a
 /// re-request arrived with it. A PR that is not recorded and was not asked of you (a team's
-/// request) is left out, unless it is read for a task: `task` links the record to it, and a later
-/// sync that passes none keeps the link the record already has.
+/// request) is left out, unless it is read for a task or a watch received it: `link` says so, and a
+/// later sync that passes none keeps what the record already has.
 pub(super) fn apply(
     root: &Path,
     scope: &Scope,
@@ -199,13 +207,13 @@ pub(super) fn apply(
     target: &Hit,
     facts: Facts,
     files: Option<Vec<FileStat>>,
-    task: Option<&TaskLink>,
+    link: &Link,
 ) -> Result<bool, String> {
     let stem = store::stem(&target.pr);
     let _lock = store::lock(root, &stem)?;
     // Loaded again under the lock: what the read-through wrote since the listing is kept.
     let prev = store::load(root, &target.pr)?;
-    if prev.is_none() && !facts.requested && task.is_none() {
+    if prev.is_none() && !facts.requested && matches!(link, Link::None) {
         return Ok(false);
     }
     let stamp = utc_stamp(now);
@@ -244,14 +252,23 @@ pub(super) fn apply(
             ai: None,
             pending_review_at: None,
             task: None,
+            received: None,
             first_seen_at: stamp.clone(),
             read_at: stamp.clone(),
             extra: Default::default(),
         },
     };
-    // A request to read the PR for another task moves the record to it.
-    if let Some(task) = task {
-        next.task = Some(task.clone());
+    match link {
+        Link::None => {}
+        // A request to read the PR for another task moves the record to it.
+        Link::Task(task) => next.task = Some((*task).clone()),
+        Link::Received(arrival) => {
+            arrival.apply_to(&mut next, &stamp);
+            // A task that was cancelled or is gone no longer shows the PR: the list does again.
+            if next.task.as_ref().is_some_and(|t| task_is_over(root, t)) {
+                next.task = None;
+            }
+        }
     }
     next.registered = scope.registered.contains(&target.pr.nwo());
     next.title = facts.title;
@@ -338,6 +355,17 @@ pub(super) fn apply(
         }
     }
 
+    // What waits to be looked at is news from when it began to, and again with each new head.
+    let waits = next.waits_to_be_looked_at();
+    let news = prev
+        .as_ref()
+        .is_none_or(|p| !p.waits_to_be_looked_at() || p.head_sha != next.head_sha);
+    if let Some(received) = next.received.as_mut()
+        && waits
+        && news
+    {
+        received.since = stamp.clone();
+    }
     next.done_at = (derive(&next).0 == State::Done).then(|| {
         prev.as_ref()
             .filter(|p| p.state == State::Done)
@@ -349,9 +377,20 @@ pub(super) fn apply(
     Ok(arrived)
 }
 
+/// Whether the task of `link` was cancelled or is definitely gone. One that cannot be read is not.
+fn task_is_over(root: &Path, link: &TaskLink) -> bool {
+    match crate::task::get(root, &link.board, &link.id) {
+        Ok(task) => task.status == crate::task::Status::Cancelled,
+        Err(_) => matches!(crate::task::exists(root, &link.board, &link.id), Ok(false)),
+    }
+}
+
 /// Remove the records that have been done for a day. Each is loaded again under its lock and
 /// checked again: it may have been written, or read by a sync, since the listing.
-fn remove_done(root: &Path, now: i64) -> Vec<String> {
+///
+/// `which` narrows it. A caller that has not searched for requests must leave out what a request can
+/// bring back: with the record go its read-through and the person's drafts.
+pub(super) fn remove_done(root: &Path, now: i64, which: fn(&Record) -> bool) -> Vec<String> {
     let cutoff = utc_stamp(now - DONE_KEPT_SECS);
     // A reader still open on it is kept: it is removed once the reader is closed. A sync or the PR
     // poll closes it when the PR is merged or closed, the resident when the task is finished (unless
@@ -363,6 +402,7 @@ fn remove_done(root: &Path, now: i64) -> Vec<String> {
             .as_ref()
             .is_some_and(|t| !matches!(crate::task::exists(root, &t.board, &t.id), Ok(false)));
         r.state == State::Done
+            && which(r)
             && !task_kept
             && r.done_at.as_deref().is_some_and(|at| at < cutoff.as_str())
             && !r.ai.as_ref().is_some_and(|ai| ai.reader_open())

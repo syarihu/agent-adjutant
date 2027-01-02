@@ -62,14 +62,16 @@ const PR_SEND_OFF_WHY = 'この PR はマージされたか、閉じられてい
    off while the PR is not live. The heading is drawn when its markup changes, so what it counts is passed in. */
 function prReviewHeadHtml(rec, read, hubView, asking = false, sendN = null) {
   const author = rec.author ? `@${rec.author}` : '（削除されたアカウント）';
-  const sub = [rec.repo, author, `+${Number(rec.additions) || 0} −${Number(rec.deletions) || 0}`, `${Number(rec.changedFiles) || 0} files`, `CI ${prCiWord(rec.ci)}`].join(' · ');
+  const marks = othersIsReceived(rec) ? othersStandingMarks(rec).map(([words]) => words) : [];
+  const sub = [rec.repo, author, ...marks, `+${Number(rec.additions) || 0} −${Number(rec.deletions) || 0}`, `${Number(rec.changedFiles) || 0} files`, `CI ${prCiWord(rec.ci)}`].join(' · ');
   const url = httpUrl(rec.url);
   const open = url ? `<a class="btn-m3-text tp-jump" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="GitHub で開く（新しいタブ）"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>GitHub で開く</a>` : '';
+  const take = othersCanTakeOver(rec) ? '<button type="button" class="btn-m3-text tp-jump" data-pr-take-over title="この PR の続きを、手元の worktree でできるように hub に頼む"><span class="material-symbols-outlined" aria-hidden="true">move_down</span>引き継ぐ…</button>' : '';
   const again = prHasRead(rec, read) && OTHERS_LIVE.includes(rec.state) && !othersOutOfReview(rec)
     ? `<button type="button" class="btn-m3-text tp-jump" data-pr-reread${prAskAttrs(hubView, asking)}><span class="material-symbols-outlined" aria-hidden="true">refresh</span>${esc(asking ? '依頼中…' : '読み直す')}</button>` : '';
   const send = prHasRead(rec, read) && sendN != null ? prSendBtnHtml('pending', sendN, OTHERS_LIVE.includes(rec.state) ? '' : PR_SEND_OFF_WHY) : '';
   const expand = '<button type="button" class="tool-btn" data-pr-expand aria-haspopup="dialog" title="拡大" aria-label="PR 全体を拡大して読む"><span class="material-symbols-outlined" aria-hidden="true">open_in_full</span></button>';
-  return `<div class="wk-head-main"><div class="wk-term-title">${esc(`#${rec.number} ${rec.title}`)}</div><div class="wk-term-sub">${esc(sub)}</div></div><span class="wk-head-acts">${open}${again}${send}${expand}</span>`;
+  return `<div class="wk-head-main"><div class="wk-term-title">${esc(`#${rec.number} ${rec.title}`)}</div><div class="wk-term-sub">${esc(sub)}</div></div><span class="wk-head-acts">${open}${take}${again}${send}${expand}</span>`;
 }
 
 /* ── the sections: `{ key, label, html }`, or null when there is nothing to say ── */

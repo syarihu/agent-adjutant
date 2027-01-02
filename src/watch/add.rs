@@ -5,6 +5,10 @@ use super::*;
 use crate::registry::Context;
 use serde_json::Value;
 
+/// A watch of pull requests starts no task, so it has no worktree to clean up.
+pub(super) const NO_CLEANUP: &str =
+    "a watch that receives pull requests starts no task, so there is nothing to clean up after";
+
 /// How long a condition may be.
 const CONDITION_CAP: usize = 4000;
 
@@ -115,8 +119,24 @@ fn not_watchable(ctx: &Context, repo: &str) -> String {
 }
 
 /// The repository as it is keyed, when this hub may watch it (see `watchable_repos`).
-pub(super) fn check_watchable(ctx: &Context, repo: &str) -> Result<String, String> {
-    let repo = normalize_repo(repo)?;
+///
+/// A watch of pull requests is for this hub's own repository only: a pull request is taken over
+/// into a worktree of this checkout, and one of an issue repository would be of other code.
+pub(super) fn check_watchable<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+) -> Result<String, String> {
+    let target = target.into();
+    let repo = normalize_repo(target.repo)?;
+    if target.role == Role::Prs {
+        if repo != ctx.repo.nwo.to_ascii_lowercase() {
+            return Err(format!(
+                "{repo} is not this hub's repository ({}): pull requests are received for it only",
+                ctx.repo.nwo
+            ));
+        }
+        return Ok(repo);
+    }
     if !watchable_repos(ctx).contains(&repo) {
         return Err(not_watchable(ctx, &repo));
     }
@@ -127,7 +147,10 @@ pub(super) fn check_watchable(ctx: &Context, repo: &str) -> Result<String, Strin
 pub(super) fn check_condition(condition: &str) -> Result<String, String> {
     let condition = condition.trim();
     if condition.is_empty() {
-        return Err("the condition is empty: say which issues may be picked up".to_string());
+        return Err(
+            "the condition is empty: say which issues or pull requests the watch is for"
+                .to_string(),
+        );
     }
     if condition.len() > CONDITION_CAP {
         return Err(format!(
@@ -139,9 +162,9 @@ pub(super) fn check_condition(condition: &str) -> Result<String, String> {
 
 /// Watch `repo` for this hub. It has no query and is not running: the hub makes a query from
 /// the condition, the person confirms it, and `start` runs it.
-pub fn add(
+pub fn add<'a>(
     ctx: &Context,
-    repo: &str,
+    target: impl Into<Target<'a>>,
     condition: &str,
     write_access_check: bool,
     cleanup_after_draft: bool,
@@ -151,11 +174,16 @@ pub fn add(
     if ctx.repo.hub.is_some() {
         return Err("a watch lives on the repository's own hub".to_string());
     }
-    let repo = check_watchable(ctx, repo)?;
+    let target = target.into();
+    let repo = check_watchable(ctx, target)?;
+    if target.role == Role::Prs && cleanup_after_draft {
+        return Err(NO_CLEANUP.to_string());
+    }
     let condition = check_condition(condition)?;
     let now = stamp();
     let watch = Watch {
         repo,
+        role: target.role,
         condition,
         query: None,
         proposed_query: None,

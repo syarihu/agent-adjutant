@@ -454,3 +454,42 @@ fn a_watch_is_read_with_its_issues_and_a_parent_task_hub_cannot_add_one() {
         );
     }
 }
+
+#[test]
+fn a_request_names_the_watch_of_pull_requests_by_its_role_and_an_unknown_role_is_refused() {
+    use serde_json::json;
+    let sandbox = crate::testing::Sandbox::empty();
+    let server = watch_board(&sandbox);
+    let add = |role: serde_json::Value| {
+        let body = json!({"repo": "acme/widget", "condition": "ready", "role": role});
+        send_json(&server, "POST", "/api/watches", body)
+    };
+    let (code, refused) = add(json!("pulls"));
+    assert_eq!(code, 400, "{refused}");
+    assert!(the_inbox(&server).is_empty());
+    let (code, added) = add(json!("prs"));
+    assert_eq!((code, &added["watch"]["role"]), (200, &json!("prs")));
+    // Absent, null and blank are the one for issues, which is not there yet.
+    let act = |body| send_json(&server, "POST", "/api/watches/acme/widget", body).0;
+    assert_eq!(act(json!({"action": "stop"})), 400);
+    assert_eq!(act(json!({"action": "stop", "role": "prs"})), 200);
+    assert_eq!(add(json!("")).0, 200);
+
+    let read = |role: Option<&str>| {
+        let mut req = request("GET", "/api/watches/acme/widget", &TOKEN_HEADER);
+        req.query = role
+            .map(|role| ("role".to_string(), role.to_string()))
+            .into_iter()
+            .collect();
+        let (_, _, text) = answered(&server, &req);
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    assert_eq!(read(None)["role"], "issues");
+    let prs = read(Some("prs"));
+    assert_eq!(prs["role"], "prs");
+    assert_eq!(
+        prs["items"],
+        json!({"received": [], "waiting": [], "skipped": []})
+    );
+    assert!(read(Some("nope"))["error"].is_string());
+}
