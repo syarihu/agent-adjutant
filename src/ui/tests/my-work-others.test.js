@@ -696,6 +696,20 @@ test('where the requests are off a received PR that is also requested is listed 
   assert.ok(!vm.runInContext('othersIsReceived(rec)', c));
 });
 
+test('each head of a received PR is told once, also while an earlier one is on its way', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'my-work-others-view.js'), 'utf8');
+  const sent = [], release = [];
+  const c = vm.createContext({ others: { looking: new Set() }, note() {}, refreshOthers: async () => {},
+    boardApi: (_, __, o) => { sent.push(JSON.parse(o.body).sha); return new Promise(r => release.push(r)); } });
+  vm.runInContext(src.match(/^async function othersLook[\s\S]*?^}/m)[0], c);
+  const look = sha => { c.rec = { id: 'a/x#1', headSha: sha, received: { waiting: true } }; return vm.runInContext('othersLook(rec)', c); };
+  const all = [look('h1'), look('h1'), look('h2')];
+  assert.deepStrictEqual(sent, ['h1', 'h2']);
+  release.forEach(r => r({}));
+  await Promise.all(all);
+  assert.strictEqual(c.others.looking.size, 0);
+});
+
 test('a read-through of a received PR adds nothing to the count of what is new', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'my-work-others-view.js'), 'utf8');
   const count = src.match(/^const othersNewCount = [\s\S]*?^};/m)[0];

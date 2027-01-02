@@ -48,7 +48,7 @@ pub fn pr_candidates(
     let (records, _) = store::list_prs(root, slug, &repo)?;
     let mut candidates: Vec<PrCandidate> = records
         .into_iter()
-        .filter(|r| is_found(poll.as_ref(), watch.generation, r.number))
+        .filter(|r| is_current(poll.as_ref(), watch.generation, r))
         .filter(|r| r.is_candidate(watch.generation, watch.write_access_check))
         .filter_map(|r| {
             Some(PrCandidate {
@@ -68,6 +68,22 @@ pub fn pr_candidates(
         generation: watch.generation,
         candidates,
         total,
+    })
+}
+
+/// Whether the record is at least as new as the pull request the last search found. One that was not
+/// read again yet (the pass had read enough) holds a text that may be out of date. One that is newer
+/// was read by a pass that is still going on, which publishes its search at the end.
+pub(super) fn is_current(poll: Option<&Poll>, generation: u64, record: &PrRecord) -> bool {
+    poll.is_some_and(|p| {
+        p.generation == generation
+            && p.found.iter().any(|found| {
+                found.number == record.number
+                    && record
+                        .updated_at
+                        .as_deref()
+                        .is_some_and(|at| at >= found.updated_at.as_str())
+            })
     })
 }
 

@@ -618,6 +618,116 @@ fn a_delivery_removes_no_review_request_however_long_it_has_been_done() {
 }
 
 #[test]
+fn a_review_and_the_commit_after_it_may_both_come_between_two_passes() {
+    let (_sandbox, ctx) = hub_plain();
+    receiving(&ctx, false);
+    let hub = Hub::new();
+    hub.open(7);
+    // Reviewed before they were told of it: that review says nothing of what comes later.
+    hub.change(7, |pr| pr.reviewed = Some("sha-0"));
+    fetch(&ctx, &hub).unwrap();
+    decide(&ctx, &hub, 7, &Verdict::Take).unwrap();
+    hub.change(7, |pr| pr.sha = "sha-2".to_string());
+    assert!(deliver(&ctx, &hub).waiting.is_empty());
+    hub.change(7, |pr| {
+        pr.reviewed = Some("sha-3");
+        pr.sha = "sha-4".to_string();
+    });
+    assert_eq!(deliver(&ctx, &hub).waiting, [7]);
+    assert!(deliver(&ctx, &hub).waiting.is_empty());
+}
+
+#[test]
+fn a_text_that_was_not_read_again_yet_is_neither_offered_nor_decided_on() {
+    let (_sandbox, ctx) = hub_plain();
+    receiving(&ctx, false);
+    let hub = Hub::new();
+    hub.open(99);
+    fetch(&ctx, &hub).unwrap();
+    let old = waiting(&ctx)[0].clone();
+    // The next pass reads as many as it may before it reaches this one, which has changed.
+    for number in 1..=JUDGE_PER_PASS as u64 {
+        hub.open(number);
+    }
+    hub.change(99, |pr| pr.body = "Another text".to_string());
+    assert_eq!(fetch(&ctx, &hub).unwrap().deferred, 1);
+    assert!(waiting(&ctx).iter().all(|c| c.number != 99));
+    let gh = |a: &[&str], i: Option<&[u8]>, d| hub.run(a, i, d);
+    let late = decide_pr_with(
+        &ctx,
+        REPO,
+        99,
+        &old.updated_at,
+        old.generation,
+        &Verdict::Take,
+        &gh,
+    );
+    assert!(late.is_err());
+    fetch(&ctx, &hub).unwrap();
+    assert!(waiting(&ctx).iter().any(|c| c.number == 99));
+
+    // While a pass goes on, a record it has read is newer than the last search: it is still offered,
+    // and decided on, under the time its text was read at.
+    store::update_poll(&ctx, Target::prs(REPO), |poll| {
+        for found in &mut poll.found {
+            found.updated_at = "2026-09-30T00:00:00Z".to_string();
+        }
+    })
+    .unwrap();
+    assert!(waiting(&ctx).iter().any(|c| c.number == 99));
+    decide(&ctx, &hub, 99, &Verdict::Take).unwrap();
+}
+
+#[test]
+fn a_take_that_was_not_delivered_waits_and_survives_a_search_that_was_cut_short() {
+    let (_sandbox, ctx) = hub_plain();
+    receiving(&ctx, false);
+    let hub = Hub::new();
+    hub.open(7);
+    fetch(&ctx, &hub).unwrap();
+    store::with_pr(&ctx, REPO, 7, |old| {
+        let mut record = old.unwrap();
+        record.decision = Decision::Take { at: stamp() };
+        Ok(Some(record))
+    })
+    .unwrap();
+    let items = || pr_items(&ctx.state, &ctx.repo.slug, REPO).unwrap();
+    assert!(items().received.is_empty());
+    assert_eq!(items().waiting[0].state, WaitingState::Taken);
+    let found = |truncated| {
+        store::update_poll(&ctx, Target::prs(REPO), |poll| {
+            poll.found.clear();
+            poll.truncated = truncated;
+        })
+        .unwrap();
+    };
+    found(false);
+    assert!(deliver(&ctx, &hub).waiting.is_empty());
+    found(true);
+    assert_eq!(deliver(&ctx, &hub).waiting, [7]);
+    // Delivered stays delivered when the person's list has let the record go.
+    let record = store::load_pr(&ctx.state, &ctx.repo.slug, REPO, 7).unwrap();
+    assert!(record.unwrap().delivered);
+}
+
+#[test]
+fn an_ended_one_is_read_again_while_its_reader_is_open() {
+    let (_sandbox, ctx) = hub_plain();
+    receiving(&ctx, false);
+    let hub = Hub::new();
+    received(&ctx, &hub, 7);
+    remove(&ctx, Target::prs(REPO)).unwrap();
+    let file = ctx.state.join("others/acme~widget~7.json");
+    let mut read: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    read["ai"] = json!({"status": "ready", "sessionId": "s", "pid": 1});
+    std::fs::write(&file, read.to_string()).unwrap();
+    hub.change(7, |pr| pr.state = "MERGED");
+    assert_eq!(deliver(&ctx, &hub).ended, [7]);
+    // Closing the reader failed: the next pass names it again.
+    assert_eq!(deliver(&ctx, &hub).ended, [7]);
+}
+
+#[test]
 fn a_broken_poll_record_of_a_stopped_watch_does_not_stop_what_was_received() {
     let (_sandbox, ctx) = hub_plain();
     receiving(&ctx, false);
@@ -764,7 +874,25 @@ fn a_judgement_is_of_the_text_and_survives_what_does_not_change_it() {
     assert!(waiting(&ctx).is_empty());
     // Another title is another text: judged again, and the old answer is refused.
     hub.change(7, |pr| pr.title = "Another".to_string());
+    // What another version keeps in the nested records stays as well.
+    store::with_pr(&ctx, REPO, 7, |old| {
+        let mut record = old.unwrap();
+        record.standing.extra.insert("later".into(), json!(1));
+        record
+            .text
+            .as_mut()
+            .unwrap()
+            .extra
+            .insert("later".into(), json!(2));
+        Ok(Some(record))
+    })
+    .unwrap();
     fetch(&ctx, &hub).unwrap();
+    let kept = store::load_pr(&ctx.state, &ctx.repo.slug, REPO, 7)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.standing.extra["later"], 1);
+    assert_eq!(kept.text.unwrap().extra["later"], 2);
     assert_eq!(waiting(&ctx)[0].pr.title, "Another");
     assert!(say(&listed.updated_at, &Verdict::Take).is_err());
     assert!(decide_pr_with(&ctx, REPO, 99, "t", 1, &Verdict::Take, &gh).is_err());

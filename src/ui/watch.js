@@ -276,7 +276,7 @@ const watchItemKey = x => `${x.extra}:${x.number}`;
 const watchItemOpenNow = x => watchUi.item && watchItemKey(x) === `${watchUi.item.extra}:${watchUi.item.number}`;
 /* What the pill of such an item says: [label, tone, icon]. */
 const watchItemPill = x => (x.extra === 'skipped' ? watchReasonOf(x) : x.extra === 'received' ? ['レビューで開く', 'pill-blue', 'rate_review']
-  : [...watchWaitingOf(x), x.state === 'taken' || x.state === 'starting' ? 'hourglass_top' : 'help']);
+  : watchItemIsPr(x) && x.state === 'taken' ? ['受け取り待ち', 'pill-blue', 'hourglass_top'] : [...watchWaitingOf(x), x.state === 'taken' || x.state === 'starting' ? 'hourglass_top' : 'help']);
 /* Whether pressing it does something: a left one opens its panel, a received pull request the reading screen. */
 const watchItemPresses = x => x.extra === 'skipped' || x.extra === 'received';
 const watchWhen = x => (x.extra === 'received' ? `${ago(x.at)}に受け取り` : x.extra === 'skipped' ? `${ago(x.at)}に判定` : `${ago(x.at)}に確認`);

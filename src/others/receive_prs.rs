@@ -38,6 +38,7 @@ impl Arrival {
             since: stamp.to_string(),
             looked_sha: None,
             told_sha: None,
+            told_review: None,
             set_aside: false,
             standing: Standing::default(),
             waiting: false,
@@ -75,12 +76,15 @@ pub enum Came {
     Failed(String),
 }
 
-/// The PRs of `nwo` that the watch of hub `slug` received and that are still open, as the
-/// arrivals that only bring them up to date.
+/// The PRs of `nwo` that the watch of hub `slug` received and that are still open (or have a reader
+/// left to close), as the arrivals that only bring them up to date.
 pub fn received_open(root: &Path, slug: &str, nwo: &str) -> Vec<Arrival> {
     store::list(root)
         .into_iter()
-        .filter(|r| r.state != State::Done && r.repo.eq_ignore_ascii_case(nwo))
+        // One that ended is read again only while a reader is open on it, as a sync does: closing it may
+        // have failed, and `Ended` is what has it tried again.
+        .filter(|r| r.state != State::Done || r.ai.as_ref().is_some_and(|ai| ai.reader_open()))
+        .filter(|r| r.repo.eq_ignore_ascii_case(nwo))
         .filter_map(|r| {
             let received = r.received.filter(|received| received.board == slug)?;
             Some(Arrival {
@@ -110,11 +114,13 @@ fn note_told(root: &Path, pr: &PrRef) -> Result<bool, String> {
         store::load(root, pr)?.ok_or_else(|| format!("{} was not saved", store::id_of(pr)))?;
     let tell = record.is_to_be_told();
     let head = record.head_sha.clone();
+    let review = record.my_review.as_ref().map(|m| m.commit.clone());
     if (tell || record.has_seen(&head))
         && let Some(received) = record.received.as_mut()
-        && received.told_sha.as_deref() != Some(head.as_str())
+        && (received.told_sha.as_deref(), &received.told_review) != (Some(head.as_str()), &review)
     {
         received.told_sha = Some(head);
+        received.told_review = review;
         store::save(root, &mut record)?;
     }
     Ok(tell)

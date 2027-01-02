@@ -64,6 +64,7 @@ pub(crate) fn decide_pr_with(
     if store::load_pr(&ctx.state, &ctx.repo.slug, &repo, number)?.is_none() {
         return Err(format!("#{number} has not been fetched"));
     }
+    let poll = store::load_poll(&ctx.state, &ctx.repo.slug, Target::prs(&repo))?;
     store::with_pr(ctx, &repo, number, |old| {
         let mut record = old.ok_or_else(|| format!("#{number} has not been fetched"))?;
         if record.check != Check::Passed {
@@ -77,6 +78,11 @@ pub(crate) fn decide_pr_with(
         if record.text_at.as_deref() != Some(updated_at) {
             return Err(format!(
                 "the text of #{number} is not the one given: list the candidates again"
+            ));
+        }
+        if !super::pr_candidates::is_current(poll.as_ref(), generation, &record) {
+            return Err(format!(
+                "#{number} has changed since it was read, or is not found any more: wait for the next fetch"
             ));
         }
         if record.is_taken(generation) {

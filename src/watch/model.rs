@@ -475,6 +475,10 @@ pub struct PrRecord {
     /// Whether write access was required when it was checked.
     #[serde(default)]
     pub write_checked: bool,
+    /// It was put on the person's list after it was taken, or had ended by then. Kept here because
+    /// that list forgets a pull request a day after it ended.
+    #[serde(default)]
+    pub delivered: bool,
     /// Keys this binary does not know, kept like `Watch.extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,

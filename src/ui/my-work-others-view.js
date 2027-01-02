@@ -15,7 +15,7 @@ const others = {
   syncError: null,    // why the last sync this page started could not be done
   sig: '',            // what the list was last drawn from
   asking: new Set(),  // ids whose AI 下読み this page asked for and the answer is not back
-  looking: new Set(), // ids whose being looked at this page is telling the server
+  looking: new Set(), // the heads (`<id>@<sha>`) whose being looked at this page is telling the server
   closing: new Set(), // ids whose reader this page is closing and the answer is not back
   starting: false,    // the code-review hub's start this page asked for is out
   stopping: false,    // the code-review hub's stop this page asked for is out
@@ -181,14 +181,15 @@ function othersSelect(rec) {
 /* Tell the server which head of a received PR the person has in front of them. A failure is said, and the PR goes on waiting. */
 async function othersLook(rec) {
   // One that is also requested is looked at all the same: the request may go away, and it was seen.
-  if (!rec?.received?.waiting || others.looking.has(rec.id)) return;
-  others.looking.add(rec.id);
+  const head = `${rec?.id}@${rec?.headSha}`;
+  if (!rec?.received?.waiting || others.looking.has(head)) return;
+  others.looking.add(head);
   try {
     await boardApi('', '/api/others/looked', { method: 'POST', body: JSON.stringify({ id: rec.id, sha: rec.headSha }) });
   } catch (e) {
     note('受け取った PR', true, `見たことを記録できませんでした: ${e.message}`);
   } finally {
-    others.looking.delete(rec.id);
+    others.looking.delete(head);
   }
   await refreshOthers(true);
 }
@@ -203,6 +204,8 @@ function othersOpenReceived(id) {
 /* 「引き継ぐ」: the request dialog, on the hub that received the PR, with what to ask for. Nothing is sent until the person sends it. */
 function othersTakeOver(rec) {
   if (!rec || !othersCanTakeOver(rec)) return;
+  // Only the hub that received it: the dialog would open on another board when that one is gone.
+  if (!boards.some(b => b.slug === rec.received.board && !b.finished)) return note('引き継ぐ', true, 'この PR を受け取った hub のボードがないため、引き継ぎを頼めません');
   openRequestDialog({ slug: rec.received.board, text: othersTakeOverText(rec) });
 }
 

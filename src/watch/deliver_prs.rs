@@ -60,6 +60,8 @@ pub(crate) fn deliver_prs_with(
         .map(|arrival| (arrival.pr.number, arrival))
         .collect();
     let mut out = Delivered::default();
+    // The taken ones whose record does not say yet that they were delivered.
+    let mut undelivered: Vec<u64> = Vec::new();
     // A watch that cannot be read stops nothing that was received already: it is said, and nothing
     // new is delivered from it.
     let _lock = match store::load_watch(state, slug, target) {
@@ -81,6 +83,11 @@ pub(crate) fn deliver_prs_with(
                 store::list_prs(state, slug, &repo).unwrap_or_else(|e| (Vec::new(), vec![e]));
             out.errors.extend(errors);
             add_taken(&mut arrivals, slug, &repo, &watch, poll.as_ref(), &records);
+            undelivered = records
+                .iter()
+                .filter(|r| r.is_taken(watch.generation) && !r.delivered)
+                .map(|r| r.number)
+                .collect();
             Some(lock)
         }
     };
@@ -94,6 +101,12 @@ pub(crate) fn deliver_prs_with(
         };
     for (arrival, came) in arrivals.iter().zip(came) {
         let number = arrival.pr.number;
+        if undelivered.contains(&number)
+            && !matches!(came, Came::Failed(_))
+            && let Err(e) = note_delivered(ctx, &repo, number)
+        {
+            out.errors.push(e);
+        }
         match came {
             Came::Waits => out.waiting.push(number),
             Came::Same => {}
@@ -102,6 +115,18 @@ pub(crate) fn deliver_prs_with(
         }
     }
     Ok(DeliverOutcome::Ran(out))
+}
+
+fn note_delivered(ctx: &Context, repo: &str, number: u64) -> Result<(), String> {
+    store::with_pr(ctx, repo, number, |old| {
+        Ok(old
+            .filter(|record| matches!(record.decision, Decision::Take { .. }))
+            .map(|record| PrRecord {
+                delivered: true,
+                ..record
+            }))
+    })
+    .map(|_| ())
 }
 
 /// Add what the watch says: the pull requests it took that the last search found, and for the ones
@@ -142,9 +167,11 @@ fn add_taken(
             .filter(|r| r.is_taken(watch.generation))
             .map(|r| r.standing.clone());
     }
-    let taken = records
-        .iter()
-        .filter(|r| r.is_taken(watch.generation) && is_found(poll, watch.generation, r.number));
+    // One that is missing from a whole search is gone; from one that was cut short it may not be.
+    let cut_short = poll.is_some_and(|p| p.generation == watch.generation && p.truncated);
+    let taken = records.iter().filter(|r| {
+        r.is_taken(watch.generation) && (cut_short || is_found(poll, watch.generation, r.number))
+    });
     for record in taken {
         arrivals.entry(record.number).or_insert_with(|| Arrival {
             pr: pr_ref_of(repo, record.number),

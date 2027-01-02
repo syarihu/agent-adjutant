@@ -271,7 +271,15 @@ function todoSetHtml(slot, el, html) {
 const todoCtxOf = g => ({ ...questionCtxFor(g), key: gateKey(g) });
 
 /* Why the list cannot be trusted to be whole, as a line: a read that failed is not an empty list. */
-const todoStatus = () => todoNotes({ workDoc: work.doc, workError: work.error });
+function todoStatus() {
+  const st = todoNotes({ workDoc: work.doc, workError: work.error });
+  // The received PRs come from the review records: when those could not be read, nothing waiting is not known.
+  if (others.error) {
+    st.notes.push(`受け取った PR の最新を読めませんでした: ${others.error}`);
+    st.emptyOk = false;
+  }
+  return st;
+}
 const todoNotesHtml = notes => notes.map(n => `<p class="todo-hint todo-note">${esc(n)}</p>`).join('');
 
 /* `withAnswered` adds 回答済み at the bottom: the view has it, the popover does not. */
@@ -279,8 +287,6 @@ function todoListOf(items, sel, withAnswered = false) {
   // Nothing has been read yet, or the read failed: not the same as nothing waiting.
   const st = todoStatus();
   if (st.blocked) return todoNotesHtml([st.blocked]);
-  // The received PRs come from the review records: a list without them is not whole when those could not be read.
-  if (others.error) st.notes.push(`受け取った PR の最新を読めませんでした: ${others.error}`);
   const now = Date.now() / 1000;
   return todoNotesHtml(st.notes)
     + todoListHtml(items, { gateOf: todoGateOf, errorOf: todoBoardError, goneOf: todoGoneOf, busyOf: key => workAsk.busy.has(key), unseenOf: todoUnseenOf, sel, now, emptyOk: st.emptyOk })

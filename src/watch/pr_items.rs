@@ -47,7 +47,8 @@ pub fn pr_items(root: &Path, slug: &str, repo: &str) -> Result<PrItems, String> 
         {
             continue;
         }
-        let waits = record.is_candidate(watch.generation, watch.write_access_check);
+        let waits = record.is_candidate(watch.generation, watch.write_access_check)
+            && super::pr_candidates::is_current(poll.as_ref(), watch.generation, &record);
         let (number, url) = (record.number, record.url);
         let title = record.text.map(|text| text.title);
         let skipped = |kind, reason, detail, title, at| SkippedItem {
@@ -72,6 +73,14 @@ pub fn pr_items(root: &Path, slug: &str, repo: &str) -> Result<PrItems, String> 
                     .skipped
                     .push(skipped(SkippedKind::Skip, reason, None, title, at))
             }
+            // Taken, and not on the person's list yet: a pass that could not reach GitHub tries again.
+            (_, Decision::Take { at }) if !record.delivered => items.waiting.push(WaitingItem {
+                number,
+                url,
+                state: WaitingState::Taken,
+                title,
+                at,
+            }),
             (_, Decision::Take { at }) => items.received.push(ReceivedItem {
                 number,
                 url,
@@ -85,7 +94,8 @@ pub fn pr_items(root: &Path, slug: &str, repo: &str) -> Result<PrItems, String> 
                 title,
                 at: record.checked_at,
             }),
-            // Checked without the write access check that is asked for now: the next pass checks it.
+            // Checked without the write access check that is asked for now, or of an older text: the
+            // next pass checks it.
             _ => items.waiting.push(WaitingItem {
                 number,
                 url,

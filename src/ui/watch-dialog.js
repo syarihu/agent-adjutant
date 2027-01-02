@@ -106,6 +106,7 @@ function watchFormRender() {
   if (v.writeForced) { write.checked = true; write.disabled = true; } else write.disabled = false;
   watchField(layer, 'write-note').textContent = v.writeNote;
   watchField(layer, 'condition-note').textContent = v.conditionNote;
+  for (const r of layer.querySelectorAll('[data-wf="role"]')) r.disabled = watchForm.busy || !!w;
   const running = w?.state === 'running';
   const set = (name, fn) => { const b = layer.querySelector(`[data-wf-act="${name}"]`); if (b) fn(b); };
   set('stop', b => { b.hidden = !running; });
@@ -176,7 +177,8 @@ function watchFormRepos(layer) {
 
 /* Another role was chosen while adding: its words, its repositories, and its condition to start from unless the person wrote one. */
 function watchFormRole(layer, role) {
-  if (watchForm.watch || !Object.hasOwn(WATCH_ROLES, role) || role === watchForm.role) return;
+  // Not while the save is out: it was sent with the role the form had then.
+  if (watchForm.busy || watchForm.watch || !Object.hasOwn(WATCH_ROLES, role) || role === watchForm.role) return;
   watchForm.role = role;
   const words = WATCH_FORM_WORDS[role];
   const condition = watchField(layer, 'condition');
@@ -276,8 +278,6 @@ async function watchFormCommit(start) {
   if (!existing && last?.watch) {
     watchField(layer, 'repo').disabled = true;
     layer.querySelector('.qd-title').textContent = '見張りを編集';
-    // What it is for is settled with the save.
-    for (const r of layer.querySelectorAll('[data-wf="role"]')) r.disabled = true;
     watchSelect(at.slug, watchKeyOf(last.watch));
   }
   await watchPoll(true);

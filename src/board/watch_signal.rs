@@ -81,8 +81,10 @@ pub enum Signal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Plan {
     Nothing,
-    /// Something new, but a message about the repository is in the inbox: it covers this.
-    Hold,
+    /// Something new, but a message about the repository is in the inbox: it covers this. Holds what
+    /// stays told, without the candidates that are gone: the hub may read the message while one is
+    /// away for a pass, and must be told of it when it is back.
+    Hold(Vec<Signalled>),
     /// Nothing new, but a candidate the hub was told about is gone: forget it, so that one that
     /// comes back is told about again.
     Forget(Vec<Signalled>),
@@ -93,14 +95,18 @@ pub(crate) enum Plan {
 /// message of this kind for the repository is in the inbox unacked. A candidate is new when no
 /// (number, time, generation) the same was told: a changed issue is a new one.
 pub(crate) fn plan(current: &[Signalled], told: &[Signalled], pending: bool) -> Plan {
-    if current.iter().any(|c| !told.contains(c)) {
-        return if pending { Plan::Hold } else { Plan::Post };
-    }
     let kept: Vec<Signalled> = told
         .iter()
         .filter(|t| current.contains(t))
         .cloned()
         .collect();
+    if current.iter().any(|c| !told.contains(c)) {
+        return if pending {
+            Plan::Hold(kept)
+        } else {
+            Plan::Post
+        };
+    }
     if kept.len() == told.len() {
         Plan::Nothing
     } else {
@@ -236,7 +242,12 @@ pub fn signal_candidates<'a>(
     let pending = is_pending(&mail::pending(&ctx.state, slug).messages, &repo, ask, None);
     match plan(&current, &told, pending) {
         Plan::Nothing => Ok(Signal::Nothing),
-        Plan::Hold => Ok(Signal::AlreadyAsked),
+        Plan::Hold(kept) => {
+            if kept.len() != told.len() {
+                watch::record_signalled(ctx, target, kept)?;
+            }
+            Ok(Signal::AlreadyAsked)
+        }
         Plan::Forget(kept) => {
             watch::record_signalled(ctx, target, kept)?;
             Ok(Signal::Nothing)
@@ -304,8 +315,10 @@ mod tests {
         );
         assert_eq!(
             plan(&[stamp(1, "t"), stamp(2, "t")], &told, true),
-            Plan::Hold
+            Plan::Hold(vec![stamp(1, "t")])
         );
+        // One that is away while the message waits is told of again when it is back.
+        assert_eq!(plan(&[stamp(2, "t")], &told, true), Plan::Hold(vec![]));
         assert_eq!(plan(&[stamp(1, "t")], &[], false), Plan::Post);
         // A changed issue is a new one, and so is one of another generation.
         assert_eq!(plan(&[stamp(1, "later")], &told, false), Plan::Post);

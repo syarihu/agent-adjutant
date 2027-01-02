@@ -30,10 +30,12 @@ pub fn mark_looked(root: &Path, pr: &PrRef, sha: &str) -> Result<Record, LookErr
         .map_err(LookError::Failed)?
         .ok_or(LookError::NotReceived)?;
     let head = record.head_sha.clone();
+    let review = record.my_review.as_ref().map(|m| m.commit.clone());
     let received = record.received.as_mut().ok_or(LookError::NotReceived)?;
     if sha == head && received.looked_sha.as_deref() != Some(sha) {
         received.looked_sha = Some(head.clone());
         received.told_sha = Some(head);
+        received.told_review = review;
         store::save(root, &mut record).map_err(LookError::Failed)?;
     }
     Ok(record)

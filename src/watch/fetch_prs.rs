@@ -94,6 +94,8 @@ fn run(ctx: &Context, repo: &str, gh: Gh) -> Result<FetchedPrs, String> {
         failed: 0,
         dropped: 0,
     };
+    // What was asked of GitHub, which a result that was dropped after it does not give back.
+    let mut reads = 0;
     let mut writers: HashMap<String, Result<bool, String>> = HashMap::new();
     // As in `fetch`: the ones whose last read failed go last, so they cannot use up the budget.
     let mut order: Vec<&super::github::Found> = search.found.iter().collect();
@@ -140,6 +142,7 @@ fn run(ctx: &Context, repo: &str, gh: Gh) -> Result<FetchedPrs, String> {
             text,
             standing,
             write_checked: required,
+            delivered: false,
             extra: Default::default(),
         };
         let record = if is_own {
@@ -155,10 +158,11 @@ fn run(ctx: &Context, repo: &str, gh: Gh) -> Result<FetchedPrs, String> {
                 Standing::default(),
             )
         } else {
-            if out.judged >= JUDGE_PER_PASS {
+            if reads >= JUDGE_PER_PASS {
                 out.deferred += 1;
                 continue;
             }
+            reads += 1;
             out.judged += 1;
             match super::github::read_pr(gh, repo, found.number) {
                 Err(_) => {
@@ -335,7 +339,11 @@ fn save(
                 record.decision = old.decision;
                 record.text_at = old.text_at;
                 record.text = old.text;
+            } else if let (Some(text), Some(old)) = (record.text.as_mut(), old.text) {
+                text.extra = old.extra;
             }
+            // What another version keeps of the record, and of whose it is, stays.
+            record.standing.extra = old.standing.extra;
             record.extra = old.extra;
         }
         saved = if record.check == Check::Passed {

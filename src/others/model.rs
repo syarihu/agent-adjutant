@@ -126,6 +126,9 @@ pub struct Received {
     /// notification is due, whoever stored the newer head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told_sha: Option<String>,
+    /// The commit their review was on then: one on another since means that they have been there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_review: Option<String>,
     /// The watch's search no longer finds it although it is open (it was turned back into a
     /// draft, say), or the hub judged under a newer condition that it does not fit. It stays on
     /// the list and waits for nobody.
@@ -183,11 +186,22 @@ impl Record {
 
     /// Whether the person is to be told that it waits: for the first time, or because of a commit
     /// that came after they had seen what they were told of. Commits that land while it still
-    /// waits are not told one by one.
+    /// waits are not told one by one. A review made since they were told counts whatever commit it was
+    /// on: it, and the commit after it, may both have come between two reads.
     pub(super) fn is_to_be_told(&self) -> bool {
-        let told = self.received.as_ref().and_then(|r| r.told_sha.as_deref());
-        self.waits_to_be_looked_at()
-            && told.is_none_or(|told| told != self.head_sha && self.has_seen(told))
+        let Some(received) = self
+            .received
+            .as_ref()
+            .filter(|_| self.waits_to_be_looked_at())
+        else {
+            return false;
+        };
+        let review = self.my_review.as_ref().map(|m| &m.commit);
+        received.told_sha.as_deref().is_none_or(|told| {
+            told != self.head_sha
+                && (self.has_seen(told)
+                    || (review.is_some() && review != received.told_review.as_ref()))
+        })
     }
 
     /// Whether the record is in the 「レビュー」 list: a PR that was asked of you, or a task's PR

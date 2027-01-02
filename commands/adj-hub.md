@@ -3352,6 +3352,8 @@ read-through, no checkout, no comment, label or assignment. Every command about 
 it a command is about the watch for issues, so never leave it out here.
 
 - **`pr-query`**: the steps of `query` above, with `--role prs` on `show`, `propose-query` and `confirm`.
+  What is said there about assignees is for issues only: a pull request that is assigned is received like any
+  other, so keep `assignee:` or `no:assignee` when the condition asks for it, and add neither when it does not.
   The fetch pins the repository and `is:pr is:open` itself. Put what search can say in the query:
   `draft:false` for "not a draft" (a pull request turned back into a draft then leaves the TODO by itself),
   `author:`, `base:`, `head:`, `label:`, `review:`. Never `repo:`, `org:`, `user:`, `owner:`, `is:issue` or `type:issue`.
