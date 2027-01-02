@@ -184,6 +184,20 @@ pub(crate) mod testing {
         );
     }
 
+    /// `git` started in `dir`, for a test that needs the command itself (its environment, its
+    /// exit status) rather than `crate::infra::git::git`.
+    ///
+    /// Without the variables that name a repository: a test holding a `Sandbox` may have
+    /// `GIT_DIR` set for the whole process, and a test without one does not wait for it.
+    pub fn git_command(dir: &std::path::Path) -> std::process::Command {
+        let mut command = std::process::Command::new("git");
+        for name in crate::infra::git::REPOSITORY_LOCATION_ENV {
+            command.env_remove(name);
+        }
+        command.current_dir(dir);
+        command
+    }
+
     /// A variable set for as long as this lives, and removed after.
     ///
     /// Borrows the `Sandbox` for as long as it lives, so that it is only ever set while the

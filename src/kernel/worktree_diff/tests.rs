@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -9,9 +8,8 @@ fn deadline() -> Instant {
 }
 
 fn git_run(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = crate::testing::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")
@@ -44,6 +42,24 @@ fn write_file(dir: &Path, rel: &str, content: &[u8]) {
         std::fs::create_dir_all(parent).unwrap();
     }
     std::fs::write(p, content).unwrap();
+}
+
+/// The other tests here hold no `Sandbox`, so they can run while a test that does has one of
+/// these set.
+#[test]
+fn a_repository_location_variable_set_by_another_test_does_not_reach_these_repositories() {
+    let sandbox = crate::testing::Sandbox::empty();
+    let other = tempfile::tempdir().unwrap();
+    for name in crate::infra::git::REPOSITORY_LOCATION_ENV {
+        let _var = crate::testing::EnvVar::set(&sandbox, name, other.path().join("gone"));
+        let dir = init_repo();
+        write_file(dir.path(), "a.txt", b"one\n");
+        let sum = worktree_diff_summary(dir.path(), Some("main"), deadline())
+            .unwrap()
+            .unwrap();
+        let paths: Vec<_> = sum.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt"], "{name}");
+    }
 }
 
 #[test]
@@ -392,9 +408,8 @@ fn merge_conflict_and_removed_worktree() {
     write_file(dir.path(), "c.txt", b"main\n");
     git_run(dir.path(), &["commit", "-am", "main c"]);
 
-    let out = Command::new("git")
+    let out = crate::testing::git_command(dir.path())
         .args(["merge", "other"])
-        .current_dir(dir.path())
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")
