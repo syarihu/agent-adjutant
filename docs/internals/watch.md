@@ -60,7 +60,7 @@ A person confirms what runs: the hub files a query with `propose_query` (refused
 generation moved on since the hub read it), and `confirm` puts exactly that query to work (refused when the generation it was shown under differs), optionally
 starting the watch in the same step; `edit` of the condition and `set_query` clear the proposal.
 `Watch::state()` derives `running`, `stopped` or `pending` (no query yet). `fetch` writes `poll.json`
-(what the last search found, the repository's visibility, the last error) and judges at most
+(what the last search found, the repository's visibility, the last error) and reads at most
 `JUDGE_PER_PASS` issues per pass, new and changed ones before those whose last read failed, and
 stops judging when the watch is stopped or changed meanwhile.
 

@@ -145,6 +145,8 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
         dropped: 0,
         candidates: Vec::new(),
     };
+    // What was read from GitHub, which an issue that is dropped after it does not give back.
+    let mut reads = 0;
     // One lookup per login on a pass, whatever the issue.
     let mut writers: HashMap<String, Result<bool, String>> = HashMap::new();
     // Issues never judged, or changed since, go before the ones whose last read failed: those are
@@ -192,10 +194,11 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
             out.unchanged += 1;
             continue;
         }
-        if out.judged >= JUDGE_PER_PASS {
+        if reads >= JUDGE_PER_PASS {
             out.deferred += 1;
             continue;
         }
+        reads += 1;
         out.judged += 1;
         let url = issue_url(&found.nwo, found.number);
         let read = super::github::read_issue(gh, &repo, found.number);

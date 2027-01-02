@@ -789,6 +789,31 @@ fn one_pass_judges_at_most_the_cap_and_the_rest_follow_on_the_next() {
     assert_eq!(second.candidates.len(), total as usize);
 }
 
+#[test]
+fn issues_that_changed_after_the_search_count_against_the_cap_of_a_pass() {
+    let (_sandbox, ctx) = hub_plain();
+    let fake = Fake::new();
+    watching(&ctx);
+    let total = JUDGE_PER_PASS as u64 + 5;
+    for n in 1..=total {
+        fake.add_issue(n, user("alice"));
+    }
+    fake.world().search_time = Some("2000-01-01T00:00:00Z".to_string());
+    let first = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!(fake.count("issue "), JUDGE_PER_PASS);
+    assert_eq!(
+        (first.judged, first.dropped, first.deferred),
+        (0, JUDGE_PER_PASS, 5)
+    );
+    // Dropped or deferred, none is lost: the passes after it take them all.
+    fake.world().search_time = None;
+    let second = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!((second.passed, second.deferred), (JUDGE_PER_PASS, 5));
+    let third = fetch_it(&ctx, &fake).unwrap();
+    assert_eq!((third.passed, third.deferred), (5, 0));
+    assert_eq!(third.candidates.len(), total as usize);
+}
+
 /// A `gh` that answers an empty search and keeps the query of each one.
 fn searching(
     queries: &Mutex<Vec<String>>,
