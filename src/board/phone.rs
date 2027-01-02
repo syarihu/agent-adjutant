@@ -1682,10 +1682,8 @@ mod tests {
 
     #[cfg(unix)]
     fn make_stub(dir: &std::path::Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("adb");
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&path, body);
         path
     }
 
@@ -2141,6 +2139,7 @@ mod tests {
                 "#!/bin/sh\ncase \"$1\" in\n  mdns)\n    if [ -f {quoted_name3} ]; then\n      read -r NAME < {quoted_name3}\n      printf 'List of discovered mdns services\\n%s\\t_adb-tls-pairing._tcp.\\t192.168.1.9:41111\\nadb-ONE1\\t_adb-tls-connect._tcp.\\t192.168.1.9:38941\\n' \"$NAME\"\n    fi\n    ;;\n  pair) printf 'Successfully paired to %s [guid=adb-ONE1]\\n' \"$2\" ;;\n  devices) printf 'List of devices attached\\n' ;;\n  connect) printf 'failed to connect to %s: No route to host\\n' \"$2\" ;;\nesac\n"
             ),
         );
+        // After a failed connect the pairing waits for the phone until its limit, so this scene always takes that long.
         let state3 = PhoneState::with_adb(
             Some(stub3),
             Duration::from_secs(4),

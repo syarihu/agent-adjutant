@@ -948,7 +948,6 @@ UsbFfs tcp:8080 tcp:3000
     #[cfg(unix)]
     #[test]
     fn runs_stub_adb_and_never_uses_remove_all_or_leaks_secrets() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("args.log");
         let stub = dir.path().join("adb");
@@ -956,8 +955,7 @@ UsbFfs tcp:8080 tcp:3000
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1\" in\n  devices) printf 'List of devices attached\\n192.168.1.5:5555\\tdevice model:Pixel_9\\n' ;;\n  mdns) printf 'List of discovered mdns services\\nadjutant-deadbeef\\t_adb-tls-pairing._tcp.\\t192.168.1.5:40000\\n' ;;\n  pair) printf 'Successfully paired to %s\\n' \"$2\" ;;\n  -s)\n    if [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"--list\" ]; then\n      printf 'UsbFfs tcp:4577 tcp:4577\\n'\n    fi\n    ;;\nesac\n",
             shell_quote(&log.display().to_string())
         );
-        std::fs::write(&stub, script).unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&stub, &script);
 
         let devices = list_devices(&stub).unwrap();
         assert_eq!(devices.len(), 1);
@@ -997,11 +995,9 @@ UsbFfs tcp:8080 tcp:3000
     #[cfg(unix)]
     #[test]
     fn rejects_non_loopback_urls_and_times_out() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let stub = dir.path().join("adb");
-        std::fs::write(&stub, "#!/bin/sh\nsleep 2\n").unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&stub, "#!/bin/sh\nsleep 2\n");
 
         assert_eq!(
             open_url(&stub, "192.168.1.5:5555", "https://example.com/?t=1"),
@@ -1051,7 +1047,6 @@ UsbFfs tcp:8080 tcp:3000
     #[cfg(unix)]
     #[test]
     fn reads_device_serialno_and_never_blindly_removes_on_failed_probe() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("args.log");
         let stub = dir.path().join("adb");
@@ -1059,8 +1054,7 @@ UsbFfs tcp:8080 tcp:3000
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log}\ncase \"$1\" in\n  -s)\n    if [ \"$3\" = \"shell\" ] && [ \"$4\" = \"getprop\" ] && [ \"$5\" = \"ro.serialno\" ]; then\n      printf 'R5CT999XYZ\\n'\n    elif [ \"$3\" = \"reverse\" ] && [ \"$4\" = \"tcp:0\" ]; then\n      printf 'not-a-port\\n'\n    fi\n    ;;\nesac\n",
             log = shell_quote(&log.display().to_string()),
         );
-        std::fs::write(&stub, script).unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&stub, &script);
 
         assert_eq!(
             device_serialno(&stub, "192.168.1.5:5555"),
@@ -1189,15 +1183,12 @@ UsbFfs tcp:8080 tcp:3000
     #[cfg(unix)]
     #[test]
     fn connect_cancellable_rejects_exit_zero_failures_and_classifies_detail() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let stub = dir.path().join("adb");
-        std::fs::write(
+        crate::testing::stub_program(
             &stub,
             "#!/bin/sh\nif [ \"$1\" = \"connect\" ]; then\n  printf 'failed to connect to %s: No route to host\\n' \"$2\"\nfi\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         let cancel = AtomicBool::new(false);
         assert_eq!(
