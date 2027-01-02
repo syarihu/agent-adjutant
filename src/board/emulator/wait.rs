@@ -510,11 +510,9 @@ mod tests {
 
     #[test]
     fn a_child_of_this_process_that_ended_is_failed_with_how_it_ended() {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(1, true);
         let bad = d.env.logs.parent().unwrap().join("bad");
-        std::fs::write(&bad, "#!/bin/sh\necho 'FATAL | no such thing'\nexit 2\n").unwrap();
-        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&bad, "#!/bin/sh\necho 'FATAL | no such thing'\nexit 2\n");
         d.env.binary = Some(bad);
         let launches = leak();
         launch(&d.env, launches, "Tablet_API_35").unwrap();
@@ -723,11 +721,9 @@ mod tests {
 
     #[test]
     fn how_a_child_ended_is_told_though_discovery_had_cleared_its_row_before() {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(1, true);
         let quick = d.env.logs.parent().unwrap().join("quick");
-        std::fs::write(&quick, "#!/bin/sh\nsleep 0.4\necho 'it went'\nexit 5\n").unwrap();
-        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&quick, "#!/bin/sh\nsleep 0.4\necho 'it went'\nexit 5\n");
         d.env.binary = Some(quick);
         let launches = leak();
         launch(&d.env, launches, "Tablet_API_35").unwrap();
@@ -745,11 +741,9 @@ mod tests {
 
     #[test]
     fn a_child_that_ends_during_the_wait_is_a_failure_though_the_row_was_cleared_meanwhile() {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(1, true);
         let quick = d.env.logs.parent().unwrap().join("quick");
-        std::fs::write(&quick, "#!/bin/sh\nsleep 0.5\necho 'it went'\nexit 5\n").unwrap();
-        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&quick, "#!/bin/sh\nsleep 0.5\necho 'it went'\nexit 5\n");
         d.env.binary = Some(quick);
         let launches = leak();
         launch(&d.env, launches, "Tablet_API_35").unwrap();
@@ -868,11 +862,9 @@ mod tests {
     #[test]
     fn an_emulator_of_our_own_child_that_goes_before_the_child_does_is_waited_for_not_called_another_s()
      {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(serve_status(booted_message(false)), true);
         let slow = d.env.logs.parent().unwrap().join("slow");
-        std::fs::write(&slow, "#!/bin/sh\nsleep 2\necho 'it went'\nexit 7\n").unwrap();
-        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&slow, "#!/bin/sh\nsleep 2\necho 'it went'\nexit 7\n");
         d.env.binary = Some(slow);
         let launches = leak();
         launch(&d.env, launches, "Tablet_API_35").unwrap();
@@ -927,11 +919,9 @@ mod tests {
 
     #[test]
     fn a_wait_that_follows_a_launch_never_takes_a_later_starts_emulator_for_its_own() {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(serve_status(booted_message(true)), true);
         let bad = d.env.logs.parent().unwrap().join("bad");
-        std::fs::write(&bad, "#!/bin/sh\necho 'it went'\nexit 3\n").unwrap();
-        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&bad, "#!/bin/sh\necho 'it went'\nexit 3\n");
         d.env.binary = Some(bad);
         let launches = leak();
         let started = launch(&d.env, launches, "Tablet_API_35").unwrap();
@@ -980,11 +970,9 @@ mod tests {
 
     #[test]
     fn the_end_of_the_followed_child_recorded_between_the_two_reads_is_not_missed() {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(serve_status(booted_message(true)), true);
         let slow = d.env.logs.parent().unwrap().join("slow");
-        std::fs::write(&slow, "#!/bin/sh\nsleep 0.6\necho 'it went'\nexit 3\n").unwrap();
-        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&slow, "#!/bin/sh\nsleep 0.6\necho 'it went'\nexit 3\n");
         d.env.binary = Some(slow);
         let launches = leak();
         let started = launch(&d.env, launches, "Tablet_API_35").unwrap();
@@ -1091,11 +1079,9 @@ mod tests {
 
     #[test]
     fn a_plain_wait_judges_by_the_current_claim_when_that_is_another_processes_start() {
-        use std::os::unix::fs::PermissionsExt;
         let mut d = dirs(1, true);
         let quick = d.env.logs.parent().unwrap().join("quick");
-        std::fs::write(&quick, "#!/bin/sh\nsleep 0.4\nexit 3\n").unwrap();
-        std::fs::set_permissions(&quick, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&quick, "#!/bin/sh\nsleep 0.4\nexit 3\n");
         d.env.binary = Some(quick);
         let launches = leak();
         launch(&d.env, launches, "Tablet_API_35").unwrap();

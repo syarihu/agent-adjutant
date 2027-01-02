@@ -70,7 +70,6 @@ pub(crate) mod fixture {
 
     /// Two AVDs, an emulator that runs the first, and an emulator program that records its arguments.
     pub fn dirs(grpc_port: u16, sdk: bool) -> Dirs {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let avds = root.path().join("avd");
         let running = root.path().join("running");
@@ -85,15 +84,13 @@ pub(crate) mod fixture {
         )
         .unwrap();
         let binary = root.path().join("emulator");
-        std::fs::write(
+        crate::testing::stub_program(
             &binary,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"$@\" > '{}/argv'\nsleep 20\n",
                 root.path().display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         Dirs {
             env: Env {
                 emulators: Some(running),

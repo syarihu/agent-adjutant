@@ -141,10 +141,8 @@ mod tests {
     fn a_failed_start_is_in_the_overview_until_it_is_dismissed() {
         let mut d = dirs(1, true);
         // A program that ends at once, badly.
-        use std::os::unix::fs::PermissionsExt;
         let bad = d.env.logs.parent().unwrap().join("bad");
-        std::fs::write(&bad, "#!/bin/sh\necho 'FATAL | no such thing'\nexit 2\n").unwrap();
-        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::stub_program(&bad, "#!/bin/sh\necho 'FATAL | no such thing'\nexit 2\n");
         d.env.binary = Some(bad);
         let launches = leak();
         assert!(launch(&d.env, launches, "Tablet_API_35").is_ok());

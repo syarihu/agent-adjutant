@@ -59,10 +59,8 @@ fn body_of(resp: &str) -> &str {
 
 #[cfg(unix)]
 fn make_stub(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("adb");
-    std::fs::write(&path, body).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::testing::stub_program(&path, body);
     path
 }
 

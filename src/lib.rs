@@ -27,6 +27,33 @@ pub use transport::cli::run;
 /// which is why `check-layering.sh` lets any module name it.
 #[cfg(test)]
 pub(crate) mod testing {
+    /// Put a program at `path` that runs the shell `script`, for a test to start in place of a real one.
+    ///
+    /// The program is a link to one script of the repository, and `script` is a file that it reads.
+    /// macOS checks an executable file the first time it is run, one file at a time for the whole
+    /// machine (about 0.3 s each), so stubs that are each a new executable wait for one another and
+    /// run into the time limits of the code under test. The shared script is run once here, before
+    /// any limit has begun.
+    #[cfg(unix)]
+    pub fn stub_program(path: &std::path::Path, script: &str) {
+        static CHECKED: std::sync::Once = std::sync::Once::new();
+        let shared = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/stub-program.sh"
+        );
+        CHECKED.call_once(|| {
+            // It has no body of its own to read, so it fails; that it was started is all that counts.
+            std::process::Command::new(shared)
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+        });
+        let mut body = path.as_os_str().to_owned();
+        body.push(".body");
+        std::fs::write(body, script).unwrap();
+        std::os::unix::fs::symlink(shared, path).unwrap();
+    }
+
     /// `ADJUTANT_CONFIG`, `ADJUTANT_STATE_DIR` and `ADJUTANT_HUB` are process-global and
     /// the harness runs tests in parallel threads, so a sandbox has to be exclusive or two
     /// tests read each other's config and each other's inboxes.
