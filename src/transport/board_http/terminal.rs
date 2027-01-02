@@ -32,6 +32,14 @@ const CLOSE_NO_SESSION: u16 = 4404;
 const CLOSE_GONE: u16 = 4410;
 #[cfg(any(unix, test))]
 const CLOSE_TMUX_FAILED: u16 = 4500;
+/// The page no longer answers pings. Nothing ended on this side, so it is not a detach (1000): a
+/// phone that slept reads this when it wakes, and connects again.
+#[cfg(any(unix, test))]
+const CLOSE_UNANSWERED: u16 = 4408;
+/// The server has just started and has not looked for tmux yet. Not 4404, which would tell a page
+/// that connects again after a restart that there is nothing to connect to.
+#[cfg(any(unix, test))]
+const CLOSE_STARTING: u16 = 4503;
 
 #[cfg(unix)]
 pub(super) use imp::{serve, serve_reader};
@@ -116,7 +124,7 @@ mod imp {
     /// shared over every board. A board's server and the resident (for a reader's terminal) both
     /// hold these, so one route's code serves both.
     pub(in crate::transport::board_http) struct Host<'a> {
-        tmux: Option<(u32, u32)>,
+        tmux: Result<(u32, u32), (u16, String)>,
         terminals: &'a Arc<AtomicUsize>,
         waits: &'a Arc<crate::board::jobs::WaitWatch>,
     }
@@ -124,7 +132,7 @@ mod imp {
     impl<'a> Host<'a> {
         fn of_server(server: &'a Server) -> Host<'a> {
             Host {
-                tmux: server.machine.tmux(),
+                tmux: usable_tmux(server.machine.latest()),
                 terminals: &server.terminals,
                 waits: &server.waits,
             }
@@ -132,11 +140,23 @@ mod imp {
 
         fn of_resident(resident: &'a Resident) -> Host<'a> {
             Host {
-                tmux: resident.machine.tmux(),
+                tmux: usable_tmux(resident.machine.latest()),
                 terminals: &resident.terminals,
                 waits: &resident.waits,
             }
         }
+    }
+
+    /// The tmux version a terminal may use, by the rule the page is shown
+    /// (`boardTerminal.available`), or the close that says why there is none.
+    pub(super) fn usable_tmux(
+        latest: Option<crate::board::MachineChecks>,
+    ) -> Result<(u32, u32), (u16, String)> {
+        let checks = latest.ok_or((CLOSE_STARTING, "the server is starting".to_string()))?;
+        checks.tmux.ok_or((
+            CLOSE_NO_SESSION,
+            "tmux 3.1 or later is not available".to_string(),
+        ))
     }
 
     /// Where a terminal is opened: the tmux socket (none for the default server) and the window.
@@ -266,6 +286,11 @@ mod imp {
     /// can queue behind a large write of output, so one or two misses do not mean the page is gone.
     const KEEPALIVE: Duration = Duration::from_secs(30);
 
+    /// The close after `silent` silences in a row, or `None` while the page is still only pinged.
+    pub(super) fn given_up(silent: u32) -> Option<u16> {
+        (silent >= 3).then_some(CLOSE_UNANSWERED)
+    }
+
     fn size_param(req: &Request, name: &str, default: u16) -> u16 {
         req.param(name)
             .and_then(|v| v.parse::<u64>().ok())
@@ -289,6 +314,12 @@ mod imp {
             clamp_size(value.get("cols")?.as_u64()?),
             clamp_size(value.get("rows")?.as_u64()?),
         ))
+    }
+
+    /// Whether `text` is the page asking if the connection is still alive (`{"type":"ping"}`), which
+    /// a browser cannot ask with a ping frame of its own.
+    pub(super) fn is_probe(text: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v["type"] == "ping")
     }
 
     /// The tmux session a board connection was resolved to, and what it runs in.
@@ -332,11 +363,7 @@ mod imp {
         cols: u16,
         rows: u16,
     ) -> Result<Attached, (u16, String)> {
-        // The same rule the page is shown (`boardTerminal.available`): no usable tmux, no terminal.
-        let version = host.tmux.ok_or((
-            CLOSE_NO_SESSION,
-            "tmux 3.1 or later is not available".to_string(),
-        ))?;
+        let version = host.tmux.clone()?;
         let (socket, window) = resolve()?;
         open_target(host, version, socket.as_deref(), window, cols, rows)
     }
@@ -686,7 +713,13 @@ mod imp {
                 let mut buf = [0u8; 16 * 1024];
                 // EOF is how a hung-up terminal ends on some systems and EIO on others.
                 while let Ok(n) = master.read(&mut buf) {
-                    if n == 0 || send(&wire, &ws::encode(ws::OP_BINARY, &buf[..n])).is_err() {
+                    if n == 0 {
+                        break;
+                    }
+                    if send(&wire, &ws::encode(ws::OP_BINARY, &buf[..n])).is_err() {
+                        // The page is out of reach, which is not a detach: it must not read one
+                        // if it comes back to what was still on its way.
+                        closing.store(true, Ordering::SeqCst);
                         break;
                     }
                 }
@@ -717,7 +750,13 @@ mod imp {
                     ) =>
                 {
                     silent += 1;
-                    if silent >= 3 || send(&wire, &ws::encode(ws::OP_PING, b"")).is_err() {
+                    if let Some(code) = given_up(silent) {
+                        let _ = send(&wire, &ws::encode_close(code, "no answer"));
+                        told = true;
+                        break;
+                    }
+                    if send(&wire, &ws::encode(ws::OP_PING, b"")).is_err() {
+                        told = true;
                         break;
                     }
                     continue;
@@ -735,6 +774,8 @@ mod imp {
                     Ok(Some(ws::Message::Text(text))) => {
                         if let Some((cols, rows)) = parse_control(&text) {
                             let _ = pty.resize(cols, rows);
+                        } else if is_probe(&text) {
+                            let _ = send(&wire, &ws::encode(ws::OP_TEXT, br#"{"type":"pong"}"#));
                         }
                     }
                     Ok(Some(ws::Message::Ping(payload))) => {
@@ -758,7 +799,9 @@ mod imp {
 
         // The one place this ends, however it got here: the client goes, then the thread that
         // reads it, and the session made for it and the slot are given back as this returns.
-        closing.store(told, Ordering::SeqCst);
+        if told {
+            closing.store(true, Ordering::SeqCst);
+        }
         drop(watch);
         pty.shutdown(Duration::from_secs(1));
         let _ = pump.join();
@@ -797,11 +840,51 @@ mod tests {
     }
 
     #[test]
+    fn only_a_ping_is_a_probe() {
+        assert!(is_probe(r#"{"type":"ping"}"#));
+        for other in [
+            r#"{"type":"resize","cols":1,"rows":1}"#,
+            r#"{"type":1}"#,
+            r#""ping""#,
+            "ping",
+            "",
+        ] {
+            assert!(!is_probe(other), "{other:?}");
+        }
+    }
+
+    #[test]
     fn the_cap_and_the_close_codes_are_the_ones_the_page_reads() {
         assert_eq!(MAX_TERMINALS, 8);
         assert_eq!(CLOSE_NO_SESSION, 4404);
         assert_eq!(CLOSE_GONE, 4410);
         assert_eq!(CLOSE_TMUX_FAILED, 4500);
+        assert_eq!(CLOSE_UNANSWERED, 4408);
+        assert_eq!(CLOSE_STARTING, 4503);
+    }
+
+    #[test]
+    fn a_page_that_no_longer_answers_is_not_told_it_was_detached() {
+        assert_eq!(
+            [1, 2, 3].map(given_up),
+            [None, None, Some(CLOSE_UNANSWERED)]
+        );
+    }
+
+    #[test]
+    fn a_server_that_has_not_looked_for_tmux_yet_does_not_say_there_is_none() {
+        let checked = |tmux| {
+            Some(crate::board::MachineChecks {
+                tmux,
+                checks: Vec::new(),
+                config_path: String::new(),
+                tmux_backend: true,
+                checked_at: 0,
+            })
+        };
+        assert_eq!(usable_tmux(None).unwrap_err().0, CLOSE_STARTING);
+        assert_eq!(usable_tmux(checked(None)).unwrap_err().0, CLOSE_NO_SESSION);
+        assert_eq!(usable_tmux(checked(Some((3, 4)))), Ok((3, 4)));
     }
 
     #[test]

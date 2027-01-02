@@ -21,7 +21,7 @@ test('request dialog input height is bounded by the viewport height', () => {
 
 test('terminal scheduleFit skips fitting while the container is inert and fits once inert is removed', () => {
   const src = readUi('terminal.js');
-  const match = src.match(/const scheduleFit = \(\) => \{[\s\S]*?\n  \};/);
+  const match = src.match(/const fittable = [\s\S]*?const scheduleFit = \(\) => \{[\s\S]*?\n  \};/);
   assert.ok(match, 'scheduleFit not found in terminal.js');
 
   let fits = 0;

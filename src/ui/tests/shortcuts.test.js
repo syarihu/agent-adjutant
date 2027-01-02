@@ -243,7 +243,7 @@ test('a slot that has a Markdown path handler gives its terminal one bound to th
   const fn = read('task-panel.js').match(/^function syncTermSlot[\s\S]*?^}/m)[0];
   const mounts = [];
   const c = vm.createContext({
-    boardTerminalReady: () => true,
+    boardTerminalReady: () => true, sessionInTmux: () => true,
     mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
     disposeTermSlot: () => {},
   });
@@ -262,7 +262,7 @@ test('the keyboard move asks for the terminal focus when xterm is ready, and a f
   const mounts = [];
   let coarse = false;
   const c = vm.createContext({
-    boardTerminalReady: () => true,
+    boardTerminalReady: () => true, sessionInTmux: () => true,
     isCoarsePointer: () => coarse,
     mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
     disposeTermSlot: () => {},

@@ -9,3 +9,20 @@
 /* The padding sits on `.xterm` itself: the fit addon subtracts the terminal element's padding
    but reads its parent's height as is, so padding on the parent would give a row too many. */
 .adj-terminal .xterm { height: 100%; box-sizing: border-box; padding: 6px 8px; }
+/* Over the last picture while a lost connection is made again. In `.xterm`, which is positioned, so it takes no room from the terminal; in the middle,
+   since questions slide down over the top and the toasts and buttons stand at the bottom. */
+.adj-terminal-again {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 11;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 4px 12px;
+  border-radius: var(--md-shape-corner-full);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  pointer-events: none;
+}
