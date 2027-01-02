@@ -10,6 +10,7 @@ pub struct EditRequest {
     pub condition: Option<String>,
     pub write_access_check: Option<bool>,
     pub cleanup_after_draft: Option<bool>,
+    pub ready_when_done: Option<bool>,
 }
 
 /// Change a watch's settings.
@@ -17,7 +18,7 @@ pub struct EditRequest {
 /// A new condition clears the query and the proposed one and stops the watch: they were made
 /// from the old condition, and a person has to confirm the one made from the new. Changing the
 /// condition or write access check advances the generation, invalidating earlier judgements.
-/// Cleanup does not affect which issues qualify.
+/// Cleanup and marking the PR ready do not affect which issues qualify.
 #[cfg(test)]
 pub fn edit<'a>(
     ctx: &Context,
@@ -40,6 +41,9 @@ pub fn edit_reporting<'a>(
     if target.role == Role::Prs && request.cleanup_after_draft == Some(true) {
         return Err(super::add::NO_CLEANUP.to_string());
     }
+    if target.role == Role::Prs && request.ready_when_done == Some(true) {
+        return Err(super::add::NO_READY.to_string());
+    }
     let condition = request
         .condition
         .as_deref()
@@ -48,9 +52,10 @@ pub fn edit_reporting<'a>(
     if condition.is_none()
         && request.write_access_check.is_none()
         && request.cleanup_after_draft.is_none()
+        && request.ready_when_done.is_none()
     {
         return Err(
-            "nothing to change: give a condition, write access check or cleanup setting"
+            "nothing to change: give a condition, write access check, cleanup or ready setting"
                 .to_string(),
         );
     }
@@ -79,6 +84,12 @@ pub fn edit_reporting<'a>(
             && cleanup != watch.cleanup_after_draft
         {
             watch.cleanup_after_draft = cleanup;
+            changed = true;
+        }
+        if let Some(ready) = request.ready_when_done
+            && ready != watch.ready_when_done
+        {
+            watch.ready_when_done = ready;
             changed = true;
         }
         Ok(changed)

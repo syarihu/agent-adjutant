@@ -210,6 +210,7 @@ fn collect(
 
     Ok(End::Judged(decide::judge(&decide::Facts {
         draft,
+        marked_ready: draft && record.marks_ready_when_done(),
         body: &message.body,
         worktree: header,
         branch: &branch,

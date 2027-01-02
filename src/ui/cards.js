@@ -105,11 +105,11 @@ function stopAtPillHtml(task) {
   return `<span class="m3-pill pill-neutral" title="計画・差分・動作確認は記録として残るだけで、承認は待たない"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">fast_forward</span>承認なし</span>`;
 }
 
-/* A task the watch took up on its own, not one a person handed over: its PR stays a draft and the
+/* A task the watch took up on its own, not one a person handed over: its PR opens as a draft and the
    person merges it. An open draft can outlive its local worktree. */
 function pickedUpPillHtml(task) {
   if (!task.pickedUp) return '';
-  return `<span class="m3-pill pill-neutral" title="見張りが自分で拾ったタスク。PR はドラフトのままで、マージは人が決める"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">radar</span>${task.draftWorktreeRemoved ? '拾った・worktree 片付け済み' : '拾った'}</span>`;
+  return `<span class="m3-pill pill-neutral" title="見張りが自分で拾ったタスク。PR はドラフトで作られ、マージは人が決める"><span class="material-symbols-outlined" style="font-size:12px;" aria-hidden="true">radar</span>${task.draftWorktreeRemoved ? '拾った・worktree 片付け済み' : '拾った'}</span>`;
 }
 
 function agentCard(task) {

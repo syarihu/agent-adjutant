@@ -341,6 +341,27 @@ fn pull_requests_are_received_for_the_hubs_own_repository_and_nothing_is_cleaned
         ..Default::default()
     };
     assert!(edit(&ctx, Target::prs(REPO), &request).is_err());
+    let request = EditRequest {
+        ready_when_done: Some(true),
+        ..Default::default()
+    };
+    assert!(edit(&ctx, Target::prs(REPO), &request).is_err());
+}
+
+#[test]
+fn a_watch_of_pull_requests_is_not_added_with_ready_when_done() {
+    let (_sandbox, ctx) = hub_plain();
+    let settings = AddSettings {
+        ready_when_done: true,
+        ..Default::default()
+    };
+    let err = add_configured(&ctx, Target::prs(REPO), "any", settings).unwrap_err();
+    assert!(err.contains("no PR to mark ready"), "{err}");
+    assert!(
+        add_configured(&ctx, REPO, "bugs", settings)
+            .unwrap()
+            .ready_when_done
+    );
 }
 
 #[test]

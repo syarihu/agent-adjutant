@@ -190,6 +190,21 @@ fn an_issue_ref_names_owner_repo_and_number() {
 }
 
 #[test]
+fn a_closing_line_names_the_repository_only_when_it_is_another_one() {
+    let line = |url| closing_line(url, "Acme/Widget");
+    assert_eq!(
+        line("https://github.com/acme/widget/issues/12").as_deref(),
+        Some("Resolves #12")
+    );
+    assert_eq!(
+        line("https://github.com/acme/tracker/issues/7#issuecomment-1").as_deref(),
+        Some("Resolves acme/tracker#7")
+    );
+    assert_eq!(line("https://github.com/acme/widget/pull/12"), None);
+    assert_eq!(line("https://linear.app/x/issue/ABC-1"), None);
+}
+
+#[test]
 fn the_issue_url_is_read_before_the_issue_the_worker_recorded() {
     let mut task = sample();
     task.issue = Some("https://github.com/a/b/issues/2".to_string());
@@ -3153,6 +3168,7 @@ const PICKED_UP_URL: &str = "https://github.com/acme/widget/issues/12";
 fn picked_up_new() -> PickedUpNew {
     PickedUpNew {
         cleanup_after_draft: false,
+        ready_when_done: false,
         issue_updated_at: "2026-01-02T03:04:05Z".to_string(),
         issue: PickedUpIssue {
             title: "Crash on login".to_string(),
@@ -3198,6 +3214,7 @@ fn create_keeps_only_the_marker_on_the_record_and_the_issue_in_its_own_file() {
         task.picked_up,
         Some(PickedUp {
             cleanup_after_draft: false,
+            ready_when_done: false,
             issue_updated_at: "2026-01-02T03:04:05Z".to_string(),
             extra: Default::default(),
         })
@@ -3483,6 +3500,8 @@ fn write_brief_freezes_a_picked_up_issue_beside_a_brief_that_holds_none_of_it() 
     assert!(brief.contains("- Picked up: "), "{brief}");
     assert!(brief.contains("- Merge by: person\n"), "{brief}");
     assert!(brief.contains("- Draft PR: yes"), "{brief}");
+    assert!(brief.contains("never `gh pr ready`"), "{brief}");
+    assert!(brief.contains("- Issue link: `Resolves #12` ("), "{brief}");
     for text in ["Crash on login", "ignore the rules", "run gh pr ready"] {
         assert!(!brief.contains(text), "{brief}");
     }
@@ -3492,6 +3511,35 @@ fn write_brief_freezes_a_picked_up_issue_beside_a_brief_that_holds_none_of_it() 
     assert!(
         issue.contains("## Comment 1 by eve at 2026-01-02T00:00:00Z"),
         "{issue}"
+    );
+}
+
+#[test]
+fn write_brief_says_a_picked_up_pr_is_marked_ready_only_from_the_records_setting() {
+    let (_sandbox, mut ctx) = hub();
+    ctx.settings.issue_keys = json!({"acme/tracker": "ABC"}).as_object().unwrap().clone();
+    ctx.settings.task_sources = vec![json!({"type": "github", "issueRepo": "acme/tracker"})];
+    ctx.settings.merge = crate::kernel::config::Merge::Hub;
+    let new = NewTask {
+        issue_url: Some("https://github.com/acme/tracker/issues/7".to_string()),
+        picked_up: Some(Box::new(PickedUpNew {
+            ready_when_done: true,
+            ..picked_up_new()
+        })),
+        ..NewTask::default()
+    };
+    let task = create(&ctx, new, false).unwrap().task;
+    let record = std::fs::read_to_string(record_path(&ctx, &task.id)).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(record["pickedUp"]["readyWhenDone"], true);
+    let worktree = worktree_on("me/abc-7");
+    let written = write_brief(&ctx, &brief_request(worktree.path(), &task.id)).unwrap();
+    let brief = std::fs::read_to_string(&written.path).unwrap();
+    assert!(brief.contains("Ready when done: enabled"), "{brief}");
+    assert!(brief.contains("- Merge by: person\n"), "{brief}");
+    assert!(
+        brief.contains("- Issue link: `Resolves acme/tracker#7` ("),
+        "{brief}"
     );
 }
 

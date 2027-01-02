@@ -12,8 +12,8 @@ use crate::board::watch_actions::{Changed, add_watch, decide_pr, deliver_prs, ed
 use crate::board::watch_signal::Signal;
 use crate::registry::Context;
 use crate::watch::{
-    self, AdvanceOutcome, Decision, DeliverOutcome, EditRequest, FetchOutcome, FetchPrsOutcome,
-    Move, RemoveOutcome, Role, Target, Verdict, Watch,
+    self, AddSettings, AdvanceOutcome, Decision, DeliverOutcome, EditRequest, FetchOutcome,
+    FetchPrsOutcome, Move, RemoveOutcome, Role, Target, Verdict, Watch,
 };
 
 fn context_of(repo: &Option<String>, hub: &Option<String>) -> Result<Context, String> {
@@ -44,7 +44,10 @@ fn changed(watch: &Watch, json: bool) -> Result<(), String> {
     );
     println!("condition: {}", watch.condition);
     match watch.role {
-        Role::Issues => println!("cleanup after draft: {}", watch.cleanup_after_draft),
+        Role::Issues => {
+            println!("cleanup after draft: {}", watch.cleanup_after_draft);
+            println!("ready when done: {}", watch.ready_when_done);
+        }
         Role::Prs => println!("receives pull requests; starts nothing"),
     }
     if let Some(query) = &watch.query {
@@ -91,8 +94,11 @@ pub fn add(args: &WatchAddArgs) -> Result<(), String> {
         &ctx,
         Target::new(&args.watched, args.role),
         &condition,
-        args.write_access_check,
-        args.cleanup_after_draft,
+        AddSettings {
+            write_access_check: args.write_access_check,
+            cleanup_after_draft: args.cleanup_after_draft,
+            ready_when_done: args.ready_when_done,
+        },
     )?;
     changed_and_asked(&added, args.json)
 }
@@ -107,6 +113,7 @@ pub fn edit(args: &WatchEditArgs) -> Result<(), String> {
             .transpose()?,
         write_access_check: args.write_access_check,
         cleanup_after_draft: args.cleanup_after_draft,
+        ready_when_done: args.ready_when_done,
     };
     changed_and_asked(
         &edit_watch(&ctx, Target::new(&args.watched, args.role), &request)?,
@@ -604,6 +611,8 @@ mod tests {
             "adj watch add acme/widget --condition x",
             "adj watch add acme/widget --condition x --cleanup-after-draft true",
             "adj watch edit acme/widget --cleanup-after-draft false",
+            "adj watch add acme/widget --condition x --ready-when-done true",
+            "adj watch edit acme/widget --ready-when-done false",
             "adj watch edit acme/widget --write-access-check false",
             "adj watch set-query acme/widget --query label:bug",
             "adj watch propose-query acme/widget --generation 2 --query label:bug",

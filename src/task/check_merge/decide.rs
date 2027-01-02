@@ -331,7 +331,11 @@ pub(super) fn draft_verdict(reasons: &[MergeReason]) -> MergeDraftVerdict {
 
 /// Everything the rows after the PR was read look at.
 pub(super) struct Facts<'a> {
+    /// A `draft-cleanup` rather than a `done`.
     pub(super) draft: bool,
+    /// The task of a `draft-cleanup` has its PR marked ready first: nobody is left to do it once
+    /// the worktree is gone.
+    pub(super) marked_ready: bool,
     pub(super) body: &'a str,
     /// The worktree the message's header names.
     pub(super) worktree: &'a str,
@@ -817,12 +821,33 @@ fn unread_feedback(facts: &Facts, found: &[Feedback], reasons: &mut Vec<MergeRea
     }
 }
 
-fn review_requests(view: &Value, reasons: &mut Vec<MergeReason>) {
-    match view.get("reviewRequests").and_then(Value::as_array) {
-        Some(requests) if requests.is_empty() => {}
-        Some(requests) => reasons.push(MergeReason::ReviewRequested {
-            count: requests.len(),
-        }),
+/// Whether a review request is one to people. Anything that does not say so is not.
+fn asks_people(request: &Value, bots: &[String]) -> bool {
+    match request.get("__typename").and_then(Value::as_str) {
+        Some("Team") => true,
+        Some("User") => request
+            .get("login")
+            .and_then(Value::as_str)
+            .is_some_and(|login| {
+                !body::is_copilot(login) && !bots.iter().any(|bot| body::same_login(login, bot))
+            }),
+        _ => false,
+    }
+}
+
+fn review_requests(facts: &Facts, reasons: &mut Vec<MergeReason>) {
+    match facts.view.get("reviewRequests").and_then(Value::as_array) {
+        Some(requests) => {
+            // GitHub asks the code owners by itself when a PR is marked ready. The cleanup does
+            // not wait for people's reviews, so a request to them holds nothing there.
+            let count = requests
+                .iter()
+                .filter(|r| !(facts.marked_ready && asks_people(r, facts.bots.unwrap_or_default())))
+                .count();
+            if count > 0 {
+                reasons.push(MergeReason::ReviewRequested { count });
+            }
+        }
         None => reasons.push(MergeReason::Unreadable {
             field: "reviewRequests",
         }),
@@ -904,7 +929,7 @@ pub(super) fn judge(facts: &Facts) -> Judged {
         return Judged { reasons, merged };
     }
     match facts.view.get("isDraft").and_then(Value::as_bool) {
-        Some(draft) if draft == facts.draft => {}
+        Some(draft) if draft == (facts.draft && !facts.marked_ready) => {}
         Some(draft) => reasons.push(MergeReason::DraftState { draft }),
         None => reasons.push(MergeReason::Unreadable { field: "isDraft" }),
     }
@@ -915,13 +940,20 @@ pub(super) fn judge(facts: &Facts) -> Judged {
     {
         reasons.push(MergeReason::OpenMust);
     }
-    review_requests(facts.view, &mut reasons);
+    review_requests(facts, &mut reasons);
     review_bots(facts, &found, &mut reasons);
     if !facts.draft {
         base(facts, &mut reasons);
         checks(facts.view, &mut reasons);
         review_decision(facts.view, &mut reasons);
         merge_state(facts.view, &mut reasons);
+    } else if facts.marked_ready {
+        // A check still running is a person's here: an unattended cleanup is not waited out.
+        checks(facts.view, &mut reasons);
+        // A person's approval is not waited for, but what they asked to change is the worker's.
+        if facts.view.get("reviewDecision").and_then(Value::as_str) == Some("CHANGES_REQUESTED") {
+            reasons.push(MergeReason::ChangesRequested);
+        }
     }
     Judged { reasons, merged }
 }

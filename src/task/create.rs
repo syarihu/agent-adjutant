@@ -323,12 +323,14 @@ pub fn create_unread(ctx: &Context, mut new: NewTask, hand: bool) -> Result<Crea
         Some(picked) => {
             let PickedUpNew {
                 cleanup_after_draft,
+                ready_when_done,
                 issue_updated_at,
                 issue,
             } = *picked;
             (
                 Some(PickedUp {
                     cleanup_after_draft,
+                    ready_when_done,
                     issue_updated_at,
                     extra: Default::default(),
                 }),

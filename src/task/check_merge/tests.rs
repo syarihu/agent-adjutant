@@ -184,6 +184,7 @@ impl Fixture {
         f.kind = "draft-cleanup".to_string();
         f.records[0].picked_up = Some(PickedUp {
             cleanup_after_draft: true,
+            ready_when_done: false,
             issue_updated_at: String::new(),
             extra: Default::default(),
         });
@@ -530,12 +531,103 @@ fn a_picked_up_task_is_never_merged() {
         |f| {
             f.record().picked_up = Some(PickedUp {
                 cleanup_after_draft: false,
+                ready_when_done: false,
                 issue_updated_at: String::new(),
                 extra: Default::default(),
             })
         },
         "picked-up-task",
     );
+}
+
+#[test]
+fn a_picked_up_pr_that_was_marked_ready_is_never_merged() {
+    // The fixture's `done` is one the hub merges: open, not a draft, everything green.
+    for cleanup_after_draft in [false, true] {
+        assert_cleanup(
+            |f| {
+                f.record().picked_up = Some(PickedUp {
+                    cleanup_after_draft,
+                    ready_when_done: true,
+                    issue_updated_at: String::new(),
+                    extra: Default::default(),
+                })
+            },
+            "picked-up-task",
+        );
+    }
+}
+
+/// The outcome after `change` to a passing `draft-cleanup` whose PR was marked ready.
+fn marked_ready_after(change: impl FnOnce(&mut Fixture)) -> &'static str {
+    draft_after(|f| {
+        f.record().picked_up.as_mut().unwrap().ready_when_done = true;
+        f.view["isDraft"] = json!(false);
+        change(f);
+    })
+}
+
+#[test]
+fn a_cleanup_waits_for_the_pr_to_be_marked_ready_when_the_watch_asks_for_it() {
+    assert_eq!(marked_ready_after(|_| {}), "draft-clear");
+    assert_eq!(
+        marked_ready_after(|f| f.view["isDraft"] = json!(true)),
+        "person"
+    );
+    // A task that may not be marked ready is cleaned up as a draft.
+    assert_eq!(
+        marked_ready_after(|f| f.record().stop_at = StopAt::PlanOnly),
+        "person"
+    );
+    // The opt-in to the cleanup is still its own.
+    assert_eq!(
+        marked_ready_after(|f| f.record().picked_up.as_mut().unwrap().cleanup_after_draft = false),
+        "person"
+    );
+    for (conclusion, outcome) in [("FAILURE", "worker"), ("SUCCESS", "draft-clear")] {
+        assert_eq!(
+            marked_ready_after(
+                |f| f.view["statusCheckRollup"] = json!([check_run("test", conclusion)])
+            ),
+            outcome
+        );
+    }
+}
+
+#[test]
+fn a_running_check_or_requested_changes_keep_the_worktree_of_a_ready_pr() {
+    let mut running = check_run("test", "");
+    running["status"] = json!("IN_PROGRESS");
+    assert_eq!(
+        marked_ready_after(|f| f.view["statusCheckRollup"] = json!([running])),
+        "person"
+    );
+    let decided =
+        |decision: &str| marked_ready_after(|f| f.view["reviewDecision"] = json!(decision));
+    assert_eq!(decided("CHANGES_REQUESTED"), "worker");
+    assert_eq!(decided("REVIEW_REQUIRED"), "draft-clear");
+}
+
+#[test]
+fn only_a_request_to_people_lets_the_cleanup_of_a_ready_pr_go() {
+    let asked =
+        |request: Value| marked_ready_after(|f| f.view["reviewRequests"] = json!([request]));
+    assert_eq!(
+        asked(json!({"__typename": "User", "login": "ann"})),
+        "draft-clear"
+    );
+    assert_eq!(
+        asked(json!({"__typename": "Team", "slug": "acme/core"})),
+        "draft-clear"
+    );
+    for other in [
+        json!({"__typename": "Bot", "login": "copilot-pull-request-reviewer"}),
+        json!({"__typename": "User", "login": "Copilot"}),
+        json!({"__typename": "User", "login": "coderabbitai"}),
+        json!({"login": "ann"}),
+    ] {
+        assert_eq!(asked(other.clone()), "person", "{other}");
+    }
 }
 
 #[test]

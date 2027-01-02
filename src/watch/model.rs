@@ -121,6 +121,9 @@ pub struct Watch {
     /// Allow unattended cleanup of new tasks once their draft PR passes the checks.
     #[serde(default)]
     pub cleanup_after_draft: bool,
+    /// Have the worker of a new task mark its PR ready for review once the work is finished.
+    #[serde(default)]
+    pub ready_when_done: bool,
     /// Moves on when the condition, the query or `writeAccessCheck` changes. A judgement made
     /// under an older one no longer counts.
     #[serde(default)]

@@ -341,6 +341,7 @@ fn a_picked_up_task_says_so_in_its_row_and_an_ordinary_one_says_nothing() {
     let mut picked = card("1", "Picked up");
     picked.task.picked_up = Some(task::PickedUp {
         cleanup_after_draft: false,
+        ready_when_done: false,
         issue_updated_at: "20261001T000000Z".to_string(),
         extra: Default::default(),
     });

@@ -50,6 +50,10 @@ picked-up task through `task::create` from the frozen text; an issue that change
 goes back to unjudged. Claim comments an earlier version posted are still read, so an issue
 claimed that way is not picked again. Every operation that runs `gh` has a `_with` variant that takes the runner.
 
+The task also keeps the watch's `cleanupAfterDraft` and `readyWhenDone` as they were at the pickup, so a later edit of the watch changes only tasks
+picked up after it. Neither moves the generation: they do not affect which issues qualify. What they do is in
+[picked-up tasks](task-records.md#picked-up-tasks).
+
 ## Confirming a query
 
 A person confirms what runs: the hub files a query with `propose_query` (refused when the watch's
@@ -116,7 +120,7 @@ For a watch of pull requests the reasons are `pr-query` and `pr-candidates`: wor
 A watch has a `Role`: `issues` (also a record without the key) or `prs`. A `Target` names one of them; a repository's name alone is its watch for issues. The settings, the query and its confirmation, the generations, the removal and the poll record are the same code for both. The differences:
 
 - **Records** are under `watch-prs/`, not `watch/`. A binary from before the role reads only `watch/`, so it never sees such a watch and cannot start issues from its query. A record whose role is not that of its directory is an error and runs as neither.
-- **Repository**: the hub's own only (`check_watchable`), since a pull request is taken over into this checkout. There is no cleanup setting.
+- **Repository**: the hub's own only (`check_watchable`), since a pull request is taken over into this checkout. There is no cleanup setting and no `readyWhenDone`.
 - **Query**: the search is pinned to `is:pr is:open`; `is:issue` and `type:issue` are refused.
 
 `fetch_prs` reads what the search finds, at most `JUDGE_PER_PASS` a pass and those whose last read failed last, as `fetch` does. It keeps the title, the body, the author and the branch names as data for the judge; comments, reviews and the diff are not read. A pull request that a task of any hub of this machine has (`others::task_prs`) is left as `own-task`. Whether it is from a fork, by a bot, or by somebody with write access is kept as its `Standing` and shown; only a watch with `writeAccessCheck` leaves out bots and authors without write access, and a public repository does not force it, because nothing is started.

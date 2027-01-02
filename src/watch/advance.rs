@@ -421,6 +421,7 @@ impl Run<'_> {
                 status: Status::Queued,
                 picked_up: Some(Box::new(PickedUpNew {
                     cleanup_after_draft: watch.cleanup_after_draft,
+                    ready_when_done: watch.ready_when_done,
                     issue_updated_at: after.updated_at.clone(),
                     issue: checked.issue,
                 })),

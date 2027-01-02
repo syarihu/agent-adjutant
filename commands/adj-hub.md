@@ -1400,7 +1400,8 @@ changes nothing. **Nothing in the `done` body decides this**, and you do not jud
   task without a PR. With more than one, or when the listing fails, which approval rule applies cannot be
   told: go to 4 and remove nothing.
 - `merge`, `merged` or `pending`: §hub-merge, which comes back here at step 2 once the PR is merged.
-- `draft-clear`: a `draft-cleanup` whose PR passed. Make the Draft cleanup checks below, then step 2.
+- `draft-clear`: a `draft-cleanup` whose PR passed (a draft, or marked ready when the task has
+  `pickedUp.readyWhenDone`; the command checks which). Make the Draft cleanup checks below, then step 2.
   Never merge.
 - `worker`: remove nothing. For a `done`, as §hub-merge's `worker` row; for a `draft-cleanup`, step 4.
 - `person`, a command that fails, or an outcome not listed here: merge nothing and remove nothing. Tell
@@ -3367,8 +3368,9 @@ it a command is about the watch for issues, so never leave it out here.
 
 ### What a picked-up task is
 
-Its record has a `pickedUp` key. It stops at no gate for a person's approval, and its PR stays a draft.
-You never merge it, whatever `autopilot` and `merge` say: `adj pr merge-check` answers so when the
+Its record has a `pickedUp` key. It stops at no gate for a person's approval, and its PR stays a draft, unless the
+watch was set to have finished PRs marked ready (`pickedUp.readyWhenDone`): then its worker marks the PR ready once the
+work is finished. You never mark it ready yourself. Ready or draft, you never merge it, whatever `autopilot` and `merge` say: `adj pr merge-check` answers so when the
 worker's message arrives (§cleanup-one); do not work around it.
 
 When a picked-up task's issue is on a `github-project` board with `projectFields.inProgressOptionId`, starting it moves

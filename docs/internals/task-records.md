@@ -19,7 +19,15 @@ answered. `task::check_plan_steps` is the one check of its steps, shared with th
 
 ## Picked-up tasks
 
-A record's `pickedUp` (optional; `issueUpdatedAt` and the opt-in `cleanupAfterDraft` snapshot) marks a task the watch took up on its own.
+A record's `pickedUp` (optional; `issueUpdatedAt` and the opt-in `cleanupAfterDraft` and `readyWhenDone` snapshots) marks a task the watch took up on its own.
+`readyWhenDone` has the worker mark the PR ready once the work is finished. `kernel::brief::marks_picked_up_ready` is
+the one rule for when it holds (never for a taken-over PR or `plan-only`): the brief's Draft PR line gives the permission by
+it, and `adj pr merge-check` wants the PR of a `draft-cleanup` out of draft, with its checks green and no changes requested, by it (a check still running falls back to a person: an unattended
+cleanup is not waited out). There a review
+request to people holds nothing, since GitHub asks the code owners when a PR is marked ready. A `done` of a
+picked-up task is never answered `merge`, whatever state the PR is in.
+The brief's Issue link line (`task::closing_line`, from the record's URL) gives the worker the `Resolves` line of the PR, because
+the issue's URL is not passed on to what writes the PR: that would read the issue again, past the text that was checked.
 Automatic cleanup uses a separate `draft-cleanup` message so an older hub cannot interpret
 it as an approved `done`. `adj pr merge-check` checks the PR and records, and the hub the gates
 and the outbox, before the hub calls `adj worktree rm` with `--draft-task`. This mode checks the task and open gates across hubs. It holds an exclusive

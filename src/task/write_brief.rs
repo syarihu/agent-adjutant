@@ -151,6 +151,10 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
             // An empty URL is none: `--issue-url ''` stores one.
             let nonblank = |url: &Option<String>| url.clone().filter(|url| !url.trim().is_empty());
             let url = nonblank(&record.issue_url).or_else(|| nonblank(&record.issue));
+            // From the record, so that the worker links the issue without reading it.
+            let closes = url
+                .as_deref()
+                .and_then(|url| closing_line(url, &ctx.repo.nwo));
             let (key, tracker) = match (&url, key.as_deref(), *tracker) {
                 (_, Some(key), Some(tracker)) => (key.to_string(), tracker),
                 (None, key, tracker) => (
@@ -239,6 +243,8 @@ pub fn write_brief(ctx: &Context, request: &BriefRequest) -> Result<Brief, Strin
                     .picked_up
                     .as_ref()
                     .is_some_and(|p| p.cleanup_after_draft),
+                ready_when_done: record.picked_up.as_ref().is_some_and(|p| p.ready_when_done),
+                closes: closes.filter(|_| record.picked_up.is_some()),
                 taken_over: takeover
                     .as_ref()
                     .map(|t| t.pr.clone())

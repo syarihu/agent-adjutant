@@ -273,7 +273,7 @@ Name a custom review skill or agent per repository or under `defaults` (taken wh
 Set per repository or under `defaults`:
 
 - `"person"` (default): you merge PRs; finished workers ask to clean up via a gate.
-- `"hub"`: when a worker sends `done`, `adj pr merge-check` verifies the PR is open, non-draft, on the task's base, at the reported head, checks passed, `CLEAN`, no newer reviews/comments, and no pending/rate-limited `reviewBots`. On `merge`, the hub runs `gh pr merge --merge` and removes the worktree. Anything uncertain falls back to you. Also permits the worker to mark its PR ready without asking (except picked-up and `plan-only` tasks).
+- `"hub"`: when a worker sends `done`, `adj pr merge-check` verifies the PR is open, non-draft, on the task's base, at the reported head, checks passed, `CLEAN`, no newer reviews/comments, and no pending/rate-limited `reviewBots`. On `merge`, the hub runs `gh pr merge --merge` and removes the worktree. Anything uncertain falls back to you. Also permits the worker to mark its PR ready without asking (except picked-up and `plan-only` tasks; a picked-up one has [a setting of its watch](board.md#5-見張り-watch-viewwatch)).
 
 PRs taken over with `adj worktree add --pr` are always merged by the person. Unknown values warn and fall back to `"person"`.
 
@@ -290,7 +290,7 @@ Sets the default Stop at for new tasks created without one (per repository or un
 | `"all"` | Plan, diff review, and verify wait. |
 | `"none"` | Nothing waits (plan/diff/verify kept as records). |
 | `"plan-only"` | Only plan waits; PR stays as `draftPr` says and is merged by the person. |
-| `"plan-then-run"` | Only plan waits; after approval it runs like `"none"` (picked-up and taken-over PR tasks are still left unready for a person to merge). |
+| `"plan-then-run"` | Only plan waits; after approval it runs like `"none"` (a taken-over PR is still left unready for a person to merge, and so is a picked-up one unless its watch has ready when done on). |
 
 Failed `verify` that could not be fixed always stops for a person. Tasks handed to Jules use `"plan"` when the default is `"none"`, `"plan-only"`, or `"plan-then-run"`.
 

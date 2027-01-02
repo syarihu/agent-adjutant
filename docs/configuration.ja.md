@@ -316,7 +316,7 @@ worker と hub に表示用の名前とアイコンを付ける機能です（�
 リポジトリごとまたは `defaults` で設定します。
 
 - `"person"`（既定）: 人がマージします。完了した worker は Gate で片付けを依頼します。
-- `"hub"`: worker が `done` を送ると、`adj pr merge-check` がオープン・非ドラフト・正しいベース・報告済み head・チェック通過・`CLEAN`・未読のレビュー/コメントなし・`reviewBots` 完了を確認します。`merge` 判定のとき hub が `gh pr merge --merge` でマージし worktree を削除します。判断できない場合は人に戻します。また、picked-up と `plan-only` を除き、worker は確認なしで PR を ready にできます。
+- `"hub"`: worker が `done` を送ると、`adj pr merge-check` がオープン・非ドラフト・正しいベース・報告済み head・チェック通過・`CLEAN`・未読のレビュー/コメントなし・`reviewBots` 完了を確認します。`merge` 判定のとき hub が `gh pr merge --merge` でマージし worktree を削除します。判断できない場合は人に戻します。また、picked-up と `plan-only` を除き、worker は確認なしで PR を ready にできます（picked-up には[見張りごとの設定](board.ja.md#5-見張りviewwatch)があります）。
 
 `adj worktree add --pr` で引き取った PR は常に人がマージします。不正な値は警告を出して `"person"` として扱います。
 
@@ -333,7 +333,7 @@ Stop at を指定せずに作られた新規タスクの既定値を設定しま
 | `"all"` | 計画・差分レビュー・検証をすべて待つ |
 | `"none"` | 何も待たない（計画・差分・検証は記録として残す） |
 | `"plan-only"` | 計画のみ待つ。PR は `draftPr` のまま人がマージする |
-| `"plan-then-run"` | 計画のみ待つ。承認後は `"none"` と同じように進む（watch が拾ったタスクと引き取った PR は ready にせず人がマージ） |
+| `"plan-then-run"` | 計画のみ待つ。承認後は `"none"` と同じように進む（引き取った PR は ready にせず人がマージ。watch が拾ったタスクも、見張りの「作業が終わったらドラフトを外す」がオンのときだけ ready にし、マージは人） |
 
 修正できない `verify` の失敗は常に人で止まります。Jules へ渡すタスクは、既定が `"none"` / `"plan-only"` / `"plan-then-run"` のとき `"plan"` になります。
 

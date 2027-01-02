@@ -802,6 +802,7 @@ mod tests {
                 issue_url: Some(url.to_string()),
                 picked_up: Some(Box::new(task::PickedUpNew {
                     cleanup_after_draft: false,
+                    ready_when_done: false,
                     issue_updated_at: String::new(),
                     issue: task::PickedUpIssue {
                         title: "Crash".to_string(),

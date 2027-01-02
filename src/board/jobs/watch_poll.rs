@@ -364,6 +364,7 @@ mod tests {
             running,
             write_access_check: false,
             cleanup_after_draft: false,
+            ready_when_done: false,
             generation: 1,
             nonce: String::new(),
             created_at: String::new(),
