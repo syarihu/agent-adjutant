@@ -170,6 +170,13 @@ Lists pull requests others asked you to review and PRs from synced repositories 
 - Request a read: `adj review request --pr <URL|owner/repo#N>` (or click on the PR row).
 - Up to 3 readers run concurrently in isolated directories without mutating repository state.
 
+#### 受け取った PR (Received PRs)
+PRs found by a watch that receives them ([見張り](#5-見張り-watch-viewwatch)) are listed above the requests, under a heading of their own.
+
+- Opening one marks it as looked at and takes it off the TODO; a new commit brings it back. It leaves the list once it is merged or closed.
+- From the open PR you can press 「下読みする」, 「引き継ぐ…」 (opens a request to the hub) or 「GitHub で開く」. None of them starts by itself.
+- PRs from a fork, a bot, or an author without write access carry a mark. A fork's PR cannot be taken over.
+
 ### 3. TODO (`?view=todo`)
 
 Aggregates everything waiting on you across repositories (excluding review-requested PRs and parked tasks).
@@ -178,6 +185,7 @@ Aggregates everything waiting on you across repositories (excluding review-reque
 - **Order**:
   - 「あなたの番」: terminal prompts (oldest first), merged sessions with nothing to lose, then quick confirmations.
   - 「読んで決める」: start checks, filing confirmations, research results/reports, plans, questions, Jules handovers, manual checks, and diffs (oldest first per kind).
+  - 「受け取った PR」: PRs a watch received that you have not looked at (oldest first). Each opens in レビュー.
 - **回答済み**: Collapsible section at the bottom listing non-quick gates answered in the last 7 days (read-only).
 
 ### 4. 工程 (Stages: `?view=agent`)
@@ -192,14 +200,25 @@ Shows boards for the selected organisation in the left column (「すべて」 p
 
 ### 5. 見張り (Watch: `?view=watch`)
 
-Lets a repository's hub pick up simple issues automatically after you confirm the GitHub search query. Available only on the resident server for repository hubs (not parent-task hubs). For internal checks and race handling, see [the watch](internals/watch.md).
+Lets a repository's hub pick up simple issues automatically, or receive pull requests for you, after you confirm the GitHub search query. Available only on the resident server for repository hubs (not parent-task hubs). For internal checks and race handling, see [the watch](internals/watch.md).
 
+- **Role**: When adding, choose 「Issue を拾う」 (pick up issues) or 「PR を受け取る」 (receive PRs). A repository can have one of each.
 - **Setup**: Click 「見張りを追加」, pick the repository, describe the condition, and wait for the hub to draft a query. Tick 「この検索条件で確認した」 and click 「保存」 or 「開始」. Editing the condition clears the query and stops the watch.
 - **Shared issue repositories**: Issues with any assignee are skipped so two hubs do not claim the same issue. Write each watch's condition to identify its own issues (e.g. a label or milestone). An older adjutant does not look at assignees, so upgrade all machines together. The organisation switch filters by the hub repository's owner, not the watched repository's owner.
 - **Write access check**: Requires write access from the issue author and every commenter. Mandatory and locked on for `public` repositories and unknown visibility.
 - **Cleanup after draft** (「ドラフト PR 後の自動片付け」, off by default): lets opted-in picked-up tasks request worktree cleanup after verification and bot review without prompting. Uncertain checks fall back to a person.
 - **Removing**: 「削除」 stops the watch and deletes its issue records (picked-up tasks remain). `adj watch remove` also removes watches with unreadable records.
 - **見送り reasons**: 条件に合わない, 他で着手済み, 書き込み権限のない人の書き込み, bot の書き込み, 書いた人が分からない, コメントが多すぎる (more than 90), 閉じられた, and 取得に失敗（次回再試行）.
+
+#### PR を受け取る (Receiving PRs)
+Receives PRs that fit a condition, such as the ones a watch on another machine opened. The hub judges each one found against the condition; those that fit ring a notification and appear in the TODO and in レビュー. No work, read-through, checkout or merge starts by itself, and nothing is written to GitHub.
+
+- Only for the hub's own repository. The condition starts out as "open and not a draft" for you to edit.
+- A PR that a task of this machine has is not received, and one you were asked to review stays with the requests.
+- A PR the search no longer finds, such as one turned back into a draft, leaves the TODO until it is found again.
+- **Write access check** is optional here: on, it leaves out PRs by bots and by authors without write access.
+- While the hub is not running, PRs that are found wait to be judged.
+- Received PRs stay in レビュー until they are merged or closed, even after the watch is stopped or removed.
 
 ---
 

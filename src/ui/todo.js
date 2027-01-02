@@ -2,7 +2,7 @@
    One list over every repository, in the order it is best answered: first the questions that one tap settles (a terminal question, a merged session to clean
    up, a quick question of a worker), then the ones
    that have to be read before they are decided (a start check, a research result, a plan, a report, a diff). The pull requests the
-   person was asked to review are not here: they are 「レビュー」's. These functions take the documents and return the list and its markup, touching neither the page
+   person was asked to review are not here: they are 「レビュー」's. The ones a watch received are, last, until they are looked at. These functions take the documents and return the list and its markup, touching neither the page
    nor the network, so `src/ui/tests/todo.test.js` runs them under `node --test`. Loaded after question-card.js (`quickRowHtml`,
    `QUESTION_ASK_OF_KIND`), my-work-clean.js (`workMergedAskOf`, `workMergedAskHtml`), my-work-prompt.js (`workPromptOf`, `todoPromptRowHtml`), my-work-seen.js (`workEntries`, `workWaits`) and gate-evidence.js (`gateFocusLine`); the answered rows use util.js (`DECISION`, `handoffText`, `stampSecs`, `agoLabel`). */
 
@@ -22,8 +22,9 @@ const todoOldest = (a, b) => (todoAt(a) === todoAt(b) ? 0 : todoAt(a) < todoAt(b
    the document does not yet say so for. Gates of a parked task are left out (`workWaits`). `clean` is a merged session the board asks
    about by itself (`workMergedAskOf`, in my-work-clean.js): not a gate, so nothing reads a board for it. Oldest first by the time the session
    reached its last phase (`phaseAt`), those with none after, by title. `prompts` is questions waiting on a session's pane (`workPromptOf`),
-   oldest first by `updatedAt`. */
-function todoItems({ doc, isDone = () => false, inScope = () => true, kept = new Set() }) {
+   oldest first by `updatedAt`. `pulls` is the PRs a watch received that the person has not looked at (`records` are the review records,
+   my-work-others.js), oldest first: each opens in 「レビュー」. */
+function todoItems({ doc, isDone = () => false, inScope = () => true, kept = new Set(), records = [] }) {
   const quickKeys = new Set();
   for (const repo of doc?.repos || []) {
     for (const t of repo.turns || []) for (const g of t.gates || []) if (g.quick) quickKeys.add(`${g.slug}/${g.id}`);
@@ -60,7 +61,10 @@ function todoItems({ doc, isDone = () => false, inScope = () => true, kept = new
   }
   clean.sort((a, b) => todoOldest(a, b) || a.title.localeCompare(b.title));
   prompts.sort(todoOldest);
-  return { clean, prompts, quick, read, count: clean.length + prompts.length + quick.length + read.length };
+  const pulls = (records || []).filter(r => othersIsReceived(r) && r.received.waiting && inScope(r.repo))
+    .map(r => ({ key: `pr:${r.id}`, id: r.id, nwo: r.repo, number: r.number, title: r.title, author: r.author, again: !!r.received.lookedSha, marks: othersStandingMarks(r), since: stampSecs(r.received.since) }))
+    .sort(todoOldest);
+  return { clean, prompts, quick, read, pulls, count: clean.length + prompts.length + quick.length + read.length + pulls.length };
 }
 
 /* The boards to read now: those of the gates listed, read for the first time, or longer ago than `freshMs`, or before a listed gate
@@ -103,7 +107,7 @@ const TODO_OPENED_KEPT_MS = 7 * 86400 * 1000;
 /* How far behind `at` of a listed item may fall before it is brought up to date. */
 const TODO_OPENED_REFRESH_MS = 86400 * 1000;
 
-/* The key an item is marked under, by its kind: 'read', 'quick', 'prompt' or 'clean'. */
+/* The key an item is marked under, by its kind: 'read', 'quick', 'prompt', 'clean' or 'pull'. */
 const todoMarkKey = (kind, item) => (kind === 'prompt' ? `prompt:${item.key}/${item.prompt?.id ?? ''}` : item.key);
 const todoSinceOf = item => (Number.isFinite(item?.since) ? item.since : null);
 
@@ -115,6 +119,7 @@ function todoMarkEntries(items) {
     ...(items.clean || []).map(c => entry('clean', c)),
     ...items.quick.map(w => entry('quick', w)),
     ...items.read.map(w => entry('read', w)),
+    ...(items.pulls || []).map(p => entry('pull', p)),
   ];
 }
 
@@ -237,8 +242,17 @@ function todoReadRowHtml(item, g, sel, now = Date.now() / 1000, gone = false, un
     + `<span class="todo-from">${esc(item.nwo)} · ${esc(todoWaited(item.since, now))}</span></button>`;
 }
 
+/* A received PR as a button that opens it in 「レビュー」. The title and the author are other people's text. */
+function todoPullRowHtml(item, now = Date.now() / 1000, unseen = false) {
+  const marks = item.marks.map(([words, tip]) => `<span class="ov-mark" title="${esc(tip)}">${esc(words)}</span>`).join('');
+  return `<button type="button" class="todo-row${todoUnseenClass(unseen)}" data-todo-pull="${esc(item.id)}" title="「レビュー」で開く">${todoUnseenDot(unseen)}`
+    + `<span class="todo-kind"><i style="background:var(--md-sys-color-primary)"></i>PR${marks}</span>`
+    + `<span class="todo-title">${esc(`#${item.number} ${item.title}`)}</span><span class="todo-ask">${item.again ? '見たあとに新しいコミットがあります' : '見張りが受け取りました'}</span>`
+    + `<span class="todo-from">${esc([item.nwo, item.author ? `@${item.author}` : '', todoWaited(item.since, now)].filter(Boolean).join(' · '))}</span></button>`;
+}
+
 /* The whole list: prompt questions on a terminal, merged sessions asked about and the quick rows (one tap settles them), then (only when there is something to read) a
-   separator and the gates to read. `gateOf(key)` is the gate once its board has been read, `errorOf(key)` why that read failed, `goneOf(key)` whether the board was read and does not list it, `ctxOf(g)` the card's context, `sel` the selected key, `busyOf(key)` whether a request of a merged session's buttons is out, `unseenOf(markKey, since)` whether an item has not been seen (`todoMarkKey`; nothing is, by default). */
+   separator and the gates to read, and last the PRs a watch received. `gateOf(key)` is the gate once its board has been read, `errorOf(key)` why that read failed, `goneOf(key)` whether the board was read and does not list it, `ctxOf(g)` the card's context, `sel` the selected key, `busyOf(key)` whether a request of a merged session's buttons is out, `unseenOf(markKey, since)` whether an item has not been seen (`todoMarkKey`; nothing is, by default). */
 function todoListHtml(items, { gateOf = () => null, errorOf = () => null, goneOf = () => false, ctxOf = () => ({}), busyOf = () => false, unseenOf = () => false, sel = null, now = Date.now() / 1000, emptyOk = true } = {}) {
   // Nothing waiting is only said when the work document was read whole.
   if (!items.count) return emptyOk ? '<p class="todo-empty">あなたの番はありません</p>' : '';
@@ -250,7 +264,9 @@ function todoListHtml(items, { gateOf = () => null, errorOf = () => null, goneOf
   const oneTap = (items.prompts || []).length + (items.clean || []).length + items.quick.length > 0;
   return prompts + clean + quick
     + (heavy && oneTap ? '<h3 class="todo-sep">読んで決める</h3>' : heavy ? '<h3 class="todo-sep first">読んで決める</h3>' : '')
-    + items.read.map(w => todoReadRowHtml(w, gateOf(w.key), sel, now, goneOf(w.key), unseen('read', w))).join('');
+    + items.read.map(w => todoReadRowHtml(w, gateOf(w.key), sel, now, goneOf(w.key), unseen('read', w))).join('')
+    + ((items.pulls || []).length ? `<h3 class="todo-sep${heavy || oneTap ? '' : ' first'}">受け取った PR</h3>` : '')
+    + (items.pulls || []).map(p => todoPullRowHtml(p, now, unseen('pull', p))).join('');
 }
 
 /* ── 回答済み: the gates answered lately, to read again ────────────────────────────────────────────────────────────────────────

@@ -6,7 +6,7 @@ use crate::others::{ReadStage, State};
 pub(super) fn definition() -> Value {
     json!({
         "name": "adjutant_reviews",
-        "description": "The code reviews the person is asked to do: what 「レビュー」 lists, the pull requests of other people that wait on the person's review. Not the review handling of the person's own task PRs: those are in adjutant_work. Per PR: `id` (owner/repo#N), `repo`, `title`, `url`, `author`, `state`, `rerequest` (asked again after a review), `requestedAt`, `events` (when each thing happened), and `ai`, where the 下読み stands (`stage` none, queued, running, hung, ready, stale or failed, with `counts` when read). `lastSync` is the last sync with GitHub (it runs only when the person asks): when it never ran (`lastSync` null, or its `at` empty), did not finish (`complete` false, `failed`), was cut short (`truncated`) or failed (`error`), or left owners out (those in `skipped` and not in `owners`, whose requests may be missing), the list may be missing requests, so say so instead of saying there are none, and say how long ago the last sync was (from `now` and `lastSync.at`). Read only; it marks nothing as seen. It needs the resident server running (`adj server start`).",
+        "description": "The code reviews the person is asked to do: what 「レビュー」 lists, the pull requests of other people that wait on the person's review, and the ones a watch of this machine received for the person to look at (`received` is set: `waiting` is that they have not looked at the newest commit, and nobody asked them for a review). Not the review handling of the person's own task PRs: those are in adjutant_work. Per PR: `id` (owner/repo#N), `repo`, `title`, `url`, `author`, `state`, `rerequest` (asked again after a review), `requestedAt`, `events` (when each thing happened), and `ai`, where the 下読み stands (`stage` none, queued, running, hung, ready, stale or failed, with `counts` when read). `lastSync` is the last sync with GitHub (it runs only when the person asks): when it never ran (`lastSync` null, or its `at` empty), did not finish (`complete` false, `failed`), was cut short (`truncated`) or failed (`error`), or left owners out (those in `skipped` and not in `owners`, whose requests may be missing), the list may be missing requests, so say so instead of saying there are none, and say how long ago the last sync was (from `now` and `lastSync.at`). Read only; it marks nothing as seen. It needs the resident server running (`adj server start`).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -90,6 +90,13 @@ fn reviews_of(doc: &Value, repo: Option<&str>) -> Result<Value, String> {
                 "prState",
             ] {
                 out[key] = r[key].clone();
+            }
+            // A request stays what it is when a watch found it as well.
+            if r["received"].is_object() && r["requested"].as_bool() != Some(true) {
+                out["received"] = json!({
+                    "at": r["received"]["at"],
+                    "waiting": r["received"]["waiting"],
+                });
             }
             out
         })
@@ -184,6 +191,22 @@ mod tests {
         for bad in [json!({}), json!({"records": null}), json!({"records": {}})] {
             assert!(reviews_of(&bad, None).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_received_pull_request_is_told_apart_from_a_request() {
+        let received = json!({"at": "t", "waiting": true, "standing": {}});
+        let doc = json!({"records": [
+            rec("a/x#1", "A/X", "requested", json!({"requested": false, "received": received})),
+            rec("a/x#2", "A/X", "requested", json!({"received": received})),
+        ]});
+        let out = reviews_of(&doc, None).unwrap();
+        let of = |id: &str| {
+            let all = out["requests"].as_array().unwrap();
+            all.iter().find(|r| r["id"] == id).unwrap()["received"].clone()
+        };
+        assert_eq!(of("a/x#1"), json!({"at": "t", "waiting": true}));
+        assert_eq!(of("a/x#2"), Value::Null);
     }
 
     #[test]

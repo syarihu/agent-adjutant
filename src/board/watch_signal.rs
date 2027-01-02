@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::mail::{self, Entry, Message};
 use crate::registry::Context;
-use crate::watch::{self, Signalled};
+use crate::watch::{self, Role, Signalled, Target};
 
 /// The kind of the message.
 pub const KIND: &str = "watch";
@@ -33,6 +33,11 @@ pub enum Ask {
     Query,
     /// Judge the issues that passed the checks.
     Candidates,
+    /// `Query` and `Candidates`, for a watch that receives pull requests. Words of their own, so
+    /// that a hub whose procedure is from before there was one does not take the message for one
+    /// about the repository's watch for issues.
+    PrQuery,
+    PrCandidates,
 }
 
 impl Ask {
@@ -40,6 +45,22 @@ impl Ask {
         match self {
             Ask::Query => "query",
             Ask::Candidates => "candidates",
+            Ask::PrQuery => "pr-query",
+            Ask::PrCandidates => "pr-candidates",
+        }
+    }
+
+    fn query(role: Role) -> Ask {
+        match role {
+            Role::Issues => Ask::Query,
+            Role::Prs => Ask::PrQuery,
+        }
+    }
+
+    fn candidates(role: Role) -> Ask {
+        match role {
+            Role::Issues => Ask::Candidates,
+            Role::Prs => Ask::PrCandidates,
         }
     }
 }
@@ -125,6 +146,25 @@ fn message(ask: Ask, repo: &str, count: usize, generation: u64) -> Message {
                  with `adj watch candidates {repo} --json` and decide each with `adj watch decide`."
             ),
         ),
+        Ask::PrQuery => (
+            format!("watch {repo}: make a query for the pull requests to receive"),
+            format!(
+                "The watch that receives pull requests of {repo} has a condition and no query to \
+                 run. Read it with `adj watch show {repo} --role prs --json`, make a GitHub search \
+                 query, and keep it with `adj watch propose-query {repo} --role prs --generation \
+                 {generation} --query -` (the generation as `adj watch show` says it now: it is \
+                 {generation} at the moment of this message)."
+            ),
+        ),
+        Ask::PrCandidates => (
+            format!("watch {repo}: {count} pull request(s) to judge"),
+            format!(
+                "{count} pull request(s) of {repo} were found and wait for a decision. List them \
+                 with `adj watch candidates {repo} --role prs --json` and decide each with `adj \
+                 watch decide --role prs`. Taking one only shows it to the person: start nothing \
+                 from it."
+            ),
+        ),
     };
     Message {
         from: "dashboard".to_string(),
@@ -152,56 +192,60 @@ fn own_hub(ctx: &Context) -> Result<(), String> {
     Ok(())
 }
 
-fn stamps(candidates: &[watch::Candidate]) -> Vec<Signalled> {
-    candidates
-        .iter()
-        .map(|c| Signalled {
-            number: c.number,
-            updated_at: c.updated_at.clone(),
-            generation: c.generation,
-        })
-        .collect()
+/// What waits for the hub's judgement in the watch of `target`.
+fn waiting(ctx: &Context, target: Target) -> Result<Vec<Signalled>, String> {
+    let (state, slug) = (&ctx.state, ctx.repo.slug.as_str());
+    let stamp = |number, updated_at, generation| Signalled {
+        number,
+        updated_at,
+        generation,
+    };
+    Ok(match target.role {
+        Role::Issues => watch::candidates(state, slug, target.repo, usize::MAX)?
+            .candidates
+            .into_iter()
+            .map(|c| stamp(c.number, c.updated_at, c.generation))
+            .collect(),
+        Role::Prs => watch::pr_candidates(state, slug, target.repo, usize::MAX)?
+            .candidates
+            .into_iter()
+            .map(|c| stamp(c.number, c.updated_at, c.generation))
+            .collect(),
+    })
 }
 
-/// Tell the hub about the issues of `repo` that wait for its judgement, when there are any it was
-/// not told about and no unread message for the same repository and ask (`candidates`) waits in the inbox. What was told is
+/// Tell the hub about the issues (or pull requests) of the watch that wait for its judgement, when there are any it was
+/// not told about and no unread message for the same repository and ask waits in the inbox. What was told is
 /// recorded in the watch's poll record, and only once the message is in the inbox: one that
 /// could not be left is tried again by the next round.
-pub fn signal_candidates(ctx: &Context, repo: &str) -> Result<Signal, String> {
+pub fn signal_candidates<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+) -> Result<Signal, String> {
     own_hub(ctx)?;
+    let Target { repo, role } = target.into();
     let repo = watch::normalize_repo(repo)?;
+    let target = Target::new(&repo, role);
+    let ask = Ask::candidates(role);
     let slug = ctx.repo.slug.as_str();
     let _guard = guard(ctx)?;
-    let found = watch::candidates(&ctx.state, slug, &repo, usize::MAX)?;
-    let current = stamps(&found.candidates);
-    let told = watch::read_poll(&ctx.state, slug, &repo)?
+    let current = waiting(ctx, target)?;
+    let told = watch::read_poll(&ctx.state, slug, target)?
         .map(|poll| poll.signalled)
         .unwrap_or_default();
-    let pending = is_pending(
-        &mail::pending(&ctx.state, slug).messages,
-        &repo,
-        Ask::Candidates,
-        None,
-    );
+    let pending = is_pending(&mail::pending(&ctx.state, slug).messages, &repo, ask, None);
     match plan(&current, &told, pending) {
         Plan::Nothing => Ok(Signal::Nothing),
         Plan::Hold => Ok(Signal::AlreadyAsked),
         Plan::Forget(kept) => {
-            watch::record_signalled(ctx, &repo, kept)?;
+            watch::record_signalled(ctx, target, kept)?;
             Ok(Signal::Nothing)
         }
         Plan::Post => {
-            let tags = [
-                (REPO_TAG, repo.as_str()),
-                (ASK_TAG, Ask::Candidates.as_str()),
-            ];
-            let posted = mail::post_to_hub_tagged(
-                ctx,
-                &message(Ask::Candidates, &repo, found.total, 0),
-                &tags,
-                None,
-            )?;
-            let recorded = watch::record_signalled(ctx, &repo, current);
+            let tags = [(REPO_TAG, repo.as_str()), (ASK_TAG, ask.as_str())];
+            let posted =
+                mail::post_to_hub_tagged(ctx, &message(ask, &repo, current.len(), 0), &tags, None)?;
+            let recorded = watch::record_signalled(ctx, target, current);
             // The wake runs a command of the person's choosing: not under the lock.
             drop(_guard);
             posted.follow_up(ctx, false);
@@ -213,26 +257,27 @@ pub fn signal_candidates(ctx: &Context, repo: &str) -> Result<Signal, String> {
 
 /// Ask the hub to make a query for the watch on `repo`, unless that was asked under the watch's current
 /// generation already and the hub has not looked at it yet.
-pub fn ask_for_query(ctx: &Context, repo: &str) -> Result<Signal, String> {
+pub fn ask_for_query<'a>(ctx: &Context, target: impl Into<Target<'a>>) -> Result<Signal, String> {
     own_hub(ctx)?;
+    let Target { repo, role } = target.into();
     let repo = watch::normalize_repo(repo)?;
+    let ask = Ask::query(role);
     let slug = ctx.repo.slug.as_str();
-    let generation = watch::get(&ctx.state, slug, &repo)?
+    let generation = watch::get(&ctx.state, slug, Target::new(&repo, role))?
         .map(|w| w.generation)
         .ok_or_else(|| format!("{repo} is not watched"))?;
     let guard = guard(ctx)?;
     let inbox = mail::pending(&ctx.state, slug).messages;
-    if is_pending(&inbox, &repo, Ask::Query, Some(generation)) {
+    if is_pending(&inbox, &repo, ask, Some(generation)) {
         return Ok(Signal::AlreadyAsked);
     }
     let generation_text = generation.to_string();
     let tags = [
         (REPO_TAG, repo.as_str()),
-        (ASK_TAG, Ask::Query.as_str()),
+        (ASK_TAG, ask.as_str()),
         (GENERATION_TAG, generation_text.as_str()),
     ];
-    let posted =
-        mail::post_to_hub_tagged(ctx, &message(Ask::Query, &repo, 0, generation), &tags, None)?;
+    let posted = mail::post_to_hub_tagged(ctx, &message(ask, &repo, 0, generation), &tags, None)?;
     drop(guard);
     posted.follow_up(ctx, false);
     Ok(Signal::Posted)
@@ -366,6 +411,30 @@ mod tests {
         watch::read_poll(&ctx.state, &ctx.repo.slug, "acme/widget")
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn a_watch_of_pull_requests_asks_in_words_of_its_own_beside_the_one_for_issues() {
+        let (_sandbox, ctx) = hub(None);
+        let prs = Target::prs("acme/widget");
+        watch::add(&ctx, "acme/widget", "bugs", false, false).unwrap();
+        watch::add(&ctx, prs, "ready ones", false, false).unwrap();
+        // The unread ask of one does not stand in for the other's.
+        assert_eq!(ask_for_query(&ctx, "acme/widget").unwrap(), Signal::Posted);
+        assert_eq!(ask_for_query(&ctx, prs).unwrap(), Signal::Posted);
+        assert_eq!(ask_for_query(&ctx, prs).unwrap(), Signal::AlreadyAsked);
+        let asks: Vec<String> = inbox(&ctx)
+            .iter()
+            .flat_map(|e| e.tags.clone())
+            .filter(|(key, _)| key == ASK_TAG)
+            .map(|(_, ask)| ask)
+            .collect();
+        assert_eq!(asks.len(), 2);
+        assert!(asks.contains(&"query".to_string()) && asks.contains(&"pr-query".to_string()));
+        // Every command the message names is about that watch.
+        let told = message(Ask::PrCandidates, "acme/widget", 2, 0);
+        assert!(told.subject.contains("2 pull request(s)"));
+        assert_eq!(told.body.matches("--role prs").count(), 2);
     }
 
     #[test]

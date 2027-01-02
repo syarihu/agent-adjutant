@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::board::Server;
 use crate::registry::{Address, Context, addresses};
-use crate::watch::{self, Listed, Visibility};
+use crate::watch::{self, Listed, Role, Target, Visibility};
 
 /// How long a visibility that was read is kept.
 const VISIBILITY_KEPT: Duration = Duration::from_secs(600);
@@ -74,6 +74,7 @@ fn watch_json(listed: &Listed) -> Value {
     let watch = &listed.watch;
     json!({
         "repo": watch.repo,
+        "role": watch.role,
         "state": listed.state,
         "condition": watch.condition,
         "query": watch.query,
@@ -105,17 +106,21 @@ fn is_repo_hub(address: &Address) -> bool {
 pub fn all_watches(root: &std::path::Path) -> Value {
     let mut rows = Vec::new();
     let mut errors = Vec::new();
-    for address in addresses(root).iter().filter(|a| is_repo_hub(a)) {
-        let each = match watch::list_each(root, &address.slug) {
+    let hubs: Vec<Address> = addresses(root).into_iter().filter(is_repo_hub).collect();
+    for (address, role) in hubs
+        .iter()
+        .flat_map(|a| Role::ALL.into_iter().map(move |role| (a, role)))
+    {
+        let each = match watch::list_each(root, &address.slug, role) {
             Ok(each) => each,
             Err(e) => {
-                errors.push(json!({ "slug": address.slug, "error": e }));
+                errors.push(json!({ "slug": address.slug, "role": role, "error": e }));
                 continue;
             }
         };
         for entry in each {
             match entry {
-                Ok(w) => match watch::overview(root, &address.slug, &w.repo) {
+                Ok(w) => match watch::overview(root, &address.slug, Target::new(&w.repo, role)) {
                     Ok(l) => {
                         let mut row = watch_json(&l);
                         row["slug"] = json!(address.slug);
@@ -123,11 +128,11 @@ pub fn all_watches(root: &std::path::Path) -> Value {
                         rows.push(row);
                     }
                     Err(e) => {
-                        errors.push(json!({ "slug": address.slug, "repo": w.repo, "error": e }))
+                        errors.push(json!({ "slug": address.slug, "role": role, "repo": w.repo, "error": e }))
                     }
                 },
                 Err(broken) => errors.push(
-                    json!({ "slug": address.slug, "repo": broken.repo, "error": broken.error }),
+                    json!({ "slug": address.slug, "role": role, "repo": broken.repo, "error": broken.error }),
                 ),
             }
         }
@@ -144,20 +149,27 @@ pub fn watchable(
     now: Instant,
 ) -> Result<Value, String> {
     // A watch whose record cannot be read still exists: its repository is not offered for a second one.
-    let existing: Vec<String> = watch::list_each(&ctx.state, &ctx.repo.slug)?
-        .into_iter()
-        .map(|w| match w {
-            Ok(w) => w.repo,
-            Err(broken) => broken.repo,
-        })
-        .collect();
+    let existing = |role: Role| -> Result<Vec<String>, String> {
+        Ok(watch::list_each(&ctx.state, &ctx.repo.slug, role)?
+            .into_iter()
+            .map(|w| match w {
+                Ok(w) => w.repo,
+                Err(broken) => broken.repo,
+            })
+            .collect())
+    };
+    let (issues, prs) = (existing(Role::Issues)?, existing(Role::Prs)?);
+    let own = ctx.repo.nwo.to_ascii_lowercase();
     let repos: Vec<Value> = watch::watchable_repos(ctx)
         .into_iter()
         .map(|repo| {
             json!({
                 "repo": repo,
                 "visibility": cache.get(&repo, now, lookup),
-                "watched": existing.contains(&repo),
+                "watched": issues.contains(&repo),
+                // Pull requests are received for the hub's own repository only.
+                "prs": repo == own,
+                "prsWatched": prs.contains(&repo),
             })
         })
         .collect();
@@ -167,13 +179,19 @@ pub fn watchable(
 /// One watch of this board with its issues (`GET /api/watches/<owner>/<repo>`): the ones a task
 /// was made from, the ones on their way, and the ones that were left. A title is the one of text
 /// that passed the checks.
-pub fn watch_detail(server: &Server, repo: &str) -> Result<Value, String> {
+///
+/// For a watch of pull requests: the ones that were received, that wait, and that were left.
+pub fn watch_detail<'a>(server: &Server, target: impl Into<Target<'a>>) -> Result<Value, String> {
+    let target = target.into();
     let (root, slug) = (&server.ctx.state, server.ctx.repo.slug.as_str());
-    let listed = watch::overview(root, slug, repo)?;
-    let items = watch::items(root, slug, repo)?;
+    let listed = watch::overview(root, slug, target)?;
+    let items = match target.role {
+        Role::Issues => json!(watch::items(root, slug, target.repo)?),
+        Role::Prs => json!(watch::pr_items(root, slug, target.repo)?),
+    };
     let mut doc = watch_json(&listed);
     doc["slug"] = json!(slug);
-    doc["items"] = json!(items);
+    doc["items"] = items;
     Ok(doc)
 }
 
@@ -248,8 +266,8 @@ mod tests {
         assert_eq!(
             doc["repos"],
             json!([
-                {"repo": "acme/widget", "visibility": "public", "watched": false},
-                {"repo": "acme/tracker", "visibility": "unknown", "watched": true},
+                {"repo": "acme/widget", "visibility": "public", "watched": false, "prs": true, "prsWatched": false},
+                {"repo": "acme/tracker", "visibility": "unknown", "watched": true, "prs": false, "prsWatched": false},
             ])
         );
     }

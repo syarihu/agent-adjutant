@@ -43,13 +43,16 @@ let requestDraft = '';
 /* The agent picked for it: kept and dropped together with it, and only the form's own while the dialog is open. */
 let requestAgent = '';
 let requestParent = null;
-/* The same for a child's request, by its parent's URL: { text, agent }. */
+/* The text the dialog was opened with, when another view asked for it. */
+let requestSeed = null;
+/* The same for a child's request, by its parent's URL, and for one that opened with a text, by that text: { text, agent }. */
 const requestChildDrafts = new Map();
 
 const requestOptionsHtml = (options, chosen) => options.map(o => `<option value="${esc(o.value)}"${o.value === chosen ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
 
-/* Open the dialog. `slug` is the board to ask (a child form's parent is on one); `parent` is the parent task's URL. */
-function openRequestDialog({ parent = null, slug = null } = {}) {
+/* Open the dialog. `slug` is the board to ask (a child form's parent is on one); `parent` is the parent task's URL; `text` is what to start from, kept
+   apart from what the person had typed and not sent. */
+function openRequestDialog({ parent = null, slug = null, text = null } = {}) {
   if (!multiBoard || dialogStack.has('request')) return;
   const live = boards.filter(b => !b.finished);
   if (!live.length) return note('依頼する', true, '依頼できるボードがありません');
@@ -63,7 +66,8 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
   const hubs = requestHubOptions(boards, repo);
   const hub = hubs.find(h => h.slug === first?.slug)?.slug || hubs[0]?.slug || '';
   requestParent = parent;
-  const draft = parent ? requestChildDrafts.get(parent) || { text: '', agent: '' } : { text: requestDraft, agent: requestAgent };
+  requestSeed = text;
+  const draft = parent || text ? requestChildDrafts.get(parent || text) || { text: text || '', agent: '' } : { text: requestDraft, agent: requestAgent };
   // A child's parent is on one board: where it goes is not for choosing, so the parent URL cannot be sent to another repository's hub.
   const body = `<div class="req-form">
     <label class="req-field"><span>リポジトリ</span><select data-req-repo${parent ? ' disabled' : ''}>${requestOptionsHtml(repos.map(r => ({ value: r, label: r })), repo)}</select></label>
@@ -85,11 +89,13 @@ function openRequestDialog({ parent = null, slug = null } = {}) {
       const typed = form?.querySelector('[data-req-text]')?.value;
       if (typed != null) {
         const agent = form.querySelector('[data-req-agent]').value;
-        if (!requestParent) { requestDraft = typed; requestAgent = agent; }
-        else if (typed) requestChildDrafts.set(requestParent, { text: typed, agent });
-        else requestChildDrafts.delete(requestParent);
+        const key = requestParent || requestSeed;
+        if (!key) { requestDraft = typed; requestAgent = agent; }
+        else if (typed) requestChildDrafts.set(key, { text: typed, agent });
+        else requestChildDrafts.delete(key);
       }
       requestParent = null;
+      requestSeed = null;
     },
   });
   // Not the text: it starts small and grows when the person focuses it, which it would do at once if it had the focus already.
@@ -128,6 +134,7 @@ async function requestSend(status) {
   const buttons = () => [...(dialogStack.layerEl('request')?.querySelectorAll('[data-req-send]') || [])];
   for (const b of buttons()) b.disabled = true;
   const parent = requestParent;
+  const key = parent || requestSeed;
   const body = requestBody(text, status, parent, layer.querySelector('[data-req-agent]').value);
   const line = 'adj task add --needs-reading --body -' + (status === 'queued' ? ' --queue' : '');
   // The dialog can be closed and opened again while this is out: what it does to the dialog is only for the one that sent.
@@ -141,12 +148,12 @@ async function requestSend(status) {
       // Opened again since: it is what was sent only if its text and its agent were left alone, for the same parent.
       const again = dialogStack.layerEl('request');
       const [typed, picked] = ['[data-req-text]', '[data-req-agent]'].map(sel => again?.querySelector(sel));
-      if (again && requestParent === parent && wasSent(typed.value, picked.value)) typed.value = picked.value = '';
+      if (again && (requestParent || requestSeed) === key && wasSent(typed.value, picked.value)) typed.value = picked.value = '';
     }
     // After the layer's own close, which keeps the text: cleared only when it is what was sent, never what was typed since.
-    const kept = parent && requestChildDrafts.get(parent);
-    if (kept && wasSent(kept.text, kept.agent)) requestChildDrafts.delete(parent);
-    if (!parent && wasSent(requestDraft, requestAgent)) { requestDraft = ''; requestAgent = ''; }
+    const kept = key && requestChildDrafts.get(key);
+    if (kept && wasSent(kept.text, kept.agent)) requestChildDrafts.delete(key);
+    if (!key && wasSent(requestDraft, requestAgent)) { requestDraft = ''; requestAgent = ''; }
     refreshWork(true);
     refresh(true);
   } catch (e) {

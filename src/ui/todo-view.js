@@ -47,7 +47,7 @@ const todo = {
 /* What waits on the person, in the selected organisation unless `inScope` says otherwise (the organisation switch counts the others with it). */
 const todoMine = (inScope = todoInScope()) => {
   workAskPrune(workAsk.kept, work.doc);
-  return todoItems({ doc: work.doc, isDone: key => answeredGates.has(key), inScope, kept: workAsk.kept });
+  return todoItems({ doc: work.doc, isDone: key => answeredGates.has(key), inScope, kept: workAsk.kept, records: othersRecords() });
 };
 
 /* ── What was seen ── */
@@ -87,7 +87,7 @@ function todoMarkSeen(entries) {
 /* The marks of what is no longer listed, once the work document has been read whole: from the list of every organisation, since the
    selected one's would drop the others' marks. Not while a repository could not be read, when a key missing from the list may be there. */
 function todoPruneOpened() {
-  if (!work.doc || Date.now() - todo.prunedAt < TODO_PRUNE_EVERY_MS) return;
+  if (!work.doc || !others.doc || others.error || Date.now() - todo.prunedAt < TODO_PRUNE_EVERY_MS) return;
   const st = todoStatus();
   if (st.blocked || st.notes.length) return;
   todo.prunedAt = Date.now();
@@ -245,6 +245,7 @@ function todoAnsweredToggle() {
 function todoFocusMark(el) {
   const a = document.activeElement;
   if (!a || !el.contains(a)) return null;
+  if (a.dataset.todoPull) return `[data-todo-pull="${CSS.escape(a.dataset.todoPull)}"]`;
   if (a.dataset.todoSel) return `[data-todo-sel="${CSS.escape(a.dataset.todoSel)}"]`;
   if (a.hasAttribute('data-todo-ans-toggle')) return '[data-todo-ans-toggle]';
   const root = a.closest('[data-qc-gate]');
@@ -278,6 +279,8 @@ function todoListOf(items, sel, withAnswered = false) {
   // Nothing has been read yet, or the read failed: not the same as nothing waiting.
   const st = todoStatus();
   if (st.blocked) return todoNotesHtml([st.blocked]);
+  // The received PRs come from the review records: a list without them is not whole when those could not be read.
+  if (others.error) st.notes.push(`受け取った PR の最新を読めませんでした: ${others.error}`);
   const now = Date.now() / 1000;
   return todoNotesHtml(st.notes)
     + todoListHtml(items, { gateOf: todoGateOf, errorOf: todoBoardError, goneOf: todoGoneOf, busyOf: key => workAsk.busy.has(key), unseenOf: todoUnseenOf, sel, now, emptyOk: st.emptyOk })
@@ -318,8 +321,8 @@ function todoMotion(el) {
   if (motionCalm() || !work.doc) return motionForget('todo');
   // Every kind of row by its own key: the gates to read (data-todo-sel), and the quick questions, terminal prompts and cleanup
   // questions (data-todo-key).
-  const rows = new Map([...el.querySelectorAll('.todo-row[data-todo-sel]:not(.todo-answered), .todo-quick[data-todo-key]')].map(r => [r.dataset.todoSel ?? r.dataset.todoKey, r]));
-  const sig = [currentOrg(), Object.keys(todo.boards).length].join('|');
+  const rows = new Map([...el.querySelectorAll('.todo-row[data-todo-sel]:not(.todo-answered), .todo-row[data-todo-pull], .todo-quick[data-todo-key]')].map(r => [r.dataset.todoSel ?? r.dataset.todoKey ?? `pr:${r.dataset.todoPull}`, r]));
+  const sig = [currentOrg(), Object.keys(todo.boards).length, !!others.doc].join('|');
   const fresh = diffKeys(motionTrack('todo', sig, new Set(rows.keys())), rows.keys());
   for (const key of fresh.slice(0, 12)) { const r = rows.get(key); if (!motionHolds(r)) replayClass(r, 'mo-row-in', 400, { cutOnFocus: true }); }
 }
@@ -328,7 +331,8 @@ function todoEmptyCardHtml(items) {
   const st = todoStatus();
   if (st.blocked) return `<div class="todo-card-empty">${todoNotesHtml([st.blocked])}</div>`;
   // With one-tap rows left (a merged session asked about, a quick question), something does wait: there is only nothing here to select.
-  const [line, hint] = items.quick.length || (items.clean || []).length ? ['選んで読む質問はありません', '左の確認は、その場で押せます。'] : ['あなたの番はありません', 'worker が何か聞いてきたら、ここに出ます。'];
+  const [line, hint] = items.quick.length || (items.clean || []).length ? ['選んで読む質問はありません', '左の確認は、その場で押せます。']
+    : (items.pulls || []).length ? ['選んで読む質問はありません', '左の PR を押すと、「レビュー」で開きます。'] : ['あなたの番はありません', 'worker が何か聞いてきたら、ここに出ます。'];
   return `<div class="todo-card-empty">${todoNotesHtml(st.notes)}${st.emptyOk ? `<p class="todo-empty">${esc(line)}</p><p class="todo-hint">${esc(hint)}</p>` : ''}</div>`;
 }
 
@@ -456,7 +460,7 @@ function todoFollow(force = false) {
     // The one-tap rows are in front of the person as they are drawn (unless hidden behind the detail card at ≤ 720px);
     // the card marks the row to read as it is drawn, so it comes first and the badge follows.
     if (!isNarrowViewport() || !todo.narrowOpen) {
-      todoMarkSeen(todoMarkEntries(items).filter(e => e.kind === 'clean' || e.kind === 'prompt' || (e.kind === 'quick' && todoGateOf(e.key))));
+      todoMarkSeen(todoMarkEntries(items).filter(e => e.kind === 'clean' || e.kind === 'prompt' || e.kind === 'pull' || (e.kind === 'quick' && todoGateOf(e.key))));
     }
     todoDrawCard(items);
     todoDrawBadge(items);
@@ -641,6 +645,11 @@ function todoClick(e) {
   const ask = e.target.closest('[data-wk-ask-act]');
   if (ask) return todoAskClick(ask, e.currentTarget);
   if (e.target.closest('[data-todo-ans-toggle]')) return todoAnsweredToggle();
+  const pull = e.target.closest('[data-todo-pull]');
+  if (pull) {
+    todoPopClose();
+    return othersOpenReceived(pull.dataset.todoPull);
+  }
   const row = e.target.closest('[data-todo-sel]');
   if (row) return e.currentTarget.id === 'todo-pop' ? todoOpen(row.dataset.todoSel) : todoSelect(row.dataset.todoSel);
   if (e.target.closest('[data-todo-open]')) return todoOpen();

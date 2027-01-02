@@ -52,7 +52,12 @@ pub fn show(root: &Path, slug: &str, repo: &str) -> Result<Shown, String> {
 
 /// One watch's own record, read alone: a record of another watch that cannot be read does not matter to it.
 /// `None` when it is not watched.
-pub fn get(root: &Path, slug: &str, repo: &str) -> Result<Option<Watch>, String> {
-    let repo = normalize_repo(repo)?;
-    store::load_watch(root, slug, &repo)
+pub fn get<'a>(
+    root: &Path,
+    slug: &str,
+    target: impl Into<Target<'a>>,
+) -> Result<Option<Watch>, String> {
+    let target = target.into();
+    let repo = normalize_repo(target.repo)?;
+    store::load_watch(root, slug, Target::new(&repo, target.role))
 }

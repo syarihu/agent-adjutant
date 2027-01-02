@@ -15,6 +15,7 @@ const others = {
   syncError: null,    // why the last sync this page started could not be done
   sig: '',            // what the list was last drawn from
   asking: new Set(),  // ids whose AI 下読み this page asked for and the answer is not back
+  looking: new Set(), // ids whose being looked at this page is telling the server
   closing: new Set(), // ids whose reader this page is closing and the answer is not back
   starting: false,    // the code-review hub's start this page asked for is out
   stopping: false,    // the code-review hub's stop this page asked for is out
@@ -25,14 +26,17 @@ const others = {
 /* The server's clock now, as far as this page can tell: the document's `now` and the time since it was read. */
 const othersNowEst = () => others.doc ? others.doc.now + (Date.now() - others.fetchedMs) / 1000 : Date.now() / 1000;
 const othersRecords = () => others.doc?.records || [];
-// Null too for a PR whose organisation is off.
-const othersById = id => othersOn(prefs, orgOf(id)) && othersRecords().find(r => r.id === id) || null;
+// Null too for a request whose organisation is off. A received PR is not one: a watch the person set up brought it.
+const othersById = id => othersRecords().find(r => r.id === id && (othersOn(prefs, orgOf(id)) || othersIsReceived(r))) || null;
 // The records of the selected organisation: what the list shows and the counts count.
-const othersInOrg = () => { const inScope = todoInScope(); return othersRecords().filter(r => inScope(r.repo) && othersOn(prefs, orgOf(r.repo))); };
+const othersInOrg = () => { const inScope = todoInScope(); return othersRecords().filter(r => inScope(r.repo) && (othersOn(prefs, orgOf(r.repo)) || othersIsReceived(r))); };
+// The received ones of them, which are listed whatever the setting of the review requests says.
+const othersReceivedInOrg = () => othersReceivedRows(othersInOrg());
 /* The organisation whose setting hides 「レビュー」, or the PR `id` when given: the selected one first, then the PR's own.
    Undefined while neither does (null is an answer: every organisation is off and none is selected). */
 function othersHiddenBy(id) {
   const here = currentOrg();
+  if (id ? othersIsReceived(othersById(id)) : othersReceivedInOrg().length) return undefined;
   if (!othersOn(prefs, here)) return here;
   if (id && !othersOn(prefs, orgOf(id))) return orgOf(id);
   return undefined;
@@ -62,7 +66,7 @@ function othersWriteMarks(patches) {
    レビュー count is. Nothing before the first read; a failed read keeps the last. */
 const othersNewCount = () => {
   if (!othersOn(prefs, currentOrg()) || !others.doc) return 0;
-  return othersNewIds(othersInOrg(), othersMarks()).length;
+  return othersNewIds(othersAsked(othersInOrg()), othersMarks()).length;
 };
 
 /* The dot on the switch's 「AI 下読み」: the last sync is more than 30 minutes old, or left the selected organisation out. */
@@ -78,7 +82,7 @@ function renderOthersStaleDot() {
 /* The rail entry, and the settings' checkboxes if open, after the selected organisation or the list of them changed. */
 function syncReviewRail() {
   const navReview = document.getElementById('nav-review');
-  if (navReview) navReview.hidden = !othersOn(prefs, currentOrg());
+  if (navReview) navReview.hidden = !othersOn(prefs, currentOrg()) && !othersReceivedInOrg().length;
   renderOthersCount();
   renderOthersStaleDot();
   if (document.getElementById('settings-dialog')?.open) {
@@ -91,11 +95,7 @@ function syncReviewRail() {
 /* Apply the review prefs without a reload: hide or show the rail entry, redraw the marks, the settings' notification section if open, and the
    review list / middle if on screen. `fetch` reads the records again when the setting is on (boot reads them by itself). */
 function applyReviewsPref(fetch = true) {
-  // Records read before it was turned off are let go, so no PR route keeps reaching them; turning it on reads them again.
-  if (!prefs.useReviews) {
-    others.doc = null;
-    others.error = null;
-  }
+  // The records stay: with it off, `othersById` and `othersInOrg` reach the received ones only.
   syncReviewRail();
   if (typeof renderWorkBadge === 'function') renderWorkBadge();
   if (typeof updateNotifyButton === 'function') updateNotifyButton();
@@ -105,11 +105,11 @@ function applyReviewsPref(fetch = true) {
   }
   // A PR open in the panel is drawn again now, not at the next poll: off, it says the list is hidden.
   if (isPrRef(selectedTaskId)) renderTaskPanel();
-  if (fetch && prefs.useReviews) refreshOthers(true);
+  if (fetch) refreshOthers(true);
 }
 
 async function refreshOthers(force = false) {
-  if (!multiBoard || !prefs.useReviews) return;
+  if (!multiBoard) return;
   if (others.busy) {
     // An answer to a sync just done must not be lost to the read already out, which may predate it.
     if (force) others.again = true;
@@ -118,8 +118,6 @@ async function refreshOthers(force = false) {
   others.busy = true;
   try {
     const doc = await boardApi('', '/api/others');
-    // Turned off while the read was out: what it brought is not shown.
-    if (!prefs.useReviews) return;
     others.doc = doc;
     others.fetchedMs = Date.now();
     others.error = null;
@@ -134,10 +132,11 @@ async function refreshOthers(force = false) {
     refreshOthers(true);
   }
   renderWorkBadge();
-  renderOthersStaleDot();
+  syncReviewRail();
+  // What was received waits in the TODO.
+  if (typeof todoFollow === 'function') todoFollow();
   // The records just arrived: a PR named by the address can be resolved, and its organisation followed, before the draws.
   if (view === 'work') workFollowOrg();
-  renderOthersCount();
   if (view === 'work') renderOthersList(force);
   // The review list's empty middle says whether there is anything to choose from: drawn again when the records come or change.
   if (view === 'work' && nav.list === 'review' && !nav.task) renderWorkTerm();
@@ -172,9 +171,39 @@ onOrgChange(() => {
   if (isPrRef(selectedTaskId)) renderTaskPanel();
 });
 
-/* Open the PR in the panel and the middle, as a task opens (pr-panel.js); selecting a row does not read it. */
+/* Open the PR in the panel and the middle, as a task opens (pr-panel.js); selecting a row does not read a request. A received PR is looked
+   at by being opened: it leaves the TODO until another commit comes. */
 function othersSelect(rec) {
   prOpen(rec);
+  othersLook(rec);
+}
+
+/* Tell the server which head of a received PR the person has in front of them. A failure is said, and the PR goes on waiting. */
+async function othersLook(rec) {
+  // One that is also requested is looked at all the same: the request may go away, and it was seen.
+  if (!rec?.received?.waiting || others.looking.has(rec.id)) return;
+  others.looking.add(rec.id);
+  try {
+    await boardApi('', '/api/others/looked', { method: 'POST', body: JSON.stringify({ id: rec.id, sha: rec.headSha }) });
+  } catch (e) {
+    note('受け取った PR', true, `見たことを記録できませんでした: ${e.message}`);
+  } finally {
+    others.looking.delete(rec.id);
+  }
+  await refreshOthers(true);
+}
+
+/* Open a received PR by its id from another view (the TODO, 見張り). One the page no longer lists is said so. */
+function othersOpenReceived(id) {
+  const rec = othersById(String(id).toLowerCase());
+  if (!rec) return note('受け取った PR', true, 'この PR は「レビュー」にありません。マージされたか、閉じられたか、このマシンのタスクになっています');
+  othersSelect(rec);
+}
+
+/* 「引き継ぐ」: the request dialog, on the hub that received the PR, with what to ask for. Nothing is sent until the person sends it. */
+function othersTakeOver(rec) {
+  if (!rec || !othersCanTakeOver(rec)) return;
+  openRequestDialog({ slug: rec.received.board, text: othersTakeOverText(rec) });
 }
 
 /* ── sync ── */
@@ -359,13 +388,14 @@ const OTHERS_SYNC_WHY = 'AI 下読みはまだ始められません';
 
 /* A glyph of a state, as the list of tasks draws its own. */
 const othersGlyphHtml = rec => {
-  const [icon, label, cls] = othersStateOf(rec);
+  const [icon, label, cls] = othersIsReceived(rec) && rec.state === 'requested' ? ['inbox', '受け取った PR', rec.received.waiting ? 'ov-requested' : 'ov-dim'] : othersStateOf(rec);
   return `<span class="material-symbols-outlined wk-glyph ${cls}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${icon}</span>`;
 };
 
 function othersRowHtml(rec, isNew, hubView, nowEst, records) {
-  const line = othersStateLine(rec, records, nowEst);
-  const when_ = othersRequestedLabel(rec, nowEst);
+  const received = othersIsReceived(rec);
+  const line = received ? othersReceivedLine(rec, records, nowEst) : othersStateLine(rec, records, nowEst);
+  const when_ = received ? '' : othersRequestedLabel(rec, nowEst);
   const author = rec.author ? `@${esc(rec.author)}` : '（削除されたアカウント）';
   const ai = othersAiView(rec, records, nowEst);
   const stage = othersStageOfKind(ai.kind);
@@ -376,6 +406,7 @@ function othersRowHtml(rec, isNew, hubView, nowEst, records) {
     `<span class="add">+${Number(rec.additions) || 0}</span> <span class="del">-${Number(rec.deletions) || 0}</span>`,
     `${Number(rec.changedFiles) || 0} files`,
     `<span class="ov-size" title="変更の大きさ（追加と削除の行数の合計）">${othersSize(rec)}</span>`,
+    ...(received ? othersStandingMarks(rec).map(([words, tip]) => `<span class="ov-mark" title="${esc(tip)}">${esc(words)}</span>`) : []),
     when_ ? `<span title="${esc(when(rec.requestedAt))}">${esc(when_)}</span>` : '',
   ].filter(Boolean).map(x => `<span>${x}</span>`).join('');
   // A PR too large to read is offered 「分割案」 where it would be offered 「AI 下読み」, and 「AI 下読み」 is not offered on its row.
@@ -400,7 +431,7 @@ function othersRowHtml(rec, isNew, hubView, nowEst, records) {
   return `<div class="wk-band-row ov-row-wrap" data-ov-cell="${esc(rec.id)}">
     <button type="button" class="wk-row ov-row${dim}${isNew ? ' new' : ''}${selected ? ' selected' : ''}" data-ov="${esc(rec.id)}"${selected ? ' aria-current="true"' : ''} title="開く">
       ${othersGlyphHtml(rec)}<span class="wk-main">
-        <span class="wk-title">${isNew ? '<span class="ov-new">新着</span>' : ''}${rec.requested ? '<span class="ov-req">依頼</span>' : ''}${esc(rec.title)}</span>
+        <span class="wk-title">${isNew ? '<span class="ov-new">新着</span>' : ''}${rec.requested ? '<span class="ov-req">依頼</span>' : ''}${received && rec.received.waiting ? '<span class="ov-new">未確認</span>' : ''}${esc(rec.title)}</span>
         <span class="wk-meta">${meta}</span>
         ${oor ? `<span class="wk-line ov-oor-line">${esc(othersOutOfReviewLine(oor))}</span>
         ` : ''}${stateLine}
@@ -460,7 +491,7 @@ function othersListHtml() {
   const nowEst = othersNowEst();
   // `all` is the whole queue (the hub and the queue place are about it); `records` are the selected organisation's, what the list covers.
   const all = doc.records || [];
-  const records = othersInOrg();
+  const records = othersAsked(othersInOrg());
   const lastSync = doc.lastSync;
   const skipped = othersSkipped(lastSync, currentOrg());
   const stale = othersStale(lastSync, nowEst);
@@ -470,6 +501,13 @@ function othersListHtml() {
   const stage = othersEffectiveStage(prefs.othersStage);
   const marks = othersMarks();
   const hubView = othersHubView(doc.hub, all);
+  // What a watch received is apart from what the person was asked for: no chip narrows it, and no sync is needed for it.
+  const received = othersReceivedRows(othersInOrg());
+  const receivedHtml = received.length ? `<section class="wk-group" aria-label="受け取った PR">
+      <div class="wk-head repo"><span class="wk-head-main"><span class="wk-head-name">受け取った PR</span></span><span class="wk-count">${received.length}</span></div>
+      <div class="wk-body">${received.map(r => othersRowHtml(r, false, hubView, nowEst, all)).join('')}</div>
+    </section>` : '';
+  if (!othersOn(prefs, currentOrg())) return `${othersHubHtml(hubView)}${others.error ? '<div class="wk-notice" role="alert">最新の状態を読めませんでした（表示は前回のものです）</div>' : ''}${receivedHtml}`;
   const never = !lastSync?.at;
 
   const chips = records.length ? [{ key: '', label: 'すべて' }, ...othersRepoChips(shown)] : [];
@@ -508,7 +546,7 @@ function othersListHtml() {
   }
   // Every new row counts, the ones the repository and AI 下読み chips hide too (as 「タスク」 marks every new entry whatever is folded).
   const readAllHtml = othersNewIds(records, marks).length ? workReadAllButtonHtml('data-ov-read-all') : '';
-  return `${othersHubHtml(hubView)}<div class="ov-sync-row">${othersSyncButtonHtml(lastSync, nowEst, stale)}${chipsHtml}${stageChipsHtml}${doneToggleHtml}${readAllHtml}</div>${alerts}${body}`;
+  return `${othersHubHtml(hubView)}${receivedHtml}<div class="ov-sync-row">${othersSyncButtonHtml(lastSync, nowEst, stale)}${chipsHtml}${stageChipsHtml}${doneToggleHtml}${readAllHtml}</div>${alerts}${body}`;
 }
 
 /* How to find again what has the keyboard focus after a redraw: the control by its own data, else (a button that has gone, as
@@ -570,7 +608,7 @@ wk('ov-groups').addEventListener('click', e => {
   }
   if (e.target.closest('[data-ov-read-all]')) {
     if (!others.doc) return;
-    const patches = othersReadAllPatches(othersInOrg(), othersMarks(), others.doc.now);
+    const patches = othersReadAllPatches(othersAsked(othersInOrg()), othersMarks(), others.doc.now);
     if (patches.length) othersWriteMarks(patches);
     return;
   }

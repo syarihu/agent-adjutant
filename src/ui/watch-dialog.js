@@ -4,17 +4,17 @@
    (`watchFormView`), and the calls a save makes are its `watchSavePlan`. Loaded after watch.js. */
 
 /* The form in hand: the board the watch lives on, the watch as saved (null while adding), whether the hub was asked and has not
-   answered, and the timer that looks for its answer. */
-const watchForm = { slug: null, watch: null, making: false, timer: null, busy: false, choices: null, ticked: null };
+   answered, and the timer that looks for its answer. `role` is what the watch is for, chosen while adding. */
+const watchForm = { slug: null, watch: null, role: 'issues', making: false, timer: null, busy: false, choices: null, ticked: null };
 
 const watchLayer = () => dialogStack.layerEl('watch');
 const watchField = (layer, name) => layer.querySelector(`[data-wf="${name}"]`);
 
-/* The repositories a watch can be added for, as { slug, repo, vis }, from /api/watches/repos: the ones with no watch yet. */
-function watchRepoChoices(doc) {
+/* The repositories a watch of `role` can be added for, as { slug, repo, vis }, from /api/watches/repos: the ones with none yet. */
+function watchRepoChoices(doc, role) {
   const out = [];
   for (const board of doc?.boards || []) {
-    for (const r of board.repos || []) if (!r.watched) out.push({ slug: board.slug, repo: r.repo, hub: board.nwo, vis: watchVisWord(r.visibility) });
+    for (const r of board.repos || []) if (role === 'prs' ? r.prs && !r.prsWatched : !r.watched) out.push({ slug: board.slug, repo: r.repo, hub: board.nwo, vis: watchVisWord(r.visibility) });
   }
   return out;
 }
@@ -26,20 +26,26 @@ function watchRepoOptionsHtml(choices, chosen, shared) {
 }
 
 function watchDialogBody(w) {
+  const words = WATCH_FORM_WORDS[watchForm.role];
+  const role = ([key, r]) => `<label class="wf-check"><input type="radio" name="wf-role" data-wf="role" value="${key}"${key === watchForm.role ? ' checked' : ''}><span>${r.label}<span class="wf-note">${r.hint}</span></span></label>`;
+  // What a saved watch is for does not change: the other kind is another watch.
+  const roles = w ? `<div class="wf-field"><span>役割</span><div>${WATCH_ROLES[watchForm.role].label}</div></div>`
+    : `<fieldset class="wf-field wf-roles"><legend>役割</legend>${Object.entries(WATCH_ROLES).map(role).join('')}</fieldset>`;
   return `<div class="wf-form">
+    ${roles}
     <label class="wf-field"><span>リポジトリ</span><select data-wf="repo" disabled><option>読み込んでいます…</option></select>
       <span class="wf-note">${w ? '保存したあとは変えられない' : 'この hub が見張れるリポジトリから選ぶ。保存したあとは変えられない'}</span></label>
-    <label class="wf-field"><span>拾う条件</span><textarea data-wf="condition" placeholder="例: bug ラベルで担当者なし、1〜2ファイルで直せそうなもの">${esc(w?.condition || '')}</textarea>
+    <label class="wf-field"><span data-wf="condition-label">${words.condition}</span><textarea data-wf="condition" placeholder="${esc(words.placeholder)}">${esc(w?.condition || '')}</textarea>
       <span class="wf-note">自然な言葉で書く。hub が GitHub の検索条件に直す</span><span class="wf-note" data-wf="condition-note"></span></label>
     <div class="wf-field"><span>hub が作った検索条件</span>
       <div class="wf-query" data-wf="query"></div>
       <label class="wf-check"><input type="checkbox" data-wf="confirm" disabled><span>この検索条件で確認した</span></label>
     </div>
     <div class="wf-field"><span>書き込み権限チェック</span>
-      <label class="wf-check"><input type="checkbox" data-wf="write"><span>書き込み権限のない人のコメントを指示として拾わない</span></label>
+      <label class="wf-check"><input type="checkbox" data-wf="write"><span data-wf="write-label">${words.write}</span></label>
       <span class="wf-note" data-wf="write-note"></span>
     </div>
-    <div class="wf-field"><span>ドラフト PR 作成後</span>
+    <div class="wf-field" data-wf="cleanup-field"${watchForm.role === 'prs' ? ' hidden' : ''}><span>ドラフト PR 作成後</span>
       <label class="wf-check"><input type="checkbox" data-wf="cleanup"><span>安全確認後に worktree を自動で片付ける</span></label>
       <span class="wf-note">これから拾うタスクに適用。作業タブを閉じ、PR はドラフトのまま残す</span>
     </div>
@@ -55,11 +61,12 @@ const watchDialogFoot = () => `<div class="wf-foot">
   <button type="button" class="btn-m3-primary" data-wf-act="start" title="検索条件を確認すると押せる"><span class="material-symbols-outlined" aria-hidden="true">play_arrow</span><span>開始</span></button>
 </div>`;
 
-/* The repository the form is about: the saved watch's, else what the select says. */
+/* The watch the form is about, as its board and its key (`repo`, as the page names a watch): the saved one's, else what the select and the
+   role say. */
 function watchFormRepo(layer) {
-  if (watchForm.watch) return { slug: watchForm.slug, repo: watchForm.watch.repo };
+  if (watchForm.watch) return { slug: watchForm.slug, repo: watchKeyOf(watchForm.watch) };
   const [slug, repo] = String(watchField(layer, 'repo').value || '').split('|');
-  return slug && repo ? { slug, repo } : null;
+  return slug && repo ? { slug, repo: watchKey(repo, watchForm.role) } : null;
 }
 
 /* The repository's visibility as far as the page knows: the watch's own poll first, else what /api/watches/repos says; null while neither
@@ -70,7 +77,7 @@ const watchVisOfRepo = (layer, at) => {
   const own = row ? watchVisOf(row) : '';
   if (own) return own;
   if (watchForm.choices === null) return null;
-  return watchForm.choices.find(c => c.slug === at.slug && c.repo === at.repo)?.vis || '';
+  return watchForm.choices.find(c => c.slug === at.slug && c.repo === watchRepoOf(at.repo))?.vis || '';
 };
 
 /* What the controls say now: the query box, the two checkboxes and the buttons, from what is typed and what the hub has made. */
@@ -84,11 +91,12 @@ function watchFormRender() {
   if (watchForm.ticked && !watchConfirmOf(w, watchForm.ticked)) watchForm.ticked = null;
   const v = watchFormView({
     watch: w, condition: watchField(layer, 'condition').value, confirmedFor: watchForm.ticked,
-    vis: watchVisOfRepo(layer, at), making: watchForm.making,
+    vis: watchVisOfRepo(layer, at), making: watchForm.making, role: watchForm.role,
   });
   const box = watchField(layer, 'query');
-  const note = '<div class="tp-muted">ファイル数や難しさは検索では絞れないので、拾った Issue ごとに hub が判定する。見つかった Issue は、まず検索条件で絞ってから判定にかける。</div>';
-  box.innerHTML = v.query === 'empty' ? '<div class="wf-making">拾う条件を書くと、hub がここに検索条件を作ります</div>'
+  const words = WATCH_FORM_WORDS[watchForm.role];
+  const note = `<div class="tp-muted">${words.judged}</div>`;
+  box.innerHTML = v.query === 'empty' ? `<div class="wf-making">${words.condition}を書くと、hub がここに検索条件を作ります</div>`
     : v.query === 'unsaved' ? `<div class="wf-making">${w ? '条件を変えたので、保存すると hub が検索条件を作り直します。作り直すまで見張りは止まります' : '保存すると、hub が検索条件を作ります'}</div>`
       : v.query === 'making' ? '<div class="wf-making"><span class="wf-dots"><i></i><i></i><i></i></span><span>hub が作成中…</span></div>'
         : `<div class="eg-cmd"><code class="eg-code">${esc(v.queryShown)}</code></div>${v.query === 'proposal' ? note : '<div class="tp-muted">確認済みの検索条件です。</div>'}`;
@@ -108,12 +116,15 @@ function watchFormRender() {
 /* Open the dialog for `w` (a watch as the page has it) or, with none, to add one. */
 async function openWatchDialog(w) {
   if (!multiBoard || dialogStack.has('watch')) return;
-  const at = w ? { slug: w.slug, repo: w.repo } : null;
+  const at = w ? { slug: w.slug, repo: watchKeyOf(w) } : null;
+  watchForm.role = watchIsPrs(w) ? 'prs' : 'issues';
   watchForm.slug = at?.slug || null;
   watchForm.watch = w ? { ...w } : null;
   watchForm.making = false;
   watchForm.busy = false;
   watchForm.choices = null;
+  watchForm.addable = null;
+  watchForm.writeTouched = false;
   watchForm.ticked = null;
   dialogStack.push({
     key: 'watch', title: w ? '見張りを編集' : '見張りを追加', body: watchDialogBody(w), foot: watchDialogFoot(), opener: document.activeElement,
@@ -131,25 +142,53 @@ async function openWatchDialog(w) {
     if (watchLayer() !== layer) return;
     // Only the boards of the organisation selected, as the other views narrow what they list; so is the label that tells one hub's repository from another's.
     const org = currentOrg();
-    const choices = watchChoicesIn(watchRepoChoices(doc), org);
-    watchForm.choices = [...choices, ...watchChoicesIn((doc.boards || []).flatMap(b => (b.repos || []).filter(r => r.watched).map(r => ({ slug: b.slug, repo: r.repo, hub: b.nwo, vis: watchVisWord(r.visibility) }))), org)];
+    watchForm.choices = watchChoicesIn((doc.boards || []).flatMap(b => (b.repos || []).map(r => ({ slug: b.slug, repo: r.repo, hub: b.nwo, vis: watchVisWord(r.visibility) }))), org);
+    watchForm.addable = Object.fromEntries(Object.keys(WATCH_ROLES).map(role => [role, watchChoicesIn(watchRepoChoices(doc, role), org)]));
+    watchForm.reposError = (doc.errors || []).map(e => `${e.slug}: ${e.error}`).join(' / ');
     const shared = watchSharedRepos(watchForm.choices);
     if (w) {
       sel.innerHTML = `<option>${esc(watchRepoLabel({ repo: w.repo, vis: watchVisOfRepo(layer, at), hub: w.hubRepo }, shared.has(w.repo)))}</option>`;
-    } else if (!choices.length) {
-      sel.innerHTML = '<option value="">見張れるリポジトリがありません</option>';
-      watchField(layer, 'error').textContent = (doc.errors || []).length ? doc.errors.map(e => `${e.slug}: ${e.error}`).join(' / ') : 'すべてのリポジトリに見張りがあります';
-    } else {
-      const here = choices.find(c => c.slug === nav.board) || choices[0];
-      sel.innerHTML = watchRepoOptionsHtml(choices, `${here.slug}|${here.repo}`, shared);
-      sel.disabled = false;
-    }
+    } else watchFormRepos(layer);
   } catch (e) {
     if (watchLayer() === layer) watchField(layer, 'error').textContent = `リポジトリの一覧を取得できませんでした: ${e.message}`;
   }
   watchFormRender();
   watchField(layer, 'condition').focus();
   if (w && !w.query && !w.proposedQuery) watchFormAwait();
+}
+
+/* The repositories to choose from while adding, for the role chosen: the one that was chosen stays when it can be. */
+function watchFormRepos(layer) {
+  if (!watchForm.addable) return;
+  const choices = watchForm.addable[watchForm.role];
+  const sel = watchField(layer, 'repo');
+  const was = sel.value;
+  sel.disabled = !choices.length;
+  if (!choices.length) {
+    sel.innerHTML = '<option value="">見張れるリポジトリがありません</option>';
+    watchField(layer, 'error').textContent = watchForm.reposError || `「${WATCH_ROLES[watchForm.role].label}」見張りは、すべてのリポジトリにあります`;
+    return;
+  }
+  const here = choices.find(c => `${c.slug}|${c.repo}` === was) || choices.find(c => c.slug === nav.board) || choices[0];
+  sel.innerHTML = watchRepoOptionsHtml(choices, `${here.slug}|${here.repo}`, watchSharedRepos(watchForm.choices));
+  watchField(layer, 'error').textContent = '';
+}
+
+/* Another role was chosen while adding: its words, its repositories, and its condition to start from unless the person wrote one. */
+function watchFormRole(layer, role) {
+  if (watchForm.watch || !Object.hasOwn(WATCH_ROLES, role) || role === watchForm.role) return;
+  watchForm.role = role;
+  const words = WATCH_FORM_WORDS[role];
+  const condition = watchField(layer, 'condition');
+  const untouched = ['', WATCH_PR_CONDITION].includes(condition.value.trim());
+  if (untouched) condition.value = role === 'prs' ? WATCH_PR_CONDITION : '';
+  // On for a watch that starts work, off for one that only shows: unless the person has said.
+  if (!watchForm.writeTouched) watchField(layer, 'write').checked = role !== 'prs';
+  condition.placeholder = words.placeholder;
+  watchField(layer, 'condition-label').textContent = words.condition;
+  watchField(layer, 'write-label').textContent = words.write;
+  watchField(layer, 'cleanup-field').hidden = role === 'prs';
+  watchFormRepos(layer);
 }
 
 /* The hub was asked for a query and has not made it: look every two seconds until it has, and as long as the dialog is open. */
@@ -159,7 +198,7 @@ function watchFormAwait() {
   const layer = watchLayer();
   if (!layer || !watchForm.watch) return;
   const { slug } = watchForm;
-  const repo = watchForm.watch.repo;
+  const repo = watchKeyOf(watchForm.watch);
   watchForm.timer = setTimeout(async () => {
     if (watchLayer() !== layer || !watchForm.watch) return;
     try {
@@ -177,7 +216,7 @@ function watchFormAwait() {
    person has changed stays as their draft; the tick goes when the proposal or the generation it was made for has changed (the render). */
 function watchDialogFollow() {
   if (!dialogStack.has('watch') || !watchForm.watch || watchForm.busy) return;
-  const row = watchRowOf(watchForm.slug, watchForm.watch.repo);
+  const row = watchRowOf(watchForm.slug, watchKeyOf(watchForm.watch));
   const layer = watchLayer();
   if (!row || !layer || !watchFollowChanged(watchForm.watch, row)) return;
   watchApplySaved(layer, row);
@@ -201,12 +240,12 @@ async function watchFormCommit(start) {
   const at = watchFormRepo(layer);
   if (!at) { err.textContent = '見張るリポジトリを選んでください'; return; }
   const condition = watchField(layer, 'condition').value;
-  if (!condition.trim()) { err.textContent = '拾う条件を書いてください'; return; }
+  if (!condition.trim()) { err.textContent = `${WATCH_FORM_WORDS[watchForm.role].condition}を書いてください`; return; }
   const existing = watchForm.watch;
   const calls = watchSavePlan({
-    watch: existing, repo: at.repo, condition,
+    watch: existing, repo: watchRepoOf(at.repo), role: watchForm.role, condition,
     // A box that is forced on (public, or not known) is not the person's choice: the saved preference is not sent, so a save that changed nothing changes nothing.
-    cleanupAfterDraft: watchField(layer, 'cleanup').checked,
+    cleanupAfterDraft: watchForm.role === 'prs' ? undefined : watchField(layer, 'cleanup').checked,
     writeAccessCheck: existing && watchField(layer, 'write').disabled ? undefined : watchField(layer, 'write').checked,
     confirmedFor: watchForm.ticked, start,
   });
@@ -218,10 +257,10 @@ async function watchFormCommit(start) {
   const same = () => watchLayer() === layer;
   let last = null, failed = false, askedAgain = false;
   for (const [verb, body] of calls) {
-    const line = `adj watch ${verb === 'add' ? 'add' : body.action} ${at.repo}`;
+    const line = `adj watch ${verb === 'add' ? 'add' : body.action} ${watchCliOf(at.repo)}`;
     try {
       last = verb === 'add' ? await boardApi(base, '/api/watches', { method: 'POST', body: JSON.stringify(body) })
-        : await boardApi(base, watchPathOf(at.repo), { method: 'POST', body: JSON.stringify(body) });
+        : await boardApi(base, watchPathOf(at.repo), { method: 'POST', body: JSON.stringify(watchBodyOf(at.repo, body)) });
       note(line, false, verb === 'add' ? '見張りを追加しました。hub が検索条件を作ります' : verb === 'edit' ? '保存しました' : verb === 'confirm' ? (body.start ? '確認して、見張りを始めました' : '検索条件を確認しました') : '見張りを始めました');
       if (verb === 'add' || (verb === 'edit' && body.condition != null)) askedAgain = true;
       if (last?.askError && same()) err.textContent = `hub に検索条件の作成を頼めませんでした: ${last.askError}`;
@@ -237,7 +276,9 @@ async function watchFormCommit(start) {
   if (!existing && last?.watch) {
     watchField(layer, 'repo').disabled = true;
     layer.querySelector('.qd-title').textContent = '見張りを編集';
-    watchSelect(at.slug, last.watch.repo);
+    // What it is for is settled with the save.
+    for (const r of layer.querySelectorAll('[data-wf="role"]')) r.disabled = true;
+    watchSelect(at.slug, watchKeyOf(last.watch));
   }
   await watchPoll(true);
   if (!same()) return;
@@ -260,14 +301,14 @@ async function watchFormStop() {
   watchForm.busy = true;
   watchFormRender();
   try {
-    await boardApi(`/b/${watchForm.slug}`, watchPathOf(w.repo), { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
-    note(`adj watch stop ${w.repo}`, false, '見張りを止めました');
+    await boardApi(`/b/${watchForm.slug}`, watchPathOf(watchKeyOf(w)), { method: 'POST', body: JSON.stringify(watchBodyOf(watchKeyOf(w), { action: 'stop' })) });
+    note(`adj watch stop ${watchCliOf(watchKeyOf(w))}`, false, '見張りを止めました');
     await watchPoll(true);
     if (!same()) return;
     watchForm.busy = false;
     dialogStack.closeAll();
   } catch (e) {
-    note(`adj watch stop ${w.repo} → ${e.message}`, true);
+    note(`adj watch stop ${watchCliOf(watchKeyOf(w))} → ${e.message}`, true);
     if (!same()) return;
     watchForm.busy = false;
     watchField(layer, 'error').textContent = e.message;
@@ -289,6 +330,8 @@ document.getElementById('question-dialog').addEventListener('click', e => {
 /* `input` and `change` both come here: the pure `watchFormOnEvent` says what each does. */
 const watchDialogEvent = e => {
   if (!watchDialogEl(e)) return;
+  if (e.type === 'change' && e.target.dataset?.wf === 'write') watchForm.writeTouched = true;
+  if (e.type === 'change' && e.target.dataset?.wf === 'role') watchFormRole(watchLayer(), e.target.value);
   const done = watchFormOnEvent(watchForm.ticked, watchForm.watch, { type: e.type, field: e.target.dataset?.wf, checked: !!e.target.checked });
   watchForm.ticked = done.ticked;
   if (done.rerender) watchFormRender();
@@ -310,7 +353,7 @@ const watchRemoveError = text => {
 function openWatchRemoveDialog(w) {
   if (!multiBoard || watchRemove.busy) return;
   watchRemove.slug = w.slug;
-  watchRemove.repo = w.repo;
+  watchRemove.repo = watchKeyOf(w);
   // Which watch the person was shown: one removed and added again meanwhile has another, and is not removed by this dialog.
   watchRemove.nonce = w.nonce || null;
   watchRemoveEl('watch-remove-lines').innerHTML = watchRemoveLines(w).map(line => `<p>${esc(line)}</p>`).join('');
@@ -325,7 +368,7 @@ function watchForget(slug, repo, nonce) {
   // A watch added again in the meantime (another nonce) is not the one that was removed: its selection stays.
   // Compared with the watch the page shows (the detail, which is read after the list), else the list's row.
   const shown = watchSelected();
-  const now = shown && shown.slug === slug && shown.repo === repo ? shown : watchRowOf(slug, repo);
+  const now = shown && shown.slug === slug && watchKeyOf(shown) === repo ? shown : watchRowOf(slug, repo);
   if (nonce && now?.nonce && now.nonce !== nonce) return;
   if (watchUi.last && watchUi.last.slug === slug && watchUi.last.repo === repo) watchUi.last = null;
   watchItemClose();
@@ -339,13 +382,13 @@ function watchForget(slug, repo, nonce) {
 async function watchRemoveCommit() {
   if (watchRemove.busy || !watchRemove.repo) return;
   const { slug, repo, nonce } = watchRemove;
-  const line = `adj watch remove ${repo}`;
+  const line = `adj watch remove ${watchCliOf(repo)}`;
   const submit = watchRemoveEl('watch-remove-submit');
   watchRemove.busy = true;
   submit.disabled = true;
   watchRemoveError('');
   try {
-    const answer = await boardApi(`/b/${slug}`, watchPathOf(repo), { method: 'POST', body: JSON.stringify({ action: 'remove', ...(nonce ? { nonce } : {}) }) });
+    const answer = await boardApi(`/b/${slug}`, watchPathOf(repo), { method: 'POST', body: JSON.stringify(watchBodyOf(repo, { action: 'remove', ...(nonce ? { nonce } : {}) })) });
     if (answer?.busy) {
       // Nothing was deleted: the dialog stays, says so, and the page shows the watch stopped if it was.
       watchRemoveError(watchRemoveBusyText(answer));

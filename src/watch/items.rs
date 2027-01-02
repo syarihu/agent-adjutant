@@ -74,7 +74,7 @@ pub struct Items {
     pub skipped: Vec<SkippedItem>,
 }
 
-fn reason_word(reason: FailReason) -> String {
+pub(super) fn reason_word(reason: FailReason) -> String {
     serde_json::to_value(reason)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))

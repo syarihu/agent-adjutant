@@ -116,7 +116,7 @@ fixtures.
 - `jules`: Jules sessions (`start`, `follow`, `findings`, `relay`, ...). It has no `store`: the
   session id and what was relayed are fields of the task record, and the private `api` client takes
   the store's place.
-- `others`: the PRs other people asked you to review, and the PRs of your own tasks that a read-through was asked for (`track_task_pr`): one record per PR, the sync that reads them
+- `others`: the PRs other people asked you to review, and the PRs of your own tasks that a read-through was asked for (`track_task_pr`), and the PRs a watch received (`receive_prs`): one record per PR, the sync that reads them
   from GitHub (`sync`), and the state derived from each record (`model::derive`). It reads and
   writes by state root, not by `Context`: the records belong to the person, not to a hub. It has a
   private `store.rs` and a `github.rs` of its own, and uses `task`'s PR reference and check
@@ -124,7 +124,8 @@ fixtures.
   So is the read-through of each PR.
 - `watch`: a per-repository watch on this machine, one per hub and watched repository. It reads the
   issues a GitHub search finds, checks them, and starts what the hub takes as picked-up tasks. It
-  keeps records of its own ([Where state lives](#where-state-lives)); see [the watch](internals/watch.md).
+  keeps records of its own ([Where state lives](#where-state-lives)); see [the watch](internals/watch.md). A watch
+  of the other role receives pull requests: what the hub takes becomes an `others` record, and nothing is started.
 - `lifecycle`: `lifecycle::hub` and `lifecycle::worker`: start, resume, focus, stop and close
   hubs and workers; plan and exec a launch, claim slots, register launches and link workers to
   tasks. `start_task` (`adj task start`) starts a task's worker and moves its record with it: it
@@ -406,7 +407,8 @@ against the main checkout and it travels as `Context.state`. Config is separate:
 | `watch/<slug>/<owner>/<repo>/poll.json` (+ `poll.lock`) | what the polling last found, kept apart from `watch.json` because the machine writes it and the person's settings do not change with it: the watch's `generation` it was made under (a pass of an older one never replaces a newer snapshot, and `candidates` and the board's waiting issues ignore one that is not the watch's current), `checkedAt`, the repository's `visibility`, the last `error` (never what `gh` printed: a failed read or lookup is a fixed sentence), the `found` issues (`number`, `updatedAt`: a record counts only if made from that version) and the `signalled` candidates the hub was told about (`number`, `updatedAt`, `generation`); one that cannot be read is started over, since no decision depends on it | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/<n>.json` (+ `<n>.lock`) | what the checks said of one issue and what was decided about it (`none`, `take`, `skip`, `starting`, `started`, `lost`) | watch (`store.rs`) |
 | `watch/<slug>/<owner>/<repo>/issues/text/<n>.json` | the issue as it was checked (title, body, comments), only for one that passed; in a subdirectory so listing the records never reads it | watch (`store.rs`) |
-| `others/<owner>~<repo>~<number>.json` (+ `.lock`), `others/sync.json`, `others/sync.lock` | PRs that asked for your review (and PRs of your tasks that a read-through was asked for), and how the last sync went | others (`store.rs`) |
+| `watch-prs/<slug>/<owner>/<repo>/` | a hub's watch that receives pull requests: `watch.json`, `generation.json` and `poll.json` as under `watch/` (with the same locks, and `role` `prs` in the first), and `prs/<n>.json` (+ `<n>.lock`), the text of one pull request the hub judges, whose it is, and what was decided (`none`, `take`, `skip`). Apart from `watch/` so that a binary that knows no role never starts issues from one | watch (`store.rs`) |
+| `others/<owner>~<repo>~<number>.json` (+ `.lock`), `others/sync.json`, `others/sync.lock` | PRs that asked for your review (and PRs of your tasks that a read-through was asked for, and PRs a watch received), and how the last sync went | others (`store.rs`) |
 | `others/diffs/<owner>~<repo>~<number>.json` | the diff the stored read-through was made from, kept at hand-in | others (`store.rs`) |
 | `others/drafts/<owner>~<repo>~<number>.json` | the person's draft review comments of a PR, saved whole by the page | others (`store.rs`) |
 | `others/reads/<owner>~<repo>~<number>.json`, `others/review.lock` | the latest read-through of a PR; the lock held while readers are counted and claimed | others (`store.rs`) |

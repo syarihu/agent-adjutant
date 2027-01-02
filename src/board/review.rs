@@ -4,13 +4,14 @@
 //! came to.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::board::hub::{MovedHub, known_as, move_and_start};
 use crate::lifecycle::hub::{
     HubStart, TabOutcome, hub_agent_refusal, hub_record_is_on, hub_startable, start_hub, stop_hub,
 };
 use crate::lifecycle::review::{self, AskError, Asked, CloseError, ClosedReader, TaskAskError};
-use crate::others::{self, ReadMode, Record, SyncError, Synced, pr_of};
+use crate::others::{self, ReadMode, SyncError, Synced, pr_of};
 use crate::registry::{self, Context};
 
 mod hand_to_worker;
@@ -37,7 +38,11 @@ pub fn request(root: &Path, id: &str, mode: ReadMode) -> Result<Asked, RequestRe
 /// Ask for a read-through of the PR of the task `task_id` of the hub `ctx` is for: the same record
 /// and the same queue as `request`, linked to the task.
 pub fn ask_for_task(ctx: &Context, task_id: &str, mode: ReadMode) -> Result<Asked, TaskAskError> {
-    review::request_for_task(ctx, task_id, mode)
+    waiting_for_lock(
+        LOCK_WAIT,
+        |e| matches!(e, TaskAskError::Syncing),
+        || review::request_for_task(ctx, task_id, mode),
+    )
 }
 
 /// Why a reader was not closed.
@@ -64,13 +69,34 @@ pub fn close(root: &Path, id: &str) -> Result<ClosedReader, CloseRefused> {
 /// The failures are the PRs whose reader could not be closed, by id, and why; the sync itself
 /// stands.
 pub fn sync(root: &Path, skip: &[String]) -> Result<(Synced, Vec<(String, String)>), SyncError> {
-    let mut synced = others::sync(root, skip)?;
+    let mut synced = waiting_for_lock(
+        LOCK_WAIT,
+        |e| *e == SyncError::Busy,
+        || others::sync(root, skip),
+    )?;
     let failures = review::close_finished_readers(root);
-    synced.records = others::list(root)
-        .into_iter()
-        .filter(Record::on_review_list)
-        .collect();
+    synced.records = crate::board::view::on_list(root, others::list(root));
     Ok((synced, failures))
+}
+
+/// How long a click waits for the sync's lock, and how often it tries: the polling of received PRs
+/// holds it for a moment every few minutes, and the person must not be turned away for that.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCK_RETRY: Duration = Duration::from_millis(250);
+
+/// What `act` answers once it is not `busy`, or its last answer when it still is after `wait`.
+fn waiting_for_lock<T, E>(
+    wait: Duration,
+    busy: impl Fn(&E) -> bool,
+    act: impl Fn() -> Result<T, E>,
+) -> Result<T, E> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match act() {
+            Err(e) if busy(&e) && Instant::now() < deadline => std::thread::sleep(LOCK_RETRY),
+            done => return done,
+        }
+    }
 }
 
 /// Start the code-review hub in a new window, as `adj hub --review --tab` would.
@@ -120,4 +146,31 @@ pub fn move_hub_agent(root: &Path, agent: &str, stopped: bool) -> Result<MovedHu
 /// board; `true` when one was running.
 pub fn stop(root: &Path) -> Result<bool, String> {
     stop_hub(&registry::review_context(root)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_lock_is_waited_for_and_another_failure_is_not() {
+        let tries = std::cell::Cell::new(0);
+        let act = |answers: &'static [Result<u8, &'static str>]| {
+            tries.set(0);
+            waiting_for_lock(
+                Duration::from_secs(5),
+                |e| *e == "busy",
+                || {
+                    tries.set(tries.get() + 1);
+                    answers[tries.get() - 1]
+                },
+            )
+        };
+        assert_eq!(act(&[Err("busy"), Ok(1)]), Ok(1));
+        assert_eq!(act(&[Err("broken"), Ok(1)]), Err("broken"));
+        assert_eq!(tries.get(), 1);
+        // One that never lets go is answered in the end.
+        let held = waiting_for_lock(Duration::ZERO, |_: &()| true, || Err::<(), ()>(()));
+        assert_eq!(held, Err(()));
+    }
 }

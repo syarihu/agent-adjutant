@@ -20,7 +20,7 @@ run(cut(read('core.js'), /^const AGENT_COLUMNS = \[[\s\S]*?\n\];\n/m), 'core.js'
 run(cut(read('org.js'), /^const orgOf = [^\n]*\n/m), 'org.js');
 run(read('watch-model.js'), 'watch-model.js');
 const m = vm.runInContext(`({ watchStatusOf, watchVisWord, watchVisOf, watchCountsLine, watchCheckedLine, watchHeadSub, watchReasonOf, watchJudgeText,
-  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, watchOpenTasksOf, watchRemoveLines, watchRemovedText, watchRemoveBusyText, watchErrorHides, AGENT_COLUMNS })`, ctx);
+  watchWaitingOf, watchScopeOf, watchRefOf, watchPathOf, watchRowsIn, watchErrorsIn, watchChoicesIn, watchOutsideOrg, watchSeqAccept, watchSharedRepos, watchRepoLabel, watchFormView, watchSavePlan, watchConfirmOf, watchTickFrom, watchFormOnEvent, watchFollowChanged, watchDraftAfter, watchWriteCheckView, watchStateOf, watchOpenTasksOf, watchRemoveLines, watchRemovedText, watchRemoveBusyText, watchErrorHides, watchKey, watchKeyOf, watchBodyOf, WATCH_PR_CONDITION, AGENT_COLUMNS })`, ctx);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 const stamp = secs => new Date(secs * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -432,6 +432,7 @@ function world(multiBoard = true) {
     read('nav-legacy.js'),
     cut(read('core.js'), /^const PR_REF = [^\n]*;\nconst isPrRef = [^\n]*;\nconst prIdOfRef = [^\n]*;\nconst PR_PANES = [^\n]*;/m),
     cut(read('core.js'), /^\/\* The ref of a task[^\n]*\nconst isTaskRef = [^\n]*;/m),
+    cut(read('watch-model.js'), /^const watchRepoOf = [^\n]*\n/m),
     cut(read('watch-model.js'), /^const watchRefOf = [^\n]*\n/m),
     cut(navSrc, /^const PANES = [^\n]*;/m),
     cut(navSrc, /^const DEFAULT_MULTI_VIEW = [^\n]*;/m),
@@ -542,4 +543,39 @@ test('cleanup is opt-in and saved before a confirmed watch starts', () => {
   assert.equal(m.watchFollowChanged(w, on), true);
   assert.equal(m.watchDraftAfter(w, on, { cleanup: false }).cleanup, true);
   assert.equal(m.watchDraftAfter(w, w, { cleanup: true }).cleanup, true);
+});
+
+test('the two watches of a repository have keys, paths and bodies of their own, and one for issues keeps what it had', () => {
+  const issues = { repo: 'acme/widget' };
+  const prs = { repo: 'acme/widget', role: 'prs' };
+  assert.strictEqual(m.watchKeyOf(issues), 'acme/widget');
+  assert.strictEqual(m.watchKeyOf(prs), 'acme/widget@prs');
+  assert.strictEqual(m.watchPathOf('acme/widget'), '/api/watches/acme/widget');
+  assert.strictEqual(m.watchPathOf('acme/widget@prs'), '/api/watches/acme/widget?role=prs');
+  assert.deepStrictEqual(plain(m.watchBodyOf('acme/widget', { action: 'stop' })), { action: 'stop' });
+  assert.deepStrictEqual(plain(m.watchBodyOf('acme/widget@prs', { action: 'stop' })), { action: 'stop', role: 'prs' });
+  assert.strictEqual(m.watchRefOf('Acme/Widget@prs'), 'acme/widget@prs');
+  for (const bad of ['acme/widget@issues', 'acme/widget@prs@prs', 'acme/..@prs', '@prs']) assert.strictEqual(m.watchRefOf(bad), null, bad);
+  // An error about one of them says nothing of the other.
+  const at = { slug: 'b1', repo: 'acme/widget@prs' };
+  assert.ok(!m.watchErrorHides([{ slug: 'b1', repo: 'acme/widget', role: 'issues' }], at));
+  assert.ok(m.watchErrorHides([{ slug: 'b1', repo: 'acme/widget', role: 'prs' }], at));
+});
+
+test('a watch of pull requests forces no write access check, asks for no cleanup, and is saved with its role', () => {
+  const v = m.watchFormView({ watch: null, condition: 'x', confirmedFor: null, vis: 'public', making: false, role: 'prs' });
+  assert.ok(!v.writeForced && v.writeNote.includes('印を付けて'));
+  assert.deepStrictEqual(plain(m.watchSavePlan({ watch: null, repo: 'acme/widget', role: 'prs', condition: ' open ', writeAccessCheck: false })),
+    [['add', { repo: 'acme/widget', role: 'prs', condition: 'open', writeAccessCheck: false }]]);
+  assert.deepStrictEqual(plain(m.watchWriteCheckView({ role: 'prs', writeAccessCheck: false, poll: { visibility: 'public' } })), { on: false, note: '' });
+  assert.ok(m.WATCH_PR_CONDITION.length > 0);
+});
+
+test('the stages of a watch of pull requests are what was received, what waits and what was left, and no task', () => {
+  const scope = m.watchScopeOf({ role: 'prs', items: { received: [{ number: 1 }], waiting: [{ number: 2 }], skipped: [{ number: 3 }] } }, m.AGENT_COLUMNS);
+  assert.deepStrictEqual(Array.from(scope.defs, d => d.id), ['received', 'judge', 'skip']);
+  assert.strictEqual(scope.taskIds.size, 0);
+  assert.deepStrictEqual(['received', 'judge', 'skip'].map(id => scope.extras[id][0].number), [1, 2, 3]);
+  assert.strictEqual(m.watchCountsLine({ received: 2, waiting: 1, skipped: 3 }, 'prs'), '受け取り 2 · 判定待ち 1 · 見送り 3');
+  assert.ok(m.watchRemoveLines({ repo: 'acme/widget', role: 'prs' }).some(l => l.includes('「レビュー」に残ります')));
 });

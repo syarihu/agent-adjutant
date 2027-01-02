@@ -131,7 +131,7 @@ pub(crate) enum Commands {
     },
     /// Collect the Dashboard's rows, or a parent task's, from the github and github-project task sources
     Collect(CollectArgs),
-    /// Watch a repository's issues: which ones may be picked up on their own, checked and started
+    /// Watch a repository's issues (which ones may be picked up on their own, checked and started) or, with --role prs, receive its pull requests for the person to look at
     Watch {
         #[command(subcommand)]
         action: WatchAction,
@@ -1767,7 +1767,7 @@ pub(crate) enum WatchAction {
     Remove(WatchRepoArgs),
     /// The watches this hub has
     List(WatchListArgs),
-    /// One watch and what it recorded about each issue
+    /// One watch and what it recorded about each issue or pull request
     Show(WatchRepoArgs),
     /// Read the open issues the query finds, check each new or changed one, and list the ones that
     /// passed and wait for a decision
@@ -1775,27 +1775,34 @@ pub(crate) enum WatchAction {
     /// List the issues that passed the checks and wait for a decision, from the records of the
     /// last fetch: GitHub is not asked
     Candidates(WatchCandidatesArgs),
-    /// Record the hub's decision about an issue that passed, then start what was taken
+    /// Record the hub's decision about an issue that passed, then start what was taken (with --role prs: show the pull request to the person)
     Decide(WatchDecideArgs),
     /// Start the taken issues (claim each on GitHub by assigning it to you, make a task from the checked text) while
-    /// the limits allow; run it after every fetch
+    /// the limits allow; run it after every fetch. With --role prs: put the taken pull requests on the person's list
     Advance(WatchRepoArgs),
+}
+
+fn watch_role(text: &str) -> Result<crate::watch::Role, String> {
+    crate::watch::Role::parse(text).ok_or_else(|| "expected `issues` or `prs`".to_string())
 }
 
 #[derive(Args)]
 pub(crate) struct WatchAddArgs {
-    /// The repository to watch, `owner/repo`: this hub's own, the issueRepo of one of its github task sources, or an issueKeys repository of its github-project board
+    /// The repository to watch, `owner/repo`: this hub's own, the issueRepo of one of its github task sources, or an issueKeys repository of its github-project board. With --role prs, this hub's own only
     pub(crate) watched: String,
-    /// Which issues may be picked up, in the person's words (`-` reads stdin)
+    /// Which issues may be picked up, or which pull requests to receive, in the person's words (`-` reads stdin)
     #[arg(long)]
     pub(crate) condition: String,
     /// Ask for write access of the issue's author and every commenter even on a private repository
-    /// (a public repository is always asked)
+    /// (a public repository is always asked). With --role prs: leave out pull requests by others, which are otherwise received with a mark
     #[arg(long)]
     pub(crate) write_access_check: bool,
     /// Allow automatic worktree cleanup after the draft PR passes checks (true or false)
     #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set, default_value_t = false)]
     pub(crate) cleanup_after_draft: bool,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1817,6 +1824,9 @@ pub(crate) struct WatchEditArgs {
     /// Allow automatic worktree cleanup after the draft PR passes checks for future pickups (true or false)
     #[arg(long, value_name = "BOOL")]
     pub(crate) cleanup_after_draft: Option<bool>,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1830,10 +1840,14 @@ pub(crate) struct WatchSetQueryArgs {
     /// The watched repository, `owner/repo`
     pub(crate) watched: String,
     /// The search query, as GitHub reads it. The watch adds the repository, `is:issue` and
-    /// `is:open` itself; `repo:`, `org:`, `user:`, `owner:`, `is:pr` and `type:pr` are refused
+    /// `is:open` itself; `repo:`, `org:`, `user:`, `owner:`, `is:pr` and `type:pr` are refused. With --role prs
+    /// it adds `is:pr` and `is:open`, and refuses `is:issue` and `type:issue`
     /// (`-` reads stdin)
     #[arg(long)]
     pub(crate) query: String,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1852,6 +1866,9 @@ pub(crate) struct WatchProposeQueryArgs {
     /// The proposed search query (`-` reads stdin); the same rules as `set-query`
     #[arg(long)]
     pub(crate) query: String,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1873,6 +1890,9 @@ pub(crate) struct WatchConfirmArgs {
     /// Run the watch too
     #[arg(long)]
     pub(crate) start: bool,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1888,6 +1908,9 @@ pub(crate) struct WatchCandidatesArgs {
     /// How many to list, the oldest first (default 10); the answer says how many there are
     #[arg(long)]
     pub(crate) limit: Option<usize>,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1901,6 +1924,9 @@ pub(crate) struct WatchCandidatesArgs {
 pub(crate) struct WatchRepoArgs {
     /// The watched repository, `owner/repo`
     pub(crate) watched: String,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]
@@ -1923,7 +1949,7 @@ pub(crate) struct WatchListArgs {
 pub(crate) struct WatchDecideArgs {
     /// The watched repository, `owner/repo`
     pub(crate) watched: String,
-    /// The issue's number
+    /// The number of the issue or pull request
     #[arg(long)]
     pub(crate) number: u64,
     /// The `updatedAt` the candidate was listed with: the decision is about the text as of then
@@ -1938,6 +1964,9 @@ pub(crate) struct WatchDecideArgs {
     /// Skip it, and why (`-` reads stdin)
     #[arg(long, value_name = "REASON")]
     pub(crate) skip: Option<String>,
+    /// Which watch of the repository: `issues` picks up issues, `prs` receives pull requests for the person to look at
+    #[arg(long, value_name = "ROLE", default_value = "issues", value_parser = watch_role)]
+    pub(crate) role: crate::watch::Role,
     #[arg(long)]
     pub(crate) repo: Option<String>,
     #[arg(long)]

@@ -13,7 +13,7 @@ const watchUi = {
   loaded: false,
   detail: null,      // the chosen watch with its issues
   detailJson: '',
-  last: null,        // { slug, repo }: the watch 「見張り」 opens on next
+  last: null,        // { slug, repo }: `repo` is the watch's key here and below (watch-model.js `watchKey`); the watch 「見張り」 opens on next
   item: null,        // { extra, number }: the left issue whose panel is open
   failedOnce: false,
   acting: new Set(), // slug|repo of a start or stop in flight
@@ -24,7 +24,7 @@ const watchUi = {
 };
 
 const watchOn = () => view === 'board' && nav.view === 'watch';
-const watchRowOf = (slug, repo) => watchUi.rows.find(r => r.slug === slug && r.repo === repo) || null;
+const watchRowOf = (slug, repo) => watchUi.rows.find(r => r.slug === slug && watchKeyOf(r) === repo) || null;
 const watchChosen = () => (nav.board && nav.board !== 'all' && nav.watch) ? { slug: nav.board, repo: nav.watch } : null;
 /* The chosen watch as the page knows it: the list's row, with what the watch's own document adds (its issues). */
 function watchSelected() {
@@ -32,11 +32,11 @@ function watchSelected() {
   if (!at) return null;
   const row = watchRowOf(at.slug, at.repo);
   const d = watchUi.detail;
-  return d && d.slug === at.slug && d.repo === at.repo ? { ...row, ...d } : row;
+  return d && d.slug === at.slug && watchKeyOf(d) === at.repo ? { ...row, ...d } : row;
 }
 const watchScope = () => {
   const d = watchSelected();
-  return watchScopeOf(d?.items ? d : { items: {} }, AGENT_COLUMNS);
+  return watchScopeOf(d?.items ? d : { role: d?.role, items: {} }, AGENT_COLUMNS);
 };
 
 /* 「見張り」 in the rail: the watch looked at last, else the list with none chosen. */
@@ -63,7 +63,7 @@ function watchSync() {
   watchMissingReset();
   const at = watchChosen();
   if (at) watchUi.last = at;
-  if (!(watchUi.detail && at && watchUi.detail.slug === at.slug && watchUi.detail.repo === at.repo)) { watchUi.detail = null; watchUi.detailJson = ''; }
+  if (!(watchUi.detail && at && watchUi.detail.slug === at.slug && watchKeyOf(watchUi.detail) === at.repo)) { watchUi.detail = null; watchUi.detailJson = ''; }
   if (!boardSideOn()) watchItemSync(); else watchItemClose();
   watchRenderList();
   render();
@@ -132,13 +132,14 @@ setInterval(() => { if (!document.hidden && watchOn()) watchPoll(); }, 10000);
 function watchRowHtml(r, shared) {
   const [label, cls] = watchStatusOf(r);
   const vis = watchVisOf(r);
-  const current = nav.board === r.slug && nav.watch === r.repo;
+  const current = nav.board === r.slug && nav.watch === watchKeyOf(r);
   const visHtml = vis ? `<span class="watch-vis"><span class="material-symbols-outlined" aria-hidden="true">${vis === 'public' ? 'public' : 'lock'}</span>${vis}</span>` : '';
-  return `<button type="button" class="todo-row watch-row${r.state === 'stopped' ? ' stopped' : ''}" data-watch-slug="${esc(r.slug)}" data-watch-repo="${esc(r.repo)}" aria-current="${current}">
+  return `<button type="button" class="todo-row watch-row${r.state === 'stopped' ? ' stopped' : ''}" data-watch-slug="${esc(r.slug)}" data-watch-repo="${esc(watchKeyOf(r))}" aria-current="${current}">
     <span class="watch-row-top"><span class="todo-title">${esc(r.repo)}</span><span class="m3-pill ${cls}">${esc(label)}</span></span>
+    ${watchIsPrs(r) ? `<span class="watch-vis"><span class="material-symbols-outlined" aria-hidden="true">inbox</span>${WATCH_ROLES.prs.label}</span>` : ''}
     ${shared.has(r.repo) && r.hubRepo ? `<span class="watch-vis">${esc(`· ${r.hubRepo}`)}</span>` : ''}
     <span class="todo-ask watch-ask">${esc(r.condition)}</span>
-    <span class="watch-counts">${visHtml}<span>${esc(watchCountsLine(r.counts))}</span></span>
+    <span class="watch-counts">${visHtml}<span>${esc(watchCountsLine(r.counts, r.role))}</span></span>
   </button>`;
 }
 
@@ -201,7 +202,7 @@ function watchRenderChrome() {
   empty.hidden = true;
   if (boardsEl) boardsEl.style.display = '';
   if (tools) tools.hidden = false;
-  title.innerHTML = `<strong class="board-head-name">${esc(w.repo)}</strong><span class="board-head-sub">${esc(watchHeadSub(w, Date.now() / 1000))}</span>`;
+  title.innerHTML = `<strong class="board-head-name">${esc(w.repo)}</strong><span class="board-head-sub">${esc([watchIsPrs(w) ? WATCH_ROLES.prs.label : '', watchHeadSub(w, Date.now() / 1000)].filter(Boolean).join(' · '))}</span>`;
   const [label, cls] = watchStatusOf(w);
   status.hidden = false;
   status.className = `m3-pill ${cls}`;
@@ -209,7 +210,7 @@ function watchRenderChrome() {
   acts.hidden = false;
   const running = w.state === 'running';
   const canStart = !running && !!w.query;
-  const busy = watchUi.acting.has(`${w.slug}|${w.repo}`);
+  const busy = watchUi.acting.has(`${w.slug}|${watchKeyOf(w)}`);
   acts.innerHTML = `<button type="button" class="m3-icon-button" data-watch-act="edit">${iconHtml('edit', 14)}<span>編集</span></button>`
     + `<button type="button" class="m3-icon-button" data-watch-act="remove"${busy ? ' disabled' : ''}>${iconHtml('delete', 14)}<span>削除</span></button>`
     + (running
@@ -228,10 +229,10 @@ function watchRenderChrome() {
       : '<span class="tp-muted">まだありません</span>';
   const write = watchWriteCheckView(w);
   info.hidden = false;
-  info.innerHTML = `<div class="watch-info-main"><span class="tp-sec-title">拾う条件</span><div class="watch-inst">${esc(w.condition)}</div></div>
+  info.innerHTML = `<div class="watch-info-main"><span class="tp-sec-title">${WATCH_FORM_WORDS[watchIsPrs(w) ? 'prs' : 'issues'].condition}</span><div class="watch-inst">${esc(w.condition)}</div></div>
     <div class="watch-info-main"><span class="tp-sec-title">hub が作った検索条件</span><div>${query}</div></div>
     <div class="watch-kv"><div class="tp-kv"><span>書き込み権限チェック</span><b>${write.on ? 'オン' : 'オフ'}${esc(write.note)}</b></div>
-    <div class="tp-kv"><span>ドラフト PR 後の自動片付け</span><b>${w.cleanupAfterDraft ? 'オン' : 'オフ'}</b></div>
+    ${watchIsPrs(w) ? '' : `<div class="tp-kv"><span>ドラフト PR 後の自動片付け</span><b>${w.cleanupAfterDraft ? 'オン' : 'オフ'}</b></div>`}
     <div class="tp-kv"><span>検索条件の確認</span><b>${w.query ? '確認済み' : '未確認'}</b></div></div>`;
   return true;
 }
@@ -249,15 +250,16 @@ document.addEventListener('click', async e => {
   const act = b.dataset.watchAct;
   if (act !== 'start' && act !== 'stop') return;
   // One start or stop of a watch at a time: the renderer dims the buttons while it is in flight, and a second press is refused here too.
-  const key = `${w.slug}|${w.repo}`;
+  const at = watchKeyOf(w);
+  const key = `${w.slug}|${at}`;
   if (watchUi.acting.has(key)) return;
   watchUi.acting.add(key);
   b.disabled = true;
   try {
-    await boardApi(`/b/${w.slug}`, watchPathOf(w.repo), { method: 'POST', body: JSON.stringify({ action: act }) });
-    note(`adj watch ${act} ${w.repo}`, false, act === 'start' ? '見張りを始めました' : '見張りを止めました');
+    await boardApi(`/b/${w.slug}`, watchPathOf(at), { method: 'POST', body: JSON.stringify(watchBodyOf(at, { action: act })) });
+    note(`adj watch ${act} ${watchCliOf(at)}`, false, act === 'start' ? '見張りを始めました' : '見張りを止めました');
   } catch (err) {
-    note(`adj watch ${act} ${w.repo} → ${err.message}`, true);
+    note(`adj watch ${act} ${watchCliOf(at)} → ${err.message}`, true);
   } finally {
     watchUi.acting.delete(key);
     // The buttons come back now, even when the refresh below fails or finds nothing changed.
@@ -267,23 +269,29 @@ document.addEventListener('click', async e => {
 });
 
 /* ── the issues that are no task: a card or a row ── */
-const watchItemLink = x => ghChipPartsOf({ issueUrl: x.url }).issue || `<span class="card-task-id">#${esc(x.number)}</span>`;
-const watchItemTitle = x => x.title || `Issue #${x.number}`;
+const watchItemIsPr = x => /\/pull\/\d+$/.test(x?.url || '');
+const watchItemLink = x => (watchItemIsPr(x) ? '' : ghChipPartsOf({ issueUrl: x.url }).issue) || (httpUrl(x.url) && watchItemIsPr(x) ? `<a class="card-task-id" href="${esc(httpUrl(x.url))}" target="_blank" rel="noopener noreferrer" title="GitHub で開く（新しいタブ）">#${esc(x.number)}</a>` : '') || `<span class="card-task-id">#${esc(x.number)}</span>`;
+const watchItemTitle = x => x.title || `${watchItemIsPr(x) ? 'PR' : 'Issue'} #${x.number}`;
 const watchItemKey = x => `${x.extra}:${x.number}`;
 const watchItemOpenNow = x => watchUi.item && watchItemKey(x) === `${watchUi.item.extra}:${watchUi.item.number}`;
-const watchWhen = x => (x.extra === 'skipped' ? `${ago(x.at)}に判定` : `${ago(x.at)}に確認`);
+/* What the pill of such an item says: [label, tone, icon]. */
+const watchItemPill = x => (x.extra === 'skipped' ? watchReasonOf(x) : x.extra === 'received' ? ['レビューで開く', 'pill-blue', 'rate_review']
+  : [...watchWaitingOf(x), x.state === 'taken' || x.state === 'starting' ? 'hourglass_top' : 'help']);
+/* Whether pressing it does something: a left one opens its panel, a received pull request the reading screen. */
+const watchItemPresses = x => x.extra === 'skipped' || x.extra === 'received';
+const watchWhen = x => (x.extra === 'received' ? `${ago(x.at)}に受け取り` : x.extra === 'skipped' ? `${ago(x.at)}に判定` : `${ago(x.at)}に確認`);
 
 function watchItemCard(x) {
   const el = document.createElement('div');
   const skipped = x.extra === 'skipped';
-  const [label, cls, icon] = skipped ? watchReasonOf(x) : [...watchWaitingOf(x), x.state === 'taken' || x.state === 'starting' ? 'hourglass_top' : 'help'];
+  const [label, cls, icon] = watchItemPill(x);
   el.className = `card watch-item${watchItemOpenNow(x) ? ' selected' : ''}`;
   el.dataset.watchItem = watchItemKey(x);
   el.innerHTML = `<div class="card-header-row"><span class="card-gh-chips">${watchItemLink(x)}</span><span class="m3-pill ${cls}">${iconHtml(icon, 12)}<span>${esc(label)}</span></span></div>
     <div class="title${x.title ? '' : ' watch-item-muted'}">${esc(watchItemTitle(x))}</div>
     ${skipped && watchJudgeText(x) ? `<div class="card-worker-status judge">${iconHtml('info', 14)}<span>${esc(watchJudgeText(x))}</span></div>` : ''}
     <div class="card-footer-row"><div class="card-meta-slug">${esc(watchWhen(x))}</div></div>`;
-  if (skipped) {
+  if (watchItemPresses(x)) {
     el.setAttribute('role', 'button');
     el.tabIndex = 0;
   }
@@ -294,7 +302,7 @@ function watchItemCard(x) {
 function watchItemRow(x) {
   const el = document.createElement('div');
   const skipped = x.extra === 'skipped';
-  const [label, cls, icon] = skipped ? watchReasonOf(x) : [...watchWaitingOf(x), 'help'];
+  const [label, cls, icon] = watchItemPill(x);
   el.className = `list-row${watchItemOpenNow(x) ? ' selected' : ''}`;
   el.dataset.watchItem = watchItemKey(x);
   const judge = skipped ? watchJudgeText(x) : '';
@@ -302,7 +310,7 @@ function watchItemRow(x) {
     + `<span data-lc="title" class="title${x.title ? '' : ' watch-item-muted'}" title="${esc(watchItemTitle(x))}">${esc(watchItemTitle(x))}</span><span data-lc="parent" class="c-parent"></span>`
     + `<span data-lc="for" class="list-st c-for" title="${esc(judge)}">${esc(judge)}</span>`
     + `<span data-lc="state" class="list-state"><span class="m3-pill ${cls}">${iconHtml(icon, 12)}<span>${esc(label)}</span></span></span>`;
-  if (skipped) pressableRowTitle(el, [watchItemTitle(x), label].join('、'));
+  if (watchItemPresses(x)) pressableRowTitle(el, [watchItemTitle(x), label].join('、'));
   return el;
 }
 
@@ -310,7 +318,7 @@ function watchItemRow(x) {
 function watchItemOf(key) {
   const [extra, number] = String(key || '').split(':');
   const items = watchSelected()?.items;
-  const list = extra === 'skipped' ? items?.skipped : null;
+  const list = extra === 'skipped' ? items?.skipped : extra === 'received' ? items?.received : null;
   const found = (list || []).find(x => String(x.number) === number);
   return found ? { ...found, extra } : null;
 }
@@ -332,10 +340,10 @@ function watchItemHtml(x, w) {
   const [label, , icon] = watchReasonOf(x);
   const sub = ['見送り', label, `#${x.number}`, w.repo].join(' · ');
   return `<button type="button" class="tool-btn board-side-close" data-watch-act="item-close" aria-label="閉じる" title="閉じる">${iconHtml('close')}</button>
-    <section class="wk-term" aria-label="見送った Issue">
+    <section class="wk-term" aria-label="見送った ${watchItemIsPr(x) ? 'PR' : 'Issue'}">
       <div class="wk-term-head"><div class="wk-term-title">${esc(watchItemTitle(x))}</div><div class="wk-term-sub">${esc(sub)}</div></div>
       <div class="wk-mid-empty"><div class="wk-mid-empty-in">${iconHtml(icon)}<strong>${esc(label)}</strong>${watchJudgeText(x) ? `<span>${esc(watchJudgeText(x))}</span>` : ''}
-        <span class="tp-muted">${esc(ago(x.at))}に判定。この Issue には worker がいないので、ターミナルはありません。</span></div></div>
+        <span class="tp-muted">${esc(ago(x.at))}に判定。${watchItemIsPr(x) ? 'この PR は「レビュー」に出ていません。' : 'この Issue には worker がいないので、ターミナルはありません。'}</span></div></div>
     </section>`;
 }
 
@@ -357,6 +365,7 @@ function watchItemSync() {
 }
 
 function watchItemOpen(x) {
+  if (x.extra === 'received') return othersOpenReceived(`${watchRepoOf(nav.watch)}#${x.number}`);
   watchUi.item = { extra: x.extra, number: x.number };
   // One sidebar at a time: a card's terminal gives way.
   if (nav.task || selectedTaskId) go({ task: null, pane: 'detail' });

@@ -53,6 +53,10 @@ fn derive_in_place(record: &mut Record) {
     let (state, reason) = derive(record);
     record.state = state;
     record.done_reason = reason;
+    let waiting = record.waits_to_be_looked_at();
+    if let Some(received) = record.received.as_mut() {
+        received.waiting = waiting;
+    }
     let stale = is_stale(record);
     if let Some(ai) = record.ai.as_mut() {
         ai.stale = stale;
@@ -280,7 +284,8 @@ pub(super) fn review_lock(root: &Path) -> Result<std::fs::File, String> {
 }
 
 /// The state roots a sync of this process is running on. A sync of this process is the one a
-/// second click can meet, and it is answered at once from here.
+/// second click can meet, and `try_lock_sync` answers it at once from here (the click asks again
+/// for a while: `board::review`).
 static RUNNING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// The lock of a running sync: its root's place among `RUNNING`, and the file lock once taken.

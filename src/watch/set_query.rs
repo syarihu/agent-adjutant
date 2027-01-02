@@ -12,8 +12,10 @@ const QUERY_CAP: usize = 256;
 /// take a value, so anything after them is refused too.
 const REFUSED_WITH_VALUE: [&str; 4] = ["repo:", "org:", "user:", "owner:"];
 
-/// The same, as whole words: `is:pr` is refused and `is:private` is not.
-const REFUSED_WORDS: [&str; 4] = ["is:pr", "type:pr", "is:pull-request", "type:pull-request"];
+/// The same, as whole words: `is:pr` is refused and `is:private` is not. Each role refuses the
+/// other's kind.
+const PR_WORDS: [&str; 4] = ["is:pr", "type:pr", "is:pull-request", "type:pull-request"];
+const ISSUE_WORDS: [&str; 2] = ["is:issue", "type:issue"];
 
 /// Whether `bare` is `word` and nothing more of a word: what follows may only be punctuation
 /// such as a closing bracket.
@@ -25,7 +27,7 @@ fn is_word(bare: &str, word: &str) -> bool {
 
 /// The query as it is kept, or why it is refused. A token is looked at without what may sit in
 /// front of a qualifier (a minus for "not", a bracket, a quote), in any case.
-pub(super) fn check_query(query: &str) -> Result<String, String> {
+pub(super) fn check_query(query: &str, role: Role) -> Result<String, String> {
     let query = query.trim();
     if query.is_empty() {
         return Err("the query is empty".to_string());
@@ -36,6 +38,10 @@ pub(super) fn check_query(query: &str) -> Result<String, String> {
     if query.chars().any(char::is_control) {
         return Err("the query holds a control character".to_string());
     }
+    let (refused_words, kind): (&[&str], &str) = match role {
+        Role::Issues => (&PR_WORDS, "issues"),
+        Role::Prs => (&ISSUE_WORDS, "pull requests"),
+    };
     for token in query.split_whitespace() {
         let bare = token
             .trim_start_matches(['-', '!', '(', '"', '\'', '`'])
@@ -43,10 +49,10 @@ pub(super) fn check_query(query: &str) -> Result<String, String> {
         let refused = REFUSED_WITH_VALUE
             .iter()
             .find(|q| bare.starts_with(**q))
-            .or_else(|| REFUSED_WORDS.iter().find(|q| is_word(&bare, q)));
+            .or_else(|| refused_words.iter().find(|q| is_word(&bare, q)));
         if let Some(refused) = refused {
             return Err(format!(
-                "the query may not hold `{refused}`: the watch reads open issues of the watched repository only"
+                "the query may not hold `{refused}`: the watch reads open {kind} of the watched repository only"
             ));
         }
     }
@@ -69,8 +75,14 @@ pub(super) fn apply_query(watch: &mut Watch, query: String) -> bool {
 
 /// Set the query. A query that differs from the one set moves the generation on and stops the
 /// watch: what it finds is for a person to confirm before it runs.
-pub fn set_query(ctx: &Context, repo: &str, query: &str) -> Result<Watch, String> {
-    let repo = super::add::check_watchable(ctx, repo)?;
-    let query = check_query(query)?;
-    store::update_watch(ctx, &repo, |watch| Ok(apply_query(watch, query)))
+pub fn set_query<'a>(
+    ctx: &Context,
+    target: impl Into<Target<'a>>,
+    query: &str,
+) -> Result<Watch, String> {
+    let target = target.into();
+    let repo = super::add::check_watchable(ctx, target)?;
+    let target = Target::new(&repo, target.role);
+    let query = check_query(query, target.role)?;
+    store::update_watch(ctx, target, |watch| Ok(apply_query(watch, query)))
 }

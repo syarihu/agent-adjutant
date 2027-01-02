@@ -68,6 +68,103 @@ mod others_drafts {
     }
 
     /// The status and JSON body of the answer to one request.
+    /// A record of a PR a watch received, as it is on disk.
+    fn received(root: &std::path::Path, number: u64) {
+        let record = json!({
+            "id": format!("acme/widget#{number}"), "repo": "acme/widget", "number": number,
+            "url": format!("https://github.com/acme/widget/pull/{number}"), "registered": true,
+            "title": "T", "base": "main", "head": "fix", "headSha": "h2", "prState": "open",
+            "additions": 1, "deletions": 1, "changedFiles": 1,
+            "received": {"board": "b", "at": "20261001T000000Z", "since": "20261001T000000Z", "lookedSha": "h1"},
+            "firstSeenAt": "20261001T000000Z", "readAt": "20261001T000000Z",
+        });
+        std::fs::create_dir_all(root.join("others")).unwrap();
+        let file = root.join(format!("others/acme~widget~{number}.json"));
+        std::fs::write(file, record.to_string()).unwrap();
+    }
+
+    fn send(resident: &Resident, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let mut req = request(method, path, &[]);
+        req.body = body.to_string().into_bytes();
+        let mut out = Vec::new();
+        route_resident(resident, &req, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let code = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (code, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn opening_a_received_pr_marks_the_head_that_was_shown() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let root = sandbox.state();
+        let resident = resident(&root);
+        received(&root, 7);
+        let listed = send(&resident, "GET", "/api/others", Value::Null).1;
+        assert_eq!(listed["records"][0]["received"]["waiting"], true);
+        let look = |body| send(&resident, "POST", "/api/others/looked", body);
+        for bad in [
+            json!({}),
+            json!({"id": "acme/widget#7"}),
+            json!({"id": "nope", "sha": "h2"}),
+            json!({"id": "acme/widget#7", "sha": " "}),
+        ] {
+            assert_eq!(look(bad).0, 400);
+        }
+        assert_eq!(look(json!({"id": "acme/widget#8", "sha": "h2"})).0, 404);
+        // The page showed an older head than the record has by now: that one was not seen.
+        let (code, old) = look(json!({"id": "acme/widget#7", "sha": "h1"}));
+        assert_eq!(
+            (code, &old["record"]["received"]["waiting"]),
+            (200, &json!(true))
+        );
+        let (code, seen) = look(json!({"id": "acme/widget#7", "sha": "h2"}));
+        assert_eq!(
+            (code, &seen["record"]["received"]["waiting"]),
+            (200, &json!(false))
+        );
+    }
+
+    #[test]
+    fn a_received_pr_that_a_task_of_this_machine_has_is_left_to_the_task() {
+        let sandbox = crate::testing::Sandbox::empty();
+        let root = sandbox.state();
+        let resident = resident(&root);
+        received(&root, 7);
+        received(&root, 8);
+        let checkout = tempfile::tempdir().unwrap();
+        let slug = crate::kernel::identity::slug_for("acme/widget", None);
+        let repo = crate::kernel::identity::RepoInfo {
+            main: checkout.path().to_string_lossy().to_string(),
+            nwo: "acme/widget".to_string(),
+            repo: "widget".to_string(),
+            hub: None,
+            hub_name: format!("adjutant-{slug}"),
+            slug,
+            nwo_source: "dirname",
+        };
+        crate::registry::note_board(&root, &repo);
+        let ctx = crate::registry::context_at(repo, root.clone()).unwrap();
+        let new = crate::task::NewTask {
+            title: Some("Taken over".to_string()),
+            ..Default::default()
+        };
+        let task = crate::task::create(&ctx, new, false).unwrap().task;
+        let patch = crate::task::TaskPatch {
+            pr: Some(Some("https://github.com/Acme/Widget/pull/7".to_string())),
+            ..Default::default()
+        };
+        crate::task::update(&ctx, &task.id, &patch, false).unwrap();
+        let listed = send(&resident, "GET", "/api/others", Value::Null).1;
+        let ids: Vec<&Value> = listed["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["id"])
+            .collect();
+        assert_eq!(ids, ["acme/widget#8"]);
+    }
+
     fn ask(
         resident: &Resident,
         method: &str,

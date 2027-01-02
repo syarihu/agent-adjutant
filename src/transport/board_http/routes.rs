@@ -588,7 +588,7 @@ pub(super) fn route(server: &Server, req: &Request, out: &mut impl Write) -> std
         Route::Worktree(action) => reply(out, act_on_worktree(server, &action, &req.body)),
         Route::AnswerGate(id) => reply(out, answer_gate(server, &id, &req.body)),
         Route::GateReport(id) => serve_report(server, &id, req, out),
-        Route::Watch(repo) => reply(out, show_watch(server, &repo)),
+        Route::Watch(repo) => reply(out, show_watch(server, &repo, req.param("role"))),
         Route::AddWatch => reply(out, create_watch(server, &req.body)),
         Route::ActOnWatch(repo) => reply(out, act_on_watch(server, &repo, &req.body)),
         Route::Roles => reply(out, roles::show(server)),

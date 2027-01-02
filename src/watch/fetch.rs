@@ -129,7 +129,7 @@ fn run_fetch(ctx: &Context, repo: &str, gh: Gh) -> Result<Fetched, String> {
         Some(pin) => format!("{query} {pin}"),
         None => query,
     };
-    let search = super::github::search(gh, &repo, &query)?;
+    let search = super::github::search(gh, &repo, Role::Issues, &query)?;
 
     let mut out = Fetched {
         repo: repo.clone(),

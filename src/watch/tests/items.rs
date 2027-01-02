@@ -295,7 +295,7 @@ fn one_watch_record_that_cannot_be_read_does_not_hide_the_others_from_the_job() 
     // The strict list fails as a whole, as `list` always did...
     assert!(list(&ctx.state, &ctx.repo.slug).is_err());
     // ...and the per-watch one names the broken one and still has the other.
-    let each = list_each(&ctx.state, &ctx.repo.slug).unwrap();
+    let each = list_each(&ctx.state, &ctx.repo.slug, Role::Issues).unwrap();
     assert_eq!(each.len(), 2);
     let broken = each.iter().find_map(|e| e.as_ref().err()).unwrap();
     assert_eq!(broken.repo, "acme/tracker");
@@ -360,7 +360,7 @@ fn an_owner_directory_that_cannot_be_read_does_not_hide_the_other_owners_watches
     std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o000)).unwrap();
     // A harness that runs as root reads it anyway: there is nothing to test then.
     let unreadable = std::fs::read_dir(&owner).is_err();
-    let each = list_each(&ctx.state, &ctx.repo.slug);
+    let each = list_each(&ctx.state, &ctx.repo.slug, Role::Issues);
     std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o755)).unwrap();
     if !unreadable {
         return;

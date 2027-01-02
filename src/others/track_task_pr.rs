@@ -9,7 +9,7 @@ use super::github::{self, Gh, Hit};
 use super::model::{Record, TaskLink};
 use super::scope::scope;
 use super::store;
-use super::sync::{apply, files_of};
+use super::sync::{Link, apply, files_of};
 
 /// How long reading the one PR may take: the click that asks for it is waited on.
 const TRACK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -72,7 +72,16 @@ pub(crate) fn track_task_pr_with(
         repo: repo.to_string(),
         url: format!("https://{HOST}/{repo}/pull/{}", pr.number),
     };
-    apply(root, &scope(root), now, &hit, facts, files, Some(task)).map_err(TrackError::Failed)?;
+    apply(
+        root,
+        &scope(root),
+        now,
+        &hit,
+        facts,
+        files,
+        &Link::Task(task),
+    )
+    .map_err(TrackError::Failed)?;
     store::load(root, pr)
         .map_err(TrackError::Failed)?
         .ok_or_else(|| TrackError::Failed(format!("{} was not saved", store::id_of(pr))))

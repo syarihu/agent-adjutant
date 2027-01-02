@@ -110,7 +110,7 @@ test('othersInOrg keeps the selected organisation\'s review records and an unlis
 test('othersNewCount counts only the selected organisation\'s new review records, as the rail\'s レビュー count is scoped', () => {
   const records = [{ id: 'a', repo: 'acme/x' }, { id: 'b', repo: 'beta/y' }, { id: 'b2', repo: 'beta/z' }, { id: 'old', repo: 'beta/y' }];
   const ctx = run(cutFrom('my-work-others-view.js', /^const othersInOrg = [^\n]*;/m) + cutFrom('my-work-others-view.js', /^const othersNewCount = \(\) => \{[\s\S]*?^};/m), {
-    others: { doc: {} }, prefs: { useReviews: true }, currentOrg: () => ctx.orgScope().current, othersRecords: () => records, othersMarks: () => ({}),
+    others: { doc: {} }, prefs: { useReviews: true }, currentOrg: () => ctx.orgScope().current, othersRecords: () => records, othersMarks: () => ({}), othersAsked: rs => rs,
     othersNewIds: (rs, marks) => rs.filter(r => r.id !== 'old').map(r => r.id),
     orgScope: scopeOf('beta', ['acme', 'beta']),
   });

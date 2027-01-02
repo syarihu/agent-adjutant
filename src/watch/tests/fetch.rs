@@ -111,13 +111,13 @@ fn the_search_reads_every_page_up_to_githubs_limit_and_says_when_it_was_cut() {
         );
     }
     let run = |a: &[&str], i: Option<&[u8]>, d: Instant| fake.run(a, i, d);
-    let search = github::search(&run, REPO, "label:bug").unwrap();
+    let search = github::search(&run, REPO, Role::Issues, "label:bug").unwrap();
     assert_eq!(search.found.len(), 1000);
     assert!(search.truncated);
     assert_eq!(fake.count("search"), 10);
 
     fake.world().issues.retain(|n, _| *n <= 150);
-    let search = github::search(&run, REPO, "label:bug").unwrap();
+    let search = github::search(&run, REPO, Role::Issues, "label:bug").unwrap();
     assert_eq!(search.found.len(), 150);
     assert!(!search.truncated);
 }

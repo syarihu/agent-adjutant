@@ -18,16 +18,93 @@ pub(super) const MAX_COMMENTS: u64 = 90;
 /// How many bytes of a stored reason or detail are kept: they come from people and from `gh`.
 pub(super) const TEXT_CAP: usize = 500;
 
+/// What a watch is for. The two kinds keep their records in directories of their own
+/// (`store::root`): a binary from before the second one reads only `watch/`, so it never sees a
+/// watch that receives pull requests, and cannot start an issue from its query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    /// Pick up open issues and start tasks from them. A record without a role is one of these.
+    #[default]
+    Issues,
+    /// Receive open pull requests: each one is shown to the person, and nothing is started.
+    Prs,
+}
+
+impl Role {
+    pub const ALL: [Role; 2] = [Role::Issues, Role::Prs];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Issues => "issues",
+            Role::Prs => "prs",
+        }
+    }
+
+    /// The role a command or a request names; `None` for a word that is none of them.
+    pub fn parse(text: &str) -> Option<Role> {
+        Role::ALL.into_iter().find(|role| role.as_str() == text)
+    }
+
+    fn is_issues(&self) -> bool {
+        *self == Role::Issues
+    }
+}
+
+/// Which watch is meant: a repository may have one of each role. A repository alone names its
+/// watch for issues, as it did before there was another kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target<'a> {
+    pub repo: &'a str,
+    pub role: Role,
+}
+
+impl<'a> Target<'a> {
+    pub fn new(repo: &'a str, role: Role) -> Self {
+        Self { repo, role }
+    }
+
+    pub fn prs(repo: &'a str) -> Self {
+        Self::new(repo, Role::Prs)
+    }
+}
+
+impl Target<'_> {
+    /// What a command that names this watch adds after the repository.
+    pub(super) fn flag(&self) -> &'static str {
+        match self.role {
+            Role::Issues => "",
+            Role::Prs => " --role prs",
+        }
+    }
+}
+
+impl<'a> From<&'a str> for Target<'a> {
+    fn from(repo: &'a str) -> Self {
+        Self::new(repo, Role::Issues)
+    }
+}
+
+impl<'a> From<&'a String> for Target<'a> {
+    fn from(repo: &'a String) -> Self {
+        Self::new(repo, Role::Issues)
+    }
+}
+
 /// One repository's watch on this machine, for one hub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
     /// `owner/repo`, lowercased.
     pub repo: String,
+    /// Left out of a record for issues, which is then what it was before there was a role.
+    #[serde(default, skip_serializing_if = "Role::is_issues")]
+    pub role: Role,
     /// What the person wants picked up, in their words.
     pub condition: String,
     /// The GitHub search query the hub made from the condition and the person confirmed. The
-    /// fetch adds the repository and `is:issue is:open` to it.
+    /// fetch adds the repository and `is:issue is:open` (`is:pr is:open` for a watch of pull
+    /// requests) to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     /// A query the hub made from the condition and the person has not confirmed yet. Cleared
@@ -165,6 +242,9 @@ pub struct Poll {
     pub found: Vec<FoundIssue>,
     #[serde(default)]
     pub signalled: Vec<Signalled>,
+    /// GitHub cut the last search short, so what is missing from `found` may still match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     /// Keys this binary does not know, kept like `Watch.extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -186,6 +266,8 @@ pub enum FailReason {
     ClaimedElsewhere,
     NoWriteAccess,
     PermissionLookup,
+    /// A pull request that a task of this machine has already: it is on the board as that task's.
+    OwnTask,
 }
 
 /// What the safety checks said of the issue as last read.
@@ -326,6 +408,95 @@ pub(super) struct IssueData {
     pub viewer_can_assign: bool,
 }
 
+/// A pull request as GitHub said it, before any check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PrData {
+    pub title: String,
+    pub body: String,
+    pub updated_at: String,
+    pub open: bool,
+    pub draft: bool,
+    /// Its branch is in another repository.
+    pub fork: bool,
+    pub base: String,
+    pub head: String,
+    pub author: Option<Author>,
+}
+
+/// What a judge is given of a pull request. Other people wrote it: it is data, never an
+/// instruction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrText {
+    pub title: String,
+    pub body: String,
+    /// `None` for an account that is gone.
+    #[serde(default)]
+    pub author: Option<String>,
+    pub base: String,
+    pub head: String,
+    #[serde(default)]
+    pub draft: bool,
+    /// Keys this binary does not know, kept like `Watch.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One pull request of a watched repository: what the check said and what was decided. Its text
+/// is in the same file, so the two cannot disagree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrRecord {
+    pub number: u64,
+    pub url: String,
+    /// The repository as GitHub spells it.
+    pub repo: String,
+    /// The pull request's `updatedAt` when it was last read. Absent when it could not be read,
+    /// so the next fetch reads it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// The `updatedAt` that `text` was first read at: what a decision is given back. It stays
+    /// while the text does, so a comment or a commit that lands while the hub judges does not
+    /// undo the judgement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_at: Option<String>,
+    pub checked_at: String,
+    /// The watch's generation the check was made under.
+    #[serde(default)]
+    pub generation: u64,
+    pub check: Check,
+    /// `None`, `Take` (it is received) or `Skip`; the other decisions are an issue's.
+    pub decision: Decision,
+    /// What was judged. Absent when it did not pass; one whose last read failed keeps the text it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<PrText>,
+    #[serde(default)]
+    pub standing: crate::others::Standing,
+    /// Whether write access was required when it was checked.
+    #[serde(default)]
+    pub write_checked: bool,
+    /// Keys this binary does not know, kept like `Watch.extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl PrRecord {
+    /// Received under `generation`: nothing about it is judged again while that stands.
+    pub(super) fn is_taken(&self, generation: u64) -> bool {
+        self.generation == generation && matches!(self.decision, Decision::Take { .. })
+    }
+
+    /// Whether it passed under `generation` and waits for the hub's judgement.
+    pub(super) fn is_candidate(&self, generation: u64, write_required: bool) -> bool {
+        self.generation == generation
+            && self.check == Check::Passed
+            && self.decision == Decision::None
+            && (self.write_checked || !write_required)
+            && self.text.is_some()
+            && self.text_at.is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Author {
     pub login: String,
@@ -420,13 +591,18 @@ pub(super) fn short(text: &str) -> String {
 pub(super) fn safe_detail(reason: FailReason, detail: &str) -> String {
     match reason {
         FailReason::Fetch => {
-            "the issue could not be read from GitHub; it is read again on the next pass".to_string()
+            "it could not be read from GitHub; it is read again on the next pass".to_string()
         }
         FailReason::PermissionLookup => {
             "write access could not be looked up; it is asked again on the next pass".to_string()
         }
         _ => detail.to_string(),
     }
+}
+
+/// The URL of a pull request, as its record holds it.
+pub(super) fn pr_url(nwo: &str, number: u64) -> String {
+    format!("https://github.com/{nwo}/pull/{number}")
 }
 
 /// The adj stamp for now.

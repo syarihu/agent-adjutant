@@ -4,7 +4,7 @@ How a repository's watch reads, checks and starts issues, and how the board runs
 
 ## The `watch` module
 
-`watch` is a per-repository watch on this machine, one per hub and watched repository. It holds its settings
+`watch` is a per-repository watch on this machine, one per hub, watched repository and role. What follows is about the watch for issues, up to [Receiving pull requests](#receiving-pull-requests). It holds its settings
 (`add`, `edit`, `set_query`, `start`, `stop`, `remove`; the repository is this hub's own, the `issueRepo` of
 one of its `github` task sources, or, when a `github-project` board can be told (the only one, or the only one with `projectFields`),
 a repository of `issueKeys`, because a worker works in this hub's checkout; `fetch` reads the board from the config each time and adds
@@ -108,3 +108,21 @@ A `fetch` takes a per-watch try-lock, so a second one answers busy.
 
 The `watch` kind
 uses `watch-repo` and `watch-ask` (`query` or `candidates`) and wakes the hub like any actionable kind.
+
+For a watch of pull requests the reasons are `pr-query` and `pr-candidates`: words of their own, so that a hub running on a procedure from before there was one does not act on the repository's watch for issues instead.
+
+## Receiving pull requests
+
+A watch has a `Role`: `issues` (also a record without the key) or `prs`. A `Target` names one of them; a repository's name alone is its watch for issues. The settings, the query and its confirmation, the generations, the removal and the poll record are the same code for both. The differences:
+
+- **Records** are under `watch-prs/`, not `watch/`. A binary from before the role reads only `watch/`, so it never sees such a watch and cannot start issues from its query. A record whose role is not that of its directory is an error and runs as neither.
+- **Repository**: the hub's own only (`check_watchable`), since a pull request is taken over into this checkout. There is no cleanup setting.
+- **Query**: the search is pinned to `is:pr is:open`; `is:issue` and `type:issue` are refused.
+
+`fetch_prs` reads what the search finds, at most `JUDGE_PER_PASS` a pass and those whose last read failed last, as `fetch` does. It keeps the title, the body, the author and the branch names as data for the judge; comments, reviews and the diff are not read. A pull request that a task of any hub of this machine has (`others::task_prs`) is left as `own-task`. Whether it is from a fork, by a bot, or by somebody with write access is kept as its `Standing` and shown; only a watch with `writeAccessCheck` leaves out bots and authors without write access, and a public repository does not force it, because nothing is started.
+
+`decide_pr` records the hub's `take` or `skip`. What it is given back is the time the judged text was first read (`textAt`): the decision stands while the text does, so a comment or a commit does not ask the hub again. A taken one is not judged again under the same generation.
+
+`deliver_prs` makes each taken one an `others` record with `received` (`others::receive_prs_with`) and reads the ones received before again, with or without a watch, and whatever of the watch's own records cannot be read. It answers which began to wait for the person, and which ended. A received record waits while its head is not the one the person opened (`POST /api/others/looked`, `others::mark_looked`) or reviewed last. `toldSha` is the head they were last told of: another notification is due only for a commit that came after they had seen that one, whoever stored it. A task that was cancelled or is gone no longer holds the pull request, which is then the person's again. It is `setAside`, and waits for nobody, when a whole search under the watch as it is no longer finds it (a pull request turned back into a draft, with `draft:false` in the query) or the hub skipped it under a newer condition.
+
+The job runs `fetch_prs`, `deliver_prs` and the signal in each round; `board::watch_actions` tells the person with numbers only (a title never reaches a command line) and closes the readers of what ended. Nothing here writes to GitHub, makes a task, asks for a read-through or checks anything out.
