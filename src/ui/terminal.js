@@ -71,6 +71,8 @@ const TERMINAL_ENDS = {
   4410: 'ウィンドウは終わっています',
   4404: 'セッションが見つからないか、tmux 上にありません',
   1006: '接続できませんでした',
+  4408: '応答がなかったため、接続が切れました',
+  4503: 'サーバーが起動したばかりで、まだ接続できません',
 };
 function terminalEndText(code, reason) {
   // Not a close code: the page could not start the terminal at all, and says why.
@@ -326,8 +328,11 @@ function shiftEnterKey(e) {
 
 /* `base` is the board's path; a view across boards, where `BASE` is empty, names the board of
    the session. `path` is the socket's path when it is not a board session's (a PR's reader: it may carry a query). `onMarkdownPath(path)`,
-   when given, is called for a Markdown path clicked with the platform's modifier (`terminalMarkdownProvider`); without it the terminal has no such links. */
-function mountSessionTerminal(container, { sessionId, path = null, onEnd, base = BASE, focus = true, onMarkdownPath = null } = {}) {
+   when given, is called for a Markdown path clicked with the platform's modifier (`terminalMarkdownProvider`); without it the terminal has no such links.
+   A connection that is lost is made again on the same screen, as `termAgain` (terminal-again.js) says: the last picture stays until the
+   new one is here, and `onEnd` is not called. `running()` is whether the session runs as far as the page knows. `onEnd(code, reason)` is
+   an end to show; `onBack()` takes it back, when the page is shown again over a lost connection that had been given up. */
+function mountSessionTerminal(container, { sessionId, path = null, onEnd, onBack, running = () => true, base = BASE, focus = true, onMarkdownPath = null } = {}) {
   container.classList.add('adj-terminal');
   let term = null;
   let fit = null;
@@ -336,22 +341,178 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
   let frame = 0;
   let disposed = false;
   const encoder = new TextEncoder();
+  // The connection: how many were made (`link`), when the one now opened, and whether there was ever one to lose.
+  let links = 0;
+  let openedAt = 0;
+  let connected = false;
+  let tries = 0;
+  // A close that is to be tried again (after `againTimer`, or when the page is shown), and the one `onEnd` was told. Never both.
+  let waiting = null;
+  let ended = null;
+  let againTimer = 0;
+  // What the connection owes an answer to: a try that connects, a probe.
+  let limitTimer = 0;
+  let probing = false;
+  let holdTimer = 0;
+  let noticeTimer = 0;
+  let notice = null;
 
+  // A hidden container has no size to fit to, and an inert one (covered by the chat view or an off-screen pane) keeps its PTY size.
+  const fittable = () => !!fit && !container.hasAttribute('inert') && !container.closest?.('[inert]') && container.clientWidth > 0 && container.clientHeight > 0;
   const scheduleFit = () => {
     if (frame || disposed) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      // A hidden container has no size to fit to, and an inert one (covered by the chat view or an off-screen pane) keeps its PTY size.
       const sliding = typeof document !== 'undefined'
         && (document.body?.classList?.contains('narrow-sliding') || document.body?.classList?.contains('narrow-dragging'));
       if (sliding) {
         if (typeof narrowSlideMarkResize === 'function') narrowSlideMarkResize();
         return;
       }
-      if (!disposed && fit && !container.hasAttribute('inert') && !container.closest?.('[inert]') && container.clientWidth > 0 && container.clientHeight > 0) fit.fit();
+      if (!disposed && fittable()) fit.fit();
     });
   };
   const line = text => term && term.write(`\r\n\x1b[2m[${text}]\x1b[0m\r\n`);
+
+  const open = () => !!ws && ws.readyState === WebSocket.OPEN;
+  // Said over the picture only once it takes a while: a connection that is back at once shows nothing.
+  const sayAgain = () => {
+    if (notice || noticeTimer) return;
+    noticeTimer = setTimeout(() => {
+      noticeTimer = 0;
+      notice = document.createElement('div');
+      notice.className = 'adj-terminal-again';
+      notice.setAttribute('role', 'status');
+      term.element.appendChild(notice);
+      notice.textContent = 'ターミナルにつなぎ直しています…';
+    }, 1000);
+  };
+  const unsayAgain = () => {
+    clearTimeout(noticeTimer);
+    noticeTimer = 0;
+    notice?.remove();
+    notice = null;
+  };
+  // Lets the socket go, whatever state it is in: nothing it still has to say is heard.
+  const letGo = () => {
+    clearTimeout(limitTimer);
+    probing = false;
+    clearTimeout(holdTimer);
+    const old = ws;
+    ws = null;
+    if (!old) return;
+    old.onopen = old.onmessage = old.onclose = null;
+    try { old.close(); } catch {}
+  };
+  // No answer in time is a lost connection, whatever the browser still thinks of the socket.
+  const answerWithin = ms => {
+    clearTimeout(limitTimer);
+    limitTimer = setTimeout(() => { letGo(); lost(1006, ''); }, ms);
+  };
+
+  const connect = again => {
+    letGo();
+    links++;
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const query = `token=${encodeURIComponent(TOKEN)}&cols=${term.cols}&rows=${term.rows}`;
+    const target = path || `${base}/api/sessions/${encodeURIComponent(sessionId)}/terminal`;
+    const socket = new WebSocket(`${scheme}//${location.host}${target}${target.includes('?') ? '&' : '?'}${query}`);
+    ws = socket;
+    socket.binaryType = 'arraybuffer';
+    // The first output of a connection made again is held for a moment, then written in one go behind a reset (RIS): tmux clears the
+    // screen before it draws it, and the old picture is to be followed by the new one, not by an empty screen.
+    let held = again ? [] : null;
+    const show = () => {
+      const all = held;
+      held = null;
+      unsayAgain();
+      term.write('\x1bc');
+      for (const bytes of all) term.write(bytes);
+    };
+    socket.onopen = () => {
+      clearTimeout(limitTimer);
+      connected = true;
+      openedAt = Date.now();
+      // A resize while connecting was not sent; the size now is what the PTY should have.
+      socket.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+    };
+    socket.onmessage = e => {
+      if (!(e.data instanceof ArrayBuffer)) {
+        // The server's one text message is its answer to a probe. Output is none: it may have been on its way since before the page slept.
+        clearTimeout(limitTimer);
+        probing = false;
+        return;
+      }
+      const bytes = new Uint8Array(e.data);
+      if (!held) return void term.write(bytes);
+      if (held.push(bytes) === 1) holdTimer = setTimeout(show, 80);
+    };
+    socket.onclose = e => {
+      letGo();
+      lost(e.code, e.reason);
+    };
+  };
+
+  const end = ({ code, reason }) => {
+    waiting = null;
+    ended = { code, reason };
+    unsayAgain();
+    line(terminalEndText(code, reason));
+    onEnd?.(code, reason);
+  };
+  const next = was => termAgain({ code: was.code, tries, hidden: document.hidden, connected, running: running() });
+  const lost = (code, reason) => {
+    if (openedAt && Date.now() - openedAt >= TERM_STEADY_MS) tries = 0;
+    openedAt = 0;
+    waiting = { code, reason };
+    const { act, wait } = next(waiting);
+    if (act === 'end') return end(waiting);
+    if (act === 'hold') return unsayAgain();
+    sayAgain();
+    againTimer = setTimeout(tryAgain, wait);
+  };
+  // The page may have been hidden, or the session may have ended, since the try was planned: asked again now.
+  const tryAgain = () => {
+    const { act } = next(waiting);
+    if (act === 'hold') return unsayAgain();
+    if (act === 'end') return end(waiting);
+    waiting = null;
+    tries++;
+    sayAgain();
+    if (fittable()) fit.fit();
+    connect(true);
+    answerWithin(TERM_TRY_MS);
+  };
+  /* The page is shown again: what was lost meanwhile is connected at once, with a fresh count, and a connection that looks open is
+     asked to answer, since a phone may not have noticed yet that it is dead. */
+  const onVisibility = () => {
+    if (document.hidden || disposed || !term) return;
+    tries = 0;
+    connected = true;
+    if (open()) {
+      probing = true;
+      ws.send(JSON.stringify({ type: 'ping' }));
+      return answerWithin(TERM_PROBE_MS);
+    }
+    if (ws && links === 1) return answerWithin(TERM_TRY_MS);
+    // A try that was under way may have died while the page was hidden: made anew rather than waited for.
+    if (ws) {
+      letGo();
+      waiting = { code: 1006, reason: '' };
+    }
+    if (ended) {
+      if (next(ended).act !== 'try') return;
+      waiting = ended;
+      ended = null;
+      // The redraw may take this terminal down: the selection can have moved on.
+      onBack?.();
+      if (disposed) return;
+    }
+    if (!waiting) return;
+    clearTimeout(againTimer);
+    tryAgain();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
 
   (async () => {
     try {
@@ -388,27 +549,13 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
       if (!shiftEnter) return true;
       if (shiftEnter === 'send') {
         e.preventDefault();
-        // `ws` is checked directly: it is set a few lines below, after the handler is attached.
-        if (ws && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(SHIFT_ENTER_SEQUENCE));
+        if (open()) ws.send(encoder.encode(SHIFT_ENTER_SEQUENCE));
       }
       return false;
     });
     fit.fit();
 
-    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const query = `token=${encodeURIComponent(TOKEN)}&cols=${term.cols}&rows=${term.rows}`;
-    const socket = path || `${base}/api/sessions/${encodeURIComponent(sessionId)}/terminal`;
-    ws = new WebSocket(`${scheme}//${location.host}${socket}${socket.includes('?') ? '&' : '?'}${query}`);
-    ws.binaryType = 'arraybuffer';
-    const open = () => ws && ws.readyState === WebSocket.OPEN;
-    // A resize while connecting was not sent; the size now is what the PTY should have.
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-    ws.onmessage = e => { if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data)); };
-    ws.onclose = e => {
-      if (disposed) return;
-      line(terminalEndText(e.code, e.reason));
-      onEnd?.(e.code, e.reason);
-    };
+    connect(false);
     term.onData(data => { if (open()) ws.send(encoder.encode(data)); });
     // Mouse reports and the like arrive as a string of bytes, not of characters.
     term.onBinary(data => {
@@ -430,22 +577,25 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
       term.focus();
       return true;
     },
-    // Keys typed for the person, with no Enter: they finish the sentence. False when the socket is not open.
+    // Keys typed for the person, with no Enter: they finish the sentence. False when the socket is not open, or not known to be
+    // alive (a probe is unanswered): the caller keeps the text, which a dead socket would swallow.
     type(text) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      if (!open() || probing) return false;
       ws.send(encoder.encode(text));
       return true;
     },
     // Text pasted the way a person's paste is: xterm turns line breaks into CR and wraps the text in
     // the bracketed-paste markers when the terminal asked for them (under tmux it always does, and tmux
-    // passes them on only to a program that asked). False when the socket is not open.
+    // passes them on only to a program that asked). False as `type` is.
     paste(text) {
-      if (!term || !ws || ws.readyState !== WebSocket.OPEN) return false;
+      if (!term || !open() || probing) return false;
       term.paste(text);
       return true;
     },
     // The Enter key alone.
     enter() { return this.type('\r'); },
+    // Which connection this is: another number later means it was lost in between, and what was sent just before may not have arrived.
+    link: () => links,
     fit: scheduleFit,
     // The last lines on screen, for a panel to show once the pane behind them is gone. Read
     // before `dispose`, which takes the buffer with it.
@@ -464,8 +614,11 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
       disposed = true;
       if (frame) cancelAnimationFrame(frame);
       observer?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearTimeout(againTimer);
+      unsayAgain();
       // Closing the socket is the detach: the session itself keeps running.
-      try { ws?.close(); } catch {}
+      letGo();
       term?.dispose();
       container.classList.remove('adj-terminal');
       container.textContent = '';
@@ -475,8 +628,8 @@ function mountSessionTerminal(container, { sessionId, path = null, onEnd, base =
 
 /* A terminal is offered only where it can open: the resident server has tmux, and the session
    is alive in a tmux window. Where it cannot, there is no button at all. */
-const boardTerminalReady = s =>
-  !!(state.boardTerminal?.available && s?.present && s.terminal?.backend === 'tmux' && s.terminal.window);
+const sessionInTmux = s => !!(s?.present && s.terminal?.backend === 'tmux' && s.terminal.window);
+const boardTerminalReady = s => !!state.boardTerminal?.available && sessionInTmux(s);
 const sessionOfTask = task => task && !scopeAll() && (stateNow().sessions || []).find(s =>
   // The worktree stands in only for a session with no task of its own: one that belongs to
   // another task is not this card's, even where a worktree was reused.

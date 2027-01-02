@@ -687,6 +687,26 @@ fn a_page_that_vanishes_without_a_close_frame_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_page_that_asks_whether_the_terminal_is_alive_is_answered() {
+    let Some(mut open) = open_terminal("board-probe") else {
+        return;
+    };
+    open.ws
+        .write_all(&client_frame(0x1, br#"{"type":"ping"}"#))
+        .unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let (opcode, payload) = read_frame(&mut open.ws, deadline);
+        pong(&mut open.ws, opcode, &payload);
+        if opcode == 0x1 {
+            assert_eq!(payload, br#"{"type":"pong"}"#);
+            break;
+        }
+    }
+    assert_target_alive(&open.tmux, &open.layout);
+}
+
+#[test]
 fn a_client_detached_from_tmux_closes_the_page_with_detached() {
     let Some(mut open) = open_terminal("board-detach") else {
         eprintln!("tmux not available, skipping test");

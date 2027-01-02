@@ -54,6 +54,8 @@ const setup = () => {
     location: { protocol: 'http:', host: 'x' },
     TOKEN: 't',
     BASE: '',
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    clearTimeout,
     JSON,
     encodeURIComponent,
   });

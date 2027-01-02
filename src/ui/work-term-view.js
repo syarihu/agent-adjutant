@@ -430,6 +430,8 @@ async function workSendCore({ box, buttons, withEnter, target, typed = false, st
     note('ターミナルに送る', true, '開いたときのセッションのターミナルではなくなったため、送りませんでした。下書きは残してあります');
     return { went: false, entered: false };
   }
+  // A connection made again in between may have lost what went before: nothing more is sent after it.
+  const link = term.link();
   const held = buttons.filter(x => !x.disabled);
   held.forEach(x => { x.disabled = true; });
   // Read-only while it goes: what is typed meanwhile would be kept as a draft of text that was sent.
@@ -450,7 +452,7 @@ async function workSendCore({ box, buttons, withEnter, target, typed = false, st
       for (let i = 0; i < chunks.length; i++) {
         if (i > 0) {
           await new Promise(resolve => setTimeout(resolve, WORK_TYPE_GAP_MS));
-          if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId || workTerm.term !== term || !stillOn()) {
+          if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId || workTerm.term !== term || term.link() !== link || !stillOn()) {
             note('ターミナルに送る', true, partly);
             return { went: false, entered: false, term };
           }
@@ -471,7 +473,7 @@ async function workSendCore({ box, buttons, withEnter, target, typed = false, st
       await new Promise(resolve => setTimeout(resolve, WORK_SEND_ENTER_MS));
       if (workTerm.board !== target.board || workTerm.sessionId !== target.sessionId) note('ターミナルに送る', true, `${actWord}は済みましたが、表示しているセッションが変わったため、Enter は押していません`);
       else if (!stillOn()) note('ターミナルに送る', true, `${actWord}は済みましたが、送った画面が閉じられたため、Enter は押していません。必要ならターミナルで押してください`);
-      else if (workTerm.term !== term) note('ターミナルに送る', true, `${actWord}は済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください`);
+      else if (workTerm.term !== term || term.link() !== link) note('ターミナルに送る', true, `${actWord}は済みましたが、ターミナルがつなぎ直されたため、Enter は押していません。必要ならターミナルで押してください`);
       else if (!term.enter()) note('ターミナルに送る', true, `${actWord}は済みましたが、Enter を送れませんでした。ターミナルで押してください`);
       else entered = true;
     }

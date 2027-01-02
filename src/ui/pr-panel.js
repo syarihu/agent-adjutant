@@ -547,6 +547,7 @@ function syncReaderTerm(slot, rec, subject, mount = true) {
   const mountable = prReaderOpen(rec);
   if (slot.taskId !== subject || (slot.reconnect && mountable)) disposeTermSlot(slot);
   slot.taskId = subject;
+  slot.ready = mountable;
   // `mount` is false while its pane is hidden: a terminal mounted there has no size to fit to. One already mounted is kept.
   // A reconnect asked for when there is nothing to mount must not wait for the next reader.
   if (!mountable) slot.reconnect = false;
@@ -558,6 +559,8 @@ function syncReaderTerm(slot, rec, subject, mount = true) {
     path: `/api/others/terminal?id=${encodeURIComponent(rec.id)}`,
     base: '',
     focus: false,
+    running: () => slot.ready,
+    onBack: () => termSlotBack(slot, handle),
     onEnd: (code, reason) => {
       if (slot.term !== handle) return;
       slot.ended = code;

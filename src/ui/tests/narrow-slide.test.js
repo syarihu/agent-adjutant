@@ -301,7 +301,7 @@ test('pending terminal resize flushes only after slide-in finishes', () => {
 
 test('terminal scheduleFit skips fitting when an ancestor is inert', () => {
   const src = readUi('terminal.js');
-  const match = src.match(/const scheduleFit = \(\) => \{[\s\S]*?\n  \};/);
+  const match = src.match(/const fittable = [\s\S]*?const scheduleFit = \(\) => \{[\s\S]*?\n  \};/);
   assert.ok(match, 'scheduleFit not found in terminal.js');
 
   let fits = 0;
@@ -347,7 +347,7 @@ test('narrowSlideSetProgress and narrowSlideFinish ignore calls when slide mode 
 
 test('terminal scheduleFit skips fitting and marks resize pending while narrow-sliding or narrow-dragging', () => {
   const src = readUi('terminal.js');
-  const match = src.match(/const scheduleFit = \(\) => \{[\s\S]*?\n  \};/);
+  const match = src.match(/const fittable = [\s\S]*?const scheduleFit = \(\) => \{[\s\S]*?\n  \};/);
   assert.ok(match, 'scheduleFit not found in terminal.js');
 
   let fits = 0;

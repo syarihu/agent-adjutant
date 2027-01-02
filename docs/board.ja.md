@@ -132,6 +132,7 @@ ditto "$(brew --prefix agent-adjutant)/Adjutant.app" /Applications/Adjutant.app.
   - 2 行目にはリポジトリ、ブランチ、エージェント、タスク ID、操作ボタン（worker は「下読みを見る」/「下読みする」「タスク詳細」「IDE」「セッションを閉じる」、hub は「hub の詳細」「親タスクの詳細」）、そして `⋯` メニュー（紐づけ、再起動、端末で開く、パスをコピー、片付ける）があります。
   - ターミナル上部の質問帯はターミナルをリサイズせずに重なって出ます。マージ済みセッションには片付けまたは警告の行が出ます。右下には「最後のメッセージ」と「書いて送る」があり、呼び名モードがオンのときは呼び名バーに替わります。
   - ターミナル内のリンクは Cmd+クリック（macOS 以外は Ctrl+クリック）で開きます。http(s) URL は新しいタブ、`.md` パスは Markdown ビューアで開きます（判定規則は [board panels](internals/board-panels.md#terminal-md-link-detection) を参照）。
+  - 接続が切れたときは、ページに戻った時点や、サーバーの再起動が済んだ時点で、最後の画面を出したまま自動でつなぎ直します。何度か試してつながらなければ「再接続」が出ます。終わったセッションにはつなぎません（判定は [board page](internals/board-page.md#a-terminal-that-lost-its-connection) を参照）。
 - **右端ツールウィンドウ帯**（macOS では `Option+Cmd+1`〜`9` で開閉できます。幅 720px 以下や「いまの仕事」以外では出ません）に次の 5 パネルが並びます。
   1. 質問と回答は、選んだタスクの回答済み質問を新しい順に並べ、「そのときのカード」を開けます。
   2. エミュレータは、macOS/Linux 上の Android エミュレータの画面表示、タップ・スワイプ・キー入力・クリップボード貼り付け、ヘッドレス起動・停止（同時起動は最大 4 件）を行います。gRPC と常駐サーバーが必要です。タブメニューから右に分割できます（詳細は [board panels](internals/board-panels.md#emulator-panel-internals) を参照）。

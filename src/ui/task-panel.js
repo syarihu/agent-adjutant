@@ -986,7 +986,8 @@ function disposePanelTerminal() { disposeTermSlot(panelTerm); }
 
 /* A slot is one terminal's place: where it mounts (`host`), what to draw again when it ends
    (`redraw`), which board's path it connects through (`base`) and, for a slot whose terminal opens a clicked Markdown path, what does that
-   (`onMarkdownPath({ sessionId, base, path })`). The task panel has one and the
+   (`onMarkdownPath({ sessionId, base, path })`). `ready` is whether its session runs in tmux, as of the last draw: a lost connection
+   is made again only while it does (`mountSessionTerminal`), and `ended` stays null meanwhile, as it does while a mount connects. The task panel has one and the
    work view's middle another, and both keep the socket across a redraw the same way. */
 function syncTermSlot(slot, subject, s, pane) {
   if (typeof followDeferredMoves === 'function') followDeferredMoves();
@@ -997,6 +998,8 @@ function syncTermSlot(slot, subject, s, pane) {
   if ((slot.taskId !== subject && !sameSession) || (slot.term && s && s.id !== slot.sessionId)
       || (slot.reconnect && boardTerminalReady(s))) disposeTermSlot(slot);
   slot.taskId = subject;
+  // Not `boardTerminalReady`: a server that has just started says it has no tmux until it has looked, and the session runs all the same.
+  slot.ready = sessionInTmux(s);
   // The one-shot focus of a move by the keyboard is for that session's mount only: another selection drops it.
   if (slot.focusFor && slot.focusFor !== subject) slot.focusFor = null;
   if (pane !== 'term' || slot.term || !boardTerminalReady(s)) return;
@@ -1018,14 +1021,24 @@ function syncTermSlot(slot, subject, s, pane) {
     focus,
     // Only the slot that asks for it (the work view's middle terminal) has Markdown paths as links: they are bound to the session and board it was mounted for.
     onMarkdownPath: slot.onMarkdownPath ? path => slot.onMarkdownPath({ sessionId: s.id, base, path }) : null,
+    running: () => slot.ready,
     onEnd: code => {
       if (slot.term !== handle) return;
       slot.ended = code;
       keepScreen({ sessionId: s.id, term: handle });
       slot.redraw();
     },
+    onBack: () => termSlotBack(slot, handle),
   });
   slot.term = handle;
+}
+
+/* A terminal that was said to have ended is being connected again: what covered it goes, and its last picture is shown meanwhile. */
+function termSlotBack(slot, handle) {
+  if (slot.term !== handle) return;
+  slot.ended = null;
+  slot.endReason = null;
+  slot.redraw();
 }
 
 function disposeTermSlot(slot) {
@@ -1034,7 +1047,7 @@ function disposeTermSlot(slot) {
     keepScreen({ sessionId, term });
     term.dispose();
   }
-  Object.assign(slot, { taskId: null, sessionId: null, term: null, ended: null, endReason: null, reconnect: false });
+  Object.assign(slot, { taskId: null, sessionId: null, term: null, ended: null, endReason: null, reconnect: false, ready: false });
 }
 
 /* The bar over the panel's terminal: the session's state, its last output and its own buttons. */

@@ -49,6 +49,12 @@ reader-window errors (no record, no window recorded, no tmux, an unreadable reco
 (detached); any other end is shown as a failed attach with its reason. A refusing close frame is followed by shutting the sending side and reading what the page
 sent until it closes, since closing with that unread resets the connection and takes the frame with it.
 
+Every terminal, a board session's too, is pinged after 30 s of silence and closed with 4408 after the third
+silence in a row. That is not a detach (1000): a phone that slept may read it when it wakes, and the page
+[connects again](board-page.md#a-terminal-that-lost-its-connection). The page asks in the other direction with the text
+message `{"type":"ping"}`, answered with `{"type":"pong"}`, since a browser cannot send a ping frame.
+A server that has just started and has not looked for tmux yet closes with 4503, not 4404: the page tries again.
+
 ## Emulators
 
 `GET /api/emulators` lists the Android emulators on the machine (`infra::emulator`, from the `pid_*.ini` files an emulator writes) as `{id, name, avd, serial, controllable}` (`serial` is the name `adb -s` takes) and nothing of how to reach them; the WebSocket

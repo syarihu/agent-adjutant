@@ -290,7 +290,7 @@ test('the options each terminal is really mounted with: only the middle terminal
   const state = { on: true };
   const c = vm.createContext({
     BASE: '/b/x', wk: () => ({}), document: { getElementById: () => ({}) }, renderWorkTerm() {}, renderTaskPanel() {}, workTermMayTakeFocus: () => true,
-    boardTerminalReady: () => true, disposeTermSlot() {}, keepScreen() {}, prReaderOpen: () => true, encodeURIComponent,
+    boardTerminalReady: () => true, sessionInTmux: () => true, disposeTermSlot() {}, keepScreen() {}, prReaderOpen: () => true, encodeURIComponent,
     mountSessionTerminal: (_host, opts) => { mounts.push(opts); return {}; },
     sideToolsOn: () => state.on, mvOpenFile: f => calls.open.push(JSON.parse(JSON.stringify(f))), note: (...a) => calls.note.push(a),
   });

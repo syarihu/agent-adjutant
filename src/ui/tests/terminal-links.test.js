@@ -114,6 +114,8 @@ test('the terminal hands both plain URLs and OSC 8 links to the same opener', as
     location: { protocol: 'http:', host: 'x' },
     TOKEN: 't',
     BASE: '',
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    clearTimeout,
     JSON,
     encodeURIComponent,
   });
@@ -221,6 +223,7 @@ test('the terminal registers the Markdown link provider only when it is given wh
       TERMINAL_URL, terminalMarkdownProvider: (term, onPath) => ({ term, onPath }), openTerminalLink() {},
       WebSocket: class { static OPEN = 1; send() {} close() {} }, ResizeObserver: class { observe() {} disconnect() {} }, TextEncoder,
       requestAnimationFrame: () => 1, cancelAnimationFrame() {}, location: { protocol: 'http:', host: 'x' }, TOKEN: 't', BASE: '', JSON, encodeURIComponent,
+      document: { hidden: false, addEventListener() {}, removeEventListener() {} }, clearTimeout,
     });
     vm.runInContext(`${mount[0]}; this.mount = mountSessionTerminal;`, ctx);
     const onMarkdownPath = () => {};
